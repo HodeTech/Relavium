@@ -38,7 +38,7 @@ export interface ModelCatalogPort {
   /** Chat pickers use connected routes. Catalog and pricing management retain the full view. */
   readonly load: (scope?: 'all' | 'connected') => MergedCatalogView;
   /** TTL-bounded background refresh (ADR-0064 §5c) — refreshes empty/stale providers; `undefined` when none were. */
-  readonly refreshIfStale: () => Promise<RefreshReport | undefined>;
+  readonly refreshIfStale: (signal?: AbortSignal) => Promise<RefreshReport | undefined>;
   /** User-initiated refresh, per-provider-isolated; an owned invocation can refuse entry after stop. */
   readonly refresh: (signal?: AbortSignal) => Promise<RefreshReport>;
   readonly inspectPrice?: ProviderResolver['inspectModelPrice'];
@@ -94,6 +94,12 @@ export function createModelCatalogPort(params: {
     // clock and key faults report through onHostFailure before any sibling join.
     return workOwner.work.retainWork(operation);
   };
+  const refreshSignal = (popupSignal: AbortSignal | undefined): AbortSignal =>
+    AbortSignal.any(
+      [popupSignal, workOwner?.signal].filter(
+        (signal): signal is AbortSignal => signal !== undefined,
+      ),
+    );
   return {
     ...(params.providers.inspectModelPrice === undefined
       ? {}
@@ -174,26 +180,23 @@ export function createModelCatalogPort(params: {
       if (containsCredentialText(patch.alias)) return 'invalid';
       return preferences.change(keyOf(entry), patch);
     },
-    refreshIfStale: () =>
-      retain(() =>
-        refreshService.refreshIfStale(
-          workOwner === undefined ? undefined : { signal: workOwner.signal },
-        ),
-      ),
+    refreshIfStale: (popupSignal) =>
+      retain(() => refreshService.refreshIfStale({ signal: refreshSignal(popupSignal) })),
     refresh: (popupSignal) =>
       retain(async () => {
-        const signals = [popupSignal, workOwner?.signal].filter(
-          (signal): signal is AbortSignal => signal !== undefined,
-        );
-        const signal = AbortSignal.any(signals);
-        const [native, reviewed] = await Promise.allSettled([
-          refreshService.refresh({ signal }),
-          params.providers.refreshReviewedModels?.(params.db, params.now, signal, workOwner?.work),
-        ]);
+        const signal = refreshSignal(popupSignal);
         signal.throwIfAborted();
-        if (native.status === 'rejected') throw native.reason;
-        if (reviewed.status === 'rejected') throw reviewed.reason;
-        return { providers: [...native.value.providers, ...(reviewed.value ?? [])] };
+        // Each service bounds its own batch. Joining native work first keeps the same cap
+        // across both stores and avoids leaving a discovery alive after cancellation.
+        const native = await refreshService.refresh({ signal });
+        signal.throwIfAborted();
+        const reviewed = await params.providers.refreshReviewedModels?.(
+          params.db,
+          params.now,
+          signal,
+          workOwner?.work,
+        );
+        return { providers: [...native.providers, ...(reviewed ?? [])] };
       }),
   };
 }

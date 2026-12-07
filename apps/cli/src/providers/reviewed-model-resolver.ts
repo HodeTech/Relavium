@@ -30,7 +30,11 @@ import {
   prepareReviewedProviderRegistry,
   readLocalConnectionInventory,
 } from './connection-inventory.js';
-import { discoverApprovedProviderModels, recordReviewedProviderModels } from './route-discovery.js';
+import {
+  discoverApprovedProviderModels,
+  MAX_CONCURRENT_ACCOUNT_CHECKS,
+  recordReviewedProviderModels,
+} from './route-discovery.js';
 import { reviewedModelEffortTiers } from './route-adapter.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from './approved-route.js';
@@ -83,15 +87,19 @@ function openReviewedRoute(
   provider: ProviderId,
   route: string,
   operation: 'generate' | 'discover' = 'generate',
+  now?: () => number,
 ) {
-  return admitProviderRoute({
-    ...options,
-    directory,
-    provider,
-    route,
-    operation,
-    ...(options.bindingPolicy === undefined ? {} : { policyFile: options.bindingPolicy }),
-  });
+  return admitProviderRoute(
+    {
+      ...options,
+      directory,
+      provider,
+      route,
+      operation,
+      ...(options.bindingPolicy === undefined ? {} : { policyFile: options.bindingPolicy }),
+    },
+    now === undefined ? {} : { now },
+  );
 }
 
 /** Resolve a unique declared deployment without sampling a key. */
@@ -329,11 +337,18 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         .map(({ id }) => ({ provider: connection.name, route: id })),
     );
     if (routes.length === 0) return [];
-    createProviderObservationStore(db).assertAvailable();
+    const cacheFailure = { status: 'failed', error: 'Could not save the account check.' } as const;
+    try {
+      createProviderObservationStore(db).assertAvailable();
+    } catch (error) {
+      if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+        return routes.map((target) => ({ ...target, ...cacheFailure }));
+      throw error;
+    }
     const refresh = async (target: (typeof routes)[number]): Promise<RefreshProviderResult> => {
       try {
         const { provider, route } = target;
-        const connection = openReviewedRoute(options, directory, provider, route, 'discover');
+        const connection = openReviewedRoute(options, directory, provider, route, 'discover', now);
         if (connection.credentialSource === 'environment')
           return { ...target, status: 'skipped-no-key' };
         const checkedAt = now();
@@ -347,7 +362,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         signal.throwIfAborted();
         if (result.kind === 'unsupported') return { ...target, status: 'skipped-unsupported' };
         if (!recordReviewedProviderModels(db, connection, result, checkedAt, signal))
-          return { ...target, status: 'failed', reason: 'registration-changed' };
+          return { ...target, status: 'superseded' };
         if (result.kind === 'complete') return { ...target, status: 'refreshed' };
         return {
           ...target,
@@ -358,14 +373,18 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         signal.throwIfAborted();
         if (error instanceof ProviderRouteAdmissionError)
           return { ...target, status: 'failed', reason: 'registration-changed' };
+        if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+          return { ...target, ...cacheFailure };
         throw error;
       }
     };
     const results: RefreshProviderResult[] = [];
-    for (let at = 0; at < routes.length; at += 4) {
+    for (let at = 0; at < routes.length; at += MAX_CONCURRENT_ACCOUNT_CHECKS) {
       signal.throwIfAborted();
       // Join the batch before unwinding so a sibling cannot retain this database after the popup closes.
-      const batch = await Promise.allSettled(routes.slice(at, at + 4).map(refresh));
+      const batch = await Promise.allSettled(
+        routes.slice(at, at + MAX_CONCURRENT_ACCOUNT_CHECKS).map(refresh),
+      );
       signal.throwIfAborted();
       for (const result of batch) {
         if (result.status === 'rejected') throw result.reason;

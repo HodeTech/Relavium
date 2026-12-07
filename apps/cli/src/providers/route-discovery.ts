@@ -20,6 +20,8 @@ import {
 } from './route-transport.js';
 import type { FetchWorkOptions } from '../engine/validated-fetch.js';
 
+export const MAX_CONCURRENT_ACCOUNT_CHECKS = 3;
+
 const MAX_PAGES = 10;
 const MAX_MODELS = 5_000;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;

@@ -126,12 +126,14 @@ and offers recovery options. When the request outcome is ambiguous, check
 the provider before sending again. See [billing admission](../shared-core/provider-and-model-resolution.md#budget-and-billing-admission).
 
 In `/models`, **Refresh the list** checks connected accounts that expose an
-approved model-list endpoint. It saves the successful account checks and
-updates the displayed freshness. If a provider refuses the request, the last
-complete list remains available and the picker shows the connection that
-needs attention. The refresh compares access with the reviewed model roster.
-Catalog metadata and route approval continue to come from the catalog and
-connection review.
+approved model-list endpoint. The heading shows the latest completed check,
+and providers without a listing endpoint are identified separately. On a
+reviewed connection, a complete response is saved against the exact connection
+and credential revision. If a subsequent check fails, the last complete list
+remains available and the picker shows which connection needs attention.
+The built-in adapters can confirm model IDs they have seen. An omitted ID
+on a built-in connection has unverified access. Catalog metadata and route
+approval come from the catalog and connection review.
 
 Available models open **Effort & scope**. An unavailable model opens a
 read-only availability report. This report distinguishes missing support,

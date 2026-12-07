@@ -21,6 +21,7 @@ import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
   providerRouteCoordinates,
+  providerRouteDiscovery,
   UpstreamModelIdSchema,
   resolveProviderProfile,
   type ProviderDefinitionV1,
@@ -513,12 +514,18 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     connection?: AdmittedProviderRoute,
   ) => {
     const route = connection?.route ?? providerRouteCoordinates(definition, 'default');
-    const discovery = connection === undefined ? definition.discovery : connection.discovery;
-    if (route?.loopback !== true || discovery === undefined) return undefined;
+    if (route?.loopback !== true) return undefined;
+    const target = prepareProviderRouteReview(connection?.definition ?? definition, route.route);
+    const discovery =
+      connection === undefined
+        ? providerRouteDiscovery(definition, route.route)
+        : connection.discovery;
+    if (target === undefined || discovery === undefined || discovery.enabled === false)
+      return undefined;
     const review = await ui.prompt.select({
       message: 'Read models from this local server?',
       details: [
-        prepareProviderRouteReview(definition, route.route)?.target ?? definition.base_url,
+        target.target + (target.discoveryPath ?? '/models'),
         'Relavium reads model identifiers without a key or a chat request.',
       ],
       initialValue: 'manual',
@@ -1415,7 +1422,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       message: title,
       details: [
         'Current calls and history are retained. New requests require fresh route approval.',
-        'Enter an API key for the new approval.',
+        'Review the destination again after saving this revision.',
       ],
       options: [
         { value: 'cancel', label: 'Cancel' },
@@ -1475,8 +1482,17 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       } catch (error) {
         if (!(error instanceof ProviderRouteAdmissionError)) throw error;
       }
-      if (connection?.credentialSource === 'none' && connection.discovery?.enabled === true)
-        observation = await discoverLocalModel(draft.definition, ui, connection);
+      if (connection?.credentialSource === 'none' && connection.discovery?.enabled === true) {
+        if (
+          connection.draftRevision !== draft.revision ||
+          connection.definitionSha256 !== draft.definitionSha256 ||
+          connection.routeKey !== review.routeKey
+        ) {
+          ui.flow.note('The connection changed. Reopen it before listing models.');
+          return;
+        }
+        observation = await discoverLocalModel(connection.definition, ui, connection);
+      }
       if (observation === undefined) return;
     }
     const model = await askModel(ui, observation ?? undefined);
@@ -1681,7 +1697,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
               {
                 value: 'add_model',
                 label: 'Add a model',
-                hint: 'Choose an installed model or enter its ID',
+                hint:
+                  entry.access === 'keyless'
+                    ? 'Choose an installed model or enter its ID'
+                    : 'Enter a model ID',
               },
             ]),
       ];

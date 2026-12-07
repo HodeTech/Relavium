@@ -47,6 +47,7 @@ import {
   catalogChannelProfile,
   type CatalogChannelProfile,
 } from '../engine/signed-catalog/catalog-profile.js';
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { CLI_VERSION } from '../version.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
@@ -170,7 +171,7 @@ export function createGovernedRouteAdapter(
     )
       return refuse();
     const current = readPrice(now);
-    const withdrawnNow = (observed: number, preparedOnly: boolean) =>
+    const blockedNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
         signedCatalogBlocksRoute(
           connection,
@@ -189,17 +190,7 @@ export function createGovernedRouteAdapter(
         (request.tools?.length ?? 0) > 0 ||
         outputLimit > grant.max_output_tokens ||
         now + deadline > grant.expiresAt ||
-        readRegistry((db) =>
-          signedCatalogBlocksRoute(
-            connection,
-            model,
-            db,
-            runtime.directory,
-            now,
-            false,
-            catalogProfile,
-          ),
-        )
+        blockedNow(now, false)
       )
         return refuse();
       return unpricedQuote(
@@ -211,20 +202,7 @@ export function createGovernedRouteAdapter(
         deadline,
         runtime,
         clock,
-        (observed) =>
-          readPrice(observed, true) !== undefined ||
-          readRegistry((db) =>
-            signedCatalogBlocksRoute(
-              connection,
-              model,
-              db,
-              runtime.directory,
-              observed,
-              true,
-              catalogProfile,
-              uptimeMs,
-            ),
-          ),
+        (observed) => readPrice(observed, true) !== undefined || blockedNow(observed, true),
       );
     }
     const usageFitsRoute = (usage: UsageEvidence): boolean =>
@@ -246,7 +224,7 @@ export function createGovernedRouteAdapter(
         policy?.creditCap !== undefined ||
         (preparingOwner?.sessionUsdMaximum ?? 0) > 0 ||
         preparingOwner?.creditCaps !== undefined ||
-        withdrawnNow(now, false)
+        blockedNow(now, false)
       )
         return refuse();
       return {
@@ -274,7 +252,7 @@ export function createGovernedRouteAdapter(
             return refuse();
           return {
             beforeDispatch() {
-              if (withdrawnNow(clock(), true)) refuse();
+              if (blockedNow(clock(), true)) refuse();
             },
             finish(outcome) {
               return {
@@ -612,6 +590,21 @@ function withdrawn(
   );
 }
 
+function blocksCatalogDependentRoute(
+  connection: AdmittedProviderRoute,
+  model: string,
+  authority: ReturnType<typeof installedCatalogAuthority>,
+): boolean {
+  if (withdrawn(connection, model, authority)) return true;
+  if (authority?.executionBlocked !== true) return false;
+  const { provider, route } = connection.route;
+  return (
+    connection.catalogManaged === true ||
+    bundledProviderSetup(provider) !== undefined ||
+    authority.hasRetainedRoute(connection.routeKey, catalogDeploymentId(provider, route, model))
+  );
+}
+
 function signedCatalogBlocksRoute(
   connection: AdmittedProviderRoute,
   model: string,
@@ -631,7 +624,7 @@ function signedCatalogBlocksRoute(
     profile,
     uptimeMs,
   );
-  return authority?.executionBlocked === true || withdrawn(connection, model, authority);
+  return blocksCatalogDependentRoute(connection, model, authority);
 }
 
 function effectiveRoutePrice(
@@ -666,7 +659,7 @@ function resolveCurrentRoutePrice(
 ): CurrentRoutePrice | undefined {
   const { provider, route } = connection.route;
   const deployment = catalogDeploymentId(provider, route, model);
-  if (withdrawn(connection, model, trust)) return undefined;
+  if (blocksCatalogDependentRoute(connection, model, trust)) return undefined;
   if (
     connection.credentialSource === 'environment' ||
     resolveProviderProfile(connection.definition, route, model)?.compat.usage_layout === 'evren'
@@ -805,8 +798,7 @@ export function reviewedModelRateReader(
       declaredModels.has(model) &&
       (legacy || connection.credentialSource !== 'none') &&
       connection.policyAuthority?.creditCap === undefined &&
-      trust?.executionBlocked !== true &&
-      !withdrawn(connection, model, trust);
+      !blocksCatalogDependentRoute(connection, model, trust);
     return {
       selectable: allowed,
       kind: 'unpriced',

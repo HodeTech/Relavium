@@ -14,6 +14,7 @@ import {
 } from '@relavium/llm';
 
 import { CliError } from '../process/cli-error.js';
+import { MAX_CONCURRENT_ACCOUNT_CHECKS } from '../providers/route-discovery.js';
 import { keyHint } from './providers.js';
 
 /**
@@ -41,6 +42,7 @@ import { keyHint } from './providers.js';
  *  (not an error); `skipped-unsupported` has no `listModels` (degrade to static); `failed` threw (isolated). */
 export type RefreshProviderStatus =
   | 'refreshed'
+  | 'superseded'
   | 'skipped-no-key'
   | 'skipped-unsupported'
   | 'failed';
@@ -393,8 +395,13 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
 
   const refresh = async (opts?: RefreshOptions): Promise<RefreshReport> => {
     deps.assertAdmitting?.();
-    const candidates = opts?.providers ?? deps.knownProviderIds;
+    const candidates = [...new Set(opts?.providers ?? deps.knownProviderIds)];
     const signal = opts?.signal;
+    const checkSignal = () => {
+      if (signal instanceof AbortSignal) signal.throwIfAborted();
+      if (signal?.aborted === true) throw new Error('The model check was stopped.');
+    };
+    checkSignal();
 
     // Partition: a provider whose key does NOT resolve is skipped (not an error); the rest are connected and run
     // in parallel with per-provider isolation.
@@ -406,6 +413,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     }[] = [];
     for (const id of candidates) {
       deps.assertAdmitting?.();
+      checkSignal();
       let registration: RefreshRegistration | undefined;
       try {
         registration = deps.providerStore.get(id);
@@ -433,21 +441,25 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       connected.push({ id, key, registration });
     }
 
-    const settled = await Promise.allSettled(
-      connected.map(({ id, key, registration }) => refreshOne(id, key, registration, signal)),
-    );
-    // allSettled joins every admitted sibling; it must not turn owner refusal into success.
-    deps.assertAdmitting?.();
-    settled.forEach((outcome, index) => {
-      const entry = connected[index];
-      if (entry === undefined) return; // unreachable — 1:1 with `connected`
-      // `refreshOne` catches internally, so `rejected` is defence-in-depth (never a leaked stack).
-      results.push(
-        outcome.status === 'fulfilled'
-          ? outcome.value
-          : { provider: entry.id, status: 'failed', error: 'refresh failed' },
+    for (let offset = 0; offset < connected.length; offset += MAX_CONCURRENT_ACCOUNT_CHECKS) {
+      checkSignal();
+      deps.assertAdmitting?.();
+      const batch = connected.slice(offset, offset + MAX_CONCURRENT_ACCOUNT_CHECKS);
+      const settled = await Promise.allSettled(
+        batch.map(({ id, key, registration }) => refreshOne(id, key, registration, signal)),
       );
-    });
+      deps.assertAdmitting?.();
+      checkSignal();
+      settled.forEach((outcome, index) => {
+        const entry = batch[index];
+        if (entry !== undefined)
+          results.push(
+            outcome.status === 'fulfilled'
+              ? outcome.value
+              : { provider: entry.id, status: 'failed', error: 'refresh failed' },
+          );
+      });
+    }
 
     // Deterministic order regardless of settle timing (a stable report for the human table + the --json stream).
     results.sort((a, b) => byCodeUnit(a.provider, b.provider));
@@ -456,6 +468,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
 
   const refreshIfStale = async (opts?: RefreshOptions): Promise<RefreshReport | undefined> => {
     deps.assertAdmitting?.();
+    if (opts?.signal?.aborted === true) return undefined;
     const candidates = opts?.providers ?? deps.knownProviderIds;
     let now: number;
     try {

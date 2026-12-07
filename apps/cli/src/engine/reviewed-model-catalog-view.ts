@@ -51,23 +51,18 @@ export function readReviewedModelChoices(
       models.push(model);
       byRoute.set(route, models);
     }
-    for (const routeId of ['default', ...(definition.routes ?? []).map(({ id }) => id)]) {
-      const models = byRoute.get(routeId);
-      if (models === undefined) continue;
-      if (published !== undefined) {
-        const publishedKey = previewProviderRoute(published, routeId)?.routeKey;
-        if (
-          publishedKey === undefined ||
-          publishedKey !== previewProviderRoute(definition, routeId)?.routeKey
-        )
-          continue;
-      }
+    for (const [routeId, models] of byRoute) {
+      const publishedKey =
+        published === undefined ? undefined : previewProviderRoute(published, routeId)?.routeKey;
+      const routeChanged =
+        publishedKey !== undefined &&
+        publishedKey !== previewProviderRoute(definition, routeId)?.routeKey;
       const approval = approvals.get(routeId);
       const reviewed =
         approval?.draftRevision === draft.revision &&
         (approval.authority.kind === 'interactive' || approval.authority.expiresAt > now);
       const route =
-        reviewed && lifecycle.state === 'enabled'
+        !routeChanged && reviewed && lifecycle.state === 'enabled'
           ? prepareProviderRouteReview(definition, routeId)
           : undefined;
       const matchesSnapshot = (current: ReviewedRouteInspection | undefined): boolean =>
@@ -85,7 +80,7 @@ export function readReviewedModelChoices(
           ? undefined
           : providers.inspectReviewedDiscoveryRoute?.(definition.id, routeId);
       const listingKey = key ?? (matchesSnapshot(discovery) ? discovery : undefined);
-      if (connectedOnly && listingKey === undefined) continue;
+      if (connectedOnly && listingKey === undefined && !routeChanged) continue;
       const account = listingKey === undefined ? undefined : observations.load(listingKey);
       const prices = key?.modelPrices?.(db, now);
       const accountById = new Map(account?.models.map((model) => [model.id, model]));
@@ -95,7 +90,8 @@ export function readReviewedModelChoices(
         const publishedProfile =
           published === undefined ? profile : resolveProviderProfile(published, routeId, model.id);
         const qualified =
-          (profile?.protocol === 'openai-chat' || profile?.protocol === 'openai-responses') &&
+          (publishedProfile?.protocol === 'openai-chat' ||
+            publishedProfile?.protocol === 'openai-responses') &&
           model.kind === 'chat';
         const observed = accountById.get(model.id);
         const retired = isProviderModelRetired(model, now);
@@ -110,9 +106,14 @@ export function readReviewedModelChoices(
           !requiresUsdRate &&
           pricing?.selectable === false;
         const needsCatalogUpdate =
-          published !== undefined &&
-          model.capabilities?.streaming === true &&
-          (declared === undefined || declared.capabilities?.streaming !== true);
+          routeChanged ||
+          (published !== undefined &&
+            ((model.capabilities?.streaming === true &&
+              declared?.capabilities?.streaming !== true) ||
+              (model.limits?.context_tokens !== undefined &&
+                declared?.limits?.context_tokens === undefined) ||
+              (model.limits?.max_output_tokens !== undefined &&
+                declared?.limits?.max_output_tokens === undefined)));
         const connectionStatus =
           lifecycle.state === 'disabled'
             ? 'disabled'

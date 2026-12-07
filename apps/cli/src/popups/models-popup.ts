@@ -25,7 +25,7 @@ import type { ReasoningEffort } from '@relavium/shared';
 
 import { effortRowLabel, effortTiersFor, projectEffortToRow } from '../chat/effort-notice.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
-import { formatPricePair, formatRefreshed } from '../render/notation.js';
+import { formatAge, formatPricePair } from '../render/notation.js';
 import type {
   PopupContent,
   PopupForm,
@@ -341,22 +341,20 @@ export function catalogHeading(
   }
   const providers = new Set(view.entries.map((entry) => entry.provider)).size;
   const available = view.entries.filter((entry) => entry.available).length;
-  const availability =
-    available > 0 && available < view.entries.length ? `${available} available · ` : '';
+  const availability = available < view.entries.length ? `${available} available · ` : '';
   const size = `${availability}${counted(view.entries.length, 'model')} · ${counted(providers, 'provider')}`;
   if (status.kind === 'refreshing')
     return { status: 'running', statusWord: 'running', text: `${size} · refreshing…` };
-  const hasReviewedRoutes = view.entries.some(({ routeId }) => routeId !== undefined);
   return view.refreshedAt === undefined
     ? {
         status: 'pending',
         statusWord: 'pending',
-        text: `${size} · ${hasReviewedRoutes ? 'Account list not checked' : 'never refreshed'}`,
+        text: `${size} · Account list not checked`,
       }
     : {
         status: 'completed',
         statusWord: 'completed',
-        text: `${size} · ${formatRefreshed(view.refreshedAt, nowMs)}`,
+        text: `${size} · Last account check ${formatAge(nowMs - view.refreshedAt)}`,
       };
 }
 

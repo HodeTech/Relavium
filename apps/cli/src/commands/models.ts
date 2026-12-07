@@ -345,6 +345,8 @@ function refreshDetail(p: RefreshProviderResult): string {
   switch (p.status) {
     case 'refreshed':
       return `refreshed\t+${p.added ?? 0} ~${p.updated ?? 0} -${p.deactivated ?? 0}`;
+    case 'superseded':
+      return 'skipped\tnewer account check already saved';
     case 'skipped-no-key':
       return 'skipped\tno key';
     case 'skipped-unsupported':

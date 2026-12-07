@@ -521,7 +521,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         ? undefined
         : native.find(({ availability }) => availability.status === 'present-standard-not-allowed')
             ?.id;
-      const selected = previous ?? pendingEnvironmentProvider;
+      const selected = previous ?? preferredProvider ?? pendingEnvironmentProvider;
       const nativeOption = ({ id, availability }: Observation) => ({
         value: id,
         label: KNOWN_PROVIDERS[id].displayName,
@@ -536,6 +536,21 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           ? []
           : native.filter(({ availability }) => availability.status !== 'usable');
       const saved = connections.filter(isSavedConnection);
+      const targeted = saved.find(
+        ({ name, state }) => name === preferredProvider && state !== 'removed',
+      );
+      const attentionOptions = [
+        ...needsAttention.map(nativeOption),
+        ...(targeted === undefined
+          ? []
+          : [
+              {
+                value: targeted.name,
+                label: targeted.displayName,
+                hint: 'Review this connection',
+              },
+            ]),
+      ];
       const showSections = popup && deps.portable !== undefined;
       const connectedOptions = [
         ...activeNative.map(({ id, availability }) => ({
@@ -597,20 +612,16 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         options: showSections
           ? [
               ...promptSection('Connected', connectedOptions),
-              ...promptSection('Needs attention', needsAttention.map(nativeOption)),
+              ...promptSection('Needs attention', attentionOptions),
               ...promptSection('Add a connection', addOptions),
               ...promptSection('Manage', managementOptions),
             ]
           : [
               ...connectedOptions,
-              ...needsAttention.map(nativeOption),
+              ...attentionOptions,
               ...(deps.portable === undefined ? [] : [...addOptions, ...managementOptions]),
             ],
-        ...(selected !== undefined
-          ? { initialValue: selected }
-          : preferredProvider === undefined
-            ? {}
-            : { initialValue: preferredProvider }),
+        ...(selected === undefined ? {} : { initialValue: selected }),
         ...(firstRun ? { escape: 'back' as const } : {}),
       });
     };

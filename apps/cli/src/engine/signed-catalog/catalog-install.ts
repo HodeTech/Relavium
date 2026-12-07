@@ -311,6 +311,7 @@ function currentState(ctx: CatalogTrustContext, snapshot: Snapshot) {
 interface PreparedObject {
   readonly manifest: VerifiedCatalogManifest;
   readonly installedAt: number;
+  retainedRoutes?: ReadonlySet<string>;
   proof?:
     | {
         readonly stamp: string;
@@ -451,6 +452,7 @@ function availableObject(
       };
     }
     const { routes, candidates, providerDefinitions } = object.proof;
+    object.retainedRoutes = routes;
     return {
       manifest: manifest.identity,
       admittedAt: installedAt,
@@ -518,7 +520,22 @@ export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, prepar
         : undefined;
   const executionBlocked =
     (current.pinnedSha256 ?? current.activeSha256) !== null && selected === undefined;
-  return { revocations: prepared.revocations, active, selected, executionBlocked };
+  // A prior verified route can identify which connection depends on this catalog.
+  // This information cannot admit a request or provide a price from unavailable bytes.
+  const hasRetainedRoute = (routeKey: string, deployment: string) => {
+    const key = routeFactKey(routeKey, deployment);
+    return (
+      prepared.active?.retainedRoutes?.has(key) === true ||
+      prepared.pinned?.retainedRoutes?.has(key) === true
+    );
+  };
+  return {
+    revocations: prepared.revocations,
+    active,
+    selected,
+    executionBlocked,
+    hasRetainedRoute,
+  };
 }
 
 async function readCurrentObject(

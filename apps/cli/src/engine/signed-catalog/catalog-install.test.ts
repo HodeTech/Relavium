@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { gzipSync } from 'node:zlib';
 
 import {
   createClient,
+  createRoutePriceOverrideStore,
   createRouteSpendStore,
   createSignedCatalogStore,
   runMigrations,
@@ -38,6 +39,7 @@ import {
   ProviderRouteAdmissionError,
 } from '../../providers/approved-route.js';
 import { prepareProviderRouteReview } from '../../providers/route-preview.js';
+import { approvedPriceScope } from '../../providers/route-pricing.js';
 import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
 import { sha256 } from './catalog-bundle.js';
 import { updateSignedCatalog } from './catalog-download.js';
@@ -393,7 +395,8 @@ describe('verified catalog install', () => {
       await expect(updateSignedCatalog(context, source)).resolves.toMatchObject({ manifestSha256 });
       const complete = await readInstalledCatalog(context);
       const definition = complete?.bundle.providers[0];
-      if (definition === undefined) throw new Error('Missing fixture definition.');
+      if (complete === undefined || definition === undefined)
+        throw new Error('Missing fixture definition.');
       const reviewed = prepareProviderRouteReview(definition, 'default');
       const route = providerRouteCoordinates(definition, 'default');
       if (reviewed === undefined || route === undefined) throw new Error('Missing fixture route.');
@@ -509,6 +512,63 @@ describe('verified catalog install', () => {
       await writeFile(join(context.directory, hash), 'torn');
       await expect(chain.generate(request)).rejects.toThrow();
       expect(calls).toBe(1);
+      expect(createProviderDraftStore(db.db).stage(definition, { catalogManaged: true }).kind).toBe(
+        'created',
+      );
+      const providerUuid = randomUUID();
+      db.sqlite
+        .prepare(
+          'INSERT INTO operator_provider_identities (id, provider_slug, created_at) VALUES (?, ?, ?)',
+        )
+        .run(providerUuid, definition.id, clock);
+      const price = complete.bundle.prices[0];
+      if (price === undefined) throw new Error('Missing tariff fixture.');
+      const managed = { ...common, providerUuid, catalogManaged: true };
+      createRoutePriceOverrideStore(db.db).replace(
+        approvedPriceScope(managed, request.model),
+        price,
+        undefined,
+        clock,
+        () => undefined,
+      );
+      const runtime = {
+        directory,
+        ownerScopeSha256: holder,
+        clock: () => clock,
+        uptimeMs: () => elapsed,
+        catalogProfile: profile,
+        transport,
+      };
+      const withOperatorTariff = createGovernedRouteAdapter(managed, request.model, runtime);
+      if (withOperatorTariff === undefined) throw new Error('Missing catalog-managed adapter.');
+      const modelChain = (provider: typeof adapter) =>
+        new FallbackChain([{ provider, model: request.model, maxAttempts: 1 }], {
+          keyFor: () => '',
+          sleep: () => Promise.resolve(),
+        });
+      await expect(modelChain(withOperatorTariff).generate(request)).rejects.toThrow();
+      expect(calls).toBe(1);
+
+      const independent = { ...definition, id: 'independent-account' };
+      const independentRoute = providerRouteCoordinates(independent, 'default');
+      const independentReview = prepareProviderRouteReview(independent, 'default');
+      if (independentRoute === undefined || independentReview === undefined)
+        throw new Error('Missing independent route.');
+      const standalone = createGovernedRouteAdapter(
+        {
+          ...common,
+          definition: independent,
+          route: independentRoute,
+          routeKey: independentReview.routeKey,
+        },
+        request.model,
+        runtime,
+      );
+      if (standalone === undefined) throw new Error('Missing independent adapter.');
+      await expect(modelChain(standalone).generate(request)).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'ready' }],
+      });
+      expect(calls).toBe(2);
       await expect(updateSignedCatalog(context, source)).resolves.toMatchObject({ manifestSha256 });
       expect(lastValidator).toBeUndefined();
     } finally {

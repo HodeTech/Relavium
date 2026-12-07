@@ -155,7 +155,7 @@ function statusAfter(report: RefreshReport): CatalogStatus {
   const failed = report.providers.filter((entry) => entry.status === 'failed');
   if (failed.length === 0) {
     const unsupported = report.providers.filter((entry) => entry.status === 'skipped-unsupported');
-    return unsupported.length > 0 && !report.providers.some(({ status }) => status === 'refreshed')
+    return unsupported.length > 0
       ? { kind: 'skipped', providers: [...new Set(unsupported.map(({ provider }) => provider))] }
       : { kind: 'idle' };
   }
@@ -171,8 +171,11 @@ function statusAfter(report: RefreshReport): CatalogStatus {
     retryProviders: failed
       .filter((entry) => entry.reason === 'registration-changed')
       .map((entry) => entry.provider),
-    unsupportedProviders: failed
-      .filter((entry) => entry.reason === 'unsupported-endpoint')
+    unsupportedProviders: report.providers
+      .filter(
+        (entry) =>
+          entry.status === 'skipped-unsupported' || entry.reason === 'unsupported-endpoint',
+      )
       .map((entry) => entry.provider),
   };
 }
@@ -279,6 +282,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   const first = inForce === undefined ? undefined : readCatalog(models);
   let view: CatalogView = first ?? { entries: [], refreshedAt: undefined };
   let viewIndex = 0;
+  let lastCompletedCheck: number | undefined;
   let refreshing = false;
   let automaticRefresh = false;
   let checkRequested = false;
@@ -326,7 +330,11 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       context.setContent(MODELS_STEP.model, MODELS_READ_FAILED);
       return;
     }
-    view = read;
+    const refreshedAt =
+      lastCompletedCheck === undefined
+        ? read.refreshedAt
+        : Math.max(read.refreshedAt ?? lastCompletedCheck, lastCompletedCheck);
+    view = { ...read, refreshedAt };
     context.setContent(MODELS_STEP.model, listed(status));
   };
 
@@ -388,10 +396,27 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       port.workOwner,
       async () => {
         await macrotask();
-        const report = await refresh(context.signal);
+        if (context.signal.aborted) {
+          refreshing = false;
+          return;
+        }
+        let report: RefreshReport | undefined;
+        try {
+          report = await refresh(context.signal);
+        } catch (cause) {
+          refreshing = false;
+          if (context.signal.aborted && cause === context.signal.reason) return;
+          throw cause;
+        }
         refreshing = false;
-        if (report !== undefined) reload(context, statusAfter(report));
-        else if (!context.signal.aborted)
+        if (report !== undefined) {
+          if (
+            !context.signal.aborted &&
+            report.providers.some(({ status }) => status === 'refreshed')
+          )
+            lastCompletedCheck = now();
+          reload(context, statusAfter(report));
+        } else if (!context.signal.aborted)
           context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
         beginRequestedCheck();
       },
@@ -401,7 +426,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         refreshing = false;
         if (!context.signal.aborted) {
           context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
-          if (!shown) context.notify('Account check failed. The last model list was kept.');
+          if (!shown) context.notify('The account check could not finish.');
         }
         beginRequestedCheck();
       },
@@ -430,8 +455,14 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
             creditVerificationRequired === true && hidden !== true,
         )
       : undefined;
+  const firstAvailable =
+    inForce?.current === undefined
+      ? view.entries.find(({ available, hidden }) => available && hidden !== true)
+      : undefined;
   const initialEntry =
-    marked?.available === true && marked.hidden !== true ? marked : pendingCredit;
+    marked?.available === true && marked.hidden !== true
+      ? marked
+      : (firstAvailable ?? pendingCredit);
   const initialRow = initialEntry === undefined ? MODELS_REFRESH_ROW : modelRowId(initialEntry);
   const repairHint = (): string =>
     port.surface === 'standalone-chat'
@@ -496,21 +527,17 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
             content: {
               kind: 'report',
               page: true,
-              lines: [
-                ...detailsLines(entry),
-                ...(repair && models.repairConnection === undefined
-                  ? wrapRows(repairHint(), 56)
-                  : []),
-              ],
+              lines: [...detailsLines(entry), ...(repair ? wrapRows(repairHint(), 56) : [])],
             },
             controls: [
-              { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
-              { key: 'h', verb: entry.hidden === true ? 'show' : 'hide' },
-              { key: 'a', verb: 'alias' },
               ...(repair && models.repairConnection !== undefined
                 ? [{ key: 'p', verb: 'providers' }]
                 : []),
+              { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
+              { key: 'h', verb: entry.hidden === true ? 'show' : 'hide' },
+              { key: 'a', verb: 'alias' },
             ],
+            ...(repair && models.repairConnection !== undefined ? { legendKeep: ['p'] } : {}),
           },
           {
             name: 'Alias',
@@ -740,7 +767,23 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       apply: (context, values) => {
         const picked = chosen;
         if (picked === undefined || !picked.entry.available || picked.entry.hidden === true) return;
-        const choice = choiceOf(picked.entry, values);
+        const current = readCatalog(models)?.entries.find(
+          (entry) => modelRowId(entry) === modelRowId(picked.entry),
+        );
+        const choice = current === undefined ? undefined : choiceOf(current, values);
+        if (
+          current?.available !== true ||
+          current.hidden === true ||
+          current.deployment?.routeKey !== picked.entry.deployment?.routeKey ||
+          choice === undefined ||
+          choice.reasoningEffort !== choiceOf(picked.entry, values).reasoningEffort
+        ) {
+          chosen = undefined;
+          reload(context, { kind: 'idle' });
+          context.goToStep(MODELS_STEP.model);
+          context.notify('Model availability changed. Choose a current model and effort.');
+          return;
+        }
         // With no tier in force (the provider's own default) the form opens on a stand-in tier; for ANOTHER model the tier the form shows is
         // the one that applies (ADR-0066 §6), but for the model in force a stand-in left alone changes nothing, and must not be said as a tier.
         const standIn =

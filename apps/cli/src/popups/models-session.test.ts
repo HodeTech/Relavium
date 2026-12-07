@@ -34,6 +34,7 @@ import {
   MODELS_REFRESH_ROW,
   MODELS_SETTINGS_FAILED,
   MODELS_VIEW_ROW,
+  modelRowId,
 } from './models-popup.js';
 
 /** Open `/models` over `fake`, let the popup appear and its settle pass. */
@@ -340,6 +341,32 @@ describe('the refresh (popup work; the list keeps its rows meanwhile)', () => {
     if (content?.kind === 'list') expect(content.heading?.text).not.toContain('refreshing');
   });
 
+  it('closing a pending account check cancels only the picker work', async () => {
+    const fake = fakeModels();
+    const rig = modelsRig({
+      ...fake.member,
+      refreshIfStale: () => Promise.resolve(undefined),
+      refresh: (signal) =>
+        new Promise((_done, fail) => {
+          if (signal?.aborted === true) {
+            fail(signal.reason);
+          } else {
+            signal?.addEventListener('abort', () => fail(signal.reason), { once: true });
+          }
+        }),
+    });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    await settleWork();
+    highlight(rig, MODELS_REFRESH_ROW);
+    rig.press('', ENTER);
+    await settleWork();
+    rig.press('', ESC);
+    await settleWork();
+    expect(rig.step()).toBeUndefined();
+    expect(rig.failures).toEqual([]);
+  });
+
   it('`Enter` on the refresh row refreshes every provider (the list stays on its first step, saying so), one refresh at a time', async () => {
     const fake = fakeModels();
     const rig = opened(fake);
@@ -389,6 +416,32 @@ describe('the steps', () => {
     expect(fake.switched).toEqual([]);
     expect(fake.saved).toEqual([]);
     expect(rig.announced).toEqual([]);
+  });
+
+  it('focuses the first available model when no model is set', () => {
+    const unavailable = { ...model('early', 'evren'), available: false, routeId: 'default' };
+    const available = { ...model('ready', 'evren'), routeId: 'default' };
+    const rig = opened(
+      fakeModels({ scope: 'home', current: undefined, entries: [unavailable, available] }),
+    );
+    expect(rig.step()?.highlighted).toBe(modelRowId(available));
+    rig.press('', ENTER);
+    expect(rig.step()?.content?.kind).toBe('form');
+  });
+
+  it('returns to the list when a route loses access while its selection is open', () => {
+    const fake = fakeModels();
+    const rig = opened(fake);
+    highlight(rig, OPENAI);
+    rig.press('', ENTER);
+    rig.settle();
+    fake.setEntries([
+      model(OPENAI, 'openai', { available: false, unavailableReason: 'not-on-key' }),
+    ]);
+    rig.press('', ENTER);
+    expect(rig.step()?.index).toBe(0);
+    expect(fake.switched).toEqual([]);
+    expect(fake.saved).toEqual([]);
   });
 
   it('a form entered again opens on its initial options: a scope or tier left on it for another model is not carried over', () => {

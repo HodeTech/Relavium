@@ -91,6 +91,7 @@ export interface AdmittedProviderRoute {
   readonly operation: Operation;
   readonly route: ProviderRouteCoordinates;
   readonly definition: ProviderDefinitionV1;
+  readonly catalogManaged?: boolean;
   readonly discovery: ProviderDefinitionV1['discovery'];
   readonly limits: ProviderDefinitionV1['limits'];
   readonly providerUuid: string;
@@ -367,6 +368,7 @@ export function admitProviderRoute(
     operation: input.operation,
     route,
     definition: draft.definition,
+    catalogManaged: draft.catalogManaged,
     discovery: providerRouteDiscovery(draft.definition, route.route),
     limits: declared?.limits,
     providerUuid,
