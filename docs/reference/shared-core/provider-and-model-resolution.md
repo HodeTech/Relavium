@@ -543,7 +543,7 @@ through governed evidence. [DeepSeek published prices](https://api-docs.deepseek
 |---|---|
 | Qualified price and compatible policy | Reserve in the matching cap unit and record the effective price basis. Release the reservation on provable pre-dispatch abort. Settle with complete usage, or transfer applicable reserved exposure to the uncertain ledger on an unknown outcome. |
 | Missing price or meter, unsupported currency, stale strict view | Refuse when a compatible financial cap or strict policy is in effect. Report the concrete gap. A local draft may still be validated and a read-only account check may be available. |
-| Explicit non-strict, uncapped exception | Permit only an exact provider/model/route invocation grant with max requests, total input/output token allowances and deadline. Decrement before each permitted attempt. One dynamic fallback cannot consume another route's grant. An effect with potential charges remains uncertain without supported evidence. |
+| Authorized uncapped BYOK | Admit an otherwise authorized request on a qualified protocol with the normal credential, model, transport, request-bound and egress checks. The provider's terms govern acceptance. Missing pricing or telemetry and a reported zero balance are observations. Record the attempt and the available usage or cost evidence. A configured financial cap or strict policy still refuses unbounded spending. [ADR-0208](../../decisions/0208-provider-account-limits-govern-uncapped-byok.md) |
 | Verified local, plan or free classification | Use a separately approved class grant and configured operational limits. An expired promotion or an unproven plan moves to missing billing until qualified again. |
 | Credits | Use the matching provider/account/unit cap and durable reservations. USD totals and native credit totals remain separate. Unknown required meters or a mismatched account policy refuse credit egress. A USD-only workflow has no credit allowance. |
 | Outcome unknown after dispatch | Suppress automatic retry and fallback for that attempt. Display the pending or uncertain result. A qualified status request has its own route guard and operation budget. |
@@ -592,13 +592,12 @@ aggregates can enforce the input limit without inferring a cache split. Invalid,
 contradictory and interrupted evidence stays uncertain. A complete usage receipt
 is required for metered settlement.
 
-For an uncapped text invocation without a reliable rate, use
-`unpriced_grant = { model = "exact-model-id", max_input_tokens = 1024,
-max_output_tokens = 256 }` in the reviewed binding. The grant follows the
-binding expiry and allows one native request with tools disabled. A proven
-unsent attempt releases its claim. Once dispatched, the grant cannot be
-used again and the cost stays unverified. A financial cap, strict pricing,
-or a signed withdrawal refuses the grant before dispatch.
+Authorized uncapped text uses normal deployment admission and records
+unverified cost when a reliable rate is unavailable. Existing
+`unpriced_grant` bindings and their durable records remain readable. A
+configured legacy one-invocation policy retains its own accounting semantics.
+A financial cap, strict pricing or a signed withdrawal still controls
+admission before dispatch.
 
 - Normalize USD into Relavium's integer microcents with conservative upward
   rounding for reservation. Pin applicable time, context, modalities, cache and
@@ -608,21 +607,19 @@ or a signed withdrawal refuses the grant before dispatch.
   same admitted basis. Unknown counters or incomplete usage remain explicit
   under [ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md).
 - A finite monetary cap or strict policy refuses a route whose required spending
-  cannot be bounded in the applicable unit. For non-strict, otherwise uncapped
-  runs, an operator may grant a narrow one-invocation exception after seeing
-  its limits and estimated exposure. It is bound to the route and operation and
-  enforced with maximum admitted requests and tokens. It never satisfies a
-  currency cap. Headless automation needs an equivalent operator-owned,
-  invocation-specific finite policy or returns actionable failure before egress.
-  Workflow data, fallback and chat mode confer no such grant.
+  cannot be bounded in the applicable unit. Headless automation needs the
+  existing authority for its deployment. With that authority and no financial
+  cap or strict pricing policy, missing pricing or account telemetry leaves
+  ordinary admission available. Workflow data, fallback and chat mode use
+  the deployment authority already granted to their caller.
 - Credit limits are provider/account scoped and use a named unit with a declared
   decimal precision. Reserve the worst-case amount and settle only against
   supported usage with explicit uncertain cost for a possibly billed attempt.
   Use an enforced aggregate cap for concurrent attempts. A credit provider without
-  a verified rate/meter implementation may be listed and diagnosed. Its generation
-  route stays inactive under MVP-9 admission. No USD conversion or free promotion
-  is inferred. Verified free, plan and local billing each carry their distinct
-  evidence and receive an explicit operator grant before use.
+  a verified rate/meter implementation may serve qualified uncapped requests
+  under its own terms. Budgeted credit requests require an enforceable rate and
+  metering. Verified free, plan and local billing each carry their distinct
+  evidence for qualified settlement.
 - Freeze the workflow price view for each run while retaining the actual
   effective time/usage curve for future attempts. Chat may adopt only a
   conservatively higher accepted basis at a turn boundary with a new recorded
@@ -639,9 +636,45 @@ or a signed withdrawal refuses the grant before dispatch.
   effective basis, or a stable reference to retained immutable basis data,
   sufficient for explanation after refresh, deletion and retention. Store no
   credential reference or request content in that audit projection.
-- Route results with unknown completion or billing state fail visibly without
-  automatic repeat or fallback. A protocol-specific status query belongs to an
-  explicit supported operation on the same approved provider.
+- A completed uncapped request may have unverified billing. An ambiguous
+  dispatch outcome remains uncertain without automatic repeat or fallback.
+  A protocol-specific status query uses an explicit supported operation on
+  the same approved provider.
+
+### Provider account observations
+
+Use documented, reviewed read-only endpoints on the approved destination.
+Route and credential guards, DNS and address policy, cancellation and bounded
+response parsing apply. Model output and workflow data have no authority to
+choose account endpoints. Retain normalized values in the provider's native
+unit with their account or route scope and observation time. Only show a reset
+time when the provider reports one. Keep native credit and USD separate unless
+an approved conversion exists. Account values live outside the model catalog.
+
+Scope cached facts to the provider, approved route and current credential
+binding. Credential or approval changes retire the old observation. Display
+age or staleness and offer an explicit refresh. On failure retain the last valid
+observation or show the unavailable state. Keep account reads off the dispatch
+path. A cached zero or exhausted quota is informational. A current provider
+refusal supplies the actionable account outcome. Log only bounded error
+categories and safe facts. Raw account payloads and secrets stay in the host.
+
+### Usage and account outcomes
+
+| Evidence | Display and persistence |
+|---|---|
+| Measured usage | Record the counters the provider actually supplied, with their native quantity and scope. |
+| Catalog-derived estimate | Label the effective rate, calculation basis and estimate independently from collected charges. |
+| Provider-settled charge | Show the verified collected amount in its native unit, including a verified zero. |
+| Unknown or partial | Retain the observed fields and mark the remaining amount or usage unavailable. Each dispatched attempt retains a durable usage identity. Settlement is idempotent. |
+
+Show an informational billing line in connection or usage details when a new
+route or credential has unverified costs. A quota or credit refusal offers an
+account remedy without an automatic retry for that refusal. A temporary
+throttle follows the existing retry policy. Authentication errors direct the
+operator to the credential. A post-dispatch unknown outcome keeps its
+uncertainty and stops automatic repeat or fallback. A reported or cached zero
+balance is an observation for an otherwise permitted request.
 
 ## Protocol and migration evidence
 

@@ -231,7 +231,7 @@ flowchart TD
 | 0185 | [Confine eligible commands from the current project](0185-confine-eligible-commands-from-the-current-project.md) | Accepted, amended by 0189 | 2026-12-04 |
 | 0186 | [Provider identities resolve to approved routes](0186-provider-identities-resolve-to-approved-routes.md) | Accepted | 2026-12-04 |
 | 0187 | [The model catalog is separately published and verified](0187-model-catalog-is-independently-published-and-verified.md) | Accepted | 2026-12-04 |
-| 0188 | [Model spend uses the approved route and records its basis](0188-model-spend-uses-the-approved-route-and-records-its-basis.md) | Accepted | 2026-12-04 |
+| 0188 | [Model spend uses the approved route and records its basis](0188-model-spend-uses-the-approved-route-and-records-its-basis.md) | Accepted, amended by [0208](0208-provider-account-limits-govern-uncapped-byok.md) | 2026-12-04 |
 | 0189 | [Enable the first current-project Node confinement profile](0189-enable-the-first-current-project-node-confinement-profile.md) | Accepted | 2026-12-04 |
 | 0190 | [Skills use the slash picker and reviewed imports](0190-skills-use-the-slash-picker-and-reviewed-imports.md) | Accepted | 2026-12-04 |
 | 0191 | [Settings controls automatic context compaction](0191-settings-controls-automatic-context-compaction.md) | Accepted | 2026-12-04 |
@@ -251,7 +251,7 @@ flowchart TD
 | 0205 | [Relavium ships a product-owned built-in skill library](0205-relavium-ships-a-product-owned-built-in-skill-library.md) | Accepted; amends 0152 | 2026-12-06 |
 | 0206 | [Node 22 compatibility is verified in two tiers](0206-node-22-compatibility-is-verified-in-two-tiers.md) | Accepted | 2026-12-06 |
 | 0207 | [Personal chats can use a bounded provider allowance](0207-personal-chats-can-use-a-bounded-provider-allowance.md) | Withdrawn in favor of [0208](0208-provider-account-limits-govern-uncapped-byok.md) | 2026-12-07 |
-| 0208 | [Provider account limits govern uncapped BYOK](0208-provider-account-limits-govern-uncapped-byok.md) | Proposed | 2026-12-07 |
+| 0208 | [Provider account limits govern uncapped BYOK](0208-provider-account-limits-govern-uncapped-byok.md) | Accepted | 2026-12-07 |
 
 ## Creating a new ADR
 

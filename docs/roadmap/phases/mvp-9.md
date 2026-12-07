@@ -766,7 +766,7 @@ Account checks and model browsers now intersect observations with the published
 deployment list. The terminal fixture leaves extra account-only IDs out of the
 five EVREN rows, including when reopening a saved connection. The quota
 diagnostic distinguishes a known account refusal from an uncertain request
-outcome. The proposed [ADR-0208](../../decisions/0208-provider-account-limits-govern-uncapped-byok.md)
+outcome. [ADR-0208](../../decisions/0208-provider-account-limits-govern-uncapped-byok.md)
 tracks provider-governed admission and account information for uncapped BYOK.
 
 #### Provider-managed allowance follow-up
@@ -776,7 +776,7 @@ tracks provider-governed admission and account information for uncapped BYOK.
   setup, default selection and resumed chat. A verified pricing basis retains
   its existing reservation and settlement paths. An authorized uncapped route
   with incomplete accounting can return a response with unverified cost once
-  ADR-0208 is accepted and the route's protocol is qualified. Test the same
+  the route's protocol is qualified. Test the same
   one-shot, automation and chat requests with and without explicit spend policy.
 - **Account facts.** Put account information on the connection using read-only,
   reviewed provider endpoints. Cache safe observations by provider, approved

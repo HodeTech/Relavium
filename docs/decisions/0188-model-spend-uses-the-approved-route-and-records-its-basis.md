@@ -7,6 +7,10 @@
 > **Accepted 2026-12-06.** Adopt the route-scoped spending and provenance policy below.
 > Runtime enablement follows the staged qualification in the MVP-9 plan.
 
+> **Amended 2026-12-07.** [ADR-0208](0208-provider-account-limits-govern-uncapped-byok.md)
+> amends the uncapped admission rule below. The reservation, settlement, basis,
+> strict-cap and credit rules stand. The historical body is preserved.
+
 ## Context
 
 Model-only prices can associate an estimate with the wrong deployment. Discovery
