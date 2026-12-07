@@ -4306,7 +4306,12 @@ workflow:
 
     type(props, 'first');
     props.controller.handleKey('', ENTER);
-    await flush();
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('chat'), {
+      timeout: WAIT_MS,
+    });
+    await vi.waitFor(() => expect(props.controller.getSnapshot().submitBusy).toBe(false), {
+      timeout: WAIT_MS,
+    });
     const sessionId = props.controller.getSnapshot().session?.sessionId ?? '';
     expect(sessionId).not.toBe('');
 
@@ -4325,7 +4330,9 @@ workflow:
 
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
-    await flush();
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'), {
+      timeout: WAIT_MS,
+    });
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     expect(await drivePromise).toBe(EXIT_CODES.success);
