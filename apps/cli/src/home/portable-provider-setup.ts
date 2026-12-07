@@ -28,7 +28,6 @@ import {
   type ReviewedModelDeployment,
 } from '@relavium/shared/provider-definition';
 
-import { ConfigError } from '../config/errors.js';
 import { globalConfigDir } from '../config/paths.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
@@ -73,6 +72,7 @@ import {
 } from '../providers/local-provider-presence.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import {
+  draftRegistryState,
   providerKeyRegistryScope,
   sameRegistry,
   type DraftRegistryState,
@@ -196,7 +196,14 @@ export const MANAGE_PROVIDER_CONNECTIONS = '\u0000manage-provider-connections';
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
   const catalogProfile = () => catalogChannelProfile('stable', ports.catalogMirror?.());
-  const list = () => readConnectionInventory(ports.db, ports.now());
+  const list = () => {
+    const registry = draftRegistryState(directory);
+    return readConnectionInventory(
+      ports.db,
+      ports.now(),
+      registry.kind === 'regular' ? providerKeyRegistryScope(registry) : undefined,
+    );
+  };
   let refreshedDirectory:
     | {
         readonly mirror: string | undefined;
@@ -732,6 +739,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       const saved = drafts.inspect(id);
       if (saved === undefined) return stage(definition, ui) === undefined ? undefined : definition;
       const { state, revision } = saved.lifecycle;
+      if (state === 'removed') {
+        const archived = list().find(({ name }) => name === id);
+        if (
+          (archived?.hasKey === true || archived?.cleanupPending === true) &&
+          !(await removeConnection(id, definition.name, ui))
+        )
+          return undefined;
+      }
       if (state === 'removed' || state === 'disabled')
         return (await replaceDefinition(
           saved.draft,
@@ -759,7 +774,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       return undefined;
     }
     const row = editorialDirectory().find((candidate) => candidate.id === id);
-    if (row === undefined) return undefined;
+    if (row === undefined) {
+      ui.flow.note('This provider has no connection offer in the current catalog.');
+      return undefined;
+    }
     await ui.prompt.select({
       message: row.name,
       details: [
@@ -778,7 +796,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
 
   const browseCatalog = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
     ui.flow.busy('Reading the provider directory');
-    const savedConnections = new Map(list().map(({ name, state }) => [name, state]));
+    const savedConnections = new Map(list().map((connection) => [connection.name, connection]));
     const entries = (await catalogRows(ui.signal)).sort(
       (first, second) => Number(second.ready) - Number(first.ready),
     );
@@ -796,17 +814,23 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const text = query.trim().toLowerCase();
         const options = entries
           .filter(({ id, name }) => `${id} ${name}`.toLowerCase().includes(text))
-          .map(({ id, name, ready }) => ({
-            value: id,
-            label: name,
-            hint: !ready
-              ? 'Setup pending'
-              : savedConnections.get(id) === 'removed' || savedConnections.get(id) === 'disabled'
-                ? 'Reconnect'
-                : savedConnections.has(id)
-                  ? 'Saved connection'
-                  : 'Ready to connect',
-          }));
+          .map(({ id, name, ready }) => {
+            const saved = savedConnections.get(id);
+            const cleanup = saved?.state === 'removed' && (saved.hasKey || saved.cleanupPending);
+            return {
+              value: id,
+              label: name,
+              hint: !ready
+                ? 'Setup pending'
+                : cleanup
+                  ? 'Finish removing saved keys'
+                  : saved?.state === 'disabled'
+                    ? 'Reconnect'
+                    : saved?.state === 'enabled'
+                      ? 'Saved connection'
+                      : 'Ready to connect',
+            };
+          });
         const page = (offset: number) =>
           Promise.resolve({
             options: options.slice(offset, offset + NATIVE_PICKER_PAGE_SIZE),
@@ -1337,11 +1361,55 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     return result;
   };
 
+  const removeConnection = async (provider: string, name: string, ui: PortableProviderPrompt) => {
+    const result = await changeProviderLifecycle(
+      directory,
+      provider,
+      'removed',
+      async () => {
+        const answer = await ui.prompt.select({
+          message: `Remove ${name} and its saved keys?`,
+          details: [lifecycleEffect.removed],
+          options: [
+            { value: 'cancel', label: 'Keep connection' },
+            { value: 'remove', label: 'Remove connection and keys', guarded: true },
+          ],
+          initialValue: 'cancel',
+          escape: 'back',
+        });
+        return answer === 'remove';
+      },
+      ui.assertAdmitting,
+      () => ui.flow.committedNote?.('Connection removed. Checking saved key cleanup.'),
+    );
+    if (result.kind === 'cancelled' || ui.signal.aborted) return false;
+    const saved = result.kind === 'saved';
+    const pending = saved && 'cleanupPending' in result && result.cleanupPending;
+    await ui.prompt.select({
+      message: saved
+        ? pending
+          ? `${name} removal needs attention`
+          : `${name} removed`
+        : 'Connection removal needs attention',
+      details: saved
+        ? pending
+          ? [
+              'The connection is inactive. Unlock the OS keychain and retry removal to clear the remaining keys.',
+            ]
+          : ['Saved API keys cleared. You can set up the provider again from the catalog.']
+        : [lifecycleRepair[result.kind]],
+      options: [{ value: 'done', label: 'Done' }],
+      escape: 'back',
+    });
+    return saved && !pending;
+  };
+
   const manageRoute = async (
     provider: string,
     route: string,
     ui: PortableProviderPrompt,
     removed: boolean,
+    managedByCatalog: boolean,
   ): Promise<OnboardingDefaultResult | undefined> => {
     for (;;) {
       if (ui.signal.aborted) return;
@@ -1354,7 +1422,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                 { value: 'review', label: 'Review destination' },
                 { value: 'key', label: 'Save or replace API key' },
                 { value: 'refresh', label: 'Refresh account models' },
-                { value: 'add_model', label: 'Add model by ID' },
+                ...(managedByCatalog
+                  ? []
+                  : [{ value: 'add_model', label: 'Add local model by ID' }]),
                 { value: 'default', label: 'Choose a default model' },
               ]),
           { value: 'remove_key', label: 'Remove API key' },
@@ -1621,16 +1691,20 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       if (choice === MANAGE_PROVIDER_CONNECTIONS) {
         const selected = await ui.prompt.select({
           message: 'Saved connections',
-          options: list().map(({ name, displayName, routes, state }) => ({
-            value: name,
-            label: displayName,
-            hint:
-              state === 'enabled'
-                ? `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`
-                : state === 'disabled'
-                  ? 'Disabled'
-                  : 'Removed',
-          })),
+          options: list()
+            .filter(({ state, hasKey, hasCurrentKey, cleanupPending }) =>
+              state === 'removed' ? hasKey || cleanupPending : !hasCurrentKey,
+            )
+            .map(({ name, displayName, routes, state }) => ({
+              value: name,
+              label: displayName,
+              hint:
+                state === 'enabled'
+                  ? `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`
+                  : state === 'disabled'
+                    ? 'Disabled'
+                    : 'Removed',
+            })),
           escape: 'back',
         });
         if (typeof selected !== 'string') return undefined;
@@ -1682,16 +1756,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ui.flow.note('That provider is no longer in the registry.');
         return;
       }
-      let canReconnect = false;
-      if (connection.state !== 'enabled') {
-        try {
-          canReconnect = catalogDefinition(await readOffers(ui.signal), provider) !== undefined;
-        } catch (error) {
-          // A catalog setting must not hide a local credential revocation.
-          if (!(error instanceof ConfigError)) throw error;
-        }
-      }
-      ui.assertAdmitting();
+      const bundled = bundledOffer(provider);
+      const stored = createProviderDraftStore(ports.db, ports.now).get(provider);
+      const managedByCatalog =
+        bundled !== undefined &&
+        stored !== undefined &&
+        canonicalJson(bundled) === canonicalJson(stored.definition);
       const selectConnectionAction = () =>
         ui.prompt.select({
           message: connection.displayName,
@@ -1701,9 +1771,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
               label: entry.id === 'default' ? 'Manage connection' : entry.id,
               hint: connectionRouteLabel(entry.state),
             })),
-            ...(canReconnect
-              ? [{ value: '\u0000reconnect', label: 'Reconnect from catalog' }]
-              : []),
+            {
+              value: '\u0000reconnect',
+              label: connection.state === 'enabled' ? 'Review catalog setup' : 'Find catalog setup',
+            },
             ...(connection.routes.length === 1
               ? [
                   {
@@ -1720,16 +1791,20 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             })),
             { value: '\u0000export', label: 'Export definition' },
             ...(connection.state === 'removed'
-              ? []
+              ? connection.hasKey || connection.cleanupPending
+                ? [{ value: '\u0000remove', label: 'Finish removing saved keys' }]
+                : []
               : [
                   connection.state === 'disabled'
                     ? { value: '\u0000enable', label: 'Enable provider' }
                     : { value: '\u0000disable', label: 'Disable provider' },
-                  { value: '\u0000replace', label: 'Import an updated definition' },
+                  ...(managedByCatalog
+                    ? []
+                    : [{ value: '\u0000replace', label: 'Import local definition changes' }]),
                   {
                     value: '\u0000remove',
-                    label: 'Remove connection',
-                    hint: 'Keeps run history and saved keys',
+                    label: 'Remove connection and keys',
+                    hint: 'Keeps past runs',
                   },
                 ]),
           ],
@@ -1760,14 +1835,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         await importRevision(provider, ui);
         return undefined;
       }
+      if (route === '\u0000remove') {
+        await removeConnection(provider, connection.displayName, ui);
+        return undefined;
+      }
       const target =
-        route === '\u0000enable'
-          ? 'enabled'
-          : route === '\u0000disable'
-            ? 'disabled'
-            : route === '\u0000remove'
-              ? 'removed'
-              : undefined;
+        route === '\u0000enable' ? 'enabled' : route === '\u0000disable' ? 'disabled' : undefined;
       if (target !== undefined) {
         const result = await changeProviderLifecycle(
           directory,
@@ -1797,7 +1870,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         return undefined;
       }
       if (typeof route === 'string')
-        return manageRoute(provider, route, ui, connection.state === 'removed');
+        return manageRoute(provider, route, ui, connection.state === 'removed', managedByCatalog);
       return undefined;
     }, ui.flow);
 

@@ -12,22 +12,31 @@ export function claimProviderKeys(
   directory: string,
   lifetime: CommandLifetime | undefined,
   verifyRegistry: () => boolean,
+  nativeAccount?: 'openai' | 'anthropic' | 'gemini' | 'deepseek',
 ) {
-  const path = join(directory, 'provider-key-custody.lock');
+  const path = join(
+    directory,
+    nativeAccount === undefined
+      ? 'provider-key-custody.lock'
+      : `native-${nativeAccount}-custody.lock`,
+  );
   const uid = process.geteuid?.();
+  // The native claim uses the OS account's validated profile directory on Windows.
+  const windowsProfile = nativeAccount !== undefined && process.platform === 'win32';
   const privateFile = () => {
     const checked = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    return uid !== undefined &&
-      checked !== undefined &&
+    return checked !== undefined &&
       isRegistryFile(checked) &&
-      checked.uid === BigInt(uid) &&
-      (checked.mode & 0o7777n) === BigInt(FILE_MODE) &&
+      (windowsProfile ||
+        (uid !== undefined &&
+          checked.uid === BigInt(uid) &&
+          (checked.mode & 0o7777n) === BigInt(FILE_MODE))) &&
       checked.size === 0n
       ? checked
       : undefined;
   };
   const unavailable = { kind: 'unavailable' } as const;
-  if (!verifyRegistry() || uid === undefined) return unavailable;
+  if (!verifyRegistry() || (uid === undefined && !windowsProfile)) return unavailable;
   let identity = privateFile();
   if (identity === undefined) {
     try {

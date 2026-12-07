@@ -13,6 +13,7 @@ import {
   type BuiltInProviderId,
 } from '@relavium/llm';
 
+import { CliError } from '../process/cli-error.js';
 import { keyHint } from './providers.js';
 
 /**
@@ -350,6 +351,17 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
             meta.baseUrl,
           );
           if (conflict !== undefined) return conflict;
+          // The implicit connection may have been removed while listing was in flight.
+          // Do not recreate it using an observation made with a different credential.
+          if (current === undefined) {
+            try {
+              if (deps.keyFor(id) !== key) return { provider: id, status: 'skipped-no-key' };
+            } catch (error) {
+              if (error instanceof CliError && error.code === 'invalid_invocation')
+                return { provider: id, status: 'skipped-no-key' };
+              throw error;
+            }
+          }
           // A registered connection owns its address and credentials. Only bootstrap the implicit
           // built-in row when none was present at discovery or at commit.
           const providerUuid =

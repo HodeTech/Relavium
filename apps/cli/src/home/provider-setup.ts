@@ -42,6 +42,8 @@ import {
   type SetupSurface,
 } from '../onboarding/setup-notes.js';
 import { ProviderRouteAdmissionError } from '../providers/approved-route.js';
+import { removeNativeProviderKey } from '../providers/native-provider-key.js';
+import { KeychainUnavailableError } from '../secrets/keychain.js';
 import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { framedFlow, type FramedDone, type FramedFlow } from './framed-flow.js';
 import {
@@ -84,6 +86,7 @@ export interface ProviderSetupDeps {
     assertAdmitting: () => void,
   ) => Promise<ConfigWriteResult>;
   readonly wizard: Omit<OnboardingDeps, 'resolver' | 'initialProvider'>;
+  readonly archiveNativeConnection?: (id: BuiltInProviderId) => void;
   readonly portable?: ReturnType<typeof createPortableProviderSetup>;
   /**
    * Draw the setup as the Home's `/providers` POPUP (ADR-0148 §1, ADR-0146 §6): the rail `Provider · Key · Done`, `Esc` steps back, a persistent
@@ -427,6 +430,10 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       exit: StepExit = fromList,
     ): Promise<ProviderSetupOutcome | Back> {
       assertAdmitting();
+      if (id !== undefined && deps.resolver.endpointCurrent?.(id) === false) {
+        flow.note('This API address changed. Reopen Relavium before entering a key.');
+        return NATIVE_PROMPT_BACK;
+      }
       const down = keychainDown()
         ? (id ??
           observations.find(({ availability }) => availability.keychainHealth === 'unavailable')
@@ -490,16 +497,48 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     const pickFromList = (previous: string | undefined) => {
       const connections = deps.portable?.list() ?? [];
       const prompts = firstRun ? skipEntry : entry;
-      const pendingEnvironmentProvider = observations.find(
-        ({ availability }) => availability.status === 'present-standard-not-allowed',
-      )?.id;
-      const selected =
-        previous ?? pendingEnvironmentProvider ?? (firstRun ? observations[0]?.id : undefined);
+      const native = observations.filter(
+        ({ id, availability }) =>
+          deps.portable === undefined ||
+          availability.status === 'usable' ||
+          availability.status === 'present-standard-not-allowed' ||
+          deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined,
+      );
+      const connected = connections.filter(({ hasCurrentKey }) => hasCurrentKey);
+      const hasActive =
+        connected.length > 0 || native.some(({ availability }) => availability.status === 'usable');
+      const pendingEnvironmentProvider = hasActive
+        ? undefined
+        : native.find(({ availability }) => availability.status === 'present-standard-not-allowed')
+            ?.id;
+      const selected = previous ?? pendingEnvironmentProvider;
+      const nativeOption = ({ id, availability }: Observation) => ({
+        value: id,
+        label: KNOWN_PROVIDERS[id].displayName,
+        hint: providerRowHint(availability),
+      });
+      const activeNative =
+        deps.portable === undefined
+          ? native
+          : native.filter(({ availability }) => availability.status === 'usable');
+      const needsAttention =
+        deps.portable === undefined
+          ? []
+          : native.filter(({ availability }) => availability.status !== 'usable');
+      const saved = connections.filter(({ state, hasKey, hasCurrentKey, cleanupPending }) =>
+        state === 'removed' ? hasKey || cleanupPending : !hasCurrentKey,
+      );
       if (firstRun) flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
       return prompts.select({
-        // The popup's list reads as the first run's first screen (ADR-0146 §6, "one first screen, not two"); a card keeps its title.
         message: popup ? 'Which provider?' : 'Providers',
         options: [
+          ...activeNative.map(nativeOption),
+          ...connected.map(({ name, displayName }) => ({
+            value: name,
+            label: displayName,
+            hint: 'Saved API key · Manage',
+          })),
+          ...needsAttention.map(nativeOption),
           ...(deps.portable === undefined
             ? []
             : [
@@ -508,27 +547,18 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
                   label: 'Add from catalog',
                   hint: 'Find a hosted provider by name',
                 },
-              ]),
-          ...observations.map(({ id, availability }) => ({
-            value: id,
-            label: KNOWN_PROVIDERS[id].displayName,
-            hint: providerRowHint(availability),
-          })),
-          ...(deps.portable === undefined
-            ? []
-            : [
                 {
                   value: ADD_LOCAL_PROVIDER,
                   label: 'Connect a local server',
                   hint: 'Find a server running on this device',
                 },
-                ...(connections.length === 0
+                ...(saved.length === 0
                   ? []
                   : [
                       {
                         value: MANAGE_PROVIDER_CONNECTIONS,
                         label: 'Manage saved connections',
-                        hint: `${connections.length} ${connections.length === 1 ? 'connection' : 'connections'}`,
+                        hint: 'Drafts, disabled connections and pending cleanup',
                       },
                     ]),
                 {
@@ -586,28 +616,84 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         `${KNOWN_PROVIDERS[id].displayName}: ${providerKeyAvailabilityMessage(id, availability, deps.credentialSurface ?? 'home')} ${scrubSetupText(deps.endpointContext(id))}`,
       );
       const answer = await entry.select({
-        message: 'Provider action',
+        message: deps.portable === undefined ? 'Provider action' : KNOWN_PROVIDERS[id].displayName,
         options: [
+          ...(availability.status === 'present-standard-not-allowed'
+            ? [{ value: 'environment', label: 'Review environment key' }]
+            : []),
           ...(keychainDown() ? [] : [{ value: 'manual', label: 'Enter a different key' }]),
-          ...(popup && availability.status === 'usable' && availability.source.kind === 'keychain'
-            ? [{ value: 'remove_key', label: 'How to remove the saved key' }]
+          ...(popup &&
+          ((availability.status === 'usable' && availability.source.kind === 'keychain') ||
+            deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined)
+            ? [{ value: 'remove_key', label: 'Remove connection and keys' }]
             : []),
           { value: 'cancel', label: 'Done' },
         ],
         escape: fromList === 'cancel' ? 'cancel' : 'back',
       });
       if (answer === NATIVE_PROMPT_BACK) return NATIVE_PROMPT_BACK;
+      if (answer === 'environment' && availability.status === 'present-standard-not-allowed')
+        return await consent(steps, id, availability.source.name, fromList);
       if (answer === 'remove_key') {
-        await entry.select({
-          message: 'Remove the saved API key',
-          details: [
-            'Run this command in your shell:',
-            `relavium provider remove-key ${id}`,
-            'This removes the key for this provider from your OS keychain.',
-          ],
-          options: [{ value: 'done', label: 'Done' }],
-          escape: 'back',
-        });
+        const archive = deps.archiveNativeConnection;
+        try {
+          const result = await removeNativeProviderKey(
+            deps.wizard.keychain,
+            id,
+            async () => {
+              const confirmation = await entry.select({
+                message: `Remove ${KNOWN_PROVIDERS[id].displayName} and its saved key?`,
+                details: [
+                  'Removes the saved key for this OS account.',
+                  'Removes the connection from this profile and keeps past runs.',
+                ],
+                options: [
+                  { value: 'keep', label: 'Keep connection' },
+                  { value: 'remove', label: 'Remove connection and key', guarded: true },
+                ],
+                initialValue: 'keep',
+                escape: 'back',
+              });
+              return confirmation === 'remove';
+            },
+            () => {
+              deps.assertAdmitting();
+              signal.throwIfAborted();
+            },
+            () => {
+              if (archive !== undefined) archive(id);
+              else deps.wizard.store.clearKeychainRef(id);
+            },
+          );
+          if (result === 'busy')
+            flow.note('Provider key custody is busy or unavailable. Try again.');
+          else if (result === 'archive_pending') {
+            await showDone({
+              message: 'API key cleared. Connection removal is pending.',
+              lines: [
+                'Reopen the provider and retry removal when the local registry is available.',
+              ],
+              tone: 'failed',
+              skipped: [KEY_STEP],
+            });
+            return { status: 'incomplete', changed: true };
+          } else if (result === 'removed' || result === 'absent') {
+            observations = sampleProviderSetup(deps.resolver);
+            await showDone({
+              message: `${KNOWN_PROVIDERS[id].displayName} removed`,
+              lines: [
+                deps.resolver.endpointCurrent?.(id) === false
+                  ? 'Reopen Relavium before using a new API address.'
+                  : 'To connect again, choose Add from catalog.',
+              ],
+              skipped: [KEY_STEP],
+            });
+            return { status: 'incomplete', changed: true };
+          }
+        } catch (error) {
+          if (!(error instanceof KeychainUnavailableError)) throw error;
+          flow.note('Unlock the OS keychain and retry removal.');
+        }
         return NATIVE_PROMPT_BACK;
       }
       return answer === 'manual' && !signal.aborted ? await manual(id) : CANCELLED;
@@ -618,6 +704,12 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       { id, availability }: Observation,
       exit: StepExit,
     ): Promise<ProviderSetupOutcome | Back> => {
+      if (
+        popup &&
+        mode === 'explicit' &&
+        deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined
+      )
+        return await settleUsable(id, availability);
       if (availability.status === 'present-standard-not-allowed')
         return await consent(steps, id, availability.source.name, exit);
       if (availability.status === 'ineligible-custom-endpoint') {
@@ -626,6 +718,8 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         );
         return await manual(id, exit);
       }
+      if (popup && deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined)
+        return await settleUsable(id, availability);
       if (availability.status === 'unavailable') return await settleKeychainDown(id, exit);
       if (availability.status === 'usable') return await settleUsable(id, availability);
       return await manual(

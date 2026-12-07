@@ -548,6 +548,8 @@ function runCheck(
   const abandoned = AbortSignal.any([run.native.signal, stop]);
   const operation = () => {
     run.admit();
+    if (run.deps.resolver.endpointCurrent?.(provider) === false)
+      throw new ProviderRouteAdmissionError('route_changed');
     return validate(provider, key, abandoned);
   };
   return observeValidation(
@@ -619,6 +621,7 @@ async function storeKey(
   (native.stages?.key ?? native.flow).busy(keySavingText(name));
   let keyStored = false;
   const keychain: KeychainStore = {
+    ...deps.keychain,
     get: (account) => deps.keychain.get(account),
     set: (account, value) => {
       deps.keychain.set(account, value);
@@ -655,7 +658,11 @@ async function storeKey(
         keychain,
         resolver: deps.resolver,
         readSecret: () => Promise.resolve(keyToStore),
-        assertAdmitting: run.admit,
+        assertAdmitting: () => {
+          run.admit();
+          if (deps.resolver.endpointCurrent?.(provider) === false)
+            throw new ProviderRouteAdmissionError('route_changed');
+        },
         global: THROWAWAY_GLOBAL,
       },
     );

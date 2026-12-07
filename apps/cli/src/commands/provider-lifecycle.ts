@@ -100,9 +100,14 @@ export function providerLifecycleCommand(
           status: 'saved',
           provider: provider.data,
           ...result.lifecycle,
+          ...('cleanupPending' in result && result.cleanupPending ? { cleanupPending: true } : {}),
         },
       ]);
-    else io.writeOut(`${provider.data}: ${result.lifecycle.state}.\n`);
+    else {
+      io.writeOut(`${provider.data}: ${result.lifecycle.state}.\n`);
+      if ('cleanupPending' in result && result.cleanupPending)
+        io.writeErr('Keychain cleanup is pending. Unlock the OS keychain and repeat removal.\n');
+    }
     return EXIT_CODES.success;
   });
 }

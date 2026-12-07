@@ -163,6 +163,55 @@ function isReferenced(tx: TxDb, keyId: string): boolean {
   );
 }
 
+/** Read every outstanding credential, including routes no longer in the definition. */
+function outstandingProviderKeys(db: Db | TxDb, registryScope: string, provider?: string) {
+  const bindings = db
+    .select({
+      provider: providerRouteBindings.providerId,
+      route: providerRouteBindings.routeId,
+      revision: providerRouteBindings.revision,
+      approvalRevision: providerRouteBindings.approvalRevision,
+      keyId: providerRouteBindings.keyId,
+      retiredAt: providerRouteBindings.retiredAt,
+    })
+    .from(providerRouteBindings)
+    .where(
+      and(
+        provider === undefined ? undefined : eq(providerRouteBindings.providerId, provider),
+        eq(providerRouteBindings.registryScope, registryScope),
+        eq(providerRouteBindings.source, 'keychain'),
+        isNull(providerRouteBindings.cleanedAt),
+      ),
+    )
+    .orderBy(
+      asc(providerRouteBindings.providerId),
+      asc(providerRouteBindings.routeId),
+      asc(providerRouteBindings.revision),
+    )
+    .all();
+  const intents = db
+    .select({
+      provider: providerMutations.providerId,
+      route: providerMutations.routeId,
+      id: providerMutations.id,
+      state: providerMutations.state,
+    })
+    .from(providerMutations)
+    .where(
+      and(
+        provider === undefined ? undefined : eq(providerMutations.providerId, provider),
+        eq(providerMutations.registryScope, registryScope),
+      ),
+    )
+    .orderBy(
+      asc(providerMutations.providerId),
+      asc(providerMutations.routeId),
+      asc(providerMutations.id),
+    )
+    .all();
+  return { bindings, intents };
+}
+
 /** Only custody metadata enters this store. The platform keychain owns the credential value. */
 export function createProviderKeyStore(
   db: Db,
@@ -197,6 +246,77 @@ export function createProviderKeyStore(
     );
 
   return {
+    inventory() {
+      return owned(() =>
+        db.transaction((tx) => {
+          if (!custodySchemaReady(tx)) return undefined;
+          const { bindings, intents } = outstandingProviderKeys(tx, registryScope);
+          return {
+            bindings: bindings.map(({ provider, route, approvalRevision, retiredAt }) => ({
+              provider,
+              route,
+              approvalRevision,
+              retiredAt,
+            })),
+            pendingProviders: intents.map(({ provider }) => provider),
+          };
+        }),
+      );
+    },
+
+    /** Capture before disclosure. Stage retirement only if every captured item is still current. */
+    prepareRemoval(provider: string) {
+      return owned(() =>
+        db.transaction((tx) => {
+          requireCustodySchema(tx);
+          const snapshot = inspectProviderDraftSnapshot(tx, provider);
+          if (snapshot === undefined) return undefined;
+          const before = outstandingProviderKeys(tx, registryScope, provider);
+          for (const binding of before.bindings) verifyKeyId(binding.keyId);
+          for (const intent of before.intents) verifyKeyId(intent.id);
+          const witness = canonicalJson(before);
+          const routes = [
+            ...new Set([...before.bindings, ...before.intents].map(({ route }) => route)),
+          ];
+          return {
+            snapshot,
+            routes,
+            stageRetirement: (writer: TxDb): boolean => {
+              requireCustodySchema(writer);
+              if (
+                canonicalJson(outstandingProviderKeys(writer, registryScope, provider)) !== witness
+              )
+                return false;
+              writer
+                .update(providerRouteBindings)
+                .set({ retiredAt: now() })
+                .where(
+                  and(
+                    eq(providerRouteBindings.providerId, provider),
+                    eq(providerRouteBindings.registryScope, registryScope),
+                    eq(providerRouteBindings.source, 'keychain'),
+                    isNull(providerRouteBindings.retiredAt),
+                  ),
+                )
+                .run();
+              writer
+                .update(providerMutations)
+                .set({ state: 'cleanup' })
+                .where(
+                  and(
+                    eq(providerMutations.providerId, provider),
+                    eq(providerMutations.registryScope, registryScope),
+                    eq(providerMutations.state, 'writing'),
+                  ),
+                )
+                .run();
+              return true;
+            },
+          };
+        }),
+      );
+    },
+
     inspect(route: ProviderKeyRoute) {
       return owned(() =>
         db.transaction((tx) => {

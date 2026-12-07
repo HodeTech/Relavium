@@ -725,6 +725,7 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
         readonly state: ProviderLifecycleState;
       },
       verifyRegistry: () => boolean,
+      stageRetirement?: (transaction: TxDb) => boolean,
     ) {
       return withProviderDispatchAdmission(db, (tx) => {
         if (!verifyRegistry()) return { kind: 'changed' } as const;
@@ -757,6 +758,8 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
           );
           if (!reviewed) return { kind: 'needs_review' } as const;
         }
+        if (input.state === 'removed' && stageRetirement?.(tx) === false)
+          return { kind: 'changed' } as const;
         if (current.state === input.state) return { kind: 'saved', lifecycle: current } as const;
         const lifecycle = { state: input.state, revision: current.revision + 1 };
         if (!Number.isSafeInteger(lifecycle.revision)) throw new ProviderDraftStorageError();

@@ -4,6 +4,7 @@ import {
   type ProviderRouteApproval,
 } from '@relavium/db/provider-drafts';
 import type { Db } from '@relavium/db';
+import { createProviderKeyStore } from '@relavium/db/provider-keys';
 
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { containsCredentialText } from './definition-text-safety.js';
@@ -29,7 +30,22 @@ function routeState(
 }
 
 /** View the local registry without resolving any credential. */
-export function readConnectionInventory(db: Db, now: number) {
+export function readConnectionInventory(db: Db, now: number, registryScope?: string) {
+  const keys =
+    registryScope === undefined ? undefined : createProviderKeyStore(db, registryScope).inventory();
+  const saved = new Map<string, Map<string, number>>();
+  for (const { provider, route, approvalRevision, retiredAt } of keys?.bindings ?? []) {
+    if (retiredAt !== null) continue;
+    const routes = saved.get(provider) ?? new Map<string, number>();
+    routes.set(route, approvalRevision);
+    saved.set(provider, routes);
+  }
+  const cleanup = new Set([
+    ...(keys?.pendingProviders ?? []),
+    ...(keys?.bindings
+      .filter(({ retiredAt }) => retiredAt !== null)
+      .map(({ provider }) => provider) ?? []),
+  ]);
   return createProviderDraftStore(db)
     .list()
     .flatMap(({ draft, approvals, lifecycle }) => {
@@ -64,6 +80,16 @@ export function readConnectionInventory(db: Db, now: number) {
           displayName: sanitizeUntrustedInline(definition.name),
           revision: draft.revision,
           state: lifecycle.state,
+          hasKey: saved.has(definition.id),
+          hasCurrentKey: routes.some(({ id, state }) => {
+            const approval = approvals.get(id);
+            return (
+              state === 'reviewed' &&
+              approval !== undefined &&
+              saved.get(definition.id)?.get(id) === approval.revision
+            );
+          }),
+          cleanupPending: cleanup.has(definition.id),
           routes,
           formerRoutes,
         },

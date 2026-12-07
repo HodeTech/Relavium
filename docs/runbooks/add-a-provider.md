@@ -6,13 +6,13 @@ Open Home and enter `/providers`. Use **Add from catalog** to find a provider by
 - A connection-ready catalog entry supplies the address and API protocol. Review the destination, add the key and check the account models when the endpoint supports listing. An entry marked **Setup pending** can be revisited after catalog approval. A reviewed definition can be imported separately when you already have one.
 - The local wizard looks for compatible servers on known loopback ports. Pick the running service or enter the loopback API base shown in its settings. Approve reading the installed model list or enter the model ID yourself. Supply context and output limits when the server omits them. Confirm on-device execution and absence of upstream charges for the selected model before treating it as unmetered.
 
-Use **Remove API key** on a saved catalog route to clear its credential. **Remove connection** archives the connection and keeps its keys and run history. Choose **Reconnect from catalog** to review it again.
+Open a configured provider at the top of `/providers` and choose **Remove connection and keys** to disconnect and clear saved keys. The confirmation preserves run history. If keychain cleanup is pending, open **Manage saved connections → Finish removing saved keys**. Choose the provider from **Add from catalog** to set it up again.
 
 In the connection menu, use **Refresh account models** to see what your account lists. Verify the route, model, limits and displayed price in `/models` before choosing a default or switching a conversation. For the full UI and recovery paths, see [Provider and model management](../reference/cli/provider-and-model-management.md).
 
 ## Connect from the shell
 
-For an official built-in connection, `relavium provider set-key openai` opens the masked key prompt. Use `relavium provider test openai` to check the connection and `relavium models refresh --providers` to refresh built-in account availability. **How to remove the saved key** shows the removal command, for example `relavium provider remove-key openai`.
+For an official built-in connection, `relavium provider set-key openai` opens the masked key prompt. Use `relavium provider test openai` to check the connection and `relavium models refresh --providers` to refresh built-in account availability. Use `relavium provider remove-key openai` to remove just the key from a shell.
 
 The following example uses a custom public API. Replace the example URL, model ID and limits with documented values for your endpoint.
 

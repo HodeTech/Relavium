@@ -23,6 +23,7 @@ import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { reviewedModelRateReader } from '../providers/route-spending.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { NATIVE_PROMPT_BACK } from '../render/tui/native-prompt-channel.js';
+import { KeychainUnavailableError } from '../secrets/keychain.js';
 import * as osKeychain from '../secrets/os-keychain.js';
 import { changePortableProviderKey } from './portable-provider-key.js';
 import {
@@ -675,17 +676,19 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
-it.skipIf(process.platform === 'win32')(
-  'reconnects an archived catalog provider through a fresh named-route approval',
-  async () => {
+it.skipIf(process.platform === 'win32').each([false, true])(
+  'reconnects an archived catalog provider through a fresh named-route approval (retained key: %s)',
+  async (legacy) => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-reconnect-'));
     const opened = openSessionStore(home);
     const signal = new AbortController().signal;
-    const writeKey = vi.fn();
+    const keys = new Map<string, string>();
+    const writeKey = vi.fn((account: string, value: string) => void keys.set(account, value));
+    const deleteKey = vi.fn((account: string) => keys.delete(account));
     const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
-      get: () => 'fixture-route-key',
+      get: (account) => keys.get(account) ?? null,
       set: writeKey,
-      delete: () => false,
+      delete: deleteKey,
     });
     try {
       const definition = bundledProviderSetup('amazon-bedrock');
@@ -708,6 +711,34 @@ it.skipIf(process.platform === 'win32')(
           authority: { kind: 'interactive', credentialSource: 'keychain' },
         }),
       ).toMatchObject({ kind: 'approved' });
+      if (legacy) {
+        const flow: NativePromptFlow = {
+          begin: () => signal,
+          end: () => Promise.resolve(),
+          cancel: () => undefined,
+          note: () => undefined,
+          busy: () => undefined,
+          select: () => Promise.reject(new Error('Unexpected choice when saving the fixture')),
+          confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+          text: () => Promise.reject(new Error('Unexpected entry')),
+          pick: () => Promise.reject(new Error('Unexpected picker')),
+          password: () => Promise.resolve('fixture-retained-key'),
+        };
+        expect(
+          await changePortableProviderKey(
+            globalConfigDir(home),
+            definition.id,
+            alternate.route,
+            'key',
+            {
+              flow,
+              prompt: flow,
+              signal,
+              assertAdmitting: () => signal.throwIfAborted(),
+            },
+          ),
+        ).toMatchObject({ kind: 'saved' });
+      }
       expect(
         drafts.changeLifecycle(
           {
@@ -729,12 +760,22 @@ it.skipIf(process.platform === 'win32')(
         text: () => Promise.reject(new Error('Unexpected manual entry')),
         pick: async ({ load }) => {
           expect(await load('amazon-bedrock', false, signal)).toMatchObject({
-            options: [{ value: 'amazon-bedrock', hint: 'Reconnect' }],
+            options: [
+              {
+                value: 'amazon-bedrock',
+                hint: legacy ? 'Finish removing saved keys' : 'Ready to connect',
+              },
+            ],
           });
           return 'amazon-bedrock';
         },
         password: () => Promise.resolve('fixture-route-key'),
         select: ({ message, details, options }) => {
+          if (message.startsWith('Remove Amazon Bedrock')) return Promise.resolve('remove');
+          if (message.endsWith(' removed')) {
+            expect(keys.size).toBe(0);
+            return Promise.resolve('done');
+          }
           if (message === 'Reconnect using the catalog?') return Promise.resolve('save');
           if (message.startsWith('Connection for Amazon Bedrock'))
             return Promise.resolve('messages');
@@ -769,7 +810,9 @@ it.skipIf(process.platform === 'win32')(
           assertAdmitting: () => signal.throwIfAborted(),
         }),
       ).toEqual({ kind: 'account-setup', status: 'incomplete' });
-      expect(writeKey).toHaveBeenCalledTimes(1);
+      expect(writeKey).toHaveBeenCalledTimes(legacy ? 2 : 1);
+      expect(deleteKey).toHaveBeenCalledTimes(legacy ? 1 : 0);
+      expect([...keys.values()]).toEqual(['fixture-route-key']);
       expect(drafts.inspect(definition.id, alternate.route)).toMatchObject({
         draft: { revision: 2 },
         lifecycle: { state: 'enabled', revision: 2 },
@@ -778,6 +821,124 @@ it.skipIf(process.platform === 'win32')(
       expect(drafts.inspect(definition.id, 'default')?.approval).toBeUndefined();
     } finally {
       keychain.mockRestore();
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['keep', 'new-key', 'retry'] as const)(
+  'removes the whole catalog connection with current and former route keys (%s)',
+  async (scenario) => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-remove-connection-'));
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    const keys = new Map<string, string>();
+    let locked = scenario === 'retry';
+    const mock = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+      get: (account) => keys.get(account) ?? null,
+      set: (account, value) => void keys.set(account, value),
+      delete: (account) => {
+        if (locked) throw new KeychainUnavailableError('Fixture keychain locked.');
+        return keys.delete(account);
+      },
+    });
+    try {
+      const source = bundledProviderSetup('amazon-bedrock');
+      if (source === undefined) throw new Error('Expected a catalog provider with named routes');
+      const drafts = createProviderDraftStore(opened.db);
+      const staged = drafts.stage(source);
+      if (staged.kind !== 'created') throw new Error('Expected a fresh provider revision');
+      const actions = ['\u0000remove', scenario === 'keep' ? 'cancel' : 'remove', 'done'];
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: () => undefined,
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        text: () => Promise.reject(new Error('Unexpected manual entry')),
+        pick: () => Promise.reject(new Error('Unexpected picker')),
+        password: () => Promise.resolve('fixture-bedrock-key'),
+        select: async ({ message, options }) => {
+          const action = actions.shift();
+          expect(
+            options.map(({ value }) => value),
+            message,
+          ).toContain(action);
+          if (message.startsWith('Remove Amazon Bedrock') && scenario === 'new-key')
+            await saveKey('default');
+          return action ?? NATIVE_PROMPT_BACK;
+        },
+      };
+      const ui = { flow, prompt: flow, signal, assertAdmitting: () => signal.throwIfAborted() };
+      async function saveKey(route: string) {
+        expect(
+          await changePortableProviderKey(
+            globalConfigDir(home),
+            'amazon-bedrock',
+            route,
+            'key',
+            ui,
+          ),
+        ).toMatchObject({
+          kind: 'saved',
+        });
+      }
+      for (const route of ['default', 'messages']) {
+        const review = prepareProviderRouteReview(source, route);
+        if (review === undefined) throw new Error('Expected a valid route');
+        expect(
+          await drafts.approveRoute({
+            provider: source.id,
+            route,
+            routeKey: review.routeKey,
+            draftRevision: staged.draft.revision,
+            definitionSha256: staged.draft.definitionSha256,
+            expectedApprovalRevision: null,
+            authority: { kind: 'interactive', credentialSource: 'keychain' },
+          }),
+        ).toMatchObject({ kind: 'approved' });
+        await saveKey(route);
+      }
+      if (scenario !== 'new-key') {
+        const revised = {
+          ...source,
+          routes: source.routes?.filter(({ id }) => id !== 'messages') ?? [],
+          models: source.models?.filter(({ route }) => route !== 'messages') ?? [],
+        };
+        expect(
+          await drafts.replace(revised, staged.draft, { verifyRegistry: () => true }),
+        ).toMatchObject({ kind: 'updated' });
+      }
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers: createProviderResolver({}),
+        size: () => ({ cols: 80, rows: 24 }),
+        writeDefault: () => Promise.reject(new Error('Unexpected default')),
+      });
+      expect(setup.list()[0]?.hasKey).toBe(true);
+      await setup.open('amazon-bedrock', ui);
+      if (scenario !== 'retry') {
+        expect(drafts.inspect(source.id)?.lifecycle.state).toBe('enabled');
+        expect(keys.size).toBe(2);
+        return;
+      }
+      expect(drafts.inspect(source.id)?.lifecycle.state).toBe('removed');
+      expect(setup.list()[0]).toMatchObject({ hasKey: false, cleanupPending: true });
+      expect(keys.size).toBe(2);
+      locked = false;
+      actions.push('\u0000remove', 'remove', 'done');
+      await setup.open('amazon-bedrock', ui);
+      expect(keys.size).toBe(0);
+      expect(setup.list()[0]).toMatchObject({ hasKey: false, cleanupPending: false });
+      expect(drafts.inspect(source.id)?.lifecycle.state).toBe('removed');
+    } finally {
+      mock.mockRestore();
       opened.close();
       rmSync(home, { recursive: true, force: true });
     }

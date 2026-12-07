@@ -117,6 +117,42 @@ function fixture() {
   return { root, client, store, urls, env, keychain, resolver, update, fresh, close };
 }
 
+it.each(['custom-to-official', 'official-to-custom'] as const)(
+  'does not read a replacement key after a registration changes identity (%s)',
+  (direction) => {
+    const f = fixture();
+    try {
+      let sequence = 0;
+      const store = createProviderStore(f.client.db, {
+        uuid: () => `replacement-${++sequence}`,
+        now: () => 2,
+      });
+      const official = 'https://api.openai.com/v1';
+      const custom = 'https://reviewed.example.test/v1';
+      const register = (baseUrl: string) =>
+        store.upsert({
+          name: 'openai',
+          displayName: 'OpenAI',
+          baseUrl,
+          kind: 'openai-compatible',
+        });
+      register(direction === 'custom-to-official' ? custom : official);
+      const resolver = createProviderResolver(
+        {},
+        { ...f.keychain, get: () => 'fixture-key' },
+        { providerStore: store },
+      );
+      expect(resolver.hasKey?.('openai')).toBe(true);
+      store.archive('openai');
+      register(direction === 'custom-to-official' ? official : custom);
+      expect(resolver.hasKey?.('openai')).toBe(false);
+      expect(() => resolver.keyFor('openai')).toThrow('This provider address changed.');
+    } finally {
+      f.close();
+    }
+  },
+);
+
 it('Home discloses its pinned adapter origin before validation despite another process changing the registry', async () => {
   const f = fixture();
   const invocation = invocationFixture();

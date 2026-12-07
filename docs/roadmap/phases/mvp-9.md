@@ -703,6 +703,48 @@ publication, protocol and usage evidence, and route-specific rates and
 limits. The reviewed EVREN records still need an admitted credit tariff
 and settlement evidence before their hosted chat routes can be enabled.
 
+#### Step 6 provider reset and catalog navigation — 2026-12-07
+
+The Home provider popup now starts with current saved connections.
+Unconfigured built-ins are available in the catalog search. Search-result
+navigation uses the arrow keys across all pages. Local drafts, disabled
+connections and pending key cleanup remain available in saved connections.
+
+A confirmed connection removal retires the local portable route bindings in
+the same transaction that archives the connection. It then clears scoped
+OS keychain accounts, including former routes and interrupted writes. A
+new or rotated key during confirmation refuses the entire change. A locked
+keychain leaves an inactive connection with explicit cleanup recovery.
+The catalog can reopen a previous archived registration, finish clearing
+an old key and review a new definition revision before taking a new key.
+
+The four native connections serialize configuration and key mutations on
+the OS user's per-provider custody claim. The Home removes the shared saved
+key and archives the active registry's row. It preserves the previously
+reviewed endpoint for in-place edits and requires a new invocation when
+the original custom registration was archived.
+
+Two independent reviews and the separate D64 check covered the archive,
+key scope and concurrent mutation boundaries. With a synthetic keychain,
+the compiled macOS CLI reached all 19 catalog rows with arrows at 80×24
+alternate screen and 120×30 inline. Each run saved a key, found the active
+connection first, removed it and reached an empty key field after selecting
+the same catalog identity again. A separate two-process fixture used the
+actual SQLite custody claim and different CLI homes with one isolated OS
+profile. A concurrent native key write was refused during confirmation
+and accepted after the claim was released. All 21 lint, typecheck and build
+tasks and all 14 workspace test tasks passed. The CLI passed 32,824 tests
+with 83 skips. Database consistency, the compiled smoke and bundle closure
+passed.
+
+The public Pages directory matched the shipped 19 providers and 107 model
+records. The stable manifest still returned HTTP 404. The reviewed staging
+candidate contained wire price records for 31 public deployments across
+nine providers. EVREN account discovery has an approved read-only path.
+Live chat still needs an admitted native-credit tariff and cap, measured
+stream and settlement evidence, and stable signed publication. A key
+check alone supplies none of these authorities.
+
 #### Step 6 large local catalog measurements — 2026-12-07
 
 An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,

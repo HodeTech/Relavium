@@ -72,21 +72,28 @@ reach the same actions, including escape and recovery.
 
 ### Catalog directory and manual connection
 
-`/providers` keeps the built-in connections and the actions for adding a
-provider or managing saved connections together. Choose **Add from catalog**
-to search by name or ID. Connection-ready entries appear before entries whose
-setup details are pending. The shipped directory works offline. **Other
-connection options → Refresh the public catalog** explicitly reads the
-configured catalog host.
+`/providers` lists connections with configured keys first. Select one to
+manage it. **Manage saved connections** contains drafts, disabled connections
+and removals awaiting keychain cleanup. Providers without a configured key
+are found under **Add from catalog**, including Anthropic, OpenAI, Google
+Gemini and DeepSeek.
+
+Search the catalog by name or ID. The up and down arrows move across page
+boundaries. Connection-ready entries appear before entries whose setup
+details are pending. The shipped directory works offline. **Other connection
+options → Refresh the public catalog** explicitly reads the configured host.
 
 The catalog supplies provider definitions, model declarations and named routes.
 Before the signed profile is provisioned, the build includes setup proposals
 produced from reviewed publisher curation for the published directory. These
 proposals stage operator drafts. The public directory supplies display names
-and counts. The four built-in connections retain their native setup paths. With
-a saved key, the provider offers **How to remove the saved key** and shows
-its exact shell command, for example `relavium provider remove-key openai`.
-A provisioned signed profile supplies current offers and withdrawals.
+and counts. The four built-in providers use their native setup and adapters
+after selection from the catalog. A provisioned signed profile supplies
+current offers and withdrawals. **Review catalog setup** reviews updates to
+a catalog connection. Local model declarations and definition imports
+are operator overrides. Packaged catalog definitions expose their
+publisher-managed models through the catalog setup action. Use `/models` to choose a model or
+apply local visibility and preference changes.
 
 Choose a provider and, if offered, the model group for your account. Review the
 supplied destination and enter the API key in the masked field. An account
@@ -163,18 +170,37 @@ update the correctly scoped durable store when the host has already committed.
 The next local read reflects that commit. They never move focus or replace input
 in a newer frame.
 
-In `/providers`, **Disable provider** stops new requests on all of its routes.
-**Enable provider** requires at least one current review. Every request checks
-its route approval and credential binding before dispatch. **Remove connection**
-removes its models from selection and preserves run history and saved keys.
-Choose **Remove API key** to revoke the exact route binding and remove its saved
-secret. Keep key returns to the current setup. Confirmed removal reports the
-result and any pending keychain cleanup. The connection menu also lists previously approved former routes for
-key cleanup. Join an archived catalog provider again using **Add from catalog**
-or **Reconnect from catalog**. This creates a fresh definition revision for the
-same catalog identity. Review the destination and enter the key for the new
-approval. A plain import of a removed provider still conflicts with its
-archived record.
+In `/providers`, **Disable provider** stops new requests on all of its routes
+and keeps its credentials. **Enable provider** requires at least one current
+review. Every request checks its route approval and credential binding before
+dispatch.
+
+Choose **Remove connection and keys** to remove a catalog connection from
+model selection and clear all its saved keys, including keys for former
+routes. The guarded prompt captures the current connection and key
+revisions. If they change before confirmation, reopen the connection and
+review it again. Removal retains past runs. For imported routes, the
+registry archives the connection and revokes its local bindings together
+before cleaning up the OS keychain. If the keychain cannot finish cleanup,
+the connection remains inactive and **Finish removing saved keys** is
+available with the saved connections. A catalog entry with unfinished
+cleanup offers to complete it before starting setup.
+
+The built-in connection action has the same confirmation and removes the
+keychain account entry and the registered connection. The account-level
+custody claim covers first-party changes across CLI profiles. The shared
+key is removed for this OS account and the connection is archived in the
+current profile. Environment
+variables are user-owned and may still supply access. If removal changes
+the API address held by a running Home, reopen Relavium before entering a
+new key for that provider.
+
+Use **Remove API key** to clear one portable route's binding while keeping
+the connection. **Keep key** returns to the action that opened confirmation.
+Choose the removed provider again from **Add from catalog** to review and
+approve a fresh revision of the same catalog identity. Enter a new API key.
+A plain import of a removed provider still conflicts with its archived
+record.
 
 ### Terminal sketches
 

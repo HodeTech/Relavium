@@ -29,24 +29,27 @@ export async function cleanKeys(
   route: ProviderKeyRoute,
   keychain: KeychainStore,
   guards: KeyGuards,
+  drain = false,
 ): Promise<boolean> {
-  const ready = await store.collectCleanup(route, guards);
-  if (ready.kind !== 'collected') return false;
-  let completed = !ready.remaining;
-  for (const item of ready.items) {
-    await setImmediate();
-    guards.assertAdmitting?.();
-    if (!guards.verifyRegistry() || !guards.verifyClaim()) return false;
-    try {
-      keychain.delete(keychainAccount(route.provider, item.keyId));
-      const result = await store.acknowledgeCleanup(item, guards);
-      completed &&= result.kind === 'done';
-    } catch (cause) {
-      if (!(cause instanceof KeychainUnavailableError)) throw cause;
-      return false;
+  for (;;) {
+    const ready = await store.collectCleanup(route, guards);
+    if (ready.kind !== 'collected') return false;
+    let completed = true;
+    for (const item of ready.items) {
+      await setImmediate();
+      guards.assertAdmitting?.();
+      if (!guards.verifyRegistry() || !guards.verifyClaim()) return false;
+      try {
+        keychain.delete(keychainAccount(route.provider, item.keyId));
+        const result = await store.acknowledgeCleanup(item, guards);
+        completed &&= result.kind === 'done';
+      } catch (cause) {
+        if (!(cause instanceof KeychainUnavailableError)) throw cause;
+        return false;
+      }
     }
+    if (!completed || !ready.remaining || !drain) return completed && !ready.remaining;
   }
-  return completed;
 }
 
 export async function persistKey(

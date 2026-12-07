@@ -17,6 +17,7 @@ import {
   connectionRouteLabel,
   type ProviderConnectionInventory,
 } from '../providers/connection-inventory.js';
+import { removeNativeProviderKey } from '../providers/native-provider-key.js';
 import { writeRecordLines } from '../render/records.js';
 import { stripTerminalControls } from '../render/tui/chat-projection.js';
 import {
@@ -259,48 +260,50 @@ function statusColumn(
   return outcome.verified ? 'verified' : `failed — ${outcome.detail ?? 'verification failed'}`;
 }
 
-function providerAdd(args: ProviderCommandArgs, deps: ProviderCommandDeps): void {
+async function providerAdd(args: ProviderCommandArgs, deps: ProviderCommandDeps): Promise<void> {
   const id = parseProviderId(requireName(args));
-  const meta = KNOWN_PROVIDERS[id];
-  let baseUrl: string;
-  if (args.baseUrl !== undefined) {
-    // A custom `--base-url` is **OpenAI-compatible only** this round (2.5.G S9, ADR-0065 §3) — refuse it on the
-    // Anthropic/Gemini protocols with a clear message rather than silently ignoring it (the old dead-config bug).
-    if (providerKind(id) !== 'openai-compatible') {
-      throw new CliError(
-        'invalid_invocation',
-        `a custom --base-url is only supported for OpenAI-compatible providers (openai, deepseek); '${id}' uses the ${providerKind(id)} protocol.`,
-      );
+  await withNativeMutation(deps, id, () => {
+    const meta = KNOWN_PROVIDERS[id];
+    let baseUrl: string;
+    if (args.baseUrl !== undefined) {
+      // A custom `--base-url` is **OpenAI-compatible only** this round (2.5.G S9, ADR-0065 §3) — refuse it on the
+      // Anthropic/Gemini protocols with a clear message rather than silently ignoring it (the old dead-config bug).
+      if (providerKind(id) !== 'openai-compatible') {
+        throw new CliError(
+          'invalid_invocation',
+          `a custom --base-url is only supported for OpenAI-compatible providers (openai, deepseek); '${id}' uses the ${providerKind(id)} protocol.`,
+        );
+      }
+      baseUrl = requireHttpsUrl(args.baseUrl);
+    } else {
+      // PRESERVE a previously-set custom base_url — a re-run of `relavium provider add <id>` with no `--base-url` must
+      // not silently reset it to the SDK default (2.5.G S9 review). A genuinely new row gets the provider's default.
+      baseUrl = deps.store.get(id)?.baseUrl ?? meta.baseUrl;
     }
-    baseUrl = requireHttpsUrl(args.baseUrl);
-  } else {
-    // PRESERVE a previously-set custom base_url — a re-run of `relavium provider add <id>` with no `--base-url` must
-    // not silently reset it to the SDK default (2.5.G S9 review). A genuinely new row gets the provider's default.
-    baseUrl = deps.store.get(id)?.baseUrl ?? meta.baseUrl;
-  }
-  // The pricing REFERENCE url (2.5.G S10, ADR-0065 §1) — the user-supplied `--pricing-url` (validated), else PRESERVE
-  // an existing custom pointer (a re-run without the flag must not reset it), else the provider's default pricing page.
-  let pricingUrl: string;
-  if (args.pricingUrl !== undefined) {
-    pricingUrl = requireHttpsPricingUrl(args.pricingUrl);
-  } else {
-    pricingUrl = deps.store.get(id)?.pricingReferenceUrl ?? meta.pricingUrl;
-  }
-  // Store the protocol `kind` for every provider (ADR-0065 §5 — populated for uniformity; the resolver derives it
-  // from the closed id today, load-bearing only for a future custom provider).
-  const record = deps.store.upsert({
-    name: id,
-    displayName: meta.displayName,
-    baseUrl,
-    kind: providerKind(id),
-    pricingReferenceUrl: pricingUrl,
+    // The pricing REFERENCE url (2.5.G S10, ADR-0065 §1) — the user-supplied `--pricing-url` (validated), else PRESERVE
+    // an existing custom pointer (a re-run without the flag must not reset it), else the provider's default pricing page.
+    let pricingUrl: string;
+    if (args.pricingUrl !== undefined) {
+      pricingUrl = requireHttpsPricingUrl(args.pricingUrl);
+    } else {
+      pricingUrl = deps.store.get(id)?.pricingReferenceUrl ?? meta.pricingUrl;
+    }
+    // Store the protocol `kind` for every provider (ADR-0065 §5 — populated for uniformity; the resolver derives it
+    // from the closed id today, load-bearing only for a future custom provider).
+    const record = deps.store.upsert({
+      name: id,
+      displayName: meta.displayName,
+      baseUrl,
+      kind: providerKind(id),
+      pricingReferenceUrl: pricingUrl,
+    });
+    // Strip the echoed URLs at the render boundary (defense-in-depth): `record.baseUrl` is add-time control/bidi
+    // rejected + stored verbatim, `pricingReferenceUrl` is href-normalized — but a directly-tampered at-rest row
+    // (ADR-0050) could still carry a spoof byte, so neutralize both before the TTY.
+    deps.io.writeOut(
+      `Registered provider '${id}' (${stripInline(record.baseUrl)}). Store a key with \`relavium provider set-key ${id}\`. Find model prices at ${stripInline(record.pricingReferenceUrl ?? pricingUrl)} and set one with \`relavium models pricing\`.\n`,
+    );
   });
-  // Strip the echoed URLs at the render boundary (defense-in-depth): `record.baseUrl` is add-time control/bidi
-  // rejected + stored verbatim, `pricingReferenceUrl` is href-normalized — but a directly-tampered at-rest row
-  // (ADR-0050) could still carry a spoof byte, so neutralize both before the TTY.
-  deps.io.writeOut(
-    `Registered provider '${id}' (${stripInline(record.baseUrl)}). Store a key with \`relavium provider set-key ${id}\`. Find model prices at ${stripInline(record.pricingReferenceUrl ?? pricingUrl)} and set one with \`relavium models pricing\`.\n`,
-  );
 }
 
 async function providerSetKey(args: ProviderCommandArgs, deps: ProviderCommandDeps): Promise<void> {
@@ -311,30 +314,70 @@ async function providerSetKey(args: ProviderCommandArgs, deps: ProviderCommandDe
   // a single pasted API key, by contrast, routinely arrives with a stray newline or space from a dashboard
   // copy, and the onboarding wizard already trims its own value to persist a byte-identical credential.
   const key = (await deps.readSecret()).trim(); // from stdin — never an argv flag
-  deps.assertAdmitting?.();
-  const account = keychainAccount(id);
-  deps.keychain.set(account, key); // KeychainUnavailableError surfaces (no silent plaintext fallback)
-  // Register the row only if it's new — never overwrite a base URL the user set via `provider add --base-url`.
-  if (deps.store.get(id) === undefined) {
-    deps.store.upsert({
-      name: id,
-      displayName: meta.displayName,
-      baseUrl: meta.baseUrl,
-      kind: providerKind(id),
-      // Seed the default pricing pointer too, so a provider registered by `set-key` alone still carries it (2.5.G S10).
-      pricingReferenceUrl: meta.pricingUrl,
-    });
-  }
-  deps.store.setKeychainRef(id, account); // the ref, NEVER the key value
-  deps.io.writeOut(`Stored ${id} key ${keyHint(key)} in the OS keychain.\n`);
+  await withNativeMutation(deps, id, () => {
+    const account = keychainAccount(id);
+    deps.keychain.set(account, key); // KeychainUnavailableError surfaces (no silent plaintext fallback)
+    // Register the row only if it's new — never overwrite a base URL the user set via `provider add --base-url`.
+    if (deps.store.get(id) === undefined) {
+      deps.store.upsert({
+        name: id,
+        displayName: meta.displayName,
+        baseUrl: meta.baseUrl,
+        kind: providerKind(id),
+        // Seed the default pricing pointer too, so a provider registered by `set-key` alone still carries it (2.5.G S10).
+        pricingReferenceUrl: meta.pricingUrl,
+      });
+    }
+    deps.store.setKeychainRef(id, account); // the ref, NEVER the key value
+    deps.io.writeOut(`Stored ${id} key ${keyHint(key)} in the OS keychain.\n`);
+  });
 }
 
-function providerRemoveKey(args: ProviderCommandArgs, deps: ProviderCommandDeps): void {
+async function withNativeMutation(
+  deps: ProviderCommandDeps,
+  id: BuiltInProviderId,
+  write: () => void,
+): Promise<void> {
+  const claim = await deps.keychain.claimBuiltIn?.(id);
+  try {
+    deps.assertAdmitting?.();
+    if (deps.keychain.claimBuiltIn !== undefined && (claim === undefined || !claim.verify()))
+      throw new CliError(
+        'invalid_invocation',
+        'Provider key custody is busy or unavailable. Try again.',
+      );
+    write();
+  } finally {
+    claim?.close();
+  }
+}
+
+async function providerRemoveKey(
+  args: ProviderCommandArgs,
+  deps: ProviderCommandDeps,
+): Promise<void> {
   const id = parseProviderId(requireName(args));
-  const removed = deps.keychain.delete(keychainAccount(id));
-  deps.store.clearKeychainRef(id);
+  const result = await removeNativeProviderKey(
+    deps.keychain,
+    id,
+    () => Promise.resolve(true),
+    () => deps.assertAdmitting?.(),
+    () => deps.store.clearKeychainRef(id),
+  );
+  if (result === 'busy')
+    throw new CliError(
+      'invalid_invocation',
+      'Provider key custody is busy or unavailable. Try again.',
+    );
+  if (result === 'archive_pending')
+    throw new CliError(
+      'invalid_invocation',
+      'The key was cleared. Retry removal to update the local registry.',
+    );
   deps.io.writeOut(
-    removed ? `Removed ${id} key from the OS keychain.\n` : `No ${id} key was stored.\n`,
+    result === 'removed'
+      ? `Removed ${id} key from the OS keychain.\n`
+      : `No ${id} key was stored.\n`,
   );
 }
 
@@ -438,13 +481,13 @@ export async function runProviderCommand(
         await providerList(args, deps);
         break;
       case 'add':
-        providerAdd(args, deps);
+        await providerAdd(args, deps);
         break;
       case 'set-key':
         await providerSetKey(args, deps);
         break;
       case 'remove-key':
-        providerRemoveKey(args, deps);
+        await providerRemoveKey(args, deps);
         break;
       case 'test':
         await providerTest(args, deps);

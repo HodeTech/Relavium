@@ -83,6 +83,7 @@ export interface ProviderResolver {
     id: ProviderId,
     model: string,
   ) => ReviewedModelDeployment | undefined;
+  readonly endpointCurrent?: (id: BuiltInProviderId) => boolean;
   readonly keyFor: (id: ProviderId) => string;
   /** Boolean-only per-lookup resolution; unexpected native faults propagate. */
   readonly hasKey?: (id: ProviderId) => boolean;
@@ -829,7 +830,7 @@ function conditionAlwaysSelects(
 export interface ProviderResolverOptions {
   /** The provider registry — a row carrying a CUSTOM `base_url` (≠ the known default) rebinds its provider's
    *  adapter to a validated per-provider endpoint (2.5.G S9, ADR-0065 §3–4). Absent ⇒ default endpoints only. */
-  readonly providerStore?: Pick<ProviderStore, 'list'>;
+  readonly providerStore?: Pick<ProviderStore, 'list'> & Partial<Pick<ProviderStore, 'get'>>;
   /** The SSRF-validated `fetch` custom endpoints egress through — injectable so a test drives a fake `EgressDeps`.
    *  Default: {@link createValidatedFetch} over Node's real DNS + pinned-HTTPS connect. */
   readonly validatedFetch?: FetchLike;
@@ -868,7 +869,29 @@ export function createProviderResolver(
     deepseek: KNOWN_PROVIDERS.deepseek.baseUrl,
   };
   const discoveryBases: Partial<Record<BuiltInProviderId, string>> = {};
-  applyCustomEndpoints(adapters, options, endpointContexts, endpointBases, discoveryBases);
+  const storedProviders = options.providerStore?.list() ?? [];
+  const configuredRows = new Map(storedProviders.map((row) => [row.name, row]));
+  applyCustomEndpoints(
+    adapters,
+    options,
+    storedProviders,
+    endpointContexts,
+    endpointBases,
+    discoveryBases,
+  );
+  const endpointCurrent = (id: BuiltInProviderId): boolean => {
+    if ((id !== 'openai' && id !== 'deepseek') || options.providerStore?.get === undefined)
+      return true;
+    // In-place edits preserve the disclosed endpoint. A new registration can
+    // share this resolver only when both registrations use the official address.
+    const original = configuredRows.get(id);
+    const current = options.providerStore.get(id);
+    const official = KNOWN_PROVIDERS[id].baseUrl;
+    return (
+      original?.id === current?.id ||
+      ((original?.baseUrl ?? official) === official && (current?.baseUrl ?? official) === official)
+    );
+  };
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
   const resolveKey = (
@@ -877,7 +900,7 @@ export function createProviderResolver(
     readonly key?: string;
     readonly observation: ProviderKeyAvailability;
   } => {
-    if (!isBuiltInLlmProviderId(id)) {
+    if (!isBuiltInLlmProviderId(id) || !endpointCurrent(id)) {
       return { observation: { status: 'missing', keychainHealth: 'unknown' } };
     }
     let keychainHealth: KeychainHealth = keychain === undefined ? 'not-configured' : 'available';
@@ -890,6 +913,7 @@ export function createProviderResolver(
         if (!(err instanceof KeychainUnavailableError)) throw err;
         keychainHealth = 'unavailable';
       }
+      if (!endpointCurrent(id)) return { observation: { status: 'missing', keychainHealth } };
       if (fromKeychain !== null && fromKeychain !== '') {
         return {
           key: fromKeychain,
@@ -936,6 +960,7 @@ export function createProviderResolver(
     };
   };
   return {
+    endpointCurrent,
     resolveProvider: (id, model, selected) =>
       isBuiltInLlmProviderId(id) ? adapters[id] : reviewed?.(id, model, selected),
     ...(reviewed === undefined
@@ -954,6 +979,11 @@ export function createProviderResolver(
     endpointBaseIdentity: (id) => (isBuiltInLlmProviderId(id) ? endpointBases[id] : undefined),
     discoveryBaseUrl: (id) => discoveryBases[id] ?? KNOWN_PROVIDERS[id].baseUrl,
     keyFor: (id) => {
+      if (isBuiltInLlmProviderId(id) && !endpointCurrent(id))
+        throw new CliError(
+          'invalid_invocation',
+          'This provider address changed. Reopen Relavium before using it.',
+        );
       if (reviewed !== undefined && !isBuiltInLlmProviderId(id)) return '';
       const result = resolveKey(id);
       if (result.key === undefined) {
@@ -988,18 +1018,17 @@ type StoredProviderRow = ReturnType<ProviderStore['list']>[number];
 function applyCustomEndpoints(
   adapters: Record<BuiltInProviderId, LlmProvider>,
   options: ProviderResolverOptions,
+  storedProviders: readonly StoredProviderRow[],
   endpointContexts: Record<BuiltInProviderId, string>,
   endpointBases: Record<BuiltInProviderId, string | undefined>,
   discoveryBases: Partial<Record<BuiltInProviderId, string>>,
 ): void {
-  const store = options.providerStore;
-  if (store === undefined) return; // no registry ⇒ default endpoints only (the pre-S9 behavior)
   // Built lazily, ONCE, and only if a row actually needs it — memoized in this closure so a row-level helper can
   // reuse the same validated fetch without each row rebuilding it.
   let validatedFetch: FetchLike | undefined;
   const getValidatedFetch = (): FetchLike =>
     (validatedFetch ??= options.validatedFetch ?? createValidatedFetch());
-  for (const row of store.list()) {
+  for (const row of storedProviders) {
     applyCustomEndpointForRow(
       row,
       adapters,

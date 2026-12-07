@@ -60,7 +60,14 @@ export async function changePortableProviderKey(
     ui.flow.note('Keychain custody is unavailable for this registry.');
     return undefined;
   }
-  const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
+  const verifyRegistry = () => {
+    const current = approvalRegistryState(directory);
+    return (
+      current.kind === 'regular' &&
+      sameRegistry(registry, current) &&
+      providerKeyRegistryScope(current) === scope
+    );
+  };
   const opened = openExistingRegistryWriter(join(directory, 'history.db'));
   const store = createProviderKeyStore(opened.db, scope);
   const subject = { provider, route };

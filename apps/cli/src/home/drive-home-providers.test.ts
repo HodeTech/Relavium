@@ -24,6 +24,7 @@ import { openModelsPopup, settleModelsForm } from './models-popup.test-support.j
 import {
   acknowledgePopupFrames,
   choose as choosePopup,
+  chooseCatalogProvider,
   closeDone,
   pasteKey,
   POPUP_ANSWER_WAIT_MS,
@@ -475,7 +476,7 @@ describe('driveHome native provider setup', () => {
           delete f.env['OPENAI_API_KEY'];
           for (const char of '/providers') p.controller.handleKey(char, {});
           p.controller.handleKey('', { return: true });
-          await choose(ui, 'anthropic');
+          await chooseCatalogProvider(ui, 'anthropic');
           await pasteKey(ui, 'second-synthetic-provider-key');
           await choose(ui, 'continue'); // explicit save despite the offline validation fixture
           await closeDone(ui);

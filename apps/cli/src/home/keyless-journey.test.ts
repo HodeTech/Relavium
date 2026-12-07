@@ -24,6 +24,7 @@ import { FIRST_RUN_POPUP_TITLE } from './provider-setup.js';
 import {
   acknowledgePopupFrames,
   choose as choosePopup,
+  chooseCatalogProvider,
   closeDone,
   pasteKey,
   POPUP_ANSWER_WAIT_MS,
@@ -268,7 +269,12 @@ const type = (p: RootAppProps, text: string): void => {
   for (const ch of text) p.controller.handleKey(ch, {});
 };
 async function choose(p: RootAppProps, value: string): Promise<void> {
-  await choosePopup(ui(p), value);
+  const terminal = ui(p);
+  if (terminal.getSnapshot().options.some((option) => option.value === value)) {
+    await choosePopup(terminal, value);
+    return;
+  }
+  await chooseCatalogProvider(terminal, value);
 }
 /**
  * The first-run popup is on screen: titled `Connect a provider` (O7), its top edge saying `first run` (OB-5a), on its first step, `Which
@@ -328,10 +334,6 @@ describe('the keyless journey', () => {
           .options.map((option) => option.hint),
       ).toEqual([
         'Find a hosted provider by name',
-        'no key yet · Enter add one',
-        'no key yet · Enter add one',
-        'no key yet · Enter add one',
-        'no key yet · Enter add one',
         'Find a server running on this device',
         'Custom address, definition file or catalog update',
       ]);

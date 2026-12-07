@@ -4,6 +4,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
 import { llmProviders, type LlmProviderRow, type NewLlmProviderRow } from './schema.js';
+import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
 import { epochMsToIso } from './time.js';
 
 /**
@@ -177,13 +178,19 @@ function fromRow(row: LlmProviderRow): ProviderRecord {
 }
 
 /** Wire a {@link ProviderStore} over a `@relavium/db` connection. */
-export function createProviderStore(db: Db, deps: ProviderStoreDeps): ProviderStore {
+export function createProviderStore(
+  db: Db,
+  deps: ProviderStoreDeps,
+): ProviderStore & { readonly archive: (name: string) => void } {
   const activeRow = (name: string): LlmProviderRow | undefined =>
     db
       .select()
       .from(llmProviders)
       .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
       .get();
+
+  const writeOwned = <T>(operation: () => T): T =>
+    hasOwnedClient(db) ? withOwnedSqlite(operation) : operation();
 
   return {
     list: () =>
@@ -262,11 +269,26 @@ export function createProviderStore(db: Db, deps: ProviderStoreDeps): ProviderSt
         .run();
     },
 
+    archive: (name) => {
+      const time = deps.now();
+      const write = () =>
+        db
+          .update(llmProviders)
+          .set({ apiKeyKeychainRef: null, deletedAt: time, updatedAt: time })
+          .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
+          .run();
+      if (hasOwnedClient(db)) withOwnedSqlite(write);
+      else write();
+    },
+
     clearKeychainRef: (name) => {
-      db.update(llmProviders)
-        .set({ apiKeyKeychainRef: null, updatedAt: deps.now() })
-        .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
-        .run();
+      writeOwned(() =>
+        db
+          .update(llmProviders)
+          .set({ apiKeyKeychainRef: null, updatedAt: deps.now() })
+          .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
+          .run(),
+      );
     },
   };
 }

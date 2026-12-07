@@ -74,7 +74,7 @@ export function createNativePicker(
     sealed = false,
     generation = 0;
   let current: NativePickerPage | undefined;
-  let lastRead: (() => Promise<NativePickerResult>) | undefined;
+  let retry: (() => void) | undefined;
   const jobs = new Set<Promise<void>>();
   const active = (): boolean => !sealed && !options.signal.aborted;
   const publish = (): void => {
@@ -93,10 +93,10 @@ export function createNativePicker(
       error,
     });
   };
-  const load = (read: () => Promise<NativePickerResult>): void => {
+  const load = (read: () => Promise<NativePickerResult>, landAtEnd = false): void => {
     if (!active() || invalid) return;
     const identity = ++generation;
-    lastRead = read;
+    retry = () => load(read, landAtEnd);
     current = undefined;
     loading = true;
     selected = 0;
@@ -130,6 +130,7 @@ export function createNativePicker(
           ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
         })),
       };
+      if (landAtEnd) selected = Math.max(0, current.options.length - 1);
       loading = false;
       publish();
     }, unavailable);
@@ -188,7 +189,7 @@ export function createNativePicker(
       if (key.return) {
         if (invalid || loading) return;
         if (error !== '') {
-          if (lastRead !== undefined) load(lastRead);
+          retry?.();
           return;
         }
         const choice = current?.options[selected];
@@ -206,10 +207,20 @@ export function createNativePicker(
       }
       if (key.upArrow || key.downArrow) {
         const count = current?.options.length ?? 0;
-        if (!loading && count > 0) {
-          selected = (selected + (key.upArrow ? count - 1 : 1)) % count;
-          publish();
-        }
+        if (loading || count === 0) return;
+        const direction = key.upArrow ? -1 : 1;
+        const index = selected + direction;
+        if (options.purpose !== 'choose') {
+          selected = (index + count) % count;
+        } else if (index < 0 || index >= count) {
+          const read = key.upArrow ? current?.previous : current?.next;
+          if (read !== undefined) {
+            page += direction;
+            load(read, key.upArrow);
+          }
+          return;
+        } else selected = index;
+        publish();
         return;
       }
       const action = reduceEditorMotion(input, key);
@@ -225,7 +236,7 @@ export function createNativePicker(
       generation++;
       editor = emptyEditor();
       current = undefined;
-      lastRead = undefined;
+      retry = undefined;
     },
     whenSettled: async () => {
       await Promise.allSettled([...jobs]);

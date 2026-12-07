@@ -931,6 +931,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // The Home draws the setup as its `/providers` popup (ADR-0148 §1, ADR-0146 §6) and remembers a skip of the automatic first run.
       popup: true,
       rememberSkip: true,
+      archiveNativeConnection: providerStore.archive,
       wizard: {
         store: providerStore,
         keychain,

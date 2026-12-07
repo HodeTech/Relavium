@@ -11,15 +11,25 @@ import {
   type ProviderLifecycleState,
 } from '@relavium/db/provider-drafts';
 
+import {
+  createProviderKeyStore,
+  ProviderKeyStorageUpgradeRequired,
+} from '@relavium/db/provider-keys';
+
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { approvalRegistryState } from './approval-registry.js';
-import { sameRegistry } from './draft-registry.js';
+import {
+  hasSupportedKeyStorage,
+  providerKeyRegistryScope,
+  sameRegistry,
+} from './draft-registry.js';
+import { claimProviderKeys } from './provider-key-claim.js';
+import { cleanKeys } from './provider-key-operations.js';
 
 export const lifecycleEffect: Readonly<Record<ProviderLifecycleState, string>> = {
   enabled: 'Enable reviewed routes. Each call checks current approval and credentials.',
   disabled: 'Stop new requests on every route. Credentials and past runs stay available.',
-  removed:
-    'Remove this connection from model selection. Past runs and saved keys are retained. Catalog reconnection requires a new review and key entry.',
+  removed: 'Remove this connection and its saved API keys from this device. Past runs are kept.',
 };
 
 export const lifecycleRepair = {
@@ -38,6 +48,7 @@ export async function changeProviderLifecycle(
   state: ProviderLifecycleState,
   confirm: () => Promise<boolean>,
   assertAdmitting: () => void,
+  onArchived?: () => void,
 ) {
   await preparePermissionState();
   assertAdmitting();
@@ -46,6 +57,88 @@ export async function changeProviderLifecycle(
   const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
   const path = join(directory, 'history.db');
   try {
+    if (state === 'removed') {
+      const scope = providerKeyRegistryScope(registry);
+      if (scope === undefined) return { kind: 'unavailable' } as const;
+      const verifyScope = () => {
+        const current = approvalRegistryState(directory);
+        return (
+          current.kind === 'regular' &&
+          sameRegistry(registry, current) &&
+          providerKeyRegistryScope(current) === scope
+        );
+      };
+      const reader = openReadOnlyClient(path);
+      let removal: ReturnType<ReturnType<typeof createProviderKeyStore>['prepareRemoval']>;
+      try {
+        if (!verifyScope()) return { kind: 'changed' } as const;
+        removal = createProviderKeyStore(reader.db, scope).prepareRemoval(provider);
+      } finally {
+        reader.sqlite.close();
+      }
+      if (removal === undefined) return { kind: 'missing' } as const;
+      if (!(await confirm())) return { kind: 'cancelled' } as const;
+      await setImmediate();
+      assertAdmitting();
+      if (!verifyScope()) return { kind: 'changed' } as const;
+      const supported = hasSupportedKeyStorage(directory);
+      const claim = supported ? claimProviderKeys(directory, undefined, verifyScope) : undefined;
+      if (
+        (claim !== undefined && claim.kind !== 'held') ||
+        (!supported && removal.routes.length > 0)
+      )
+        return { kind: 'unavailable' } as const;
+      try {
+        const writer = openExistingRegistryWriter(path);
+        try {
+          const { snapshot, stageRetirement, routes } = removal;
+          const verify = () => verifyScope() && (claim?.verify() ?? true);
+          const result = createProviderDraftStore(writer.db).changeLifecycle(
+            {
+              provider,
+              expectedVersion: snapshot.draft,
+              expectedLifecycle: snapshot.lifecycle,
+              state,
+            },
+            verify,
+            stageRetirement,
+          );
+          if (result.kind !== 'saved') return result;
+          onArchived?.();
+          if (routes.length === 0) return result;
+          const { createOsKeychainStore } = await import('../secrets/os-keychain.js');
+          const keychain = createOsKeychainStore(`relavium-provider-${scope}`);
+          const keyStore = createProviderKeyStore(writer.db, scope);
+          const guards = { verifyRegistry: verifyScope, verifyClaim: verify, assertAdmitting };
+          let cleanupPending = false;
+          try {
+            for (const route of routes) {
+              const removed = await cleanKeys(
+                keyStore,
+                { provider, route },
+                keychain,
+                guards,
+                true,
+              );
+              cleanupPending ||= !removed;
+            }
+          } catch (error) {
+            if (
+              !(error instanceof ProviderKeyStorageUpgradeRequired) &&
+              !(error instanceof ProviderDraftStorageError) &&
+              !isOwnedStorageFailure(error)
+            )
+              throw error;
+            cleanupPending = true;
+          }
+          return { ...result, cleanupPending } as const;
+        } finally {
+          writer.sqlite.close();
+        }
+      } finally {
+        claim?.close();
+      }
+    }
     const reader = openReadOnlyClient(path);
     let before: ReturnType<ReturnType<typeof createProviderDraftStore>['inspect']>;
     try {
@@ -55,8 +148,7 @@ export async function changeProviderLifecycle(
       reader.sqlite.close();
     }
     if (before === undefined) return { kind: 'missing' } as const;
-    if (before.lifecycle.state === 'removed' && state !== 'removed')
-      return { kind: 'removed' } as const;
+    if (before.lifecycle.state === 'removed') return { kind: 'removed' } as const;
     if (!(await confirm())) return { kind: 'cancelled' } as const;
     await setImmediate();
     assertAdmitting();
@@ -76,6 +168,8 @@ export async function changeProviderLifecycle(
       writer.sqlite.close();
     }
   } catch (error) {
+    if (error instanceof ProviderKeyStorageUpgradeRequired)
+      return { kind: 'upgrade_required' } as const;
     if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
       return { kind: 'unavailable' } as const;
     throw error;

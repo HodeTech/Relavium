@@ -578,8 +578,7 @@ export function pickerLegendParts(snapshot: NativePromptSnapshot): {
       items: [
         { keys: '↑/↓', verb: 'select' },
         ...resume,
-        ...(choose ? [] : [scopeKey(snapshot)]),
-        { keys: 'PgUp/PgDn', verb: 'page' },
+        ...(choose ? [] : [scopeKey(snapshot), { keys: 'PgUp/PgDn', verb: 'page' }]),
         ...before,
       ],
       exit,

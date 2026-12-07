@@ -21,6 +21,7 @@ function deferred<T>() {
 const page = (id: string): NativePickerPage => ({ options: [{ value: id, label: id }] });
 function fixture(
   load: (query: string, wide: boolean, signal: AbortSignal) => Promise<NativePickerResult>,
+  purpose?: 'choose',
 ) {
   const abort = new AbortController(),
     onChoose = vi.fn(),
@@ -28,6 +29,7 @@ function fixture(
   let state: NativePickerSnapshot | undefined;
   const controller = createNativePicker({
     message: 'Resume',
+    ...(purpose === undefined ? {} : { purpose }),
     load,
     signal: abort.signal,
     onChoose,
@@ -113,6 +115,92 @@ describe('owned searchable session picker', () => {
     expect(h.snapshot().options[0]?.value).toBe('first');
     expect(load).toHaveBeenCalledTimes(1);
     h.controller.dispose();
+  });
+
+  it('uses arrows alone to reach every row of a catalog and return across a page boundary', async () => {
+    const rows = Array.from({ length: 19 }, (_, index) => ({
+      value: String(index + 1),
+      label: `Provider ${index + 1}`,
+    }));
+    const read = (offset: number): Promise<NativePickerResult> =>
+      Promise.resolve({
+        options: rows.slice(offset, offset + NATIVE_PICKER_PAGE_SIZE),
+        ...(offset > 0 ? { previous: () => read(offset - NATIVE_PICKER_PAGE_SIZE) } : {}),
+        ...(offset + NATIVE_PICKER_PAGE_SIZE < rows.length
+          ? { next: () => read(offset + NATIVE_PICKER_PAGE_SIZE) }
+          : {}),
+      });
+    const { controller, snapshot, onChoose } = fixture(() => read(0), 'choose');
+    const focused = () => snapshot().options[snapshot().selected]?.value;
+    controller.start();
+    await controller.whenSettled();
+    for (const row of rows.slice(1)) {
+      controller.input('', { downArrow: true });
+      await controller.whenSettled();
+      expect(focused()).toBe(row.value);
+    }
+    controller.input('', { downArrow: true });
+    expect(focused()).toBe('19');
+    controller.input('', { upArrow: true });
+    await controller.whenSettled();
+    expect(focused()).toBe('18');
+    controller.input('', { return: true });
+    expect(onChoose).toHaveBeenCalledWith('18');
+    controller.dispose();
+  });
+
+  it('delivers cross-page arrows through the framed catalog prompt', async () => {
+    let time = 0;
+    const { flow, ui } = createNativePromptChannel({ now: () => time, settleMs: 0 });
+    const second: NativePickerPage = { options: [{ value: 'second', label: 'Second' }] };
+    flow.begin();
+    flow.popup?.({
+      title: 'Catalog',
+      origin: 'home',
+      stepIndex: 0,
+      stepCount: 1,
+      depth: 1,
+      exitLabel: 'close',
+    });
+    const answer = flow.pick({
+      message: 'Find a provider',
+      purpose: 'choose',
+      load: () => Promise.resolve({ ...page('first'), next: () => Promise.resolve(second) }),
+    });
+    const arrow = {
+      upArrow: false,
+      downArrow: true,
+      leftArrow: false,
+      rightArrow: false,
+      pageDown: false,
+      pageUp: false,
+      home: false,
+      end: false,
+      return: false,
+      escape: false,
+      ctrl: false,
+      shift: false,
+      tab: false,
+      backspace: false,
+      delete: false,
+      meta: false,
+      super: false,
+      hyper: false,
+      capsLock: false,
+      numLock: false,
+    };
+    try {
+      await vi.waitFor(() => expect(ui.getSnapshot().options[0]?.value).toBe('first'));
+      ui.shown(ui.getSnapshot());
+      time = 2500;
+      ui.input('', arrow);
+      await vi.waitFor(() => expect(ui.getSnapshot().options[0]?.value).toBe('second'));
+    } finally {
+      flow.cancel();
+      await answer;
+      await flow.end();
+      ui.dispose();
+    }
   });
 
   it('rejects a stale asynchronous query result and retires it only after settlement', async () => {

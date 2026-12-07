@@ -796,11 +796,12 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
   /** Whether a chord card is open: what a `Ctrl+Y` would try to answer. */
   const onChordCard = (): boolean => snapshot.kind === 'chord' && settle !== undefined;
   /**
-   * In a popup, an arrow past the end of the picker's list does nothing (ADR-0148 §3); the picker itself wraps, as a card does, so the key
-   * is not given to it.
+   * Session pickers wrap in cards and stop at the ends of a popup page.
+   * Searchable option pickers own navigation across their page boundaries.
    */
   const pickerStops = (key: Key): boolean =>
     snapshot.popup !== undefined &&
+    snapshot.picker?.purpose !== 'choose' &&
     ((key.upArrow && snapshot.selected <= 0) ||
       (key.downArrow && snapshot.selected >= snapshot.options.length - 1));
   /** A submit of a text or password prompt: the caller's validator decides, and a rejection stays visible until the person edits. */

@@ -341,21 +341,49 @@ describe('provider setup coordinator', () => {
       expect(text).not.toContain("provider 'anthropic'");
     });
 
-    it('shows the exact removal command for a built-in saved key without changing it', async () => {
-      const localKeychain = { ...keychain, get: () => 'fixture-native-key', delete: vi.fn() };
-      const f = fixture(['openai', 'remove_key', 'done'], { keychain: localKeychain });
-      const select = vi.spyOn(f.flow, 'select');
-      const outcome = await createProviderSetupCoordinator({
-        ...f.deps,
-        popup: true,
-      }).run('explicit');
-      const notice = select.mock.calls.find(
-        ([request]) => request.message === 'Remove the saved API key',
-      );
-      expect(notice?.[0].details).toContain('relavium provider remove-key openai');
-      expect(localKeychain.delete).not.toHaveBeenCalled();
-      expect(outcome.changed).toBe(false);
-    });
+    it.each(['keep', 'remove'] as const)(
+      'honors %s for a saved built-in key under its custody claim',
+      async (answer) => {
+        let held = false;
+        const archive = vi.fn(() => expect(held).toBe(true));
+        const localKeychain = {
+          ...keychain,
+          get: () => 'fixture-native-key',
+          delete: vi.fn(() => {
+            expect(held).toBe(true);
+            return true;
+          }),
+          claimBuiltIn: () => {
+            held = true;
+            return Promise.resolve({
+              verify: () => held,
+              close: () => {
+                held = false;
+              },
+            });
+          },
+        };
+        const f = fixture(['openai', 'remove_key', answer, 'done'], { keychain: localKeychain });
+        const select = f.flow.select;
+        const outcome = await createProviderSetupCoordinator({
+          ...f.deps,
+          popup: true,
+          archiveNativeConnection: archive,
+          wizard: { ...f.deps.wizard, keychain: localKeychain },
+          flow: {
+            ...f.flow,
+            select: (request) => {
+              if (request.message === 'Remove OpenAI and its saved key?') expect(held).toBe(true);
+              return select(request);
+            },
+          },
+        }).run('explicit');
+        expect(archive).toHaveBeenCalledTimes(answer === 'remove' ? 1 : 0);
+        expect(localKeychain.delete).toHaveBeenCalledTimes(answer === 'remove' ? 1 : 0);
+        expect(outcome.changed).toBe(answer === 'remove');
+        expect(held).toBe(false);
+      },
+    );
 
     it('offers an environment key that was declined with Not now again, and Enter on its row asks for the consent again', async () => {
       const f = fixture(['defer', 'openai', 'use'], {

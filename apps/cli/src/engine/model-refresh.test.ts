@@ -11,6 +11,7 @@ import {
 import type { LlmProvider, ModelListing, BuiltInProviderId } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { CliError } from '../process/cli-error.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { KNOWN_PROVIDERS } from './providers.js';
 import { createModelRefreshService, TTL_MS, type ModelRefreshDeps } from './model-refresh.js';
@@ -130,6 +131,28 @@ describe('createModelRefreshService', () => {
     const byId = new Map(report.providers.map((p) => [p.provider, p]));
     expect(byId.get('anthropic')?.status).toBe('skipped-no-key');
     expect(byId.get('openai')?.status).toBe('refreshed');
+  });
+
+  it('does not recreate an implicit connection removed while its model listing was in flight', async () => {
+    let keyAvailable = true;
+    const { svc, providerStore, catalogStore } = service(
+      {
+        keyFor: () => {
+          if (!keyAvailable) throw new CliError('invalid_invocation', 'No key is configured.');
+          return SECRET_KEY;
+        },
+        resolveProvider: () =>
+          stubProvider('openai', () => {
+            keyAvailable = false;
+            return Promise.resolve([listing('old-account-model')]);
+          }),
+      },
+      ['openai'],
+    );
+    const report = await svc.refresh();
+    expect(report.providers).toEqual([{ provider: 'openai', status: 'skipped-no-key' }]);
+    expect(providerStore.get('openai')).toBeUndefined();
+    expect(catalogStore.listAll()).toEqual([]);
   });
 
   it('skips a connected provider whose adapter has no listModels (skipped-unsupported)', async () => {
