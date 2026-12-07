@@ -57,6 +57,7 @@ export interface ProviderFetchPolicy {
   readonly admitTarget: (url: string, method: EgressMethod) => void;
   readonly acquire: () => () => void;
   readonly beforeResolve: (signal: AbortSignal) => void | Promise<void>;
+  readonly startConnection?: <T>(signal: AbortSignal, start: () => Promise<T>) => Promise<T>;
   readonly localEndpoint?: LocalEndpoint;
   readonly deadlineMs: number;
   readonly idleMs: number;
@@ -109,9 +110,14 @@ export function createValidatedFetch(
                           signal,
                           options?.protectResponseCredential,
                         );
-                  assertNotCancelled(signal);
-                  markChatDispatched?.();
-                  return deps.openConnection({ ...request, headers }, signal, work);
+                  const start = () => {
+                    assertNotCancelled(signal);
+                    markChatDispatched?.();
+                    return deps.openConnection({ ...request, headers }, signal, work);
+                  };
+                  return policy?.startConnection === undefined
+                    ? start()
+                    : policy.startConnection(signal, start);
                 },
               };
         const hop = await admitted.retainWork(() =>

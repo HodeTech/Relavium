@@ -22,6 +22,7 @@ import {
 } from './invocation-work.js';
 import { responsesUsage, usageApplicability } from './native-usage.js';
 import { providerServerEvents } from './provider-event-stream.js';
+import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
 import { responsesContinuationHandle } from './responses-continuation.js';
 import {
   decodeRouteJson as decodeJson,
@@ -375,6 +376,8 @@ function requestBody(
     const normalized = toWire(definition, 'openai');
     if (!('function' in normalized))
       throw invalid(binding.id, 'bad_request', 'A local tool schema could not be normalized.');
+    if (compat.tool_strict === true)
+      assertStrictOpenAiSchema(normalized.function.parameters, binding.id);
     return {
       ...normalized.function,
       type: 'function',
@@ -391,6 +394,8 @@ function requestBody(
       'bad_request',
       'The selected route does not support a JSON schema response.',
     );
+  if (format?.type === 'json' && format.strict === true)
+    assertStrictOpenAiSchema(format.schema, binding.id);
   const effort =
     req.reasoningEffort === undefined ? undefined : binding.effortValues?.[req.reasoningEffort];
   if (
@@ -609,19 +614,14 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
           );
           const wire: unknown = await work.retainWork(() => response.json());
           const frame = usageFrame.safeParse(wire);
-          if (frame.success)
-            usage = responsesUsage(
-              frame.data.usage,
-              false,
-              usageApplicability(req, req.reasoningEffort !== undefined),
-            );
+          if (frame.success) usage = screenedUsage(frame.data.usage, req, output);
           const pending = pendingContinuation(output);
           const result = resultFromWire(wire, req, binding, pending.remember);
           assertResultClean(result, output);
           if (result.stopReason !== 'content_filter') pending.publish();
           return result;
         } catch (error) {
-          throw failedCall(binding.id, error, work.signal, usage);
+          throw failedCall(binding.id, error, work, usage);
         } finally {
           work.retire();
         }
@@ -710,13 +710,8 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                 const outcome = expectedStatus(value.type);
                 if (outcome !== undefined) {
                   const frame = usageFrame.safeParse(value.response);
-                  if (frame.success)
-                    usage = responsesUsage(
-                      frame.data.usage,
-                      false,
-                      usageApplicability(req, req.reasoningEffort !== undefined),
-                    );
-                  terminal = resultFromWire(
+                  if (frame.success) usage = screenedUsage(frame.data.usage, req, output);
+                  const confirmed = resultFromWire(
                     value.response,
                     req,
                     binding,
@@ -724,6 +719,8 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                     outcome,
                     correlation,
                   );
+                  output.assertClean(confirmed.usage);
+                  terminal = confirmed;
                 }
               }
             }
@@ -752,7 +749,13 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
           } catch (error) {
             yield {
               type: 'error',
-              error: failedCall(binding.id, error, work?.signal, terminal?.usage ?? usage).llmError,
+              error: failedCall(
+                binding.id,
+                error,
+                work,
+                terminal?.usage ?? usage,
+                terminal?.usage.kind === 'complete',
+              ).llmError,
             };
           } finally {
             work?.retire();
@@ -764,7 +767,23 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
   );
 }
 
+function screenedUsage(
+  raw: unknown,
+  request: LlmRequest,
+  guard: ProviderOutputGuard,
+): UsageEvidence {
+  guard.assertClean(raw);
+  const usage = responsesUsage(
+    raw,
+    false,
+    usageApplicability(request, request.reasoningEffort !== undefined),
+  );
+  guard.assertClean(usage);
+  return usage;
+}
+
 function assertResultClean(result: LlmResult, output: ProviderOutputGuard): void {
+  output.assertClean(result.usage);
   output.assertClean(result.content);
   for (const channel of ['text', 'reasoning'] as const) {
     output.assertClean(

@@ -38,6 +38,9 @@ interface ModelExplanation {
   readonly route: string;
   readonly source: 'operator-draft' | 'builtin-catalog' | 'account-observation';
   readonly observedAt?: number;
+  readonly latestRefresh?: 'complete' | 'partial' | 'failed' | 'unsupported';
+  readonly approvalState?: 'reviewed' | 'policy_expired' | 'policy_unchecked';
+  readonly stale?: boolean;
   readonly revision?: number;
   readonly contextTokens?: number;
   readonly maxOutputTokens?: number;
@@ -53,7 +56,9 @@ function displayReference({ provider, model }: QualifiedModelReference): string 
 
 function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
   if (ctx.global.json) {
-    writeRecordLines(ctx.io, [{ ...record, status: 'ok', ...explanation }]);
+    writeRecordLines(ctx.io, [
+      { ...record, status: 'ok', ...explanation.reference, ...explanation },
+    ]);
     return EXIT_CODES.success;
   }
   const { provider } = explanation.reference;
@@ -65,6 +70,12 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
   } else if (source === 'account-observation') {
     ctx.io.writeOut('Route ' + route + ' · Last complete account listing\n');
     ctx.io.writeOut('Observed  ' + new Date(explanation.observedAt ?? 0).toISOString() + '\n');
+    if (explanation.stale === true)
+      ctx.io.writeOut('Listing may be stale. Latest refresh ' + explanation.latestRefresh + '.\n');
+    if (explanation.approvalState === 'policy_expired')
+      ctx.io.writeOut('The approved route policy expired.\n');
+    if (explanation.approvalState === 'policy_unchecked')
+      ctx.io.writeOut('Current route policy has not been checked.\n');
   } else {
     ctx.io.writeOut('Route default · Shipped metadata · Account availability unchecked\n');
   }
@@ -167,31 +178,71 @@ export async function modelExplainCommand(
       EXIT_CODES.workflowFailed,
     );
   const models = (draft.definition.models ?? []).filter(({ id }) => id === reference.model);
-  const routes = models.map((model) => model.route ?? 'default').sort();
-  if (models.length === 0) {
-    const observations = findAccountModelObservations(directory, draft, reference.model);
-    if (route === undefined && observations.length > 1) {
-      const eligible = observations.map((entry) => entry.route);
+  const declared = new Map(models.map((model) => [model.route ?? 'default', model]));
+  const cache =
+    route !== undefined && declared.has(route)
+      ? { kind: 'ok' as const, entries: [] }
+      : findAccountModelObservations(directory, draft, reference.model);
+  const observations = cache.kind === 'ok' ? cache.entries : [];
+  const routes = [
+    ...new Set([...declared.keys(), ...observations.map((entry) => entry.route)]),
+  ].sort();
+  if (routes.length === 0) {
+    if (cache.kind === 'unavailable')
       return refuse(
         ctx,
-        'ambiguous_route',
-        'Select one model route with --route. Available routes: ' + eligible.join(', ') + '.',
-        { routes: eligible },
+        'cache_unavailable',
+        'Account observations could not be read. Check the registry or re-import the definition.',
+        {},
+        EXIT_CODES.workflowFailed,
+      );
+    return refuse(
+      ctx,
+      'model_not_found',
+      'No local declaration or account listing has this exact model ID.',
+    );
+  }
+  if (route === undefined && routes.length > 1)
+    return refuse(
+      ctx,
+      'ambiguous_route',
+      'Select one model route with --route. Available routes: ' + routes.join(', ') + '.',
+      { routes },
+    );
+  const selected = route ?? routes[0];
+  if (selected === undefined)
+    return refuse(
+      ctx,
+      'model_not_found',
+      'No local declaration or account listing has this exact model ID.',
+    );
+  const model = declared.get(selected);
+  if (model === undefined) {
+    const observed = observations.find((entry) => entry.route === selected);
+    if (observed === undefined) {
+      if (cache.kind === 'unavailable')
+        return refuse(
+          ctx,
+          'cache_unavailable',
+          'Could not read account observations for the selected route.',
+          {},
+          EXIT_CODES.workflowFailed,
+        );
+      return refuse(
+        ctx,
+        'model_route_not_found',
+        'This model is available for inspection on: ' + routes.join(', ') + '.',
+        { routes },
       );
     }
-    const observed =
-      route === undefined ? observations[0] : observations.find((entry) => entry.route === route);
-    if (observed === undefined)
-      return refuse(
-        ctx,
-        'model_not_found',
-        'No local declaration or account listing has this exact model ID.',
-      );
     return show(ctx, {
       reference,
       source: 'account-observation',
       route: observed.route,
       observedAt: observed.observedAt,
+      latestRefresh: observed.latestRefresh,
+      stale: observed.stale,
+      approvalState: observed.approvalState,
       ...(observed.model.contextTokens === undefined
         ? {}
         : { contextTokens: observed.model.contextTokens }),
@@ -200,22 +251,6 @@ export async function modelExplainCommand(
         : { maxOutputTokens: observed.model.maxOutputTokens }),
     });
   }
-  if (route === undefined && models.length > 1)
-    return refuse(
-      ctx,
-      'ambiguous_route',
-      'Select one model route with --route. Available routes: ' + routes.join(', ') + '.',
-      { routes },
-    );
-  const model =
-    route === undefined ? models[0] : models.find((entry) => (entry.route ?? 'default') === route);
-  if (model === undefined)
-    return refuse(
-      ctx,
-      'model_route_not_found',
-      'This model is declared on: ' + routes.join(', ') + '.',
-      { routes },
-    );
   return show(ctx, {
     reference,
     route: model.route ?? 'default',

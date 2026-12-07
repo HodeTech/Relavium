@@ -57,6 +57,12 @@ layouts and the corresponding `openai-effort`, `deepseek-thinking` and
 thinking controls. All protocols accept `omit` for reasoning control.
 The named `deepseek` and `evren` error profiles apply to Chat Completions.
 An exact model override must fit every declared route for that model.
+The profiled DeepSeek path requires a qualified explicit thinking-off
+setting when sending tools. DeepSeek thinking with tools requires native
+reasoning replay across requests and keeps separate qualification.
+An explicit strict OpenAI schema needs closed objects and a complete
+required-property list. The adapter validates these constraints before
+egress and preserves the authored schema. [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/#tool-calls) · [OpenAI strict schemas](https://developers.openai.com/api/docs/guides/function-calling#strict-mode)
 
 ## Streaming and failure
 
@@ -83,6 +89,10 @@ An exact model override must fit every declared route for that model.
   Definitive auth, quota, terms and validation failures return a repair.
   An unconfirmed potentially billed outcome prevents automatic repeat
   or fallback. A successful probe cannot change production retries.
+  A portable HTTP 429 carries any bounded retry hint as information while
+  the request's billing outcome stays uncertain. Named profiles distinguish
+  observed account balance and credits refusals. Account terms and request
+  status need independently qualified protocol evidence.
 
 ## Discovery and provider qualification
 

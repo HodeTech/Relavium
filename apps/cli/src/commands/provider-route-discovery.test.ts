@@ -72,7 +72,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
                 {
                   index: 0,
                   finish_reason: 'stop',
-                  message: { role: 'assistant', content: 'pong' },
+                  message: { role: 'assistant', content: requests.length === 1 ? 'pong' : 'ready' },
                 },
               ],
               usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 },
@@ -135,13 +135,23 @@ context_tokens = 4096
 max_output_tokens = 256
 [models.capabilities]
 streaming = true
+[[routes]]
+id = "secondary"
+protocol = "openai-chat"
+base_url = "http://127.0.0.1:${address.port}/v1"
+[routes.auth]
+mode = "none"
+[routes.discovery]
+enabled = true
 `,
         { mode: 0o600 },
       );
       const recipe = readProviderDefinition(file, workspace);
       if (!recipe.valid) throw new Error('Invalid fixture definition.');
       const route = previewProviderRoute(recipe.definition);
-      if (route === undefined) throw new Error('Missing reviewed destination.');
+      const secondary = previewProviderRoute(recipe.definition, 'secondary');
+      if (route === undefined || secondary === undefined)
+        throw new Error('Missing reviewed destination.');
       const policyFile = join(home, 'binding.toml');
       writeFileSync(
         policyFile,
@@ -154,6 +164,14 @@ definition_sha256 = "${recipe.definitionSha256}"
 credential_source = "none"
 expires_at = "2090-01-01T00:00:00Z"
 allow_operations = ["bind", "discover", "probe", "generate"]
+[[bindings]]
+provider = "${provider}"
+route = "secondary"
+route_key = "${secondary.routeKey}"
+definition_sha256 = "${recipe.definitionSha256}"
+credential_source = "none"
+expires_at = "2090-01-01T00:00:00Z"
+allow_operations = ["bind", "discover"]
 `,
         { mode: 0o600 },
       );
@@ -186,12 +204,12 @@ allow_operations = ["bind", "discover", "probe", "generate"]
       expect(await run('provider.import', file)).toMatchObject({ code: 0 });
       expect(await run('provider.test', provider, options)).toMatchObject({
         code: 0,
-        result: { status: 'complete', modelCount: 2 },
+        result: { status: 'ok', modelCount: 2 },
       });
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 0,
         result: {
-          status: 'complete',
+          status: 'ok',
           saved: true,
           models: [
             {
@@ -207,7 +225,14 @@ allow_operations = ["bind", "discover", "probe", "generate"]
 
       expect(await run('provider.probe', provider, { ...options, model })).toMatchObject({
         code: 2,
-        result: { status: 'skipped_budget', reason: 'price_admission_unavailable' },
+        result: {
+          status: 'refused',
+          reason: 'price_admission_unavailable',
+          provider,
+          model,
+          route: 'default',
+          evidence: { text: { status: 'skipped_budget' } },
+        },
       });
       expect(seen).toHaveLength(2);
       const admitted = admitProviderRoute({
@@ -220,6 +245,20 @@ allow_operations = ["bind", "discover", "probe", "generate"]
         policyFile,
         env: { RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient },
       });
+      const competitor = openExistingRegistryWriter(join(directory, 'history.db'));
+      try {
+        const entered = await probeDispatchFence();
+        expect(entered).toBe('entered');
+        competitor.sqlite.exec('BEGIN IMMEDIATE; ROLLBACK');
+      } finally {
+        competitor.sqlite.close();
+      }
+      function probeDispatchFence() {
+        return admitted.startConnection(new AbortController().signal, () => {
+          expect(() => competitor.sqlite.exec('BEGIN IMMEDIATE')).toThrow(/locked/u);
+          return Promise.resolve('entered');
+        });
+      }
       const adapter = buildProviderRouteAdapter(admitted, model);
       if (adapter === undefined) throw new Error('Fixture adapter is unavailable.');
       expect(adapter.contextLimit?.(model)).toBe(4096);
@@ -272,6 +311,27 @@ allow_operations = ["bind", "discover", "probe", "generate"]
         messages: [{ role: 'user', content: 'Reply with the word ready.' }],
       });
 
+      const cancelling = new AbortController();
+      let answer: (value: boolean) => void = () => undefined;
+      let admissionStarted: () => void = () => undefined;
+      const waiting = new Promise<void>((resolve) => {
+        admissionStarted = resolve;
+      });
+      const delayedProbe = runProviderTextProbe(probe, model, {
+        signal: cancelling.signal,
+        authorize: () =>
+          new Promise<boolean>((resolve) => {
+            answer = resolve;
+            admissionStarted();
+          }),
+      });
+      await waiting;
+      cancelling.abort();
+      await expect(delayedProbe).resolves.toEqual({ status: 'fail', reason: 'cancelled' });
+      answer(true);
+      await Promise.resolve();
+      expect(requests).toHaveLength(2);
+
       invalidList = true;
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 1,
@@ -298,7 +358,13 @@ allow_operations = ["bind", "discover", "probe", "generate"]
       }
       expect(await run('models.explain', `${provider}/${observedModel}`)).toMatchObject({
         code: 0,
-        result: { source: 'account-observation', contextTokens: 512, maxOutputTokens: 128 },
+        result: {
+          source: 'account-observation',
+          contextTokens: 512,
+          maxOutputTokens: 128,
+          stale: true,
+          latestRefresh: 'partial',
+        },
       });
       expect(seen).toEqual([
         { method: 'GET', path: '/v1/models', auth: undefined },
@@ -308,11 +374,26 @@ allow_operations = ["bind", "discover", "probe", "generate"]
         { method: 'GET', path: '/v1/models', auth: undefined },
       ]);
 
+      invalidList = false;
+      const secondRoute = { ...options, route: 'secondary' };
+      expect(await run('provider.rebind', provider, secondRoute)).toMatchObject({ code: 0 });
+      expect(await run('provider.refresh', provider, secondRoute)).toMatchObject({ code: 0 });
+      expect(
+        await run('models.explain', `${provider}/${model}`, { route: 'secondary' }),
+      ).toMatchObject({
+        code: 0,
+        result: { source: 'account-observation', route: 'secondary', model },
+      });
+      expect(await run('models.explain', `${provider}/${model}`)).toMatchObject({
+        code: 2,
+        result: { reason: 'ambiguous_route', routes: ['default', 'secondary'] },
+      });
+
       writeFileSync(policyFile, '# replaced policy\n', { mode: 0o600 });
       await expect(adapter.generate(req, ambient)).rejects.toMatchObject({
-        llmError: { kind: 'unknown', retryable: false },
+        llmError: { kind: 'bad_request', code: 'policy_changed', retryable: false },
       });
-      expect(seen).toHaveLength(5);
+      expect(seen).toHaveLength(6);
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

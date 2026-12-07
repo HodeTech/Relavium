@@ -178,6 +178,74 @@ describe('portable Chat Completions wire', () => {
     });
   });
 
+  it('preserves authoritative counters after a malformed tail and refuses a conflicting receipt', async () => {
+    const usage = {
+      prompt_tokens: 10,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens: 10,
+      total_tokens: 20,
+    };
+    const terminal = { ...event({ content: 'pong' }, 'stop'), usage };
+    const malformed = await collect(
+      adapter(() => Promise.resolve(events([terminal, {}]))).stream(request, ''),
+    );
+    expect(malformed.at(-1)).toMatchObject({
+      type: 'error',
+      error: { usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 10 } } },
+    });
+    const conflicting = await collect(
+      adapter(() =>
+        Promise.resolve(
+          events([
+            terminal,
+            {
+              ...terminal,
+              choices: [],
+              usage: {
+                ...usage,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+              },
+            },
+          ]),
+        ),
+      ).stream(request, ''),
+    );
+    expect(conflicting.at(-1)).toMatchObject({
+      type: 'error',
+      error: {
+        usage: {
+          kind: 'partial',
+          reason: 'contradictory_fields',
+          known: { inputTokens: 10, outputTokens: 10 },
+        },
+      },
+    });
+  });
+
+  it('keeps typed credential echoes out of observations and rejects display control sequences', async () => {
+    const usage = {
+      prompt_tokens: 49971,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens: 2,
+    };
+    const byNumber = adapter((_target, _init, work) => {
+      work?.protectResponseCredential?.('49971');
+      return Promise.resolve(Response.json({ ...structuredReply, usage }));
+    });
+    const failure: unknown = await byNumber.generate(request, '').catch((error: unknown) => error);
+    expect(failure).toMatchObject({ llmError: { code: 'protocol_invalid' } });
+    expect(JSON.stringify(failure)).not.toContain('49971');
+    const byDisplay = adapter((_target, _init, work) => {
+      work?.protectResponseCredential?.('opaque-key');
+      return Promise.resolve(events([event({ content: 'opaque-\u001b[0mkey' }, 'stop')]));
+    });
+    const chunks = await collect(byDisplay.stream(request, ''));
+    expect(chunks.some(({ type }) => type === 'text_delta')).toBe(false);
+    expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { code: 'protocol_invalid' } });
+  });
+
   it('refuses the exact dispatched credential even split across text frames', async () => {
     const nativeKey = 'synthetic-opaque-credential';
     const provider = adapter((_input, _init, work) => {

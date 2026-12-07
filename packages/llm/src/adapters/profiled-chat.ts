@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import type { ContentPart, ReasoningEffort, StopReason } from '@relavium/shared';
+import {
+  canonicalJson,
+  type ContentPart,
+  type ReasoningEffort,
+  type StopReason,
+} from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
@@ -29,6 +34,7 @@ import {
   type ProfiledRouteBinding,
 } from './profiled-route-call.js';
 import { providerServerEvents } from './provider-event-stream.js';
+import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
 
 const MAX_ARG_CHARS = 128 * 1024;
 const MAX_TOOLS_PER_TURN = 128;
@@ -156,6 +162,16 @@ function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stre
         );
     }
   }
+  if (
+    (req.tools?.length ?? 0) > 0 &&
+    (compat.reasoning_control === 'deepseek-thinking' || compat.usage_layout === 'deepseek') &&
+    !(req.reasoningEffort === 'off' && binding.effortValues?.off === 'disabled')
+  )
+    throw routeCallError(
+      binding.id,
+      'bad_request',
+      'Turn thinking off to use tools on this compatible route.',
+    );
   const choice = req.toolChoice;
   if (
     choice !== undefined &&
@@ -174,6 +190,7 @@ function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stre
         'bad_request',
         'A local tool schema could not be normalized.',
       );
+    if (compat.tool_strict === true) assertStrictOpenAiSchema(wire.function.parameters, binding.id);
     return {
       ...wire,
       function: {
@@ -194,6 +211,8 @@ function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stre
       'bad_request',
       'The selected route cannot apply a structured response.',
     );
+  if (format?.type === 'json' && format.strict === true)
+    assertStrictOpenAiSchema(format.schema, binding.id);
   const responseFormat =
     format?.type !== 'json'
       ? undefined
@@ -365,7 +384,9 @@ function chatUsage(
   binding: ProfiledRouteBinding,
   req: LlmRequest,
   authoritative: boolean,
+  guard: ProviderOutputGuard,
 ): UsageEvidence {
+  guard.assertClean(raw);
   const applicable = usageApplicability(req, req.reasoningEffort !== undefined);
   const usage = openAiUsage(
     raw,
@@ -373,6 +394,7 @@ function chatUsage(
     applicable,
     true,
   );
+  guard.assertClean(usage);
   // Hosted credit routes require their native receipt before claiming complete settlement.
   return interruptedUsage(usage, authoritative && binding.profile.compat.usage_layout !== 'evren');
 }
@@ -411,7 +433,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           );
           const value: unknown = await work.retainWork(() => response.json());
           const observed = usageFrame.safeParse(value);
-          if (observed.success) usage = chatUsage(observed.data.usage, binding, req, false);
+          if (observed.success) usage = chatUsage(observed.data.usage, binding, req, false, output);
           const reply = completion(value, binding);
           const choice = reply.choices[0];
           if (
@@ -433,10 +455,10 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           if (part.text !== undefined) content.push({ type: 'text', text: part.text });
           content.push(...fold.tools());
           output.assertClean(content);
-          usage = chatUsage(reply.usage, binding, req, true);
+          usage = chatUsage(reply.usage, binding, req, true, output);
           return { content, stopReason: fold.stop ?? 'error', usage, raw: undefined };
         } catch (error) {
-          throw failedRouteCall(binding.id, error, work.signal, usage);
+          throw failedRouteCall(binding.id, error, work, usage);
         } finally {
           work.retire();
         }
@@ -446,6 +468,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
         return retiringStream(async function* (setWork) {
           let work: ProviderInvocationWork | undefined;
           let usage = missingUsage();
+          let finalUsage: UsageEvidence | undefined;
           const output = new ProviderOutputGuard(binding.id);
           try {
             const { req, body } = requestPayload(request, binding, true);
@@ -461,6 +484,24 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               options,
             );
             const fold = new ChatFold(binding, req);
+            const recordTerminalUsage = (raw: unknown) => {
+              const candidate = chatUsage(raw, binding, req, true, output);
+              if (
+                finalUsage !== undefined &&
+                canonicalJson(finalUsage) !== canonicalJson(candidate)
+              ) {
+                const first = interruptedUsage(finalUsage, false);
+                usage =
+                  first.kind === 'partial' ? { ...first, reason: 'contradictory_fields' } : first;
+                throw routeCallError(
+                  binding.id,
+                  'protocol',
+                  'The provider changed final token usage.',
+                );
+              }
+              finalUsage = candidate;
+              usage = retainUsageObservation(usage, candidate);
+            };
             let sawDone = false;
             let reasoningOpen = false;
             let textStarted = false;
@@ -483,10 +524,10 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               }
               const wire = decodeRouteJson(data, binding.id);
               const observed = usageFrame.safeParse(wire);
-              if (observed.success && observed.data.usage != null)
+              if (finalUsage === undefined && observed.success && observed.data.usage != null)
                 usage = retainUsageObservation(
                   usage,
-                  chatUsage(observed.data.usage, binding, req, false),
+                  chatUsage(observed.data.usage, binding, req, false, output),
                 );
               const reply = completion(wire, binding);
               fold.expectResponse(reply.id);
@@ -498,8 +539,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                     'protocol',
                     'The provider sent an empty chat stream event.',
                   );
-                if (fold.stop !== undefined)
-                  usage = retainUsageObservation(usage, chatUsage(reply.usage, binding, req, true));
+                if (fold.stop !== undefined) recordTerminalUsage(reply.usage);
                 continue;
               }
               if (choice.delta === undefined || choice.message !== undefined)
@@ -542,8 +582,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               }
               if (choice.finish_reason != null) {
                 fold.finish(choice.finish_reason, req);
-                if (reply.usage != null)
-                  usage = retainUsageObservation(usage, chatUsage(reply.usage, binding, req, true));
+                if (reply.usage != null) recordTerminalUsage(reply.usage);
               }
             }
             if (fold.stop === undefined)
@@ -576,7 +615,13 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           } catch (error) {
             yield {
               type: 'error',
-              error: failedRouteCall(binding.id, error, work?.signal, usage).llmError,
+              error: failedRouteCall(
+                binding.id,
+                error,
+                work,
+                usage,
+                finalUsage?.kind === 'complete' && usage.kind === 'complete',
+              ).llmError,
             };
           } finally {
             work?.retire();

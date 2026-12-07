@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import { Agent as HttpAgent, request as httpRequest } from 'node:http';
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 
 import {
@@ -599,6 +599,8 @@ export const nodeEgressDeps: EgressDeps = {
         const parsed = new URL(request.url);
         const family = isIP(request.pinnedIp) === 6 ? 6 : 4;
         const send = request.scheme === 'http' ? httpRequest : httpsRequest;
+        const DirectAgent = request.scheme === 'http' ? HttpAgent : HttpsAgent;
+        const agent = new DirectAgent({ keepAlive: false, maxSockets: 1 });
         const clientRequest = send(
           {
             protocol: `${request.scheme}:`,
@@ -618,9 +620,8 @@ export const nodeEgressDeps: EgressDeps = {
             port: request.port,
             path: `${parsed.pathname}${parsed.search}`,
             method: request.method,
-            ...(request.headers === undefined ? {} : { headers: request.headers }),
             // A pooled or environment-proxy agent can bypass the validated address and lookup.
-            agent: false,
+            agent,
             ...(request.scheme === 'https'
               ? {
                   rejectUnauthorized: true,
@@ -656,8 +657,7 @@ export const nodeEgressDeps: EgressDeps = {
         );
         created = clientRequest;
         if (work?.retainWork !== undefined) {
-          // Headers/error/destroy are not request/body close acknowledgement. A successful pooled
-          // socket is host infrastructure; this joins the request and its owned response stream.
+          // Join the request and its owned response stream through actual native close.
           clientRequest.once('close', () => {
             requestClosed = true;
             acknowledgeIfQuiet();
@@ -669,6 +669,9 @@ export const nodeEgressDeps: EgressDeps = {
         clientRequest.on('error', () =>
           rejectResponse(new SafeEgressError('network', 'egress request failed')),
         );
+        // Node can print connection options under NODE_DEBUG. Keep all request headers off them.
+        for (const [name, value] of Object.entries(request.headers ?? {}))
+          clientRequest.setHeader(name, value);
         if (request.body !== undefined) clientRequest.write(request.body);
         clientRequest.end();
       } catch {

@@ -109,9 +109,13 @@ describe('reviewed provider HTTP transport', () => {
       },
       deps,
     );
-    const response = await transport('https://relay.example.com/v1/models?cursor=second', {
-      headers: { accept: 'application/json', cookie: 'never', authorization: 'unbound' },
-    });
+    const protectResponseCredential = vi.fn();
+    const response = await transport(
+      'https://relay.example.com/v1/models?cursor=second',
+      { headers: { accept: 'application/json', cookie: 'never', authorization: 'unbound' } },
+      { protectResponseCredential },
+    );
+    expect(protectResponseCredential).toHaveBeenCalledWith('synthetic-key');
     expect(await response.text()).toBe('{"data":[]}');
     expect(observations).toEqual(['verify', 'resolve', 'verify', 'credential', 'verify']);
     expect(deps.openConnection.mock.calls[0]?.[0]).toMatchObject({

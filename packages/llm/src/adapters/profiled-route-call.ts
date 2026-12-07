@@ -1,5 +1,6 @@
 import type { ReasoningEffort } from '@relavium/shared';
 import type { EffectiveProviderProfile } from '@relavium/shared/provider-definition';
+import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 
 import { kindFromHttpStatus, LlmProviderError, makeLlmError } from '../llm-error.js';
 import type {
@@ -11,6 +12,8 @@ import type {
 } from '../types.js';
 import type { ProviderFetch, ProviderInvocationWork } from './invocation-work.js';
 import { interruptedUsage } from './native-usage.js';
+import { containsResolvedCredential } from '../scrub-secrets.js';
+import { readRetryAfter } from './shared.js';
 
 export interface ProfiledRouteBinding {
   readonly id: ProviderId;
@@ -61,6 +64,7 @@ export class ProviderOutputGuard {
   chunk(lane: 'text' | 'reasoning', value: string): string {
     const secret = this.#credential;
     if (secret === '') return value;
+    if (stripTerminalControls(value) !== value) this.#refuse();
     const previouslyHeld = this.#pending[lane];
     let prefix = previouslyHeld;
     for (let i = 0; i < value.length; i++) {
@@ -80,18 +84,7 @@ export class ProviderOutputGuard {
   }
 
   assertClean(value: unknown): void {
-    if (this.#credential === '') return;
-    const pending: unknown[] = [value];
-    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-      if (typeof next === 'string') {
-        if (next.includes(this.#credential)) this.#refuse();
-      } else if (typeof next === 'object' && next !== null) {
-        for (const [key, item] of Object.entries(next)) {
-          if (key.includes(this.#credential)) this.#refuse();
-          if (item !== undefined) pending.push(item);
-        }
-      }
-    }
+    if (containsResolvedCredential(value, this.#credential)) this.#refuse();
   }
 
   #refuse(): never {
@@ -115,21 +108,30 @@ export function decodeRouteJson(text: string, provider: ProviderId): unknown {
 export function failedRouteCall(
   provider: ProviderId,
   error: unknown,
-  signal: AbortSignal | undefined,
+  work: ProviderInvocationWork | undefined,
   usage?: UsageEvidence,
+  authoritative = false,
 ): LlmProviderError {
   if (error instanceof LlmProviderError && error.llmError.kind !== 'protocol') return error;
-  const stopped = signal?.aborted === true;
+  const stopped = work?.signal.aborted === true;
+  const dispatched = work?.dispatched === true;
   return new LlmProviderError({
     ...makeLlmError({
       provider,
-      kind: stopped ? 'cancelled' : 'unknown',
-      ...(error instanceof LlmProviderError ? { code: 'protocol_invalid' } : {}),
-      message: stopped
-        ? 'The provider call was stopped.'
-        : 'The provider response outcome could not be confirmed.',
+      kind: stopped && !dispatched ? 'cancelled' : dispatched ? 'unknown' : 'bad_request',
+      code:
+        error instanceof LlmProviderError
+          ? 'protocol_invalid'
+          : dispatched
+            ? 'outcome_unknown'
+            : 'route_preflight_failed',
+      message: dispatched
+        ? 'The provider response outcome could not be confirmed.'
+        : stopped
+          ? 'The provider call was stopped before it was sent.'
+          : 'The approved route could not start this request.',
     }),
-    ...(usage === undefined ? {} : { usage: interruptedUsage(usage, false) }),
+    ...(usage === undefined ? {} : { usage: interruptedUsage(usage, authoritative) }),
   });
 }
 
@@ -160,6 +162,17 @@ export async function postProfiledRoute(
   if (!response.ok) {
     await response.body?.cancel();
     const { status } = response;
+    output.assertClean(status);
+    const profile = binding.profile.compat.error_profile;
+    const retryAfterMs = status === 429 ? readRetryAfter(response.headers) : undefined;
+    output.assertClean(retryAfterMs);
+    const outcomeUnknown = status === 408 || status === 429 || status >= 500;
+    const quotaMessage =
+      profile === 'evren'
+        ? 'The approved provider reported insufficient credits.'
+        : profile === 'deepseek'
+          ? 'The approved provider reported an insufficient account balance.'
+          : 'The approved provider declined the request because of its account quota.';
     const code =
       status === 401
         ? 'invalid_key'
@@ -169,19 +182,21 @@ export async function postProfiledRoute(
             ? 'permission_denied'
             : status === 404
               ? 'model_unavailable'
-              : status === 408 || status === 429 || status >= 500
+              : outcomeUnknown
                 ? 'outcome_unknown'
                 : undefined;
     throw new LlmProviderError(
       makeLlmError({
         provider: binding.id,
-        kind:
-          status === 408 || status === 429 || status >= 500
-            ? 'unknown'
-            : kindFromHttpStatus(status),
+        kind: outcomeUnknown ? 'unknown' : kindFromHttpStatus(status),
         ...(code === undefined ? {} : { code }),
-        message: 'The approved provider declined the request.',
+        message: outcomeUnknown
+          ? 'The provider did not confirm the request outcome.'
+          : status === 402
+            ? quotaMessage
+            : 'The approved provider declined the request.',
         status,
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
       }),
     );
   }

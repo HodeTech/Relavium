@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import {
   isOwnedStorageFailure,
   openReadOnlyClient,
+  openExistingRegistryWriter,
   SafeEgressError,
   type TxDb,
 } from '@relavium/db';
@@ -10,6 +11,7 @@ import {
   createProviderDraftStore,
   inspectProviderConnectionSnapshot,
   ProviderDraftStorageError,
+  withProviderDispatchAdmission,
   type ProviderRouteApproval,
 } from '@relavium/db/provider-drafts';
 import {
@@ -81,6 +83,7 @@ export interface AdmittedProviderRoute {
   readonly intranetAddresses?: readonly string[];
   readonly assertCurrent: (signal: AbortSignal) => void;
   readonly assertSnapshot: (transaction: TxDb, signal: AbortSignal) => void;
+  readonly startConnection: <T>(signal: AbortSignal, start: () => Promise<T>) => Promise<T>;
   readonly readCredential?: (signal: AbortSignal) => Promise<string | undefined>;
 }
 
@@ -227,6 +230,29 @@ export function admitProviderRoute(
     );
     assertRegistry();
   };
+  const startConnection = <T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> => {
+    signal.throwIfAborted();
+    assertRegistry();
+    let started: Promise<T> | undefined;
+    try {
+      const writer = openExistingRegistryWriter(join(directory, 'history.db'));
+      try {
+        // Return a box so the short SQLite transaction never owns asynchronous completion.
+        return withProviderDispatchAdmission(writer.db, (tx) => {
+          assertSnapshot(tx, signal);
+          started = start();
+          return { started };
+        }).started;
+      } finally {
+        writer.sqlite.close();
+      }
+    } catch (error) {
+      void started?.catch(() => undefined);
+      if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+        fail('registry_unavailable');
+      throw error;
+    }
+  };
   const readCredential = async (signal: AbortSignal) => {
     if (source === 'environment') {
       const key = input.env[environmentName];
@@ -270,6 +296,7 @@ export function admitProviderRoute(
       : { intranetAddresses: Object.freeze([...intranetAddresses]) }),
     assertCurrent,
     assertSnapshot,
+    startConnection,
     ...(source === 'none' ? {} : { readCredential }),
   };
 }

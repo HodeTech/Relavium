@@ -196,6 +196,10 @@ explicit cross-provider fallback. Recheck live credential binding, missing grant
 revocation and destination immediately before every egress, including retry,
 resume, reviewer, model refresh and non-TTY. A stale dialog cannot authorize a
 changed target. Address validation uses the existing shared egress primitive.
+For a portable route, the host checks the exact registry, policy and binding
+under a short SQLite write fence and starts the validated native connection
+within that fence. Replacement or revocation blocks new admissions. Native
+work already admitted keeps its existing lifetime and accounting ownership.
 
 Public endpoints require certificate-validated HTTPS. Local support is an
 operator-only, exact loopback origin and port permission. HTTP requires literal

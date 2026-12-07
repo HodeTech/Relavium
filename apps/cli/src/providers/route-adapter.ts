@@ -1,5 +1,7 @@
 import {
   acceptedTiers,
+  LlmProviderError,
+  makeLlmError,
   createProfiledProvider,
   openAiWireValue,
   wireValueFor,
@@ -10,7 +12,7 @@ import {
   type UsageEvidence,
   type ReasoningControls,
 } from '@relavium/llm';
-import type { AbortSignalLike, ReasoningEffort } from '@relavium/shared';
+import { openDeadline, type ReasoningEffort } from '@relavium/shared';
 import {
   resolveProviderProfile,
   type EffectiveProviderProfile,
@@ -18,8 +20,8 @@ import {
 } from '@relavium/shared/provider-definition';
 import type { EgressDeps } from '@relavium/db';
 
-import type { AdmittedProviderRoute } from './approved-route.js';
-import { createProviderRouteTransport } from './route-transport.js';
+import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
+import { createProviderRouteTransport, ProviderRouteCapacityError } from './route-transport.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 
 type DeclaredModel = NonNullable<ProviderDefinitionV1['models']>[number];
@@ -110,11 +112,12 @@ function buildRouteAdapter(
         ? '/chat/completions'
         : undefined;
   if (path === undefined) return undefined;
-  const fetch = createProviderRouteTransport(
+  const transport = createProviderRouteTransport(
     {
       route,
       operations: [{ method: 'POST', path }],
       assertCurrent: connection.assertCurrent,
+      startConnection: connection.startConnection,
       ...(connection.intranetAddresses === undefined
         ? {}
         : { intranetAddresses: connection.intranetAddresses }),
@@ -150,7 +153,25 @@ function buildRouteAdapter(
     ...(entry.limits?.max_output_tokens === undefined
       ? {}
       : { outputLimit: entry.limits.max_output_tokens }),
-    fetch,
+    async fetch(...args) {
+      try {
+        return await transport(...args);
+      } catch (error) {
+        if (
+          error instanceof ProviderRouteAdmissionError ||
+          error instanceof ProviderRouteCapacityError
+        )
+          throw new LlmProviderError(
+            makeLlmError({
+              provider: route.provider,
+              kind: 'bad_request',
+              code: error instanceof ProviderRouteAdmissionError ? error.reason : 'route_busy',
+              message: 'Review the current provider route, credential and policy before retrying.',
+            }),
+          );
+        throw error;
+      }
+    },
   });
 }
 
@@ -190,15 +211,24 @@ export async function runProviderTextProbe(
 ): Promise<ProviderTextProbe> {
   if (connection.operation !== 'probe')
     return { status: 'unsupported', reason: 'operation_refused' };
-  const adapter = buildRouteAdapter(connection, model, options.transport);
+  let dispatched = false;
+  const adapter = buildRouteAdapter(
+    {
+      ...connection,
+      startConnection: (signal, start) =>
+        connection.startConnection(signal, () => {
+          dispatched = true;
+          return start();
+        }),
+    },
+    model,
+    options.transport,
+  );
   const declared = connection.definition.models?.find(
     (item) => item.id === model && (item.route ?? 'default') === connection.route.route,
   );
   if (adapter === undefined || declared === undefined)
     return { status: 'unsupported', reason: 'model_or_protocol_unqualified' };
-  const deadline = AbortSignal.timeout(PROBE_DEADLINE_MS);
-  const signal =
-    options.signal === undefined ? deadline : AbortSignal.any([deadline, options.signal]);
   const limit = declared.limits?.max_output_tokens;
   const context = declared.limits?.context_tokens;
   if (
@@ -215,44 +245,84 @@ export async function runProviderTextProbe(
   );
   if (options.authorize === undefined)
     return { status: 'skipped_budget', reason: 'price_admission_unavailable' };
-  connection.assertCurrent(signal);
-  const allowed = await options.authorize({
-    providerUuid: connection.providerUuid,
-    routeKey: connection.routeKey,
-    approvalRevision: connection.approvalRevision,
-    model,
-    maxRequests: 1,
-    maxInputTokens: PROBE_MAX_INPUT_TOKENS,
-    maxOutputTokens,
-    signal,
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const deadline = openDeadline(
+    PROBE_DEADLINE_MS,
+    () => controller,
+    (ms, fire) => {
+      const clock = setTimeout(fire, ms);
+      clock.unref();
+      return () => clearTimeout(clock);
+    },
+    options.signal,
+  );
+  const retain = <T>(operation: () => Promise<T>): Promise<T> =>
+    options.work === undefined ? operation() : options.work.retainWork(operation);
+  const authorize = options.authorize;
+  const stop = (): ProviderTextProbe => ({
+    status: 'fail',
+    reason: dispatched
+      ? 'outcome_unknown'
+      : deadline.classify() === 'caller'
+        ? 'cancelled'
+        : 'deadline',
   });
-  if (!allowed) return { status: 'skipped_budget', reason: 'price_admission_refused' };
-  connection.assertCurrent(signal);
-  signal.throwIfAborted();
-  const request: LlmRequest = {
-    model,
-    messages: [{ role: 'user', content: [{ type: 'text', text: PROBE_PROMPT }] }],
-    maxTokens: maxOutputTokens,
-    exactOneShot: true,
-    signal: signal satisfies AbortSignalLike,
-  };
-  const started = performance.now();
   try {
-    const result = await adapter.generate(request, '', options.work);
-    if (
-      result.stopReason !== 'stop' ||
-      !result.content.some((part) => part.type === 'text' && part.text !== '')
-    )
-      return { status: 'fail', reason: 'outcome_unconfirmed' };
+    if (signal.aborted) return stop();
+    connection.assertCurrent(signal);
+    const grant = await deadline.race(
+      retain(() =>
+        authorize({
+          providerUuid: connection.providerUuid,
+          routeKey: connection.routeKey,
+          approvalRevision: connection.approvalRevision,
+          model,
+          maxRequests: 1,
+          maxInputTokens: PROBE_MAX_INPUT_TOKENS,
+          maxOutputTokens,
+          signal,
+        }),
+      ),
+    );
+    if (grant.outcome === 'deadline') return stop();
+    connection.assertCurrent(signal);
+    if (!grant.value) return { status: 'skipped_budget', reason: 'price_admission_refused' };
+    const request: LlmRequest = {
+      model,
+      messages: [{ role: 'user', content: [{ type: 'text', text: PROBE_PROMPT }] }],
+      maxTokens: maxOutputTokens,
+      exactOneShot: true,
+      signal,
+    };
+    const started = performance.now();
+    const call = await deadline.race(retain(() => adapter.generate(request, '', options.work)));
+    if (call.outcome === 'deadline') return stop();
+    const result = call.value;
+    const answer = result.content
+      .filter((part) => part.type === 'text')
+      .map(({ text }) => text)
+      .join('');
+    if (result.stopReason !== 'stop' || answer.trim().toLowerCase() !== 'ready')
+      return { status: 'fail', reason: 'unexpected_response' };
     return {
       status: 'pass',
       elapsedMs: Math.round(performance.now() - started),
       usage: result.usage,
     };
-  } catch {
-    return {
-      status: 'fail',
-      reason: signal.aborted ? 'cancelled_or_deadline' : 'provider_refused',
-    };
+  } catch (error) {
+    if (signal.aborted) return stop();
+    if (error instanceof ProviderRouteAdmissionError) throw error;
+    if (error instanceof LlmProviderError)
+      return {
+        status: 'fail',
+        reason:
+          error.llmError.kind === 'unknown' && dispatched
+            ? 'outcome_unknown'
+            : (error.llmError.code ?? 'provider_refused'),
+      };
+    return { status: 'fail', reason: dispatched ? 'outcome_unknown' : 'spend_admission_failed' };
+  } finally {
+    deadline.dispose();
   }
 }

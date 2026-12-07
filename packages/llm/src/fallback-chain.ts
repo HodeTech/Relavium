@@ -938,9 +938,11 @@ export class FallbackChain {
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
       const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
       let dispatched = false;
-      const acknowledgeDispatch = requiresConfirmedOutcome(method)
+      const tracksDispatch = requiresConfirmedOutcome(method);
+      const acknowledgeDispatch = tracksDispatch
         ? () => {
             dispatched = true;
+            record = { ...record, providerInvoked: true };
             observeInvocation?.();
           }
         : observeInvocation;
@@ -954,7 +956,7 @@ export class FallbackChain {
         this.#throwIfAborted(entryReq, entry.provider.id);
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
-        record = { ...record, providerInvoked: true };
+        if (!tracksDispatch) record = { ...record, providerInvoked: true };
         return this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
           generate(
             request,
@@ -975,6 +977,7 @@ export class FallbackChain {
                 nativeBoundaryFailure = failure;
               },
               reportsNative ? acknowledgeDispatch : undefined,
+              tracksDispatch,
             ),
           ),
         );
@@ -1312,9 +1315,11 @@ export class FallbackChain {
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
       const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
       let dispatched = false;
-      const acknowledgeDispatch = requiresConfirmedOutcome(method)
+      const tracksDispatch = requiresConfirmedOutcome(method);
+      const acknowledgeDispatch = tracksDispatch
         ? () => {
             dispatched = true;
+            record = { ...record, providerInvoked: true };
             observeInvocation?.();
           }
         : observeInvocation;
@@ -1331,7 +1336,7 @@ export class FallbackChain {
         this.#throwIfAborted(entryReq, entry.provider.id);
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
-        record = { ...record, providerInvoked: true };
+        if (!tracksDispatch) record = { ...record, providerInvoked: true };
         const source = this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
           stream(
             request,
@@ -1352,6 +1357,7 @@ export class FallbackChain {
                 nativeBoundaryFailure = failure;
               },
               reportsNative ? acknowledgeDispatch : undefined,
+              tracksDispatch,
             ),
           ),
         );
@@ -2176,6 +2182,7 @@ export class FallbackChain {
     assertActive: () => void,
     boundaryFailure: (failure: NativeBoundaryFailure) => void,
     observeInvocation?: () => void,
+    tracksDispatch = false,
   ): LlmInvocationOptions {
     const options: LlmInvocationOptions = {
       retainWork:
@@ -2184,7 +2191,7 @@ export class FallbackChain {
           : work.retainWork.bind(work),
       nativeInvocationStarted: () => {
         assertActive();
-        setRecord({ ...getRecord(), providerInvoked: true });
+        if (!tracksDispatch) setRecord({ ...getRecord(), providerInvoked: true });
       },
       beforeNativeRetry: async (error) => {
         const previous = getRecord();

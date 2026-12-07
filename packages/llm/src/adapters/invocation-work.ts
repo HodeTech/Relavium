@@ -177,10 +177,16 @@ export class ProviderInvocationWork {
 
   /** Record the first admitted connection or a confirmed response for this invocation. */
   readonly markChatDispatched = (): void => {
+    this.#dispatched = true;
     const observer = this.#chatDispatched;
     this.#chatDispatched = undefined;
     observer?.();
   };
+
+  #dispatched = false;
+  get dispatched(): boolean {
+    return this.#dispatched;
+  }
 
   /** Closure-bound to exactly one SDK client/invocation, including delayed request preparation. */
   bindFetch(

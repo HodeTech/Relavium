@@ -126,7 +126,7 @@ describe('route-bound stateless Responses', () => {
         responseFormat: {
           type: 'json',
           name: 'short json',
-          schema: { type: 'object' },
+          schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
           strict: true,
         },
       },
@@ -161,7 +161,7 @@ describe('route-bound stateless Responses', () => {
         format: {
           type: 'json_schema',
           name: 'short_json',
-          schema: { type: 'object' },
+          schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
           strict: true,
         },
       },
@@ -375,6 +375,61 @@ describe('route-bound stateless Responses', () => {
         { type: 'function_call_output', call_id: tool.call_id },
       ],
     });
+  });
+
+  it('rejects a schema the strict profile cannot honor before dispatch', async () => {
+    const send = vi.fn<ProviderFetch>();
+    await expect(
+      adapter(send).generate(
+        {
+          ...request,
+          responseFormat: { type: 'json', schema: { type: 'object' }, strict: true },
+        },
+        '',
+      ),
+    ).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('retains a complete usage receipt when the trailing wire is malformed', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          { type: 'response.completed', response: completed },
+          { type: 'response.output_text.delta', delta: 'late' },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream(request, ''));
+    expect(chunks).toMatchObject([
+      {
+        type: 'error',
+        error: { usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } } },
+      },
+    ]);
+  });
+
+  it('rejects a credential reflected in opaque state or typed tool parameters', async () => {
+    const numeric = '640113';
+    const other = 'synthetic-private-opaque';
+    const bodies = [
+      { key: numeric, output: [{ ...tool, arguments: '{"n":640113}' }] },
+      {
+        key: other,
+        output: [{ type: 'reasoning', id: 'reason_1', summary: [], encrypted_content: other }],
+      },
+    ];
+    for (const fixture of bodies) {
+      const provider = adapter((_url, _init, work) => {
+        work?.protectResponseCredential?.(fixture.key);
+        return Promise.resolve(Response.json({ ...completed, output: fixture.output }));
+      });
+      const failed: unknown = await provider
+        .generate({ ...request, tools: definitions }, '')
+        .catch((error: unknown) => error);
+      expect(failed).toMatchObject({ llmError: { code: 'protocol_invalid', retryable: false } });
+      expect(JSON.stringify(failed)).not.toContain(fixture.key);
+    }
   });
 
   it('preserves partial usage for contradictory totals', async () => {

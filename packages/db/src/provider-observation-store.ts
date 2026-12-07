@@ -2,7 +2,7 @@ import {
   ProviderModelObservationSchema,
   type ProviderModelObservation,
 } from '@relavium/shared/provider-definition';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, getTableName, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { ProviderDraftStorageError } from './provider-registry-error.js';
@@ -26,6 +26,16 @@ type Refresh = {
 
 const MAX_MODELS = 5_000;
 const INSERT_ROWS = 128;
+const SCHEMA = [
+  {
+    table: getTableName(providerDiscoveryRefreshes),
+    columns: Object.values(getTableColumns(providerDiscoveryRefreshes)).map(({ name }) => name),
+  },
+  {
+    table: getTableName(providerModelObservations),
+    columns: Object.values(getTableColumns(providerModelObservations)).map(({ name }) => name),
+  },
+];
 
 function checkedObservation(value: unknown): ProviderModelObservation {
   const parsed = ProviderModelObservationSchema.safeParse(value);
@@ -87,13 +97,15 @@ export function createProviderObservationStore(db: Db) {
     hasOwnedClient(db) ? withOwnedSqlite(action) : action();
 
   return {
+    readSnapshot: <Value>(read: (tx: TxDb) => Value): Value => owned(() => db.transaction(read)),
     assertAvailable(): void {
       owned(() => {
-        for (const table of ['provider_discovery_refreshes', 'provider_model_observations']) {
-          if (
-            db.get(sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${table}`) ===
-            undefined
-          )
+        for (const { table, columns: expected } of SCHEMA) {
+          const columns = db.all<{ name: string }>(
+            sql`SELECT name FROM pragma_table_info(${table})`,
+          );
+          const found = new Set(columns.map((column) => column.name));
+          if (expected.some((column) => !found.has(column)))
             throw new ProviderDraftStorageError();
         }
       });
@@ -149,13 +161,28 @@ export function createProviderObservationStore(db: Db) {
               .from(providerDiscoveryRefreshes)
               .where(refreshKey(key))
               .get();
-            if (previous !== undefined && previous.checkedAt >= result.checkedAt)
-              return 'superseded';
+            const replacesStatus = previous === undefined || previous.checkedAt < result.checkedAt;
+            const replacesModels =
+              complete &&
+              (previous?.lastCompleteAt == null || previous.lastCompleteAt < result.checkedAt);
+            if (!replacesStatus && !replacesModels) return 'superseded';
+            const latest =
+              replacesStatus || previous === undefined
+                ? {
+                    checkedAt: result.checkedAt,
+                    status: result.status,
+                    reason: result.reason ?? null,
+                  }
+                : {
+                    checkedAt: previous.checkedAt,
+                    status: previous.status,
+                    reason: previous.reason,
+                  };
             const state = {
-              checkedAt: result.checkedAt,
-              status: result.status,
-              reason: result.reason ?? null,
-              lastCompleteAt: complete ? result.checkedAt : (previous?.lastCompleteAt ?? null),
+              ...latest,
+              lastCompleteAt: replacesModels
+                ? result.checkedAt
+                : (previous?.lastCompleteAt ?? null),
             };
             tx.insert(providerDiscoveryRefreshes)
               .values({ ...key, ...state })
@@ -169,7 +196,7 @@ export function createProviderObservationStore(db: Db) {
                 set: state,
               })
               .run();
-            if (complete) {
+            if (replacesModels) {
               tx.delete(providerModelObservations).where(observationKey(key)).run();
               for (let index = 0; index < rows.length; index += INSERT_ROWS)
                 tx.insert(providerModelObservations)

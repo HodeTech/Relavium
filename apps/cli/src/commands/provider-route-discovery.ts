@@ -20,6 +20,7 @@ import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/ap
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { discoverRouteModels, type RouteDiscovery } from '../providers/route-discovery.js';
 import { writeRecordLines } from '../render/records.js';
+import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import type { CommandInput, DispatchContext } from './input.js';
 
 const REMEDY = {
@@ -82,7 +83,8 @@ function displayDiscovery(
         schemaVersion: 1,
         action,
         ...identity,
-        status: result.kind,
+        status: result.kind === 'complete' ? 'ok' : result.kind,
+        evidence: { discovery: { status: result.kind } },
         modelCount: result.models.length,
         ...(action === 'provider refresh' ? { saved } : {}),
         ...(result.kind === 'complete' ? {} : { reason: result.reason }),
@@ -95,10 +97,14 @@ function displayDiscovery(
       ctx.io.writeOut(`Connection verified for ${name}. ${result.models.length} models listed.\n`);
     } else {
       ctx.io.writeOut(`${result.models.length} models listed for ${name}.\n`);
+      const visible = (value: string) =>
+        sanitizeUntrustedInline(value)
+          .replaceAll('\u2028', '\\u2028')
+          .replaceAll('\u2029', '\\u2029');
       const sorted = [...result.models].sort((a, b) => a.id.localeCompare(b.id, 'en'));
       for (const model of sorted.slice(0, 20)) {
         ctx.io.writeOut(
-          `  ${model.id}${model.name === undefined || model.name === model.id ? '' : `  ${model.name}`}\n`,
+          `  ${visible(model.id)}${model.name === undefined || model.name === model.id ? '' : `  ${visible(model.name)}`}\n`,
         );
       }
       if (sorted.length > 20) ctx.io.writeOut('Use --json for the full list.\n');

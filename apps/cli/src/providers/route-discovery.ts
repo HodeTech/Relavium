@@ -4,6 +4,7 @@ import {
   type ProviderModelObservation,
 } from '@relavium/shared/provider-definition';
 import { SafeEgressError, type EgressDeps } from '@relavium/db';
+import { containsResolvedCredential } from '@relavium/llm/scrub-secrets';
 
 import { containsCredentialText } from './definition-text-safety.js';
 import { ProviderRouteAdmissionError } from './approved-route.js';
@@ -44,6 +45,7 @@ type FailureReason =
   | 'rate_limited'
   | 'route_busy'
   | 'unavailable'
+  | 'operation_refused'
   | 'invalid_response'
   | 'limit_reached'
   | 'route_changed';
@@ -58,9 +60,11 @@ export type RouteDiscovery =
   | { readonly kind: 'unsupported' };
 
 interface DiscoveryInput {
+  readonly operation: 'discover' | 'generate' | 'probe';
   readonly route: Transport['route'];
   readonly discovery?: ProviderDefinitionV1['discovery'];
   readonly assertCurrent: Transport['assertCurrent'];
+  readonly startConnection?: Exclude<Transport['startConnection'], undefined>;
   readonly readCredential?: Exclude<Transport['readCredential'], undefined>;
   readonly intranetAddresses?: Exclude<Transport['intranetAddresses'], undefined>;
   readonly limits?: Exclude<Transport['limits'], undefined>;
@@ -206,6 +210,8 @@ export async function discoverRouteModels(
   input: DiscoveryInput,
   deps?: EgressDeps,
 ): Promise<RouteDiscovery> {
+  if (input.operation !== 'discover')
+    return { kind: 'failed', reason: 'operation_refused', models: [] };
   if (input.discovery === undefined || input.discovery.enabled === false)
     return { kind: 'unsupported' };
   const config = input.discovery;
@@ -285,11 +291,7 @@ export async function discoverRouteModels(
         if (++totalModels > MAX_MODELS) throw new DiscoveryFailure('limit_reached');
         const model = modelFromWire(item, shape, config?.field_map);
         const leaksCredential =
-          credential !== undefined &&
-          model !== undefined &&
-          [model.id, model.name, model.kind].some(
-            (field) => field?.includes(credential ?? '') === true,
-          );
+          credential !== undefined && containsResolvedCredential(model, credential);
         if (model === undefined || leaksCredential || models.has(model.id)) incomplete = true;
         else models.set(model.id, model);
       }

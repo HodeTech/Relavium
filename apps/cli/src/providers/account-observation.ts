@@ -20,16 +20,18 @@ export function findAccountModelObservations(
   draft: ProviderDraft,
   modelId: string,
 ) {
+  const unavailable = { kind: 'unavailable' } as const;
   const registry = draftRegistryState(directory);
-  if (registry.kind !== 'regular') return [];
+  if (registry.kind !== 'regular') return unavailable;
   const registryScope = providerKeyRegistryScope(registry);
-  if (registryScope === undefined) return [];
+  if (registryScope === undefined) return unavailable;
   const routes = ['default', ...(draft.definition.routes?.map(({ id }) => id) ?? [])];
   try {
     const opened = openReadOnlyClient(join(directory, 'history.db'));
     try {
-      createProviderObservationStore(opened.db).assertAvailable();
-      const entries = opened.db.transaction((tx) =>
+      const store = createProviderObservationStore(opened.db);
+      store.assertAvailable();
+      const entries = store.readSnapshot((tx) =>
         routes.flatMap((route) => {
           const snapshot = inspectProviderConnectionSnapshot(
             tx,
@@ -69,15 +71,37 @@ export function findAccountModelObservations(
             modelId,
           );
           if (record === undefined || record.refresh.lastCompleteAt === null) return [];
-          return [{ route, model: record.model, observedAt: record.refresh.lastCompleteAt }];
+          const now = Date.now();
+          const grant = approval.authority;
+          const approvalState =
+            grant.kind === 'interactive'
+              ? 'reviewed'
+              : grant.expiresAt <= now
+                ? 'policy_expired'
+                : 'policy_unchecked';
+          return [
+            {
+              route,
+              model: record.model,
+              observedAt: record.refresh.lastCompleteAt,
+              latestRefresh: record.refresh.status,
+              stale:
+                record.refresh.status !== 'complete' ||
+                now - record.refresh.lastCompleteAt > 86_400_000,
+              approvalState,
+            } as const,
+          ];
         }),
       );
-      return sameRegistry(registry, draftRegistryState(directory)) ? entries : [];
+      return sameRegistry(registry, draftRegistryState(directory))
+        ? { kind: 'ok' as const, entries }
+        : unavailable;
     } finally {
       opened.sqlite.close();
     }
   } catch (cause) {
-    if (cause instanceof ProviderDraftStorageError || isOwnedStorageFailure(cause)) return [];
+    if (cause instanceof ProviderDraftStorageError || isOwnedStorageFailure(cause))
+      return unavailable;
     throw cause;
   }
 }

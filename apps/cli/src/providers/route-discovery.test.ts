@@ -64,6 +64,7 @@ function request(input: unknown = providerInput) {
   const route = providerRouteCoordinates(parsed, 'default');
   if (route === undefined) throw new Error('Missing route.');
   return {
+    operation: 'discover' as const,
     route,
     discovery: parsed.discovery,
     assertCurrent: vi.fn(() => undefined),
@@ -153,6 +154,40 @@ describe('reviewed account discovery dialects', () => {
       kind: 'failed',
       reason: 'route_changed',
       models: [],
+    });
+    expect(deps.openConnection).toHaveBeenCalledOnce();
+  });
+
+  it('refuses the wrong operation and screens numeric limits before publication', async () => {
+    const deps = fixture([
+      { data: [{ id: 'Lab/Model', limits: { 'entire/window': 73198 } }], has_more: false },
+    ]);
+    await expect(discoverRouteModels({ ...request(), operation: 'probe' }, deps)).resolves.toEqual({
+      kind: 'failed',
+      reason: 'operation_refused',
+      models: [],
+    });
+    expect(deps.openConnection).not.toHaveBeenCalled();
+    const selection = request();
+    selection.readCredential.mockResolvedValue('73198');
+    await expect(discoverRouteModels(selection, deps)).resolves.toEqual({
+      kind: 'failed',
+      reason: 'invalid_response',
+      models: [],
+    });
+  });
+
+  it('refuses a paginated result for a shape with no owned continuation operation', async () => {
+    const deps = fixture([{ data: [{ id: 'Lab/UntrustedPage' }], has_more: true }]);
+    const selection = request({
+      ...providerInput,
+      protocol: 'openai-chat',
+      auth: { mode: 'bearer' },
+      discovery: {},
+    });
+    await expect(discoverRouteModels(selection, deps)).resolves.toMatchObject({
+      kind: 'partial',
+      reason: 'invalid_response',
     });
     expect(deps.openConnection).toHaveBeenCalledOnce();
   });

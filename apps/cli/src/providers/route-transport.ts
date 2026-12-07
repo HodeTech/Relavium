@@ -32,6 +32,7 @@ interface ProviderRouteTransport {
   readonly intranetAddresses?: readonly string[];
   readonly limits?: RouteTransportLimits;
   readonly assertCurrent: (signal: AbortSignal) => void | Promise<void>;
+  readonly startConnection?: <T>(signal: AbortSignal, start: () => Promise<T>) => Promise<T>;
   readonly readCredential?: (signal: AbortSignal) => Promise<string | undefined>;
 }
 
@@ -184,6 +185,7 @@ export function createProviderRouteTransport(
       withinLimit(MAX_ROUTE_CONCURRENCY, input.limits?.maxConcurrency),
     ),
     beforeResolve: assertCurrent,
+    ...(input.startConnection === undefined ? {} : { startConnection: input.startConnection }),
     ...(localEndpoint === undefined ? {} : { localEndpoint }),
     deadlineMs: withinLimit(DEADLINE_MS, input.limits?.deadlineMs),
     idleMs: withinLimit(IDLE_MS, input.limits?.idleMs),
@@ -200,7 +202,7 @@ export function createProviderRouteTransport(
         key === undefined ||
         key.length === 0 ||
         Buffer.byteLength(key) > MAX_CREDENTIAL_BYTES ||
-        /[\p{Cc}\p{Cf}\s]/u.test(key)
+        !/^[\x21-\x7E]+$/u.test(key)
       )
         throw new SafeEgressError(
           'insecure_url',

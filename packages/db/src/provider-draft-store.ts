@@ -605,3 +605,9 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     },
   };
 }
+
+/** Keep the last authority check and synchronous native admission under one registry write fence. */
+export function withProviderDispatchAdmission<T>(db: Db, admit: (tx: TxDb) => T): T {
+  const write = () => db.transaction(admit, { behavior: 'immediate' });
+  return hasOwnedClient(db) ? withOwnedSqlite(write) : write();
+}
