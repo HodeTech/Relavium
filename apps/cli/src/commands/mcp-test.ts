@@ -5,6 +5,7 @@ import { isMcpConsentDigest } from '../engine/mcp-consent.js';
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
+import { mcpDiscoveryKey, retainMcpDiscovery } from '../mcp/discovery-cache.js';
 import {
   inspectMcpNetworkCredential,
   mcpNetworkAuthorization,
@@ -86,6 +87,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
         ? createBoundConsentPrompter(commandLifetime.terminalIo)
         : undefined;
     try {
+      const startedAt = Date.now();
       await preparePermissionState();
       work?.assertAdmitting();
       const target =
@@ -103,49 +105,76 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'Review the destination and store an MCP credential before testing.',
           EXIT_CODES.invalidInvocation,
         );
-      const result = await testMcpConnection(entry, {
-        cwd: global.cwd,
-        ...(target === undefined || binding === undefined
-          ? {}
-          : {
-              authorizeBearer: (ref) =>
-                ref.registrationName === target.name &&
-                ref.auth?.secret === target.secretName &&
-                ref.url !== undefined &&
-                new URL(ref.url).href === target.endpoint
-                  ? mcpNetworkAuthorization(context, target, binding.revision)
-                  : undefined,
+      if (entry.registration.auth !== undefined && entry.registration.transport === 'sse')
+        return report(
+          { status: 'refused', reason: 'bearer_continuation_unqualified', transport: 'sse' },
+          'Use Streamable HTTP for Bearer authentication until this SSE continuation is approved.',
+          EXIT_CODES.invalidInvocation,
+        );
+      const cacheKey = await mcpDiscoveryKey(context, entry).catch(() => undefined);
+      const result = await testMcpConnection(
+        entry,
+        {
+          cwd: global.cwd,
+          ...(target === undefined || binding === undefined
+            ? {}
+            : {
+                authorizeBearer: (ref) =>
+                  ref.registrationName === target.name &&
+                  ref.auth?.secret === target.secretName &&
+                  ref.url !== undefined &&
+                  new URL(ref.url).href === target.endpoint
+                    ? mcpNetworkAuthorization(context, target, binding.revision)
+                    : undefined,
+              }),
+          ...(work === undefined
+            ? {}
+            : {
+                connectSignal: work.signal,
+                assertAdmitting: work.assertAdmitting,
+                work: work.work,
+              }),
+          nativeProcesses: createNativeProcessController(owned.invocation?.registry),
+          resolveSecret: (secret) =>
+            createMcpSecretResolver(io.env, createOsKeychainStore())(secret),
+          ...(entry.source === 'operator' ? { artifact: globalConfigPath(home) } : {}),
+          consentGate: classifyTestConsent(
+            createConsentGate({
+              homeDir: home,
+              global,
+              io,
+              allowedDigests,
+              ...(work === undefined ? {} : { signal: work.signal }),
+              ...(prompt === undefined || commandLifetime === undefined
+                ? {}
+                : {
+                    prompt: (subject, options) =>
+                      runSessionPrompt(
+                        commandLifetime.invocation,
+                        commandLifetime.terminalIo,
+                        commandLifetime.work.assertAdmitting,
+                        commandLifetime.work.failure,
+                        () => prompt(subject, options),
+                        commandLifetime.work.signal,
+                      ),
+                  }),
             }),
-        ...(work === undefined
-          ? {}
-          : { connectSignal: work.signal, assertAdmitting: work.assertAdmitting, work: work.work }),
-        nativeProcesses: createNativeProcessController(owned.invocation?.registry),
-        resolveSecret: (secret) => createMcpSecretResolver(io.env, createOsKeychainStore())(secret),
-        ...(entry.source === 'operator' ? { artifact: globalConfigPath(home) } : {}),
-        consentGate: classifyTestConsent(
-          createConsentGate({
-            homeDir: home,
-            global,
-            io,
-            allowedDigests,
-            ...(work === undefined ? {} : { signal: work.signal }),
-            ...(prompt === undefined || commandLifetime === undefined
-              ? {}
-              : {
-                  prompt: (subject, options) =>
-                    runSessionPrompt(
-                      commandLifetime.invocation,
-                      commandLifetime.terminalIo,
-                      commandLifetime.work.assertAdmitting,
-                      commandLifetime.work.failure,
-                      () => prompt(subject, options),
-                      commandLifetime.work.signal,
-                    ),
-                }),
-          }),
-        ),
-        onCloseError: (_server, cause) => work?.cleanupUncertain(cause),
-      });
+          ),
+          onCloseError: (_server, cause) => work?.cleanupUncertain(cause),
+        },
+        cacheKey === undefined
+          ? undefined
+          : (live, current) =>
+              retainMcpDiscovery(
+                context,
+                entry,
+                cacheKey,
+                live,
+                startedAt,
+                () => work?.assertAdmitting(),
+                current,
+              ),
+      );
       return report(
         {
           status: result.discovery === 'complete' ? 'ok' : 'partial',

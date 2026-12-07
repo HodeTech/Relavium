@@ -1,4 +1,5 @@
 import { resolveHomeDir } from '../config/load.js';
+import { hasMcpDiscoveryCache, lastCompleteMcpCheck, mcpDiscoveryKey } from './discovery-cache.js';
 import {
   inspectMcpNetworkCredential,
   mcpCredentialRevision,
@@ -20,7 +21,15 @@ function credentialState(context: McpRegistrationContext, row: LocalMcpRegistrat
     const home = resolveHomeDir(context);
     const target = readMcpNetworkTarget(context, registration.name, row);
     const prior =
-      target ?? readMcpWithdrawalTarget(context, registration.name, registration.auth.secret);
+      target ??
+      (row.source === 'operator-alternate'
+        ? undefined
+        : readMcpWithdrawalTarget(
+            context,
+            registration.name,
+            registration.auth.secret,
+            row.source,
+          ));
     if (prior === undefined) return { phase: 'binding_required' };
     const binding = inspectMcpNetworkCredential(home, prior);
     const phase =
@@ -31,7 +40,7 @@ function credentialState(context: McpRegistrationContext, row: LocalMcpRegistrat
           : 'secret_required';
     return {
       phase,
-      ...(binding.revision === 0
+      ...(binding.revision === 0 && !binding.cleanupPending
         ? {}
         : { revision: mcpCredentialRevision(prior.subject, binding.revision) }),
     };
@@ -41,17 +50,27 @@ function credentialState(context: McpRegistrationContext, row: LocalMcpRegistrat
 }
 
 /** Safe local projection. No process spawn, connection or keychain read occurs here. */
-export function readMcpManagementView(context: McpRegistrationContext) {
-  return readMcpRegistrations(context)
-    .slice(0, 512)
-    .map((row) => {
+export async function readMcpManagementView(context: McpRegistrationContext) {
+  const home = resolveHomeDir(context);
+  const cacheAvailable = hasMcpDiscoveryCache(home);
+  const now = Date.now();
+  const rows = readMcpRegistrations(context).slice(0, 512);
+  return Promise.all(
+    rows.map(async (row) => {
       const safe = projectMcpRegistration(row);
       const state = credentialState(context, row);
+      const key = cacheAvailable
+        ? await mcpDiscoveryKey(context, row).catch(() => undefined)
+        : undefined;
+      const check = key === undefined ? undefined : lastCompleteMcpCheck(home, key, now);
       return {
         ...safe,
         connection: describeMcpConnection(row.registration),
+        lastCheck: check?.status ?? safe.lastCheck,
+        ...(check === undefined ? {} : { checkedAt: check.checkedAt, tools: check.tools }),
         credential: state?.phase ?? safe.credential,
         ...(state?.revision === undefined ? {} : { credentialRevision: state.revision }),
       };
-    });
+    }),
+  );
 }

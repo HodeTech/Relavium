@@ -1,3 +1,6 @@
+import { realpathSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
+
 import { select } from '@clack/prompts';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
@@ -83,6 +86,64 @@ async function confirm(
   );
 }
 
+async function reviewCredential(
+  tty: NonNullable<ReturnType<typeof interactiveTerminal>>,
+  details: readonly string[],
+  remove: boolean,
+): Promise<'approved' | 'cancelled' | 'terminal_changed'> {
+  const { output, lifetime } = tty;
+  const { columns, rows } = output;
+  if (!Number.isInteger(columns) || columns < 36 || !Number.isInteger(rows) || rows < 13)
+    return 'terminal_changed';
+  const width = columns - 1;
+  const pageSize = rows - 10;
+  const lines = details.flatMap((line) => {
+    // Use explicit code points for characters whose rendering changes terminal width.
+    const printable = line.replace(
+      /[^ -~]/gu,
+      (value) => '\\u{' + (value.codePointAt(0) ?? 0).toString(16) + '}',
+    );
+    const result: string[] = [];
+    for (let offset = 0; offset < printable.length; offset += width)
+      result.push(printable.slice(offset, offset + width));
+    return result;
+  });
+  let resized = false;
+  const resize = () => {
+    resized = true;
+  };
+  const changed = () => resized || columns !== output.columns || rows !== output.rows;
+  output.on('resize', resize);
+  try {
+    const count = Math.ceil(lines.length / pageSize);
+    for (let index = 0; index < count; index += 1) {
+      if (changed()) return 'terminal_changed';
+      const page = lines.slice(index * pageSize, (index + 1) * pageSize);
+      await lifetime.io.writeOutAcknowledged(
+        `MCP credential review ${index + 1}/${count}\n${page.join('\n')}\n`,
+      );
+      if (changed()) return 'terminal_changed';
+      const last = index === count - 1;
+      const answer = await confirm(
+        tty,
+        last
+          ? remove
+            ? 'Withdraw this credential?'
+            : 'Approve this HTTPS destination?'
+          : 'Continue reviewing?',
+        last ? (remove ? 'Remove credential' : 'Approve destination') : 'Continue review',
+      );
+      await setImmediate();
+      lifetime.work.assertAdmitting();
+      if (changed()) return 'terminal_changed';
+      if (!answer) return 'cancelled';
+    }
+    return 'approved';
+  } finally {
+    output.off('resize', resize);
+  }
+}
+
 export function mcpSecretCommand(
   action: McpSecretAction,
   input: CommandInput,
@@ -121,6 +182,16 @@ export function mcpSecretCommand(
     const context = { home, cwd: global.cwd };
     const server = input.options['server'];
     const remove = action === 'remove-secret';
+    const scope = input.options['scope'];
+    if (
+      scope !== undefined &&
+      (server === undefined ||
+        (scope !== 'operator' && scope !== 'workspace' && scope !== 'project'))
+    )
+      return refuse(
+        'invalid_scope',
+        'Choose operator, workspace or project scope for the named server.',
+      );
     const tty = interactiveTerminal(owned);
     const work = commandLifetime?.work;
     const assertAdmitting = () => work?.assertAdmitting();
@@ -131,7 +202,7 @@ export function mcpSecretCommand(
         typeof server !== 'string'
           ? undefined
           : remove
-            ? readMcpWithdrawalTarget(context, server, name)
+            ? readMcpWithdrawalTarget(context, server, name, scope)
             : readMcpNetworkTarget(context, server);
       if (typeof server === 'string' && (target === undefined || target.secretName !== name))
         return refuse(
@@ -161,25 +232,34 @@ export function mcpSecretCommand(
           'confirmation_required',
           'Use --force and the current --if-revision for headless removal.',
         );
-      if (remove && tty === undefined && previous === 0)
+      if (remove && tty === undefined && previous === 0 && state?.cleanupPending !== true)
         return refuse(
           'credential_unavailable',
           'Review the credential in an interactive terminal.',
         );
-      if (remove && target !== undefined && previous === 0)
+      if (remove && target !== undefined && previous === 0 && state?.cleanupPending !== true)
         return refuse('credential_unavailable', 'No credential is recorded for this destination.');
       if (tty !== undefined && (target !== undefined || remove)) {
-        const detail =
+        const details =
           target === undefined
-            ? 'Local stdio credential'
-            : `${sanitizeInline(target.name)} · ${target.source}\n${target.endpoint}`;
-        await io.writeOutAcknowledged(`${detail}\nSecret name: ${name}\n`);
-        const approved = await confirm(
-          tty,
-          remove ? 'Withdraw and remove this credential?' : 'Approve this exact HTTPS destination?',
-          remove ? 'Remove credential' : 'Approve destination',
-        );
-        if (!approved) return cancelled();
+            ? ['Local stdio credential']
+            : [
+                `Server: ${sanitizeInline(target.name)}`,
+                `Source: ${target.source}`,
+                ...(target.configFile !== undefined
+                  ? [`Configuration: ${target.configFile}`]
+                  : target.source === 'operator'
+                    ? []
+                    : [`Reviewed from: ${realpathSync.native(context.cwd)}`]),
+                `HTTPS destination: ${target.endpoint}`,
+              ];
+        const reviewed = await reviewCredential(tty, [...details, `Secret name: ${name}`], remove);
+        if (reviewed === 'terminal_changed')
+          return refuse(
+            'terminal_changed',
+            'Use a stable terminal of at least 36 columns and 13 rows, then retry.',
+          );
+        if (reviewed !== 'approved') return cancelled();
       }
       if (
         !remove &&
@@ -253,6 +333,11 @@ export function mcpSecretCommand(
           'revision_changed',
           'Refresh the MCP credential review and retry.',
           'conflict',
+        );
+      if (error instanceof McpNetworkCustodyError && error.reason === 'binding_ambiguous')
+        return refuse(
+          error.reason,
+          'Choose the exact operator, workspace or project source with --scope.',
         );
       if (error instanceof McpNetworkCustodyError)
         return refuse(error.reason, 'Review the MCP destination and credential.');

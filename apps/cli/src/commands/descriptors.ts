@@ -1531,7 +1531,15 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
           'compare the current credential revision',
         ),
         ...(action === 'remove-secret'
-          ? [mcpFlag('force', '--force', 'confirm credential removal in non-TTY use')]
+          ? [
+              managedOption(
+                'scope',
+                '--scope',
+                'source',
+                'address operator, workspace, or project custody',
+              ),
+              mcpFlag('force', '--force', 'confirm credential removal in non-TTY use'),
+            ]
           : []),
       ],
       executorId: 'mcp.' + action,

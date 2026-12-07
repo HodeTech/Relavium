@@ -195,7 +195,7 @@ export function mcpRegistrationCommand(
     try {
       await preparePermissionState();
       if (action === 'list') {
-        const registrations = readMcpManagementView(options);
+        const registrations = await readMcpManagementView(options);
         let revision: string | undefined;
         if (global.configPath === undefined) {
           try {
@@ -213,6 +213,7 @@ export function mcpRegistrationCommand(
                   (row) =>
                     `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}` +
                     (row.credential === 'none' ? '' : ` · ${row.credential.replaceAll('_', ' ')}`) +
+                    (row.lastCheck === 'never' ? '' : ` · discovery ${row.lastCheck}`) +
                     (row.credentialRevision === undefined
                       ? ''
                       : `

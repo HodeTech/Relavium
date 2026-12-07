@@ -326,6 +326,9 @@ export class SdkTransportOwner {
   get sessionId(): string | undefined {
     return this.#base.sessionId;
   }
+  get protocolVersion(): string | undefined {
+    return this.#protocolVersion;
+  }
   get retired(): boolean {
     return this.#closed;
   }

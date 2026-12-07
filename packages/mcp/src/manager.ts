@@ -2,7 +2,7 @@ import type { McpCapability, ToolDef, ToolHostCallOptions } from '@relavium/core
 import type { AbortSignalLike } from '@relavium/shared';
 
 import { McpWorkScope } from './work-scope.js';
-import type { McpConnection } from './connection.js';
+import type { DiscoveredTool, McpConnection, McpDiscoveryIdentity } from './connection.js';
 import {
   McpConnectError,
   McpDuplicateServerError,
@@ -28,6 +28,8 @@ import { buildServerToolDefs } from './tool-mapping.js';
 export interface McpServerConfig {
   readonly id: string;
   readonly toolsAllowlist?: readonly string[];
+  /** Retain complete SDK discovery for an explicit management check. */
+  readonly captureDiscovery?: boolean;
   /**
    * Open the live connection (production: a stdio/network adapter; tests: a fake).
    *
@@ -47,6 +49,11 @@ export interface ManagerSkippedTool {
   readonly reason: string;
 }
 
+export interface McpDiscovery {
+  readonly identity: McpDiscoveryIdentity;
+  readonly tools: readonly DiscoveredTool[];
+}
+
 export interface McpClient {
   /** The host `McpCapability` — wire onto `ToolHost.mcp`; routes `{ server, tool, args }` to the connection. */
   readonly capability: McpCapability;
@@ -61,6 +68,8 @@ export interface McpClient {
   readonly toolIdsByServer: ReadonlyMap<string, readonly string[]>;
   /** Tools dropped at discovery, per server. */
   readonly skipped: readonly ManagerSkippedTool[];
+  /** Available only after complete, unchanged live discovery on a capture-enabled connection. */
+  readDiscovery?(serverId: string): McpDiscovery | undefined;
   /**
    * Tear down every connection (idempotent).
    *
@@ -111,6 +120,7 @@ export async function startMcpClient(
   const toolDefs: ToolDef[] = [];
   const toolIdsByServer = new Map<string, readonly string[]>();
   const skipped: ManagerSkippedTool[] = [];
+  const discoveries = new Map<string, McpDiscovery>();
   // Shared ACROSS servers so a namespaced id colliding across two servers (e.g. server `a`+tool `b_x` and
   // server `a_b`+tool `x` both → `mcp_a_b_x`) fails closed — never a duplicate id reaching `createToolRegistry`.
   const seenToolIds = new Set<string>();
@@ -214,8 +224,12 @@ export async function startMcpClient(
       try {
         const connection = await server.open(signal, work);
         connections.set(server.id, connection);
+        const before =
+          server.captureDiscovery === true ? connection.discoveryIdentity?.() : undefined;
         const tools = await connection.listTools(signal);
-        return { server, tools };
+        const after = before === undefined ? undefined : connection.discoveryIdentity?.();
+        const identity = after?.toolListRevision === before?.toolListRevision ? after : undefined;
+        return { server, tools, identity };
       } catch (err) {
         throw err instanceof McpError ? err : new McpConnectError(server.id, { cause: err });
       } finally {
@@ -240,7 +254,7 @@ export async function startMcpClient(
   // collision resolution (shared `seenToolIds`, first-wins) stays deterministic regardless of who connected first.
   for (const result of settled) {
     if (result.status !== 'fulfilled') continue; // unreachable — a rejection already threw above
-    const { server, tools } = result.value;
+    const { server, tools, identity } = result.value;
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
     toolDefs.push(...shaped.defs);
     toolIdsByServer.set(
@@ -250,6 +264,12 @@ export async function startMcpClient(
     for (const s of shaped.skipped) {
       skipped.push({ server: server.id, name: s.name, reason: s.reason });
     }
+    if (
+      identity !== undefined &&
+      shaped.skipped.length === 0 &&
+      shaped.defs.length === tools.length
+    )
+      discoveries.set(server.id, { identity, tools });
   }
 
   const capability: McpCapability = {
@@ -280,6 +300,16 @@ export async function startMcpClient(
     toolDefs,
     toolIdsByServer,
     skipped,
+    readDiscovery(serverId) {
+      const discovery = discoveries.get(serverId);
+      const current = connections.get(serverId)?.discoveryIdentity?.();
+      return discovery !== undefined &&
+        current !== undefined &&
+        closing === undefined &&
+        current.toolListRevision === discovery.identity.toolListRevision
+        ? discovery
+        : undefined;
+    },
     // Keep pending/failed handles visible, but never retain an acknowledged stale PID.
     get childPids() {
       return [...connections.values()]

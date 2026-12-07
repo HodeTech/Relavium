@@ -27,6 +27,7 @@ export {
 export type {
   McpConnection,
   DiscoveredTool,
+  McpDiscoveryIdentity,
   McpToolResult,
   McpContentPart,
   McpTextContent,
@@ -76,6 +77,7 @@ export { openWebSocketConnection, type WebSocketServerSpec } from './sdk-websock
 export {
   startMcpClient,
   type McpClient,
+  type McpDiscovery,
   type McpServerConfig,
   type ManagerSkippedTool,
   type McpStartupLifecycle,

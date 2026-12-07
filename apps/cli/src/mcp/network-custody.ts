@@ -55,13 +55,15 @@ type Destination = z.infer<typeof destinationSchema>;
 export interface McpNetworkTarget extends Destination {
   readonly subject: string;
   readonly name: string;
-  readonly source: string;
+  readonly source: 'operator' | 'workspace' | 'project';
+  readonly configFile?: string;
 }
 
 export interface McpNetworkCredentialState {
   readonly destinationApproved: boolean;
   readonly revision: number;
   readonly ready: boolean;
+  readonly cleanupPending: boolean;
 }
 
 type KeychainFactory = (service: string) => KeychainStore;
@@ -71,6 +73,7 @@ export class McpNetworkCustodyError extends Error {
     readonly reason:
       | 'binding_required'
       | 'binding_changed'
+      | 'binding_ambiguous'
       | 'credential_unavailable'
       | 'credential_invalid',
   ) {
@@ -85,6 +88,19 @@ function custodyKeychain(identity: string, factory: KeychainFactory): KeychainSt
 
 function account(id: string): string {
   return 'mcp-secret:network:' + id;
+}
+
+/** Authority inside the native service cannot be rolled back by restoring a SQLite file. */
+function activeAccount(target: McpNetworkTarget): string {
+  return 'mcp-control:network:' + target.subject;
+}
+
+const WITHDRAWN = 'withdrawn';
+
+function publishActiveAccount(keys: KeychainStore, target: McpNetworkTarget, id: string): void {
+  const control = activeAccount(target);
+  keys.set(control, id);
+  if (keys.get(control) !== id) throw new McpNetworkCustodyError('credential_unavailable');
 }
 
 function validBearer(value: string | null): value is string {
@@ -125,7 +141,7 @@ export function readMcpNetworkTarget(
   const found =
     selection ??
     readMcpRegistrations(context).find(({ registration }) => registration.name === name);
-  if (found === undefined) return undefined;
+  if (found === undefined || found.source === 'operator-alternate') return undefined;
   const { registration, source } = found;
   if (
     registration.auth === undefined ||
@@ -175,7 +191,15 @@ export function readMcpNetworkTarget(
     canonicalJson(registration),
     endpoint,
   ]);
-  return { subject, name, source, fingerprint, endpoint, secretName: registration.auth.secret };
+  return {
+    subject,
+    name,
+    source,
+    configFile: file,
+    fingerprint,
+    endpoint,
+    secretName: registration.auth.secret,
+  };
 }
 
 /** A removed or disabled registration can still have explicitly withdrawable custody. */
@@ -183,19 +207,25 @@ export function readMcpWithdrawalTarget(
   context: McpRegistrationContext,
   name: string,
   secretName: string,
+  scope?: McpNetworkTarget['source'],
 ): McpNetworkTarget | undefined {
   if (context.configPath !== undefined) return undefined;
   const home = resolveHomeDir(context);
   const project = projectModelKey(context.cwd, home);
   return withLocalMcpAuthority(home, false, (store) => {
-    const scopes = project === undefined ? ['operator'] : ['operator', 'workspace', 'project'];
+    const scopes: readonly McpNetworkTarget['source'][] =
+      project === undefined ? ['operator'] : ['operator', 'workspace', 'project'];
     const choices = scopes.flatMap((source) => {
+      if (scope !== undefined && source !== scope) return [];
       const subject = bindingSubject(source, source === 'operator' ? undefined : project, name);
       const destination = store.read({ kind: 'destination', subject, schema: destinationSchema });
       if (destination?.payload.secretName !== secretName) return [];
       const target = { ...destination.payload, subject, source, name };
-      return store.read(credentialSubject(target)) === undefined ? [] : [target];
+      const credential = store.read(credentialSubject(target));
+      const pending = (store.read(cleanupSubject(target))?.payload.ids.length ?? 0) > 0;
+      return credential?.state === 'approved' || pending ? [target] : [];
     });
+    if (choices.length > 1) throw new McpNetworkCustodyError('binding_ambiguous');
     return choices.length === 1 ? choices[0] : undefined;
   });
 }
@@ -219,13 +249,14 @@ export function inspectMcpNetworkCredential(
       return {
         destinationApproved,
         revision: credential?.revision ?? 0,
+        cleanupPending: (store.read(cleanupSubject(target))?.payload.ids.length ?? 0) > 0,
         ready:
           destinationApproved &&
           credential?.state === 'approved' &&
           credential.payload.fingerprint === target.fingerprint &&
           credential.payload.destinationRevision === destination?.revision,
       };
-    }) ?? { destinationApproved: false, revision: 0, ready: false }
+    }) ?? { destinationApproved: false, revision: 0, ready: false, cleanupPending: false }
   );
 }
 
@@ -235,24 +266,27 @@ export function approveMcpNetworkDestination(
   target: McpNetworkTarget,
 ): void {
   const home = resolveHomeDir(context);
-  withMcpOperatorClaim(home, (verify) =>
-    withLocalMcpAuthority(home, true, (store) => {
-      const subject = destinationSubject(target);
-      const previous = store.read(subject);
-      verify();
-      assertTarget(context, target);
-      if (previous?.state === 'approved' && previous.payload.fingerprint === target.fingerprint)
-        return;
-      store.append(subject, previous?.revision ?? 0, {
-        state: 'approved',
-        payload: {
-          fingerprint: target.fingerprint,
-          endpoint: target.endpoint,
-          secretName: target.secretName,
-        },
-        recordedAt: Date.now(),
-      });
-    }),
+  withMcpOperatorClaim(
+    home,
+    (verify) =>
+      withLocalMcpAuthority(home, true, (store) => {
+        const subject = destinationSubject(target);
+        const previous = store.read(subject);
+        verify();
+        assertTarget(context, target);
+        if (previous?.state === 'approved' && previous.payload.fingerprint === target.fingerprint)
+          return;
+        store.append(subject, previous?.revision ?? 0, {
+          state: 'approved',
+          payload: {
+            fingerprint: target.fingerprint,
+            endpoint: target.endpoint,
+            secretName: target.secretName,
+          },
+          recordedAt: Date.now(),
+        });
+      }),
+    true,
   );
 }
 
@@ -341,6 +375,9 @@ export function provisionMcpNetworkCredential(
         if (keys.get(account(currentId)) !== value)
           throw new McpNetworkCustodyError('credential_unavailable');
         admit();
+        // A fault between the native marker and DB commit leaves the binding inactive. A restored
+        // DB can never select a credential other than the one in the current native marker.
+        publishActiveAccount(keys, target, currentId);
         const revision = store.append(subject, previous?.revision ?? 0, {
           state: 'approved',
           payload: {
@@ -388,13 +425,19 @@ export function withdrawMcpNetworkCredential(
         )
           throw new McpAuthorityDatabaseError('conflict');
         const credential = store.read(subject);
-        if (credential === undefined || credential.revision !== expected)
+        if ((credential?.revision ?? 0) !== expected)
           throw new McpAuthorityDatabaseError('conflict');
         let revision = expected;
         const intent = cleanupSubject(target);
         const previous = store.read(intent);
-        const ids = [...new Set([...(previous?.payload.ids ?? []), credential.payload.currentId])];
-        if (credential.state === 'approved') {
+        const keys = custodyKeychain(identity, factory);
+        const ids = [
+          ...new Set([
+            ...(previous?.payload.ids ?? []),
+            ...(credential === undefined ? [] : [credential.payload.currentId]),
+          ]),
+        ];
+        if (credential?.state === 'approved' || (credential === undefined && ids.length > 0)) {
           store.append(intent, previous?.revision ?? 0, {
             state: 'pending',
             payload: { ids },
@@ -402,15 +445,17 @@ export function withdrawMcpNetworkCredential(
           });
           assertAdmitting();
           verify();
-          revision = store.append(subject, expected, {
-            state: 'withdrawn',
-            payload: credential.payload,
-            recordedAt: Date.now(),
-          });
+          publishActiveAccount(keys, target, WITHDRAWN);
+          if (credential !== undefined) {
+            revision = store.append(subject, expected, {
+              state: 'withdrawn',
+              payload: credential.payload,
+              recordedAt: Date.now(),
+            });
+          }
         }
         try {
-          const cleanupPending =
-            collectRetired(store, target, custodyKeychain(identity, factory), verify).length > 0;
+          const cleanupPending = collectRetired(store, target, keys, verify).length > 0;
           return { revision, cleanupPending };
         } catch {
           return { revision, cleanupPending: true };
@@ -466,9 +511,10 @@ export function mcpNetworkAuthorization(
                 )
                   throw refused();
                 assertTarget(context, target);
-                const value = custodyKeychain(identity, factory).get(
-                  account(credential.payload.currentId),
-                );
+                const keys = custodyKeychain(identity, factory);
+                if (keys.get(activeAccount(target)) !== credential.payload.currentId)
+                  throw refused();
+                const value = keys.get(account(credential.payload.currentId));
                 if (!validBearer(value)) throw refused();
                 verify();
                 assertTarget(context, target);

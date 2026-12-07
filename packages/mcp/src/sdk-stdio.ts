@@ -1,4 +1,3 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -6,7 +5,12 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JsonSchema, ToolHostCallOptions } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
-import type { DiscoveredTool, McpConnection, McpToolResult } from './connection.js';
+import type {
+  DiscoveredTool,
+  McpConnection,
+  McpDiscoveryIdentity,
+  McpToolResult,
+} from './connection.js';
 import {
   MCP_DEADLINES,
   McpAbortedError,
@@ -452,13 +456,13 @@ export async function connectSdkTransport(
 
 class SdkConnection implements McpConnection {
   readonly #serverId: string;
-  readonly #client: Client;
+  readonly #client: OwnedSdkClient;
   readonly #owner: SdkTransportOwner;
   readonly #childPid: number | undefined;
 
   constructor(
     serverId: string,
-    client: Client,
+    client: OwnedSdkClient,
     childPid: number | undefined,
     owner: SdkTransportOwner,
   ) {
@@ -470,6 +474,14 @@ class SdkConnection implements McpConnection {
 
   get childPid(): number | undefined {
     return this.#owner.nativeCloseAcknowledged ? undefined : this.#childPid;
+  }
+
+  discoveryIdentity(): McpDiscoveryIdentity | undefined {
+    const protocolVersion = this.#owner.protocolVersion;
+    const peerVersion = this.#client.getServerVersion()?.version;
+    if (this.#owner.retired || protocolVersion === undefined || peerVersion === undefined)
+      return undefined;
+    return { protocolVersion, peerVersion, toolListRevision: this.#client.toolListRevision };
   }
 
   /**

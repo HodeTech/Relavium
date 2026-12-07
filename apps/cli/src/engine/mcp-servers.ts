@@ -119,6 +119,8 @@ export interface ConnectAgentMcpOptions {
   readonly registrations?: readonly McpServerRegistration[];
   /** The host may authorize only a resolved, approved network registration. */
   readonly authorizeBearer?: (ref: ResolvedServerRef) => McpBearerHopAuthorization | undefined;
+  /** Retain complete live discovery evidence until the explicit check closes. */
+  readonly captureDiscovery?: boolean;
   /**
    * The consent gate ([ADR-0084](../../../docs/decisions/0084-consent-before-a-local-mcp-spawn.md) §1) —
    * called with the RESOLVED inline refs, before any `McpServerConfig` is built, so a refused server's
@@ -677,7 +679,9 @@ export async function connectAgentMcp(
   if (configs.length === 0) return undefined;
   opts.assertAdmitting?.();
   const client = await startMcpClientFailLoud(
-    configs,
+    opts.captureDiscovery === true
+      ? configs.map((config) => ({ ...config, captureDiscovery: true }))
+      : configs,
     opts.startMcpClient,
     opts.connectSignal,
     opts.work,

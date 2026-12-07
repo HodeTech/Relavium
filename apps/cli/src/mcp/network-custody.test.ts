@@ -99,13 +99,13 @@ describe.skipIf(process.platform === 'win32')(
   () => {
     it('keeps reference, approval and provision separate and sends one header to the admitted endpoint', async () => {
       await withFixture(async (f) => {
-        expect(f.status()).toEqual({ destinationApproved: false, ready: false, revision: 0 });
+        expect(f.status()).toMatchObject({ destinationApproved: false, ready: false, revision: 0 });
         expect(() => f.provision(first)).toThrow();
         expect(f.keychain).not.toHaveBeenCalled();
         f.approve();
         expect(f.status()).toMatchObject({ destinationApproved: true, ready: false });
         const { revision } = f.provision(first);
-        expect(f.status()).toEqual({ destinationApproved: true, ready: true, revision });
+        expect(f.status()).toMatchObject({ destinationApproved: true, ready: true, revision });
         const send = f.dial(revision);
         await expect(send(endpoint)).resolves.toMatchObject({ status: 204 });
         expect(f.openConnection.mock.calls[0]?.[0].headers).toEqual({
@@ -116,7 +116,10 @@ describe.skipIf(process.platform === 'win32')(
             /^relavium\.mcp\.network\.[a-f0-9]{64}$/u.test(service),
           ),
         ).toBe(true);
-        expect([...f.accounts.keys()]).toEqual([expect.stringMatching(/^mcp-secret:network:/u)]);
+        expect([...f.accounts.keys()]).toEqual([
+          expect.stringMatching(/^mcp-secret:network:/u),
+          expect.stringMatching(/^mcp-control:network:/u),
+        ]);
         const db = readFileSync(join(f.context.home, '.relavium', 'mcp-authority.db'));
         expect(db.includes(first)).toBe(false);
 
@@ -143,7 +146,11 @@ describe.skipIf(process.platform === 'win32')(
         await expect(prior(endpoint)).resolves.toMatchObject({ status: 204 });
 
         const nextRevision = f.provision(second).revision;
-        expect([...f.accounts.values()]).toEqual([second]);
+        expect(
+          [...f.accounts]
+            .filter(([key]) => key.startsWith('mcp-secret:'))
+            .map(([, value]) => value),
+        ).toEqual([second]);
         await expect(prior(endpoint)).rejects.toMatchObject({ code: 'insecure_url' });
         const current = f.dial(nextRevision);
         await expect(current(endpoint)).resolves.toMatchObject({ status: 204 });
@@ -171,7 +178,7 @@ describe.skipIf(process.platform === 'win32')(
           revision: outcome.revision,
           cleanupPending: false,
         });
-        expect(f.accounts.size).toBe(0);
+        expect([...f.accounts.values()]).toEqual(['withdrawn']);
       });
     });
   },

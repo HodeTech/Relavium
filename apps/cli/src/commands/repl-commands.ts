@@ -614,6 +614,26 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     }),
   },
   {
+    name: 'mcp',
+    label: 'MCP servers',
+    effect: 'read',
+    run: (ctx) => ctx.settingsUnavailable?.(),
+    placements: {
+      home: {
+        group: 'setup',
+        rank: 57,
+        description: 'View local MCP servers and discovery status.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'model',
+        rank: 62,
+        description: 'View local MCP servers and discovery status.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
     name: 'settings',
     label: 'Settings',
     effect: 'write',

@@ -281,7 +281,7 @@ export interface SettingsPort {
 
 /** One setting: the port member it needs, the command that names it, and what its typed argument does. */
 interface SettingsDefinition {
-  readonly kind: Exclude<keyof SettingsPort, 'surface' | 'workOwner' | 'announce'>;
+  readonly kind: Exclude<keyof SettingsPort, 'surface' | 'workOwner' | 'announce'> | 'mcp';
   readonly command: string;
   /**
    * What a word after the command does. `applies`: it is the value, applied directly through the command's dispatch with no popup (`/mode plan`,
@@ -302,6 +302,7 @@ export const SETTINGS = [
   { kind: 'effort', command: '/effort', argument: 'applies' },
   { kind: 'models', command: '/models', argument: 'rejected' },
   { kind: 'permissions', command: '/permissions', argument: 'rejected' },
+  { kind: 'mcp', command: '/mcp', argument: 'rejected' },
 ] as const satisfies readonly SettingsDefinition[];
 
 /** The setting a typed line names: the name of the member of the port that makes it a popup. */
@@ -311,7 +312,10 @@ export type SettingsKind = (typeof SETTINGS)[number]['kind'];
  * The members of a {@link SettingsPort} that come from the session's own line handler: the settings and the announcement it routes to the
  * host's channel (the host adds the surface and the owner).
  */
-export type SettingsMembers = Pick<SettingsPort, SettingsKind | 'announce' | 'operator'>;
+export type SettingsMembers = Pick<
+  SettingsPort,
+  Exclude<SettingsKind, 'mcp'> | 'announce' | 'operator'
+>;
 
 export interface ParsedSettingsLine {
   readonly kind: SettingsKind;
@@ -347,6 +351,8 @@ export function settingsAvailable(port: SettingsPort, kind: SettingsKind): boole
       );
     case 'permissions':
       return port[kind] !== undefined;
+    case 'mcp':
+      return port.operator?.mcp !== undefined;
   }
 }
 

@@ -4,6 +4,7 @@ import type { AnyObjectSchema, SchemaOutput } from '@modelcontextprotocol/sdk/se
 import {
   ErrorCode,
   McpError,
+  ToolListChangedNotificationSchema,
   type Notification,
   type Request,
   type Result,
@@ -14,16 +15,24 @@ import type { SdkTransportOwner } from './sdk-work.js';
 /** Wrap public SDK handler registration; the SDK still owns parsing and protocol dispatch. */
 export class OwnedSdkClient extends Client {
   readonly #owner: SdkTransportOwner;
+  #toolListRevision = 0;
 
   constructor(info: Implementation, owner: SdkTransportOwner) {
     super(info, { capabilities: {} });
     this.#owner = owner;
+    this.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      this.#toolListRevision += 1;
+    });
     // The same SDK MethodNotFound response, through its public fallback handler, gives
     // unsupported requests an observable handler lifetime instead of an unowned callback.
     this.fallbackRequestHandler = (_request, extra) =>
       this.#owner.handleServerRequest(extra.requestId, extra.signal, () =>
         Promise.reject(new McpError(ErrorCode.MethodNotFound, 'Method not found')),
       );
+  }
+
+  get toolListRevision(): number {
+    return this.#toolListRevision;
   }
 
   override setRequestHandler<T extends AnyObjectSchema>(

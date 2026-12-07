@@ -71,6 +71,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'thinking',
       'permissions',
       'settings',
+      'mcp',
       'context',
       'remember',
       'notes',
@@ -174,6 +175,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       ['workflows', 'showWorkflows'],
       ['cost', 'showCost'],
       ['permissions', 'managePermissions'],
+      ['mcp', 'settingsUnavailable'],
       ['context', 'showContext'],
       ['remember', 'remember'],
       ['notes', 'showNotes'],
@@ -232,7 +234,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /mcp, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -254,6 +256,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /thinking  Show or hide the reasoning ("thinking") panel (or [Ctrl+T] to toggle).',
     '  /permissions  See what this session approved and the recent decisions; [d] withdraws an approval.',
     '  /settings  View operator preferences and the settings this chat uses.',
+    '  /mcp  View local MCP servers and discovery status.',
     '  /context  Inspect the instructions loaded in this chat.',
     '  /remember  Save a project note, or use --global to save it for every project.',
     '  /notes  Review pending, project and global notes.',
@@ -349,6 +352,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'thinking',
       'permissions',
       'settings',
+      'mcp',
       'context',
       'remember',
       'notes',
@@ -400,6 +404,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'permissions',
       'pricing',
       'settings',
+      'mcp',
       'init',
       'import',
       'doctor',

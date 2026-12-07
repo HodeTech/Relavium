@@ -38,6 +38,13 @@ export function writeStdioSecret(
           throw new McpAuthorityDatabaseError('conflict');
         verify();
         assertAdmitting();
+        const pending = store.append(id, expected, {
+          state: 'pending',
+          payload: {},
+          recordedAt: Date.now(),
+        });
+        verify();
+        assertAdmitting();
         const account = mcpSecretAccount(name);
         if (secret === undefined) keys.delete(account);
         else {
@@ -45,7 +52,7 @@ export function writeStdioSecret(
           if (keys.get(account) !== secret) throw new McpAuthorityDatabaseError('unavailable');
         }
         verify();
-        return store.append(id, expected, {
+        return store.append(id, pending, {
           state: secret === undefined ? 'withdrawn' : 'approved',
           payload: {},
           recordedAt: Date.now(),

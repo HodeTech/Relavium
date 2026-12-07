@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -178,7 +186,44 @@ describe.skipIf(process.platform === 'win32')(
         const actual = await run([digest]);
         expect(actual, actual.err).toMatchObject({
           code: 0,
-          record: { status: 'ok', discovery: 'complete', authentication: 'none', tools: 3 },
+          record: {
+            status: 'ok',
+            discovery: 'complete',
+            authentication: 'none',
+            tools: 3,
+            cached: true,
+          },
+        });
+        const list = async () => {
+          const io = captureIo({});
+          await executeLazyCommand(
+            'mcp.list',
+            { positionals: [], options: {} },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: true,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          const record: unknown = JSON.parse(io.out());
+          return record;
+        };
+        expect(await list()).toMatchObject({
+          registrations: [{ lastCheck: 'complete', attachment: 'detached', tools: 3 }],
+        });
+        const cache = join(home, '.relavium', 'mcp-cache', 'v1');
+        const files = readdirSync(cache);
+        expect(files).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/u)]);
+        const file = files[0];
+        if (file === undefined) throw new Error('No complete discovery record was stored.');
+        writeFileSync(join(cache, file), 'invalid fixture bytes');
+        expect(await list()).toMatchObject({
+          registrations: [{ lastCheck: 'never', attachment: 'detached' }],
         });
         expect(existsSync(join(home, '.relavium', 'mcp-consent.ndjson'))).toBe(false);
       } finally {

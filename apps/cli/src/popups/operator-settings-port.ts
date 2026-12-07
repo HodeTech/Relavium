@@ -8,6 +8,7 @@ import { globalConfigDir } from '../config/paths.js';
 import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
 import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
+import type { readMcpManagementView } from '../mcp/management-view.js';
 import type { GlobalOptions } from '../process/options.js';
 import {
   prepareOperatorSetting,
@@ -41,6 +42,7 @@ export interface OperatorSettingsPort {
     value: string | undefined,
     signal: AbortSignal,
   ) => ReturnType<typeof runCatalogOperation>;
+  readonly mcp?: (signal: AbortSignal) => ReturnType<typeof readMcpManagementView>;
   readonly assertAdmitting: () => void;
   readonly assertMaintenanceAdmitting?: () => void;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
@@ -78,6 +80,20 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     assertAdmitting,
+    mcp: async (signal) => {
+      const [{ readMcpManagementView }, { preparePermissionState }] = await Promise.all([
+        import('../mcp/management-view.js'),
+        import('../engine/tool-host/fs-native-metadata.js'),
+      ]);
+      await preparePermissionState();
+      signal.throwIfAborted();
+      assertAdmitting();
+      return readMcpManagementView({
+        home: runtime.homeDir,
+        cwd,
+        ...(explicit ? { configPath: runtime.configPath } : {}),
+      });
+    },
     catalog: async (action, value, signal) => {
       const [{ runCatalogOperation }, { catalogChannelProfile }] = await Promise.all([
         import('../commands/signed-catalog.js'),
