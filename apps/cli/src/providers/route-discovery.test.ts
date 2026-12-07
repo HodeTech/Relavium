@@ -208,15 +208,23 @@ describe('reviewed account discovery dialects', () => {
     expect(deps.openConnection).toHaveBeenCalledOnce();
   });
 
-  it('keeps unexpected empty and disabled lists out of discovery authority', async () => {
+  it('accepts a schema-valid empty result and leaves disabled discovery unsupported', async () => {
     const deps = fixture([{ data: [], has_more: false }]);
-    await expect(discoverRouteModels(request(), deps)).resolves.toMatchObject({
-      kind: 'failed',
-      reason: 'invalid_response',
+    await expect(discoverRouteModels(request(), deps)).resolves.toEqual({
+      kind: 'complete',
+      models: [],
     });
     await expect(
       discoverRouteModels({ ...request(), discovery: { enabled: false } }, deps),
     ).resolves.toEqual({ kind: 'unsupported' });
     expect(deps.openConnection).toHaveBeenCalledOnce();
+  });
+
+  it('cannot use a response with a missing inventory field as an empty account', async () => {
+    const deps = fixture([{ has_more: false }]);
+    await expect(discoverRouteModels(request(), deps)).resolves.toMatchObject({
+      kind: 'failed',
+      reason: 'invalid_response',
+    });
   });
 });
