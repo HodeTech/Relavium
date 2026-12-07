@@ -915,6 +915,23 @@ checkpoint `a1060291d`. The live CLI catalog status was `partial / unconfigured`
 shipped seed selected. Those reruns do not replace a clean integrated final-head gate. V7 remains
 open.
 
+#### EVREN text streaming follow-up — 2026-12-08
+
+The Relavium Catalog source at `b403992` records bounded live text streams
+for Gemma 4 31B, GLM-5.3, Qwen3.8 Flash Next and Qwen3 VL 30B on EVREN.
+Each request returned visible text, a normal stop and terminal token
+counters. The packaged setup still uses the reviewed Pages deployment
+selection and now qualifies all five EVREN models for chat. DeepSeek
+retains its separate tool round-trip qualification. The CLI checks the
+resolved wire profile against the qualified settings in its regression
+suite.
+
+The saved-connection regression starts with the previous EVREN definition
+and an already bound key. One catalog review and fresh key binding make
+all five account-listed catalog models selectable. The update leaves the
+default model under operator control. Production catalog publication
+remains part of the release checks.
+
 #### Step 6 large local catalog measurements — 2026-12-07
 
 An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,

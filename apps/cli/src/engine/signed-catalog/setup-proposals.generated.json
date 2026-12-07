@@ -1,12 +1,12 @@
 {
-  "sourceCommit": "53f59f4578fe82ab135e7611c11f479aac6f590e",
+  "sourceCommit": "b40399241e3ace0ed4da97a77112ba4de9788d81",
   "publicationCommit": "8716d454ac2344673428f3c50dd834646750b6f1",
   "toolQualifications": [
     {
       "provider": "evren",
       "route": "default",
       "model": "deepseek-v4.1-flash",
-      "sourceCommit": "53f59f4578fe82ab135e7611c11f479aac6f590e"
+      "sourceCommit": "b40399241e3ace0ed4da97a77112ba4de9788d81"
     }
   ],
   "providers": [
@@ -990,6 +990,30 @@
             "usage_layout": "evren"
           },
           "model": "deepseek-v4.1-flash"
+        },
+        {
+          "compat": {
+            "error_profile": "evren",
+            "stream_usage": "include_usage",
+            "usage_layout": "evren"
+          },
+          "model": "glm-5.3"
+        },
+        {
+          "compat": {
+            "error_profile": "evren",
+            "stream_usage": "include_usage",
+            "usage_layout": "evren"
+          },
+          "model": "qwen3-vl-30b"
+        },
+        {
+          "compat": {
+            "error_profile": "evren",
+            "stream_usage": "include_usage",
+            "usage_layout": "evren"
+          },
+          "model": "qwen3.8-flash-next"
         }
       ],
       "models": [
@@ -1007,6 +1031,9 @@
           "name": "DeepSeek V4.1 Flash"
         },
         {
+          "capabilities": {
+            "streaming": true
+          },
           "id": "gemma-4-31b",
           "kind": "chat",
           "limits": {
@@ -1016,6 +1043,9 @@
           "name": "Gemma 4 31B"
         },
         {
+          "capabilities": {
+            "streaming": true
+          },
           "id": "glm-5.3",
           "kind": "chat",
           "limits": {
@@ -1025,6 +1055,9 @@
           "name": "GLM-5.3"
         },
         {
+          "capabilities": {
+            "streaming": true
+          },
           "id": "qwen3-vl-30b",
           "kind": "chat",
           "limits": {
@@ -1034,6 +1067,9 @@
           "name": "Qwen3 VL 30B"
         },
         {
+          "capabilities": {
+            "streaming": true
+          },
           "id": "qwen3.8-flash-next",
           "kind": "chat",
           "limits": {

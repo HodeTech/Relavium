@@ -12,6 +12,8 @@ import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { prepareGlobalPreferences } from '../config/write.js';
 import { createProviderResolver } from '../engine/providers.js';
+import { readPublishedModelRoster } from '../engine/published-model-roster.js';
+import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
 import { localCatalogDirectory } from '../engine/signed-catalog/public-directory.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { openSessionStore } from '../history/session-open.js';
@@ -486,6 +488,137 @@ it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] 
   },
 );
 
+it.skipIf(process.platform === 'win32')(
+  'admits the newly qualified EVREN models after reviewing an existing catalog connection',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-evren-catalog-update-'));
+    const directory = globalConfigDir(home);
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    const keys = new Map<string, string>();
+    const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+      get: (account) => keys.get(account) ?? null,
+      set: (account, value) => void keys.set(account, value),
+      delete: (account) => keys.delete(account),
+    });
+    const published = bundledProviderSetup('evren');
+    const models = published?.models ?? [];
+    const check = vi
+      .spyOn(routeDiscovery, 'discoverApprovedProviderModels')
+      .mockImplementation(async (connection, signal) => {
+        connection.assertCurrent(signal);
+        expect(connection.route).toMatchObject({
+          host: 'evren-llmapi.ssyz.org.tr',
+          basePath: '/v1',
+        });
+        expect(connection.keyBindingRevision).toBe(2);
+        expect(await connection.readCredential?.(signal)).toBe('fixture-evren-key');
+        return {
+          kind: 'complete',
+          models: [...models.map(({ id }) => id), 'outside-catalog'].map((id) => ({
+            id,
+            capabilities: {},
+          })),
+        };
+      });
+    try {
+      if (published === undefined) throw new Error('Missing EVREN catalog definition');
+      const drafts = createProviderDraftStore(opened.db);
+      const previous = drafts.stage(
+        {
+          ...published,
+          models: models.map((model) =>
+            model.id === 'deepseek-v4.1-flash' ? model : { ...model, capabilities: {} },
+          ),
+          model_overrides: published.model_overrides?.filter(
+            ({ model }) => model === 'deepseek-v4.1-flash' || model === 'gemma-4-31b',
+          ),
+        },
+        { catalogManaged: true },
+      );
+      if (previous.kind !== 'created') throw new Error('Missing previous EVREN definition');
+      const route = prepareProviderRouteReview(previous.draft.definition, 'default');
+      if (route === undefined) throw new Error('Missing previous EVREN route');
+      expect(
+        await drafts.approveRoute({
+          provider: 'evren',
+          route: 'default',
+          routeKey: route.routeKey,
+          definitionSha256: previous.draft.definitionSha256,
+          draftRevision: previous.draft.revision,
+          expectedApprovalRevision: null,
+          authority: { kind: 'interactive', credentialSource: 'keychain' },
+        }),
+      ).toMatchObject({ kind: 'approved' });
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: (message) => expect(message).not.toContain('fixture-evren-key'),
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        text: () => Promise.reject(new Error('The catalog supplies all API settings')),
+        pick: () => Promise.reject(new Error('The update should target the current connection')),
+        password: () => Promise.resolve('fixture-evren-key'),
+        select: ({ message, details, options }) => {
+          if (message === 'Update from catalog?') return Promise.resolve('save');
+          if (message === 'Connect to EVREN?') {
+            expect(details?.join(' ')).toContain('https://evren-llmapi.ssyz.org.tr:443/v1');
+            return Promise.resolve('continue');
+          }
+          expect(message).toBe('EVREN API key');
+          expect(options.some(({ value }) => value === 'check')).toBe(false);
+          return Promise.resolve('replace');
+        },
+      };
+      const ui = { flow, prompt: flow, signal, assertAdmitting: () => signal.throwIfAborted() };
+      expect(await changePortableProviderKey(directory, 'evren', 'default', 'key', ui)).toEqual({
+        kind: 'saved',
+        revision: 1,
+      });
+      const providers = createProviderResolver({}, undefined, {
+        reviewedRoutes: { home, cwd: home },
+      });
+      const choices = () => {
+        const now = Date.now();
+        const roster = readPublishedModelRoster(opened.db, directory, now);
+        return readReviewedModelChoices(opened.db, providers, now, true, roster);
+      };
+      expect(
+        choices()
+          .filter(({ deployment }) => deployment)
+          .map(({ modelId }) => modelId),
+      ).toEqual(['deepseek-v4.1-flash']);
+      expect(
+        choices().filter(({ connectionStatus }) => connectionStatus === 'catalog_update'),
+      ).toHaveLength(4);
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers,
+        size: () => ({ cols: 80, rows: 24 }),
+        writeDefault: () => Promise.reject(new Error('Review does not change the default model')),
+      });
+      expect(await setup.openCatalogUpdate('evren', 'default', ui)).toEqual({
+        kind: 'account-setup',
+        status: 'ready',
+      });
+      expect(check).toHaveBeenCalledOnce();
+      expect(choices().map(({ deployment }) => deployment?.model)).toEqual(
+        models.map(({ id }) => id),
+      );
+    } finally {
+      keychain.mockRestore();
+      check.mockRestore();
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
 it
   .skipIf(process.platform === 'win32')
   .each([
@@ -493,13 +626,17 @@ it
     'finish-later',
     'binding-changed',
     'retry',
-    'listing-only',
+    'empty-list',
+    'requires-verified-pricing',
     'remove',
     'keep-key',
   ] as const)('handles a hosted account check when the operator chooses %s', async (recovery) => {
   const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-account-check-'));
   const opened = openSessionStore(home);
   const signal = new AbortController().signal;
+  const retry =
+    recovery === 'retry' || recovery === 'empty-list' || recovery === 'requires-verified-pricing';
+  const canChooseOnSuccess = recovery !== 'empty-list' && recovery !== 'requires-verified-pricing';
   const keys = new Map<string, string>();
   const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
     get: (account) => keys.get(account) ?? null,
@@ -522,19 +659,13 @@ it
       bindingRevisions.push(revision);
       const key = await connection.readCredential?.(signal);
       if (key === 'fixture-key-rejected') {
-        if (recovery !== 'retry' && recovery !== 'listing-only')
-          return { kind: 'failed', reason: 'credential_refused', models: [] };
+        if (!retry) return { kind: 'failed', reason: 'credential_refused', models: [] };
         if (bindingRevisions.length === 1)
           return { kind: 'failed', reason: 'rate_limited', models: [] };
       } else expect(key).toBe('fixture-key-accepted');
       return {
         kind: 'complete',
-        models: [
-          {
-            id: recovery === 'listing-only' ? 'gemma-4-31b' : 'deepseek-v4.1-flash',
-            capabilities: {},
-          },
-        ],
+        models: recovery === 'empty-list' ? [] : [{ id: 'deepseek-v4.1-flash', capabilities: {} }],
       };
     });
   try {
@@ -567,7 +698,7 @@ it
           return 'done';
         }
         if (message === 'EVREN setup needs attention') {
-          if (recovery === 'retry' || recovery === 'listing-only') {
+          if (retry) {
             expect(details).toEqual([
               'The provider is limiting checks. Wait a moment and try again.',
             ]);
@@ -631,9 +762,13 @@ it
           return recovery === 'finish-later' ? 'later' : 'key';
         }
         expect(message).toBe('EVREN account checked');
-        expect(details).toContain('The provider listed 1 declared model for this key.');
+        expect(details).toContain(
+          recovery === 'empty-list'
+            ? 'The provider listed 0 declared models for this key.'
+            : 'The provider listed 1 declared model for this key.',
+        );
         expect(options.map(({ value }) => value)).toEqual(
-          recovery === 'listing-only' ? ['done'] : ['done', 'model'],
+          canChooseOnSuccess ? ['done', 'model'] : ['done'],
         );
         return 'done';
       },
@@ -645,6 +780,7 @@ it
       now: Date.now,
       env: {},
       providers: createProviderResolver({}, undefined, { reviewedRoutes: { home, cwd: home } }),
+      requiresVerifiedPricing: () => recovery === 'requires-verified-pricing',
       size: () => ({ cols: 80, rows: 24 }),
       writeDefault: () =>
         Promise.reject(new Error('Checking an account cannot change the default')),
@@ -665,7 +801,7 @@ it
       expect(seen.at(-1)).toBe('EVREN account checked');
       expect(repairVisits).toBe(2);
       expect(bindingRevisions).toEqual([1, 2]);
-    } else if (recovery === 'retry' || recovery === 'listing-only') {
+    } else if (retry) {
       expect(seen.at(-1)).toBe('EVREN account checked');
       expect(bindingRevisions).toEqual([1, 1]);
     } else if (recovery === 'remove') {

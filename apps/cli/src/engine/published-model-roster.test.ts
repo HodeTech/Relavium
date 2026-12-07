@@ -1,4 +1,7 @@
-import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
+import {
+  resolveProviderProfile,
+  type ProviderDefinitionV1,
+} from '@relavium/shared/provider-definition';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -142,7 +145,7 @@ describe('catalog-backed execution qualification', () => {
     );
   });
 
-  it('bundles only the exact stream-qualified public deployment, retaining the other rows', () => {
+  it('bundles the five stream-qualified EVREN deployments with tools limited to DeepSeek', () => {
     const definitions = bundledProviderDefinitions();
     const streamable = definitions.flatMap((definition) =>
       (definition.models ?? [])
@@ -154,9 +157,40 @@ describe('catalog-backed execution qualification', () => {
           entry.capabilities?.tools,
         ]),
     );
-    expect(streamable).toEqual([['evren', 'default', 'deepseek-v4.1-flash', true]]);
-    expect(definitions.find(({ id }) => id === 'evren')?.models?.map(({ id }) => id)).toContain(
-      'gemma-4-31b',
-    );
+    expect(streamable).toEqual([
+      ['evren', 'default', 'deepseek-v4.1-flash', true],
+      ['evren', 'default', 'gemma-4-31b', undefined],
+      ['evren', 'default', 'glm-5.3', undefined],
+      ['evren', 'default', 'qwen3-vl-30b', undefined],
+      ['evren', 'default', 'qwen3.8-flash-next', undefined],
+    ]);
+  });
+
+  it('preserves the effective EVREN wire profile qualified by the catalog receipts', () => {
+    const evren = bundledProviderDefinitions().find(({ id }) => id === 'evren');
+    if (evren === undefined) throw new Error('Missing EVREN catalog definition');
+    for (const { id, route = 'default' } of evren.models ?? []) {
+      expect(resolveProviderProfile(evren, route, id), id).toEqual({
+        route: 'default',
+        protocol: 'openai-chat',
+        preset: 'openai-chat-compatible-v1',
+        compat: {
+          output_field: 'max_tokens',
+          system_role: 'system',
+          text_parts: 'string',
+          stream_usage: 'include_usage',
+          usage_layout: 'evren',
+          tool_choice: 'omit',
+          parallel_tools: 'omit',
+          tool_strict: 'omit',
+          structured_output: 'omit',
+          reasoning_control: 'omit',
+          reasoning_field: 'none',
+          reasoning_continuation: 'off',
+          prompt_cache: 'omit',
+          error_profile: 'evren',
+        },
+      });
+    }
   });
 });
