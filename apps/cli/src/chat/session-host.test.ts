@@ -1687,7 +1687,7 @@ describe('buildResumedChatSession (2.N)', () => {
               },
               async *stream(request) {
                 selectedRequests.push(request);
-                yield* textTurn('ready');
+                yield* await Promise.resolve(textTurn('ready'));
               },
             },
       );

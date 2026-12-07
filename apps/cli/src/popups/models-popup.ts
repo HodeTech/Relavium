@@ -477,6 +477,7 @@ export interface ScopeFacts {
   /** The provider of the model in force ({@link currentProviderOf}); `undefined`: unknown, and the warning says where the data goes anyway. */
   readonly currentProvider: string | undefined;
   readonly currentDeployment?: ModelChoice['deployment'];
+  readonly reapplyConnection?: boolean;
   readonly defaultDeployment?: ModelChoice['deployment'];
   /**
    * The provider new chats start on today (the provider of the default model, not of this chat: a chat bound to another agent runs on a
@@ -573,6 +574,8 @@ export function dataLeavesWarning(
 /** What `This chat` does with the model chosen: switch to it, set its tier, or, for the model in force with no tier, nothing. */
 function thisChatDetail(facts: ScopeFacts, hasTiers: boolean): string {
   if (!sameScopeModel(facts)) return 'switches the model now; the conversation stays';
+  if (facts.reapplyConnection === true)
+    return 'applies the connection update; keeps the conversation';
   return hasTiers
     ? 'applies the effort now; the conversation stays'
     : 'keeps this model; nothing changes';

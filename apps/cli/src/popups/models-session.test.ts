@@ -189,6 +189,43 @@ describe('opening', () => {
     expect(rig.step()?.highlighted).toBe('claude-sonnet-4-5');
   });
 
+  it.each([false, true])('reapplies the exact model in a recovered chat (%s)', (recovered) => {
+    const deployment = {
+      provider: 'example-relay',
+      model: 'Exact-Model',
+      route: 'named',
+      routeKey: 'a'.repeat(64),
+    };
+    const fake = fakeModels({ current: deployment.model, provider: deployment.provider });
+    fake.setEntries([
+      {
+        ...model(deployment.model, deployment.provider),
+        deployment,
+        routeId: deployment.route,
+        connectionCapabilities: { tools: true, streaming: true, reasoning: undefined },
+      },
+    ]);
+    const rig = modelsRig({
+      ...fake.member,
+      currentDeployment: () => deployment,
+      ...(recovered ? { connectionNeedsReapply: true } : { boundToolSupport: false }),
+    });
+    rig.open();
+    rig.settle();
+    rig.press('', ENTER);
+    expect(rig.step()?.index).toBe(1);
+    rig.settle();
+    rig.press('', ENTER);
+    expect(fake.switched).toEqual([
+      {
+        provider: deployment.provider,
+        modelId: deployment.model,
+        deployment,
+        reapplyConnection: true,
+      },
+    ]);
+  });
+
   it('a config that cannot be read is the error state, with nothing to refresh, and nothing applies', async () => {
     const fake = fakeModels({ currentThrows: true });
     const rig = modelsRig(fake.member);

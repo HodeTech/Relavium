@@ -387,6 +387,7 @@ export interface ChatCommandArgs extends InstructionFlags {
 export interface ReseatTarget {
   readonly modelId: string;
   readonly provider: ProviderId;
+  readonly reapplyConnection?: true;
   readonly deployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   /**
    * The reasoning-effort tier the picker's effort sub-step chose ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md)),
@@ -462,7 +463,10 @@ function buildChatModelsPort(
  */
 function chatModelsSettings(
   picker: ChatModelsPort | undefined,
-  built: Pick<BuiltChatSession, 'agent' | 'notes' | 'context'>,
+  built: Pick<
+    BuiltChatSession,
+    'agent' | 'notes' | 'context' | 'boundToolSupport' | 'connectionNotice'
+  >,
   store: Pick<ChatStoreController, 'getSnapshot'>,
   setEffort: (effort: ReasoningEffort) => void,
   save: Omit<DefaultModelSaveOptions, 'write'>,
@@ -484,6 +488,8 @@ function chatModelsSettings(
     current: () => built.agent.model,
     currentProvider: () => built.agent.provider,
     currentDeployment: () => built.context.modelDeployment,
+    boundToolSupport: built.boundToolSupport,
+    connectionNeedsReapply: built.connectionNotice !== undefined,
     currentEffort: () => store.getSnapshot().reasoningEffort,
     defaultModel: save.readEffective,
     defaultProvider: readDefaultProvider,
@@ -1424,6 +1430,7 @@ async function chatCommandBody(
           confinement: built.confinement,
           modelDeployment: built.context.modelDeployment,
           boundToolSupport: built.boundToolSupport,
+          connectionNeedsReapply: built.connectionNotice !== undefined,
           reviewer: () => reviewerFactsOf(built, store.reviewerState),
         });
 
@@ -2018,6 +2025,7 @@ async function chatResumeCommandBody(
         confinement: built.confinement,
         modelDeployment: built.context.modelDeployment,
         boundToolSupport: built.boundToolSupport,
+        connectionNeedsReapply: built.connectionNotice !== undefined,
         reviewer: () => reviewerFactsOf(built, store.reviewerState),
       });
 
@@ -4826,6 +4834,7 @@ async function buildFreshChatWiring(
     confinement: built.confinement,
     modelDeployment: built.context.modelDeployment,
     boundToolSupport: built.boundToolSupport,
+    connectionNeedsReapply: built.connectionNotice !== undefined,
     reviewer: () => reviewerFactsOf(built, store.reviewerState),
   });
   return {
@@ -5240,12 +5249,13 @@ async function buildReseatWiring(
     confinement: resumed.confinement,
     modelDeployment: resumed.context.modelDeployment,
     boundToolSupport: resumed.boundToolSupport,
+    connectionNeedsReapply: resumed.connectionNotice !== undefined,
     reviewer: () => reviewerFactsOf(resumed, seeded.store.reviewerState),
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.
   const fromModel = loaded.session.agentSnapshot.model;
   const modelSwitchIntro = withGlyphForm(!deps.global.color, () =>
-    modelSwitchNotice(fromModel, target.modelId),
+    modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
   );
   return {
     startingModes: deps.startingModes,

@@ -54,7 +54,7 @@ describe('assembleDoctorProbes', () => {
         expect.objectContaining({
           label: 'tools',
           status: 'warn',
-          detail: 'Catalog verified · reopen chat to apply',
+          detail: 'Catalog verified · apply in /models',
         }),
         expect.objectContaining({ label: 'reasoning effort', detail: 'provider default' }),
       ]),

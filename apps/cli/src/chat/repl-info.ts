@@ -456,7 +456,12 @@ export function clearedNotice(surface: ClearedNoticeSurface = 'home'): string {
  * host's own `⇄` leads this sentence and an id must not be able to draw a second one, here or in the inline intro, which is written to the
  * terminal and never passes the transcript's row guard.
  */
-export function modelSwitchNotice(oldModel: string, newModel: string): string {
+export function modelSwitchNotice(
+  oldModel: string,
+  newModel: string,
+  reapplyConnection = false,
+): string {
+  if (reapplyConnection) return 'Model connection updated. Your conversation is still here.';
   return (
     `${glyph('modelSwitch')} model changed ${blankMarkerGlyphs(sanitizeInline(oldModel))} → ${blankMarkerGlyphs(sanitizeInline(newModel))} — the new model sees the text ` +
     `transcript plus content-free records of earlier tool calls (tool name and outcome), and for the question tool ` +

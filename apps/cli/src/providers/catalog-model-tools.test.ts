@@ -24,6 +24,9 @@ describe('catalog-backed tool qualification', () => {
     expect(
       catalogModelTools(saved, published, declared, exact, 'default', now, false),
     ).toBeUndefined();
+    expect(
+      catalogModelTools(saved, published, exact, exact, 'default', now, false),
+    ).toBeUndefined();
   });
 
   it('distinguishes missing evidence from an explicit negative', () => {

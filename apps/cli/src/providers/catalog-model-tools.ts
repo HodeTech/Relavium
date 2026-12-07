@@ -29,7 +29,7 @@ export function catalogModelTools(
     (declared.route ?? 'default') !== route ||
     (model.route ?? 'default') !== route ||
     model.capabilities?.tools !== true ||
-    (declared.capabilities?.tools !== true && !roundTripVerified) ||
+    !roundTripVerified ||
     model.capabilities.streaming !== true ||
     declared.capabilities?.streaming !== true ||
     isProviderModelRetired(model, now)

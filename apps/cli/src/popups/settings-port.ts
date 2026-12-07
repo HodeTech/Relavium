@@ -133,6 +133,7 @@ export type ModeSettingsPort = ChatModeMember | HomeModeMember;
 export interface ModelChoice {
   readonly modelId: string;
   readonly provider: ProviderId;
+  readonly reapplyConnection?: true;
   readonly deployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   readonly reasoningEffort?: ReasoningEffort;
 }
@@ -190,6 +191,8 @@ export interface ModelsSettingsPort {
   readonly defaultProvider?: (() => string | undefined) | undefined;
   readonly operatorDefault?: () => ModelChoice | undefined;
   readonly currentDeployment?: () => ModelChoice['deployment'];
+  readonly boundToolSupport?: boolean | undefined;
+  readonly connectionNeedsReapply?: boolean | undefined;
   readonly defaultDeployment?: () => ModelChoice['deployment'];
   readonly repairConnection?: (
     provider: string,

@@ -324,6 +324,8 @@ export interface HomeChatSession {
    */
   readonly provider?: string;
   readonly modelDeployment?: ReseatTarget['deployment'];
+  readonly boundToolSupport?: boolean | undefined;
+  readonly connectionNeedsReapply?: boolean | undefined;
   /** Set the reasoning-effort tier (ADR-0066 §5) — the in-Home `/models` effort sub-step calls it on a SAME-model
    *  pick (a per-turn session override, NO reseat) + the `/effort` command. Absent ⇒ the effort sub-step is not
    *  offered. The current tier is read live from `store` (`ChatStoreSnapshot.reasoningEffort`), not tracked here. */
@@ -2681,7 +2683,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
           next.store.notice(
             withGlyphForm(deps.plainGlyphs === true, () =>
-              modelSwitchNotice(old.store.getSnapshot().state.model ?? '(unknown)', target.modelId),
+              modelSwitchNotice(
+                old.store.getSnapshot().state.model ?? '(unknown)',
+                target.modelId,
+                target.reapplyConnection,
+              ),
             ),
             'modelSwitch', // the sentence leads with the host's own `⇄`
           );
@@ -4263,6 +4269,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         current: () => active.store.getSnapshot().state.model,
         currentProvider: () => active.provider,
         currentDeployment: () => active.modelDeployment,
+        boundToolSupport: active.boundToolSupport,
+        connectionNeedsReapply: active.connectionNeedsReapply,
         notesForThisChat: () => active.reports?.notes?.notes.modelContextEnabled === true,
         defaultModel: port.currentDefault,
         defaultProvider: port.currentDefaultProvider,

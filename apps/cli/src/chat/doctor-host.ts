@@ -65,6 +65,7 @@ export interface DoctorHostInputs {
   /** The chat's reviewer facts, read when `/doctor` runs; `undefined` while it is `off` and on a surface with no chat. */
   readonly modelDeployment?: ReviewedModelDeployment | undefined;
   readonly boundToolSupport?: boolean | undefined;
+  readonly connectionNeedsReapply?: boolean | undefined;
   readonly reviewer?: () => ReviewerFacts | undefined;
   /** The keychain to probe — defaults to the real OS keychain; a test injects an in-memory / faulting store. */
   readonly keychain?: KeychainStore;
@@ -102,9 +103,15 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
                 : 'unverified';
             const effort = tiers.length > 0 ? tiers.join(', ') : 'provider default';
             return [
-              okCheck('model-connection', 'model connection', 'Streaming qualified'),
+              inputs.connectionNeedsReapply === true
+                ? warnCheck(
+                    'model-connection',
+                    'model connection',
+                    'Ready · apply the model again in /models',
+                  )
+                : okCheck('model-connection', 'model connection', 'Streaming qualified'),
               changed
-                ? warnCheck('model-tools', 'tools', `Catalog ${toolStatus} · reopen chat to apply`)
+                ? warnCheck('model-tools', 'tools', `Catalog ${toolStatus} · apply in /models`)
                 : okCheck('model-tools', 'tools', toolStatus),
               okCheck('model-effort', 'reasoning effort', effort),
             ];

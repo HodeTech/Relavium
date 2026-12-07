@@ -31,6 +31,11 @@ checks still apply to each action. When no reasoning effort tier is verified,
 chat uses the provider's default. In an active chat, `/doctor` reports the
 connection capabilities separately from reviewer eligibility.
 
+If a connection recovers or its tool qualification changes while a chat is
+open, select the current model again in `/models` and apply it to **This
+chat**. Relavium reopens the session on the same connection and carries
+the conversation forward.
+
 ## Connect a provider
 
 ```mermaid

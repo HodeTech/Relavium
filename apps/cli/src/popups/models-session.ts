@@ -85,6 +85,7 @@ interface Chosen {
   readonly entry: ModelPickerEntry;
   readonly form: PopupForm;
   readonly sameModel: boolean;
+  readonly reapplyConnection: boolean;
 }
 
 function readInForce(models: ModelsSettingsPort): InForce | undefined {
@@ -186,7 +187,11 @@ function statusAfter(report: RefreshReport): CatalogStatus {
  */
 function unchanged(chosen: Chosen, values: PopupFormValues): boolean {
   const tabs = chosen.form.tabs;
-  return chosen.sameModel && (tabs === undefined || values.tab === tabs.initial);
+  return (
+    chosen.sameModel &&
+    !chosen.reapplyConnection &&
+    (tabs === undefined || values.tab === tabs.initial)
+  );
 }
 
 /** `This chat`: the host's reseat for another model; the session's tier for another tier; nothing, said so, for nothing changed. */
@@ -198,8 +203,10 @@ function applyToThisChat(
   same: boolean,
   standIn: boolean,
 ): void {
-  if (!chosen.sameModel) {
-    models.switchModel?.(choice);
+  if (!chosen.sameModel || chosen.reapplyConnection) {
+    models.switchModel?.(
+      chosen.reapplyConnection ? { ...choice, reapplyConnection: true } : choice,
+    );
     return;
   }
   const tier = choice.reasoningEffort;
@@ -762,12 +769,21 @@ export function openModels(
       inForce.deployment,
     );
     const currentProvider = currentProviderOf(view.entries, inForce.current, inForce.provider);
+    const sameModel = marked !== undefined && modelRowId(entry) === modelRowId(marked);
+    const reapplyConnection =
+      models.scope === 'chat' &&
+      sameModel &&
+      entry.deployment !== undefined &&
+      (models.connectionNeedsReapply === true ||
+        (models.boundToolSupport !== undefined &&
+          (entry.connectionCapabilities?.tools === true) !== models.boundToolSupport));
     const form = scopeForm({
       entry,
       scope: models.scope,
       current: marked?.modelId,
       currentProvider,
       currentDeployment: inForce.deployment,
+      reapplyConnection,
       defaultDeployment: defaultDeploymentOf(models),
       defaultProvider:
         models.scope === 'home'
@@ -784,7 +800,8 @@ export function openModels(
     chosen = {
       entry,
       form,
-      sameModel: marked !== undefined && modelRowId(entry) === modelRowId(marked),
+      sameModel,
+      reapplyConnection,
     };
     const controls =
       models.changePreference === undefined
@@ -801,7 +818,7 @@ export function openModels(
         MODELS_STEP.scope,
         form,
         controls,
-        models.scope === 'home' ? 'set default' : 'apply',
+        models.scope === 'home' ? 'set default' : reapplyConnection ? 'apply update' : 'apply',
       )
     )
       context.goToStep(MODELS_STEP.scope);

@@ -1278,6 +1278,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             confinement: built.confinement,
             modelDeployment: built.context.modelDeployment,
             boundToolSupport: built.boundToolSupport,
+            connectionNeedsReapply: built.connectionNotice !== undefined,
             reviewer: () => reviewerFactsOf(built, store.reviewerState),
           });
         // Acquire-then-guard: once the subscription + frame interval exist, a throw in the remaining wiring must
@@ -1592,6 +1593,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           ...(built.context.modelDeployment === undefined
             ? {}
             : { modelDeployment: built.context.modelDeployment }),
+          boundToolSupport: built.boundToolSupport,
+          connectionNeedsReapply: built.connectionNotice !== undefined,
           teardown,
           ...(retainForReseat === undefined
             ? {}
