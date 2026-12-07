@@ -190,6 +190,11 @@ account listing does not establish this qualification. New catalog-backed
 execution requires that the current roster and reviewed local declaration
 both qualify the exact chat deployment and its numeric request bounds;
 catalog membership alone is sufficient only for display and discovery.
+Recheck the selected authorized roster before each new dispatch, including
+through a previously resolved adapter. A narrower current published bound
+or changed effective wire profile requires a current review before the old
+declaration can send again. This does not interrupt already dispatched work
+or relax the known withdrawal and pin rules.
 Local and private operator definitions and the bundled native adapter floor
 retain their existing authority rules.
 

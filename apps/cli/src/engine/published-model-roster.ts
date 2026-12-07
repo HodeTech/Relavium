@@ -16,6 +16,7 @@ import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
 import { CLI_VERSION } from '../version.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
+import { permitsCatalogDeployment } from '../providers/catalog-model-qualification.js';
 import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
@@ -106,8 +107,8 @@ export function readPublishedModelRoster(
   if (profile === undefined || directory === undefined)
     return {
       definitions: packaged,
-      catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
       hasToolQualification: bundledToolQualification,
+      catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
     };
   try {
     const trust = readCatalogExecutionAuthority({
@@ -222,25 +223,7 @@ export function permitsPublishedRouteModel(
 ): boolean {
   if (!roster.catalogProviderIds.has(definition.id)) return true;
   const published = roster.definitions.find(({ id }) => id === definition.id);
-  const matches = ({ id, route: declared = 'default' }: PublishedModel) =>
-    id === model && declared === route;
-  const qualified = (entry: PublishedModel | undefined) =>
-    entry?.kind === 'chat' &&
-    entry.capabilities?.streaming === true &&
-    entry.limits?.context_tokens !== undefined &&
-    entry.limits.max_output_tokens !== undefined &&
-    !isProviderModelRetired(entry, now);
-  if (
-    published === undefined ||
-    !qualified(published.models?.find(matches)) ||
-    !qualified(definition.models?.find(matches))
-  )
-    return false;
-  const expected = previewProviderRoute(published, route);
-  return (
-    expected !== undefined &&
-    expected.routeKey === previewProviderRoute(definition, route)?.routeKey
-  );
+  return permitsCatalogDeployment(published, definition, route, model, now);
 }
 
 interface PublishedBuiltInInput {

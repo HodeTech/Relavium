@@ -1,12 +1,12 @@
 {
-  "sourceCommit": "b7a2733b2ec41aeaf81570439563654317d640c1",
+  "sourceCommit": "5fcdc2706bb57a82cab74da875d4631212d55f19",
   "publicationCommit": "8716d454ac2344673428f3c50dd834646750b6f1",
   "toolQualifications": [
     {
       "provider": "evren",
       "route": "default",
       "model": "deepseek-v4.1-flash",
-      "sourceCommit": "45be49b8f8f13cfda2e7a76c4215316f2b98dd7f"
+      "sourceCommit": "5fcdc2706bb57a82cab74da875d4631212d55f19"
     }
   ],
   "providers": [
@@ -95,7 +95,6 @@
         {
           "capabilities": {
             "audio_input": false,
-            "streaming": true,
             "structured_output": true,
             "vision": false
           },
@@ -108,7 +107,6 @@
             "audio_input": false,
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": false
@@ -161,7 +159,6 @@
         {
           "capabilities": {
             "audio_input": false,
-            "streaming": true,
             "structured_output": true,
             "vision": false
           },
@@ -172,7 +169,6 @@
         {
           "capabilities": {
             "audio_input": false,
-            "streaming": true,
             "structured_output": true,
             "vision": false
           },
@@ -184,7 +180,6 @@
           "capabilities": {
             "audio_input": false,
             "prompt_cache": true,
-            "streaming": true,
             "structured_output": true,
             "vision": true
           },
@@ -196,7 +191,6 @@
           "capabilities": {
             "audio_input": false,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "vision": false
           },
@@ -206,8 +200,7 @@
         },
         {
           "capabilities": {
-            "reasoning": true,
-            "streaming": true
+            "reasoning": true
           },
           "id": "openai.gpt-oss-120b-1:0",
           "kind": "chat",
@@ -225,8 +218,7 @@
         },
         {
           "capabilities": {
-            "reasoning": true,
-            "streaming": true
+            "reasoning": true
           },
           "id": "openai.gpt-oss-20b-1:0",
           "kind": "chat",
@@ -245,7 +237,6 @@
         {
           "capabilities": {
             "audio_input": false,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": false
@@ -269,7 +260,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "vision": true
           },
           "id": "us.anthropic.claude-fable-5-2",
@@ -290,7 +280,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "vision": true
           },
           "id": "us.anthropic.claude-haiku-5-5",
@@ -311,7 +300,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "vision": true
           },
           "id": "us.anthropic.claude-opus-5-5",
@@ -332,7 +320,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "vision": true
           },
           "id": "us.anthropic.claude-sonnet-5-5",
@@ -392,7 +379,6 @@
             "audio_input": false,
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "vision": true
           },
@@ -410,7 +396,6 @@
             "audio_input": false,
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "vision": true
           },
@@ -428,7 +413,6 @@
             "audio_input": false,
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "vision": true
           },
@@ -455,7 +439,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": true
@@ -484,7 +467,6 @@
             "audio_input": false,
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "vision": true
           },
@@ -499,8 +481,7 @@
         {
           "capabilities": {
             "prompt_cache": true,
-            "reasoning": true,
-            "streaming": true
+            "reasoning": true
           },
           "id": "us.xai.grok-4.7",
           "kind": "chat",
@@ -513,7 +494,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -534,7 +514,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -626,7 +605,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -644,7 +624,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -662,7 +643,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -681,7 +663,8 @@
               "max"
             ],
             "toggle": true
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -702,7 +685,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -721,7 +705,8 @@
               "max"
             ],
             "toggle": true
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -739,7 +724,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -758,7 +744,8 @@
               "max"
             ],
             "toggle": true
-          }
+          },
+          "status": "active"
         }
       ],
       "name": "Anthropic",
@@ -811,7 +798,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": true
@@ -895,7 +881,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": true
@@ -921,7 +906,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": false
@@ -997,9 +981,6 @@
           "name": "DeepSeek V4.1 Flash"
         },
         {
-          "capabilities": {
-            "streaming": true
-          },
           "id": "gemma-4-31b",
           "kind": "chat",
           "limits": {
@@ -1353,7 +1334,6 @@
         {
           "capabilities": {
             "reasoning": true,
-            "streaming": true,
             "tools": true,
             "vision": true
           },
@@ -1376,7 +1356,6 @@
         {
           "capabilities": {
             "reasoning": true,
-            "streaming": true,
             "tools": true,
             "vision": true
           },
@@ -1393,7 +1372,6 @@
         {
           "capabilities": {
             "reasoning": true,
-            "streaming": true,
             "tools": true,
             "vision": true
           },
@@ -1432,7 +1410,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "tools": true,
             "vision": true
           },
@@ -1455,7 +1432,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "tools": true,
             "vision": true
           },
@@ -1930,7 +1906,6 @@
         {
           "capabilities": {
             "prompt_cache": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -1944,7 +1919,6 @@
         {
           "capabilities": {
             "prompt_cache": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -1958,7 +1932,6 @@
         {
           "capabilities": {
             "prompt_cache": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -1973,7 +1946,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -1996,7 +1968,6 @@
         {
           "capabilities": {
             "prompt_cache": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -2010,7 +1981,6 @@
         {
           "capabilities": {
             "prompt_cache": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -2024,7 +1994,6 @@
         {
           "capabilities": {
             "prompt_cache": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -2038,7 +2007,6 @@
         {
           "capabilities": {
             "prompt_cache": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -2053,7 +2021,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true
           },
@@ -2091,7 +2058,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": true
@@ -2129,7 +2095,6 @@
         {
           "capabilities": {
             "reasoning": true,
-            "streaming": true,
             "tools": true
           },
           "id": "mimo-v2.6-flash",
@@ -2146,7 +2111,6 @@
         {
           "capabilities": {
             "reasoning": true,
-            "streaming": true,
             "tools": true
           },
           "id": "mimo-v2.6-pro-ultraspeed",
@@ -2163,7 +2127,6 @@
         {
           "capabilities": {
             "reasoning": true,
-            "streaming": true,
             "tools": true
           },
           "id": "mimo-v2.6-pro",
@@ -2196,7 +2159,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": true
@@ -2219,7 +2181,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "structured_output": true,
             "tools": true,
             "vision": true
@@ -2242,7 +2203,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "tools": true,
             "vision": false
           },
@@ -2264,7 +2224,6 @@
           "capabilities": {
             "prompt_cache": true,
             "reasoning": true,
-            "streaming": true,
             "tools": true,
             "vision": true
           },

@@ -6,6 +6,7 @@ import {
   publishedRouteModelIds,
   type PublishedModelRoster,
 } from './published-model-roster.js';
+import { bundledProviderDefinitions } from './signed-catalog/setup-proposals.js';
 
 type Model = NonNullable<ProviderDefinitionV1['models']>[number];
 const model: Model = {
@@ -88,5 +89,57 @@ describe('catalog-backed execution qualification', () => {
         model.id,
       ),
     ).toBe(true);
+  });
+
+  it('holds a stale declaration with larger bounds or a changed wire profile', () => {
+    const narrower = { ...model, limits: { context_tokens: 2048, max_output_tokens: 64 } };
+    expect(permitsPublishedRouteModel(roster([narrower]), provider, 'default', model.id)).toBe(
+      false,
+    );
+    expect(
+      permitsPublishedRouteModel(
+        roster([model]),
+        { ...provider, models: [narrower] },
+        'default',
+        model.id,
+      ),
+    ).toBe(true);
+    expect(
+      permitsPublishedRouteModel(
+        roster([model]),
+        { ...provider, compat: { stream_usage: 'include_usage' } },
+        'default',
+        model.id,
+      ),
+    ).toBe(false);
+    const retiredAt = '2026-12-07T12:00:00Z';
+    const dated = roster([{ ...model, retires_at: retiredAt }]);
+    expect(
+      permitsPublishedRouteModel(dated, provider, 'default', model.id, Date.parse(retiredAt) - 1),
+    ).toBe(true);
+    expect(
+      permitsPublishedRouteModel(dated, provider, 'default', model.id, Date.parse(retiredAt)),
+    ).toBe(false);
+    expect(
+      permitsPublishedRouteModel(roster([model]), provider, 'default', model.id.toLowerCase()),
+    ).toBe(false);
+  });
+
+  it('bundles only the exact stream-qualified public deployment, retaining the other rows', () => {
+    const definitions = bundledProviderDefinitions();
+    const streamable = definitions.flatMap((definition) =>
+      (definition.models ?? [])
+        .filter((entry) => entry.capabilities?.streaming === true)
+        .map((entry) => [
+          definition.id,
+          entry.route ?? 'default',
+          entry.id,
+          entry.capabilities?.tools,
+        ]),
+    );
+    expect(streamable).toEqual([['evren', 'default', 'deepseek-v4.1-flash', true]]);
+    expect(definitions.find(({ id }) => id === 'evren')?.models?.map(({ id }) => id)).toContain(
+      'gemma-4-31b',
+    );
   });
 });

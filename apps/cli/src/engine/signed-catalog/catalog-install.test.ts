@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import {
   createClient,
@@ -130,6 +130,7 @@ function stagingPublisher(offersChat = false) {
     periods: readonly { amount: string; from: string; until?: string }[] = [
       { amount: outputRate, from: issuedAt },
     ],
+    qualification: { streaming?: boolean; contextTokens?: number; outputTokens?: number } = {},
   ) {
     const provider = {
       schema_version: 1,
@@ -142,8 +143,13 @@ function stagingPublisher(offersChat = false) {
       models: [
         {
           id: 'Lab/Model',
-          limits: { context_tokens: 8192, max_output_tokens: 512 },
-          ...(offersChat ? { kind: 'chat', capabilities: { streaming: true } } : {}),
+          limits: {
+            context_tokens: qualification.contextTokens ?? 8192,
+            max_output_tokens: qualification.outputTokens ?? 512,
+          },
+          ...(offersChat
+            ? { kind: 'chat', capabilities: { streaming: qualification.streaming ?? true } }
+            : {}),
         },
       ],
     };
@@ -295,22 +301,23 @@ describe('verified catalog install', () => {
     });
   });
 
-  it('consumes the independent static publication and dispatches only with its verified price', async () => {
-    const assets = new URL('./fixtures/qualified-publisher-v1/', import.meta.url);
-    const exchange = openCatalogExchange(readFileSync(new URL('offline.json', assets)));
+  it('consumes a stream-qualified publication and rechecks qualification and price before dispatch', async () => {
+    const publisher = stagingPublisher(true);
+    const first = publisher.generation(1);
+    const exchange = openCatalogExchange(first.offline);
     if (!Array.isArray(exchange.keySets)) throw new Error('Missing fixture key set.');
     const bootstrap: unknown = exchange.keySets[0];
     const binary = Buffer.from(String(exchange.bundle), 'base64');
     const hash = sha256(binary);
     const directory = mkdtempSync(join(tmpdir(), 'relavium-catalog-route-'));
-    const manifestSha256 = '3ed719646e8bb5fdc9d5a7b9d1735af12ea966be64a4763fa6329d9006ebcd4a';
+    const manifestSha256 = sha256(Buffer.from(first.manifest.payload, 'base64url'));
     const db = createClient(join(directory, 'history.db'));
     const history = createRouteSpendStore(db.db);
     const profile = {
       channel: 'staging' as const,
       base: 'https://catalog.example.test',
       clientVersion: '0.2.0',
-      publicRoots: readPublisherFixtureRoots(assets),
+      publicRoots: publisher.roots,
     };
     let clock = now;
     let elapsed = 10_000;
@@ -359,7 +366,7 @@ describe('verified catalog install', () => {
             etag: '"fixture"',
           });
         }
-        expect(path).toBe('/v1/objects/' + hash + '.json');
+        expect(path).toBe('/v1/objects/' + hash + '.json.gz');
         return response(200, binary);
       },
     };
@@ -376,7 +383,8 @@ describe('verified catalog install', () => {
     }
     try {
       runMigrations(db.db);
-      const pending = CatalogBundleV1Schema.parse(JSON.parse(binary.toString('utf8'))).providers[0];
+      const pending = CatalogBundleV1Schema.parse(JSON.parse(gunzipSync(binary).toString('utf8')))
+        .providers[0];
       if (pending === undefined) throw new Error('Missing publisher provider definition.');
       const drafts = createProviderDraftStore(db.db);
       expect(drafts.stage(pending)).toMatchObject({
@@ -453,8 +461,8 @@ describe('verified catalog install', () => {
       const request = { model: 'Lab/Model', maxTokens: 16, messages: [] };
       await chain.generate(request);
       expect(calls).toBe(1);
-      expect(tracker.cumulativeCostMicrocents).toBe(60);
-      expect(history.readUsdExposure(holder)).toMatchObject([{ status: 'settled', realized: 60 }]);
+      expect(tracker.cumulativeCostMicrocents).toBe(600);
+      expect(history.readUsdExposure(holder)).toMatchObject([{ status: 'settled', realized: 600 }]);
       const retirement = Math.max(Date.now(), clock) + 86_400_000;
       const retirementDefinition = {
         ...definition,
@@ -502,7 +510,7 @@ describe('verified catalog install', () => {
         llmError: { code: 'model_retired' },
       });
       expect(calls).toBe(1);
-      expect(tracker.cumulativeCostMicrocents).toBe(60);
+      expect(tracker.cumulativeCostMicrocents).toBe(600);
 
       clock -= 1;
       await expect(chain.generate(request)).rejects.toThrow();
@@ -585,6 +593,21 @@ describe('verified catalog install', () => {
       expect(calls).toBe(2);
       await expect(updateSignedCatalog(context, source)).resolves.toMatchObject({ manifestSha256 });
       expect(lastValidator).toBeUndefined();
+      // The same adapter is retained by an active chat. A newer signed
+      // generation cannot leave its old qualified bounds or capability usable.
+      await installOfflineCatalog(
+        context,
+        publisher.generation(2, [], '1', undefined, { contextTokens: 4096, outputTokens: 128 })
+          .offline,
+      );
+      await expect(chain.generate(request)).rejects.toThrow();
+      expect(calls).toBe(2);
+      await installOfflineCatalog(
+        context,
+        publisher.generation(3, [], '1', undefined, { streaming: false }).offline,
+      );
+      await expect(chain.generate(request)).rejects.toThrow();
+      expect(calls).toBe(2);
     } finally {
       db.sqlite.close();
       rmSync(directory, { recursive: true, force: true });

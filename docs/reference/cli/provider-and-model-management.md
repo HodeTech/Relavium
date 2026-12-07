@@ -160,6 +160,9 @@ a catalog update opens the existing review directly. The picker rechecks
 the exact model before opening review. If the model is ready, it opens
 **Effort & scope**. After a successful review it returns to the same model
 and opens that form. The operator confirms the selection there.
+Newer smaller catalog limits or a changed wire profile also require review;
+an older local retirement remains binding. A previously saved selection
+does not bypass the current [catalog qualification](../shared-core/signed-model-catalog.md#wire-payloads-and-bounds).
 The **Providers** shortcut for other connection problems opens the matching
 connection and returns to the model list with its filter and selection intact.
 

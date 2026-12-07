@@ -48,6 +48,7 @@ import {
 } from '../engine/signed-catalog/public-directory.js';
 import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
 import {
+  permitsPublishedRouteModel,
   publishedRouteModelIds,
   readPublishedModelRoster,
 } from '../engine/published-model-roster.js';
@@ -1290,8 +1291,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const inspection = ports.providers.inspectReviewedRoute?.(draft.definition.id, route);
     const prices = inspection?.modelPrices?.(db, now);
     if (inspection === undefined || prices === undefined) return [];
+    const roster = readPublishedModelRoster(db, directory, now);
     const publishedIds = publishedRouteModelIds(
-      readPublishedModelRoster(db, directory, now),
+      roster,
       draft.definition.id,
       route,
       inspection.routeKey,
@@ -1306,6 +1308,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         if (
           (model.route ?? 'default') !== route ||
           publishedIds?.has(model.id) === false ||
+          !permitsPublishedRouteModel(roster, draft.definition, route, model.id, now) ||
           (accountModels !== undefined && !accountModels.has(model.id)) ||
           model.kind !== 'chat' ||
           model.capabilities?.streaming !== true ||

@@ -8,6 +8,10 @@ import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
 import { catalogModelTools } from '../providers/catalog-model-tools.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
+import {
+  catalogProfilesMatch,
+  catalogRequiresModelReview,
+} from '../providers/catalog-model-qualification.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import type { ReviewedRouteInspection } from '../providers/reviewed-model-resolver.js';
 import { reviewedModelEffortTiers } from '../providers/route-adapter.js';
@@ -96,7 +100,9 @@ export function readReviewedModelChoices(
             publishedProfile?.protocol === 'openai-responses') &&
           model.kind === 'chat';
         const observed = accountById.get(model.id);
-        const retired = isProviderModelRetired(model, now);
+        const retired =
+          isProviderModelRetired(model, now) ||
+          (declared !== undefined && isProviderModelRetired(declared, now));
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
         const requiresUsdRate = requiresVerifiedPricing && !qualifiesForUsdChatCap(pricing);
         const needsCreditReview =
@@ -110,12 +116,8 @@ export function readReviewedModelChoices(
         const needsCatalogUpdate =
           routeChanged ||
           (published !== undefined &&
-            ((model.capabilities?.streaming === true &&
-              declared?.capabilities?.streaming !== true) ||
-              (model.limits?.context_tokens !== undefined &&
-                declared?.limits?.context_tokens === undefined) ||
-              (model.limits?.max_output_tokens !== undefined &&
-                declared?.limits?.max_output_tokens === undefined)));
+            (catalogRequiresModelReview(model, declared) ||
+              !catalogProfilesMatch(definition, published, routeId, model.id)));
         const connectionStatus =
           lifecycle.state === 'disabled'
             ? 'disabled'

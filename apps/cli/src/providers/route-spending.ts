@@ -50,6 +50,7 @@ import {
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { CLI_VERSION } from '../version.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
+import { permitsCatalogDeployment } from './catalog-model-qualification.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
   buildProviderRouteAdapter,
@@ -594,15 +595,32 @@ function blocksCatalogDependentRoute(
   connection: AdmittedProviderRoute,
   model: string,
   authority: ReturnType<typeof installedCatalogAuthority>,
+  now: number,
 ): boolean {
   if (withdrawn(connection, model, authority)) return true;
-  if (authority?.executionBlocked !== true) return false;
   const { provider, route } = connection.route;
-  return (
-    authority.unknownProviderScope ||
+  const bundled = bundledProviderSetup(provider);
+  const published =
+    authority === undefined
+      ? bundled
+      : authority.selected?.providerDefinitions.find(({ id }) => id === provider);
+  const dependent =
     connection.catalogManaged === true ||
-    bundledProviderSetup(provider) !== undefined ||
-    authority.hasRetainedRoute(connection.routeKey, catalogDeploymentId(provider, route, model))
+    bundled !== undefined ||
+    published !== undefined ||
+    authority?.active?.providerDefinitions.some(({ id }) => id === provider) === true ||
+    authority?.hasRetainedRoute(
+      connection.routeKey,
+      catalogDeploymentId(provider, route, model),
+    ) === true;
+  if (authority?.executionBlocked === true && (authority.unknownProviderScope || dependent))
+    return true;
+  // A probe has separately bounded spending and can collect missing conformance.
+  // New sends through an already resolved adapter still need current qualification.
+  return (
+    connection.operation === 'generate' &&
+    dependent &&
+    !permitsCatalogDeployment(published, connection.definition, route, model, now)
   );
 }
 
@@ -625,7 +643,7 @@ function signedCatalogBlocksRoute(
     profile,
     uptimeMs,
   );
-  return blocksCatalogDependentRoute(connection, model, authority);
+  return blocksCatalogDependentRoute(connection, model, authority, now);
 }
 
 function effectiveRoutePrice(
@@ -660,7 +678,7 @@ function resolveCurrentRoutePrice(
 ): CurrentRoutePrice | undefined {
   const { provider, route } = connection.route;
   const deployment = catalogDeploymentId(provider, route, model);
-  if (blocksCatalogDependentRoute(connection, model, trust)) return undefined;
+  if (blocksCatalogDependentRoute(connection, model, trust, now)) return undefined;
   if (
     connection.credentialSource === 'environment' ||
     resolveProviderProfile(connection.definition, route, model)?.compat.usage_layout === 'evren'
@@ -799,7 +817,7 @@ export function reviewedModelRateReader(
       declaredModels.has(model) &&
       (legacy || connection.credentialSource !== 'none') &&
       connection.policyAuthority?.creditCap === undefined &&
-      !blocksCatalogDependentRoute(connection, model, trust);
+      !blocksCatalogDependentRoute(connection, model, trust, now);
     return {
       selectable: allowed,
       kind: 'unpriced',
