@@ -456,7 +456,7 @@ and 915 inputs. The committed database migrations matched the schema.
 Paid generation on new routes uses Step 4 admission. Independent stable
 catalog operations and broad activation evidence remain in V7.
 
-#### Step 4 local qualification in progress — 2026-12-07
+#### Step 4 local acceptance — 2026-12-07
 
 The client and publisher candidates went through two independent review rounds.
 The first corrections address exact price and usage receipts, retained price
@@ -470,11 +470,26 @@ roots. The publisher exercises the pinned validator against the fixture and
 the current 145 model declarations from 20 providers. The build retains 31
 qualified wire price periods. Editorial observations that require additional
 billing or capability evidence appear in the publisher review report. The
-fixture roots never become stable client pins.
+fixture roots stay in test fixtures.
 
-Step 4 remains open pending the final security review and local acceptance
-evidence. Production signing custody, the stable origin and the release seed
-qualification remain part of V7.
+The separate D64 sitting closed at `195a37a41`. Its corrections bind the
+pricing clock to a monotonic witness, carry authenticated withdrawals through
+reissues and serialize spending in a persisted conversation across CLI hosts.
+A real Home session kept its writer claim through a model switch and committed
+another turn under the chosen model. A bounded retirement that could not be
+confirmed left the conversation available to resume from Home.
+
+All 21 lint, typecheck and build tasks and all 14 package test tasks passed at
+that tree. The CLI recorded 32,653 passes and 83 skips. The focused Home,
+provider migration and process recovery run recorded 205 passes. The database
+schema matched its migrations. Bundle closure checked 159 outputs and 942 inputs.
+
+This checkpoint qualifies the remaining provider and model UX work locally.
+V7 still owns production signing custody, the stable origin, the embedded
+release seed and built-in priced-route cutover. Its operating trial must also
+qualify evidenced same-provider family comparisons, per-cell price provenance,
+retention and recovery from a newer trust checkpoint before activating the
+affected capabilities.
 
 ### Units and dependencies
 

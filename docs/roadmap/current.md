@@ -669,10 +669,10 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    [catalog publication](../decisions/0187-model-catalog-is-independently-published-and-verified.md) and
    [route-scoped spending](../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md).
    The separate catalog repository completed the [offline publisher](phases/mvp-9.md#step-1-evidence--2026-12-06).
-   The [identity, registry and route custody step](phases/mvp-9.md#step-2-local-acceptance--2026-12-07)
-   and [protocol, discovery and local provider step](phases/mvp-9.md#step-3-local-acceptance--2026-12-07)
-   passed local acceptance on `development`. Step 4 is implementing verified catalog installation and
-   auditable route-scoped spending.
+   The [identity, registry and route custody step](phases/mvp-9.md#step-2-local-acceptance--2026-12-07),
+   [protocol, discovery and local provider step](phases/mvp-9.md#step-3-local-acceptance--2026-12-07)
+   and [verified catalog installation and spending step](phases/mvp-9.md#step-4-local-acceptance--2026-12-07)
+   passed local acceptance on `development`. The provider and model experience is Step 5.
 10. **MVP-10 — Ship v0.2.0.** The D59 release path (superseding ADR, guard change, security sitting); the final
     `development`→`main` checkpoint; release prerequisites and checks (MVP-A22, MVP-A23); v0.2.0 closes 2.6.F's
     release clause and M2.6-1.
