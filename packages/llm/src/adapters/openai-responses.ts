@@ -681,7 +681,14 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                         output,
                         status !== 'failed',
                       );
-                      if (terminalUsageConflicts(terminal.usage, candidate))
+                      if (
+                        terminalUsageConflicts(
+                          terminal.usage,
+                          candidate,
+                          replay.data.usage,
+                          'responses',
+                        )
+                      )
                         usage = contradictoryTerminalUsage(terminal.usage);
                     }
                   }

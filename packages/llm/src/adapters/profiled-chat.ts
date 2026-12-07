@@ -466,6 +466,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           let work: ProviderInvocationWork | undefined;
           let usage = missingUsage();
           let finalUsage: UsageEvidence | undefined;
+          let finalRawUsage: unknown;
           const output = new ProviderOutputGuard(binding.id);
           try {
             const { req, body } = requestPayload(request, binding, true);
@@ -481,9 +482,15 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               options,
             );
             const fold = new ChatFold(binding, req);
-            const recordTerminalUsage = (raw: unknown) => {
+            const recordTerminalUsage = (raw: unknown, mayConfirm = true) => {
               const candidate = chatUsage(raw, binding, req, true, output);
-              if (finalUsage !== undefined && terminalUsageConflicts(finalUsage, candidate)) {
+              if (
+                finalUsage !== undefined &&
+                (terminalUsageConflicts(finalUsage, candidate, raw, 'chat') ||
+                  (candidate.kind === 'complete' &&
+                    finalUsage.kind !== 'complete' &&
+                    terminalUsageConflicts(candidate, finalUsage, finalRawUsage, 'chat')))
+              ) {
                 usage = contradictoryTerminalUsage(finalUsage);
                 throw routeCallError(
                   binding.id,
@@ -491,11 +498,18 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                   'The provider changed final token usage.',
                 );
               }
-              if (finalUsage?.kind === 'complete' || candidate.kind === 'missing') return;
+              if (
+                !mayConfirm ||
+                finalUsage?.kind === 'complete' ||
+                (finalUsage?.kind === 'partial' && candidate.kind === 'missing')
+              )
+                return;
               finalUsage = candidate;
+              finalRawUsage = raw;
               usage = retainUsageObservation(usage, candidate);
             };
             let sawDone = false;
+            let sawUsageFooter = false;
             let reasoningOpen = false;
             let textStarted = false;
             for await (const { data } of active.ownIterator(providerServerEvents(response))) {
@@ -521,7 +535,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               const reply = completion(wire, binding);
               fold.expectResponse(reply.id);
               const choice = reply.choices[0];
-              if (sawDone || (fold.stop !== undefined && choice !== undefined)) {
+              if (sawDone || sawUsageFooter || (fold.stop !== undefined && choice !== undefined)) {
                 if (
                   finalUsage !== undefined &&
                   reply.usage != null &&
@@ -530,7 +544,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                       choice.delta !== undefined &&
                       choice.message === undefined))
                 )
-                  recordTerminalUsage(reply.usage);
+                  recordTerminalUsage(reply.usage, false);
                 throw routeCallError(
                   binding.id,
                   'protocol',
@@ -544,7 +558,10 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                     'protocol',
                     'The provider sent an empty chat stream event.',
                   );
-                if (fold.stop !== undefined) recordTerminalUsage(reply.usage);
+                if (fold.stop !== undefined) {
+                  recordTerminalUsage(reply.usage);
+                  sawUsageFooter = true;
+                }
                 continue;
               }
               if (choice.delta === undefined || choice.message !== undefined)

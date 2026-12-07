@@ -76,14 +76,45 @@ export function contradictoryTerminalUsage(evidence: UsageEvidence): UsageEviden
 }
 
 /** A competing receipt needs at least one independently valid, disagreeing quantity. */
-export function terminalUsageConflicts(previous: UsageEvidence, next: UsageEvidence): boolean {
+export function terminalUsageConflicts(
+  previous: UsageEvidence,
+  next: UsageEvidence,
+  raw: unknown,
+  protocol: 'chat' | 'responses',
+): boolean {
   if (
     previous.kind === 'missing' ||
-    next.kind === 'missing' ||
-    (next.kind === 'partial' &&
+    (next.kind !== 'complete' &&
       (next.reason === 'invalid_fields' || next.reason === 'contradictory_fields'))
   )
     return false;
+  // Gross input and total are comparable to a complete receipt even when the
+  // second receipt cannot prove the disjoint quantities needed for charging.
+  const prefix = protocol === 'chat' ? 'prompt' : 'input';
+  const count = new Observation();
+  const gross = count.count(field(raw, prefix + '_tokens'));
+  const cache = count.count(field(field(raw, prefix + '_tokens_details'), 'cached_tokens'));
+  const output = count.count(
+    field(raw, protocol === 'chat' ? 'completion_tokens' : 'output_tokens'),
+  );
+  const total = count.count(field(raw, 'total_tokens'));
+  if (
+    count.reason !== undefined ||
+    (total !== undefined && ((gross ?? 0) > total || (output ?? 0) > total))
+  )
+    return false;
+  if (previous.kind === 'complete' && previous.usage.cacheReadTokens !== undefined) {
+    const priorCache = previous.usage.cacheReadTokens;
+    const priorGross = previous.usage.inputTokens + priorCache;
+    const priorTotal = priorGross + previous.usage.outputTokens;
+    if (
+      (cache !== undefined && cache !== priorCache) ||
+      (gross !== undefined && Number.isSafeInteger(priorGross) && gross !== priorGross) ||
+      (total !== undefined && Number.isSafeInteger(priorTotal) && total !== priorTotal)
+    )
+      return true;
+  }
+  if (next.kind === 'missing') return false;
   const before = previous.kind === 'complete' ? previous.usage : previous.known;
   const after = next.kind === 'complete' ? next.usage : next.known;
   for (const meter of [

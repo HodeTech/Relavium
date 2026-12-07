@@ -224,15 +224,30 @@ describe('portable Chat Completions wire', () => {
         },
       });
     }
-    const footer = {
-      ...terminal,
-      choices: [],
-      usage: { completion_tokens: 11 },
-    };
-    const conflictingPartial = adapter(() => Promise.resolve(events([terminal, footer])));
-    expect((await collect(conflictingPartial.stream(request, ''))).at(-1)).toMatchObject({
+    for (const usage of [
+      { completion_tokens: 11 },
+      { prompt_tokens: 11 },
+      { prompt_tokens_details: { cached_tokens: 1 } },
+      { total_tokens: 21 },
+    ]) {
+      const footer = { ...terminal, choices: [], usage };
+      const conflictingPartial = adapter(() => Promise.resolve(events([terminal, footer])));
+      expect((await collect(conflictingPartial.stream(request, ''))).at(-1)).toMatchObject({
+        type: 'error',
+        error: { usage: { kind: 'partial', reason: 'contradictory_fields' } },
+      });
+    }
+    const incompleteFirst = adapter(() =>
+      Promise.resolve(
+        events([
+          { ...terminal, usage: { prompt_tokens: 11 } },
+          { ...terminal, choices: [] },
+        ]),
+      ),
+    );
+    expect((await collect(incompleteFirst.stream(request, ''))).at(-1)).toMatchObject({
       type: 'error',
-      error: { usage: { kind: 'partial', reason: 'contradictory_fields' } },
+      error: { usage: { kind: 'missing', reason: 'contradictory_fields' } },
     });
   });
 

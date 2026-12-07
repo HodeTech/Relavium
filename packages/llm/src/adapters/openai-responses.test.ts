@@ -451,10 +451,17 @@ describe('route-bound stateless Responses', () => {
         error: { usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } } },
       });
     }
-    expect((await stream({ ...completed, usage: { output_tokens: 8 } })).at(-1)).toMatchObject({
-      type: 'error',
-      error: { usage: { kind: 'partial', reason: 'contradictory_fields' } },
-    });
+    for (const usage of [
+      { output_tokens: 8 },
+      { input_tokens: 17 },
+      { input_tokens_details: { cached_tokens: 4 } },
+      { total_tokens: 21 },
+    ]) {
+      expect((await stream({ ...completed, usage })).at(-1)).toMatchObject({
+        type: 'error',
+        error: { usage: { kind: 'partial', reason: 'contradictory_fields' } },
+      });
+    }
   });
 
   it('rejects a credential reflected in opaque state or typed tool parameters', async () => {
