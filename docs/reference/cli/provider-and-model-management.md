@@ -112,7 +112,13 @@ Before the signed profile is provisioned, the build includes setup proposals
 produced from reviewed publisher curation for the published directory. These
 proposals stage operator drafts. The public directory supplies display names
 and counts. The four built-in providers use their native setup and adapters
-after selection from the catalog. A provisioned signed profile supplies
+after selection from the catalog. Native setup checks the key by making
+one small generation request to the provider's starter model. OpenAI uses
+its native Chat Completions route for this check. The result distinguishes
+authentication failure, project or key permissions, account limits,
+temporary rate limits, a missing test model or endpoint, and a rejected
+request. Setup displays fixed guidance without echoing the provider's
+response. A provisioned signed profile supplies
 current offers and withdrawals. **Review catalog setup** opens the saved
 provider's setup flow. The selected signed publication or the packaged
 publisher roster supplies exact model IDs for catalog provider connections.

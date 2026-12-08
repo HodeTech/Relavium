@@ -401,6 +401,40 @@ describe('the check and the choices after it failed (ported)', () => {
     expect(selects[0]?.message).not.toContain('offline');
   });
 
+  it.each([
+    ['permission', 'denied access', 'Check project and API key permissions.', 'retry'],
+    ['account_limit', 'account limits', 'Check API billing, credits, or limits.', 'retry'],
+    ['test_target', 'test model or endpoint', 'Check model access and API address.', 'retry'],
+    [
+      'request_rejected',
+      'rejected the verification request',
+      'Check the provider and API address.',
+      'retry',
+    ],
+    ['rate_limit', 'limited the check', undefined, 'recheck'],
+  ] as const)(
+    'gives safe OpenAI setup guidance for %s',
+    async (reason, message, hint, selected) => {
+      const keychain = memKeychain();
+      const { frames, selects } = await journey({
+        steps: [{ select: 'openai' }, { key: 'fixture-opaque-key' }, { select: 'skip' }],
+        keychain,
+        validate: () =>
+          Promise.resolve({ ok: false, reason, detail: 'remote echoed fixture-opaque-key' }),
+      });
+      const failure = selects[0];
+      expect(failure?.message).toContain(`OpenAI `);
+      expect(failure?.message).toContain(message);
+      expect(failure?.options[failure.selected]?.value).toBe(selected);
+      expect(failure?.options[failure.selected]?.hint).toBe(hint);
+      expect(failure?.options.find((option) => option.value === 'recheck')?.guarded).toBe(
+        reason === 'rate_limit' ? true : undefined,
+      );
+      expect(frames).not.toContain('fixture-opaque-key');
+      expect(keychain.stored.size).toBe(0);
+    },
+  );
+
   it('Retry the check runs the SAME check with the SAME key, any number of times: nothing is asked for again, and the key that verifies is stored', async () => {
     const keychain = memKeychain();
     const check = queued([

@@ -304,27 +304,54 @@ interface RetryPrompt {
  *   GUARDED on every surface (S5 on the popup; SE-L3 on the stand-alone chat's card, whose host acknowledges its frames as the popup's does): a
  *   held `Enter` (the one that submitted the key, still repeating) answers nothing, and a deliberate one counts after the lockout that runs
  *   from the moment the select appeared;
- * - any other failure (a rejected key, a billing or account issue, an unexpected fault) puts `Enter a different key` first and
- *   pre-selected. It sends nothing (it opens the key step again, empty, whose `Enter` on an empty field is refused), so it is not guarded.
- *   `detail` (the setup's fixed word) is the neutral evidence: we do NOT assert "the key is bad" for the non-network case, since a 402/400
- *   may mean billing or a stale model rather than a wrong key.
+ * - Other failures pre-select a return to the empty key field. When the
+ *   reason points to the account or test request, show what to check first.
  *
  * `Save it anyway` is never pre-selected and sits last but one, and `Skip setup` is last. Its hint says the key is kept unverified and names
  * how to verify it later: the doctor's deep tier (`/doctor`, then `[d]`), which checks the stored key with the same request.
  */
-function buildRetryPrompt(isTransient: boolean, displayName: string, detail: string): RetryPrompt {
+type FailedKeyCheckReason = Extract<ProviderKeyValidation, { ok: false }>['reason'];
+
+const CHECK_GUIDANCE: Readonly<Partial<Record<FailedKeyCheckReason, readonly [string, string]>>> = {
+  permission: ['denied access to the test request.', 'Check project and API key permissions.'],
+  account_limit: [
+    'blocked the test due to account limits.',
+    'Check API billing, credits, or limits.',
+  ],
+  test_target: [
+    'could not find the test model or endpoint.',
+    'Check model access and API address.',
+  ],
+  request_rejected: ['rejected the verification request.', 'Check the provider and API address.'],
+};
+
+function buildRetryPrompt(reason: FailedKeyCheckReason, displayName: string): RetryPrompt {
+  const canRetry = reason === 'network' || reason === 'rate_limit';
+  const guidance = CHECK_GUIDANCE[reason];
   const recheck: NativePromptOption = { value: 'recheck', label: 'Retry the check', guarded: true };
-  const enterDifferent = { value: 'retry', label: 'Enter a different key' };
+  const enterDifferent =
+    guidance === undefined
+      ? { value: 'retry', label: 'Enter a different key' }
+      : { value: 'retry', label: 'Back to API key', hint: guidance[1] };
   const saveAnyway = { value: 'continue', label: SAVE_ANYWAY_LABEL, hint: SAVE_ANYWAY_HINT };
   const skipSetup = { value: 'skip', label: 'Skip setup' };
+  const retryMessage =
+    reason === 'rate_limit'
+      ? `${displayName} limited the check. Wait a moment and retry.`
+      : `Couldn't reach ${displayName} to verify — you may be offline or it's busy (network unavailable).`;
+  const detail = reason === 'auth' ? 'authentication failed' : 'verification failed';
+  const message =
+    guidance !== undefined
+      ? `${displayName} ${guidance[0]}`
+      : canRetry
+        ? retryMessage
+        : `Couldn't verify your ${displayName} key (${detail}).`;
   return {
-    message: isTransient
-      ? `Couldn't reach ${displayName} to verify — you may be offline or it's busy (${detail}).`
-      : `Couldn't verify your ${displayName} key (${detail}).`,
-    options: isTransient
+    message,
+    options: canRetry
       ? [recheck, enterDifferent, saveAnyway, skipSetup]
       : [enterDifferent, saveAnyway, skipSetup],
-    initialValue: isTransient ? 'recheck' : 'retry',
+    initialValue: canRetry ? 'recheck' : 'retry',
   };
 }
 
@@ -333,13 +360,6 @@ function nativeSetupRemedy(surface: SetupSurface | undefined): string {
   return surface === 'standalone-chat'
     ? 'Restart this chat to open provider setup, or run /doctor to check your setup.'
     : 'Open /providers to connect a key, or run /doctor to check your setup.';
-}
-
-/** The fixed words the setup shows for a failed check (never the provider's own text, which can echo the request). */
-function failureWord(reason: ProviderKeyValidation['reason']): string {
-  if (reason === 'auth') return 'authentication failed';
-  if (reason === 'network') return 'network unavailable';
-  return 'verification failed';
 }
 
 /**
@@ -500,7 +520,7 @@ async function checkKey(
     run.admit();
     if (result.ok) return { kind: 'key', key, verified: true };
     const choice = await prompts.select({
-      ...buildRetryPrompt(result.reason === 'network', words.name, failureWord(result.reason)),
+      ...buildRetryPrompt(result.reason, words.name),
       escape: run.escape,
     });
     const answered = afterFailedCheck(run, choice, key);

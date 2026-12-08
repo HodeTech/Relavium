@@ -424,14 +424,19 @@ export const KNOWN_PROVIDERS: Record<(typeof KNOWN_PROVIDER_IDS)[number], Provid
 export const VALIDATE_KEY_TIMEOUT_MS = 10_000;
 
 /**
- * Why a {@link validateProviderKey} probe ended — so a caller can branch on the CAUSE, not by string-matching
- * `detail` (2.5.G S8 wizard). `'auth'` — the key was rejected (a bad key; retrying with a new key is the remedy);
- * `'network'` — a timeout / transport / overloaded / rate-limit (offline/transient; "continue anyway" is the sane
- * default so an offline first-run isn't blocked); `'other'` — a non-auth request fault or an unexpected throw.
- * Sourced from the seam's own `LlmProviderError.llmError.kind`, never a heuristic — a Relavium classification, not
- * a message; it carries no provider text.
+ * Safe reason for setup. The reason carries no provider text. A generation
+ * probe can fail because of its model, endpoint, or account even with a valid key.
  */
-export type ValidationReason = 'ok' | 'auth' | 'network' | 'other';
+export type ValidationReason =
+  | 'ok'
+  | 'auth'
+  | 'permission'
+  | 'account_limit'
+  | 'test_target'
+  | 'request_rejected'
+  | 'rate_limit'
+  | 'network'
+  | 'other';
 
 /**
  * The outcome of a {@link validateProviderKey} probe — a DISCRIMINATED union so `reason` is pinned to `ok` at the
@@ -515,8 +520,6 @@ export async function validateProviderKey(
       return {
         ok: false,
         detail: `key test failed — ${failureWords(err, key)}`,
-        // Classify from the seam's own error kind (never a string heuristic): a rejected key is `auth` (retry with
-        // a new key); a timeout/transport/overloaded/rate-limit is `network` (continue-anyway is sane); else `other`.
         reason: classifyValidationFailure(err),
       };
     }
@@ -551,14 +554,34 @@ function failureWords(err: unknown, key: string): string {
   return raw.split(key).join(keyHint(key));
 }
 
-/** Map a probe throw → a {@link ValidationReason}, from the seam's `LlmProviderError.llmError.kind` (never a string
- *  heuristic). A non-`LlmProviderError` is `'other'`. The `'network'` (continue-anyway) bucket IS exactly the seam's
- *  RETRYABLE (transient) set — bound to `isRetryable` so a new transient kind can't drift out of it. No text read. */
+const OPENAI_ACCOUNT_LIMIT_CODES: ReadonlySet<string> = new Set([
+  'insufficient_quota',
+  'credit_balance_exhausted',
+  'organization_usage_limit_exceeded',
+  'organization_spend_limit_exceeded',
+  'project_spend_limit_exceeded',
+  'api_key_spend_limit_exceeded',
+]);
+
+/** Use only normalized status and exact codes. The setup never renders remote error text. */
 function classifyValidationFailure(err: unknown): Exclude<ValidationReason, 'ok'> {
   if (!(err instanceof LlmProviderError)) return 'other';
-  const kind = err.llmError.kind;
-  if (kind === 'auth') return 'auth'; // a rejected key — re-entering is the remedy
-  return isRetryable(kind) ? 'network' : 'other'; // transient (timeout/transport/overloaded/rate_limit) ⇒ network
+  const { code, kind, provider, status } = err.llmError;
+  if (
+    status === 402 ||
+    (status === 429 &&
+      provider === 'openai' &&
+      code !== undefined &&
+      OPENAI_ACCOUNT_LIMIT_CODES.has(code))
+  ) {
+    return 'account_limit';
+  }
+  if (status === 403) return 'permission';
+  if (status === 404 || (status === 400 && code === 'model_not_found')) return 'test_target';
+  if (status === 400) return 'request_rejected';
+  if (kind === 'auth') return 'auth';
+  if (kind === 'rate_limit') return 'rate_limit';
+  return isRetryable(kind) ? 'network' : 'other';
 }
 
 /**

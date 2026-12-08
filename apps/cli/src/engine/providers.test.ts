@@ -479,6 +479,35 @@ describe('validateProviderKey', () => {
     expect(plain.reason).toBe('other'); // a non-LlmProviderError throw → other
   });
 
+  it.each([
+    { status: 401, kind: 'auth', code: 'invalid_api_key', reason: 'auth' },
+    { status: 403, kind: 'auth', code: 'insufficient_permissions', reason: 'permission' },
+    { status: 402, kind: 'auth', code: 'billing', reason: 'account_limit' },
+    { status: 429, kind: 'rate_limit', code: 'insufficient_quota', reason: 'account_limit' },
+    { status: 429, kind: 'rate_limit', code: 'rate_limit_exceeded', reason: 'rate_limit' },
+    { status: 404, kind: 'bad_request', code: 'model_not_found', reason: 'test_target' },
+    { status: 400, kind: 'bad_request', code: 'model_not_found', reason: 'test_target' },
+    { status: 400, kind: 'bad_request', code: 'unsupported_parameter', reason: 'request_rejected' },
+  ] as const)(
+    'distinguishes $status $code during OpenAI setup',
+    async ({ status, kind, code, reason }) => {
+      const failure = new LlmProviderError({
+        provider: 'openai',
+        status,
+        kind,
+        code,
+        retryable: kind === 'rate_limit',
+        message: 'fixture error',
+      });
+      const result = await validateProviderKey(
+        fakeProvider(vi.fn().mockRejectedValue(failure)),
+        TEST_KEY,
+        KNOWN_PROVIDERS.openai.starterModel,
+      );
+      expect(result).toMatchObject({ ok: false, reason });
+    },
+  );
+
   it('says a transport failure in ONE sentence for every provider, whatever words its SDK used, and keeps the words of a failure that has a status or a code', async () => {
     const transport = (
       provider: 'openai' | 'anthropic' | 'gemini',
