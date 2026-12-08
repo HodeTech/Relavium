@@ -686,6 +686,14 @@ it.skipIf(process.platform === 'win32')(
       expect(prompts).toEqual(['Update from catalog?', 'Connect to EVREN?', 'EVREN API key']);
       expect(password).toHaveBeenCalledTimes(2);
       expect(choices().map(({ deployment }) => deployment?.model)).toEqual(accountModelIds);
+      for (const { deployment } of choices()) {
+        if (deployment === undefined) throw new Error('Expected a selectable deployment.');
+        const toolSupport = deployment.model === 'glm-5.3' ? undefined : true;
+        expect(providers.inspectModelTools?.(deployment)).toBe(toolSupport);
+        expect(
+          providers.resolveProvider('evren', deployment.model, deployment)?.supports.tools,
+        ).toBe(toolSupport === true);
+      }
     } finally {
       keychain.mockRestore();
       check.mockRestore();

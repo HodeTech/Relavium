@@ -14,13 +14,32 @@ describe('catalog-backed tool qualification', () => {
   const saved = { ...published, models: [{ ...exact, capabilities: { streaming: true } }] };
   const [declared] = saved.models;
 
-  it('qualifies tools without a new connection revision', () => {
-    expect(catalogModelTools(saved, published, declared, exact, 'default', now, true)).toBe(true);
-  });
+  it.each(['deepseek-v4.1-flash', 'gemma-4-31b', 'qwen3.8-flash-next', 'qwen3-vl-30b'])(
+    'qualifies %s without a new connection revision',
+    (id) => {
+      const current = published.models?.find((model) => model.id === id);
+      if (current === undefined) throw Error('Missing published model.');
+      const oldDeclaration = { ...current, capabilities: { streaming: true } };
+      const olderDefinition = { ...published, models: [oldDeclaration] };
+      const proof = bundledToolQualification(`evren/default/${id}`);
+      expect(proof).toBe(true);
+      expect(
+        catalogModelTools(
+          olderDefinition,
+          published,
+          oldDeclaration,
+          current,
+          'default',
+          now,
+          proof,
+        ),
+      ).toBe(true);
+    },
+  );
 
   it('requires exact round-trip evidence to enable an unqualified saved route', () => {
     expect(bundledToolQualification('evren/default/deepseek-v4.1-flash')).toBe(true);
-    expect(bundledToolQualification('evren/default/gemma-4-31b')).toBe(false);
+    expect(bundledToolQualification('evren/default/glm-5.3')).toBe(false);
     expect(
       catalogModelTools(saved, published, declared, exact, 'default', now, false),
     ).toBeUndefined();

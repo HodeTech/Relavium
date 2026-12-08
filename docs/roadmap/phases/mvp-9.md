@@ -932,6 +932,30 @@ all five account-listed catalog models selectable. The update leaves the
 default model under operator control. Production catalog publication
 remains part of the release checks.
 
+#### Catalog tool calling evidence — 2026-12-08
+
+Relavium Catalog source `0619ffc` audits 145 deployments across 20
+providers and records a tool status on every model. It adds official
+tool documentation for 51 deployments. Four EVREN models have an exact
+catalog round trip. The new proofs cover Gemma 4 31B, Qwen 3.8 Flash Next
+and Qwen3 VL 30B. The packaged setup adds their tool evidence against the
+previous reviewed Pages selection. Existing approved routes accept the
+new claims when their recipient and effective profile agree. EVREN
+GLM-5.3 returned HTTP 503 in two bounded probes. Its existing text proof
+and provider-reported tool claim continue to describe the route.
+
+Both official DeepSeek models completed the synthetic round trip through
+their native adapter. The source report distinguishes those observations
+from portable route proof. Other providers' live account checks await
+authorized credentials for their exact serving routes. Stable signed
+publication remains part of V7.
+
+The final CLI suite passed 32,927 tests with 83 conditional skips.
+The read-only operator registry check resolved four EVREN tool-capable
+deployments against the existing approval. The catalog fixture validated
+with the pinned runtime contract. Browser model details and comparison
+show the qualified and provider-reported tool statuses.
+
 #### Step 6 large local catalog measurements — 2026-12-07
 
 An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,

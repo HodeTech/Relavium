@@ -145,7 +145,7 @@ describe('catalog-backed execution qualification', () => {
     );
   });
 
-  it('bundles the five stream-qualified EVREN deployments with tools limited to DeepSeek', () => {
+  it('bundles five EVREN text deployments and four exact tool qualifications', () => {
     const definitions = bundledProviderDefinitions();
     const streamable = definitions.flatMap((definition) =>
       (definition.models ?? [])
@@ -159,10 +159,10 @@ describe('catalog-backed execution qualification', () => {
     );
     expect(streamable).toEqual([
       ['evren', 'default', 'deepseek-v4.1-flash', true],
-      ['evren', 'default', 'gemma-4-31b', undefined],
+      ['evren', 'default', 'gemma-4-31b', true],
       ['evren', 'default', 'glm-5.3', undefined],
-      ['evren', 'default', 'qwen3-vl-30b', undefined],
-      ['evren', 'default', 'qwen3.8-flash-next', undefined],
+      ['evren', 'default', 'qwen3-vl-30b', true],
+      ['evren', 'default', 'qwen3.8-flash-next', true],
     ]);
   });
 

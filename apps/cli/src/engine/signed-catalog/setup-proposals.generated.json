@@ -7,6 +7,24 @@
       "route": "default",
       "model": "deepseek-v4.1-flash",
       "sourceCommit": "4e13833d2573cc7da1cd71b02e7fcc61a6079bec"
+    },
+    {
+      "provider": "evren",
+      "route": "default",
+      "model": "gemma-4-31b",
+      "sourceCommit": "0619ffc6d7cf292966dad50b9025f3ad8276d0a2"
+    },
+    {
+      "provider": "evren",
+      "route": "default",
+      "model": "qwen3.8-flash-next",
+      "sourceCommit": "0619ffc6d7cf292966dad50b9025f3ad8276d0a2"
+    },
+    {
+      "provider": "evren",
+      "route": "default",
+      "model": "qwen3-vl-30b",
+      "sourceCommit": "0619ffc6d7cf292966dad50b9025f3ad8276d0a2"
     }
   ],
   "providers": [
@@ -1032,7 +1050,8 @@
         },
         {
           "capabilities": {
-            "streaming": true
+            "streaming": true,
+            "tools": true
           },
           "id": "gemma-4-31b",
           "kind": "chat",
@@ -1056,7 +1075,8 @@
         },
         {
           "capabilities": {
-            "streaming": true
+            "streaming": true,
+            "tools": true
           },
           "id": "qwen3-vl-30b",
           "kind": "chat",
@@ -1068,7 +1088,8 @@
         },
         {
           "capabilities": {
-            "streaming": true
+            "streaming": true,
+            "tools": true
           },
           "id": "qwen3.8-flash-next",
           "kind": "chat",
