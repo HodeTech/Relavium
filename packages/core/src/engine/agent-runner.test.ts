@@ -2001,10 +2001,11 @@ describe('createAgentNodeExecutor — reasoning-effort gate (ADR-0066, the workf
   async function capturedReq(
     overrides: Partial<AgentRunnerDeps>,
     agent: Agent,
+    node = agentNode(),
   ): Promise<LlmRequest | undefined> {
     const cap = reqCapturingProvider();
     const exec = createAgentNodeExecutor(deps(cap.provider, overrides));
-    const { ctx } = ctxFor(vertexFor({ kind: 'agent', node: agentNode(), resolvedAgent: agent }));
+    const { ctx } = ctxFor(vertexFor({ kind: 'agent', node, resolvedAgent: agent }));
     await exec.execute(ctx);
     return cap.req();
   }
@@ -2017,6 +2018,35 @@ describe('createAgentNodeExecutor — reasoning-effort gate (ADR-0066, the workf
       reasoningAgent,
     );
     expect(req?.reasoningEffort).toBe('high');
+  });
+
+  it('uses the node override for both effort eligibility and the cap check', async () => {
+    const model = 'claude-opus-4-8';
+    const agent = { ...reasoningAgent, model: 'claude-haiku-4-5' };
+    const withhold = vi.fn(() => true);
+    const notice = vi.fn();
+    const lookup: NonNullable<AgentRunnerDeps['resolveEffortTiers']> = (id) =>
+      new Set<ReasoningEffort>(id === model ? ['high'] : []);
+    const overrides = { resolveEffortTiers: lookup, onEffortWithheld: notice };
+    const node = agentNode({ model, max_tokens: 512 });
+    const admitted = await capturedReq(overrides, agent, node);
+    expect(admitted).toMatchObject({ model, reasoningEffort: 'high' });
+    expect(notice).not.toHaveBeenCalled();
+
+    const capped = await capturedReq({ ...overrides, withheldByCap: withhold }, agent, node);
+    expect(capped).toMatchObject({ model, maxTokens: 512 });
+    expect(capped?.reasoningEffort).toBeUndefined();
+    expect(withhold).toHaveBeenCalledWith(
+      model,
+      'high',
+      512,
+      expect.objectContaining({ id: 'anthropic' }),
+    );
+    expect(notice).toHaveBeenCalledWith(
+      { kind: 'capped', requested: 'high', maxTokens: 512 },
+      model,
+      'anthropic',
+    );
   });
 
   it('WITHHOLDS the tier when the model is NOT reasoning-capable (a non-reasoning model would reject it)', async () => {

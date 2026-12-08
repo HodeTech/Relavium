@@ -87,11 +87,7 @@ import { missingProviderConnection, resolveProviderConnection } from './provider
 import type { TurnMoneyPort } from './money-durability.js';
 import { quoteBudgetAllowance } from './budget-allowance.js';
 import { effortToSend, gateReasoningEffort } from './reasoning-effort.js';
-import type {
-  EffortGateResult,
-  ReasoningCapCheck,
-  ResolveEffortTiers,
-} from './reasoning-effort.js';
+import type { EffortGateResult, ResolveEffortTiers } from './reasoning-effort.js';
 import type {
   MediaJobSubmission,
   NodeExecContext,
@@ -154,13 +150,21 @@ export interface AgentRunnerDeps {
    * asks. `gpt-5.4-pro` reasons and rejects `low`. Absent / `undefined` / an empty set ⇒ the field is withheld —
    * safe, and never a guess.
    */
-  readonly resolveEffortTiers?: ResolveEffortTiers;
+  readonly resolveEffortTiers?: (
+    model: string,
+    provider: LlmProvider,
+  ) => ReturnType<ResolveEffortTiers>;
   /**
    * Does a budget-shaped model withhold the accepted tier because this node's `max_tokens` leaves no room for its
    * minimum thinking budget (review M6)? Host-injected (reads the catalog's budget range); absent ⇒ unchecked, and
    * a tight `max_tokens` drops thinking silently, as before. Surfaces as a `capped` verdict through onEffortWithheld.
    */
-  readonly withheldByCap?: ReasoningCapCheck;
+  readonly withheldByCap?: (
+    model: string,
+    tier: ReasoningEffort,
+    maxTokens: number,
+    provider: LlmProvider,
+  ) => boolean;
   /**
    * Called when an authored `reasoning_effort` is WITHHELD — the tier the agent asked for is not one the bound
    * model takes ([ADR-0071](../../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §6).
@@ -171,7 +175,11 @@ export interface AgentRunnerDeps {
    * way to learn that the knob they set does nothing. The engine cannot print, so the host is handed the gate's
    * own verdict (which carries what the model WOULD accept) and decides where it goes.
    */
-  readonly onEffortWithheld?: (result: EffortGateResult, model: string) => void;
+  readonly onEffortWithheld?: (
+    result: EffortGateResult,
+    model: string,
+    provider: ProviderId,
+  ) => void;
   /** The shared tool registry (1.T) the agent dispatches through (ADR-0037). */
   readonly registry: ToolRegistry;
   /** The registry's tool defs — the source of the LLM-visible schema + descriptions for granted tools. */
@@ -505,10 +513,7 @@ async function prepareAgentDispatch(
   // than here — intentional: a declared-but-unresolvable fallback is a workflow misconfig regardless of which
   // surface the primary uses. The generative dispatch then consumes only `primary` (plan.entries[0]).
   const primary = plan.entries[0];
-  if (
-    primary !== undefined &&
-    (deps.resolveMediaSurface?.(primary.model, primary.provider.id) ?? 'chat') === 'generative'
-  ) {
+  if (deps.resolveMediaSurface?.(primary.model, primary.provider.id) === 'generative') {
     if (grantedToolIds.size > 0)
       return failed(
         'validation',
@@ -554,7 +559,7 @@ async function prepareAgentDispatch(
 
   const previewDispatch = makeAgentDispatchContext(ctx, node.id, grantedToolIds, deps);
   const llmTools = buildLlmTools(deps.tools, grantedToolIds, previewDispatch);
-  const generation = prepareGenKnobs(agent, node, deps);
+  const generation = prepareGenKnobs(agent, node, primary, deps);
   const maxTokensEstimate = ctx.maxTokensEstimate ?? deps.maxTokensEstimate;
   const limits = withAgentTurnLimits(deps.limits ?? DEFAULT_AGENT_TURN_LIMITS, agent.limits);
   const mediaUnitsEstimate =
@@ -1232,8 +1237,11 @@ function buildPlanEntries(
   agent: Agent,
   node: AgentNode,
   deps: AgentRunnerDeps,
-): { ok: true; entries: FallbackPlanEntry[] } | { ok: false; code: ErrorCode; message: string } {
-  const primary = resolveProviderConnection(deps, agent.provider, node.model ?? agent.model);
+):
+  | { ok: true; entries: [FallbackPlanEntry, ...FallbackPlanEntry[]] }
+  | { ok: false; code: ErrorCode; message: string } {
+  const model = node.model ?? agent.model;
+  const primary = resolveProviderConnection(deps, agent.provider, model);
   if (primary === undefined) {
     return { ok: false, ...missingProviderConnection(agent.provider) };
   }
@@ -1254,10 +1262,10 @@ function buildPlanEntries(
   // only `node.retry` looked right and was wrong: an AGENT-level `retry:` also gives the engine a budget, so
   // that reading double-counted it. Two e2e tests caught it, which is what they are for.
   const aboveChainBudgetExists = (node.retry ?? agent.retry) !== undefined;
-  const entries: FallbackPlanEntry[] = [
+  const entries: [FallbackPlanEntry, ...FallbackPlanEntry[]] = [
     {
       provider: primary,
-      model: node.model ?? agent.model,
+      model,
       maxAttempts: aboveChainBudgetExists ? 1 : UNAUTHORED_PRIMARY_MAX_ATTEMPTS,
     },
   ];
@@ -1375,6 +1383,7 @@ function buildLlmTools(
 function prepareGenKnobs(
   agent: Agent,
   node: AgentNode,
+  { model, provider }: FallbackPlanEntry,
   deps: AgentRunnerDeps,
 ): {
   readonly fields: { temperature?: number; maxTokens?: number; reasoningEffort?: ReasoningEffort };
@@ -1382,6 +1391,7 @@ function prepareGenKnobs(
 } {
   const temperature = node.temperature ?? agent.temperature;
   const maxTokens = node.max_tokens ?? agent.max_tokens;
+  const withheldByCap = deps.withheldByCap;
   // ADR-0066/0071: send the tier ONLY when the model is on record as ACCEPTING it — not merely as reasoning.
   // `gpt-5.4-pro` reasons and rejects `low`; a boolean capability said `true` and let that straight through.
   // A rejected tier is WITHHELD, never promoted to a neighbour (that would change behaviour and raise spend
@@ -1389,10 +1399,10 @@ function prepareGenKnobs(
   // never carries a field it does not take.
   const gate = gateReasoningEffort(
     agent.reasoning_effort,
-    agent.model,
-    deps.resolveEffortTiers,
-    deps.withheldByCap !== undefined && maxTokens !== undefined
-      ? { maxTokens, withheldByCap: deps.withheldByCap }
+    model,
+    (id) => deps.resolveEffortTiers?.(id, provider),
+    withheldByCap !== undefined && maxTokens !== undefined
+      ? { maxTokens, withheldByCap: (id, tier, limit) => withheldByCap(id, tier, limit, provider) }
       : undefined,
   );
   // …and TELL the host when it withheld. The gate turned a loud 400 into a quiet no-op, and a quiet no-op on a
@@ -1401,7 +1411,7 @@ function prepareGenKnobs(
   // tier this node's `max_tokens` withholds (review M6) — is the same silent no-op and rides the same channel.
   const notify = (): void => {
     if (gate.kind === 'rejected' || gate.kind === 'uncontrollable' || gate.kind === 'capped') {
-      deps.onEffortWithheld?.(gate, agent.model);
+      deps.onEffortWithheld?.(gate, model, provider.id);
     }
   };
   const reasoningEffort = effortToSend(gate);
