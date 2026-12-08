@@ -117,6 +117,8 @@ import {
 import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
+  CATALOG_DRAFT_CHANGED,
+  CatalogDraftError,
   DEFAULT_AGENT_TURN_LIMITS,
   withAgentTurnLimits,
   captureAgentTurnOutcome,
@@ -125,6 +127,7 @@ import {
   type PreparedAgentTurnRequest,
   type AgentTurnLimits,
   type AgentTurnResult,
+  type CatalogDraftFailureReason,
   type ChainCapabilities,
   type PreEgressHook,
 } from './agent-turn.js';
@@ -205,8 +208,7 @@ export interface MemoryPolicyRefusal {
  * draft sample evaluation is a separate foreground, idle-host operation on the bound model.
  * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
  */
-export interface AuxiliaryRequestInput {
-  readonly prompt: 'reviewer' | 'authoring' | 'draft-sample' | 'text-perspective';
+export type AuxiliaryRequestInput = {
   /** The user message: framed data, never instruction. */
   readonly user: string;
   /** A model of the session's own provider. */
@@ -216,9 +218,19 @@ export interface AuxiliaryRequestInput {
   readonly temperature?: number;
   /** `off` where the caller knows the model reasons and the catalog says it can be disabled. */
   readonly reasoningEffort?: 'off';
-  /** The turn's abort composed with the call's own timeout: the entry arms no controller of its own. */
+  /** The caller's cancellation signal, including any host-enforced timeout. */
   readonly signal: AbortSignalLike;
-}
+} & (
+  | {
+      readonly prompt: 'authoring';
+      /** The host's synchronous recheck of the exact selected catalog deployment. */
+      readonly catalogDraft?: { readonly assertCurrent: () => void };
+    }
+  | {
+      readonly prompt: 'reviewer' | 'draft-sample' | 'text-perspective';
+      readonly catalogDraft?: never;
+    }
+);
 
 /**
  * The closed result of an auxiliary request. `budget` is a refusal before any egress and `busy` means another auxiliary call of this session is in
@@ -237,7 +249,14 @@ export type AuxiliaryRequestResult =
   | { readonly kind: 'budget' }
   | { readonly kind: 'busy' }
   | { readonly kind: 'cancelled'; readonly usage?: AuxiliaryUsage }
-  | { readonly kind: 'failed'; readonly message: string; readonly usage?: AuxiliaryUsage };
+  | {
+      readonly kind: 'failed';
+      readonly message: string;
+      readonly usage?: AuxiliaryUsage;
+      readonly reason?: CatalogDraftFailureReason;
+      /** The governed reservation remains held for this failed catalog draft. */
+      readonly chargeUnconfirmed?: true;
+    };
 
 /**
  * The classified result of a {@link AgentSession.compact} (ADR-0062). `compacted` carries inspectable
@@ -811,6 +830,8 @@ export class AgentSession {
   #abortingTurn = false;
   /** An auxiliary request of this session is in flight: another never starts beside it (ADR-0158 section 10). */
   #auxiliaryInFlight = false;
+  /** The foreground catalog draft belongs to this session's lifetime as well as to its caller. */
+  #catalogDraftAbort: AbortControllerLike | undefined;
   /** Monotonic counter for the synthetic `run_command` tool-call id of a `!`-shell dispatch ({@link runUserCommand}). */
   #userCommandSeq = 0;
   readonly #maxTokensEstimate: number | undefined;
@@ -1532,6 +1553,7 @@ export class AgentSession {
     this.#nextInvocationData = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
+    this.#catalogDraftAbort?.abort();
     this.#deps.emit({ type: 'session:cancelled' });
   }
 
@@ -1965,8 +1987,9 @@ export class AgentSession {
 
   /**
    * Make one isolated auxiliary request for the reviewer or authoring ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
-   * section 10). Unlike {@link compact} it is callable WHILE a tool dispatch awaits its hook: it does not assert an idle session and does not arm
-   * the turn controller (the caller's signal is the only abort), and it never starts beside another auxiliary request of this session.
+   * section 10). The reviewer may call while a tool dispatch awaits its hook. Catalog drafting requires an idle
+   * session and follows both caller cancellation and session closure. Auxiliary requests never arm the turn
+   * controller or start beside another auxiliary request of this session.
    *
    * It is not a copy of `compact`'s plan: it builds its OWN single entry, one attempt, no fallback chain, no authentication-error callback and no
    * per-attempt timeout of the chain, so the person's words never go to another provider or model and a failed call is not retried. It is admitted by
@@ -1978,15 +2001,27 @@ export class AgentSession {
   async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
     const admission = this.#admitAuxiliaryRequest(input);
     if (admission.kind !== 'admitted') return admission;
-    const params = this.#auxiliaryParams(input, admission.provider);
+    const catalogDraft = input.prompt === 'authoring' && input.catalogDraft !== undefined;
     this.#auxiliaryInFlight = true;
+    let onAbort: (() => void) | undefined;
     try {
+      let signal = input.signal;
+      if (catalogDraft) {
+        const controller = this.#deps.newAbortController();
+        this.#catalogDraftAbort = controller;
+        signal = controller.signal;
+        onAbort = () => controller.abort();
+        input.signal.addEventListener('abort', onAbort);
+        if (input.signal.aborted || this.#statusIs('cancelled')) onAbort();
+      }
+      const params = this.#auxiliaryParams(input, admission.provider, signal);
       const outcome = await captureAgentTurnOutcome(params);
       // What was billed is durable before the verdict is read, exactly as a primary call's (the shared money port; ADR-0074 section 2).
       await this.#deps.money?.join();
       await this.#deps.flushBudgetCommitments?.();
       if (outcome.kind === 'succeeded') {
         const { result } = outcome;
+        if (catalogDraft && signal.aborted) return { kind: 'cancelled', usage: result.usage };
         return {
           kind: 'completed',
           stopReason: result.stopReason,
@@ -1995,12 +2030,13 @@ export class AgentSession {
           usage: result.usage,
         };
       }
-      // The independent batch must never continue after an observer/ledger
-      // fault that was captured by the turn core (even if the final join
-      // itself succeeds). Provider refusals retain their classified result.
-      if (input.prompt === 'text-perspective' && outcome.failureOrigin === 'observer')
+      // Keep observer/ledger faults distinct from classified provider refusals, even if the final join succeeds.
+      if (
+        (input.prompt === 'text-perspective' || catalogDraft) &&
+        outcome.failureOrigin === 'observer'
+      )
         throw outcome.error;
-      const result = classifyAuxiliaryFailure(outcome.error, input.signal);
+      const result = classifyAuxiliaryFailure(outcome.error, signal, catalogDraft);
       if (
         (result.kind === 'failed' || result.kind === 'cancelled') &&
         (outcome.usage.input > 0 || outcome.usage.output > 0)
@@ -2009,6 +2045,8 @@ export class AgentSession {
       return result;
     } finally {
       this.#auxiliaryInFlight = false;
+      this.#catalogDraftAbort = undefined;
+      if (onAbort !== undefined) input.signal.removeEventListener('abort', onAbort);
     }
   }
 
@@ -2017,6 +2055,21 @@ export class AgentSession {
   ): AuxiliaryRequestResult | { readonly kind: 'admitted'; readonly provider: LlmProvider } {
     if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
     if (this.#auxiliaryInFlight) return { kind: 'busy' };
+    if (input.prompt === 'authoring' && input.catalogDraft !== undefined) {
+      if (!this.#statusIs('idle')) return { kind: 'busy' };
+      if (input.model !== this.#agent.model)
+        return {
+          kind: 'failed',
+          reason: 'model_unavailable',
+          message: 'Catalog drafting requires the model selected in chat.',
+        };
+      try {
+        input.catalogDraft.assertCurrent();
+      } catch {
+        return { kind: 'failed', reason: 'connection_changed', message: CATALOG_DRAFT_CHANGED };
+      }
+      if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
+    }
     if (input.prompt === 'draft-sample') {
       if (!this.#statusIs('idle')) return { kind: 'busy' };
       if (input.model !== this.#agent.model)
@@ -2031,7 +2084,13 @@ export class AgentSession {
       return { kind: 'failed', message: 'text perspectives require the active bound turn' };
     const provider = resolveProviderConnection(this.#deps, this.#agent.provider, this.#agent.model);
     if (provider === undefined)
-      return { kind: 'failed', message: missingProviderConnection(this.#agent.provider).message };
+      return {
+        kind: 'failed',
+        ...(input.prompt === 'authoring' && input.catalogDraft !== undefined
+          ? { reason: 'connection_changed' as const }
+          : {}),
+        message: missingProviderConnection(this.#agent.provider).message,
+      };
     if (
       (input.prompt === 'draft-sample' || input.prompt === 'text-perspective') &&
       provider.customEndpoint === true
@@ -2046,8 +2105,13 @@ export class AgentSession {
     return { kind: 'admitted', provider };
   }
 
-  #auxiliaryParams(input: AuxiliaryRequestInput, provider: LlmProvider): AgentTurnParams {
+  #auxiliaryParams(
+    input: AuxiliaryRequestInput,
+    provider: LlmProvider,
+    signal: AbortSignalLike,
+  ): AgentTurnParams {
     const deps = this.#deps;
+    const catalogDraft = input.prompt === 'authoring' ? input.catalogDraft : undefined;
     // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
     // NOT `#chainCapabilities()`, which carries both).
     const capabilities: ChainCapabilities = {
@@ -2067,7 +2131,8 @@ export class AgentSession {
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
       maxTokens: input.maxOutputTokens,
-      singleResponse: true,
+      singleResponse: catalogDraft ?? true,
+      ...(catalogDraft === undefined ? {} : { scopedSpendOwner: this.#scopedSpendOwner() }),
       ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
       ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.
@@ -2075,7 +2140,7 @@ export class AgentSession {
         if (event.type === 'cost:updated') this.#onTurnEmit(event);
       },
       ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
-      signal: input.signal,
+      signal,
       registry: this.#deps.registry,
       dispatchContext: this.#buildDispatchContext(new Set(), undefined),
       // One request, never a loop: the request declares no tools, so a tool call in the reply is not a call to run and not an error to correct. Zero
@@ -2083,6 +2148,18 @@ export class AgentSession {
       limits: { maxToolTurns: 0, maxToolCorrections: 0 },
       ...(this.#deps.preEgress === undefined ? {} : { preEgress: this.#deps.preEgress }),
       ...(this.#deps.resolvePrice === undefined ? {} : { resolvePrice: this.#deps.resolvePrice }),
+    };
+  }
+
+  #scopedSpendOwner(): NonNullable<AgentTurnParams['scopedSpendOwner']> {
+    return {
+      kind: 'session',
+      id: this.sessionId,
+      ...(this.#effectTurnKey === undefined ? {} : { sessionTurn: this.#effectTurnKey }),
+      ...(this.#deps.scopedUsdMaximum === undefined
+        ? {}
+        : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),
+      ...(this.#deps.scopedStrictPricing === true ? { requiresVerifiedPricing: true } : {}),
     };
   }
 
@@ -2155,15 +2232,7 @@ export class AgentSession {
       messages: [],
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
-      scopedSpendOwner: {
-        kind: 'session',
-        id: this.sessionId,
-        ...(this.#effectTurnKey === undefined ? {} : { sessionTurn: this.#effectTurnKey }),
-        ...(this.#deps.scopedUsdMaximum === undefined
-          ? {}
-          : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),
-        ...(this.#deps.scopedStrictPricing === true ? { requiresVerifiedPricing: true } : {}),
-      },
+      scopedSpendOwner: this.#scopedSpendOwner(),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
@@ -2637,15 +2706,7 @@ export class AgentSession {
         : { refreshToolAdvertisement: this.#deps.refreshToolAdvertisement }),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
-      scopedSpendOwner: {
-        kind: 'session',
-        id: this.sessionId,
-        ...(this.#effectTurnKey === undefined ? {} : { sessionTurn: this.#effectTurnKey }),
-        ...(this.#deps.scopedUsdMaximum === undefined
-          ? {}
-          : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),
-        ...(this.#deps.scopedStrictPricing === true ? { requiresVerifiedPricing: true } : {}),
-      },
+      scopedSpendOwner: this.#scopedSpendOwner(),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),
@@ -2921,12 +2982,27 @@ export class AgentSession {
 }
 
 /** Map a failed auxiliary call to its closed result: a budget refusal, a cancellation, or a secret-free reason. */
-function classifyAuxiliaryFailure(error: unknown, signal: AbortSignalLike): AuxiliaryRequestResult {
+function classifyAuxiliaryFailure(
+  error: unknown,
+  signal: AbortSignalLike,
+  catalogDraft: boolean,
+): AuxiliaryRequestResult {
   // Read by the stable `code` discriminant, never by `instanceof` across a bundle seam (budget-governor.ts).
   const code: unknown =
     typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+  if (catalogDraft && signal.aborted) return { kind: 'cancelled' };
   if (code === 'budget_exceeded' || code === 'budget_paused') return { kind: 'budget' };
   if (code === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
+  if (catalogDraft) {
+    return error instanceof CatalogDraftError
+      ? {
+          kind: 'failed',
+          reason: error.reason,
+          message: error.message,
+          ...(error.chargeUnconfirmed ? { chargeUnconfirmed: true } : {}),
+        }
+      : { kind: 'failed', reason: 'unknown', message: 'The draft request could not complete.' };
+  }
   if (error instanceof AgentTurnError) return { kind: 'failed', message: error.message };
   return { kind: 'failed', message: 'the request failed' };
 }
