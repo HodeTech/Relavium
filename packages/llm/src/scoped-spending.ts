@@ -10,6 +10,7 @@ import { LlmProviderError, makeLlmError } from './llm-error.js';
 import type { PreparedOutputCapPlan } from './output-cap.js';
 import { transferReviewedEfforts } from './reasoning-wire.js';
 import type {
+  LlmError,
   LlmInvocationOptions,
   LlmProvider,
   LlmRequest,
@@ -68,7 +69,10 @@ export interface ScopedAttempt {
   readonly quote: ScopedSpendQuote;
   consumed: boolean;
   receipt?: ScopedSpendReceipt;
+  refusalStatus?: ScopedRefusalStatus;
 }
+
+type ScopedRefusalStatus = 401 | 402 | 403 | 404;
 
 type Preparation = (
   request: LlmRequest,
@@ -80,6 +84,33 @@ const scopedCalls = new WeakMap<
   LlmInvocationOptions,
   { readonly attempt: ScopedAttempt; readonly context: ScopedSpendContext }
 >();
+const unconfirmedCharges = new WeakMap<
+  LlmError,
+  { readonly refusalStatus?: ScopedRefusalStatus }
+>();
+
+/** Display-only evidence from a governed request whose charge remains uncertain. */
+export function scopedChargeUncertainty(
+  error: LlmError,
+): { readonly refusalStatus?: ScopedRefusalStatus } | undefined {
+  return unconfirmedCharges.get(error);
+}
+
+export function copyScopedChargeUncertainty(source: LlmError, target: LlmError): void {
+  const uncertainty = unconfirmedCharges.get(source);
+  if (uncertainty !== undefined) unconfirmedCharges.set(target, uncertainty);
+}
+
+function providerRefusalStatus(error: LlmError | undefined): ScopedRefusalStatus | undefined {
+  if (error === undefined) return undefined;
+  try {
+    const status: unknown = Object.getOwnPropertyDescriptor(error, 'status')?.value;
+    if (status === 401 || status === 402 || status === 403 || status === 404) return status;
+  } catch {
+    // The diagnostic is ancillary. A hostile status descriptor has no effect on settlement.
+  }
+  return undefined;
+}
 
 export function hasScopedSpending(provider: LlmProvider): boolean {
   return scopedProviders.has(provider);
@@ -145,8 +176,8 @@ function scopeRefused(provider: LlmProvider) {
   );
 }
 
-export function scopeUncertain(provider: ProviderId) {
-  return new LlmProviderError({
+export function scopeUncertain(provider: ProviderId, refusalStatus?: ScopedRefusalStatus) {
+  const error: LlmError = {
     ...makeLlmError({
       provider,
       kind: 'bad_request',
@@ -154,7 +185,12 @@ export function scopeUncertain(provider: ProviderId) {
       message: 'The provider charge could not be confirmed. The reservation remains held.',
     }),
     usage: { kind: 'missing', reason: 'invalid_fields' },
-  });
+  };
+  unconfirmedCharges.set(
+    error,
+    Object.freeze(refusalStatus === undefined ? {} : { refusalStatus }),
+  );
+  return new LlmProviderError(error);
 }
 
 /** A governed route accepts only the locally admitted single-use call from the chain. */
@@ -180,7 +216,7 @@ export function protectScopedProvider(
         dispatched = true;
         upstream?.();
       }),
-      finish: (usage?: UsageEvidence) => {
+      finish: (usage?: UsageEvidence, refusal?: LlmError) => {
         if (attempt.receipt !== undefined) return attempt.receipt;
         try {
           attempt.receipt = lease.finish(
@@ -192,6 +228,10 @@ export function protectScopedProvider(
           );
         } catch {
           attempt.receipt = { kind: 'uncertain' };
+        }
+        if (dispatched && attempt.receipt.kind === 'uncertain') {
+          const status = providerRefusalStatus(refusal);
+          if (status !== undefined) attempt.refusalStatus = status;
         }
         return attempt.receipt;
       },
@@ -229,7 +269,7 @@ export function protectScopedProvider(
             }
             if (
               chunk.type === 'error' &&
-              scoped.finish(chunk.error.usage).kind === 'uncertain' &&
+              scoped.finish(chunk.error.usage, chunk.error).kind === 'uncertain' &&
               !scoped.providerManaged
             ) {
               yield { type: 'error', error: scopeUncertain(provider.id).llmError };
@@ -238,8 +278,11 @@ export function protectScopedProvider(
             yield chunk;
           }
         } catch (error) {
-          const usage = error instanceof LlmProviderError ? error.llmError.usage : undefined;
-          if (scoped.finish(usage).kind === 'uncertain' && !scoped.providerManaged)
+          const refusal = error instanceof LlmProviderError ? error.llmError : undefined;
+          if (
+            scoped.finish(refusal?.usage, refusal).kind === 'uncertain' &&
+            !scoped.providerManaged
+          )
             throw scopeUncertain(provider.id);
           throw error;
         } finally {

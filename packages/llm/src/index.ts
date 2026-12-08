@@ -188,7 +188,7 @@ export type {
 
 // FallbackChain runner — fallback policy outside the adapters (1.K).
 export { FallbackChain, withFallback, stripReasoningParts } from './fallback-chain.js';
-export { hasScopedSpending, quoteScopedSpend } from './scoped-spending.js';
+export { hasScopedSpending, quoteScopedSpend, scopedChargeUncertainty } from './scoped-spending.js';
 export type {
   FallbackPlanEntry,
   FallbackChainOptions,

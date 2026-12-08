@@ -59,6 +59,7 @@ import {
 } from './output-cap.js';
 import {
   bindScopedSpend,
+  copyScopedChargeUncertainty,
   hasScopedSpending,
   prepareScopedSpend,
   scopeUncertain,
@@ -532,7 +533,9 @@ function disown(error: LlmError): LlmError {
  * deliberate suppression from a bug; `contentCommitted: true` says which and why.
  */
 function committed(error: LlmError): LlmError {
-  return Object.freeze({ ...error, contentCommitted: true });
+  const result: LlmError = Object.freeze({ ...error, contentCommitted: true });
+  copyScopedChargeUncertainty(error, result);
+  return result;
 }
 
 /**
@@ -1259,14 +1262,15 @@ export class FallbackChain {
       diagnostic = Object.freeze(localDiagnostic);
     }
     const info = record.preAttemptInfo;
+    const scoped = info === undefined ? undefined : this.#scopedSpending.get(info);
     if (
       record.providerInvoked &&
       diagnostic.kind !== 'cancelled' &&
       info?.scopedSpend !== undefined &&
       info.scopedSpend.providerManaged !== true &&
-      this.#scopedSpending.get(info)?.receipt?.kind !== 'settled'
+      scoped?.receipt?.kind !== 'settled'
     ) {
-      diagnostic = scopeUncertain(record.provider).llmError;
+      diagnostic = scopeUncertain(record.provider, scoped?.refusalStatus).llmError;
     }
     let error =
       record.customEndpoint && diagnostic.kind === 'context_overflow'

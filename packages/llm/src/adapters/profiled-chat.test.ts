@@ -5,6 +5,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import { FallbackChain } from '../fallback-chain.js';
+import { protectScopedProvider, scopedChargeUncertainty } from '../scoped-spending.js';
 import type { LlmRequest, StreamChunk } from '../types.js';
 import type { ProviderFetch } from './invocation-work.js';
 import { createProfiledChatAdapter } from './profiled-chat.js';
@@ -82,7 +83,100 @@ async function collect(iterable: AsyncIterable<StreamChunk>) {
   return chunks;
 }
 
+function heldRoute(fetch: ProviderFetch) {
+  const beforeDispatch = vi.fn();
+  const finish = vi.fn(() => ({ kind: 'uncertain' as const }));
+  const provider = protectScopedProvider(
+    adapter(fetch),
+    () => ({
+      estimate: {
+        unit: 'USD',
+        scale: 8,
+        reserved: 51,
+        routeKey: 'fixture',
+        priceSha256: 'fixture-price',
+        inputLimit: 150,
+        outputLimit: 28,
+      },
+      open: () => ({ beforeDispatch, finish }),
+    }),
+    () => undefined,
+  );
+  return { provider, beforeDispatch, finish };
+}
+
 describe('portable Chat Completions wire', () => {
+  it.each([
+    { status: 401, refusal: 401 },
+    { status: 402, refusal: 402 },
+    { status: 403, refusal: 403 },
+    { status: 404, refusal: 404 },
+    { status: 429, refusal: undefined },
+    { status: 503, refusal: undefined },
+  ])(
+    'keeps the priced lease held on HTTP $status while preserving only an approved refusal status',
+    async ({ status, refusal }) => {
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(
+          Response.json({ status: 401, error: 'private provider payload' }, { status }),
+        ),
+      );
+      const fallbackSend = vi.fn<ProviderFetch>();
+      const { provider, beforeDispatch, finish } = heldRoute(send);
+      const onAuthError = vi.fn(() => true);
+      const sleep = vi.fn(() => Promise.resolve());
+      const chain = new FallbackChain(
+        [
+          { provider, model, maxAttempts: 3 },
+          { provider: adapter(fallbackSend), model, maxAttempts: 1 },
+        ],
+        { keyFor: () => '', onAuthError, sleep },
+      );
+      const result = await collect(chain.stream({ ...request, exactOneShot: true }));
+      const publicError = {
+        provider: provider.id,
+        kind: 'bad_request',
+        code: 'route_spend_uncertain',
+        message: 'The provider charge could not be confirmed. The reservation remains held.',
+        retryable: false,
+        usage: { kind: 'missing', reason: 'invalid_fields' },
+      };
+      expect(result).toEqual([{ type: 'error', error: publicError }]);
+      const error = result[0];
+      if (error?.type !== 'error') throw new Error('Fixture expected a provider error.');
+      expect(scopedChargeUncertainty(error.error)).toEqual(
+        refusal === undefined ? {} : { refusalStatus: refusal },
+      );
+      expect(JSON.stringify(error.error)).not.toContain('private provider payload');
+      expect(beforeDispatch).toHaveBeenCalledOnce();
+      expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'uncertain' });
+      expect(send).toHaveBeenCalledOnce();
+      expect(onAuthError).not.toHaveBeenCalled();
+      expect(sleep).not.toHaveBeenCalled();
+      expect(fallbackSend).not.toHaveBeenCalled();
+    },
+  );
+
+  it('retains the governed charge uncertainty when earlier stream content committed the attempt', async () => {
+    const send = vi.fn<ProviderFetch>(() =>
+      Promise.resolve(events([event({ content: 'partial' })], false)),
+    );
+    const { provider, beforeDispatch, finish } = heldRoute(send);
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 3 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+    });
+    const result = await collect(chain.stream(request));
+    expect(result[0]).toEqual({ type: 'text_delta', text: 'partial' });
+    const terminal = result.at(-1);
+    if (terminal?.type !== 'error') throw new Error('Fixture expected a provider error.');
+    expect(terminal.error).toMatchObject({ code: 'route_spend_uncertain', contentCommitted: true });
+    expect(scopedChargeUncertainty(terminal.error)).toEqual({});
+    expect(finish).toHaveBeenCalledOnce();
+    expect(beforeDispatch).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('retains terminal EVREN token usage independently of charge evidence', async () => {
     const usage = {
       prompt_tokens: 12,
