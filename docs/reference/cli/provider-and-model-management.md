@@ -101,8 +101,10 @@ the local registry without a provider request. Titled dividers mark the
 groups and stay out of keyboard selection.
 
 Search the catalog by name or ID. The up and down arrows move across page
-boundaries. Connection-ready entries appear before entries whose setup
-details are pending. The shipped directory works offline. **Other connection
+boundaries. Providers with a qualified chat option appear first. **Account
+setup · chat verification pending** identifies a provider that can be
+configured while its models await chat qualification. Display-only
+entries say **Setup pending**. The shipped directory works offline. **Other connection
 options → Refresh the public catalog** explicitly reads the configured host.
 
 The catalog supplies provider definitions, model declarations and named routes.
@@ -128,7 +130,8 @@ Choose a provider and, if offered, the model group for your account. Review the
 supplied destination and enter the API key in the masked field. An account
 check runs when the route declares a model-listing endpoint. The final screen
 reports whether the key was saved or the account was checked. The check
-counts only declared models accessible to that credential. A complete
+counts only declared models accessible to that credential. The result shows
+how many models are ready for chat under the current policy. A complete
 account check can mark a catalog model unavailable while retaining its row. **Choose a model
 for new chats** appears after a completed account check when a model meets the
 protocol, streaming, limits and active spending policy of the reviewed route.

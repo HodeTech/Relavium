@@ -9,6 +9,8 @@
 name, source and scope, transport, last checked status, credential state,
 attachment state and unattended permission. Opening the list reads local
 records and returns without connecting, spawning or resolving a credential.
+Large lists show **Next page** and **Previous page** when more registrations
+are available. Filtering applies to the page on screen.
 Choose **Add MCP server**, select a transport, and enter the registration
 name and destination in the labeled fields. Local programs accept arguments
 and environment references. Network connections to local endpoints ask for
@@ -33,7 +35,7 @@ owns credential, discovery and dispatch authority.
 | Operator action | Result |
 |---|---|
 | Add or edit | Preview the operator config change and disclose TOML reserialization. Show the exact command or destination, transport and auth source. Separate the save and any later spawn, credential or tool consent. Show affected bindings or attachments before confirmation. |
-| Test connection | Perform one explicit bounded connection and discovery check. Report authentication, discovery and runtime support separately. A successful test supplies evidence for review. |
+| Test connection | Review the full saved network URL or resolved local program and its arguments before one explicit bounded connection and discovery check. Report authentication, discovery and runtime support separately. A successful test supplies evidence for review. |
 | Attach to built-in chat agent | Show source, scope, exact approved destination or stdio proof and the chosen tools. Confirm separately. Use the current approval at the next safe agent boundary. Show gated state for a network attachment that is awaiting policy activation. |
 | Allow use in Auto | Offer a separate TTY confirmation after the network-policy gate. Show the approved tools, destination and possible unattended data transfer. |
 | Withdraw | Show what will end. Offer separate actions to withdraw unattended use or detach the whole tool set. Home and chat expose the same current decisions in the MCP section of `/permissions`. |
@@ -60,9 +62,20 @@ credentials with masked input and review exact tool selections in `/mcp`
 or through the interactive shell commands. In `/mcp`, review the local
 program and scope, select tools from the live listing, and confirm a fresh
 check before publishing the attachment. The MCP permissions view uses the same scoped
-revision for a withdrawal as the shell. A successful withdrawal fences
+revision for a withdrawal as the shell. A saved attachment remains available
+for withdrawal when its current proof needs review. A successful withdrawal fences
 new calls in an open chat. Fresh and resumed built-in chats verify the
 current local decisions when establishing their live tool registry.
+
+If a registration collision appears while the Home or chat is open, `/mcp`
+shows the saved declarations by source and lets the operator disable or
+remove an unambiguous operator registration. Edit names duplicated within one
+file in that file. Disabling a registration keeps its name reserved, so a
+conflict persists until a conflicting declaration is removed or renamed.
+If the initial check of the default configuration prevents the Home from
+opening, use the [shell repair commands](commands.md#mvp-9-mcp-commands).
+For an explicitly selected alternate config, edit its conflicting declarations
+in that file.
 
 ## Acceptance through the normal entry points
 

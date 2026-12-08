@@ -952,6 +952,69 @@ local registry and rendering behavior. The signed operating trial, slow
 provider isolation, cross-platform trials and memory attribution remain
 separate V7 qualifications.
 
+#### Provider, model and MCP journey audit — 2026-12-08
+
+The audit covered connection setup, discovery, model selection, workflow
+effort, reviewer qualification, delegated budgets, conversational authoring,
+MCP management and the public catalog browser. The published directory
+contains 19 providers and 107 deployments. The publisher's curation contains
+20 providers and 145 deployments. Five catalog-backed EVREN deployments
+have exact positive text-stream qualification and numeric bounds. The four
+built-in providers still follow the native adapter path. The public directory
+and a completed account listing supply discovery data.
+
+The shell refresh now checks reviewed routes and reports their outcomes
+individually. The provider picker separates qualified chat offers from account
+setup that still needs model conformance. Filtering the connected registry
+in SQLite skips decoding unapproved drafts. On the existing synthetic
+300-draft and 10,000-model fixture, four warm connected-projection reads
+had a median of 57.3 ms before the change and 1.2 ms after it. These are
+projection timings. Profiles with many active approvals and the complete
+terminal target still require measurement.
+
+Workflow effort follows the effective node model and its adapter. Reviewer
+selection and execution check the same actual recipient. The root gate and
+individual worker budgets follow their separate controls. MCP cancellation
+keeps the session active, registration review shows the reviewed destination,
+existing attachments remain withdrawable when their proof needs review, and
+large inventories reach subsequent pages. A verified text-only chat avoids
+starting attached MCP servers.
+
+[ADR-0209](../../decisions/0209-chat-drafting-can-use-a-qualified-catalog-connection.md)
+qualifies the selected exact catalog binding for tool-free draft preparation.
+The [custody contract](../../reference/cli/artifact-custody.md#private-previews)
+describes the currently available review and storage actions. Offline tests
+through Home and standalone chat confirm a single qualified request, usage
+attribution and no durable transcript entry for the draft. They also confirm
+refusal before native dispatch after a lifecycle change, and refusal after
+project save confirmation when the reviewed connection has changed. The
+independent security sitting passed 139 focused cases.
+
+In the publisher, `c9fc6e7` adds reviewed lifecycle annotations, visible
+shared-link recovery and tariff scope in comparison. `4e13833` validates
+exact wire pricing conversions and holds unrepresentable schedules. The
+current candidate remains byte-identical under normalization. The CLI's
+bundled setup uses the reviewed Pages selection at `b38fcc4` and the
+corresponding provider and model metadata. Stable signing and release
+qualification remain V7 work.
+
+Three runtime intersections need independent qualification. Environment
+credential policies can authorize a dispatch without yielding the
+keychain-backed deployment identity used by the model picker and resume.
+The context display shows declared route limits while automatic compaction
+still requires an authoritative execution window under
+[ADR-0099](../../decisions/0099-compaction-has-an-idle-budget-outcome-and-an-unknown-window-policy.md).
+Delegated execution on a priced portable route needs a durable spend owner
+that the ledger can settle under [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md).
+D90 remains the qualification gate for built-in network MCP attachment.
+
+The final CLI run passed lint, typecheck, build and 32,924 tests, with
+83 conditional skips. The core, database, LLM, shared, MCP and authoring
+workspace checks passed before the last CLI-only corrections. Migration
+consistency, bundle closure and compiled CLI smoke passed. The publisher
+passed 32 Python tests and 47 Node tests with the pinned runtime contract.
+The Linux-only gzip golden was skipped on this macOS host.
+
 ### Units and dependencies
 
 V1–V7 are the coverage areas of MVP-9. Each area has vertical acceptance

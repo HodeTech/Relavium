@@ -178,7 +178,7 @@ The command set below is the confirmed surface. Commands ship **per workstream**
 | `relavium agent <subcommand>` _(planned)_ | Manage agents (list / create / test). |
 | `relavium models` | List the cached model catalog (refreshes on first run if the cache is empty). See [`relavium models`](#relavium-models). |
 | `relavium models refresh` | Re-fetch **both axes**: each connected provider's live model list (availability) **and** the models.dev catalog (price, ceilings, reasoning tiers). Reports per-source outcomes. |
-| `relavium models refresh --providers` | Availability only — the provider lists. ADR-0064's original behaviour. |
+| `relavium models refresh --providers` | Check model access on connected native accounts and approved catalog, custom and local routes with discovery. |
 | `relavium models refresh --catalog` | Metadata only — the models.dev catalog. **Needs no provider key.** |
 | `relavium models pricing <model>` | Hand-enter a user price for a model the registry does not know, so the cost cap enforces it. See [`relavium models`](#relavium-models). |
 | `relavium provider <subcommand>` | Manage providers and API keys in the OS keychain (`list` / `add` / `set-key` / `remove-key` / `test`). |
@@ -2115,7 +2115,9 @@ Legacy invocations keep field keys, nullability and record order. In
 particular `provider list --json` retains one record per provider with
 `name`, `baseUrl`, `keySet`, `verified` and `verifyDetail`. A local list
 leaves both verification fields null. `models refresh --json` emits
-`{ provider, status, added, updated, deactivated, error }` per provider
+`{ provider, status, added, updated, deactivated, error }` per native provider,
+and includes `route` for each reviewed connection. A reviewed account check
+reports its status with null change counts. Provider records come
 before any `{ source: "catalog", status, models, added, reason? }` record.
 Retain the legacy partial-result and no-provider exit rules. New public
 catalog data reaches this compatibility view after verification.
@@ -2201,7 +2203,7 @@ specific consent input documented below.
 
 | Command | Contract |
 |---|---|
-| `relavium mcp list` | List local registrations, source, transport, saved revision, last check, credential and attachment state, unattended decision and next eligible actions. Opening the list does not test a connection. |
+| `relavium mcp list [--offset <offset>]` | List local registrations, source, transport, saved revision, last check, credential and attachment state, unattended decision and next eligible actions. Pass a reported page offset to read another page. Opening the list does not test a connection. |
 | `relavium mcp add <name> …`, `relavium mcp edit <name> …` | Build a typed candidate for the verified operator file. Edit only the fields supplied. `--dry-run` shows a safe preview and its revision. A non-TTY write requires `--if-revision <revision>`. The first add uses `--if-revision absent` only when the target file is absent. An existing file uses the token from its own preview. |
 | `relavium mcp test <name> [--allow-mcp-stdio <digest>]` | Connect and discover explicitly, within existing consent and bounded transport policy. Runs no tool. A TTY can ask for a missing stdio spawn approval. Non-TTY uses an existing grant or the exact invocation-scoped digest under ADR-0084. Network credentials require an already approved exact binding in non-TTY. |
 | `relavium mcp attach <name> --scope <operator\|project>`, `relavium mcp detach <name> --scope <operator\|project>` | Review or withdraw an exact tool selection. `--tool <id>` is repeatable for attach. A TTY can choose by form. Attach may perform bounded discovery with the same `--allow-mcp-stdio <digest>` as test. Non-TTY attach requires an already approved exact attachment and repeats it idempotently. It cannot create authority or permit unattended use. Non-TTY detach requires `--force` and the current attachment revision via `--if-revision`. |
@@ -2218,8 +2220,10 @@ transport limits. `--connect-timeout-ms <ms>` is bounded by the
 [connect deadlines](../shared-core/mcp-integration.md#connect-and-call-deadlines).
 `--bearer-secret <name>` writes the typed HTTPS authentication reference.
 It conflicts with `--allow-local-endpoint`. Replacing or clearing confirmed
-fields keeps the same publication and fresh-consent rules. Enable and disable
-never change authored project files. Unattended permission is available from
+fields keeps the same publication and fresh-consent rules. When the list
+withholds an operator registration name, pass its `legacy/<digest>` identifier
+to `disable` or `remove`. Enable and disable never change authored project files.
+Unattended permission is available from
 the management surface after the network policy gate and has its own TTY
 confirmation.
 
@@ -2242,6 +2246,12 @@ Use [the new management envelope](#machine-outcomes-and-exits) with
 non-success. Include the relevant `serverId`, `scope`, `transport`, and
 opaque revision when known. The list returns one envelope with a bounded
 `registrations[]`, including an empty array on a successful empty read.
+Each page holds up to 512 registrations. A paged response includes
+`offset`, `total` and the available `previousOffset` or `nextOffset`.
+An inventory with a configuration collision sets `registrationCollision` to
+`true` and shows the saved declarations by source. Use the identifier from
+the operator row for restrictive repair. Duplicate names within one file
+require manual repair.
 Mutations put `draft`, `committed`, `conflict`, `cancelled` or `failed` in
 `outcome`. Keep `status` in `ok|partial|refused|failed`. A dry-run draft,
 completed mutation or cancellation before publication returns status `ok`
