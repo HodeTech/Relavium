@@ -57,6 +57,8 @@ profile gates stay unchanged.
 
 > Amended 2026-12-05 by [ADR-0198](0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md): an explicit project agent request also selects the existing project producer before generation. A user-confirmed, isolated text sample test is distinct from private execution qualification.
 
+> Amended 2026-12-08 by [ADR-0209](0209-chat-drafting-can-use-a-qualified-catalog-connection.md). Tool-free preparation can use the selected exact catalog deployment's separate text qualification and current reviewed binding. The official text proof and generative-surface refusal retain their scope.
+
 ## Consequences
 
 - A natural user creation request no longer needs a chooser or repeated
