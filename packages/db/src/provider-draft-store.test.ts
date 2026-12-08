@@ -172,6 +172,7 @@ describe('provider draft registry', () => {
       const second = createProviderDraftStore(right.db, now);
       const staged = first.stage(proposal);
       if (staged.kind !== 'created') throw new Error('Expected an imported draft.');
+      expect(first.list('approved')).toEqual([]);
       const coordinates = providerRouteCoordinates(staged.draft.definition, 'default');
       if (coordinates === undefined) throw new Error('Expected a proposed route.');
       const routeKey = createHash('sha256')
@@ -221,6 +222,10 @@ describe('provider draft registry', () => {
         authority: { credentialSource: 'environment' },
       });
       const [listed] = second.list();
+      expect(second.list('approved')).toEqual([listed]);
+      expect(first.stage({ ...proposal, id: 'unapproved-provider' }).kind).toBe('created');
+      expect(second.list()).toHaveLength(2);
+      expect(second.list('approved')).toEqual([listed]);
       expect(listed?.draft).toEqual(staged.draft);
       expect(listed?.approvals.get('default')).toMatchObject({ revision: 2 });
       expect(

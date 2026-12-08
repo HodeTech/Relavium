@@ -11,7 +11,7 @@ import {
   type ProviderDefinitionV1,
   type ProviderRouteApprovalAuthority,
 } from '@relavium/shared/provider-definition';
-import { and, asc, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { ProviderDraftStorageError, verifyRegistryUuid } from './provider-registry-error.js';
@@ -678,19 +678,31 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     },
 
     /** One local snapshot for the connection and model browsers. Approvals are evidence, not a live key check. */
-    list() {
+    list(scope: 'all' | 'approved' = 'all') {
       return owned(() =>
         db.transaction((tx) => {
           const table = draftTableState(tx);
           if (table === 'missing') return [];
+          const hasApprovals = hasApprovalTable(tx);
+          if (scope === 'approved' && !hasApprovals) return [];
           const drafts = tx
             .select(selectedDraftColumns(table))
             .from(providerDefinitionDrafts)
+            .where(
+              scope === 'all'
+                ? undefined
+                : inArray(
+                    providerDefinitionDrafts.providerId,
+                    tx
+                      .selectDistinct({ provider: providerRouteApprovals.providerId })
+                      .from(providerRouteApprovals),
+                  ),
+            )
             .orderBy(asc(providerDefinitionDrafts.providerId))
             .all()
             .map(readDraft);
           const approvals = new Map<string, Map<string, ProviderRouteApproval>>();
-          if (drafts.length > 0 && hasApprovalTable(tx)) {
+          if (drafts.length > 0 && hasApprovals) {
             const draftById = new Map(drafts.map((draft) => [draft.definition.id, draft]));
             const newest = tx
               .select({
