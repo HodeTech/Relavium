@@ -20,9 +20,8 @@ import { fingerprint, resolveStdioSpawn, type ResolvedStdioSpawn } from '../engi
 import { CONSENT_PATH_UNSHOWN, exactPath } from '../engine/mcp-consent-gate.js';
 import { scrubPopupText } from '../popups/popup-text.js';
 import { CliError } from '../process/cli-error.js';
-import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { mcpDigest } from './authority-store.js';
-import { isMcpCredentialOption } from './registration-field-safety.js';
+import { hasUnsafeMcpRegistrationFields } from './registration-field-safety.js';
 import {
   readMcpRegistrations,
   type LocalMcpRegistration,
@@ -99,15 +98,11 @@ function registrationSnapshot(
 function credentialRevisions(
   home: string,
   entry: LocalMcpRegistration,
-  testOnly: boolean,
 ): readonly unknown[] | undefined {
   const result: unknown[] = [];
   for (const authored of Object.values(entry.registration.env ?? {}).sort()) {
     const name = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(authored)?.[1];
-    if (name === undefined) {
-      if (!testOnly || /[{}]/u.test(authored)) return undefined;
-      continue;
-    }
+    if (name === undefined) continue; // Validated test-only literals have no credential revision.
     const custody = inspectStdioSecret(home, name);
     if (!custody.current || custody.state === 'pending' || custody.state === 'withdrawn')
       return undefined;
@@ -137,7 +132,7 @@ export async function prepareMcpAttachmentTarget(
   return prepareStdioTarget(context, entry, scope, false);
 }
 
-/** Explicit connection tests can admit safe literal env values already supported by the stdio host. */
+/** Explicit connection tests verify the program without adding attachment authority. */
 export function prepareMcpStdioTestTarget(
   context: McpRegistrationContext,
   entry: LocalMcpRegistration,
@@ -162,8 +157,7 @@ async function prepareStdioTarget(
     registration.command === undefined ||
     registration.disabled === true ||
     (scope === 'operator' && source !== 'operator') ||
-    containsCredentialText(registration) ||
-    registration.args?.some(isMcpCredentialOption) === true
+    hasUnsafeMcpRegistrationFields(registration, { allowLiteralEnvironment: testOnly })
   )
     return undefined;
   const id = mcpServerNamespace(registration.name);
@@ -185,7 +179,7 @@ async function prepareStdioTarget(
     if (scrubPopupText(path) !== path)
       throw new CliError('invalid_invocation', CONSENT_PATH_UNSHOWN);
   }
-  const proof = spawnProof(resolveHomeDir(context), entry, spawn, testOnly);
+  const proof = spawnProof(resolveHomeDir(context), entry, spawn);
   if (proof === undefined) return undefined;
   return {
     context,
@@ -205,9 +199,8 @@ function spawnProof(
   home: string,
   entry: LocalMcpRegistration,
   spawn: ResolvedStdioSpawn,
-  testOnly: boolean,
 ): string | undefined {
-  const credentials = credentialRevisions(home, entry, testOnly);
+  const credentials = credentialRevisions(home, entry);
   if (credentials === undefined) return undefined;
   const cwd = lstatSync(spawn.cwd, { bigint: true });
   return mcpDigest([
@@ -231,7 +224,7 @@ export function currentMcpAttachmentTarget(target: McpAttachmentTarget): boolean
       current.source === entry.source &&
       mcpAttachmentSubject(context, name, scope) === target.subject &&
       registrationSnapshot(context, current) === target.registrationRevision &&
-      spawnProof(resolveHomeDir(context), current, spawn, target.testOnly === true) === target.proof
+      spawnProof(resolveHomeDir(context), current, spawn) === target.proof
     );
   } catch {
     return false;

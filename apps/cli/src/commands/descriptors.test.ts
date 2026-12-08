@@ -31,23 +31,37 @@ function expectDeepFrozen(value: unknown): void {
 describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () => {
   it('retains all 24 literal pre-refactor model entries, order, annotations and strict schemas (then init and the MVP-4 permissions entries)', () => {
     expect(legacyFixture).toHaveLength(24);
-    // Keep the historical fixture intact: ADR-0060 changes only the now-active named-input description.
-    const revisedLegacy = legacyFixture.map((entry) =>
-      entry.id !== 'agent.run' || entry.args === undefined
-        ? entry
-        : {
-            ...entry,
-            args: entry.args.map((arg) =>
-              arg.name === 'input'
-                ? {
-                    ...arg,
-                    description:
-                      'named plaintext sent with stdin to the model (repeatable; visible in process arguments, not for secrets)',
-                  }
-                : arg,
-            ),
-          },
-    );
+    // Keep the historical fixture and record the two intentional help-text updates here.
+    const revisedLegacy = legacyFixture.map((entry) => {
+      if (entry.id === 'agent.run' && entry.args !== undefined)
+        return {
+          ...entry,
+          args: entry.args.map((arg) =>
+            arg.name === 'input'
+              ? {
+                  ...arg,
+                  description:
+                    'named plaintext sent with stdin to the model (repeatable; visible in process arguments, not for secrets)',
+                }
+              : arg,
+          ),
+        };
+      if (entry.id === 'models.refresh' && entry.args !== undefined)
+        return {
+          ...entry,
+          description: 'Check connected model lists and refresh built-in model metadata.',
+          args: entry.args.map((arg) =>
+            arg.name === 'catalog'
+              ? {
+                  ...arg,
+                  description:
+                    'built-in model metadata only. Use catalog update for the signed catalog.',
+                }
+              : arg,
+          ),
+        };
+      return entry;
+    });
     const expected = [
       ...revisedLegacy,
       {

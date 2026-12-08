@@ -1,12 +1,12 @@
 {
-  "sourceCommit": "b40399241e3ace0ed4da97a77112ba4de9788d81",
-  "publicationCommit": "8716d454ac2344673428f3c50dd834646750b6f1",
+  "sourceCommit": "4e13833d2573cc7da1cd71b02e7fcc61a6079bec",
+  "publicationCommit": "b38fcc4c794099f6d454ee831498ed2eff615150",
   "toolQualifications": [
     {
       "provider": "evren",
       "route": "default",
       "model": "deepseek-v4.1-flash",
-      "sourceCommit": "b40399241e3ace0ed4da97a77112ba4de9788d81"
+      "sourceCommit": "4e13833d2573cc7da1cd71b02e7fcc61a6079bec"
     }
   ],
   "providers": [
@@ -917,7 +917,7 @@
             "context_tokens": 1048576,
             "max_output_tokens": 393216
           },
-          "name": "DeepSeek Flash",
+          "name": "DeepSeek V4.1 Flash",
           "reasoning": {
             "effortValues": [
               "none",

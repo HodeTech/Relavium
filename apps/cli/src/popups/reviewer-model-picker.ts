@@ -10,7 +10,7 @@
  *
  * Pure: the rows from the catalog entries and what the host knows. Every string a catalog or a provider wrote is scrubbed, as in the `/models` popup.
  */
-import type { ModelCatalogEntry } from '@relavium/llm';
+import type { EndpointKind, ModelCatalogEntry } from '@relavium/llm';
 import { REVIEWER_SESSION_MODEL, type LlmProviderId } from '@relavium/shared';
 
 import {
@@ -31,6 +31,8 @@ export interface ReviewerModelPickerInput {
   readonly entries: readonly ModelCatalogEntry[];
   /** The provider in play: the chat's, or the one new chats start on. */
   readonly provider: LlmProviderId;
+  readonly endpointKind: EndpointKind | undefined;
+  readonly reviewedRoute?: boolean;
   /** The model the reviewer uses while `session` is chosen: the chat's, or the default of new chats. `undefined`: none is set. */
   readonly sessionModel: string | undefined;
   /** `[reviewer].model` as saved: `session` or a catalog id. */
@@ -66,6 +68,8 @@ export function reviewerModelPicker(input: ReviewerModelPickerInput): ReviewerMo
     validateReviewerModel({
       configured: modelId,
       session: { provider, model: session },
+      endpointKind: input.endpointKind,
+      reviewedRoute: input.reviewedRoute === true,
       // Settings is the operator's own surface: whether THIS chat's model is the operator's is decided when the chat is built.
       origin: 'operator',
       hasKey: () => keyed,

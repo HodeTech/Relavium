@@ -34,12 +34,20 @@ interface AttachedServer {
   readonly target: McpAttachmentTarget;
   readonly client: McpClient;
   readonly available: () => ReadonlySet<string>;
+  readonly observedTools: () => ReadonlySet<string> | undefined;
   readonly refresh: (signal: AbortSignalLike) => Promise<void>;
+}
+
+export interface McpAttachmentObservation {
+  readonly server: string;
+  readonly tools?: number;
 }
 
 export interface AttachedMcpClient extends McpClient {
   /** The live checked tool subset that may be offered for a new turn. */
   availableToolIds(): ReadonlySet<string>;
+  /** Diagnostics only. Never checks persistent authority or starts a discovery request. */
+  readonly attachmentObservations: () => readonly McpAttachmentObservation[];
   refreshToolDiscovery(signal: AbortSignalLike): Promise<void>;
 }
 
@@ -155,20 +163,27 @@ async function openAttachedServer(
     let ids = revalidate(discovery);
     if (ids.size === 0) return undefined;
     const hidden = new Set<string>();
+    let observed: ReadonlySet<string> | undefined = ids;
     const available = (): ReadonlySet<string> => {
       if (
         discovery === undefined ||
         live.readDiscovery?.(target.id) !== discovery ||
         !sameAuthority()
-      )
+      ) {
+        observed = undefined;
         return hidden;
+      }
       try {
         const retired = new Set(retirement.read());
-        return retired.size === 0 ? ids : new Set([...ids].filter((id) => !retired.has(id)));
+        observed = retired.size === 0 ? ids : new Set([...ids].filter((id) => !retired.has(id)));
+        return observed;
       } catch {
+        observed = undefined;
         return hidden;
       }
     };
+    const observedTools = () =>
+      live.readDiscovery?.(target.id) === discovery ? observed : undefined;
     const refresh = async (signal: AbortSignalLike) => {
       if (signal.aborted || !sameAuthority() || live.readDiscovery?.(target.id) === discovery)
         return;
@@ -177,6 +192,7 @@ async function openAttachedServer(
       const current = revalidate(next);
       ids = new Set([...ids].filter((id) => current.has(id)));
       discovery = next;
+      observed = ids;
     };
     const definitions = live.toolDefs.filter((tool) => ids.has(tool.id));
     const allowedDefinitions = new Map(definitions.map((tool) => [tool.id, tool]));
@@ -219,7 +235,7 @@ async function openAttachedServer(
       },
     };
     accepted = true;
-    return { client, target, available, refresh };
+    return { client, target, available, observedTools, refresh };
   } finally {
     if (!accepted) await closePreparedMcp(live, connect.onCloseError, connect.budget);
   }
@@ -307,6 +323,13 @@ export async function connectAttachedMcp(
       new Set(
         connected.flatMap(({ available }) => [...available()].filter((id) => !collisions.has(id))),
       ),
+    attachmentObservations: () =>
+      connected.map(({ target, observedTools }) => {
+        const ids = observedTools();
+        return ids === undefined
+          ? { server: target.id }
+          : { server: target.id, tools: [...ids].filter((id) => !collisions.has(id)).length };
+      }),
     async refreshToolDiscovery(signal) {
       await Promise.all(
         connected.map(async ({ refresh }) => {

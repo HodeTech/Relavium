@@ -145,7 +145,11 @@ export class PrivateDraftStore {
 
   keep(receipt: PrivateDraftReceipt): void {
     this.#assertWrite();
-    if (receipt.draft.reviewOnly !== true || !receipt.draft.generated)
+    if (
+      receipt.draft.reviewOnly !== true ||
+      !receipt.draft.generated ||
+      receipt.draft.catalogBindings !== undefined
+    )
       throw new CliError('invalid_invocation', 'Keep requires a current reviewed private draft.');
     const draft = RECORD.parse({
       id: receipt.id,

@@ -36,6 +36,7 @@ const input = (
     configured: 'session',
     session: { provider: 'anthropic', model: 'small' },
     origin: 'operator',
+    endpointKind: 'official',
     hasKey: () => true,
     lookup: (id) => rows[id],
     acceptsTemperature: () => true,
@@ -85,6 +86,16 @@ describe('a model that can be the reviewer', () => {
 });
 
 describe('the reasons a model cannot be the reviewer, in order', () => {
+  it.each(['custom', undefined] as const)(
+    'route_unqualified: the actual endpoint is %s',
+    (endpointKind) => {
+      expect(validateReviewerModel(input({ endpointKind }))).toEqual({
+        ok: false,
+        reason: 'route_unqualified',
+      });
+    },
+  );
+
   it('model_unknown: the catalog has no such id', () => {
     expect(validateReviewerModel(input({ configured: 'nope' }))).toEqual({
       ok: false,

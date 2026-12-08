@@ -27,6 +27,7 @@ describe('direct authoring request', () => {
     ['Bir iş akışı hazırla.', 'workflow'],
     ['Projeye bir agent oluştur.', 'agent'],
     ['Create a project agent for summaries.', 'agent'],
+    ['Projeye bir agent oluştur. 3 araç çağrısı yapsın.', 'agent'],
   ] as const)('recognizes a creation request without rewriting it: %s', (description, kind) => {
     expect(directAuthoringRequest(description)).toEqual({ kind, description });
   });
@@ -64,6 +65,11 @@ describe('direct authoring request', () => {
     'Bir workflow oluştur. Oluşturma ve bekle.',
     'Bir workflow oluştur. Oluşturma çünkü henüz hazır değilim.',
     'Run my existing workflow.',
+    'benim için bir agent oluşturur musun? 3 tool call yapsın. birşey deneyeceğim',
+    'Bir agent oluşturur musun? 3 araç çağrısı yapsın.',
+    'Benim için geçici bir agent oluştur.',
+    'Bir alt agent oluştur.',
+    'Create a temporary agent for this task.',
     'Here is a report. Create a workflow.',
     '> Create a workflow.',
     '/author',

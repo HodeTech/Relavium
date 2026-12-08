@@ -41,6 +41,7 @@ function pick(over: Partial<ReviewerModelPickerInput> = {}) {
   return reviewerModelPicker({
     entries: [entry(PRO), entry(LIVE), entry(FLASH), entry(HAIKU), entry(FLASH_LITE)],
     provider: 'gemini',
+    endpointKind: 'official',
     sessionModel: FLASH,
     configured: 'session',
     scope: 'chat',
@@ -83,6 +84,17 @@ describe('the models offered', () => {
     const heading = rows.findIndex((row) => row.section === true);
     expect(heading).toBeGreaterThan(rows.findIndex((row) => row.id === LIVE));
     expect(heading).toBeLessThan(rows.findIndex((row) => row.id === PRO));
+  });
+
+  it('reports an unqualified recipient for both session and explicit models', () => {
+    const { rows } = pick({ endpointKind: 'custom' });
+    expect(rows.find((row) => row.id === FLASH_LITE)).toMatchObject({
+      enabled: false,
+      reason: REVIEWER_UNAVAILABLE_TEXT.route_unqualified,
+    });
+    expect(rows.find((row) => row.id === REVIEWER_SESSION_ROW)?.detail).toContain(
+      REVIEWER_UNAVAILABLE_TEXT.route_unqualified,
+    );
   });
 
   it('say that a model is not on the person’s key, and that a provider with no key has none to offer', () => {

@@ -1,14 +1,19 @@
+import { McpAuthorityDatabaseError } from '@relavium/db';
+
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { wrapRows, type PopupContent } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { openMcpAttachmentEditor } from './mcp-attachment-editor.js';
 import { openMcpRegistrationEditor } from './mcp-registration-editor.js';
 import { scrubPopupText } from './popup-text.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, startPopupWork, type PopupWorkOwner } from './popup-work.js';
 import type { SettingsOpenRequest } from './settings-port.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
 const REFRESH = 'refresh';
 const OVERVIEW = 'overview';
+const PREVIOUS_PAGE = 'previous-page';
+const NEXT_PAGE = 'next-page';
 const LIST = 0;
 const ACTIONS = 1;
 const DETAIL = 2;
@@ -32,10 +37,32 @@ function report(lines: readonly string[]): PopupContent {
   };
 }
 
+function startMcpPopupWork(
+  owner: PopupWorkOwner | undefined,
+  signal: AbortSignal,
+  operation: () => Promise<void>,
+  failed: (error: unknown) => void,
+): void {
+  startPopupWork(
+    owner,
+    async () => {
+      try {
+        await operation();
+      } catch (error) {
+        // The invocation owner observes rejections before the popup's failure callback runs.
+        if (signal.aborted && Object.is(error, signal.reason)) return;
+        if (!(error instanceof McpAuthorityDatabaseError)) throw error;
+        failed(error);
+      }
+    },
+    failed,
+  );
+}
+
 export function openMcpManagement(
   request: SettingsOpenRequest,
   parent?: PopupContext,
-  reopenAt?: string,
+  reopenAt?: McpRegistrationSelection,
 ): PopupOpenResult {
   const { host, origin, port } = request;
   const read = port.operator?.mcp;
@@ -45,55 +72,207 @@ export function openMcpManagement(
   const prepareTest = parent === undefined ? port.operator?.mcpTest : undefined;
   const prepare = parent === undefined ? port.operator?.mcpPrepare : undefined;
   if (read === undefined) return { opened: false, reason: 'closed' };
-  let items: Awaited<ReturnType<typeof read>> = [];
+  type ManagementPage = Awaited<ReturnType<typeof read>>;
+  let items: ManagementPage['registrations'] = [];
+  let offset = 0;
+  let previousOffset: number | undefined;
+  let nextOffset: number | undefined;
   type Item = (typeof items)[number];
   let generation = 0;
-  let selected = reopenAt;
+  const idFor = (item: McpRegistrationSelection) => 'server/' + item.source + '/' + item.namespace;
+  let selected = reopenAt === undefined ? undefined : idFor(reopenAt);
   let testSignal: AbortController | undefined;
   let credentialPath: { item: Item; name: string } | undefined;
   let credential: Awaited<ReturnType<NonNullable<typeof prepareCredential>>> | undefined;
-  let preparedTest: Awaited<ReturnType<NonNullable<typeof prepareTest>>> | undefined;
+  let preparedTest:
+    | {
+        selection: McpRegistrationSelection;
+        test: Awaited<ReturnType<NonNullable<typeof prepareTest>>>;
+      }
+    | undefined;
+  let savedTest: McpRegistrationSelection | undefined;
   let withdrawal: { item: Item; attachment: Item['attachments'][number] } | undefined;
-  const idFor = (item: Item) => 'server/' + item.source + '/' + item.namespace;
-  const show = (context: PopupContext) => {
-    const version = ++generation;
+  const showActions = (context: PopupContext, item: Item) => {
+    if (item.registrationCollision !== undefined) {
+      const canRestrict =
+        prepare !== undefined &&
+        item.source === 'operator' &&
+        item.registrationCollision !== 'ambiguous';
+      context.setContent(
+        ACTIONS,
+        {
+          kind: 'list',
+          lead: item.serverId + ' · ' + item.source,
+          rows: [
+            { id: OVERVIEW, label: 'Connection details' },
+            ...(canRestrict && item.state !== 'disabled'
+              ? [{ id: 'disable', label: 'Disable registration' }]
+              : []),
+            ...(canRestrict ? [{ id: 'remove', label: 'Remove registration' }] : []),
+          ],
+        },
+        [],
+        'open',
+      );
+      return;
+    }
     context.setContent(
-      LIST,
-      { kind: 'loading', what: 'Reading local MCP registrations' },
+      ACTIONS,
+      {
+        kind: 'list',
+        lead: item.serverId,
+        rows: [
+          {
+            id: OVERVIEW,
+            label: 'Connection and discovery details',
+            detail:
+              item.lastCheck === 'never'
+                ? undefined
+                : 'Discovery ' +
+                  item.lastCheck +
+                  (item.tools === undefined
+                    ? ''
+                    : ` · ${item.tools} ${item.tools === 1 ? 'tool' : 'tools'}`),
+          },
+          ...(prepareTest === undefined ||
+          item.state === 'disabled' ||
+          item.needsCredentialRepair ||
+          item.namespace.startsWith('legacy/')
+            ? []
+            : [
+                {
+                  id: 'test',
+                  label: 'Test connection',
+                  effect: 'Discover tools without running them.',
+                },
+              ]),
+          ...(prepareCredential === undefined
+            ? []
+            : item.credentialNames.flatMap((name) => [
+                ...(item.state === 'disabled' || item.needsCredentialRepair
+                  ? []
+                  : [{ id: 'credential/store/' + name, label: 'Store or rotate ' + name }]),
+                ...(item.state === 'disabled' ||
+                item.needsCredentialRepair ||
+                item.transport !== 'sse'
+                  ? []
+                  : [
+                      {
+                        id: 'credential/path/' + name,
+                        label: 'Store with a separate SSE POST path',
+                      },
+                    ]),
+                { id: 'credential/remove/' + name, label: 'Withdraw ' + name },
+              ])),
+          ...(attach === undefined ||
+          item.state === 'disabled' ||
+          item.needsCredentialRepair ||
+          item.needsNamedEnvironment ||
+          item.transport !== 'stdio' ||
+          item.namespace.startsWith('legacy/')
+            ? []
+            : [{ id: 'attach', label: 'Attach tools to built-in chat' }]),
+          ...(prepare !== undefined && (item.source === 'workspace' || item.source === 'project')
+            ? [{ id: 'copy', label: 'Copy to operator registration' }]
+            : []),
+          ...(prepare === undefined || item.source !== 'operator'
+            ? []
+            : [
+                { id: 'edit', label: 'Edit connection' },
+                ...(item.state === 'disabled' &&
+                (item.needsCredentialRepair ||
+                  item.needsNamedEnvironment ||
+                  item.namespace.startsWith('legacy/'))
+                  ? []
+                  : [
+                      {
+                        id: item.state === 'disabled' ? 'enable' : 'disable',
+                        label:
+                          item.state === 'disabled'
+                            ? 'Enable registration'
+                            : 'Disable registration',
+                      },
+                    ]),
+                { id: 'remove', label: 'Remove registration' },
+              ]),
+          ...(detach === undefined
+            ? []
+            : item.attachments.map(({ scope, tools }) => ({
+                id: 'detach/' + scope,
+                label: 'Detach ' + scope + ' tools',
+                detail: String(tools) + ' selected',
+                effect: 'End this scoped attachment for new calls.',
+              }))),
+        ],
+      },
       [],
-      false,
+      'open',
     );
-    startPopupWork(
+  };
+  const show = (
+    context: PopupContext,
+    selection?: McpRegistrationSelection,
+    refreshActions = false,
+  ) => {
+    const version = ++generation;
+    const loading = { kind: 'loading' as const, what: 'Reading local MCP registrations' };
+    context.setContent(LIST, loading, [], false);
+    if (refreshActions) context.setContent(ACTIONS, loading, [], false);
+    startMcpPopupWork(
       port.workOwner,
+      context.signal,
       async () => {
         await macrotask();
-        const result = await read(context.signal);
         if (context.signal.aborted || version !== generation) return;
-        items = result;
+        const result = await read(context.signal, {
+          offset,
+          ...(selection === undefined ? {} : { selection }),
+        });
+        if (context.signal.aborted || version !== generation) return;
+        items = result.registrations;
+        offset = result.offset;
+        previousOffset = result.previousOffset;
+        nextOffset = result.nextOffset;
         context.setContent(
           LIST,
           {
             kind: 'list',
-            lead:
-              items.length === 0
+            lead: result.conflicted
+              ? 'MCP registration collision. Select an operator row to review repair.'
+              : items.length === 0
                 ? 'No MCP servers registered.'
-                : 'Filter by server, source or transport.',
-            initialRow: selected,
+                : result.total === items.length
+                  ? 'Filter by server, source or transport.'
+                  : `${offset + 1}–${offset + items.length} of ${result.total}. Filter this page.`,
+            initialRow: selected ?? (items[0] === undefined ? undefined : idFor(items[0])),
             rows: [
+              ...(previousOffset === undefined
+                ? []
+                : [{ id: PREVIOUS_PAGE, label: 'Previous page', pinned: true as const }]),
+              ...(nextOffset === undefined
+                ? []
+                : [{ id: NEXT_PAGE, label: 'Next page', pinned: true as const }]),
               ...items.map((item) => ({
                 id: idFor(item),
                 label: item.serverId,
-                detail: item.source + ' · ' + item.transport,
+                detail: [
+                  item.source,
+                  item.transport,
+                  item.state === 'disabled' ? 'disabled' : undefined,
+                  item.lastCheck === 'never' ? undefined : 'discovery ' + item.lastCheck,
+                  item.credential === 'none' ? undefined : item.credential.replaceAll('_', ' '),
+                  item.attachment === 'detached' ? undefined : item.attachment.replaceAll('_', ' '),
+                ]
+                  .filter((part) => part !== undefined)
+                  .join(' · '),
                 tag:
-                  item.state === 'disabled'
-                    ? 'disabled'
-                    : item.attachment === 'approved'
-                      ? 'attached'
-                      : item.lastCheck === 'complete'
-                        ? 'checked'
-                        : undefined,
+                  item.registrationCollision === 'ambiguous'
+                    ? 'duplicate name'
+                    : item.needsCredentialRepair
+                      ? 'repair connection'
+                      : undefined,
               })),
-              ...(prepare === undefined
+              ...(prepare === undefined || result.conflicted
                 ? []
                 : [{ id: 'add', label: 'Add MCP server', pinned: true as const }]),
               { id: REFRESH, label: 'Reload local records', pinned: true },
@@ -102,19 +281,27 @@ export function openMcpManagement(
           [],
           'open',
         );
+        if (refreshActions && context.stepIndex() === ACTIONS) {
+          const item = items.find((candidate) => idFor(candidate) === selected);
+          if (item === undefined) {
+            context.goToStep(LIST);
+            context.notify('This MCP registration is no longer available.');
+          } else showActions(context, item);
+        }
       },
       () => {
-        if (!context.signal.aborted && version === generation)
-          context.setContent(
-            LIST,
-            {
-              kind: 'list',
-              lead: 'Local MCP records could not be read.',
-              rows: [{ id: REFRESH, label: 'Retry', pinned: true }],
-            },
-            [],
-            'open',
-          );
+        if (context.signal.aborted || version !== generation) return;
+        context.setContent(
+          LIST,
+          {
+            kind: 'list',
+            lead: 'Local MCP records could not be read.',
+            rows: [{ id: REFRESH, label: 'Retry', pinned: true }],
+          },
+          [],
+          'open',
+        );
+        if (refreshActions && context.stepIndex() === ACTIONS) context.goToStep(LIST);
       },
     );
   };
@@ -134,8 +321,9 @@ export function openMcpManagement(
     );
     context.goToStep(CREDENTIAL);
     const version = ++generation;
-    startPopupWork(
+    startMcpPopupWork(
       port.workOwner,
+      context.signal,
       async () => {
         try {
           const prepared = await prepareCredential(
@@ -283,6 +471,7 @@ export function openMcpManagement(
             return;
           }
           if (mutation === 'test' && prepareTest !== undefined) {
+            const selection = { namespace: item.namespace, source: item.source };
             const version = ++generation;
             context.setContent(
               TEST,
@@ -291,28 +480,21 @@ export function openMcpManagement(
               false,
             );
             context.goToStep(TEST);
-            startPopupWork(
+            const controller = new AbortController();
+            testSignal = controller;
+            const signal = AbortSignal.any([context.signal, controller.signal]);
+            startMcpPopupWork(
               port.workOwner,
+              signal,
               async () => {
-                const test = await prepareTest(
-                  { namespace: item.namespace, source: item.source },
-                  context.signal,
-                );
-                if (
-                  context.signal.aborted ||
-                  context.stepIndex() !== TEST ||
-                  version !== generation
-                )
+                const test = await prepareTest(selection, signal);
+                if (signal.aborted || context.stepIndex() !== TEST || version !== generation)
                   return;
-                preparedTest = test;
+                preparedTest = { selection, test };
                 context.setContent(TEST, report(test.lines), [], 'review');
               },
               () => {
-                if (
-                  context.signal.aborted ||
-                  context.stepIndex() !== TEST ||
-                  version !== generation
-                )
+                if (signal.aborted || context.stepIndex() !== TEST || version !== generation)
                   return;
                 context.setContent(
                   TEST,
@@ -350,14 +532,34 @@ export function openMcpManagement(
               },
               prepare,
               port.workOwner,
-              () => {
+              (namespace) => {
                 context.goToStep(LIST);
-                show(context);
+                if (mutation === 'copy') {
+                  const selection = { namespace, source: 'operator' };
+                  selected = idFor(selection);
+                  show(context, selection);
+                } else show(context);
               },
             );
             return;
           }
           if (row?.id === OVERVIEW) {
+            if (item.registrationCollision !== undefined) {
+              context.setContent(
+                DETAIL,
+                report([
+                  item.serverId + ' · ' + item.source + ' · ' + item.transport,
+                  item.connection,
+                  item.registrationCollision === 'ambiguous'
+                    ? 'This file repeats the same name. Edit that file to choose which declaration to keep.'
+                    : item.source === 'operator'
+                      ? 'Disable this operator registration to restrict it. Remove or rename a conflicting registration to restore execution.'
+                      : 'Rename or remove the conflicting declaration in its source file.',
+                ]),
+              );
+              context.goToStep(DETAIL);
+              return;
+            }
             context.setContent(
               DETAIL,
               report([
@@ -368,6 +570,12 @@ export function openMcpManagement(
                 ...(item.tools === undefined ? [] : ['Discovered tools: ' + item.tools]),
                 'Credential: ' + item.credential.replaceAll('_', ' '),
                 'Chat attachment: ' + item.attachment.replaceAll('_', ' '),
+                ...(item.namespace.startsWith('legacy/')
+                  ? ['Review the saved registration name before testing or attaching.']
+                  : []),
+                ...(item.needsNamedEnvironment
+                  ? ['Use named environment references before enabling or attaching this server.']
+                  : []),
                 ...item.attachments.flatMap(({ scope, retiredToolIds }) =>
                   retiredToolIds.map((id) => `${scope} tool needs review: ${id}`),
                 ),
@@ -396,6 +604,18 @@ export function openMcpManagement(
           return;
         }
         if (row?.id === REFRESH) return show(context);
+        const page =
+          row?.id === PREVIOUS_PAGE
+            ? previousOffset
+            : row?.id === NEXT_PAGE
+              ? nextOffset
+              : undefined;
+        if (page !== undefined) {
+          selected = undefined;
+          offset = page;
+          show(context);
+          return;
+        }
         if (row?.id === 'add' && prepare !== undefined) {
           openMcpRegistrationEditor(
             context,
@@ -404,8 +624,9 @@ export function openMcpManagement(
             prepare,
             port.workOwner,
             (namespace) => {
-              selected = 'server/operator/' + namespace;
-              show(context);
+              const selection = { source: 'operator', namespace };
+              selected = idFor(selection);
+              show(context, selection);
             },
           );
           return;
@@ -413,68 +634,7 @@ export function openMcpManagement(
         const item = items.find((candidate) => idFor(candidate) === row?.id);
         if (item === undefined) return;
         selected = idFor(item);
-        context.setContent(ACTIONS, {
-          kind: 'list',
-          lead: item.serverId,
-          rows: [
-            { id: OVERVIEW, label: 'Connection and discovery details' },
-            ...(prepareTest === undefined ||
-            item.state === 'disabled' ||
-            item.namespace.startsWith('legacy/')
-              ? []
-              : [
-                  {
-                    id: 'test',
-                    label: 'Test connection',
-                    effect: 'Discover tools without running them.',
-                  },
-                ]),
-            ...(prepareCredential === undefined
-              ? []
-              : item.credentialNames.flatMap((name) => [
-                  ...(item.state === 'disabled'
-                    ? []
-                    : [{ id: 'credential/store/' + name, label: 'Store or rotate ' + name }]),
-                  ...(item.state === 'disabled' || item.transport !== 'sse'
-                    ? []
-                    : [
-                        {
-                          id: 'credential/path/' + name,
-                          label: 'Store with a separate SSE POST path',
-                        },
-                      ]),
-                  { id: 'credential/remove/' + name, label: 'Withdraw ' + name },
-                ])),
-            ...(attach === undefined ||
-            item.state === 'disabled' ||
-            item.transport !== 'stdio' ||
-            item.namespace.startsWith('legacy/')
-              ? []
-              : [{ id: 'attach', label: 'Attach tools to built-in chat' }]),
-            ...(prepare !== undefined && (item.source === 'workspace' || item.source === 'project')
-              ? [{ id: 'copy', label: 'Copy to operator registration' }]
-              : []),
-            ...(prepare === undefined || item.source !== 'operator'
-              ? []
-              : [
-                  { id: 'edit', label: 'Edit connection' },
-                  {
-                    id: item.state === 'disabled' ? 'enable' : 'disable',
-                    label:
-                      item.state === 'disabled' ? 'Enable registration' : 'Disable registration',
-                  },
-                  { id: 'remove', label: 'Remove registration' },
-                ]),
-            ...(detach === undefined
-              ? []
-              : item.attachments.map(({ scope, tools }) => ({
-                  id: 'detach/' + scope,
-                  label: 'Detach ' + scope + ' tools',
-                  detail: String(tools) + ' selected',
-                  effect: 'End this scoped attachment for new calls.',
-                }))),
-          ],
-        });
+        showActions(context, item);
         context.goToStep(ACTIONS);
       },
       chord: (context) => {
@@ -483,7 +643,8 @@ export function openMcpManagement(
           credential = undefined;
           if (prepared.maskedInput) {
             const reopen = (message: string) => {
-              const opened = openMcpManagement(request, undefined, selected);
+              const selection = items.find((item) => idFor(item) === selected);
+              const opened = openMcpManagement(request, undefined, selection);
               if (opened.opened) opened.context.notify(message);
               else port.announce(message);
             };
@@ -513,20 +674,24 @@ export function openMcpManagement(
             [],
             false,
           );
-          startPopupWork(
+          startMcpPopupWork(
             port.workOwner,
+            context.signal,
             async () => {
               const result = await prepared.publish(context.signal);
-              if (context.signal.aborted) return;
-              context.goToStep(LIST);
-              show(context);
-              context.notify(
+              const message =
                 result === 'cancelled'
                   ? 'MCP credential change cancelled.'
                   : result === 'cleanup_pending'
                     ? 'MCP credential withdrawn. Keychain cleanup is pending.'
-                    : 'MCP credential updated.',
-              );
+                    : 'MCP credential updated.';
+              if (context.signal.aborted) {
+                port.announce(message);
+                return;
+              }
+              context.goToStep(LIST);
+              show(context);
+              context.notify(message);
             },
             () => {
               if (!context.signal.aborted && context.stepIndex() === CREDENTIAL)
@@ -541,7 +706,7 @@ export function openMcpManagement(
           return;
         }
         if (context.stepIndex() === TEST && preparedTest !== undefined) {
-          const test = preparedTest;
+          const { selection, test } = preparedTest;
           preparedTest = undefined;
           context.setContent(
             TEST_RESULT,
@@ -553,11 +718,13 @@ export function openMcpManagement(
           const controller = new AbortController();
           testSignal = controller;
           const signal = AbortSignal.any([context.signal, controller.signal]);
-          startPopupWork(
+          startMcpPopupWork(
             port.workOwner,
+            signal,
             async () => {
               const outcome = await test.run(signal);
               if (signal.aborted || context.stepIndex() !== TEST_RESULT) return;
+              if (outcome.cached) savedTest = selection;
               context.setContent(
                 TEST_RESULT,
                 report([
@@ -598,8 +765,9 @@ export function openMcpManagement(
           [],
           false,
         );
-        startPopupWork(
+        startMcpPopupWork(
           port.workOwner,
+          context.signal,
           async () => {
             await detach(
               {
@@ -610,7 +778,10 @@ export function openMcpManagement(
               },
               context.signal,
             );
-            if (context.signal.aborted) return;
+            if (context.signal.aborted) {
+              port.announce('MCP tools detached.');
+              return;
+            }
             show(context);
             context.notify('MCP tools detached.');
           },
@@ -621,18 +792,23 @@ export function openMcpManagement(
           },
         );
       },
-      stepChanged: (_context, from) => {
+      stepChanged: (context, from, to) => {
         if (from === CREDENTIAL_PATH) credentialPath = undefined;
         if (from === CREDENTIAL) credential = undefined;
         if (from === WITHDRAW) withdrawal = undefined;
         if (from === TEST) preparedTest = undefined;
-        if (from === TEST_RESULT) {
+        if (from === TEST || from === TEST_RESULT) {
           testSignal?.abort();
           testSignal = undefined;
+        }
+        if (from === TEST_RESULT) {
+          const selection = savedTest;
+          savedTest = undefined;
+          if (selection !== undefined && to === ACTIONS) show(context, selection, true);
         }
       },
     },
   );
-  if (opened.opened) show(opened.context);
+  if (opened.opened) show(opened.context, reopenAt);
   return opened;
 }

@@ -8,7 +8,6 @@ import {
   type EffectCorrelation,
   type EffectDispatchPort,
   type EffectResumePort,
-  type EffortGateResult,
   type ExecutionHost,
   type FsScopeTier,
   type McpCapability,
@@ -17,10 +16,20 @@ import {
   WorkflowEngine,
   type WorkflowEngineDeps,
 } from '@relavium/core';
-import { effortTiersFor, type PricingOverlay } from '@relavium/llm';
-import type { MediaBilledModality, MediaCostEstimate, MediaSurface } from '@relavium/shared';
+import {
+  acceptedTiers,
+  catalogModel,
+  reasoningWithheldByCap,
+  type PricingOverlay,
+} from '@relavium/llm';
+import {
+  isBuiltInLlmProviderId,
+  type MediaBilledModality,
+  type MediaCostEstimate,
+  type MediaSurface,
+} from '@relavium/shared';
 
-import { effortWithheldNote, reasoningWithheldByCapFor } from '../chat/effort-notice.js';
+import { effortWithheldNote } from '../chat/effort-notice.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { hostAbortController, hostDeadlineTimer, hostSleep } from '../process/sleep.js';
 import { createCliHost } from './host.js';
@@ -188,20 +197,37 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   const agent: AgentRunnerDeps = {
     resolveProvider: providers.resolveProvider,
     keyFor: providers.keyFor,
-    // ADR-0071 §6: the host projects WHICH TIERS the model accepts, not merely whether it reasons. `gpt-5.4-pro`
-    // reasons and rejects `low`; the boolean this replaced said `true` and let that straight through to a 400.
-    // The seam's `effortTiersFor` IS the projection — passed by reference, so the workflow path and the chat path
-    // gate on one function rather than on two copies of it that happen to agree today.
-    resolveEffortTiers: effortTiersFor,
-    // A budget-shaped model can accept a tier yet still have the adapter drop thinking when the node's `max_tokens`
-    // leaves no room for its budget floor (review M6). The catalog-backed check surfaces that as a `capped` verdict.
-    withheldByCap: reasoningWithheldByCapFor,
+    // Use the exact reviewed deployment for portable models and provider-qualified metadata for official ones.
+    resolveEffortTiers: (model, provider) => {
+      if (!isBuiltInLlmProviderId(provider.id)) {
+        const deployment = providers.inspectModelDeployment?.(provider.id, model);
+        return deployment === undefined
+          ? undefined
+          : new Set(providers.inspectModelEffort?.(deployment));
+      }
+      if (provider.customEndpoint === true) return undefined;
+      return acceptedTiers(provider.id, catalogModel(model, provider.id)?.reasoning);
+    },
+    withheldByCap: (model, tier, maxTokens, provider) => {
+      if (
+        !isBuiltInLlmProviderId(provider.id) ||
+        provider.customEndpoint === true ||
+        tier === 'off'
+      )
+        return false;
+      const reasoning = catalogModel(model, provider.id)?.reasoning;
+      return (
+        reasoning !== undefined && reasoningWithheldByCap(provider.id, reasoning, tier, maxTokens)
+      );
+    },
     // …and when it withholds, the author hears about it. See {@link BuildEngineOptions.onEffortWithheld}.
     ...(options.onEffortWithheld === undefined
       ? {}
       : {
-          onEffortWithheld: (result: EffortGateResult, model: string) => {
-            options.onEffortWithheld?.(effortWithheldNote(result, model, options.noticeSurface));
+          onEffortWithheld: (result, model, provider) => {
+            options.onEffortWithheld?.(
+              effortWithheldNote(result, model, options.noticeSurface, provider),
+            );
           },
         }),
     registry,

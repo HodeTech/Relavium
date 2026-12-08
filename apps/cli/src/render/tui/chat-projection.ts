@@ -132,11 +132,22 @@ export function providerLimitNotice(message?: string): string {
   return 'The provider reported a usage limit.';
 }
 
+function hasUnconfirmedProviderOutcome(code: string | undefined, message?: string): boolean {
+  return (
+    (code === 'provider_unavailable' &&
+      message === 'The provider did not confirm the request outcome.') ||
+    (code === 'provider_rate_limit' &&
+      message ===
+        'The provider reported a request limit. The request outcome could not be confirmed.')
+  );
+}
+
 /**
  * A one-line per-turn summary: counts/codes and selected diagnostic families, with tool denials protected
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
  */
 export function formatTurnSummary(summary: TurnSummary): string {
+  const unconfirmed = hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
   let reason = '';
   if (summary.errorMessage !== undefined) {
     reason =
@@ -150,6 +161,11 @@ export function formatTurnSummary(summary: TurnSummary): string {
   } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
     // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
     head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
+  } else if (unconfirmed) {
+    head =
+      summary.errorCode === 'provider_rate_limit'
+        ? 'Provider rate limit · request outcome unconfirmed'
+        : 'Provider request outcome unconfirmed';
   } else if (summary.errorCode === 'provider_rate_limit') {
     head = `error: provider_rate_limit — ${providerLimitNotice(summary.errorMessage)}`;
   } else if (
@@ -190,7 +206,12 @@ export function formatTurnSummary(summary: TurnSummary): string {
     // The producing model (2.5.H) — present ONLY on a within-turn failover (the view-model omits it when it equals
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
-    formatTokens(summary.tokensUsed),
+    unconfirmed && summary.tokensUsed.input === 0 && summary.tokensUsed.output === 0
+      ? 'token usage unconfirmed'
+      : formatTokens(summary.tokensUsed),
+    unconfirmed && (summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
+      ? 'usage incomplete'
+      : undefined,
     // `↑` is net of cache, so a turn that reused a cached prefix would read as a tiny request; say what share came from it.
     summary.cache === undefined ? undefined : formatCacheShare(summary.cache),
     // The time the SYSTEM took: a wait on an approval card is the person's, shown on its own.
@@ -240,20 +261,15 @@ export function errorRecoveryHint(
     'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap'
   >,
 ): string | undefined {
+  if (hasUnconfirmedProviderOutcome(code, message))
+    return 'The provider may have processed the request. Check its request history if available before sending again.';
   switch (code) {
     case 'provider_rate_limit':
       if (message === 'The provider reported a credit or account usage limit.')
         return 'Check Account usage under Providers on the Home. Add credit, wait for the provider’s reset, or switch model with /models.';
-      if (
-        message ===
-        'The provider reported a request limit. The request outcome could not be confirmed.'
-      )
-        return 'Check your provider’s request history before sending again. The request may have completed.';
       return 'Check the provider’s usage limit, credit balance or reset time. The session is still active.';
     case 'provider_unavailable':
-      if (message === 'The provider did not confirm the request outcome.')
-        return 'Check your provider’s request history before sending again. The request may have completed.';
-      return 'The provider was unavailable — Relavium tried the fallback chain. The session is still active; try again.';
+      return 'Check the provider connection or choose another model in /models. The session is still active.';
     case 'provider_auth':
       return 'Provider authentication failed — check the API key, or unlock the OS keychain if it locked mid-session. The session is still active; fix the key from the Home (/providers) and resend.';
     case 'content_filter':

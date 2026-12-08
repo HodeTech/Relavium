@@ -1,7 +1,7 @@
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
-import { fingerprint, isMcpConsentDigest } from '../engine/mcp-consent.js';
+import { fingerprint, isMcpConsentDigest, StdioResolutionError } from '../engine/mcp-consent.js';
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { currentMcpAttachmentTarget, prepareMcpStdioTestTarget } from '../mcp/attachment-target.js';
@@ -12,7 +12,8 @@ import {
   mcpNetworkAuthorization,
   readMcpNetworkTarget,
 } from '../mcp/network-custody.js';
-import { readMcpRegistrations } from '../mcp/registrations.js';
+import { hasUnsafeMcpRegistrationFields } from '../mcp/registration-field-safety.js';
+import { mcpRegistrationSelectionNamespace, readMcpRegistrations } from '../mcp/registrations.js';
 import { testMcpConnection } from '../mcp/test-connection.js';
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
@@ -73,6 +74,15 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
       return report(
         { status: 'refused', reason: 'registration_unavailable' },
         'Choose an enabled MCP registration from the local list.',
+        EXIT_CODES.invalidInvocation,
+      );
+    if (
+      mcpRegistrationSelectionNamespace(entry.registration.name).startsWith('legacy/') ||
+      hasUnsafeMcpRegistrationFields(entry.registration, { allowLiteralEnvironment: true })
+    )
+      return report(
+        { status: 'refused', reason: 'credential_fields', transport: entry.registration.transport },
+        'Review the registration name and replace credential values with named MCP secret references.',
         EXIT_CODES.invalidInvocation,
       );
     const tty =
@@ -247,6 +257,16 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
             transport: entry.registration.transport,
           },
           'Review the stdio program or supply its exact consent digest before testing.',
+          EXIT_CODES.invalidInvocation,
+        );
+      if (error instanceof StdioResolutionError)
+        return report(
+          {
+            status: 'refused',
+            reason: 'stdio_unavailable',
+            transport: entry.registration.transport,
+          },
+          'Review the local MCP executable and working directory.',
           EXIT_CODES.invalidInvocation,
         );
       if (!(error instanceof CliError)) throw error;

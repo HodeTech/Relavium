@@ -60,10 +60,7 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       cwd: options.cwd,
       projectConfigDir: options.projectConfigDir,
       operatorHomeDir: options.homeDir,
-      chat:
-        child.maxCostMicrocents === undefined
-          ? options.chat
-          : { ...options.chat, maxCostMicrocents: child.maxCostMicrocents },
+      chat: { ...options.chat, maxCostMicrocents: child.maxCostMicrocents },
       providers: options.providers,
       now: options.now,
       uuid: options.uuid,

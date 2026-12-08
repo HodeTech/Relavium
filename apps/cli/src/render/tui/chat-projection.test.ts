@@ -45,6 +45,24 @@ describe('chat-projection', () => {
   );
 
   describe('formatTurnSummary', () => {
+    it.each([
+      ['provider_unavailable', 'The provider did not confirm the request outcome.'],
+      [
+        'provider_rate_limit',
+        'The provider reported a request limit. The request outcome could not be confirmed.',
+      ],
+    ])('shows uncertainty instead of zero usage for %s', (errorCode, errorMessage) => {
+      const summary = { stopReason: 'error', errorCode, errorMessage } as const;
+      const empty = formatTurnSummary({ ...summary, tokensUsed: { input: 0, output: 0 } });
+      expect(empty).toMatch(/outcome unconfirmed/iu);
+      expect(empty).toContain('token usage unconfirmed');
+      expect(empty).not.toContain('↑0');
+      const partial = formatTurnSummary({ ...summary, tokensUsed: { input: 16, output: 4 } });
+      expect(partial).toContain('↑16 ↓4');
+      expect(partial).toContain('usage incomplete');
+      expect(errorRecoveryHint(errorCode, errorMessage)).toContain('request history if available');
+    });
+
     it('renders the stop reason, the token counts, and the duration for a successful turn', () => {
       const line = formatTurnSummary({
         stopReason: 'stop',
@@ -290,6 +308,11 @@ describe('chat-projection', () => {
   });
 
   describe('errorRecoveryHint (2.5.H actionable error taxonomy)', () => {
+    it('offers repair without claiming a fallback was attempted', () => {
+      expect(errorRecoveryHint('provider_unavailable')).toContain('/models');
+      expect(errorRecoveryHint('provider_unavailable')).not.toMatch(/fallback|retry/iu);
+    });
+
     // The codes that deliberately get NO unconditional hint — user-initiated or WorkflowEngine-only (not
     // chat-reachable). `validation` is MESSAGE-conditional (only the context-overflow shape, covered by the
     // heuristic test below). Every OTHER `ErrorCode` MUST have a session-survives hint; deriving from ERROR_CODES

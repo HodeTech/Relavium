@@ -201,17 +201,37 @@ export function checkAuthoredWorkflowToolArms(definition: WorkflowDefinition): v
   preflightInvocation(() => validateWorkflowToolArms(definition, { unwired: CLI_WORKFLOW_ARMS }));
 }
 
+type CurrentAuthoredRoute = (
+  ...coordinates: Parameters<NonNullable<AuthoringFacts['routeStatus']>>
+) => boolean;
+
+function withCurrentRouteAdvisories(
+  facts: AuthoringFacts,
+  current?: CurrentAuthoredRoute,
+): AuthoringFacts {
+  if (current === undefined) return facts;
+  return {
+    ...facts,
+    routeStatus: (provider, model) =>
+      current(provider, model) ? undefined : facts.routeStatus?.(provider, model),
+  };
+}
+
 /** Common static validation. Keep shell input admission ahead of capability refusals. */
 export function checkAuthoredWorkflow(
   definition: WorkflowDefinition,
   homeDir: string,
   customEndpoint?: AuthoringFacts['customEndpoint'],
+  currentRoute?: CurrentAuthoredRoute,
 ): readonly WorkflowIssue[] {
   return preflightInvocation(() => {
     const validate = (facts: AuthoringFacts) =>
       validateAuthoredWorkflow(
         definition,
-        customEndpoint === undefined ? facts : { ...facts, customEndpoint },
+        withCurrentRouteAdvisories(
+          customEndpoint === undefined ? facts : { ...facts, customEndpoint },
+          currentRoute,
+        ),
       );
     return definition.workflow.nodes.some((node) => node.type === 'agent')
       ? withAuthoringFacts(homeDir, validate)
@@ -223,9 +243,13 @@ export function prepareAuthoredWorkflow(
   definition: WorkflowDefinition,
   source: string,
   homeDir: string,
+  currentRoute?: CurrentAuthoredRoute,
 ): ResolvedWorkflowAgents & { readonly advisories: readonly WorkflowIssue[] } {
   const resolved = resolveAuthoredWorkflow(definition, source, homeDir);
-  return { ...resolved, advisories: checkAuthoredWorkflow(resolved.definition, homeDir) };
+  return {
+    ...resolved,
+    advisories: checkAuthoredWorkflow(resolved.definition, homeDir, undefined, currentRoute),
+  };
 }
 
 /** The publication plan owns inlined, fully checked bytes, not later reads of dependency paths. */
@@ -233,6 +257,7 @@ export function prepareAuthoredDocument(
   parsed: ParsedAuthored,
   source: string,
   homeDir: string,
+  currentRoute?: CurrentAuthoredRoute,
 ): {
   readonly parsed: ParsedAuthored;
   readonly advisories: readonly WorkflowIssue[];
@@ -240,11 +265,13 @@ export function prepareAuthoredDocument(
 } {
   if (parsed.kind === 'agent') {
     const advisories = preflightInvocation(() =>
-      withAuthoringFacts(homeDir, (facts) => validateAuthoredAgent(parsed.definition, facts)),
+      withAuthoringFacts(homeDir, (facts) =>
+        validateAuthoredAgent(parsed.definition, withCurrentRouteAdvisories(facts, currentRoute)),
+      ),
     );
     return { parsed, advisories };
   }
-  const prepared = prepareAuthoredWorkflow(parsed.definition, source, homeDir);
+  const prepared = prepareAuthoredWorkflow(parsed.definition, source, homeDir, currentRoute);
   return {
     parsed: { ...parsed, definition: prepared.definition },
     advisories: prepared.advisories,

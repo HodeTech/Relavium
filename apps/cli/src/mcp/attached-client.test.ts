@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +17,7 @@ import { McpAuthorityDatabaseError } from '@relavium/db';
 
 import {
   globalConfigPath,
+  McpRegistrationCredentialFieldsError,
   McpRegistrationRestrictedError,
   prepareMcpRegistration,
 } from '../config/write.js';
@@ -101,7 +110,7 @@ describe.skipIf(process.platform === 'win32')(
           state: 'approved',
           current: true,
         });
-        expect((await readMcpManagementView(context))[0]).toMatchObject({
+        expect((await readMcpManagementView(context)).registrations[0]).toMatchObject({
           attachment: 'repair_required',
         });
         const consentGate = vi.fn(() => Promise.resolve(new Map([[operator.id, operator.spawn]])));
@@ -117,6 +126,51 @@ describe.skipIf(process.platform === 'win32')(
           state: 'approved',
           current: true,
         });
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
+    it('keeps approval withdrawable when the reviewed executable is no longer present', async () => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-missing-executable-'));
+      try {
+        const context = { home, cwd: home };
+        const command = join(home, 'local-program');
+        writeFileSync(command, '#!/bin/sh\n', { mode: 0o700 });
+        prepareMcpRegistration(context, {
+          action: 'add',
+          registration: { name: 'local', transport: 'stdio', command },
+        }).publish();
+        const [entry] = readMcpRegistrations(context);
+        if (entry === undefined) throw new Error('Missing registration.');
+        const target = await prepareMcpAttachmentTarget(context, entry, 'operator');
+        if (target === undefined) throw new Error('Missing review target.');
+        const revision = approveMcpAttachment(
+          target,
+          {
+            identity: {
+              protocolVersion: '2025-11-25',
+              peerVersion: 'fixture',
+              toolListRevision: 0,
+            },
+            tools: [{ name: 'read', inputSchema: { type: 'object' } }],
+          },
+          ['mcp_local_read'],
+          undefined,
+          () => undefined,
+        );
+        unlinkSync(command);
+
+        const { registrations } = await readMcpManagementView(context);
+        expect(registrations).toMatchObject([
+          {
+            attachment: 'review_required',
+            attachments: [{ scope: 'operator', revision, state: 'review_required' }],
+          },
+        ]);
+        withdrawMcpAttachment(context, 'local', 'operator', revision, () => undefined);
+        expect(inspectMcpAttachment(context, 'local', 'operator')?.state).toBe('withdrawn');
       } finally {
         rmSync(home, { recursive: true, force: true });
       }
@@ -167,7 +221,7 @@ describe.skipIf(process.platform === 'win32')(
         const owner = { assertAdmitting: () => undefined, native };
         const selection = { source: 'operator', namespace: 'legacy' };
         await expect(prepareMcpConnectionReview(context, selection, owner)).rejects.toThrow(
-          'This local program could not be prepared for managed consent.',
+          McpRegistrationCredentialFieldsError,
         );
         await expect(
           prepareMcpAttachmentReview(context, selection, 'operator', owner),
@@ -231,6 +285,7 @@ describe.skipIf(process.platform === 'win32')(
           const attached = await connectAttachedMcp(context, options);
           if (attached === undefined) throw new Error('Missing approved discovery.');
           try {
+            expect(attached.attachmentObservations()).toEqual([{ server: target.id, tools: 2 }]);
             expect(attached.availableToolIds()).toEqual(
               new Set(['mcp_fixture_echo', 'mcp_fixture_add']),
             );
@@ -254,7 +309,9 @@ describe.skipIf(process.platform === 'win32')(
             expect(currentMcpAttachmentTarget(target)).toBe(true);
             writeFileSync(trigger, 'fixture');
             await expect.poll(() => attached.availableToolIds()).toEqual(new Set());
+            expect(attached.attachmentObservations()).toEqual([{ server: target.id }]);
             await attached.refreshToolDiscovery(new AbortController().signal);
+            expect(attached.attachmentObservations()).toEqual([{ server: target.id, tools: 1 }]);
             expect(attached.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));
             await expect(
               attached.capability.call({ server: target.id, tool: 'add', args: { a: 1, b: 2 } }),
@@ -268,7 +325,7 @@ describe.skipIf(process.platform === 'win32')(
             } finally {
               await reopened.close();
             }
-            const local = (await readMcpManagementView(context)).find(
+            const local = (await readMcpManagementView(context)).registrations.find(
               ({ serverId }) => serverId === 'fixture',
             );
             expect(local).toMatchObject({
@@ -296,6 +353,7 @@ describe.skipIf(process.platform === 'win32')(
               withdrawMcpAttachment(context, target.name, 'operator', revision, () => undefined),
             ).toThrow();
             expect(attached.availableToolIds()).toEqual(new Set());
+            expect(attached.attachmentObservations()).toEqual([{ server: target.id }]);
             await expect(attached.capability.call(call)).rejects.toThrow();
             const startMcpClient = vi.fn();
             await expect(

@@ -10,6 +10,7 @@ import {
   validateProviderKey,
   type ProviderResolver,
 } from '../engine/providers.js';
+import type { McpAttachmentObservation } from '../mcp/attached-client.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { okCheck, warnCheck, failCheck, type DoctorCheck } from './doctor.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
@@ -21,9 +22,8 @@ import type { SessionWorkOwner } from './session-work-owner.js';
  *  - Provider validation delegates the live request + the key-redaction + the BOUND (AbortController + hard
  *    `Promise.race` timeout) to {@link validateProviderKey} (the seam) — the secret never reaches a `detail`
  *    string and a stalled provider can never hang `/doctor`.
- *  - MCP reporting is **read-only**: it reports the live session's ALREADY-connected status (the agent's declared
- *    `mcp_servers` — all connected, because the session is live and the connect is fail-loud — plus the tools the
- *    manager dropped at discovery). It does NOT connect/spawn anything. This is deliberate (a security-review
+ *  - MCP reporting is **read-only**: it reports the session's connected declarations, discovery skips and
+ *    built-in attachment observations. It does NOT connect/spawn anything. This is deliberate (a security-review
  *    finding): re-connecting from `/doctor` would (a) connect/spawn the authorized set REDUNDANTLY and risk an
  *    orphaned child on a timeout+exit window, and (b) — if it connected the config `[[mcp_servers]]` registrations
  *    — spawn servers NO agent referenced, an arbitrary-spawn primitive from an imported project config. The
@@ -164,24 +164,36 @@ function refId(entry: McpServerRef): string {
   return entry.id ?? entry.ref ?? '?';
 }
 
-/**
- * Report the session's MCP status from what the build ALREADY resolved — the agent's declared `mcp_servers` (every
- * one is connected: a live session means the fail-loud connect-all succeeded) and the tools the manager dropped at
- * discovery (`mcpSkipped`). PURE — no connect, no spawn, no socket, no timeout. A skipped tool is a `warn` (it
- * explains a missing capability); no declared server is `ok` ("none configured"): nothing was asked of an MCP server, so nothing is wrong, and
- * a healthy first deep run must not be headed as a problem for a feature the person has not set up.
- */
+/** Report the session's existing MCP observations without acquiring or rechecking a registration. */
 export function mcpSessionChecks(
   agentMcpServers: readonly McpServerRef[],
   skipped: readonly ManagerSkippedTool[],
+  attachments?: readonly McpAttachmentObservation[],
 ): readonly DoctorCheck[] {
-  if (agentMcpServers.length === 0) {
-    return [okCheck('mcp', 'MCP servers', 'none configured')];
+  if (agentMcpServers.length === 0 && (attachments?.length ?? 0) === 0) {
+    return [
+      okCheck(
+        'mcp',
+        'MCP servers',
+        attachments === undefined ? 'none configured' : 'no attachments in this session',
+      ),
+    ];
   }
   const checks: DoctorCheck[] = agentMcpServers.map((entry) => {
     const id = refId(entry);
     return okCheck(`mcp:${id}`, id, 'connected');
   });
+  for (const { server, tools } of attachments ?? []) {
+    checks.push(
+      tools === undefined || tools === 0
+        ? warnCheck(`mcp:attached:${server}`, server, 'attachment needs review in /mcp')
+        : okCheck(
+            `mcp:attached:${server}`,
+            server,
+            `attached · ${tools} ${tools === 1 ? 'tool' : 'tools'} last observed`,
+          ),
+    );
+  }
   for (const skip of skipped) {
     checks.push(
       warnCheck(

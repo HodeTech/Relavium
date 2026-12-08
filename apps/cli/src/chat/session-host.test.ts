@@ -1744,6 +1744,63 @@ describe('buildResumedChatSession (2.N)', () => {
     },
   );
 
+  it.each([true, false])(
+    'only opens managed MCP attachments when the built-in chat can use them (%s)',
+    async (tools) => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-text-model-'));
+      const connect = vi.spyOn(await import('../mcp/attached-client.js'), 'connectAttachedMcp');
+      connect.mockResolvedValue(undefined);
+      const agent = buildDefaultChatAgent('fixture-model', undefined, 'reviewed-fixture');
+      const deployment = {
+        provider: agent.provider,
+        model: agent.model,
+        route: 'named',
+        routeKey: 'b'.repeat(64),
+      };
+      const scripted = scriptedProvider([], agent.provider);
+      const adapter = { ...scripted, supports: { ...scripted.supports, tools } };
+      const options = {
+        operatorHomeDir: home,
+        noticeSurface: 'tui' as const,
+        outputStoreFactory: () => Promise.resolve(undefined),
+        providers: {
+          resolveProvider: (_id: string, _model?: string, selected?: typeof deployment) =>
+            selected?.routeKey === deployment.routeKey ? adapter : undefined,
+          keyFor: () => '',
+        },
+      };
+      try {
+        const fresh = await build({
+          ...options,
+          agent,
+          modelDeployment: deployment,
+          boundBuiltInChat: true,
+          cwd: home,
+        });
+        fresh.session.cancel();
+        await fresh.recordedEvents;
+        expect(fresh.context.builtInChat).toBe(true);
+        expect(connect).toHaveBeenCalledTimes(tools ? 1 : 0);
+
+        const resumed = await buildResumedChatSession({
+          ...options,
+          requestContext: 'none',
+          instructions: noInstructions,
+          chat: EMPTY_CHAT,
+          now: () => Date.parse(ISO),
+          record: record({ agentSnapshot: agent, context: fresh.context }),
+          messages: [],
+        });
+        resumed.session.cancel();
+        await resumed.recordedEvents;
+        expect(connect).toHaveBeenCalledTimes(tools ? 2 : 0);
+      } finally {
+        connect.mockRestore();
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('keeps disconnected interactive history readable without reconnecting tools or calling a model', async () => {
     const hasKey = vi.fn(() => true);
     const keyFor = vi.fn(() => 'local-fixture');
@@ -2183,7 +2240,11 @@ describe('buildResumedChatSession (2.N)', () => {
               defaultModel: 'claude-sonnet-4-6',
               reviewer: { mode, model: 'claude-haiku-5-5', timeoutMs: 2_000, maxCalls: 5 },
             },
-            providers: { resolveProvider: () => provider, keyFor: () => 'fixture' },
+            providers: {
+              resolveProvider: () => provider,
+              keyFor: () => 'fixture',
+              endpointKind: () => 'official',
+            },
             toolHost: {
               process: {
                 spawn: () => Promise.reject(new Error('expected prepared command')),

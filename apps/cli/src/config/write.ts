@@ -45,15 +45,11 @@ import {
   readOperatorRegistrationAttachments,
   withdrawOperatorRegistrationAttachments,
 } from '../mcp/attachment-records.js';
-import {
-  hasMcpUrlCredentialFields,
-  isMcpCredentialOption,
-} from '../mcp/registration-field-safety.js';
+import { hasUnsafeMcpRegistrationFields } from '../mcp/registration-field-safety.js';
 import {
   advanceOperatorMcpRegistration,
   operatorMcpRegistrationVersion,
 } from '../mcp/registration-version.js';
-import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
   assertStateDirectory,
   assertStateFilePath,
@@ -89,6 +85,7 @@ import {
 import {
   describeChatLimit,
   describeCompactionPreference,
+  McpRegistrationCollisionError,
   resolveChatLimit,
   resolveChatStartingMode,
   resolveConfig,
@@ -216,7 +213,7 @@ export class McpRegistrationCredentialFieldsError extends CliError {
   constructor() {
     super(
       'invalid_invocation',
-      'Edit the registration to remove credentials from URLs and arguments. Use named MCP secret references for credentials.',
+      'Remove credential values from the registration. Use named MCP secret references for credentials.',
     );
   }
 }
@@ -770,7 +767,13 @@ export function prepareMcpRegistration(
     throw new ConfigRevisionChangedError(target);
   const name = 'registration' in change ? change.registration.name : change.name;
   const rows = existing.mcp_servers ?? [];
-  const previous = rows.find((row) => row.name === name);
+  const matching = rows.filter((row) => row.name === name);
+  if (matching.length > 1)
+    throw new CliError(
+      'invalid_invocation',
+      'Duplicate operator names require manual config repair.',
+    );
+  const [previous] = matching;
   if ((change.action === 'add') === (previous !== undefined))
     throw new CliError(
       'invalid_invocation',
@@ -794,12 +797,30 @@ export function prepareMcpRegistration(
     candidate = { ...previous, disabled: change.action === 'disable' };
     if (change.action === 'enable') validateManagedMcpRegistration(candidate);
   }
-  const retained = rows.filter((row) => row.name !== name);
-  const registrations = candidate === undefined ? retained : [...retained, candidate];
+  const registrations = rows.flatMap((row) =>
+    row.name !== name ? [row] : candidate === undefined ? [] : [candidate],
+  );
+  if (previous === undefined && candidate !== undefined) registrations.push(candidate);
   const validated = validateForWrite({ ...existing, mcp_servers: registrations }, target);
   const validateEffective = () => {
     const { project, workspace } = loadRepositoryConfig(options.cwd, home);
-    resolveConfig({ global: validated, project, workspace });
+    try {
+      resolveConfig({ global: validated, project, workspace });
+    } catch (error) {
+      if (
+        !(error instanceof McpRegistrationCollisionError) ||
+        (change.action !== 'disable' && change.action !== 'remove')
+      )
+        throw error;
+      try {
+        resolveConfig({ global: existing, project, workspace });
+      } catch (beforeError) {
+        // A restrictive change can make progress even when another existing collision remains.
+        if (beforeError instanceof McpRegistrationCollisionError) return;
+        throw beforeError;
+      }
+      throw error;
+    }
   };
   validateEffective();
   const text = stringifyToml(validated);
@@ -896,31 +917,8 @@ export function prepareMcpRegistration(
 }
 
 function validateManagedMcpRegistration(registration: McpServerRegistration): void {
-  const {
-    name,
-    url,
-    transport,
-    env,
-    command,
-    args,
-    auth,
-    allow_local_endpoint: local,
-  } = registration;
-  if (
-    containsCredentialText([
-      name,
-      mcpServerNamespace(name),
-      url,
-      command,
-      args,
-      auth?.secret,
-      Object.entries(env ?? {}),
-    ]) ||
-    args?.some(isMcpCredentialOption) === true ||
-    (url !== undefined && hasMcpUrlCredentialFields(new URL(url))) ||
-    (env !== undefined &&
-      Object.values(env).some((value) => !/^\{\{secrets\.[A-Za-z0-9._-]+\}\}$/u.test(value)))
-  )
+  const { url, transport, allow_local_endpoint: local } = registration;
+  if (hasUnsafeMcpRegistrationFields(registration))
     throw new McpRegistrationCredentialFieldsError();
   validateManagedMcpBearer(registration);
   if (transport !== 'stdio' && url !== undefined)

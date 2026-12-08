@@ -110,7 +110,11 @@ import {
   type SessionPersister,
 } from '../chat/persister.js';
 import { loadResolvedConfig } from '../config/load.js';
-import { requiresVerifiedChatPricing, chatDriverPreferenceFields } from '../config/resolve.js';
+import {
+  McpRegistrationCollisionError,
+  requiresVerifiedChatPricing,
+  chatDriverPreferenceFields,
+} from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
@@ -426,11 +430,21 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const grants = admitFsInvocation(deps.global);
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? randomUUID;
-  const initialConfig = loadResolvedConfig({
-    cwd: deps.global.cwd,
-    configPath: deps.global.configPath,
-    ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
-  });
+  let initialConfig: ReturnType<typeof loadResolvedConfig>;
+  try {
+    initialConfig = loadResolvedConfig({
+      cwd: deps.global.cwd,
+      configPath: deps.global.configPath,
+      ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
+    });
+  } catch (cause) {
+    if (!(cause instanceof McpRegistrationCollisionError) || deps.global.configPath !== undefined)
+      throw cause;
+    throw new CliError(
+      'invalid_invocation',
+      cause.message + ' Use relavium mcp list to review the registrations.',
+    );
+  }
   const { config, projectConfigDir, homeDir, globalConfig, globalConfigPath } = initialConfig;
   const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   const here = fsPolicyWorkspace(fsPolicy);
@@ -1275,6 +1289,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             resolver: providers,
             agentMcpServers: built.agent.mcp_servers ?? [],
             mcpSkipped: built.mcpSkipped,
+            mcpAttachmentObservations: built.mcpAttachmentObservations,
             confinement: built.confinement,
             modelDeployment: built.context.modelDeployment,
             boundToolSupport: built.boundToolSupport,

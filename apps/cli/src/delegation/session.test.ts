@@ -121,6 +121,42 @@ describe('the delegated child-session factory', () => {
     expect(resolveProvider).not.toHaveBeenCalledWith(agent.provider, agent.model, other);
   });
 
+  it.each([undefined, 1])(
+    'enforces only the configured worker cost cap (%s)',
+    async (maxCostMicrocents) => {
+      const agent = { ...CHILD, model: 'claude-haiku-4-5', max_tokens: 128 };
+      const requests = vi.fn();
+      const build = createDelegationSessionFactory({
+        buildSession: buildChatSession,
+        cwd,
+        projectConfigDir: undefined,
+        homeDir: home,
+        providers: scriptedResolver([textTurn('worker reply')], 'anthropic', requests),
+        chat: { ...resolveConfig({}).chat, maxCostMicrocents: 1, onExceed: 'fail' },
+        now: Date.now,
+        uuid: () => 'worker-budget',
+      });
+      const child = await build(agent, { maxCostMicrocents, onListenerError: vi.fn() });
+      const terminals: string[] = [];
+      const unsubscribe = child.handle.subscribe((event) => {
+        if (event.type === 'session:turn_completed')
+          terminals.push(event.error?.code ?? event.stopReason);
+      });
+      try {
+        child.session.start();
+        await child.session.sendMessage('Inspect the supplied text.');
+        const capped = maxCostMicrocents !== undefined;
+        expect(requests).toHaveBeenCalledTimes(capped ? 0 : 1);
+        expect(terminals).toEqual([capped ? 'budget_exceeded' : 'stop']);
+      } finally {
+        unsubscribe();
+        child.session.cancel();
+        await child.whenHostSafeToClose();
+        await child.closeOutputStore?.();
+      }
+    },
+  );
+
   it('refuses a child whose provider has no usable key', async () => {
     const build = createDelegationSessionFactory({
       buildSession: buildChatSession,

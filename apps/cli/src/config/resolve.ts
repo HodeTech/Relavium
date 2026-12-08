@@ -32,6 +32,12 @@ type McpServerRegistration = NonNullable<GlobalConfig['mcp_servers']>[number];
 type ChatConfig = NonNullable<ProjectConfig['chat']>;
 export type CompactionPreference = 'auto_compact' | 'compact_threshold';
 
+export class McpRegistrationCollisionError extends CliError {
+  constructor(message: string) {
+    super('invalid_invocation', message);
+  }
+}
+
 /** Existing repository values precede the operator defaults (ADR-0191). */
 export function describeCompactionPreference<K extends CompactionPreference>(
   key: K,
@@ -588,21 +594,19 @@ function mergeMcpServers(
     for (const server of list ?? []) {
       const previous = layerOf.get(server.name);
       if (previous !== undefined) {
-        throw new CliError(
-          'invalid_invocation',
+        throw new McpRegistrationCollisionError(
           previous === layer
-            ? `MCP server '${server.name}' is registered twice in the same config file. A registration ` +
+            ? 'An MCP server name is registered twice in the same config file. A registration ' +
                 `names a program to run and a secret to inject, so the duplicate is refused rather than ` +
                 `silently overridden — remove one of them.`
-            : `MCP server '${server.name}' is registered in more than one config layer. A registration ` +
+            : 'An MCP server name is registered in more than one config layer. A registration ' +
                 `names a program to run and a secret to inject, so a lower-trust layer may not redefine one ` +
                 `from a higher-trust layer — rename it, or remove the duplicate.`,
         );
       }
       const namespace = mcpServerNamespace(server.name);
       if (namespaces.has(namespace))
-        throw new CliError(
-          'invalid_invocation',
+        throw new McpRegistrationCollisionError(
           'Two MCP registrations use the same tool namespace. Rename one of them.',
         );
       namespaces.add(namespace);

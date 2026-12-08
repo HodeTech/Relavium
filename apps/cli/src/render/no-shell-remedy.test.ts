@@ -294,6 +294,12 @@ const ALLOWANCES: readonly Allowance[] = [
       'the shell line printed after the Home has closed for a leg it had to abandon (`exitFacts`, ADR-0139 §6)',
   },
   {
+    file: 'home/drive-home.tsx',
+    includes: ' Use relavium mcp list to review the registrations.',
+    whole: true,
+    reason: 'the default-config startup refused before the Home mounted, so /mcp is unavailable',
+  },
+  {
     file: 'home/run-host.ts',
     includes: 'Answer it from the shell; `relavium status` shows how.',
     reason:

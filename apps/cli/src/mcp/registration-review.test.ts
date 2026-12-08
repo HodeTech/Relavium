@@ -11,20 +11,39 @@ import {
 } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { scrubPopupText } from '../popups/popup-text.js';
+import { prepareMcpConnectionReview } from './connection-review.js';
 import { McpBearerEndpointError } from './endpoint.js';
 import { prepareMcpRegistrationReview } from './registration-review.js';
 
-async function withRegistrationContext(run: (context: { cwd: string; home: string }) => void) {
+async function withRegistrationContext(
+  run: (context: { cwd: string; home: string }) => void | Promise<void>,
+) {
   await preparePermissionState();
   const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-registration-review-'));
   try {
-    run({ home, cwd: home });
+    await run({ home, cwd: home });
   } finally {
     rmSync(home, { force: true, recursive: true });
   }
 }
 
 describe.skipIf(process.platform === 'win32')('exact MCP registration review', () => {
+  it('prepares a connection review containing the entire saved destination', async () => {
+    await withRegistrationContext(async (context) => {
+      const url = 'https://fixture.invalid/' + 'a'.repeat(1100) + '?view=2';
+      prepareMcpRegistration(context, {
+        action: 'add',
+        registration: { name: 'reviewed-target', transport: 'http', url },
+      }).publish();
+      const review = await prepareMcpConnectionReview(
+        context,
+        { source: 'operator', namespace: 'reviewed-target' },
+        { assertAdmitting: () => undefined },
+      );
+      expect(review.lines).toContain('Server URL: ' + JSON.stringify(url));
+    });
+  });
+
   it.each(['#target', '#token', '#auth', '#/section?view=2', '#label=one%26item%3Dtwo'])(
     'shows the full unauthenticated URL with a query and the fragment %s',
     async (fragment) => {

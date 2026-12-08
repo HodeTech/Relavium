@@ -5,7 +5,13 @@
  * Run when the chat is built and again on every reseat. It reads plain values the host supplies (the catalog row, whether a key is present, where
  * the session's model came from) and returns a result, never throws: an unavailable reviewer is a state, not a fault.
  */
-import { canDisableReasoning, catalogModel, modelAccepts, type CatalogModel } from '@relavium/llm';
+import {
+  canDisableReasoning,
+  catalogModel,
+  modelAccepts,
+  type CatalogModel,
+  type EndpointKind,
+} from '@relavium/llm';
 import { reviewerRequestParams, type ReviewerRequestParams } from '@relavium/core';
 
 import {
@@ -62,6 +68,8 @@ export interface ReviewerModelInput {
   /** The session's own provider and model, now. */
   readonly session: { readonly provider: LlmProviderId; readonly model: string };
   readonly origin: ModelOrigin;
+  /** The host's observation of the bound recipient. Only official routes have a reviewer profile. */
+  readonly endpointKind: EndpointKind | undefined;
   readonly reviewedRoute?: boolean;
   /** Whether the provider has a usable key (a boolean, never the key). */
   readonly hasKey: (provider: LlmProviderId) => boolean;
@@ -112,7 +120,11 @@ export function validateReviewerModel(input: ReviewerModelInput): ReviewerModelR
   const lookup = input.lookup ?? catalogModel;
   const model =
     input.configured === REVIEWER_SESSION_MODEL ? input.session.model : input.configured;
-  if (input.reviewedRoute === true || !isBuiltInLlmProviderId(input.session.provider))
+  if (
+    input.endpointKind !== 'official' ||
+    input.reviewedRoute === true ||
+    !isBuiltInLlmProviderId(input.session.provider)
+  )
     return unavailable('route_unqualified');
   const row = lookup(model);
   if (row === undefined) return unavailable('model_unknown');

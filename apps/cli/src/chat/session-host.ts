@@ -540,6 +540,7 @@ export interface BuiltChatSession {
    * diagnostic the command surfaces to the user (stderr). Empty when no MCP server is declared.
    */
   readonly mcpSkipped: readonly ManagerSkippedTool[];
+  readonly mcpAttachmentObservations?: AttachedMcpClient['attachmentObservations'] | undefined;
 }
 
 /** Content-free interruption disclosure, separate from the session's terminal and durable events. */
@@ -2312,8 +2313,11 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
   const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
+  const boundToolSupport = reviewedToolSupport(agent, providers);
   const attachedMcp =
-    opts.disableMcp !== true && builtInChat ? await managedChatMcp(opts, mcpOptions) : undefined;
+    opts.disableMcp !== true && builtInChat && boundToolSupport !== false
+      ? await managedChatMcp(opts, mcpOptions)
+      : undefined;
   const mcp =
     opts.disableMcp === true
       ? undefined
@@ -2371,7 +2375,6 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     const attached: { handle?: SessionHandle } = {};
     const whenReady = (): Promise<void> =>
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
-    const boundToolSupport = reviewedToolSupport(agent, providers);
     const wired = narrowToWired(
       reviewedChatTools(
         withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
@@ -2452,6 +2455,9 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       tools: deps.tools,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
+      ...(builtInChat
+        ? { mcpAttachmentObservations: attachedMcp?.attachmentObservations ?? (() => []) }
+        : {}),
       ...(mcp === undefined
         ? {}
         : {
@@ -2991,8 +2997,10 @@ export async function buildResumedChatSession(
     opts.mcpArtifact ?? `resumed session ${record.id}`,
     context.workingDir,
   );
+  const boundToolSupport = reviewedToolSupport(agent, providers);
+  const builtInChat = record.context.builtInChat === true && isBuiltInChatAgent(agent);
   const attachedMcp =
-    unavailable === undefined && record.context.builtInChat === true && isBuiltInChatAgent(agent)
+    unavailable === undefined && boundToolSupport !== false && builtInChat
       ? await managedChatMcp(opts, mcpOptions)
       : undefined;
   const mcp =
@@ -3055,7 +3063,6 @@ export async function buildResumedChatSession(
     // this is a separate function. A resumed session streams exactly like a new one, so leaving it out
     // would have shipped the bound on one of the two ways a chat starts.
     const attached: { handle?: SessionHandle } = {};
-    const boundToolSupport = reviewedToolSupport(agent, providers);
     const sessionAgent = withChatOutputDefault(
       narrowToWired(
         reviewedChatTools(withMcpGrant(withBuiltInChatGrants(agent), mcp), boundToolSupport),
@@ -3149,6 +3156,9 @@ export async function buildResumedChatSession(
       ...(missingKeyProvider === undefined ? {} : { missingKeyProvider }),
       ...(connectionNotice === undefined ? {} : { connectionNotice }),
       mcpSkipped: mcp?.skipped ?? [],
+      ...(builtInChat
+        ? { mcpAttachmentObservations: attachedMcp?.attachmentObservations ?? (() => []) }
+        : {}),
       ...(mcp === undefined
         ? {}
         : {

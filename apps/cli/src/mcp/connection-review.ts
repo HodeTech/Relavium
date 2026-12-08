@@ -1,10 +1,10 @@
 import type { McpDiscovery } from '@relavium/mcp';
 import type { EgressWorkOptions } from '@relavium/db';
-import { canonicalJson } from '@relavium/shared';
+import { canonicalJson, mcpServerNamespace } from '@relavium/shared';
 
 import { resolveHomeDir } from '../config/load.js';
-import { withMcpOperatorClaim } from '../config/write.js';
-import { fingerprint } from '../engine/mcp-consent.js';
+import { McpRegistrationCredentialFieldsError, withMcpOperatorClaim } from '../config/write.js';
+import { fingerprint, StdioResolutionError } from '../engine/mcp-consent.js';
 import type { ConnectAgentMcpOptions } from '../engine/mcp-servers.js';
 import { CliError } from '../process/cli-error.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
@@ -12,13 +12,20 @@ import { createMcpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { currentMcpAttachmentTarget, prepareMcpStdioTestTarget } from './attachment-target.js';
 import { mcpDiscoveryKey, retainMcpDiscovery } from './discovery-cache.js';
+import { assertSafeNetworkEndpoint } from './endpoint.js';
 import {
   inspectMcpNetworkCredential,
   mcpNetworkAuthorization,
   readMcpNetworkTarget,
 } from './network-custody.js';
-import { findMcpSelection, type McpRegistrationSelection } from './registration-review.js';
-import { describeMcpConnection, type McpRegistrationContext } from './registrations.js';
+import { hasUnsafeMcpRegistrationFields } from './registration-field-safety.js';
+import {
+  exactMcpRegistrationReview,
+  exactMcpReviewValue,
+  findMcpSelection,
+  type McpRegistrationSelection,
+} from './registration-review.js';
+import type { McpRegistrationContext } from './registrations.js';
 import { testMcpConnection } from './test-connection.js';
 
 export async function prepareMcpConnectionReview(
@@ -32,17 +39,32 @@ export async function prepareMcpConnectionReview(
 ) {
   owner.assertAdmitting();
   const entry = findMcpSelection(context, selection);
-  if (
-    entry === undefined ||
-    entry.registration.disabled === true ||
-    selection.namespace.startsWith('legacy/')
-  )
+  if (entry === undefined || entry.registration.disabled === true)
     throw new CliError('invalid_invocation', 'Choose an enabled MCP registration.');
   const { registration } = entry;
+  if (
+    selection.namespace.startsWith('legacy/') ||
+    hasUnsafeMcpRegistrationFields(registration, { allowLiteralEnvironment: true })
+  )
+    throw new McpRegistrationCredentialFieldsError();
+  if (registration.transport !== 'stdio' && registration.url !== undefined)
+    assertSafeNetworkEndpoint(
+      mcpServerNamespace(registration.name),
+      registration.url,
+      registration.transport,
+      registration.allow_local_endpoint === true,
+    );
   const home = resolveHomeDir(context);
   const program =
     registration.transport === 'stdio'
-      ? await prepareMcpStdioTestTarget(context, entry)
+      ? await prepareMcpStdioTestTarget(context, entry).catch((error: unknown) => {
+          if (error instanceof StdioResolutionError)
+            throw new CliError(
+              'invalid_invocation',
+              'Review the local MCP executable and working directory.',
+            );
+          throw error;
+        })
       : undefined;
   if (registration.transport === 'stdio' && (program === undefined || owner.native === undefined))
     throw new CliError(
@@ -61,16 +83,25 @@ export async function prepareMcpConnectionReview(
     );
   return {
     lines: [
-      'Test ' + registration.name + ' · ' + entry.source,
+      'Source: ' + entry.source + ' · transport: ' + registration.transport,
       ...(program === undefined
-        ? [describeMcpConnection(registration)]
+        ? exactMcpRegistrationReview(registration, false)
         : [
-            'Executable: ' + program.spawn.resolvedCommand,
-            'Working directory: ' + program.spawn.cwd,
-            ...program.spawn.args.map((arg) => 'Argument: ' + JSON.stringify(arg)),
-            ...Object.entries(program.spawn.env).map(([key, ref]) => key + '=' + ref),
+            ...exactMcpRegistrationReview(
+              {
+                ...registration,
+                command: program.spawn.resolvedCommand,
+                args: [...program.spawn.args],
+              },
+              false,
+              { allowLiteralEnvironment: true },
+            ),
+            'Working directory: ' + exactMcpReviewValue(program.spawn.cwd),
             'Consent digest: ' + fingerprint(program.spawn),
           ]),
+      ...(status?.continuationPath === undefined
+        ? []
+        : ['Approved SSE POST path: ' + exactMcpReviewValue(status.continuationPath)]),
       'Run one bounded connection and tool listing. This action grants no tool access.',
     ],
     async run(

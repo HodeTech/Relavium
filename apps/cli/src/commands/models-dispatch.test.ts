@@ -2,11 +2,12 @@ import { tmpdir } from 'node:os';
 
 import { createClient, createProviderStore, runMigrations, type DbClient } from '@relavium/db';
 import type { LlmProvider, ModelListing, ProviderId } from '@relavium/llm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProviderResolver } from '../engine/providers.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
+import * as reviewedModels from '../providers/reviewed-model-resolver.js';
 import { captureIo, CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import {
   createProviderSlugResolver,
@@ -152,6 +153,68 @@ describe('withModelsDeps (2.5.G S5 — real-db wiring + lazy slug + close-on-fau
     ).rejects.toMatchObject({ exitCode: EXIT_CODES.invalidInvocation });
     expect(closed).toBe(true); // the `finally` ran despite the throw — no leaked db handle
   });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])(
+    'refreshes a reviewed route with no native account (JSON %s · refusal %s)',
+    async (json, refused) => {
+      const create = reviewedModels.createReviewedModelResolver;
+      const check = vi.fn(() =>
+        Promise.resolve([
+          {
+            provider: 'evren',
+            route: 'default',
+            ...(refused
+              ? { status: 'failed' as const, reason: 'credential-refused' as const }
+              : { status: 'refreshed' as const }),
+          },
+        ]),
+      );
+      const reviewed = vi
+        .spyOn(reviewedModels, 'createReviewedModelResolver')
+        .mockImplementation((options) =>
+          Object.assign(create(options), { refreshReviewedModels: check }),
+        );
+      try {
+        const { io, out } = captureIo();
+        const code = await withModelsDeps(
+          context(io, json),
+          { refresh: true, axis: 'providers' },
+          testPorts(stubResolver({}, {})),
+        );
+        expect(code).toBe(EXIT_CODES.success);
+        expect(check).toHaveBeenCalledOnce();
+        const remedy = 'The provider rejected the key. Replace it in /providers, then check again.';
+        if (json)
+          expect(
+            out()
+              .trim()
+              .split('\n')
+              .map((line): unknown => JSON.parse(line)),
+          ).toContainEqual({
+            provider: 'evren',
+            route: 'default',
+            status: refused ? 'failed' : 'refreshed',
+            added: null,
+            updated: null,
+            deactivated: null,
+            error: refused ? remedy : null,
+          });
+        else
+          expect(out()).toContain(
+            refused
+              ? `evren / default\tfailed\t${remedy}`
+              : 'evren / default\trefreshed\taccount list checked',
+          );
+      } finally {
+        reviewed.mockRestore();
+      }
+    },
+  );
 
   it('createProviderSlugResolver builds the slug map LAZILY (captures a provider registered AFTER construction) and falls back to the uuid for an unknown id', () => {
     const store = readProviderStore();

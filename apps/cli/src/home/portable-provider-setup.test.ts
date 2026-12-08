@@ -490,6 +490,61 @@ it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] 
 );
 
 it.skipIf(process.platform === 'win32')(
+  'does not ask for a new approval when catalog display names change',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-relabel-'));
+    const opened = openSessionStore(home);
+    try {
+      const offer = bundledProviderSetup('evren');
+      if (offer === undefined) throw new Error('Missing EVREN catalog definition');
+      const old = {
+        ...offer,
+        name: 'Old EVREN display label',
+        models: (offer.models ?? []).map((model) => ({ ...model, name: 'Original display label' })),
+      };
+      const drafts = createProviderDraftStore(opened.db);
+      expect(drafts.stage(old, { catalogManaged: true }).kind).toBe('created');
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers: createProviderResolver({}),
+        size: () => ({ cols: 80, rows: 24 }),
+        writeDefault: () => Promise.reject(new Error('A display change cannot save a default')),
+      });
+      const signal = new AbortController().signal;
+      const unexpected = () => Promise.reject(new Error('A display change needs no setup prompt'));
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: () => undefined,
+        busy: () => undefined,
+        confirm: unexpected,
+        text: unexpected,
+        password: unexpected,
+        pick: unexpected,
+        select: unexpected,
+      };
+      expect(
+        await setup.openCatalogUpdate('evren', 'default', {
+          flow,
+          prompt: flow,
+          signal,
+          assertAdmitting: () => signal.throwIfAborted(),
+        }),
+      ).toBeUndefined();
+      expect(drafts.get('evren')).toMatchObject({ revision: 1, definition: old });
+    } finally {
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
   'admits the newly qualified EVREN models after reviewing an existing catalog connection',
   async () => {
     await preparePermissionState();
@@ -788,6 +843,7 @@ it
             ? 'The provider listed 0 declared models for this key.'
             : 'The provider listed 1 declared model for this key.',
         );
+        expect(details?.some((line) => line.includes('ready for chat'))).toBe(true);
         expect(options.map(({ value }) => value)).toEqual(
           canChooseOnSuccess ? ['done', 'model'] : ['done'],
         );
@@ -871,9 +927,23 @@ it.skipIf(process.platform === 'win32')(
             if (page.next === undefined) break;
             page = await page.next();
           }
-          expect(listed.map(({ value, hint }) => [value, hint])).toEqual(
-            entries.map(({ id }) => [id, 'Ready to connect']),
+          expect(listed.map(({ value }) => value).sort()).toEqual(
+            entries.map(({ id }) => id).sort(),
           );
+          const ready = listed.filter(({ hint }) => hint === 'Ready to connect');
+          expect(ready.map(({ value }) => value).sort()).toEqual([
+            'anthropic',
+            'deepseek',
+            'evren',
+            'gemini',
+            'openai',
+          ]);
+          expect(listed.slice(0, ready.length)).toEqual(ready);
+          expect(
+            listed
+              .slice(ready.length)
+              .every(({ hint }) => hint === 'Account setup · chat verification pending'),
+          ).toBe(true);
           for (const { id, name } of entries) {
             const definition = bundledProviderSetup(id);
             expect(definition?.name).toBe(name);
@@ -1097,7 +1167,9 @@ it.skipIf(process.platform === 'win32').each([false, true])(
             options: [
               {
                 value: 'amazon-bedrock',
-                hint: legacy ? 'Finish removing saved keys' : 'Ready to connect',
+                hint: legacy
+                  ? 'Finish removing saved keys'
+                  : 'Account setup · chat verification pending',
               },
             ],
           });

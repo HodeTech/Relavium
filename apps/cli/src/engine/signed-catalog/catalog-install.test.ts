@@ -847,7 +847,11 @@ describe('verified catalog install', () => {
           pick: async ({ load }) => {
             expect(await load('catalog-fixture', false, signal)).toEqual({
               options: [
-                { value: 'catalog-fixture', label: 'Catalog fixture', hint: 'Ready to connect' },
+                {
+                  value: 'catalog-fixture',
+                  label: 'Catalog fixture',
+                  hint: 'Account setup · chat verification pending',
+                },
               ],
             });
             return 'catalog-fixture';

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,11 +9,13 @@ import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { prepareMcpRegistration } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { readMcpManagementView } from '../mcp/management-view.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { popupBody } from './frame-model.js';
-import { createOperatorSettingsPort } from './operator-settings-port.js';
+import { createOperatorSettingsPort, type OperatorSettingsPort } from './operator-settings-port.js';
 import { currentStep } from './popup-reducer.js';
-import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
+import type { PopupWorkOwner } from './popup-work.js';
+import { DOWN, ENTER, ESC, settingsRig, UP } from './settings.test-support.js';
 
 async function withEditor(
   run: (home: string, editor: ReturnType<typeof openEditor>) => Promise<void> | void,
@@ -31,15 +33,31 @@ async function withEditor(
   }
 }
 
-function openEditor(home: string) {
-  const mcpTest = vi.fn();
-  const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd: home, home }), true);
+function openEditor(
+  home: string,
+  options: {
+    readonly cwd?: string;
+    readonly mcpRead?: OperatorSettingsPort['mcp'];
+    readonly mcpTest?: OperatorSettingsPort['mcpTest'];
+    readonly workOwner?: PopupWorkOwner;
+  } = {},
+) {
+  const mcpTest = vi.fn(options.mcpTest);
+  const cwd = options.cwd ?? home;
+  const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), true);
   const operator = {
-    ...createOperatorSettingsPort(runtime, home, { configPath: undefined }, () => undefined),
+    ...createOperatorSettingsPort(runtime, cwd, { configPath: undefined }, () => undefined),
+    ...(options.mcpRead === undefined ? {} : { mcp: options.mcpRead }),
     mcpTest,
   };
   const rig = settingsRig();
-  expect(rig.open({ operator }, 'mcp', 'home').opened).toBe(true);
+  expect(
+    rig.open(
+      { operator, ...(options.workOwner === undefined ? {} : { workOwner: options.workOwner }) },
+      'mcp',
+      'home',
+    ).opened,
+  ).toBe(true);
   const key = (input: string, event: Parameters<typeof rig.press>[1]) => {
     rig.settle();
     rig.press(input, event);
@@ -55,6 +73,7 @@ function openEditor(home: string) {
     step,
     enter: () => key('', ENTER),
     down: () => key('', DOWN),
+    up: () => key('', UP),
     back: () => key('', ESC),
     clear: () => {
       const count = [...step().state.filter].length;
@@ -79,6 +98,21 @@ function openEditor(home: string) {
       ).lines.map(({ text }) => text);
     },
   };
+}
+
+function discoveryPage(home: string, name: string, savedTools: () => number) {
+  return vi.fn<NonNullable<OperatorSettingsPort['mcp']>>(async (signal, request) => {
+    signal.throwIfAborted();
+    const page = await readMcpManagementView({ home, cwd: home }, request);
+    return {
+      ...page,
+      registrations: page.registrations.map((row) =>
+        row.serverId === name
+          ? { ...row, lastCheck: 'complete' as const, tools: savedTools() }
+          : row,
+      ),
+    };
+  });
 }
 
 async function editExisting(
@@ -115,6 +149,204 @@ async function editExisting(
 }
 
 describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
+  it('lets an open popup remove the operator entry after a project collision', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-collision-popup-'));
+    try {
+      const cwd = join(home, 'project');
+      const state = join(cwd, '.relavium');
+      mkdirSync(state, { recursive: true });
+      prepareMcpRegistration(
+        { cwd, home },
+        {
+          action: 'add',
+          registration: { name: 'files', transport: 'stdio', command: '/bin/echo' },
+        },
+      ).publish();
+      const editor = openEditor(home, { cwd });
+      try {
+        await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/operator/files'));
+        const authored = join(state, 'project.toml');
+        const text =
+          '[[mcp_servers]]\nname = "files"\ntransport = "stdio"\ncommand = "/bin/echo"\n';
+        writeFileSync(authored, text);
+        editor.down();
+        editor.down();
+        expect(editor.rows().highlighted).toBe('refresh');
+        editor.enter();
+        await vi.waitFor(() =>
+          expect(editor.rows().highlighted).toMatch(/^server\/operator\/legacy\//u),
+        );
+        expect(editor.body().join('\n')).toContain('MCP registration collision.');
+        editor.enter();
+        expect(editor.rows().all).toEqual([
+          'Connection details',
+          'Disable registration',
+          'Remove registration',
+        ]);
+        editor.down();
+        editor.down();
+        editor.enter();
+        await vi.waitFor(() =>
+          expect(editor.body().join('\n')).toContain('remove - files - operator'),
+        );
+        editor.enter();
+        editor.approve();
+        await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/project/files'));
+        expect(editor.mcpTest).not.toHaveBeenCalled();
+        expect(readFileSync(authored, 'utf8')).toBe(text);
+      } finally {
+        editor.host.dispose();
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  });
+  it('cancels an entered test without rejecting invocation-owned work', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-test-cancel-'));
+    try {
+      prepareMcpRegistration(
+        { cwd: home, home },
+        {
+          action: 'add',
+          registration: { name: 'fixture', transport: 'http', url: 'https://fixture.invalid/mcp' },
+        },
+      ).publish();
+      const failure = vi.fn();
+      const runEntered = vi.fn();
+      const runCancelled = vi.fn();
+      const mcpRead = discoveryPage(home, 'fixture', () => 1);
+      const editor = openEditor(home, {
+        mcpRead,
+        workOwner: {
+          enter: (operation) =>
+            operation().catch((error: unknown) => {
+              failure(error);
+              throw error;
+            }),
+          failure,
+        },
+        mcpTest: () =>
+          Promise.resolve({
+            lines: ['Review this test fixture.'],
+            run: (signal) =>
+              new Promise<never>((_resolve, reject) => {
+                runEntered();
+                signal.addEventListener(
+                  'abort',
+                  () => {
+                    runCancelled();
+                    const reason: unknown = signal.reason;
+                    reject(
+                      reason instanceof Error ? reason : new Error('Expected an abort reason.'),
+                    );
+                  },
+                  { once: true },
+                );
+              }),
+          }),
+      });
+      try {
+        await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/operator/fixture'));
+        editor.enter();
+        editor.down();
+        editor.enter();
+        await vi.waitFor(() => expect(editor.body()).toContain('Review this test fixture.'));
+        editor.enter();
+        editor.approve();
+        await vi.waitFor(() => expect(runEntered).toHaveBeenCalledOnce());
+        editor.back();
+        await vi.waitFor(() => expect(runCancelled).toHaveBeenCalledOnce());
+        expect(editor.step().spec.name).toBe('Registration');
+        expect(failure).not.toHaveBeenCalled();
+        expect(mcpRead).toHaveBeenCalledOnce();
+        editor.up();
+        editor.enter();
+        expect(editor.body()).toContain('Discovered tools: 1');
+      } finally {
+        editor.host.dispose();
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  });
+
+  it('refreshes saved discovery for the exact registration when leaving the result', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-test-refresh-'));
+    try {
+      for (const name of ['other-fixture', 'tested-fixture'])
+        prepareMcpRegistration(
+          { cwd: home, home },
+          {
+            action: 'add',
+            registration: { name, transport: 'http', url: 'https://fixture.invalid/mcp' },
+          },
+        ).publish();
+      let saved = 1;
+      const mcpRead = discoveryPage(home, 'tested-fixture', () => saved);
+      const editor = openEditor(home, {
+        mcpRead,
+        mcpTest: () =>
+          Promise.resolve({
+            lines: ['Review this test fixture.'],
+            run: () => {
+              saved = 2;
+              return Promise.resolve({
+                discovery: 'complete',
+                authentication: 'none',
+                tools: 3,
+                skipped: 0,
+                cached: true,
+              });
+            },
+          }),
+      });
+      try {
+        await vi.waitFor(() =>
+          expect(editor.rows().highlighted).toBe('server/operator/other-fixture'),
+        );
+        editor.down();
+        editor.enter();
+        expect(editor.rows().all).toContain(
+          'Connection and discovery details Discovery complete · 1 tool',
+        );
+        editor.down();
+        editor.enter();
+        await vi.waitFor(() => expect(editor.body()).toContain('Review this test fixture.'));
+        editor.enter();
+        editor.approve();
+        await vi.waitFor(() =>
+          expect(editor.body()).toContain('Complete discovery saved locally.'),
+        );
+        expect(mcpRead).toHaveBeenCalledOnce();
+
+        editor.back();
+        await vi.waitFor(() =>
+          expect(editor.rows().all).toContain(
+            'Connection and discovery details Discovery complete · 2 tools',
+          ),
+        );
+        expect(mcpRead).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
+          offset: 0,
+          selection: { namespace: 'tested-fixture', source: 'operator' },
+        });
+        expect(editor.rows().highlighted).toBe('overview');
+        editor.enter();
+        expect(editor.step().spec.name).toBe('Details');
+        expect(editor.body()).toContain('Discovered tools: 2');
+        editor.back();
+        editor.back();
+        expect(editor.rows().highlighted).toBe('server/operator/tested-fixture');
+      } finally {
+        editor.host.dispose();
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  });
+
   it('shows a live name field, reviews a remote reference and saves only after confirmation', async () => {
     await withEditor(async (home, editor) => {
       editor.enter();

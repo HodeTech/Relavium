@@ -352,6 +352,12 @@ const cases: readonly Case[] = [
   },
 
   { id: 'mcp.list', argv: ['mcp', 'list'], positionals: [], options: {} },
+  {
+    id: 'mcp.list',
+    argv: ['mcp', 'list', '--offset', '512'],
+    positionals: [],
+    options: { offset: '512' },
+  },
   ...(['add', 'edit'] as const).map((action) => ({
     id: 'mcp.' + action,
     argv: [

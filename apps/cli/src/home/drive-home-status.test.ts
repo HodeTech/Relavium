@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -22,6 +22,44 @@ import { statusDirectory } from './next-chat-facts.js';
 vi.mock('../secrets/os-keychain.js', () => ({
   createOsKeychainStore: () => ({ get: () => null, set: () => undefined, delete: () => false }),
 }));
+
+it.each([false, true])(
+  'keeps an MCP collision before Home mount (explicit config: %s)',
+  async (explicit) => {
+    const homeDir = realpathSync.native(
+      mkdtempSync(join(tmpdir(), 'relavium-home-mcp-collision-')),
+    );
+    try {
+      const folder = join(homeDir, '.relavium');
+      mkdirSync(folder, { mode: 0o700 });
+      const configPath = explicit ? join(homeDir, 'selected.toml') : join(folder, 'config.toml');
+      const declaration =
+        '[[mcp_servers]]\nname = "files"\ntransport = "stdio"\ncommand = "/bin/echo"\n';
+      writeFileSync(configPath, declaration.repeat(2), { mode: 0o600 });
+      const render = vi.fn(() => {
+        throw new Error('The Home must not mount with conflicting MCP registrations.');
+      });
+      const opening = driveHome({
+        homeDir,
+        io: { ...captureIo().io, stdoutIsTty: true, stdinIsTty: true },
+        global: {
+          cwd: homeDir,
+          json: false,
+          color: false,
+          configPath: explicit ? configPath : undefined,
+          verbosity: 'normal',
+        },
+        render,
+      });
+      await expect(opening).rejects.toThrow('registered twice');
+      if (explicit) await expect(opening).rejects.not.toThrow('Use relavium mcp list');
+      else await expect(opening).rejects.toThrow('Use relavium mcp list');
+      expect(render).not.toHaveBeenCalled();
+    } finally {
+      rmSync(homeDir, { recursive: true, force: true });
+    }
+  },
+);
 
 /**
  * The line the real Home shows says what the chat it starts will use ([ADR-0146](../../../../docs/decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)

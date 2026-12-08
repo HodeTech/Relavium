@@ -221,6 +221,37 @@ export const BROWSE_CATALOG_PROVIDERS = '\u0000browse-catalog-providers';
 export const REFRESH_CATALOG_DIRECTORY = '\u0000refresh-catalog-directory';
 export const PROVIDER_CONNECTION_OPTIONS = '\u0000provider-connection-options';
 export const MANAGE_PROVIDER_CONNECTIONS = '\u0000manage-provider-connections';
+
+type CatalogSetupState = 'chat' | 'account' | 'pending';
+type ProviderModel = NonNullable<ProviderDefinitionV1['models']>[number];
+
+function hasPortableChatProfile(
+  definition: ProviderDefinitionV1,
+  model: ProviderModel,
+  now: number,
+): boolean {
+  if (
+    model.kind !== 'chat' ||
+    model.capabilities?.streaming !== true ||
+    model.limits?.context_tokens === undefined ||
+    model.limits.max_output_tokens === undefined ||
+    isProviderModelRetired(model, now)
+  )
+    return false;
+  const profile = resolveProviderProfile(definition, model.route ?? 'default', model.id);
+  return profile?.protocol === 'openai-chat' || profile?.protocol === 'openai-responses';
+}
+
+/** Presentation labels come from the catalog view and leave reviewed routes and keys usable. */
+function sameCatalogSetup(saved: ProviderDefinitionV1, offered: ProviderDefinitionV1): boolean {
+  const setup = ({ models, ...definition }: ProviderDefinitionV1) => ({
+    ...definition,
+    name: '',
+    ...(models === undefined ? {} : { models: models.map((model) => ({ ...model, name: '' })) }),
+  });
+  return canonicalJson(setup(saved)) === canonicalJson(setup(offered));
+}
+
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
   const accountObservations = createProviderAccountObservations(ports.now);
@@ -292,14 +323,22 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     (offers.state === 'unconfigured' ? bundledOffer(id) : undefined);
   const catalogRows = async (signal: AbortSignal) => {
     const offers = await readOffers(signal);
-    const ready = new Set(offers.definitions.map(({ id }) => id));
+    const now = ports.now();
+    const setup = new Map<string, CatalogSetupState>();
+    const projectDefinition = (definition: ProviderDefinitionV1) => {
+      const chat = definition.models?.some((model) =>
+        hasPortableChatProfile(definition, model, now),
+      );
+      setup.set(definition.id, chat ? 'chat' : 'account');
+    };
+    for (const definition of offers.definitions) projectDefinition(definition);
     // The fixed native connections use their existing approval path. Signed withdrawals always win.
     for (const { id } of offers.directory)
       if (
         KNOWN_PROVIDER_IDS.some((provider) => provider === id) &&
         !offers.blockedProviderIds.includes(id)
       )
-        ready.add(id);
+        setup.set(id, 'chat');
     const editorial = new Map(
       editorialDirectory()
         .filter(({ publishedModels }) => publishedModels > 0)
@@ -308,14 +347,16 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (offers.state === 'unconfigured') {
       // An unsigned mirror can add directory rows, but cannot rename or erase packaged offers.
       for (const row of localCatalogDirectory()) {
-        if (bundledOffer(row.id) === undefined) continue;
+        const definition = bundledOffer(row.id);
+        if (definition === undefined) continue;
         editorial.set(row.id, row);
-        ready.add(row.id);
+        if (KNOWN_PROVIDER_IDS.some((native) => native === row.id)) setup.set(row.id, 'chat');
+        else projectDefinition(definition);
       }
     }
     return projectCatalogDirectory(offers, [...editorial.values()]).map((row) => ({
       ...row,
-      ready: ready.has(row.id),
+      setup: setup.get(row.id) ?? ('pending' as const),
     }));
   };
 
@@ -841,7 +882,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         updateRoute !== undefined &&
         (saved?.lifecycle.state !== 'enabled' ||
           providerRouteCoordinates(definition, updateRoute) === undefined ||
-          canonicalJson(saved.draft.definition) === canonicalJson(definition))
+          sameCatalogSetup(saved.draft.definition, definition))
       )
         return undefined;
       if (saved === undefined) {
@@ -871,7 +912,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ))
           ? definition
           : undefined;
-      if (canonicalJson(saved.draft.definition) !== canonicalJson(definition)) {
+      if (!sameCatalogSetup(saved.draft.definition, definition)) {
         if (
           !(await replaceDefinition(
             saved.draft,
@@ -884,12 +925,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ))
         )
           return undefined;
-      } else if (!saved.draft.catalogManaged) {
+        return definition;
+      }
+      if (!saved.draft.catalogManaged) {
         ui.assertAdmitting();
-        const staged = drafts.stage(definition, { catalogManaged: true });
+        const staged = drafts.stage(saved.draft.definition, { catalogManaged: true });
         if (staged.kind !== 'unchanged') return undefined;
       }
-      return definition;
+      return saved.draft.definition;
     }
     if (
       offers.blockEditorial ||
@@ -931,9 +974,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ...[...savedConnections.values()].filter(hasConnectedRoute).map(({ name }) => name),
     ]);
     const available = await catalogRows(ui.signal);
+    const rank: Readonly<Record<CatalogSetupState, number>> = { chat: 0, account: 1, pending: 2 };
     const entries = available
       .filter(({ id }) => !connected.has(id))
-      .sort((first, second) => Number(second.ready) - Number(first.ready));
+      .sort((first, second) => rank[first.setup] - rank[second.setup]);
     ui.assertAdmitting();
     if (entries.length === 0) {
       ui.flow.note(
@@ -952,21 +996,26 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const text = query.trim().toLowerCase();
         const options = entries
           .filter(({ id, name }) => `${id} ${name}`.toLowerCase().includes(text))
-          .map(({ id, name, ready }) => {
+          .map(({ id, name, setup }) => {
             const saved = savedConnections.get(id);
             const cleanup = saved?.state === 'removed' && (saved.hasKey || saved.cleanupPending);
             return {
               value: id,
               label: name,
-              hint: !ready
-                ? 'Setup pending'
-                : cleanup
-                  ? 'Finish removing saved keys'
-                  : saved?.state === 'disabled'
-                    ? 'Reconnect'
-                    : saved?.state === 'enabled'
-                      ? 'Saved connection'
-                      : 'Ready to connect',
+              hint:
+                setup === 'pending'
+                  ? 'Setup pending'
+                  : cleanup
+                    ? 'Finish removing saved keys'
+                    : saved?.state === 'disabled'
+                      ? 'Reconnect'
+                      : setup === 'account'
+                        ? saved?.state === 'enabled'
+                          ? 'Saved · chat verification pending'
+                          : 'Account setup · chat verification pending'
+                        : saved?.state === 'enabled'
+                          ? 'Saved connection'
+                          : 'Ready to connect',
             };
           });
         const page = (offset: number) =>
@@ -1308,22 +1357,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         if (
           (model.route ?? 'default') !== route ||
           publishedIds?.has(model.id) === false ||
-          !permitsPublishedRouteModel(roster, draft.definition, route, model.id, now) ||
           (accountModels !== undefined && !accountModels.has(model.id)) ||
-          model.kind !== 'chat' ||
-          model.capabilities?.streaming !== true ||
-          model.limits?.context_tokens === undefined ||
-          model.limits.max_output_tokens === undefined ||
-          isProviderModelRetired(model, now)
+          !hasPortableChatProfile(draft.definition, model, now) ||
+          !permitsPublishedRouteModel(roster, draft.definition, route, model.id, now)
         )
           return false;
-        const profile = resolveProviderProfile(draft.definition, route, model.id);
         const price = prices(model.id);
-        return (
-          (profile?.protocol === 'openai-chat' || profile?.protocol === 'openai-responses') &&
-          price.selectable &&
-          (!requiresVerifiedPricing || qualifiesForUsdChatCap(price))
-        );
+        return price.selectable && (!requiresVerifiedPricing || qualifiesForUsdChatCap(price));
       }) ?? []
     );
   };
@@ -1990,9 +2030,17 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           : `${definition.name} ${needsKey ? 'API key' : 'connection'} saved`,
       details: [
         checked.kind === 'unsupported'
-          ? 'This endpoint has no configured account listing. The saved key has not been checked.'
+          ? needsKey
+            ? 'This endpoint has no configured account listing. The saved key has not been checked.'
+            : 'Account model listing is unavailable for this endpoint.'
           : `The provider listed ${checked.modelIds.size} ${checked.modelIds.size === 1 ? 'declared model' : 'declared models'} for this ${needsKey ? 'key' : 'connection'}.`,
-        ...(!canChoose ? ['Open /models to check model availability for this connection.'] : []),
+        ...(checked.kind === 'complete'
+          ? [
+              canChoose
+                ? `${runnable.length} ${runnable.length === 1 ? 'model is' : 'models are'} ready for chat.`
+                : 'No models are ready for chat. Open /models to see availability and how to proceed.',
+            ]
+          : []),
         ...unverifiedBillingNote(draft, route),
       ],
       options: [
@@ -2040,7 +2088,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           : createProviderDraftStore(ports.db, ports.now).get(provider);
       const catalogUpdate =
         currentDraft !== undefined &&
-        canonicalJson(published) !== canonicalJson(currentDraft.definition);
+        published !== undefined &&
+        !sameCatalogSetup(currentDraft.definition, published);
       const route = await ui.prompt.select({
         message: connection.displayName,
         options: [

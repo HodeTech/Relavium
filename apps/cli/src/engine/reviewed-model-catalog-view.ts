@@ -38,7 +38,8 @@ export function readReviewedModelChoices(
   const observations = createProviderObservationStore(db);
   const entries: ModelPickerEntry[] = [];
   const byProvider = new Map(catalog?.definitions.map((definition) => [definition.id, definition]));
-  for (const { draft, approvals, lifecycle } of createProviderDraftStore(db).list()) {
+  const drafts = createProviderDraftStore(db).list(connectedOnly ? 'approved' : 'all');
+  for (const { draft, approvals, lifecycle } of drafts) {
     if (lifecycle.state === 'removed') continue;
     if (connectedOnly && (lifecycle.state !== 'enabled' || approvals.size === 0)) continue;
     const { definition } = draft;

@@ -80,6 +80,7 @@ function reviewerModelOf(built: ReviewerBuilt): {
   const model = validateReviewerModel({
     configured: settings.model,
     session: { provider: built.agent.provider, model: built.agent.model },
+    endpointKind: built.providerEndpointKind?.(built.agent.provider),
     reviewedRoute: built.context?.modelDeployment !== undefined,
     // A host that did not record where the model came from cannot show it was the operator's: the reviewer stays unavailable.
     origin: built.modelOrigin ?? 'repository',
@@ -134,8 +135,7 @@ function factsOf(
     cap: settings.maxCalls,
     capReached: state.capReached(settings.maxCalls),
     large: model.ok && isLargeReviewerModel(model.model),
-    checked:
-      model.ok && built.providerEndpointKind?.(model.provider) === 'official' && isChecked(model),
+    checked: model.ok && isChecked(model),
     tally: state.tally(),
   };
 }

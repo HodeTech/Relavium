@@ -1,3 +1,5 @@
+import { mcpServerNamespace, type McpServerRegistration } from '@relavium/shared';
+
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 
 const MCP_CREDENTIAL_FIELD =
@@ -37,4 +39,32 @@ export function hasMcpUrlCredentialFields(url: URL): boolean {
         return false;
       }
     });
+}
+
+/** Explicit tests also accept legacy literals in environment fields that do not identify credentials. */
+export function hasUnsafeMcpRegistrationFields(
+  registration: McpServerRegistration,
+  options: { readonly allowLiteralEnvironment?: boolean } = {},
+): boolean {
+  const { name, url, env, command, args, auth } = registration;
+  return (
+    containsCredentialText([
+      name,
+      mcpServerNamespace(name),
+      url,
+      command,
+      args,
+      auth?.secret,
+      Object.entries(env ?? {}),
+    ]) ||
+    args?.some(isMcpCredentialOption) === true ||
+    (url !== undefined && hasMcpUrlCredentialFields(new URL(url))) ||
+    Object.entries(env ?? {}).some(
+      ([variable, value]) =>
+        !/^\{\{secrets\.[A-Za-z0-9._-]+\}\}$/u.test(value) &&
+        (options.allowLiteralEnvironment !== true ||
+          isCredentialField(variable) ||
+          /[{}]/u.test(value)),
+    )
+  );
 }

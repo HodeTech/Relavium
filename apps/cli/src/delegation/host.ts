@@ -100,7 +100,7 @@ export interface DelegationHostOptions {
   /** The per-worker token cap, checked before each turn after the first. Absent/0 ⇒ none. */
   readonly childMaxTotalTokens?: number;
   readonly parentMaxCostMicrocents: number | undefined;
-  /** The parent's realized spend now, read at each launch (the store is the authority). */
+  /** The root chat's realized spend now, read by the root's launch gate. */
   readonly parentCostMicrocents: () => number;
   /** The current chat mode, used only to refuse a personal-library keep in plan mode. */
   readonly mode: () => ChatMode;
@@ -740,19 +740,13 @@ export class DelegationHost {
       return refusal(
         `This chat already has ${String(maxActive)} live worker${maxActive === 1 ? '' : 's'}. Wait for one to finish or stop one.`,
       );
-    const cap = this.#parentCap();
-    if (cap !== undefined) {
-      const parentSpend = this.#options.parentCostMicrocents();
-      // The tree counter includes every worker below the root. A nested host's parent (its lead worker) is
-      // already in that counter, so subtract it there; the root chat's own spend is not.
-      const delegated =
-        this.#depth === 0
-          ? this.#delegatedCost()
-          : Math.max(0, this.#delegatedCost() - parentSpend);
-      const spent = parentSpend + delegated;
-      if (spent >= Math.floor(cap * 0.9))
-        return refusal('The chat budget is nearly spent; delegated work cannot start now.');
-    }
+    const cap = this.#options.parentMaxCostMicrocents ?? 0;
+    if (
+      this.#depth === 0 &&
+      cap > 0 &&
+      this.#options.parentCostMicrocents() + this.#tree.spendMicrocents >= cap * 0.9
+    )
+      return refusal('The chat budget is nearly spent; delegated work cannot start now.');
     if (!this.#tree.admit())
       return refusal(
         'The delegation tree has reached its live-worker ceiling. Wait for one to finish or stop one.',
@@ -868,7 +862,6 @@ export class DelegationHost {
       parentAgent: worker.agent,
       parentDeployment: built.context?.modelDeployment,
       parentTools: built.wiredTools ?? worker.agent.tools ?? [],
-      parentCostMicrocents: () => worker.costMicrocents,
       onSettled: (outcome) => {
         if (nested.resultWasRead(outcome.worker.id)) return;
         this.#postChildFrame(worker, renderNestedOutcome(outcome));
@@ -1453,16 +1446,6 @@ export class DelegationHost {
     } catch {
       this.#cleanupNotice('Worker output-store cleanup failed.');
     }
-  }
-
-  /** A configured cap is positive; `0` is the config's unbounded value, exactly as the session governor reads it. */
-  #parentCap(): number | undefined {
-    const cap = this.#options.parentMaxCostMicrocents;
-    return cap === undefined || cap <= 0 ? undefined : cap;
-  }
-
-  #delegatedCost(): number {
-    return this.#tree.spendMicrocents;
   }
 
   #snapshot(worker: Worker): DelegationSnapshot {

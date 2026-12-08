@@ -12,8 +12,12 @@ import {
   type McpCapability,
   type RunHandle,
 } from '@relavium/core';
-import { estimateResolvedNextCost, type LlmRequest } from '@relavium/llm';
+import { createProfiledProvider, estimateResolvedNextCost, type LlmRequest } from '@relavium/llm';
 import type { RunEvent } from '@relavium/shared';
+import {
+  ProviderDefinitionV1Schema,
+  resolveProviderProfile,
+} from '@relavium/shared/provider-definition';
 import {
   createClient,
   createRunHistoryStore,
@@ -27,6 +31,7 @@ import { buildEngine } from './build-engine.js';
 import { createCliHost } from './host.js';
 import { createHistoryCheckpointer } from './checkpointer.js';
 import { scriptedResolver, textTurn, toolUseTurn, stop } from '../chat/test-support.js';
+import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 
 describe('buildEngine configured output fallback (ADR-0101)', () => {
   it.each([undefined, 17])(
@@ -82,6 +87,103 @@ workflow:
         maxTokensEstimate === undefined,
       );
       if (maxTokensEstimate !== undefined) expect(requests[0]?.maxTokens).toBeUndefined();
+    },
+  );
+});
+
+describe('buildEngine reviewed workflow effort', () => {
+  it.each([true, false])(
+    'uses the bound portable model tier when independently admitted (%s)',
+    async (qualified) => {
+      const model = 'fixture/qualified-model';
+      const definition = ProviderDefinitionV1Schema.parse({
+        schema_version: 1,
+        id: 'workflow-fixture',
+        name: 'Workflow fixture',
+        protocol: 'openai-chat',
+        base_url: 'https://workflow.example.test/api',
+        auth: { mode: 'bearer' },
+        compat: { reasoning_control: 'openai-effort' },
+      });
+      const profile = resolveProviderProfile(definition, 'default', model);
+      if (profile === undefined) throw new Error('Missing fixture profile.');
+      const deployment = {
+        provider: definition.id,
+        model,
+        route: 'default',
+        routeKey: 'a'.repeat(64),
+      };
+      const frames = [
+        {
+          id: 'fixture-stream',
+          model,
+          choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
+        },
+        {
+          id: 'fixture-stream',
+          model,
+          choices: [],
+          usage: { prompt_tokens: 8, completion_tokens: 1, total_tokens: 9 },
+        },
+      ];
+      const sent: string[] = [];
+      const provider = createProfiledProvider({
+        id: definition.id,
+        model,
+        baseUrl: definition.base_url,
+        profile,
+        support: { ...CHAT_TEXT_CAPABILITY_FLAGS, reasoning: true },
+        effortValues: { high: 'high' },
+        outputLimit: 128,
+        fetch: (_url, init) => {
+          if (typeof init?.body !== 'string') throw new Error('Missing fixture request.');
+          sent.push(init.body);
+          return Promise.resolve(
+            new Response(
+              frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('') +
+                'data: [DONE]\n\n',
+              { headers: { 'content-type': 'text/event-stream' } },
+            ),
+          );
+        },
+      });
+      if (provider === undefined) throw new Error('Missing fixture route.');
+      const inspectModelDeployment = vi.fn(() => deployment);
+      const inspectModelEffort = vi.fn(() => (qualified ? (['high'] as const) : []));
+      const notice = vi.fn();
+      const engine = await buildEngine({
+        host: createInMemoryHost(),
+        noticeSurface: 'shell',
+        onEffortWithheld: notice,
+        providers: {
+          resolveProvider: (id, requested) =>
+            id === definition.id && requested === model ? provider : undefined,
+          keyFor: () => '',
+          inspectModelDeployment,
+          inspectModelEffort,
+        },
+      });
+      const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: effort-qualification
+  agents:
+    - { id: worker, model: base, provider: ${definition.id}, system_prompt: inspect, reasoning_effort: high }
+  nodes:
+    - { id: work, type: agent, agent_ref: worker, model: ${model}, prompt_template: go }
+    - { id: out, type: output }
+  edges:
+    - { from: work, to: out }
+`);
+      const handle = engine.start({ workflow });
+      const events: RunEvent[] = [];
+      for await (const event of handle.events) events.push(event);
+      expect(inspectModelDeployment).toHaveBeenCalledExactlyOnceWith(definition.id, model);
+      expect(inspectModelEffort).toHaveBeenCalledExactlyOnceWith(deployment);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.includes('"reasoning_effort":"high"')).toBe(qualified);
+      expect(notice).toHaveBeenCalledTimes(qualified ? 0 : 1);
+      expect(events.filter(({ type }) => type === 'node:failed')).toEqual([]);
+      expect(events.at(-1)?.type).toBe('run:completed');
     },
   );
 });

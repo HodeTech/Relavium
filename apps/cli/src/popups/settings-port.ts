@@ -177,6 +177,8 @@ export interface ModelsSettingsPort {
   readonly current: () => string | undefined;
   /** The provider of the model in force, when the host knows it (`undefined`: the catalog row of {@link current} says it, else it is unknown). */
   readonly currentProvider: () => string | undefined;
+  /** Actual recipient kind for settings that use provider-bound capabilities. */
+  readonly endpointKind?: ModelCatalogPort['endpointKind'];
   /** The tier in force: the chat's, or the Home's default (`undefined`: the provider's default). May throw (a config read). */
   readonly currentEffort: () => ReasoningEffort | undefined;
   /**

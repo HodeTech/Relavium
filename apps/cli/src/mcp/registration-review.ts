@@ -16,8 +16,10 @@ import { CliError } from '../process/cli-error.js';
 import { scrubPopupText } from '../popups/popup-text.js';
 import {
   describeMcpConnection,
+  isMcpLegacySelection,
   mcpRegistrationSelectionNamespace,
   projectMcpRegistration,
+  readMcpRegistrationInventory,
   readMcpRegistrations,
   stdioCredentialNames,
   type McpRegistrationContext,
@@ -132,6 +134,7 @@ export function validMcpRegistrationName(name: string): boolean {
     name.length > 0 &&
     name.length <= 128 &&
     !/[\p{Cc}\p{Cf}]/u.test(name) &&
+    !isMcpLegacySelection(name) &&
     !containsCredentialText(name)
   );
 }
@@ -143,7 +146,7 @@ function escapeCodeUnit(character: string): string {
   return '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0');
 }
 
-function quotedReviewValue(value: string): string {
+export function exactMcpReviewValue(value: string): string {
   // JSON quoting preserves original code units. Escape spaces inside the value so
   // line wrapping cannot trim a meaningful space between or at the ends of arguments.
   if (containsCredentialText(value)) throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
@@ -159,19 +162,28 @@ function quotedReviewValue(value: string): string {
 export function exactMcpRegistrationReview(
   row: McpServerRegistration,
   restrictOnly: boolean,
+  options: { readonly allowLiteralEnvironment?: boolean } = {},
 ): readonly string[] {
   if (restrictOnly) return [describeMcpConnection(row)];
   const environment = Object.entries(row.env ?? {}).map(([variable, reference]) => {
     const secret = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(reference)?.[1];
-    if (secret === undefined) throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
-    return 'Environment ' + quotedReviewValue(variable) + ' = secret ' + quotedReviewValue(secret);
+    if (secret === undefined && options.allowLiteralEnvironment !== true)
+      throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
+    return (
+      'Environment ' +
+      exactMcpReviewValue(variable) +
+      ' = ' +
+      (secret === undefined
+        ? exactMcpReviewValue(reference)
+        : 'secret ' + exactMcpReviewValue(secret))
+    );
   });
   return [
-    'Registration name: ' + quotedReviewValue(row.name),
-    ...(row.command === undefined ? [] : ['Executable: ' + quotedReviewValue(row.command)]),
-    ...(row.url === undefined ? [] : ['Server URL: ' + quotedReviewValue(row.url)]),
+    'Registration name: ' + exactMcpReviewValue(row.name),
+    ...(row.command === undefined ? [] : ['Executable: ' + exactMcpReviewValue(row.command)]),
+    ...(row.url === undefined ? [] : ['Server URL: ' + exactMcpReviewValue(row.url)]),
     ...(row.args ?? []).map(
-      (arg, index) => 'Argument ' + String(index + 1) + ': ' + quotedReviewValue(arg),
+      (arg, index) => 'Argument ' + String(index + 1) + ': ' + exactMcpReviewValue(arg),
     ),
     ...environment,
     ...(row.allow_local_endpoint === true ? ['Allow the reviewed local endpoint.'] : []),
@@ -179,7 +191,7 @@ export function exactMcpRegistrationReview(
       ? []
       : ['Connection deadline: ' + row.connect_timeout_ms + ' ms']),
     ...(row.auth !== undefined
-      ? ['Authentication: Bearer', 'Secret reference: ' + quotedReviewValue(row.auth.secret)]
+      ? ['Authentication: Bearer', 'Secret reference: ' + exactMcpReviewValue(row.auth.secret)]
       : row.transport === 'stdio'
         ? []
         : ['Authentication: none']),
@@ -195,7 +207,16 @@ export function prepareMcpRegistrationReview(
   const ifRevision = inspectMcpConfigRevision(home);
   const policy = { home, cwd: context.cwd, ifRevision };
   const previous =
-    'selection' in request ? findMcpSelection(context, request.selection) : undefined;
+    request.action === 'disable' || request.action === 'remove'
+      ? readMcpRegistrationInventory(context).entries.find(
+          ({ source, namespace, ambiguous }) =>
+            source === request.selection.source &&
+            namespace === request.selection.namespace &&
+            !ambiguous,
+        )
+      : 'selection' in request
+        ? findMcpSelection(context, request.selection)
+        : undefined;
   if ('selection' in request && request.action !== 'copy' && previous?.source !== 'operator')
     throw new ConfigWriteRefusedError();
   if ('name' in request && !validMcpRegistrationName(request.name))

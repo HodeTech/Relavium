@@ -47,7 +47,7 @@ describe.skipIf(process.platform === 'win32')('local MCP management projection',
         { mode: 0o600 },
       );
       const context = { home, cwd: home };
-      const rows = await readMcpManagementView(context);
+      const { registrations: rows } = await readMcpManagementView(context);
       expect(JSON.stringify(rows)).not.toContain(credential);
       const masked = rows.find((row) => row.serverId === 'Registration name withheld');
       expect(masked?.namespace).toMatch(/^legacy\/[a-f0-9]{64}$/u);
@@ -62,7 +62,7 @@ describe.skipIf(process.platform === 'win32')('local MCP management projection',
       });
       expect(removal.lines.join('\n')).not.toContain(credential);
       removal.publish();
-      expect(await readMcpManagementView(context)).toHaveLength(2);
+      expect((await readMcpManagementView(context)).registrations).toHaveLength(2);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -91,7 +91,7 @@ describe.skipIf(process.platform === 'win32')('local MCP management projection',
       const timings: number[] = [];
       for (let i = 0; i < (reportTiming ? 31 : 1); i += 1) {
         const start = performance.now();
-        const rows = await readMcpManagementView({ home, cwd: home });
+        const { registrations: rows } = await readMcpManagementView({ home, cwd: home });
         timings.push(performance.now() - start);
         expect(rows).toHaveLength(300);
         expect(
@@ -105,6 +105,45 @@ describe.skipIf(process.platform === 'win32')('local MCP management projection',
           JSON.stringify({ first, warmP50: repeat[14], warmP95: repeat[28] }) + '\n',
         );
       }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('returns bounded pages and can locate an operator selection beyond the first page', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-view-paging-'));
+    try {
+      const root = join(home, '.relavium');
+      mkdirSync(root, { mode: 0o700 });
+      writeFileSync(
+        join(root, 'config.toml'),
+        stringify({
+          mcp_servers: Array.from({ length: 513 }, (_, index) => ({
+            name: 'server-' + index,
+            transport: 'http',
+            url: 'https://fixture.invalid/mcp',
+          })),
+        }),
+        { mode: 0o600 },
+      );
+      const context = { home, cwd: home };
+      const first = await readMcpManagementView(context);
+      expect(first).toMatchObject({ total: 513, offset: 0, nextOffset: 512 });
+      expect(first.registrations).toHaveLength(512);
+      const second = await readMcpManagementView(context, { offset: first.nextOffset ?? 0 });
+      expect(second).toMatchObject({
+        total: 513,
+        offset: 512,
+        previousOffset: 0,
+        registrations: [{ serverId: 'server-512' }],
+      });
+      expect(second.nextOffset).toBeUndefined();
+      expect(
+        await readMcpManagementView(context, {
+          selection: { source: 'operator', namespace: 'server-512' },
+        }),
+      ).toEqual(second);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

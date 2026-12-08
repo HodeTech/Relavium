@@ -876,16 +876,28 @@ async function withModelsDepsOwned(
       knownProviders: KNOWN_PROVIDERS,
       now: () => Date.now(),
     });
-    const refreshService =
-      owner === undefined
-        ? service
-        : {
-            ...service,
-            refresh: () => {
-              owner.assertAdmitting();
-              return owner.work.retainWork(() => service.refresh({ signal: owner.signal }));
-            },
-          };
+    const reviewed = createReviewedModelResolver({
+      ...reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
+      env: ctx.io.env,
+    });
+    const refreshService: typeof service = {
+      ...service,
+      refresh: (options) => {
+        const signal = AbortSignal.any(
+          [options?.signal, owner?.signal].filter(
+            (entry): entry is AbortSignal => entry !== undefined,
+          ),
+        );
+        const check = async () => {
+          const native = await service.refresh({ ...options, signal });
+          signal.throwIfAborted();
+          const routes = await reviewed.refreshReviewedModels(db, Date.now, signal, owner?.work);
+          return { providers: [...native.providers, ...routes] };
+        };
+        owner?.assertAdmitting();
+        return owner === undefined ? check() : owner.work.retainWork(check);
+      },
+    };
     return await modelsCommand(args, {
       io: ctx.io,
       global: ctx.global,
@@ -900,10 +912,6 @@ async function withModelsDepsOwned(
         });
       },
       reviewedModels: () => {
-        const reviewed = createReviewedModelResolver({
-          ...reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
-          env: ctx.io.env,
-        });
         return readReviewedModelChoices(
           db,
           {

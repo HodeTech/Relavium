@@ -18,6 +18,10 @@ const ENGLISH_CREATION =
   /^(?:(?:please|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to)\s+)?(?:create|build|generate|make|draft)\s+(?:(?:a|an|the)\s+)?(?:(?!\b(?:a|an|the|to|of|about|for|using|with|from|on|in|explaining|describing|discussing|create|build|generate|make|draft)\b)[\p{L}\p{N}_'-]+\s+){0,14}?(workflow|agent|assistant)(?:\s+(?:for|that|which|with|to|using|called|named|in|from)\b|\s*$)/iu;
 const TURKISH_CREATION =
   /(?:^|\s)(workflow|iş akışı|agent|ajan)\s+(?:oluştur(?:un|ur\s+musun(?:uz)?|abilir\s+misin(?:iz)?)?|hazırla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?|tasarla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?)(?:\s+lütfen)?\s*$/iu;
+const TEMPORARY_AGENT =
+  /(?:\b(?:ephemeral|temporary|one-off|sub)\s+agent\b|(?:^|\s)(?:alt|geçici)\s+(?:bir\s+)?(?:agent|ajan)(?=\s|$))/iu;
+const IMMEDIATE_TOOL_CALLS =
+  /(?:^|[.!?\n])\s*[1-9][0-9]{0,2}\s+(?:tool calls?|araç çağrısı)\s+(?:yapsın|yapmasını\s+istiyorum)(?=\s|[.!?]|$)/iu;
 
 /**
  * A later hold or confirmation instruction turns a creation sentence into a request to stop and wait.
@@ -98,7 +102,17 @@ function selectedCreation(
 export function directAuthoringRequest(text: string): DirectAuthoringRequest | undefined {
   if (text.length > MAX_AUTHORING_REQUEST_CHARS) return undefined;
   const selected = selectedCreation(text);
-  return selected === undefined ? undefined : { kind: selected.kind, description: text };
+  if (selected === undefined) return undefined;
+  // Leave a one-off worker or an ambiguous request for immediate tool calls
+  // with the chat. Draft preparation can only produce a tool-free preview.
+  if (
+    selected.kind === 'agent' &&
+    !selected.project &&
+    !explicitlyReplacesDraft(text) &&
+    (TEMPORARY_AGENT.test(creationClause(text)) || IMMEDIATE_TOOL_CALLS.test(text))
+  )
+    return undefined;
+  return { kind: selected.kind, description: text };
 }
 
 /** Destination must belong to the same first creation action. */

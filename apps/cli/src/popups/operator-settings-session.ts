@@ -1205,6 +1205,8 @@ export function openOperatorSettings(
       return reviewerModelPicker({
         entries,
         provider,
+        endpointKind: models.endpointKind?.(provider),
+        reviewedRoute: models.currentDeployment?.() !== undefined,
         sessionModel,
         configured: String(configuredSetting(config(), row) ?? row.default),
         scope: models.scope,

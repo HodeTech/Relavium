@@ -8,7 +8,8 @@ import { globalConfigDir } from '../config/paths.js';
 import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
 import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
-import type { readMcpManagementView } from '../mcp/management-view.js';
+import type { McpManagementPageRequest, readMcpManagementView } from '../mcp/management-view.js';
+import { CliError } from '../process/cli-error.js';
 import type {
   McpRegistrationDraftRequest,
   prepareMcpRegistrationReview,
@@ -54,7 +55,10 @@ export interface OperatorSettingsPort {
     value: string | undefined,
     signal: AbortSignal,
   ) => ReturnType<typeof runCatalogOperation>;
-  readonly mcp?: (signal: AbortSignal) => ReturnType<typeof readMcpManagementView>;
+  readonly mcp?: (
+    signal: AbortSignal,
+    page?: McpManagementPageRequest,
+  ) => ReturnType<typeof readMcpManagementView>;
   readonly mcpTest?: (
     selection: McpRegistrationSelection,
     signal: AbortSignal,
@@ -126,7 +130,7 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     assertAdmitting,
-    mcp: async (signal) => {
+    mcp: async (signal, page) => {
       const [{ readMcpManagementView }, { preparePermissionState }] = await Promise.all([
         import('../mcp/management-view.js'),
         import('../engine/tool-host/fs-native-metadata.js'),
@@ -134,11 +138,14 @@ export function createOperatorSettingsPort(
       await preparePermissionState();
       signal.throwIfAborted();
       assertAdmitting();
-      return readMcpManagementView({
-        home: runtime.homeDir,
-        cwd,
-        ...(explicit ? { configPath: runtime.configPath } : {}),
-      });
+      return readMcpManagementView(
+        {
+          home: runtime.homeDir,
+          cwd,
+          ...(explicit ? { configPath: runtime.configPath } : {}),
+        },
+        page,
+      );
     },
     ...(explicit
       ? {}
@@ -219,7 +226,8 @@ export function createOperatorSettingsPort(
             admitted();
             const context = { home: runtime.homeDir, cwd };
             const record = findMcpSelection(context, selection);
-            if (record === undefined) throw new Error('MCP registration changed.');
+            if (record === undefined)
+              throw new CliError('invalid_invocation', 'MCP registration changed.');
             withdrawMcpAttachment(
               context,
               record.registration.name,

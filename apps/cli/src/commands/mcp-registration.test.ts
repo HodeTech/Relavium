@@ -13,8 +13,18 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { globalConfigPath, prepareMcpRegistration } from '../config/write.js';
+import { McpRegistrationCollisionError } from '../config/resolve.js';
+import {
+  globalConfigPath,
+  inspectMcpConfigRevision,
+  prepareMcpRegistration,
+} from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import {
+  mcpRegistrationSelectionNamespace,
+  readMcpRegistrationInventory,
+  readMcpRegistrations,
+} from '../mcp/registrations.js';
 import { captureIo } from '../test-support.js';
 import type { CommandInput } from './input.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
@@ -177,6 +187,165 @@ describe.skipIf(process.platform === 'win32')(
         expect(enable.out).toBe('');
         expect((await run('remove')).code).toBe(0);
         expect((await run('disable')).code).toBe(0);
+        const target = globalConfigPath(home);
+        writeFileSync(
+          target,
+          readFileSync(target, 'utf8').replace('disabled = true', 'disabled = false'),
+        );
+        const test = await run('test');
+        expect(test.code).toBe(2);
+        expect(test.err).toContain('named MCP secret references');
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
+    it('reports the next bounded MCP list page through shell dispatch', async () => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-list-pages-'));
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      try {
+        mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+        const rows = Array.from(
+          { length: 513 },
+          (_, index) =>
+            `[[mcp_servers]]\nname = "server-${index}"\ntransport = "http"\nurl = "https://fixture.invalid/mcp"\n`,
+        );
+        writeFileSync(globalConfigPath(home), rows.join('\n'), { mode: 0o600 });
+        const list = async (options: CommandInput['options'] = {}) => {
+          const io = captureIo({});
+          const code = await executeLazyCommand(
+            'mcp.list',
+            { positionals: [], options },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: true,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          return { code, result: JSON.parse(io.out()) as unknown };
+        };
+        expect(await list()).toMatchObject({
+          code: 0,
+          result: { offset: 0, nextOffset: 512, total: 513 },
+        });
+        expect(await list({ offset: '512' })).toMatchObject({
+          code: 0,
+          result: {
+            offset: 512,
+            previousOffset: 0,
+            total: 513,
+            registrations: [{ serverId: 'server-512' }],
+          },
+        });
+        expect(await list({ offset: '1' })).toMatchObject({
+          code: 2,
+          result: { reason: 'invalid_offset' },
+        });
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
+    it('uses opaque legacy identifiers only to restrict exact operator registrations', async () => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-legacy-selection-'));
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      try {
+        const cwd = join(home, 'project');
+        const operatorName = 'operator-' + 'a'.repeat(140);
+        const projectName = 'project-' + 'b'.repeat(140);
+        const declaration = (name: string) =>
+          `[[mcp_servers]]\nname = "${name}"\ntransport = "stdio"\ncommand = "/bin/echo"\n`;
+        mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+        mkdirSync(join(cwd, '.relavium'), { recursive: true });
+        writeFileSync(globalConfigPath(home), declaration(operatorName) + declaration('other'), {
+          mode: 0o600,
+        });
+        const authored = join(cwd, '.relavium', 'project.toml');
+        writeFileSync(authored, declaration(projectName));
+        const run = async (
+          action: string,
+          positionals: readonly string[] = [],
+          options: CommandInput['options'] = {},
+          json = true,
+        ) => {
+          const io = captureIo({});
+          const code = await executeLazyCommand(
+            'mcp.' + action,
+            { positionals, options },
+            {
+              io: io.io,
+              global: { cwd, json, color: false, configPath: undefined, verbosity: 'normal' },
+            },
+          );
+          expect(io.out() + io.err()).not.toContain(operatorName);
+          expect(io.out() + io.err()).not.toContain(projectName);
+          return { code, result: json ? (JSON.parse(io.out()) as unknown) : io.out() };
+        };
+        const token = mcpRegistrationSelectionNamespace(operatorName);
+        const projectToken = mcpRegistrationSelectionNamespace(projectName);
+        expect(token).toMatch(/^legacy\/[a-f0-9]{64}$/u);
+        const list = await run('list');
+        expect(list).toMatchObject({
+          code: 0,
+          result: {
+            registrations: [
+              { namespace: token, source: 'operator' },
+              { serverId: 'other' },
+              { namespace: projectToken, source: 'project' },
+            ],
+          },
+        });
+        expect((await run('list', [], {}, false)).result).toContain(token);
+        for (const action of ['add', 'edit', 'enable'])
+          expect(await run(action, [token], { dryRun: true })).toMatchObject({
+            code: 2,
+            result: { reason: 'invalid_name' },
+          });
+        expect(await run('disable', [operatorName], { dryRun: true })).toMatchObject({
+          code: 2,
+          result: { reason: 'invalid_name' },
+        });
+        expect(await run('remove', [projectToken], { dryRun: true })).toMatchObject({
+          code: 2,
+          result: { reason: 'registration_unavailable' },
+        });
+        const disable = await run('disable', [token], { dryRun: true });
+        expect(disable).toMatchObject({
+          code: 0,
+          result: { outcome: 'draft', preview: { namespace: token } },
+        });
+        const disableRevision = inspectMcpConfigRevision(home);
+        expect(await run('disable', [token], { ifRevision: disableRevision })).toMatchObject({
+          code: 0,
+          result: { outcome: 'committed' },
+        });
+        expect(readMcpRegistrations({ home, cwd })[0]?.registration.disabled).toBe(true);
+        expect(
+          await run('remove', [token], { ifRevision: disableRevision, force: true }),
+        ).toMatchObject({
+          code: 2,
+          result: { reason: 'revision_conflict' },
+        });
+        const removeRevision = inspectMcpConfigRevision(home);
+        expect(
+          await run('remove', [token], { ifRevision: removeRevision, force: true }),
+        ).toMatchObject({
+          code: 0,
+          result: { outcome: 'committed' },
+        });
+        expect(
+          readMcpRegistrations({ home, cwd }).map(({ registration }) => registration.name),
+        ).toEqual(['other', projectName]);
+        expect(readFileSync(authored, 'utf8')).toBe(declaration(projectName));
       } finally {
         vi.unstubAllEnvs();
         rmSync(home, { recursive: true, force: true });
@@ -199,6 +368,114 @@ describe.skipIf(process.platform === 'win32')(
         expect(readFileSync(target, 'utf8')).toContain('winner');
         expect(readFileSync(target, 'utf8')).not.toContain('pending');
       } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
+    it('allows scoped restrictive shell repair while config execution remains fail-closed', async () => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-collision-'));
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      try {
+        const cwd = join(home, 'project');
+        mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+        mkdirSync(join(cwd, '.relavium'), { recursive: true });
+        const rows = ['files', 'search']
+          .map(
+            (name) =>
+              `[[mcp_servers]]\nname = "${name}"\ntransport = "stdio"\ncommand = "/bin/echo"\n`,
+          )
+          .join('\n');
+        const target = globalConfigPath(home);
+        const authored = join(cwd, '.relavium', 'project.toml');
+        writeFileSync(target, rows, { mode: 0o600 });
+        writeFileSync(authored, rows);
+        const context = { home, cwd };
+        expect(() => readMcpRegistrations(context)).toThrow(McpRegistrationCollisionError);
+        const inventory = readMcpRegistrationInventory(context);
+        const operator = inventory.entries.find(
+          (row) => row.source === 'operator' && row.registration.name === 'files',
+        );
+        const project = inventory.entries.find(
+          (row) => row.source === 'project' && row.registration.name === 'files',
+        );
+        if (operator === undefined || project === undefined)
+          throw new Error('Missing scoped registrations.');
+        expect(operator.namespace).not.toBe(project.namespace);
+        const run = async (
+          action: string,
+          positionals: readonly string[] = [],
+          options: CommandInput['options'] = {},
+        ) => {
+          const io = captureIo({});
+          const code = await executeLazyCommand(
+            'mcp.' + action,
+            { positionals, options },
+            {
+              io: io.io,
+              global: { cwd, json: true, color: false, configPath: undefined, verbosity: 'normal' },
+            },
+          );
+          return { code, result: JSON.parse(io.out()) as unknown };
+        };
+        expect(await run('list')).toMatchObject({
+          code: 0,
+          result: {
+            registrationCollision: true,
+            registrations: [
+              {
+                source: 'operator',
+                namespace: operator.namespace,
+                registrationCollision: 'blocked',
+              },
+              { source: 'operator' },
+              {
+                source: 'project',
+                namespace: project.namespace,
+                registrationCollision: 'blocked',
+              },
+              { source: 'project' },
+            ],
+          },
+        });
+        expect(await run('remove', [project.namespace], { dryRun: true })).toMatchObject({
+          code: 2,
+          result: { reason: 'registration_unavailable' },
+        });
+        expect(
+          await run('disable', [operator.namespace], {
+            ifRevision: inspectMcpConfigRevision(home),
+          }),
+        ).toMatchObject({ code: 0, result: { outcome: 'committed' } });
+        expect(readFileSync(target, 'utf8')).toContain('disabled = true');
+        expect(() => readMcpRegistrations(context)).toThrow(McpRegistrationCollisionError);
+        expect(
+          await run('remove', [operator.namespace], {
+            force: true,
+            ifRevision: inspectMcpConfigRevision(home),
+          }),
+        ).toMatchObject({ code: 0, result: { outcome: 'committed' } });
+        expect(() => readMcpRegistrations(context)).toThrow(McpRegistrationCollisionError);
+        expect(
+          await run('remove', ['search'], {
+            force: true,
+            ifRevision: inspectMcpConfigRevision(home),
+          }),
+        ).toMatchObject({ code: 0, result: { outcome: 'committed' } });
+        expect(readMcpRegistrations(context).map(({ source }) => source)).toEqual([
+          'project',
+          'project',
+        ]);
+        expect(readFileSync(authored, 'utf8')).toBe(rows);
+        const duplicates = rows.replace('name = "search"', 'name = "files"');
+        writeFileSync(target, duplicates, { mode: 0o600 });
+        expect(await run('remove', [operator.namespace], { dryRun: true })).toMatchObject({
+          code: 2,
+          result: { reason: 'ambiguous_registration' },
+        });
+        expect(readFileSync(target, 'utf8')).toBe(duplicates);
+      } finally {
+        vi.unstubAllEnvs();
         rmSync(home, { recursive: true, force: true });
       }
     });

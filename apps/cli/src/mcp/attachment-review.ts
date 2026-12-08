@@ -1,5 +1,6 @@
 import { McpAuthorityDatabaseError } from '@relavium/db';
 
+import { StdioResolutionError } from '../engine/mcp-consent.js';
 import {
   approveMcpAttachment,
   mcpAttachmentVersion,
@@ -21,7 +22,10 @@ export async function prepareMcpAttachmentReview(
   const row = findMcpSelection(context, selection);
   if (row?.registration.transport !== 'stdio' || selection.namespace.startsWith('legacy/'))
     throw new McpAuthorityDatabaseError('conflict');
-  const target = await prepareMcpAttachmentTarget(context, row, scope);
+  const target = await prepareMcpAttachmentTarget(context, row, scope).catch((error: unknown) => {
+    if (error instanceof StdioResolutionError) throw new McpAuthorityDatabaseError('conflict');
+    throw error;
+  });
   if (target === undefined) throw new McpAuthorityDatabaseError('conflict');
   const version = mcpAttachmentVersion(target);
   const test = await prepareMcpConnectionReview(context, selection, owner);

@@ -487,6 +487,7 @@ function chatModelsSettings(
     changePreference: picker.changePreference,
     current: () => built.agent.model,
     currentProvider: () => built.agent.provider,
+    endpointKind: picker.endpointKind,
     currentDeployment: () => built.context.modelDeployment,
     boundToolSupport: built.boundToolSupport,
     connectionNeedsReapply: built.connectionNotice !== undefined,
@@ -1427,6 +1428,7 @@ async function chatCommandBody(
           // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
           agentMcpServers: built.agent.mcp_servers ?? [],
           mcpSkipped: built.mcpSkipped,
+          mcpAttachmentObservations: built.mcpAttachmentObservations,
           confinement: built.confinement,
           modelDeployment: built.context.modelDeployment,
           boundToolSupport: built.boundToolSupport,
@@ -2022,6 +2024,7 @@ async function chatResumeCommandBody(
         // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
         agentMcpServers: built.agent.mcp_servers ?? [],
         mcpSkipped: built.mcpSkipped,
+        mcpAttachmentObservations: built.mcpAttachmentObservations,
         confinement: built.confinement,
         modelDeployment: built.context.modelDeployment,
         boundToolSupport: built.boundToolSupport,
@@ -2813,6 +2816,10 @@ function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptio
     return draft.kind === 'workflow'
       ? 'Say “review draft” to inspect, save to the project, and independently confirm a run.'
       : 'Say “review draft” to inspect and save the project agent. Return to the Home and open /agents to start it.';
+  if (draft.catalogBindings !== undefined)
+    return draft.kind === 'workflow'
+      ? 'Say “review draft” to inspect the in-memory YAML. To save a workflow to the project, say “replace draft: Create a project workflow…” and review its destination.'
+      : 'Say “review draft” to inspect the in-memory YAML. To save an agent to the project, say “replace draft: Create a project agent…” and review its destination.';
   if (canTestDraft(draft, options))
     return 'Test on text: say “test draft: <sample>”. Or “review draft” to inspect, keep privately or copy to your library. Text sample only; no private runtime.';
   if (draft.kind === 'workflow')
@@ -4093,11 +4100,6 @@ export function createChatLineHandler(
     // A foreground draft is an auxiliary request, not an ordinary persisted
     // turn. Still show the person's submitted prompt in the live transcript.
     if (interactive && !noticesStopped()) store.appendUser(redactSourceExcerpt(direct.description));
-    const refusal = wiring.sendGuard?.();
-    if (refusal !== undefined) {
-      emitOutput(refusal);
-      return;
-    }
     if (foregroundDraftAbort !== undefined) {
       emitOutput('A draft is already being prepared.');
       return;
@@ -4109,9 +4111,11 @@ export function createChatLineHandler(
         ? controller.signal
         : AbortSignal.any([controller.signal, workOwner.signal]);
     try {
-      const result = await prepareForegroundDraft(port, direct, signal, () =>
-        emitOutput(`Preparing ${direct.kind} draft… · Esc stop`),
-      );
+      const result = await prepareForegroundDraft(port, direct, signal, (attempt) => {
+        const refusal = wiring.sendGuard?.();
+        if (refusal !== undefined) throw new CliError('invalid_invocation', refusal);
+        if (attempt === 0) emitOutput(`Preparing ${direct.kind} draft… · Esc stop`);
+      });
       if (result.kind === 'existing') {
         emitOutput(
           'A draft is already open. Say “review draft”, or “replace draft: ” followed by the new creation request.',
@@ -4303,7 +4307,13 @@ export function createChatLineHandler(
             home: built.operatorHomeDir ?? homedir(),
             ownerSessionId: built.sessionId,
             configPath: deps.global.configPath,
-            route: () => ({ provider: built.agent.provider, model: built.agent.model }),
+            route: () => ({
+              provider: built.agent.provider,
+              model: built.agent.model,
+              ...(built.context.modelDeployment === undefined
+                ? {}
+                : { deployment: built.context.modelDeployment }),
+            }),
             providers: wiring.authoringServices?.providers,
             generate: (input) => built.session.runAuxiliaryRequest(input),
             canSave: () => store.getSnapshot().mode !== 'plan',
@@ -4831,6 +4841,7 @@ async function buildFreshChatWiring(
     resolver: deps.providers,
     agentMcpServers: built.agent.mcp_servers ?? [],
     mcpSkipped: built.mcpSkipped,
+    mcpAttachmentObservations: built.mcpAttachmentObservations,
     confinement: built.confinement,
     modelDeployment: built.context.modelDeployment,
     boundToolSupport: built.boundToolSupport,
@@ -5246,6 +5257,7 @@ async function buildReseatWiring(
     resolver: deps.providers,
     agentMcpServers: resumed.agent.mcp_servers ?? [],
     mcpSkipped: resumed.mcpSkipped,
+    mcpAttachmentObservations: resumed.mcpAttachmentObservations,
     confinement: resumed.confinement,
     modelDeployment: resumed.context.modelDeployment,
     boundToolSupport: resumed.boundToolSupport,

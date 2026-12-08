@@ -47,6 +47,7 @@ export interface ModelCatalogPort {
     signal: AbortSignal,
   ) => Promise<RefreshReport>;
   readonly inspectPrice?: ProviderResolver['inspectModelPrice'];
+  readonly endpointKind?: ProviderResolver['endpointKind'];
   readonly changePreference: (
     entry: ModelPickerEntry,
     patch: ModelPickerPreferencePatch,
@@ -106,6 +107,7 @@ export function createModelCatalogPort(params: {
       ),
     );
   return {
+    endpointKind: params.providers.endpointKind,
     ...(params.providers.inspectModelPrice === undefined
       ? {}
       : { inspectPrice: params.providers.inspectModelPrice }),

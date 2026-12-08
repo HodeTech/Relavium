@@ -225,8 +225,9 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
         contextWindowTokens: model.contextWindowTokens ?? null,
         maxOutputTokens: model.maxOutputTokens ?? null,
         source: model.metadataSource ?? 'operator-definition',
-        lastRefreshedAt: null,
+        lastRefreshedAt: model.observedAt ?? null,
         deprecationDate: null,
+        ...(model.accountListing === undefined ? {} : { accountListing: model.accountListing }),
         ...publishedFacts(model),
         ...(model.creditVerificationRequired === true ? { creditBillingVerified: false } : {}),
       })),
@@ -293,14 +294,33 @@ function modelAvailability(model: ModelPickerEntry): string {
 
 // ── --json records (key-free; `null` for an absent optional, the read-command convention) ──────────────
 
+const ACCOUNT_REFRESH_REMEDY = {
+  'credential-refused':
+    'The provider rejected the key. Replace it in /providers, then check again.',
+  'connection-changed': 'The connection changed. Reopen Relavium before checking again.',
+  'registration-changed': 'The registration changed. Review it in /providers, then check again.',
+  'unsupported-endpoint': 'This connection has no supported model-list endpoint.',
+} as const;
+
+function refreshFailureMessage(result: RefreshProviderResult): string | undefined {
+  if (result.status !== 'failed') return undefined;
+  return (
+    result.error ??
+    (result.reason === undefined
+      ? 'Could not check account models.'
+      : ACCOUNT_REFRESH_REMEDY[result.reason])
+  );
+}
+
 function toRefreshJson(p: RefreshProviderResult): unknown {
   return {
     provider: p.provider,
+    ...(p.route === undefined ? {} : { route: p.route }),
     status: p.status,
     added: p.added ?? null,
     updated: p.updated ?? null,
     deactivated: p.deactivated ?? null,
-    error: p.error ?? null,
+    error: refreshFailureMessage(p) ?? null,
   };
 }
 
@@ -336,7 +356,8 @@ function oneLine(text: string): string {
 function renderRefreshReport(io: CliIo, report: RefreshReport): void {
   io.writeOut('Model catalog refresh:\n');
   for (const p of report.providers) {
-    io.writeOut(`  ${p.provider}\t${refreshDetail(p)}\n`);
+    const connection = p.route === undefined ? p.provider : `${p.provider} / ${p.route}`;
+    io.writeOut(`  ${connection}\t${refreshDetail(p)}\n`);
   }
 }
 
@@ -344,6 +365,7 @@ function renderRefreshReport(io: CliIo, report: RefreshReport): void {
 function refreshDetail(p: RefreshProviderResult): string {
   switch (p.status) {
     case 'refreshed':
+      if (p.route !== undefined) return 'refreshed\taccount list checked';
       return `refreshed\t+${p.added ?? 0} ~${p.updated ?? 0} -${p.deactivated ?? 0}`;
     case 'superseded':
       return 'skipped\tnewer account check already saved';
@@ -352,7 +374,7 @@ function refreshDetail(p: RefreshProviderResult): string {
     case 'skipped-unsupported':
       return 'skipped\tno model-list endpoint';
     case 'failed':
-      return `failed\t${oneLine(p.error ?? 'refresh failed')}`;
+      return `failed\t${oneLine(refreshFailureMessage(p) ?? 'Could not check account models.')}`;
   }
 }
 

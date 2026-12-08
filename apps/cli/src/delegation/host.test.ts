@@ -313,6 +313,38 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it('applies the 90% launch threshold only to the root chat', async () => {
+    const { host, children, built } = rig({
+      maxCostMicrocents: 1_000,
+      maxDepth: 2,
+      hangFirstOnly: true,
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      expect(lead.status).toBe('accepted');
+      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+      children[0]?.emit({
+        ...base('cost:updated', 'child-1'),
+        nodeId: 'worker',
+        model: PARENT.model,
+        inputTokens: 12,
+        outputTokens: 5,
+        costMicrocents: 900,
+        cumulativeCostMicrocents: 900,
+      });
+      expect(await host.delegateTask({ name: 'new root worker', task: 'inspect' })).toMatchObject({
+        status: 'refused',
+      });
+      const nested = built[0]?.options.delegation;
+      if (nested === undefined) throw new Error('Child cannot delegate.');
+      expect(await nested.delegateTask({ name: 'descendant', task: 'inspect' })).toMatchObject({
+        status: 'accepted',
+      });
+    } finally {
+      await host.close();
+    }
+  });
+
   it('queues a follow-up on a completed worker and settles the second turn', async () => {
     const { host, children, outcomes } = rig();
     const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });

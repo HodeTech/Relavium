@@ -685,6 +685,7 @@ export interface HomeModelsPort {
   currentDefaultDeployment?: () => ReseatTarget['deployment'];
   operatorDefault?: () => ModelChoice | undefined;
   inspectPrice?: import('../../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
+  endpointKind?: ModelCatalogPort['endpointKind'];
   changePreference?: import('../../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
   saveProjectDefault?: (choice: ModelChoice, cwd?: string) => boolean;
   useNext?: (choice: ModelChoice) => boolean;
@@ -4141,6 +4142,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     | 'notesForNewChats'
     | 'changePreference'
     | 'inspectPrice'
+    | 'endpointKind'
     | 'operatorDefault'
     | 'useNext'
   > => ({
@@ -4148,6 +4150,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     refreshIfStale: port.refreshIfStale,
     refresh: port.refresh,
     providerName: providerDisplayName,
+    endpointKind: port.endpointKind,
     notesForNewChats: port.notesForNewChats,
     ...(port.operatorDefault === undefined ? {} : { operatorDefault: port.operatorDefault }),
     ...(port.inspectPrice === undefined ? {} : { inspectPrice: port.inspectPrice }),

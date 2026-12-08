@@ -1230,8 +1230,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['models', 'refresh'],
     label: 'Refresh models',
-    description:
-      "Re-fetch what we know about models: each connected provider's live list, and the models.dev catalog.",
+    description: 'Check connected model lists and refresh built-in model metadata.',
     effect: 'write',
     availability: 'implemented',
     aliases: [],
@@ -1258,7 +1257,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'metadata only — prices, ceilings and reasoning tiers from models.dev',
+        description: 'built-in model metadata only. Use catalog update for the signed catalog.',
         conflicts: [],
       },
     ],
@@ -1440,7 +1439,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
             ],
       options:
         command.action === 'list'
-          ? []
+          ? [managedOption('offset', '--offset', 'offset', 'start at the reported MCP page offset')]
           : [
               ...MCP_MUTATION_OPTIONS,
               ...(command.action === 'add' || command.action === 'edit'

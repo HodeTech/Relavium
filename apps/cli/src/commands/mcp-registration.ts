@@ -17,7 +17,9 @@ import {
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   describeMcpConnection,
+  isMcpLegacySelection,
   projectMcpRegistration,
+  readMcpRegistrationInventory,
   readMcpRegistrations,
 } from '../mcp/registrations.js';
 import { McpBearerEndpointError } from '../mcp/endpoint.js';
@@ -26,7 +28,7 @@ import {
   exactMcpRegistrationReview,
 } from '../mcp/registration-review.js';
 import { scrubPopupText } from '../popups/popup-text.js';
-import { readMcpManagementView } from '../mcp/management-view.js';
+import { MCP_MANAGEMENT_PAGE_SIZE, readMcpManagementView } from '../mcp/management-view.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -207,7 +209,18 @@ export function mcpRegistrationCommand(
     try {
       await preparePermissionState();
       if (action === 'list') {
-        const registrations = await readMcpManagementView(options);
+        const requestedOffset = input.options['offset'];
+        if (
+          requestedOffset !== undefined &&
+          (typeof requestedOffset !== 'string' || !/^[0-9]+$/u.test(requestedOffset))
+        )
+          return refuse('invalid_offset', 'Use an offset reported by the MCP list.');
+        const offset = typeof requestedOffset === 'string' ? Number(requestedOffset) : 0;
+        if (!Number.isSafeInteger(offset) || offset % MCP_MANAGEMENT_PAGE_SIZE !== 0)
+          return refuse('invalid_offset', 'Use an offset reported by the MCP list.');
+        const { registrations, conflicted, ...page } = await readMcpManagementView(options, {
+          offset,
+        });
         let revision: string | undefined;
         if (global.configPath === undefined) {
           try {
@@ -217,21 +230,50 @@ export function mcpRegistrationCommand(
           }
         }
         return report(
-          { status: 'ok', registrations, ...(revision === undefined ? {} : { revision }) },
+          {
+            status: 'ok',
+            registrations,
+            ...(conflicted ? { registrationCollision: true } : {}),
+            ...(requestedOffset !== undefined || registrations.length < page.total ? page : {}),
+            ...(revision === undefined ? {} : { revision }),
+          },
           registrations.length === 0
             ? 'No MCP registrations.'
             : registrations
                 .map(
                   (row) =>
                     `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}` +
+                    (row.namespace.startsWith('legacy/') ? ` · ${row.namespace}` : '') +
                     (row.credential === 'none' ? '' : ` · ${row.credential.replaceAll('_', ' ')}`) +
                     (row.lastCheck === 'never' ? '' : ` · discovery ${row.lastCheck}`) +
+                    (row.attachment === 'detached'
+                      ? ''
+                      : ` · ${row.attachment.replaceAll('_', ' ')}`) +
+                    (row.needsCredentialRepair ? ' · repair connection' : '') +
                     (row.credentialRevision === undefined
                       ? ''
                       : `
   Credential revision: ${row.credentialRevision}`),
                 )
-                .join('\n'),
+                .join('\n') +
+                (conflicted
+                  ? '\nMCP registration collision. Use an operator row to disable or remove it. Duplicate names in one file need manual repair.'
+                  : '') +
+                (registrations.length === page.total
+                  ? ''
+                  : '\nShowing ' +
+                    String(page.offset + 1) +
+                    '–' +
+                    String(page.offset + registrations.length) +
+                    ' of ' +
+                    String(page.total) +
+                    '.' +
+                    (page.previousOffset === undefined
+                      ? ''
+                      : ' Previous: --offset ' + String(page.previousOffset) + '.') +
+                    (page.nextOffset === undefined
+                      ? ''
+                      : ' Next: --offset ' + String(page.nextOffset) + '.')),
         );
       }
       if (global.configPath !== undefined)
@@ -239,14 +281,20 @@ export function mcpRegistrationCommand(
           'operator_target_required',
           'Run this mutation with the default operator config.',
         );
-      const name = input.positionals[0];
+      const requestedName = input.positionals[0];
       if (
-        name === undefined ||
-        name.length === 0 ||
-        name.length > 128 ||
-        /[\p{Cc}\p{Cf}]/u.test(name)
+        requestedName === undefined ||
+        requestedName.length === 0 ||
+        requestedName.length > 128 ||
+        /[\p{Cc}\p{Cf}]/u.test(requestedName)
       )
         return refuse('invalid_name', 'Choose a valid MCP server name.');
+      const opaqueSelection = isMcpLegacySelection(requestedName);
+      if (opaqueSelection && action !== 'disable' && action !== 'remove')
+        return refuse(
+          'invalid_name',
+          'Use an opaque MCP identifier only to disable or remove a registration.',
+        );
       const tty = isInteractiveTerminal({
         stdoutIsTty: io.stdoutIsTty,
         stdinIsTty: io.stdinIsTty,
@@ -266,9 +314,29 @@ export function mcpRegistrationCommand(
           'Pass --force with the current revision to remove this registration.',
         );
       const snapshot = inspectMcpConfigRevision(home);
-      const previous = readMcpRegistrations(options).find(
-        ({ source, registration }) => source === 'operator' && registration.name === name,
-      )?.registration;
+      const restrictive = action === 'disable' || action === 'remove';
+      const selected = restrictive
+        ? readMcpRegistrationInventory(options).entries.find(
+            ({ source, registration, namespace }) =>
+              source === 'operator' &&
+              (opaqueSelection ? namespace === requestedName : registration.name === requestedName),
+          )
+        : readMcpRegistrations(options).find(
+            ({ source, registration }) =>
+              source === 'operator' && registration.name === requestedName,
+          );
+      if (selected !== undefined && 'ambiguous' in selected && selected.ambiguous === true)
+        return refuse(
+          'ambiguous_registration',
+          'Duplicate operator names require manual config repair.',
+        );
+      if (opaqueSelection && selected === undefined)
+        return refuse(
+          'registration_unavailable',
+          'Choose a registration in the operator configuration.',
+        );
+      const previous = selected?.registration;
+      const name = previous?.name ?? requestedName;
       const change: McpRegistrationChange =
         action === 'add' || action === 'edit'
           ? {
