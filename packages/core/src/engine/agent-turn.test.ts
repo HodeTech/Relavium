@@ -2926,6 +2926,28 @@ describe('codeForLlmError — the `protocol` mapping (ADR-0082 §9)', () => {
   });
 });
 
+it('keeps a fixed tools and reasoning diagnostic when the request carries private context', async () => {
+  const provider = scriptedProvider('openai', [
+    [
+      {
+        type: 'error',
+        error: makeLlmError({
+          provider: 'openai',
+          kind: 'bad_request',
+          code: 'chat_tools_reasoning_conflict',
+          status: 400,
+          message: 'PRIVATE echo must not be shown in the chat.',
+        }),
+      },
+    ],
+  ]);
+  await expect(runAgentTurn(baseParams(provider, { privateContext: true }))).rejects.toMatchObject({
+    code: 'validation',
+    message: 'OpenAI Chat Completions rejected the combination of tools and reasoning.',
+    retryable: false,
+  });
+});
+
 /* ------------------------------------------------------------------------------------------------ *
  * `CR-50` / ADR-0089 §1 — a media-answering tool's bytes ride a synthesized `user` message.
  * ------------------------------------------------------------------------------------------------ */

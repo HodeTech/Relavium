@@ -1085,6 +1085,13 @@ function throwMappedChainError(
     else if (error.status === 402 || error.code === 'quota_exhausted')
       message = 'The provider reported a credit or account usage limit.';
     else message = 'The provider reported a request limit.';
+  } else if (
+    code === 'validation' &&
+    error.provider === 'openai' &&
+    error.status === 400 &&
+    error.code === 'chat_tools_reasoning_conflict'
+  ) {
+    message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
   } else if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid') {
     message = 'The provider did not confirm the request outcome.';
   } else if (privateRequest)

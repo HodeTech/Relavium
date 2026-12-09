@@ -646,6 +646,26 @@ async function createWithParamFallback<T>(
       });
     } catch (err) {
       assertActive?.();
+      if (
+        provider === 'openai' &&
+        scope === 'official' &&
+        err instanceof APIError &&
+        err.status === 400 &&
+        /^400 Function tools with reasoning_effort are not supported for [\w.-]+ in \/v1\/chat\/completions\./u.test(
+          err.message,
+        )
+      ) {
+        // Omitting the field restores the provider's default reasoning, which can reject the same tools.
+        throw new LlmProviderError(
+          makeLlmError({
+            provider,
+            kind: 'bad_request',
+            status: 400,
+            code: 'chat_tools_reasoning_conflict',
+            message: 'OpenAI Chat Completions rejected the combination of tools and reasoning.',
+          }),
+        );
+      }
       const param = rejectedDroppableParam(err);
       const key = param === undefined ? undefined : sent.get(param);
       if (

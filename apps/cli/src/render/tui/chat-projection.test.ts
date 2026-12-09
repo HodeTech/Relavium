@@ -378,6 +378,14 @@ describe('chat-projection', () => {
       ).toBeUndefined();
     });
 
+    it('explains an OpenAI tools and reasoning conflict with safe chat actions', () => {
+      const message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
+      const hint = errorRecoveryHint('validation', message);
+      expect(hint).toContain('/effort off');
+      expect(hint).toContain('/models');
+      expect(errorRecoveryHint('validation', `${message} PRIVATE`)).toBeUndefined();
+    });
+
     it('NEVER echoes the provider message — the hint is a static host string (security)', () => {
       // The heuristic READS the message to pick the hint, but the returned text is static — a secret-ish substring
       // in the message must never reach the terminal through the hint.

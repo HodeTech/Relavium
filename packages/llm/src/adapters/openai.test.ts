@@ -282,6 +282,47 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     expect(efforts).toEqual([undefined, 'max', undefined, 'none']);
   });
 
+  it('keeps the chosen effort after a tools conflict on official Chat Completions', async () => {
+    const efforts: unknown[] = [];
+    const adapter = createOpenAiAdapter({
+      fetch: (_input, init) => {
+        const effort = parseJsonBody(init)['reasoning_effort'];
+        efforts.push(effort);
+        if (effort === 'none') return Promise.resolve(sse([dchunk({ content: 'ok' }, 'stop')]));
+        return Promise.resolve(
+          Response.json(
+            {
+              error: {
+                message:
+                  "Function tools with reasoning_effort are not supported for gpt-6.1-terra in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
+                type: 'invalid_request_error',
+                param: 'reasoning_effort',
+              },
+            },
+            { status: 400 },
+          ),
+        );
+      },
+    });
+    const request: LlmRequest = {
+      model: 'gpt-6.1-terra',
+      messages,
+      tools: [{ name: 'read_fixture', parameters: { type: 'object' } }],
+      reasoningEffort: 'medium',
+    };
+    for (const sent of [1, 2]) {
+      expect((await collect(adapter.stream(request, 'k'))).at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'chat_tools_reasoning_conflict', retryable: false, status: 400 },
+      });
+      expect(efforts).toHaveLength(sent);
+    }
+    expect(
+      (await collect(adapter.stream({ ...request, reasoningEffort: 'off' }, 'k'))).at(-1)?.type,
+    ).toBe('stop');
+    expect(efforts).toEqual(['medium', 'medium', 'none']);
+  });
+
   it('STRIPS temperature on a 400 naming it (another droppable tuning param)', async () => {
     installCatalogRefresh({ 'temp-luna': catModel({ modelId: 'temp-luna' }) }); // no cap data ⇒ temperature is sent
     const bodies: Record<string, unknown>[] = [];
