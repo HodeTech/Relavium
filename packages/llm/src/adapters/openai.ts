@@ -508,7 +508,8 @@ export function openaiErrorToLlmError(err: unknown, provider: ProviderId, key?: 
  * `tools`, `messages`, `model`, and `response_format` are NEVER auto-stripped — losing them would silently change
  * what was asked, so they stay a loud, honest error rather than a wrong-but-quiet success.
  */
-const DROPPABLE_PARAMS: ReadonlySet<string> = new Set(['reasoning_effort', 'temperature']);
+const DROPPABLE_PARAMS = ['reasoning_effort', 'temperature'] as const;
+type DroppableParam = (typeof DROPPABLE_PARAMS)[number];
 
 /**
  * The endpoint identity a learned rejection is scoped to. `EndpointKind` alone collapses EVERY custom `base_url` to
@@ -544,32 +545,45 @@ function endpointScope(endpoint: EndpointKind, baseURL: string | undefined): str
  * module-wide across every adapter instance, and a custom gateway can serve a familiar id (`gpt-4o`) that 400s on a
  * param the real OpenAI `gpt-4o` accepts, so keying loosely would let one endpoint poison another's same-id model.
  *
- * Learning is PARAM-level, not (param, tier)-level: a 400 on `reasoning_effort: high` withholds reasoning_effort
- * ENTIRELY for that model, even a `low`/`medium` it might accept — a deliberate degrade (the catalog datum that
- * claimed the tier was already proven unreliable, and the goal is to never hard-fail again).
+ * Reasoning rejections are specific to the sent value. In particular, a
+ * provider may require an explicit `none` even though a higher tier failed.
  */
 const learnedParamRejections = new Set<string>();
-const rejectionKey = (provider: ProviderId, scope: string, model: string, param: string): string =>
-  `${provider} ${scope} ${model} ${param}`;
+const knownReasoningValues: ReadonlySet<unknown> = new Set([
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]);
 
-/** Has the live API already rejected `param` for `model` this process? Consulted by `buildCommonBody`'s gates. */
+function rejectionKey(
+  provider: ProviderId,
+  scope: string,
+  model: string,
+  param: DroppableParam,
+  value: unknown,
+): string | undefined {
+  const prefix = JSON.stringify([provider, scope, model, param]);
+  if (param === 'temperature')
+    return typeof value === 'number' && Number.isFinite(value) ? prefix : undefined;
+  // Only store recognized wire values, never an arbitrary providerOptions string.
+  return typeof value === 'string' && knownReasoningValues.has(value)
+    ? `${prefix} ${value}`
+    : undefined;
+}
+
 function hasLearnedRejection(
   provider: ProviderId,
   scope: string,
   model: string,
-  param: string,
+  param: DroppableParam,
+  value: unknown,
 ): boolean {
-  return learnedParamRejections.has(rejectionKey(provider, scope, model, param));
-}
-
-/** Record that the live API rejected `param` for `model`, so `buildCommonBody` withholds it from now on. */
-function learnParamRejection(
-  provider: ProviderId,
-  scope: string,
-  model: string,
-  param: string,
-): void {
-  learnedParamRejections.add(rejectionKey(provider, scope, model, param));
+  const key = rejectionKey(provider, scope, model, param, value);
+  return key !== undefined && learnedParamRejections.has(key);
 }
 
 /** Reset the learned rejections — for tests only (module state, like `clearCatalogRefresh`). */
@@ -582,7 +596,7 @@ export function clearLearnedParamRejections(): void {
  * it surfaces normally). OpenAI names it in `error.param`; a custom OpenAI-compatible gateway may only echo it in
  * the message, so that is scanned as a fallback.
  */
-function rejectedDroppableParam(err: unknown): string | undefined {
+function rejectedDroppableParam(err: unknown): DroppableParam | undefined {
   if (!(err instanceof APIError) || err.status !== 400) return undefined;
   const named = err.param;
   if (typeof named === 'string') {
@@ -590,7 +604,7 @@ function rejectedDroppableParam(err: unknown): string | undefined {
     // NON-droppable param (`model`, `messages`, `response_format`, …) surfaces normally and is NEVER re-guessed via
     // the message scan below (else a 400 on `model` whose prose merely mentions "temperature" would wrongly learn a
     // permanent temperature rejection).
-    return DROPPABLE_PARAMS.has(named) ? named : undefined;
+    return DROPPABLE_PARAMS.find((param) => param === named);
   }
   // No structured `param` (a custom OpenAI-compatible gateway that only echoes the name in prose) — scan as a
   // fallback. Reached only when the API did NOT name a param, so it cannot override an authoritative one.
@@ -608,7 +622,7 @@ function rejectedDroppableParam(err: unknown): string | undefined {
  * surfaces after at most a couple of tries — never a loop. Serves both `generate` and the streamed create.
  */
 async function createWithParamFallback<T>(
-  createOnce: () => Promise<T>,
+  createOnce: (captureTuning: (body: OpenAiCompatibleBody) => void) => Promise<T>,
   provider: ProviderId,
   scope: string,
   model: string,
@@ -619,26 +633,34 @@ async function createWithParamFallback<T>(
   // retry on the global set would hard-fail a CONCURRENT request that merely lost the race: another in-flight call
   // learns the param first, so this one sees it "already learned" and throws instead of rebuilding without it. The
   // per-invocation set is also the honest loop bound — one retry per droppable param, per request.
-  const strippedHere = new Set<string>();
+  const strippedHere = new Set<DroppableParam>();
   for (;;) {
     assertActive?.();
+    const sent = new Map<DroppableParam, string>();
     try {
-      return await createOnce();
+      return await createOnce((body) => {
+        for (const param of DROPPABLE_PARAMS) {
+          const key = rejectionKey(provider, scope, model, param, body[param]);
+          if (key !== undefined) sent.set(param, key);
+        }
+      });
     } catch (err) {
       assertActive?.();
       const param = rejectedDroppableParam(err);
+      const key = param === undefined ? undefined : sent.get(param);
       if (
         param === undefined ||
+        key === undefined ||
         (provider === 'deepseek' && param === 'reasoning_effort') ||
         strippedHere.has(param) ||
-        strippedHere.size >= DROPPABLE_PARAMS.size
+        strippedHere.size >= DROPPABLE_PARAMS.length
       ) {
         throw err;
       }
       await beforeNativeRetry?.(err);
       assertActive?.();
       strippedHere.add(param);
-      learnParamRejection(provider, scope, model, param);
+      learnedParamRejections.add(key);
     }
   }
 }
@@ -948,7 +970,8 @@ function buildCommonBody(
   if (
     req.temperature !== undefined &&
     modelAccepts(req.model, 'temperature') &&
-    (req.exactOneShot === true || !hasLearnedRejection(provider, scope, req.model, 'temperature'))
+    (req.exactOneShot === true ||
+      !hasLearnedRejection(provider, scope, req.model, 'temperature', req.temperature))
   ) {
     body.temperature = req.temperature;
   }
@@ -996,7 +1019,7 @@ function buildCommonBody(
   // guaranteed to fail is not one worth honouring. Scoped to the two droppable keys; every other providerOptions
   // key is left untouched, and a param that was never rejected still overrides exactly as before.
   for (const param of DROPPABLE_PARAMS) {
-    if (hasLearnedRejection(provider, scope, req.model, param)) delete escape[param];
+    if (hasLearnedRejection(provider, scope, req.model, param, escape[param])) delete escape[param];
   }
   const effective = { ...escape, ...body };
   // Validate the owned effective native selector even without canonical outputModalities.
@@ -1033,11 +1056,10 @@ function applyReasoningControl(
   if (req.reasoningEffort === undefined || reasoningControls === undefined) return;
   if (!acceptedTiers(provider, reasoningControls).has(req.reasoningEffort)) return;
   if (provider === 'openai') {
-    // Self-healing (see `createWithParamFallback`): once the live API has 400'd on `reasoning_effort` for this
-    // model, withhold it from every later request — the catalog claimed a tier the model does not actually take.
+    const wireEffort = openAiWireValue(req.reasoningEffort, reasoningControls);
     if (
       req.exactOneShot !== true &&
-      hasLearnedRejection(provider, scope, req.model, 'reasoning_effort')
+      hasLearnedRejection(provider, scope, req.model, 'reasoning_effort', wireEffort)
     )
       return;
     // `off` IS an effort value on OpenAI (`'none'`), so it needs no branch of its own: `gpt-5.4-pro` publishes
@@ -1054,7 +1076,7 @@ function applyReasoningControl(
     // OVERLOADS require the SDK's own narrower `ReasoningEffort`. A widened field stops matching either overload, so
     // the call's return type collapses to a `ChatCompletion | Stream<…>` union and every downstream `.choices` /
     // `.usage` read breaks. Casting the VALUE here is the minimal bridge that keeps the SDK contract intact.
-    body.reasoning_effort = openAiWireValue(req.reasoningEffort, reasoningControls) as Exclude<
+    body.reasoning_effort = wireEffort as Exclude<
       OpenAiCompatibleBody['reasoning_effort'],
       undefined
     >;
@@ -1325,7 +1347,7 @@ async function* streamChunks(
   try {
     const open = () =>
       createWithParamFallback(
-        () => {
+        (captureTuning) => {
           // A learned-parameter retry must never reuse an SDK-mutated envelope.
           const working = mutableOwnedRequest(req);
           const body = {
@@ -1335,6 +1357,7 @@ async function* streamChunks(
           };
           applicable = billingApplicability(req, body);
           const requestOptions = buildRequestOptions(working);
+          captureTuning(body);
           work?.assertActive();
           options?.nativeInvocationStarted?.();
           return client.chat.completions.create(body, requestOptions);
@@ -1531,7 +1554,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       let cleanupFailure: { readonly cause: unknown } | undefined;
       try {
         const client = createClient(key, req.exactOneShot === true ? 0 : undefined, work);
-        const create = () => {
+        const create = (captureTuning?: (body: OpenAiCompatibleBody) => void) => {
           const working = mutableOwnedRequest(req);
           const body = {
             ...buildCommonBody(working, providerId, owned.plan, rejectionScope),
@@ -1540,6 +1563,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           applicable = billingApplicability(req, body);
           audioMime = outputAudioMime({ ...req, providerOptions: { audio: body.audio } });
           const requestOptions = buildRequestOptions(working);
+          captureTuning?.(body);
           work?.assertActive();
           options?.nativeInvocationStarted?.();
           return client.chat.completions.create(body, requestOptions);

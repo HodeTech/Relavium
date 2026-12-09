@@ -244,6 +244,44 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     expect(chunks.some((c) => c.type === 'stop')).toBe(true);
   });
 
+  it('does not retry a control that was absent or remove explicit off from a sibling stream', async () => {
+    const efforts: unknown[] = [];
+    const adapter = createOpenAiAdapter({
+      fetch: (_input, init) => {
+        const effort = parseJsonBody(init)['reasoning_effort'];
+        efforts.push(effort);
+        return Promise.resolve(
+          effort === 'none'
+            ? sse([dchunk({ content: 'ok' }, 'stop')])
+            : badParamResponse('reasoning_effort'),
+        );
+      },
+    });
+    const request: LlmRequest = {
+      model: 'gpt-6.1-terra',
+      messages,
+      tools: [
+        {
+          name: 'read_fixture',
+          description: 'Read a synthetic fixture.',
+          parameters: { type: 'object' },
+        },
+      ],
+    };
+    // Only the parent set off. The worker's 400 names a field absent from its wire body.
+    expect((await collect(adapter.stream(request, 'k'))).at(-1)?.type).toBe('error');
+    expect(efforts).toEqual([undefined]);
+    // A separately rejected wire value also cannot teach the adapter to omit an accepted off value.
+    expect(
+      (await collect(adapter.stream({ ...request, reasoningEffort: 'max' }, 'k'))).at(-1)?.type,
+    ).toBe('error');
+    expect(efforts).toEqual([undefined, 'max', undefined]);
+    expect(
+      (await collect(adapter.stream({ ...request, reasoningEffort: 'off' }, 'k'))).at(-1)?.type,
+    ).toBe('stop');
+    expect(efforts).toEqual([undefined, 'max', undefined, 'none']);
+  });
+
   it('STRIPS temperature on a 400 naming it (another droppable tuning param)', async () => {
     installCatalogRefresh({ 'temp-luna': catModel({ modelId: 'temp-luna' }) }); // no cap data ⇒ temperature is sent
     const bodies: Record<string, unknown>[] = [];
