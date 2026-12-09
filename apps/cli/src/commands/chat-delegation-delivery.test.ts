@@ -16,13 +16,13 @@ import {
   type DbClient,
   type SessionStore,
 } from '@relavium/db';
-import type { LlmRequest } from '@relavium/llm';
+import type { LlmRequest, StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createDelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
@@ -60,18 +60,36 @@ afterEach(() => {
 });
 
 describe('delegated result delivery into the parent chat', () => {
-  it('frames a settled worker result, calls the parent model, and leaves a transcript notice', async () => {
+  it('keeps the live effort through three worker calls and delivers the settled result to the parent', async () => {
     const requests: LlmRequest[] = [];
+    const workerCalls = ['a*', 'b*', 'c*'].map((glob, index): StreamChunk[] => {
+      const id = `list-${String(index)}`;
+      return [
+        { type: 'tool_call_start', id, name: 'list_directory' },
+        { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path: cwd, glob }) },
+        { type: 'tool_call_end', id },
+        stop('tool_use'),
+      ];
+    });
     const providers = scriptedResolver(
-      [textTurn('the worker found three issues'), textTurn('Synthesized from the worker.')],
-      'anthropic',
+      [
+        ...workerCalls,
+        textTurn('the worker checked three directories'),
+        textTurn('Synthesized from the worker.'),
+      ],
+      'openai',
       (request) => requests.push(request),
     );
     const delegation = createDelegationPort();
     const built = await buildChatSession({
       requestContext: 'none',
       instructions: noInstructions,
-      chat: resolveConfig({}).chat,
+      chat: {
+        ...resolveConfig({}).chat,
+        defaultProvider: 'openai',
+        defaultModel: 'gpt-6.1-terra',
+        reasoningEffort: 'max',
+      },
       outputStoreFactory: () => Promise.resolve(undefined),
       agentRef: undefined,
       cwd,
@@ -134,24 +152,38 @@ describe('delegated result delivery into the parent chat', () => {
     try {
       persister.start();
       built.session.start();
+      await handler.processLine('/effort off');
       const launch = await delegation.delegates.delegateTask({
-        name: 'PR reviewer',
-        task: 'Review the diff',
+        name: 'Directory checker',
+        task: 'List the workspace with three different glob filters',
+        tools: ['list_directory'],
       });
       expect(launch.status).toBe('accepted');
       if (launch.status !== 'accepted') return;
 
-      await vi.waitFor(() => expect(requests).toHaveLength(2), { timeout: 2_000 });
+      await vi.waitFor(() => expect(requests).toHaveLength(5), { timeout: 2_000 });
       // The host must deliver the one settled result exactly once: the 80 ms delivery timer has fired by now.
       await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(requests).toHaveLength(2);
-      const text = requests[1]?.messages
+      expect(requests).toHaveLength(5);
+      expect(requests.map((request) => request.reasoningEffort)).toEqual([
+        'off',
+        'off',
+        'off',
+        'off',
+        'off',
+      ]);
+      const toolResults = requests[3]?.messages
+        .flatMap(({ content }) => content)
+        .filter((part) => part.type === 'tool_result');
+      expect(toolResults?.map((part) => part.toolCallId)).toEqual(['list-0', 'list-1', 'list-2']);
+      expect(toolResults?.some((part) => part.isError === true)).toBe(false);
+      const text = requests[4]?.messages
         .flatMap(({ content }) => content)
         .flatMap((part) => (part.type === 'text' ? [part.text] : []))
         .join('\n');
       expect(text).toContain('[Delegated worker result');
-      expect(text).toContain('the worker found three issues');
-      expect(text).toContain('Review the diff');
+      expect(text).toContain('the worker checked three directories');
+      expect(text).toContain('List the workspace with three different glob filters');
       await vi.waitFor(
         () =>
           expect(

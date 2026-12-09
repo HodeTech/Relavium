@@ -20,6 +20,7 @@ import {
   type DelegationStatus,
   type DelegationTranscriptEntry,
   type EphemeralAgentSpec,
+  type ReasoningEffort,
 } from '@relavium/shared';
 import type {
   AgentDefinition,
@@ -90,6 +91,8 @@ export interface DelegationHostOptions {
   readonly projectConfigDir: string | undefined;
   readonly homeDir: string;
   readonly parentAgent: Agent;
+  /** A live operator-selected effort for specialists that share the parent's route. */
+  readonly parentReasoningEffort?: () => ReasoningEffort | undefined;
   readonly parentDeployment?: ReviewedModelDeployment | undefined;
   /** The tool ids the parent may actually offer this turn; every child grant is intersected with this. */
   readonly parentTools: readonly string[];
@@ -538,9 +541,13 @@ export class DelegationHost {
 
   async delegateTask(spec: EphemeralAgentSpec): Promise<DelegationLaunch> {
     try {
+      const effort = this.#options.parentReasoningEffort?.();
       const built = buildEphemeralAgent({
         spec,
-        parent: this.#options.parentAgent,
+        parent:
+          effort === undefined
+            ? this.#options.parentAgent
+            : { ...this.#options.parentAgent, reasoning_effort: effort },
         parentTools: this.#options.parentTools,
         fallbackSlug: `worker-${this.#options.uuid().slice(0, 8)}`,
         allowedTools: this.#childAllowedTools(),
@@ -860,6 +867,7 @@ export class DelegationHost {
       maxDepth: this.#maxDepth,
       tree: this.#tree,
       parentAgent: worker.agent,
+      parentReasoningEffort: () => worker.agent.reasoning_effort,
       parentDeployment: built.context?.modelDeployment,
       parentTools: built.wiredTools ?? worker.agent.tools ?? [],
       onSettled: (outcome) => {

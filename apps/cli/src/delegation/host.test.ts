@@ -139,6 +139,7 @@ class FakeChild implements DelegatedChildSession {
 
 function rig(options?: {
   readonly parentDeployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
+  readonly parentReasoningEffort?: () => import('@relavium/shared').ReasoningEffort | undefined;
   readonly hang?: boolean;
   readonly projectConfigDir?: string;
   readonly cwd?: string;
@@ -165,6 +166,9 @@ function rig(options?: {
     projectConfigDir: options?.projectConfigDir,
     homeDir: '/home',
     parentAgent: PARENT,
+    ...(options?.parentReasoningEffort === undefined
+      ? {}
+      : { parentReasoningEffort: options.parentReasoningEffort }),
     parentDeployment: options?.parentDeployment,
     parentTools: ['read_file', 'list_directory', 'git_inspect', 'write_file'],
     parentMaxCostMicrocents: options?.maxCostMicrocents,
@@ -228,6 +232,34 @@ describe('the delegation host (2.6.N)', () => {
       expect(launch.status).toBe('accepted');
       expect(built[0]?.options.modelDeployment).toEqual(parentDeployment);
     } finally {
+      await host.close();
+    }
+  });
+
+  it('passes the current reasoning effort to a specialist and keeps its descendants on that effort', async () => {
+    let effort: import('@relavium/shared').ReasoningEffort = 'off';
+    const { host, built, children } = rig({
+      parentReasoningEffort: () => effort,
+      hangFirstOnly: true,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'Specialist', task: 'Inspect the workspace' });
+      expect(launch.status).toBe('accepted');
+      expect(built[0]?.agent.reasoning_effort).toBe('off');
+      effort = 'high';
+      const nested = built[0]?.options.delegation;
+      if (nested === undefined)
+        throw new Error('Expected the specialist to have a delegation port');
+      expect(
+        await nested.delegateTask({ name: 'Nested', task: 'Inspect the workspace' }),
+      ).toMatchObject({
+        status: 'accepted',
+      });
+      expect(built[1]?.agent.reasoning_effort).toBe('off');
+      await host.delegateTask({ name: 'Next specialist', task: 'Inspect the workspace' });
+      expect(built[2]?.agent.reasoning_effort).toBe('high');
+    } finally {
+      children[0]?.release();
       await host.close();
     }
   });

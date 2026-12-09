@@ -154,8 +154,10 @@ answer back with `delegation_control {action:'answer'}`.
 
 Every launch intersects the allowed set with the parent's **offered** tools (not merely its declared grant). A
 catalog agent's authored tools are clamped the same way; its authored model/provider is kept. An ephemeral
-specialist inherits the parent's verified model/provider. A requested tool outside the allowed set or the parent
-grant is omitted and named in the launch note.
+specialist inherits the parent's verified model and provider, along with the
+effective reasoning effort at launch, including an explicit `off`. Catalog
+agents keep their authored effort. A requested tool outside the allowed set
+or the parent's grant is omitted and named in the launch note.
 
 When the worker's depth is below `delegation_max_depth`, the allowed set also contains
 `DELEGATION_CHILD_TOOLS` — `list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`,

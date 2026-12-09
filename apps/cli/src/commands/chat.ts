@@ -3204,6 +3204,7 @@ export function createChatLineHandler(
           projectConfigDir: wiring.delegation.projectConfigDir,
           homeDir: wiring.delegation.homeDir,
           parentAgent: built.agent,
+          parentReasoningEffort: () => built.session.reasoningEffort,
           parentDeployment: built.context.modelDeployment,
           parentTools: built.wiredTools,
           ...(wiring.delegation.maxActive === undefined

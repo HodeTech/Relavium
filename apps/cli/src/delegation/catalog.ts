@@ -117,6 +117,9 @@ export function buildEphemeralAgent(input: {
       ...(name === slug ? {} : { name: bounded(name, DELEGATION_NAME_MAX_CHARS) }),
       provider: input.parent.provider,
       model: input.parent.model,
+      ...(input.parent.reasoning_effort === undefined
+        ? {}
+        : { reasoning_effort: input.parent.reasoning_effort }),
       // The role is DATA the main agent supplied, so it travels with the task in the first user message rather
       // than in the system prompt: a system prompt is the agent's own authority, and no model-authored field
       // should be able to imitate it.
