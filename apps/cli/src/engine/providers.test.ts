@@ -441,7 +441,65 @@ describe('validateProviderKey', () => {
     const generate = vi.fn().mockResolvedValue({});
     const result = await validateProviderKey(fakeProvider(generate), TEST_KEY, 'm-test');
     expect(result).toEqual({ ok: true, detail: 'key works (m-test)', reason: 'ok' });
-    expect(generate).toHaveBeenCalledWith(expect.anything(), TEST_KEY); // the key reached generate, not the detail
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 1 }), TEST_KEY);
+  });
+
+  it('sends a single bounded OpenAI probe that satisfies the completion token minimum', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe('https://api.openai.com/v1/chat/completions');
+      expect(request.method).toBe('POST');
+      const body: unknown = await request.json();
+      expect(body).toMatchObject({ model: KNOWN_PROVIDERS.openai.starterModel, stream: false });
+      const cap =
+        typeof body === 'object' && body !== null && 'max_completion_tokens' in body
+          ? body.max_completion_tokens
+          : undefined;
+      if (typeof cap !== 'number' || cap < 16) {
+        return Response.json(
+          {
+            error: {
+              message: 'Invalid max_completion_tokens. Expected a value >= 16.',
+              type: 'invalid_request_error',
+              param: 'max_completion_tokens',
+              code: 'integer_below_min_value',
+            },
+          },
+          { status: 400 },
+        );
+      }
+      expect(cap).toBe(16);
+      return Response.json({
+        choices: [
+          { index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } },
+        ],
+      });
+    });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const provider = createProviderResolver({}).resolveProvider('openai');
+      if (provider === undefined) throw new Error('Expected the official OpenAI adapter');
+      const checked = await validateProviderKey(
+        provider,
+        TEST_KEY,
+        KNOWN_PROVIDERS.openai.starterModel,
+      );
+      expect(checked).toEqual({
+        ok: true,
+        reason: 'ok',
+        detail: `key works (${KNOWN_PROVIDERS.openai.starterModel})`,
+      });
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the custom OpenAI-compatible probe at one token', async () => {
+    const generate = vi.fn().mockResolvedValue({});
+    const provider: LlmProvider = { ...fakeProvider(generate), id: 'openai', customEndpoint: true };
+    await validateProviderKey(provider, TEST_KEY, 'proxy-model');
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 1 }), TEST_KEY);
   });
 
   it('classifies the failure CAUSE from the seam error kind — auth vs network vs other (2.5.G S8)', async () => {

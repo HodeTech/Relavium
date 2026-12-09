@@ -370,7 +370,7 @@ export interface ProviderMeta {
    * The provider's STARTER model: the ONE starter table of [ADR-0146](../../../../docs/decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)
    * §6 (ruled 2026-11-24: the current family, every entry in the shipped catalogue, priced and a chat model). Every path that picks a model for a
    * provider reads it and no other spelling: the default a first setup and an environment-key consent write, the zero-config chat's model, the
-   * live key check of the setup, `relavium provider test` and the doctor's deep tier (`maxTokens: 1`). A test pins each entry against the
+   * live key check of the setup, `relavium provider test` and the doctor's deep tier. A test pins each entry against the
    * catalogue and greps the sources for a model id written by hand on those paths.
    */
   readonly starterModel: string;
@@ -423,6 +423,9 @@ export const KNOWN_PROVIDERS: Record<(typeof KNOWN_PROVIDER_IDS)[number], Provid
  *  enough that a stalled provider can never hang `provider test` or `/doctor --deep`. */
 export const VALIDATE_KEY_TIMEOUT_MS = 10_000;
 
+/** Some OpenAI deployments reject a `max_completion_tokens` below this value. */
+const OPENAI_KEY_CHECK_MAX_TOKENS = 16;
+
 /**
  * Safe reason for setup. The reason carries no provider text. A generation
  * probe can fail because of its model, endpoint, or account even with a valid key.
@@ -452,7 +455,7 @@ export type ProviderKeyValidation =
     };
 
 /**
- * Validate a provider key with a minimal live request (`maxTokens: 1` 'ping'). Returns a RESULT so the caller
+ * Validate a provider key with a bounded live 'ping'. Returns a RESULT so the caller
  * decides whether to throw (`provider test`) or collect it (the `/doctor --deep` probe) — the redaction lives
  * here, in one tested place.
  *
@@ -509,7 +512,10 @@ export async function validateProviderKey(
       const request: LlmRequest = {
         model,
         messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
-        maxTokens: 1,
+        maxTokens:
+          provider.id === 'openai' && provider.customEndpoint === false
+            ? OPENAI_KEY_CHECK_MAX_TOKENS
+            : 1,
         signal: controller.signal,
       };
       await (lifecycle === undefined

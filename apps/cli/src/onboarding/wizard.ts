@@ -57,7 +57,7 @@ import type { SessionWorkOwner } from '../chat/session-work-owner.js';
  * SECURITY (this captures a live API key):
  *  - The key is read through a masked prompt (never an argv flag, never echoed) and held only in memory, in the channel's private editor, never
  *    in a snapshot, cleared on `Esc`, on a step back and on any resize.
- *  - Before it is stored, it is sent LIVE to the provider ONCE (the bounded, key-redacted {@link validateProviderKey} `maxTokens:1` ping against
+ *  - Before it is stored, it is sent LIVE to the provider ONCE (the bounded, key-redacted {@link validateProviderKey} ping against
  *    the provider's STARTER model) to verify it; the setup says so before the key is pasted and while the request runs, naming the host of the
  *    origin that receives it (G20). The key crosses the network only to its own provider, over the adapter's own transport. The pre-selected
  *    `Retry the check` (which sends it again) is GUARDED, on the popup and on the card, so a held `Enter` does not re-send it at the key's

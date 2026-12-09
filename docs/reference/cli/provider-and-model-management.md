@@ -113,8 +113,9 @@ produced from reviewed publisher curation for the published directory. These
 proposals stage operator drafts. The public directory supplies display names
 and counts. The four built-in providers use their native setup and adapters
 after selection from the catalog. Native setup checks the key by making
-one small generation request to the provider's starter model. OpenAI uses
-its native Chat Completions route for this check. The result distinguishes
+one small generation request to the provider's starter model. The official
+OpenAI check uses Chat Completions with a 16-token output cap to accommodate
+models that reject smaller values. The result distinguishes
 authentication failure, project or key permissions, account limits,
 temporary rate limits, a missing test model or endpoint, and a rejected
 request. Setup displays fixed guidance without echoing the provider's
