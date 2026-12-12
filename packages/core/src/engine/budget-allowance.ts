@@ -209,7 +209,7 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
   const amount = calls * attempts * largest;
   representable &&= Number.isSafeInteger(amount) && amount >= 0;
   const provenance: AllowanceProvenance = Object.freeze({
-    version: 1,
+    version: eligible.some(({ estimate }) => estimate.kind === 'scoped_route') ? 2 : 1,
     route: input.route,
     calls,
     attempts,

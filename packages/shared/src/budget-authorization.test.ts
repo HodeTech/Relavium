@@ -35,6 +35,30 @@ const quoted = AllowanceQuoteResultSchema.parse({
     excludedEntries: [],
   },
 });
+it('keeps ordinary estimates at version 1 and requires version 2 for scoped quotes', () => {
+  if (quoted.kind !== 'quoted') throw new Error('missing quote');
+  const { provenance } = quoted.quote;
+  const scoped = provenance.entries.map((entry) => ({
+    ...entry,
+    estimate: {
+      kind: 'scoped_route',
+      microcents: 5,
+      routeKey: 'a'.repeat(64),
+      priceSha256: 'b'.repeat(64),
+      inputLimit: 1000,
+      outputLimit: 200,
+    },
+  }));
+  for (const version of [1, 2]) {
+    for (const entries of [provenance.entries, scoped]) {
+      const result = AllowanceQuoteResultSchema.safeParse({
+        kind: 'quoted',
+        quote: { ...quoted.quote, provenance: { ...provenance, version, entries } },
+      });
+      expect(result.success).toBe((entries === scoped) === (version === 2));
+    }
+  }
+});
 const allowance = { kind: 'frozen', quote: quoted };
 const decision = {
   state: 'decided',

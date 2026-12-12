@@ -102,13 +102,17 @@ export const AllowancePricedEntrySchema = z
 export type AllowancePricedEntry = z.infer<typeof AllowancePricedEntrySchema>;
 export const AllowanceProvenanceSchema = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     route: z.enum(['text', 'generative']),
     calls: positiveCount,
     attempts: positiveCount,
     entries: z.array(AllowancePricedEntrySchema).min(1).readonly(),
   })
   .strict()
+  .refine(
+    ({ version, entries }) =>
+      (version === 2) === entries.some(({ estimate }) => estimate.kind === 'scoped_route'),
+  )
   .readonly();
 export type AllowanceProvenance = z.infer<typeof AllowanceProvenanceSchema>;
 export const AllowanceAmountSchema = z
