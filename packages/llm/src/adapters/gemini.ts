@@ -8,7 +8,6 @@ import {
   usageApplicability,
   type UsageApplicability,
 } from './native-usage.js';
-import { GenerateVideosOperation, GoogleGenAI } from '@google/genai';
 
 import { canonicalMediaMimeType, MediaMimeTypeSchema, mediaModalityOf } from '@relavium/shared';
 import type {
@@ -450,6 +449,7 @@ export function mapGeminiModel(model: GeminiModelInfo): ModelListing | undefined
 
 /** Classify any transport/SDK throwable into a normalized `LlmError` — no vendor shape escapes. */
 export function geminiErrorToLlmError(err: unknown): LlmError {
+  if (err instanceof LlmProviderError) return err.llmError;
   if (err instanceof Error && err.name === 'AbortError') {
     return makeLlmError({ provider: PROVIDER, kind: 'cancelled', message: 'request aborted' });
   }
@@ -778,116 +778,147 @@ function lowerGeminiRequest(req: LlmRequest, capPlan: PreparedOutputCapPlan): Ge
 
 // --- The default transport (the only place the SDK is used) -----------------------------------
 
-/* v8 ignore start -- the live-only real-SDK transport; the fold it feeds is fully covered offline via an injected GeminiTransport */
+// Loading a vendor client is local work. Merely opening Home or inspecting a model
+// must not evaluate the SDK. Only a keyless transport is shared across accounts.
+let loadedTransport: GeminiTransport | undefined;
+async function loadTransport(): Promise<GeminiTransport> {
+  if (loadedTransport !== undefined) return loadedTransport;
+  const { GoogleGenAI, GenerateVideosOperation } = await import('@google/genai');
+  /* v8 ignore start -- the live-only real-SDK transport; the fold it feeds is fully covered offline via an injected GeminiTransport */
 
-/**
- * **Gemini needs no `maxRetries: 0` (#276) — verified, not assumed.** `@google/genai`'s `ApiClient.apiCall`
- * issues a bare `fetch` unless `clientOptions.httpOptions.retryOptions` is supplied at construction, and this
- * adapter supplies only a pinned base URL, without retry options. So `FallbackChain` is the sole retry authority on every path
- * used here (`generateContent`, `generateContentStream`, `models.list`, `generateImages`, `generateVideos`,
- * `operations.getVideosOperation`).
- *
- * Two traps for whoever edits this next. **Never pass `httpOptions.retryOptions`** — the SDK's defaults behind
- * it are 5 attempts over 408/429/500/502/503/504. And `client.interactions` / `.webhooks` / `.agents` route
- * through a different, Stainless-style client that DOES default to `maxRetries: 2`; moving any call to those
- * surfaces silently reopens #276 and would need an explicit 0.
- */
-// Pin both route and backend; SDK environment/global defaults must not change official cap/refund evidence.
-const createSdkClient = (key: string): GoogleGenAI =>
-  new GoogleGenAI({
-    apiKey: key,
-    vertexai: false,
-    httpOptions: { baseUrl: 'https://generativelanguage.googleapis.com' },
-  });
-
-const sdkTransport: GeminiTransport = {
-  async generate(request: GeminiRequest, key: string): Promise<GeminiResponse> {
-    const client = createSdkClient(key);
-    return await client.models.generateContent(request);
-  },
-  async stream(request: GeminiRequest, key: string): Promise<AsyncIterable<GeminiResponse>> {
-    const client = createSdkClient(key);
-    return await client.models.generateContentStream(request);
-  },
-  async listModels(
-    key: string,
-    signal?: AbortSignalLike,
-    options?: LlmInvocationOptions,
-  ): Promise<GeminiModelInfo[]> {
-    const work = options === undefined ? undefined : new ProviderInvocationWork(options, signal);
-    try {
-      const client = createSdkClient(key);
-      // models.list() returns an auto-paginating Pager<Model>; `for await` follows nextPageToken. Each row is
-      // normalized to the vendor-type-free GeminiModelInfo here so no @google/genai Model type crosses the seam.
-      const invoke = () =>
-        client.models.list({
-          config: isAbortSignal(signal) ? { abortSignal: signal } : {},
-        });
-      const pager = await (work === undefined ? invoke() : work.retainWork(invoke));
-      const rows: GeminiModelInfo[] = [];
-      for await (const model of work?.ownIterator(pager) ?? pager) {
-        rows.push({
-          name: model.name,
-          displayName: model.displayName,
-          inputTokenLimit: model.inputTokenLimit,
-          outputTokenLimit: model.outputTokenLimit,
-          supportedActions: model.supportedActions,
-        });
-      }
-      return rows;
-    } finally {
-      work?.retire();
-    }
-  },
-  async generateImages(request: GeminiImageRequest, key: string): Promise<GeminiImageResponse> {
-    const client = createSdkClient(key);
-    return await client.models.generateImages(request);
-  },
-  async generateVideos(request: GeminiVideoRequest, key: string): Promise<GeminiVideoOperation> {
-    const client = createSdkClient(key);
-    const op = await client.models.generateVideos(request);
-    return { name: op.name };
-  },
-  async pollVideo(
-    operationName: string,
-    key: string,
-    signal?: AbortSignalLike,
-  ): Promise<GeminiVideoPoll> {
-    const client = createSdkClient(key);
-    // getVideosOperation reads ONLY operation.name (verified in the SDK), so a fresh operation carrying
-    // just the persisted name re-attaches across a process restart with no in-memory handle (ADR-0045 §3).
-    const operation = new GenerateVideosOperation();
-    operation.name = operationName;
-    const op = await client.operations.getVideosOperation({
-      operation,
-      ...(isAbortSignal(signal) ? { config: { abortSignal: signal } } : {}),
+  /**
+   * **Gemini needs no `maxRetries: 0` (#276) — verified, not assumed.** `@google/genai`'s `ApiClient.apiCall`
+   * issues a bare `fetch` unless `clientOptions.httpOptions.retryOptions` is supplied at construction, and this
+   * adapter supplies only a pinned base URL, without retry options. So `FallbackChain` is the sole retry authority on every path
+   * used here (`generateContent`, `generateContentStream`, `models.list`, `generateImages`, `generateVideos`,
+   * `operations.getVideosOperation`).
+   *
+   * Two traps for whoever edits this next. **Never pass `httpOptions.retryOptions`** — the SDK's defaults behind
+   * it are 5 attempts over 408/429/500/502/503/504. And `client.interactions` / `.webhooks` / `.agents` route
+   * through a different, Stainless-style client that DOES default to `maxRetries: 2`; moving any call to those
+   * surfaces silently reopens #276 and would need an explicit 0.
+   */
+  // Pin both route and backend; SDK environment/global defaults must not change official cap/refund evidence.
+  const createSdkClient = (key: string) =>
+    new GoogleGenAI({
+      apiKey: key,
+      vertexai: false,
+      httpOptions: { baseUrl: 'https://generativelanguage.googleapis.com' },
     });
-    if (op.done !== true) {
-      return { done: false };
+
+  return (loadedTransport ??= {
+    async generate(request: GeminiRequest, key: string): Promise<GeminiResponse> {
+      const client = createSdkClient(key);
+      return await client.models.generateContent(request);
+    },
+    async stream(request: GeminiRequest, key: string): Promise<AsyncIterable<GeminiResponse>> {
+      const client = createSdkClient(key);
+      return await client.models.generateContentStream(request);
+    },
+    async listModels(
+      key: string,
+      signal?: AbortSignalLike,
+      options?: LlmInvocationOptions,
+    ): Promise<GeminiModelInfo[]> {
+      const work = options === undefined ? undefined : new ProviderInvocationWork(options, signal);
+      try {
+        const client = createSdkClient(key);
+        // models.list() returns an auto-paginating Pager<Model>; `for await` follows nextPageToken. Each row is
+        // normalized to the vendor-type-free GeminiModelInfo here so no @google/genai Model type crosses the seam.
+        const invoke = () =>
+          client.models.list({
+            config: isAbortSignal(signal) ? { abortSignal: signal } : {},
+          });
+        const pager = await (work === undefined ? invoke() : work.retainWork(invoke));
+        const rows: GeminiModelInfo[] = [];
+        for await (const model of work?.ownIterator(pager) ?? pager) {
+          rows.push({
+            name: model.name,
+            displayName: model.displayName,
+            inputTokenLimit: model.inputTokenLimit,
+            outputTokenLimit: model.outputTokenLimit,
+            supportedActions: model.supportedActions,
+          });
+        }
+        return rows;
+      } finally {
+        work?.retire();
+      }
+    },
+    async generateImages(request: GeminiImageRequest, key: string): Promise<GeminiImageResponse> {
+      const client = createSdkClient(key);
+      return await client.models.generateImages(request);
+    },
+    async generateVideos(request: GeminiVideoRequest, key: string): Promise<GeminiVideoOperation> {
+      const client = createSdkClient(key);
+      const op = await client.models.generateVideos(request);
+      return { name: op.name };
+    },
+    async pollVideo(
+      operationName: string,
+      key: string,
+      signal?: AbortSignalLike,
+    ): Promise<GeminiVideoPoll> {
+      const client = createSdkClient(key);
+      // getVideosOperation reads ONLY operation.name (verified in the SDK), so a fresh operation carrying
+      // just the persisted name re-attaches across a process restart with no in-memory handle (ADR-0045 §3).
+      const operation = new GenerateVideosOperation();
+      operation.name = operationName;
+      const op = await client.operations.getVideosOperation({
+        operation,
+        ...(isAbortSignal(signal) ? { config: { abortSignal: signal } } : {}),
+      });
+      if (op.done !== true) {
+        return { done: false };
+      }
+      if (op.error !== undefined && op.error !== null) {
+        const message = op.error['message'];
+        return {
+          done: true,
+          error: { message: typeof message === 'string' ? message : undefined },
+        };
+      }
+      const video = op.response?.generatedVideos?.[0]?.video;
+      return {
+        done: true,
+        ...(video === undefined
+          ? {}
+          : {
+              video: {
+                videoBytes: video.videoBytes,
+                uri: video.uri,
+                mimeType: video.mimeType,
+              },
+            }),
+        ...(op.response?.raiMediaFilteredCount === undefined
+          ? {}
+          : { raiFilteredCount: op.response.raiMediaFilteredCount }),
+      };
+    },
+  });
+  /* v8 ignore stop */
+}
+
+function requireLiveTransport(signal: AbortSignalLike | undefined, current?: () => boolean): void {
+  if (signal?.aborted)
+    throw new LlmProviderError(
+      makeLlmError({ provider: PROVIDER, kind: 'cancelled', message: 'request aborted' }),
+    );
+  if (current !== undefined) {
+    try {
+      if (current()) return;
+    } catch {
+      // A host failure must not surface its message or fall back to another account.
     }
-    if (op.error !== undefined && op.error !== null) {
-      const message = op.error['message'];
-      return { done: true, error: { message: typeof message === 'string' ? message : undefined } };
-    }
-    const video = op.response?.generatedVideos?.[0]?.video;
-    return {
-      done: true,
-      ...(video === undefined
-        ? {}
-        : {
-            video: {
-              videoBytes: video.videoBytes,
-              uri: video.uri,
-              mimeType: video.mimeType,
-            },
-          }),
-      ...(op.response?.raiMediaFilteredCount === undefined
-        ? {}
-        : { raiFilteredCount: op.response.raiMediaFilteredCount }),
-    };
-  },
-};
-/* v8 ignore stop */
+    throw new LlmProviderError(
+      makeLlmError({
+        provider: PROVIDER,
+        kind: 'auth',
+        message: 'The Gemini connection changed. Review the provider before continuing.',
+      }),
+    );
+  }
+}
 
 // --- Streaming fold --------------------------------------------------------------------------
 
@@ -1013,7 +1044,8 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
 }
 
 async function* streamChunks(
-  transport: GeminiTransport,
+  transport: GeminiTransport | undefined,
+  signal: AbortSignalLike | undefined,
   request: GeminiRequest,
   key: string,
   applicability: UsageApplicability,
@@ -1033,10 +1065,12 @@ async function* streamChunks(
   };
   let sdkStream: AsyncIterable<GeminiResponse>;
   try {
+    const active = transport ?? (await loadTransport());
+    requireLiveTransport(signal);
     assertAdmitting?.();
     // This SDK owns fetch. Entering it is the last point where zero starts are provable.
     chatDispatched?.();
-    sdkStream = await transport.stream(request, key);
+    sdkStream = await active.stream(request, key);
   } catch (err) {
     yield { type: 'error', error: geminiErrorToLlmError(err) };
     return;
@@ -1323,7 +1357,7 @@ export interface GeminiAdapterDeps {
 
 /** Build a Gemini `LlmProvider`. Exposed as `geminiAdapter`; the factory enables DI for 1.F. */
 export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
-  const transport = deps.transport ?? sdkTransport;
+  const transport = deps.transport;
   return trackNativeInvocation({
     id: PROVIDER,
     supports: GEMINI_SUPPORTS,
@@ -1340,9 +1374,11 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       try {
         const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
         const applicable = billingApplicability(req, lowered);
+        const active = transport ?? (await loadTransport());
+        requireLiveTransport(req.signal);
         options?.nativeInvocationStarted?.();
         chatDispatchObserver(options)?.();
-        const response = await transport.generate(lowered, key);
+        const response = await active.generate(lowered, key);
         usage = mapUsage(response.usageMetadata, applicable);
         if (hasInlineMedia(response.candidates)) {
           usage = requireMediaUsage(usage, { ...applicable, unreportedMedia: true });
@@ -1418,6 +1454,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
       return streamChunks(
         transport,
+        req.signal,
         lowered,
         key,
         billingApplicability(req, lowered),
@@ -1443,7 +1480,9 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         options,
         classify: geminiErrorToLlmError,
         collect: async (innerSignal, work) => {
-          const rows = await transport.listModels(key, innerSignal, work);
+          const active = transport ?? (await loadTransport());
+          requireLiveTransport(innerSignal);
+          const rows = await active.listModels(key, innerSignal, work);
           const listings: ModelListing[] = [];
           const seen = new Set<string>();
           let rawCount = 0;
@@ -1481,11 +1520,16 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       // Separate-endpoint generation, dispatched by modality (ADR-0045 §1): image → Imagen (generateImages,
       // SYNC); video → Veo (generateVideos, ASYNC LRO — returns an opaque jobId the engine polls via
       // pollMediaJob below). Audio is not a Gemini generative surface — fail loud, never a silent drop.
-      if (req.modality === 'image') {
-        return geminiGenerateImage(transport, req, key);
-      }
-      if (req.modality === 'video') {
-        return geminiGenerateVideo(transport, req, key);
+      if (req.modality === 'image' || req.modality === 'video') {
+        const owned = {
+          ...req,
+          ...(req.providerOptions && { providerOptions: { ...req.providerOptions } }),
+        };
+        const active = transport ?? (await loadTransport());
+        requireLiveTransport(owned.signal, () => this?.credentialCurrent?.(key) !== false);
+        return owned.modality === 'image'
+          ? geminiGenerateImage(active, owned, key)
+          : geminiGenerateVideo(active, owned, key);
       }
       throw new UnsupportedCapabilityError(
         PROVIDER,
@@ -1504,7 +1548,9 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       key: string,
       signal?: AbortSignalLike,
     ): Promise<MediaJobStatus> {
-      return geminiPollVideo(transport, jobId, key, signal);
+      const active = transport ?? (await loadTransport());
+      requireLiveTransport(signal, () => this?.credentialCurrent?.(key) !== false);
+      return geminiPollVideo(active, jobId, key, signal);
     },
     // ADR-0062 context-compaction seam — the shared defaults (Gemini's countTokens endpoint could specialize
     // estimateTokens later; current requests drive live context estimates, usage drives realized billing).
