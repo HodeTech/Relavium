@@ -100,6 +100,14 @@ it('shares one start across waiters and retains inventory independently of the p
       lastComplete: 1,
       coverage: 'inventory',
     });
+    list.mockResolvedValue({
+      kind: 'partial',
+      reason: 'invalid_response',
+      models: [{ id: 'A', capabilities: {} }],
+    });
+    const partial = await refreshReviewedProviderModels(db, route, Date.now, second.signal);
+    expect(partial.saved).toBe(true);
+    expect(createProviderObservationStore(db).header(key)).toMatchObject({ lastComplete: 1 });
     list.mockResolvedValue({ kind: 'failed', reason: 'deadline', models: [] });
     await refreshReviewedProviderModels(db, route, Date.now, second.signal);
     expect(readRouteAccountLimits(db, route, 'B', true)).toMatchObject({

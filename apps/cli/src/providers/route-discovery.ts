@@ -207,34 +207,63 @@ function modelFromWire(
   });
 }
 
-function isTerminalCursor(value: unknown): boolean {
-  return value === undefined || value === null || value === '';
-}
+// A reviewed field map describes model rows only. An unrecognized envelope
+// may carry a continuation, partial result or error in a provider-specific field.
+const ENVELOPE_FIELDS = {
+  'openai-data': new Set(['object', 'data', 'has_more']),
+  'anthropic-data': new Set(['data', 'has_more', 'first_id', 'last_id']),
+  'gemini-models': new Set(['models', 'nextPageToken']),
+};
 
 function nextCursor(
   value: unknown,
-  shape: NonNullable<ProviderDefinitionV1['discovery']>['shape'],
+  shape: NonNullable<NonNullable<ProviderDefinitionV1['discovery']>['shape']>,
+  items: readonly unknown[],
 ): string | undefined {
-  const hasMore = own(value, 'has_more');
-  const token = own(value, 'nextPageToken');
+  if (shape === 'bare-array') return undefined;
   if (
-    !isTerminalCursor(own(value, 'next_cursor')) ||
-    (shape !== 'gemini-models' && !isTerminalCursor(token))
+    typeof value !== 'object' ||
+    value === null ||
+    Object.keys(value).some((key) => !ENVELOPE_FIELDS[shape].has(key))
   )
     throw new DiscoveryFailure('invalid_response');
-  if (shape === 'anthropic-data') {
-    if (hasMore === false) return undefined;
-    if (hasMore !== true) throw new DiscoveryFailure('invalid_response');
-    const cursor = publicLabel(own(value, 'last_id'), MAX_CURSOR_LENGTH);
-    if (cursor === undefined) throw new DiscoveryFailure('invalid_response');
-    return cursor;
+  const hasMore = own(value, 'has_more');
+  if (shape === 'openai-data') {
+    const object = own(value, 'object');
+    if ((object !== undefined && object !== 'list') || (hasMore !== undefined && hasMore !== false))
+      throw new DiscoveryFailure('invalid_response');
+    return undefined;
   }
-  if (hasMore !== undefined && hasMore !== false) throw new DiscoveryFailure('invalid_response');
-  if (shape !== 'gemini-models') return undefined;
-  if (isTerminalCursor(token)) return undefined;
+  if (shape === 'anthropic-data') {
+    for (const [field, item] of [
+      ['first_id', items.at(0)],
+      ['last_id', items.at(-1)],
+    ] as const) {
+      const id = own(value, field);
+      if (
+        id !== undefined &&
+        !(id === null && items.length === 0) &&
+        (publicLabel(id, MAX_CURSOR_LENGTH) === undefined || id !== own(item, 'id'))
+      )
+        throw new DiscoveryFailure('invalid_response');
+    }
+    if (hasMore === false) return undefined;
+    if (hasMore !== true || items.length === 0) throw new DiscoveryFailure('invalid_response');
+  }
+  const token = own(value, shape === 'gemini-models' ? 'nextPageToken' : 'last_id');
+  if (shape === 'gemini-models' && token === undefined) return undefined;
   const cursor = publicLabel(token, MAX_CURSOR_LENGTH);
   if (cursor === undefined) throw new DiscoveryFailure('invalid_response');
   return cursor;
+}
+
+async function readInventoryJson(response: Response): Promise<unknown> {
+  const bytes = await response.arrayBuffer();
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new DiscoveryFailure('invalid_response');
+  }
 }
 
 function httpFailure(status: number): FailureReason {
@@ -343,12 +372,20 @@ export async function discoverRouteModels(
         throw new DiscoveryFailure(httpFailure(response.status));
       }
       const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-      if (type !== 'application/json') {
+      if (
+        type !== 'application/json' ||
+        response.status !== 200 ||
+        response.headers.has('content-range') ||
+        response.headers.has('link') ||
+        [...response.headers.keys()].some((name) =>
+          /^(?:x-)?(?:next(?:-page)?(?:-token|-cursor)?|has-more|continuation-token)$/iu.test(name),
+        )
+      ) {
         await response.body?.cancel();
         await input.assertCurrent(signal);
         throw new DiscoveryFailure('invalid_response');
       }
-      const value: unknown = await response.json();
+      const value = await readInventoryJson(response);
       await input.assertCurrent(signal);
       signal.throwIfAborted();
       const items =
@@ -362,7 +399,7 @@ export async function discoverRouteModels(
         if (model === undefined || leaksCredential || models.has(model.id)) incomplete = true;
         else models.set(model.id, model);
       }
-      cursor = nextCursor(value, shape);
+      cursor = nextCursor(value, shape, items);
       if (cursor === undefined) {
         if (incomplete) throw new DiscoveryFailure('invalid_response');
         return { kind: 'complete', models: Object.freeze([...models.values()]) };
