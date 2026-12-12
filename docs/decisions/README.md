@@ -257,6 +257,7 @@ flowchart TD
 | 0211 | [Send once and recover by operation outcome](0211-send-once-and-recover-by-operation-outcome.md) | Accepted | 2026-12-12 |
 | 0212 | [Preserve operator intent across provider refreshes](0212-preserve-operator-intent-across-provider-refreshes.md) | Accepted | 2026-12-12 |
 | 0213 | [Validate native model pages before publication](0213-validate-native-model-pages-before-publication.md) | Accepted, amends 0064 | 2026-12-12 |
+| 0214 | [Delegated attempts use the root chat ledger](0214-delegated-attempts-use-the-root-chat-ledger.md) | Accepted, amends 0200 and 0202 | 2026-12-12 |
 
 ## Creating a new ADR
 

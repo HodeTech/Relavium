@@ -129,7 +129,9 @@ Result:
 - The delivery turn is decided as **`ask`** when the chat is in `auto` or `accept-edits`, even though the chat's
   footer does not change: a worker result is host-authored text derived from a child's output, and it must not
   ride an acting mode into an unasked write or command. The card is the evidence.
-- Delivery is skipped when the chat is closing or cancelled.
+- Delivery is skipped when the chat is closing or cancelled. An uncertain delivery, including a
+  failed automatic summary, pauses automatic delivery until a successful user turn. The uncertain
+  batch stays available in `/activity` and the host never retries it automatically.
 - Delivery and a person's own send are serialized through one turn chain, so whichever starts second waits for
   the first to settle instead of failing with `not_active`.
 
@@ -186,6 +188,13 @@ output store. It cannot widen its authority; it can only recurse within the dept
 | Money (worker) | no separate slice by default; `[chat].delegation_child_max_cost_microcents` when set | child governor |
 | Tokens (chat) | no cap by default; `[chat].max_total_tokens`, checked at each **user** turn boundary | chat handler |
 | Tokens (worker) | no cap by default; `[chat].delegation_child_max_total_tokens`, checked before each follow-up turn | host |
+
+The root chat owns every worker's durable usage receipt, including for nested workers.
+Each request must pass the root spending policy and any separate worker cap. A reviewed
+route with a USD cap must supply a verified USD estimate. The parent ledger holds
+unresolved route exposure across restart. Settled amounts appear once in `/cost` and
+contribute to the root chat total. Activity shows the worker's share.
+See [ADR-0214](../../decisions/0214-delegated-attempts-use-the-root-chat-ledger.md).
 
 The root host refuses a new launch when the chat plus delegated spend reaches 90% of
 `[chat].max_cost_microcents`; a `0`/absent cap is unbounded. The 90% gate and the child wall clock are code
@@ -248,8 +257,6 @@ the live chat flow, node detail and stop action are not offered for work from th
 - Durable child transcripts, recovery of a live child across restart, `childRunId` cost events and the full
   run-tree UI. The session activity journal keeps only the bounded operator summary a resumed `/activity` needs;
   it is not a child transcript and never enters model context.
-- Strict shared budgeting across parent and children: the configured caps and the live-worker tree limit are
-  enforced, but the parent's own spend is still not a single shared wallet with every child's.
 
 Model-authored workflow authoring and inline generated execution are separate 2.6.O work, described in
 [ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); they are not part

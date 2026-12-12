@@ -1,6 +1,6 @@
 # ADR-0200: Chat delegation runs on independent read-only child sessions
 
-- **Status**: Accepted, amended by [ADR-0202](0202-delegation-limits-and-budgets-are-operator-controls.md) and [ADR-0203](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)
+- **Status**: Accepted, amended by [ADR-0202](0202-delegation-limits-and-budgets-are-operator-controls.md) and [ADR-0203](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md), amended for worker costs by [ADR-0214](0214-delegated-attempts-use-the-root-chat-ledger.md)
 - **Date**: 2026-12-05
 - **Amended**: 2026-12-06 — the read-only base, the no-question/no-recursion boundary, the five-worker
   constant and the one-tenth child cap are refined by ADR-0202 and ADR-0203. The independent-child and
