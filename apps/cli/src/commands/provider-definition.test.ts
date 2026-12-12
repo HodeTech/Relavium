@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createClient } from '@relavium/db';
+import * as database from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { CATALOG_SNAPSHOT } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -271,7 +271,7 @@ it.each([
     expect((await invoke('import', 'fixture.toml')).code).toBe(0);
     const original = readProviderDefinition('fixture.toml', cwd);
     if (!original.valid) throw new Error('Expected a validated fixture.');
-    const client = createClient(join(cwd, '.relavium', 'history.db'));
+    const client = database.createClient(join(cwd, '.relavium', 'history.db'));
     try {
       client.sqlite.exec('DROP TABLE provider_definition_drafts');
       if (!recorded) {
@@ -305,7 +305,7 @@ it('classifies partial registry damage before checking legacy provider collision
   expect((await invoke('import', 'fixture.toml')).code).toBe(0);
   const original = readProviderDefinition('fixture.toml', cwd);
   if (!original.valid) throw new Error('Expected a validated fixture.');
-  const client = createClient(join(cwd, '.relavium', 'history.db'));
+  const client = database.createClient(join(cwd, '.relavium', 'history.db'));
   try {
     client.sqlite.exec('PRAGMA foreign_keys = OFF');
     client.sqlite.exec('DROP TABLE llm_providers');
@@ -329,7 +329,7 @@ it('omits a credential-shaped identifier removed from an earlier schema-valid dr
   const checked = readProviderDefinition('fixture.toml', cwd);
   if (!checked.valid) throw new Error('Expected the fixture definition.');
   const synthetic = 'sk-' + 'fixtureonlyabcdefghijkl';
-  const client = createClient(join(cwd, '.relavium', 'history.db'));
+  const client = database.createClient(join(cwd, '.relavium', 'history.db'));
   try {
     const store = createProviderDraftStore(client.db);
     const saved = store.get('example-ai');
@@ -426,7 +426,12 @@ describe('qualified model inspection', () => {
     expect((await explain(id, { route: 'other' })).code).toBe(2);
     expect((await explain('openai/claude-haiku-4-5')).code).toBe(2);
     expect((await explain('anthropic/Claude-haiku-4-5')).code).toBe(2);
-    expect((await explain('openai/gpt-5.5', { route: 'default' })).code).toBe(2);
+    const mismatch = await explain('openai/gpt-5.5', { route: 'default' });
+    expect(mismatch.code).toBe(2);
+    expect(JSON.parse(mismatch.out)).toMatchObject({
+      reason: 'model_route_not_found',
+      routes: ['responses'],
+    });
     const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue({
       channel: 'stable',
       publicRoots: [],
@@ -437,6 +442,34 @@ describe('qualified model inspection', () => {
     } finally {
       profile.mockRestore();
     }
+  });
+
+  it('keeps the exact built-in listing without opening a local history database', async () => {
+    const reader = vi.spyOn(database, 'openReadOnlyClient').mockImplementation(() => {
+      throw new Error('The bundled lookup unexpectedly opened history.');
+    });
+    try {
+      mkdirSync(join(cwd, '.relavium'));
+      writeFileSync(join(cwd, '.relavium', 'history.db'), 'unreadable fixture');
+      expect(JSON.parse((await explain('openai/gpt-5.5')).out)).toMatchObject({
+        route: 'responses',
+        source: 'builtin-catalog',
+      });
+      expect((await explain('openai/gpt-5.5', { route: 'default' })).code).toBe(2);
+      expect(JSON.parse((await explain('gemini/gemini-4-carbon')).out)).toMatchObject({
+        maxOutputTokens: 65536,
+        source: 'builtin-catalog',
+      });
+      expect(reader).not.toHaveBeenCalled();
+    } finally {
+      reader.mockRestore();
+    }
+  });
+
+  it('reports the known native tool restriction on a compatibility entry', async () => {
+    const result = await explain('gemini/gemini-3.5-live-translate-preview', {}, false);
+    expect(result.out).toContain('This model does not support tool calls.');
+    expect(result.out).not.toContain('tool access are unverified');
   });
 
   it('labels differing snapshot limits without replacing the published declaration', async () => {
@@ -513,7 +546,7 @@ describe('qualified model inspection', () => {
   it('explains a previously registered operator model when a public provider later claims the name', async () => {
     writeFileSync(join(cwd, 'provider.yaml'), yaml);
     expect((await invoke('import', 'provider.yaml')).code).toBe(0);
-    const client = createClient(join(cwd, '.relavium', 'history.db'));
+    const client = database.createClient(join(cwd, '.relavium', 'history.db'));
     try {
       client.sqlite.prepare('INSERT INTO signed_catalog_provider_ids VALUES (?)').run('example-ai');
     } finally {
@@ -605,7 +638,7 @@ routes:
 
   it('classifies an incomplete migration journal as saved registry damage', async () => {
     const file = join(cwd, '.relavium', 'history.db');
-    const client = createClient(file);
+    const client = database.createClient(file);
     try {
       client.sqlite.exec('CREATE TABLE __drizzle_migrations (id INTEGER)');
     } finally {
@@ -850,7 +883,7 @@ describe('provider draft lifecycle', () => {
     const imported = await invoke('import', 'other.toml');
     expect(imported.code).toBe(1);
     expect(JSON.parse(imported.out)).toMatchObject({ reason: 'commit_failed' });
-    const original = createClient(relocated);
+    const original = database.createClient(relocated);
     try {
       expect(
         original.sqlite.prepare('SELECT provider_id FROM provider_definition_drafts').all(),
@@ -863,7 +896,7 @@ describe('provider draft lifecycle', () => {
   it('reports invalid saved drafts consistently and preserves the row for recovery', async () => {
     writeFileSync(join(cwd, 'example.toml'), toml);
     expect((await invoke('import', 'example.toml')).code).toBe(0);
-    const opened = createClient(join(cwd, '.relavium', 'history.db'));
+    const opened = database.createClient(join(cwd, '.relavium', 'history.db'));
     const marker = '0'.repeat(64);
     try {
       opened.sqlite
@@ -897,7 +930,7 @@ it('requires an explicit matching version to reconnect a removed import with a f
   writeFileSync(join(cwd, 'example.toml'), toml);
   const first = await invoke('import', 'example.toml');
   expect(first.code).toBe(0);
-  const { db, sqlite } = createClient(join(cwd, '.relavium', 'history.db'));
+  const { db, sqlite } = database.createClient(join(cwd, '.relavium', 'history.db'));
   try {
     const store = createProviderDraftStore(db);
     const provider = 'example-ai';

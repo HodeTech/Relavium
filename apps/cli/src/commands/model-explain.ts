@@ -4,7 +4,11 @@ import { deploymentIndex } from '../engine/deployment-index.js';
 import { browserListings } from '../engine/signed-catalog/browser-listings.js';
 import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
-import { nativeApiFacts, readInstalledModelRoster } from '../engine/published-model-roster.js';
+import {
+  nativeApiFacts,
+  readInstalledModelRoster,
+  readPublishedModelRoster,
+} from '../engine/published-model-roster.js';
 import {
   parseQualifiedModelReference,
   ProviderRouteIdSchema,
@@ -67,6 +71,31 @@ function shippedModel({ provider, model }: QualifiedModelReference) {
   return entry?.provider === provider ? entry : undefined;
 }
 
+function supplementalEntry(reference: QualifiedModelReference): ModelExplanation | undefined {
+  const listing = browserListings.find(
+    (item) => item.provider === reference.provider && item.model === reference.model,
+  );
+  if (listing !== undefined)
+    return {
+      reference,
+      route: listing.route,
+      source: 'browser-only',
+      contextTokens: listing.contextTokens,
+      maxOutputTokens: listing.maxOutputTokens,
+      toolRoundTrip: 'unverified',
+      textStreaming: 'unverified',
+    };
+  const shipped = shippedModel(reference);
+  if (shipped === undefined) return undefined;
+  return {
+    reference,
+    route: 'default',
+    source: 'builtin-snapshot',
+    contextTokens: shipped.contextWindowTokens,
+    maxOutputTokens: shipped.maxOutputTokens,
+  };
+}
+
 function showSnapshotDifferences(ctx: DispatchContext, explanation: ModelExplanation): void {
   if (explanation.source !== 'builtin-catalog') return;
   const snapshot = shippedModel(explanation.reference);
@@ -102,7 +131,7 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
     if (source === 'builtin-snapshot') {
       ctx.io.writeOut('Route default · Built-in snapshot · Account availability unchecked\n');
       ctx.io.writeOut(
-        'Compatibility record only. Current support and tool access are unverified.\n',
+        'Compatibility record only. Check current availability with your provider.\n',
       );
     } else {
       ctx.io.writeOut('Route ' + route + ' · Published catalog · Account availability unchecked\n');
@@ -166,7 +195,9 @@ export async function modelExplainCommand(
   }
   const route = checkedRoute?.data;
   const directory = globalConfigDir(resolveHomeDir({}));
-  const inspected = BuiltInProviderIdSchema.safeParse(reference.provider).success
+  const builtin = BuiltInProviderIdSchema.safeParse(reference.provider).success;
+  const packaged = catalogChannelProfile('stable') === undefined;
+  const inspected = builtin
     ? { kind: 'draft_not_found' as const }
     : await inspectProviderDraft(
         directory,
@@ -176,47 +207,32 @@ export async function modelExplainCommand(
       );
   if (inspected.kind === 'stopped' || ctx.invocation?.registry.termination !== undefined)
     return EXIT_CODES.success;
-  const roster = readInstalledModelRoster(directory, Date.now());
+  // A history read failure cannot turn a published built-in into a legacy
+  // default. Bundled native inspection has no dependency on local storage.
+  const roster =
+    builtin && packaged
+      ? readPublishedModelRoster(undefined, directory, Date.now())
+      : readInstalledModelRoster(directory, Date.now());
   const publication = roster.definitions.find(({ id }) => id === reference.provider);
+  const variants =
+    publication === undefined
+      ? undefined
+      : deploymentIndex(publication).byModel.get(reference.model);
   // Only supplement an entirely absent model. A named route, private
   // declaration or signed channel (even on read failure) owns its namespace.
   if (
-    catalogChannelProfile('stable') === undefined &&
+    packaged &&
     (inspected.kind === 'draft_not_found' ||
       (inspected.kind === 'found' && inspected.draft.origin === 'catalog')) &&
-    !publication?.models?.some((model) => model.id === reference.model)
+    variants === undefined
   ) {
-    const listing = browserListings.find(
-      (item) => item.provider === reference.provider && item.model === reference.model,
-    );
-    const shipped = shippedModel(reference);
-    if (listing === undefined && shipped !== undefined) {
-      if (route !== undefined && route !== 'default')
-        return refuse(ctx, 'model_route_not_found', 'Available routes: default.', {
-          routes: ['default'],
+    const extra = supplementalEntry(reference);
+    if (extra !== undefined) {
+      if (route !== undefined && route !== extra.route)
+        return refuse(ctx, 'model_route_not_found', 'Available routes: ' + extra.route + '.', {
+          routes: [extra.route],
         });
-      return show(ctx, {
-        reference,
-        route: 'default',
-        source: 'builtin-snapshot',
-        contextTokens: shipped.contextWindowTokens,
-        maxOutputTokens: shipped.maxOutputTokens,
-      });
-    }
-    if (listing !== undefined) {
-      if (route !== undefined && route !== listing.route)
-        return refuse(ctx, 'model_route_not_found', 'Available routes: ' + listing.route + '.', {
-          routes: [listing.route],
-        });
-      return show(ctx, {
-        reference,
-        route: listing.route,
-        source: 'browser-only',
-        contextTokens: listing.contextTokens,
-        maxOutputTokens: listing.maxOutputTokens,
-        toolRoundTrip: 'unverified',
-        textStreaming: 'unverified',
-      });
+      return show(ctx, extra);
     }
   }
   if (
@@ -224,29 +240,25 @@ export async function modelExplainCommand(
     (inspected.kind === 'draft_not_found' ||
       (inspected.kind === 'found' && inspected.draft.origin !== 'operator'))
   ) {
-    const variants =
-      publication === undefined
-        ? undefined
-        : deploymentIndex(publication).byModel.get(reference.model);
-    const matches = [...(variants?.values() ?? [])].filter(
-      (model) => route === undefined || (model.route ?? 'default') === route,
-    );
-    if (matches.length > 1) {
-      const routes = matches.map((model) => model.route ?? 'default').sort(compareCodeUnits);
+    if (variants === undefined)
+      return refuse(
+        ctx,
+        'model_not_found',
+        'The published catalog has no model with this exact provider and ID.',
+      );
+    const routes = [...variants.keys()].sort(compareCodeUnits);
+    if (route === undefined && routes.length > 1)
       return refuse(
         ctx,
         'ambiguous_route',
         'Select one model route with --route. Available routes: ' + routes.join(', ') + '.',
         { routes },
       );
-    }
-    const found = matches[0];
+    const found = variants.get(route ?? routes[0] ?? 'default');
     if (found === undefined)
-      return refuse(
-        ctx,
-        'model_not_found',
-        'The published catalog has no model with this exact provider and ID.',
-      );
+      return refuse(ctx, 'model_route_not_found', 'Available routes: ' + routes.join(', ') + '.', {
+        routes,
+      });
     return show(ctx, {
       reference,
       route: found.route ?? 'default',
@@ -256,9 +268,7 @@ export async function modelExplainCommand(
         ? 'verified'
         : 'unverified',
       textStreaming: found.capabilities?.streaming === true ? 'recorded' : 'unverified',
-      source: BuiltInProviderIdSchema.safeParse(reference.provider).success
-        ? 'builtin-catalog'
-        : 'published-catalog',
+      source: builtin ? 'builtin-catalog' : 'published-catalog',
       ...(found.limits?.context_tokens === undefined
         ? {}
         : { contextTokens: found.limits.context_tokens }),
