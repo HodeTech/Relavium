@@ -834,6 +834,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
               if (archive !== undefined) archive(id);
               else deps.wizard.store.clearKeychainRef(id);
             },
+            () => deps.wizard.store.beginNativeKeyChange(id),
           );
           if (result === 'busy')
             flow.note('Provider key custody is busy or unavailable. Try again.');

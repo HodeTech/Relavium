@@ -268,6 +268,7 @@ import {
   unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { bindSessionDestinations, unavailableSessionEntry } from '../chat/session-model-plan.js';
 import {
   loadSessionSpendSnapshot,
   readNativeCreditSpending,
@@ -1146,6 +1147,7 @@ async function chatCommandBody(
   const startupAgent =
     setupNeeded && (args.agent !== undefined || config.chat.defaultModel !== undefined)
       ? resolveChatAgentSource(args.agent, {
+          providers,
           cwd: deps.global.cwd,
           projectConfigDir,
           homeDir,
@@ -1832,7 +1834,16 @@ async function chatResumeCommandBody(
         chatIsInteractive(deps.io, deps.global) &&
         keys?.prepareInteractiveSetup !== undefined &&
         loaded.session.context.modelDeployment === undefined &&
-        unavailableProviderConnection(savedAgent, providers) === undefined
+        unavailableSessionEntry(
+          savedAgent,
+          bindSessionDestinations(
+            providers,
+            savedAgent,
+            loaded.session.context.fallbackDestinations ?? [],
+            loaded.session.context.modelDeployment,
+          ),
+          loaded.session.id,
+        ) === undefined
       ) {
         await keys.prepareInteractiveSetup(
           ownership,

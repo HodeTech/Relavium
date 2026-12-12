@@ -111,7 +111,8 @@ describe('actual SDK discovery original-owner integration', () => {
         },
       );
       expect(result).toBe(0);
-      expect(capture.out()).toContain('"added":1');
+      expect(capture.out()).toContain('"scope":"invocation","checked":1');
+      expect(capture.out()).toContain('"added":null');
       expect(catalog.listAll()).toMatchObject([
         { modelId: 'priced', inputCostPerMtokMicrocents: 12 },
       ]);

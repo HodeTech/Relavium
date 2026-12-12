@@ -10,6 +10,7 @@ export async function removeNativeProviderKey(
   confirm: () => Promise<boolean>,
   assertAdmitting: () => void,
   forget: () => void,
+  begin: () => void,
 ) {
   const claim = await keychain.claimBuiltIn?.(provider);
   if (keychain.claimBuiltIn !== undefined && claim === undefined) return 'busy' as const;
@@ -18,6 +19,8 @@ export async function removeNativeProviderKey(
     if (!(await confirm())) return 'cancelled' as const;
     assertAdmitting();
     if (claim?.verify() === false) return 'busy' as const;
+    begin();
+    assertAdmitting();
     const removed = keychain.delete(keychainAccount(provider));
     try {
       forget();

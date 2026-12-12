@@ -157,7 +157,25 @@ and providers without a listing endpoint are identified separately. On a
 reviewed connection, a complete response is saved against the exact connection
 and credential revision. If a subsequent check fails, the last complete list
 remains available and the picker shows which connection needs attention.
-Reviewed routes keep the completion time of the latest saved account list.
+Reviewed connections order checks by their start within each binding.
+An earlier result cannot replace a later completed inventory. A superseded
+shell refresh points to the newer list. A previous filtered inventory only
+covers the models declared on the approved route when it was collected.
+
+Native keychain checks retain the latest completed check for the local
+binding, including an empty list or a list containing only user-priced IDs.
+Changing the endpoint or starting a key replacement invalidates that
+evidence. If publication was interrupted, confirm the active credential
+again before relying on saved account checks. Environment credentials
+keep their observations within the invocation. A new process cannot infer
+a default from a previous environment account. An exact, visible historical
+ID can still be requested manually with an explicit provider and environment
+credential. This does not establish that the current account lists it.
+
+A private connection that shares a catalog ID needs a separate provider
+ID. In **Providers**, export the definition, change its ID, import it and
+review the new destination. For older registrations with uncertain catalog
+ownership, review catalog setup and approve the new revision before use.
 The built-in adapters can confirm model IDs they have seen. An omitted ID
 on a built-in connection has unverified access. Catalog metadata and route
 approval come from the catalog and connection review.

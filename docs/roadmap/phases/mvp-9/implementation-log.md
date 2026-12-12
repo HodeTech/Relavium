@@ -131,3 +131,39 @@ included two archived-connection fixtures, a mixed-revision test and
 a synthetic media producer's five-second startup deadline. A clean
 targeted run passed the 16 media checks, 213 CLI cases with one skip and
 169 package cases after corrections. No external credentials were used.
+
+### Second independent review
+
+Two new reviewers and a separate D64 sitting evaluated the cumulative
+implementation through `f8bbfbd6b`. They identified differences across
+the command, builder and workflow launch layers and the operator-facing
+provider list. Workflow startup and resume now check effective ordered
+entries per node, with the same retry budgets as core. A refused node
+cannot disable a sibling's identical pair or a job status read. Shell
+resume checks the stored destinations before interactive setup.
+The inventory tests cover bundled-only, signed and unproven legacy
+registrations, including retained approvals. Loss of the protected
+choice table after migration is an error.
+
+The native path also needs a barrier **before** an OS change. Migration
+0055 retires prior evidence on entry to a mutation and keeps a separate
+positive ID set so local prices and successful empty inventories retain
+the correct check time. A failed publication cannot confirm the new
+account. Out-of-band OS edits and separate homes remain outside this
+proof. Native inventory omission cannot deny access.
+
+Two independent contract builds produced identical output with manifest
+SHA-256 `72901763730bde3348bec342b09f9507fb5b5da4129bf08152c8ca1e24570a4a`.
+The publisher's runtime loader accepted that contract at `994643b`. This
+establishes a baseline for the [publisher comparison](catalog-delivery.md#first-joint-change--reproducible-comparison).
+It confers no production signing or release authority.
+
+Round two verification included the shared, LLM, core and database suites
+(1,924, 2,787, 6,481 and 1,428 passing tests), workspace static checks and
+builds. After the final native changes, 393 focused CLI, 43 migration and
+route and 76 database tests passed. Chat had 206 passes before the last
+manual membership recheck, whose affected case passed again. An
+environment-only result lives for one invocation. A later process cannot
+derive a previously unseen ID from it. Explicit legacy recovery requires
+the exact historical ID. These focused reruns do not count as a full CLI
+suite on the final revision.

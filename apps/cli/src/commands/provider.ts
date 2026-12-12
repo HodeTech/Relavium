@@ -325,6 +325,8 @@ async function providerSetKey(args: ProviderCommandArgs, deps: ProviderCommandDe
     if (deps.resolver.endpointCurrent?.(id) === false)
       throw new CliError('invalid_invocation', 'The API address changed. Review it and retry.');
     const account = keychainAccount(id);
+    deps.store.beginNativeKeyChange(id);
+    deps.assertAdmitting?.();
     deps.keychain.set(account, key); // KeychainUnavailableError surfaces (no silent plaintext fallback)
     // Register the row only if it's new — never overwrite a base URL the user set via `provider add --base-url`.
     if (deps.store.get(id) === undefined) {
@@ -372,6 +374,7 @@ async function providerRemoveKey(
     () => Promise.resolve(true),
     () => deps.assertAdmitting?.(),
     () => deps.store.clearKeychainRef(id),
+    () => deps.store.beginNativeKeyChange(id),
   );
   if (result === 'busy')
     throw new CliError(

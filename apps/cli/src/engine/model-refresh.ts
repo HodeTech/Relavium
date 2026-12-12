@@ -56,6 +56,8 @@ export interface RefreshProviderResult {
   readonly status: RefreshProviderStatus;
   /** When this native refresh committed, including an empty response. */
   readonly checkedAt?: number;
+  /** Count checked without saving an inventory. */
+  readonly invocationCount?: number;
   /** Live model ids newly added this refresh (present only on `refreshed`). */
   readonly added?: number;
   /** Live model ids that already existed and were refreshed in place (present only on `refreshed`). */
@@ -511,10 +513,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
           const previous = localLists.get(id);
           if (previous !== undefined && previous.start > start)
             return { provider: id, status: 'superseded' };
-          const oldIds = previous?.tag === attempt.tag ? previous.ids : undefined;
           const ids = new Set(rows.map((row) => row.modelId));
-          let updated = 0;
-          for (const model of ids) if (oldIds?.has(model)) updated++;
           const checkedAt = deps.now();
           deps.assertAdmitting?.();
           localLists.set(id, { tag: attempt.tag, start, checkedAt, ids });
@@ -522,9 +521,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
             provider: id,
             status: 'refreshed',
             checkedAt,
-            added: ids.size - updated,
-            updated,
-            deactivated: (oldIds?.size ?? 0) - updated,
+            invocationCount: ids.size,
           };
         }
         return deps.atomically(() => {

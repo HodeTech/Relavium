@@ -279,6 +279,12 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
   it('a store fault AFTER the keychain write is the generic failure: never labelled a keychain failure, its message never shown, the key stays stored, no default', async () => {
     const keychain = memKeychain();
     const real = store();
+    real.upsert({
+      name: 'deepseek',
+      displayName: 'DeepSeek',
+      baseUrl: KNOWN_PROVIDERS.deepseek.baseUrl,
+    });
+    real.setKeychainRef('deepseek', keychainAccount('deepseek'));
     const writeDefaultModel = vi.fn();
     const { result, frames, lastNote } = await journey({
       steps: [{ select: 'deepseek' }, { key: 'sk-ds-1234' }],
@@ -297,6 +303,7 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
     expect(frames).not.toContain('db write failed');
     expect(frames).not.toContain('sk-ds-1234');
     expect(keychain.stored.get(keychainAccount('deepseek'))).toBe('sk-ds-1234');
+    expect(real.get('deepseek')?.nativeBindingRevision).toBe(0);
     expect(writeDefaultModel).not.toHaveBeenCalled();
   });
 });

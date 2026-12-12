@@ -19,19 +19,39 @@ import { globalConfigDir } from '../config/paths.js';
 import { catalogModelToRow } from '../engine/catalog-metadata.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
-import { modelMembership } from '../engine/chat-model-membership.js';
+import { modelMembership, legacyDefaultModel } from '../engine/chat-model-membership.js';
 import { entryModelCandidates, entryProvider, resolveEntryModel } from './chat-entry-model.js';
 
-const live = (provider: string) => ({
+const priced = (provider: string) => ({
   modelId: 'locally-listed',
   provider,
-  source: 'live',
+  source: 'user',
   visible: true,
-  tokenRatesStated: false,
+  tokenRatesStated: true,
 });
 
+const environment = {
+  keyFor: () => 'unused',
+  resolveProvider: () => undefined,
+  availability: () =>
+    ({
+      status: 'usable',
+      source: { kind: 'standard-env', name: 'OPENAI_API_KEY' },
+      keychainHealth: 'available',
+    }) as const,
+};
+const keychain = {
+  ...environment,
+  availability: () =>
+    ({
+      status: 'usable',
+      source: { kind: 'keychain', label: 'OS keychain' },
+      keychainHealth: 'available',
+    }) as const,
+};
+
 describe('chat entry model selection', () => {
-  it('reads admitted DB metadata and folds a live Unicode ID even with legacy list columns', () => {
+  it('reads admitted metadata and requires explicit manual entry of an unbound Unicode ID', () => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-entry-model-'));
     const config = globalConfigDir(home);
     mkdirSync(config, { recursive: true });
@@ -95,9 +115,26 @@ describe('chat entry model selection', () => {
           FROM model_catalog_current;
       `);
       clearCatalogRefresh();
-      expect(entryModelCandidates({ model: 'ünIQUE-live' }, home, undefined)).toEqual([
-        { modelId: 'Ünique-Live', provider: 'openai' },
-      ]);
+      expect(() => entryModelCandidates({ model: 'ünIQUE-live' }, home, undefined)).toThrow(
+        'unavailable',
+      );
+      expect(() => legacyDefaultModel('Ünique-Live', home, environment)).toThrow('unavailable');
+      const manual = entryModelCandidates(
+        { model: 'Ünique-Live', provider: 'openai' },
+        home,
+        undefined,
+      );
+      expect(resolveEntryModel(manual, environment)).toEqual({
+        modelId: 'Ünique-Live',
+        provider: 'openai',
+      });
+      expect(() => resolveEntryModel(manual, keychain)).toThrow('unavailable');
+      expect(() =>
+        entryModelCandidates({ model: 'ünIQUE-live', provider: 'openai' }, home, undefined),
+      ).toThrow('unavailable');
+      expect(() =>
+        entryModelCandidates({ model: 'never-seen', provider: 'openai' }, home, undefined),
+      ).toThrow('save a provider key');
     } finally {
       client.sqlite.close();
       clearCatalogRefresh();
@@ -201,10 +238,10 @@ describe('chat entry model selection', () => {
   it('retains provider-qualified cached models and filters hidden or unknown providers', () => {
     expect(
       modelMembership('LOCALLY-LISTED', [
-        live('openai'),
-        live('anthropic'),
-        live('unknown-endpoint'),
-        { ...live('gemini'), visible: false },
+        priced('openai'),
+        priced('anthropic'),
+        priced('unknown-endpoint'),
+        { ...priced('gemini'), visible: false },
       ]),
     ).toEqual([
       { modelId: 'locally-listed', provider: 'anthropic' },
@@ -213,7 +250,7 @@ describe('chat entry model selection', () => {
   });
 
   it('checks ambiguous providers by availability without reading key values', () => {
-    const candidates = modelMembership('locally-listed', [live('anthropic'), live('openai')]);
+    const candidates = modelMembership('locally-listed', [priced('anthropic'), priced('openai')]);
     const keyFor = vi.fn(() => 'unused-secret');
     const resolveProvider = () => undefined;
     expect(
@@ -261,19 +298,30 @@ describe('chat entry model selection', () => {
         displayName: 'Anthropic',
         baseUrl: 'https://api.anthropic.com',
       });
+      providers.setKeychainRef('openai', 'openai:default');
+      providers.setKeychainRef('anthropic', 'anthropic:default');
+      const publish = (
+        id: string,
+        rows: Parameters<typeof catalog.replaceProviderModels>[1],
+        at: number,
+      ) => {
+        const start = catalog.startKeychainDiscovery(id, 1);
+        if (start === undefined) throw new Error('missing fixture binding');
+        expect(catalog.publishKeychainDiscovery(id, 1, start, rows, at)).toBeDefined();
+      };
       const modelId = 'Org/Model-v1';
       const qualified = 'openai/' + modelId;
-      catalog.replaceProviderModels(openai.id, [{ modelId, displayName: 'Opaque ID' }], 0);
+      publish(openai.id, [{ modelId, displayName: 'Opaque ID' }], 0);
       const selected = [{ modelId, provider: 'openai' }];
-      expect(entryModelCandidates({ model: qualified }, home, undefined)).toEqual(selected);
-      expect(entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined)).toEqual(
-        selected,
-      );
+      expect(entryModelCandidates({ model: qualified }, home, undefined)).toMatchObject(selected);
+      expect(
+        entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined),
+      ).toMatchObject(selected);
       expect(
         entryModelCandidates({ model: modelId.toLowerCase(), provider: 'openai' }, home, undefined),
-      ).toEqual(selected);
+      ).toMatchObject(selected);
 
-      catalog.replaceProviderModels(
+      publish(
         anthropic.id,
         [
           { modelId: 'OpenAI/' + modelId, displayName: 'Mixed case' },
@@ -282,30 +330,26 @@ describe('chat entry model selection', () => {
         ],
         0,
       );
-      expect(entryModelCandidates({ model: qualified }, home, undefined)).toEqual(selected);
+      expect(entryModelCandidates({ model: qualified }, home, undefined)).toMatchObject(selected);
       for (const selection of [
         { model: 'tenant/model#2026' },
         { model: 'tenant/model#2026', provider: 'anthropic' as const },
       ]) {
-        expect(entryModelCandidates(selection, home, undefined)).toEqual([
+        expect(entryModelCandidates(selection, home, undefined)).toMatchObject([
           { modelId: 'tenant/model#2026', provider: 'anthropic' },
         ]);
       }
 
-      catalog.replaceProviderModels(
-        anthropic.id,
-        [{ modelId: qualified, displayName: 'Full ID' }],
-        0,
-      );
+      publish(anthropic.id, [{ modelId: qualified, displayName: 'Full ID' }], 0);
       expect(() => entryModelCandidates({ model: qualified }, home, undefined)).toThrow(
         /both a complete model ID and a provider\/model pair/u,
       );
       expect(
         entryModelCandidates({ model: qualified, provider: 'anthropic' }, home, undefined),
-      ).toEqual([{ modelId: qualified, provider: 'anthropic' }]);
-      expect(entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined)).toEqual(
-        selected,
-      );
+      ).toMatchObject([{ modelId: qualified, provider: 'anthropic' }]);
+      expect(
+        entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined),
+      ).toMatchObject(selected);
       for (const state of [{ visible: false }, { visible: true, isActive: false }]) {
         client.db.update(modelCatalog).set(state).where(eq(modelCatalog.modelId, qualified)).run();
         expect(() => entryModelCandidates({ model: qualified }, home, undefined)).toThrow(
@@ -313,11 +357,11 @@ describe('chat entry model selection', () => {
         );
         expect(
           entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined),
-        ).toEqual(selected);
+        ).toMatchObject(selected);
       }
 
       const draftPair = 'draft-ai/' + modelId;
-      expect(entryModelCandidates({ model: draftPair }, home, undefined)).toEqual([
+      expect(entryModelCandidates({ model: draftPair }, home, undefined)).toMatchObject([
         { modelId, provider: 'draft-ai' },
       ]);
       const retained = providers.upsert({
@@ -326,17 +370,13 @@ describe('chat entry model selection', () => {
         baseUrl: 'https://example.com',
       });
       catalog.replaceProviderModels(retained.id, [{ modelId, displayName: 'Retained model' }], 0);
-      catalog.replaceProviderModels(
-        openai.id,
-        [{ modelId: draftPair, displayName: 'Literal vendor ID' }],
-        0,
-      );
+      publish(openai.id, [{ modelId: draftPair, displayName: 'Literal vendor ID' }], 0);
       expect(() => entryModelCandidates({ model: draftPair }, home, undefined)).toThrow(
         /also identifies an unavailable model selection/u,
       );
       expect(
         entryModelCandidates({ model: draftPair, provider: 'openai' }, home, undefined),
-      ).toEqual([{ modelId: draftPair, provider: 'openai' }]);
+      ).toMatchObject([{ modelId: draftPair, provider: 'openai' }]);
 
       const draft = ProviderDefinitionV1Schema.parse({
         schema_version: 1,
@@ -349,7 +389,7 @@ describe('chat entry model selection', () => {
       });
       expect(createProviderDraftStore(client.db).stage(draft).kind).toBe('created');
       const draftCollision = 'portable-relay/' + modelId;
-      catalog.replaceProviderModels(
+      publish(
         openai.id,
         [{ modelId: draftCollision, displayName: 'Another literal vendor ID' }],
         0,
@@ -359,7 +399,33 @@ describe('chat entry model selection', () => {
       );
       expect(
         entryModelCandidates({ model: draftCollision, provider: 'openai' }, home, undefined),
-      ).toEqual([{ modelId: draftCollision, provider: 'openai' }]);
+      ).toMatchObject([{ modelId: draftCollision, provider: 'openai' }]);
+
+      const pending = entryModelCandidates(
+        { model: draftCollision, provider: 'openai' },
+        home,
+        undefined,
+      );
+      expect(resolveEntryModel(pending, keychain)).toEqual({
+        modelId: draftCollision,
+        provider: 'openai',
+      });
+      expect(() => resolveEntryModel(pending, environment)).toThrow('unavailable');
+      expect(legacyDefaultModel(draftCollision, home, keychain)).toEqual({
+        modelId: draftCollision,
+        provider: 'openai',
+      });
+      expect(() => legacyDefaultModel(draftCollision, home, environment)).toThrow('unavailable');
+      providers.upsert({
+        name: 'openai',
+        displayName: 'OpenAI',
+        baseUrl: 'https://changed.example/v1',
+      });
+      expect(() => resolveEntryModel(pending, keychain)).toThrow('unavailable');
+      expect(() =>
+        entryModelCandidates({ model: draftCollision, provider: 'openai' }, home, undefined),
+      ).toThrow('unavailable');
+      expect(() => legacyDefaultModel(draftCollision, home, keychain)).toThrow('unavailable');
     } finally {
       client.sqlite.close();
       clearCatalogRefresh();
@@ -369,8 +435,8 @@ describe('chat entry model selection', () => {
 
   it('prefers an exact spelling and rejects a folded input with two distinct spellings', () => {
     const rows = [
-      { ...live('anthropic'), modelId: 'Team/Model' },
-      { ...live('openai'), modelId: 'team/model' },
+      { ...priced('anthropic'), modelId: 'Team/Model' },
+      { ...priced('openai'), modelId: 'team/model' },
     ];
     expect(modelMembership('team/model', rows)).toEqual([
       { modelId: 'team/model', provider: 'openai' },
@@ -380,8 +446,8 @@ describe('chat entry model selection', () => {
 
   it('does not repair an inactive exact spelling or an ambiguous retained fold silently', () => {
     const rows = [
-      { ...live('anthropic'), modelId: 'Relay/Model', active: false },
-      { ...live('openai'), modelId: 'relay/model' },
+      { ...priced('anthropic'), modelId: 'Relay/Model', active: false },
+      { ...priced('openai'), modelId: 'relay/model' },
     ];
     expect(() => modelMembership('Relay/Model', rows)).toThrow(
       /exact model selection is unavailable/u,
@@ -398,7 +464,7 @@ describe('chat entry model selection', () => {
 
   it('rejects control characters in a retained model identifier', () => {
     const id = 'first\nsecond';
-    expect(() => modelMembership(id, [{ ...live('openai'), modelId: id }])).toThrow(
+    expect(() => modelMembership(id, [{ ...priced('openai'), modelId: id }])).toThrow(
       /exact model selection is unavailable/u,
     );
   });

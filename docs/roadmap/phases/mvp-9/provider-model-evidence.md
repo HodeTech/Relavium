@@ -180,7 +180,7 @@ published distribution, and did not qualify a protected writer.
 
 ### Protected conversion exercise
 
-Repeated the source-reader exercise through 0053 and 0054 on 2026-12-12.
+Repeated the source-reader exercise through 0053, 0054 and 0055 on 2026-12-12.
 An ended session with one message was explicitly converted with
 `createModelSelectionStore().adoptSession` using a version 1 text-only
 Responses fixture. For each predecessor, the already-open and reopened
@@ -190,6 +190,16 @@ from either old client failed. The current client still read exactly one
 message. The published source retained the same pre-existing `loadFull`
 limitation. The exercise does not authorize automatic conversion, enable
 the pilot, or qualify a distribution binary.
+
+Separately, verified the registry tarball for `relavium@0.1.1` against
+its SHA-512 integrity, then ran the packaged entry point with the local
+workspace dependencies, an empty environment apart from test paths,
+terminal controls and CI mode, and a temporary home. On separate copies after
+0054 and 0055, `chat-list` returned both sessions. `chat-resume protected`
+returned the old generic internal error with exit 1. It did not reach
+inference. Reopening each copy with the new client confirmed 24 microcents,
+one message and an intact text-only restriction. That error gives no useful repair. It does not qualify an
+older profile for shared default or plan writes.
 
 ## Checks run for this proposal
 

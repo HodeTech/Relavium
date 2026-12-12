@@ -811,7 +811,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const { defaultProvider, defaultModel, defaultDeployment } = next;
         if (defaultModel !== undefined) {
           const legacy =
-            defaultProvider === undefined ? legacyDefaultModel(defaultModel, homeDir) : undefined;
+            defaultProvider === undefined
+              ? legacyDefaultModel(defaultModel, homeDir, providers)
+              : undefined;
           const model = legacy?.modelId ?? defaultModel;
           const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
           defaultAvailable =
@@ -2560,6 +2562,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           route: () => {
             const chat = readEffectiveChat();
             const agent = resolveChatAgent(undefined, {
+              providers,
               cwd: deps.global.cwd,
               homeDir,
               projectConfigDir: currentProjectConfigDir(),

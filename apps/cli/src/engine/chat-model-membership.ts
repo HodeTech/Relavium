@@ -30,18 +30,27 @@ import { CliError } from '../process/cli-error.js';
 import type { CliInvocation } from '../process/invocation.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
 import { installCatalogFromDb } from './catalog-metadata.js';
-import { KNOWN_PROVIDER_IDS } from './providers.js';
+import {
+  KNOWN_PROVIDER_IDS,
+  providerKeyAvailability,
+  type ProviderResolver,
+  type ProviderKeySource,
+} from './providers.js';
 
 export interface EntryModelSelection {
   readonly modelId: string;
   readonly provider: ProviderId;
   readonly deployment?: ReviewedModelDeployment;
+  /** Ephemeral admission only. Recheck after prompt input and source selection. */
+  readonly admittedBy?: (source: ProviderKeySource['kind']) => boolean;
 }
 
 type MembershipRow = {
   readonly modelId: string;
   readonly provider: string;
   readonly source: string;
+  readonly binding?: string | null;
+  readonly current?: () => boolean;
   readonly visible: boolean;
   readonly active?: boolean;
   readonly tokenRatesStated: boolean;
@@ -105,11 +114,37 @@ export function readMembershipRows(
               ...new Set(modelIds.map((id) => id.toLowerCase())),
             ]),
           );
+          // Older homes keep their exact IDs for ambiguity and explicit manual use.
+          // A live row alone has neither an account binding nor a completed check.
+          const registry: unknown = sqlite.pragma('table_info(llm_providers)');
+          const hasRevision = hasColumn(registry, 'native_binding_revision');
+          const hasIntent = hasColumn(registry, 'native_binding_pending');
+          const scoped =
+            hasRevision &&
+            hasIntent &&
+            hasColumn(columns, 'last_refreshed_at') &&
+            hasColumn(sqlite.pragma('table_info(native_keychain_discovery)'), 'checked_at');
+          const unbound = and(
+            hasRevision ? eq(llmProviders.nativeBindingRevision, 0) : sql`1`,
+            hasIntent ? eq(llmProviders.nativeBindingPending, false) : undefined,
+          );
+          const binding = scoped
+            ? sql<string | null>`(
+              SELECT json_array(d.provider_id, d.binding_revision, d.last_complete)
+              FROM native_keychain_discovery d
+              WHERE d.provider_id = ${llmProviders.id}
+                AND d.binding_revision = ${llmProviders.nativeBindingRevision}
+                AND d.checked_at = ${modelCatalog.lastRefreshedAt}
+                AND ${llmProviders.nativeBindingPending} = 0
+                AND ${llmProviders.apiKeyKeychainRef} = ${llmProviders.name} || ':default'
+            )`
+            : sql<null>`NULL`;
           const rows: MembershipRow[] = db
             .select({
               modelId: modelCatalog.modelId,
               provider: llmProviders.name,
-              source: modelCatalog.source,
+              source: sql<string>`CASE WHEN ${modelCatalog.source} = 'live' AND ${unbound} THEN 'unbound' ELSE ${modelCatalog.source} END`,
+              binding,
               visible: hasColumn(columns, 'visible') ? modelCatalog.visible : sql<boolean>`1`,
               active: sql<boolean>`${modelCatalog.isActive} AND ${modelCatalog.deletedAt} IS NULL
               AND ${llmProviders.isActive} AND ${llmProviders.deletedAt} IS NULL`.mapWith(Boolean),
@@ -136,7 +171,22 @@ export function readMembershipRows(
               });
             }
           }
-          return rows;
+          return rows.map((row) => {
+            if (row.source !== 'unbound' && (row.source !== 'live' || !row.binding)) return row;
+            return {
+              ...row,
+              current: () =>
+                readMembershipRows(homeDir, [row.modelId], invocation).some(
+                  (other) =>
+                    other.provider === row.provider &&
+                    other.modelId === row.modelId &&
+                    other.source === row.source &&
+                    other.active &&
+                    other.visible &&
+                    other.binding === row.binding,
+                ),
+            };
+          });
         } catch (cause) {
           if (cause instanceof ProviderDraftStorageError) {
             throw new CliError(
@@ -180,13 +230,42 @@ export function exactModelMembership(
     if (offered.some((row) => !row.visible)) continue;
     if (
       catalogued !== undefined ||
-      offered.some(
-        (row) => row.source === 'live' || (row.source === 'user' && row.tokenRatesStated),
-      )
-    )
+      offered.some((row) => row.source === 'user' && row.tokenRatesStated)
+    ) {
       candidates.push({ provider, modelId });
+      continue;
+    }
+    const current = offered.find(
+      (row) => row.source === 'live' && row.current !== undefined,
+    )?.current;
+    if (current !== undefined)
+      candidates.push({
+        provider,
+        modelId,
+        admittedBy: (source) => source === 'keychain' && current(),
+      });
   }
   return candidates;
+}
+
+/** An exact historical ID may be entered manually with environment credentials.
+ * It cannot prove account membership or supply an inferred provider/default. */
+export function manualEnvironmentSelection(
+  provider: BuiltInProviderId,
+  modelId: string,
+  rows: readonly MembershipRow[],
+): EntryModelSelection | undefined {
+  if (catalogModel(modelId)?.modelId === modelId) return undefined;
+  const exact = rows.filter((row) => row.provider === provider && row.modelId === modelId);
+  if (exact.length !== 1 || !exact[0]?.active || !exact[0].visible || exact[0].source !== 'unbound')
+    return undefined;
+  const current = exact[0].current;
+  return {
+    provider,
+    modelId,
+    admittedBy: (source) =>
+      (source === 'relavium-env' || source === 'standard-env') && current?.() === true,
+  };
 }
 
 export const UNAVAILABLE_MODEL =
@@ -256,6 +335,7 @@ export function legacyModelMembership(
 export function legacyDefaultModel(
   model: string,
   homeDir: string,
+  providers?: ProviderResolver,
 ): EntryModelSelection | undefined {
   const rows = readMembershipRows(homeDir, [model], undefined);
   const matches = modelMembership(model, rows);
@@ -266,5 +346,10 @@ export function legacyDefaultModel(
       'invalid_invocation',
       'chat: the saved default identifies more than one provider. Choose a default in Models or set default_provider with the exact default_model.',
     );
-  return first;
+  if (first.admittedBy !== undefined) {
+    const availability = providers && providerKeyAvailability(providers, first.provider);
+    if (availability?.status !== 'usable' || !first.admittedBy(availability.source.kind))
+      throw new CliError('invalid_invocation', UNAVAILABLE_MODEL);
+  }
+  return { provider: first.provider, modelId: first.modelId };
 }

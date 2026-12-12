@@ -1889,10 +1889,12 @@ export function sessionTurnLimits(
 
 function bindChatAgent(
   opts: BuildChatSessionOptions,
+  providers: ProviderResolver,
   hasKey: (id: ProviderId) => boolean,
 ): ResolvedChatAgent {
   if (opts.agent !== undefined) return { agent: opts.agent, artifact: undefined };
   return resolveChatAgentSource(opts.agentRef, {
+    providers,
     cwd: opts.cwd,
     projectConfigDir: opts.projectConfigDir,
     // The operator home the surface resolved once; absent only in a hermetic embedding, which then cannot resolve an `--agent` reference.
@@ -2297,7 +2299,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // The default-model choice and the pre-flight ask the same question of the same provider; one answer per
   // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
   const hasKey = memoizedHasKey(resolver);
-  const { agent, artifact } = bindChatAgent(opts, hasKey);
+  const { agent, artifact } = bindChatAgent(opts, resolver, hasKey);
   const deployment =
     opts.modelDeployment ??
     (opts.agent === undefined && opts.agentRef === undefined

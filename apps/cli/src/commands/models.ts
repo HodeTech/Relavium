@@ -323,6 +323,7 @@ function toRefreshJson(p: RefreshProviderResult): unknown {
     provider: p.provider,
     ...(p.route === undefined ? {} : { route: p.route }),
     status: p.status,
+    ...(p.invocationCount === undefined ? {} : { scope: 'invocation', checked: p.invocationCount }),
     added: p.added ?? null,
     updated: p.updated ?? null,
     deactivated: p.deactivated ?? null,
@@ -371,6 +372,8 @@ function renderRefreshReport(io: CliIo, report: RefreshReport): void {
 function refreshDetail(p: RefreshProviderResult): string {
   switch (p.status) {
     case 'refreshed':
+      if (p.invocationCount !== undefined)
+        return `refreshed\t${p.invocationCount} checked for this invocation only`;
       if (p.route !== undefined) return 'refreshed\taccount list checked';
       return `refreshed\t+${p.added ?? 0} ~${p.updated ?? 0} -${p.deactivated ?? 0}`;
     case 'superseded':

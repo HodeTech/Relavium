@@ -11,6 +11,7 @@ import {
   exactModelMembership,
   legacyModelMembership,
   modelMembership,
+  manualEnvironmentSelection,
   readMembershipRows,
   retainedProviders,
   UNAVAILABLE_MODEL,
@@ -69,11 +70,13 @@ export function entryModelCandidates(
     );
   if (provider !== undefined) {
     const rows = readMembershipRows(homeDir, [model], invocation, provider);
+    const manual = manualEnvironmentSelection(provider, model, rows);
+    if (manual !== undefined) return [manual];
     const candidates = modelMembership(model, rows, provider);
     if (candidates.length > 0) return candidates;
     throw new CliError(
       'invalid_invocation',
-      'chat: this provider has no matching model. Check case and spelling in relavium models.',
+      'chat: this provider has no matching model. Check case and spelling in relavium models. Environment checks last for one invocation. For a new ID, save a provider key and run relavium models refresh.',
     );
   }
 
@@ -164,10 +167,16 @@ export function resolveEntryModel(
   const usable = observations.filter(({ candidate, availability }) =>
     availability === undefined
       ? providerModelAvailable(providers, candidate.provider, candidate.modelId)
-      : availability.status === 'usable',
+      : availability.status === 'usable' &&
+        (candidate.admittedBy?.(availability.source.kind) ?? true),
   );
-  if (usable.length === 1) return usable[0]?.candidate;
+  if (usable.length === 1 && usable[0] !== undefined) {
+    const { provider, modelId } = usable[0].candidate;
+    return { provider, modelId };
+  }
   const only = observations.length === 1 ? observations[0] : undefined;
+  if (only?.availability?.status === 'usable' && only.candidate.admittedBy !== undefined)
+    throw new CliError('invalid_invocation', UNAVAILABLE_MODEL);
   if (only !== undefined && only.availability === undefined)
     throw new CliError(
       'invalid_invocation',

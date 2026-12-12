@@ -7,6 +7,8 @@ import {
 } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { runProviderCommand } from '../commands/provider.js';
+import { captureIo } from '../test-support.js';
 import { createHomeController } from '../render/tui/home-controller.js';
 import { createPopupHost } from '../popups/popup-host.js';
 import { openSettings } from '../popups/settings-port.js';
@@ -148,6 +150,108 @@ describe('retained catalog credential changes', () => {
     await f.port.refreshIfStale();
     expect(f.authorizations).toEqual([`Bearer ${first}`, `Bearer ${first}`, `Bearer ${second}`]);
     expect(client.sqlite.prepare('SELECT * FROM native_keychain_discovery').all()).toEqual([]);
+  });
+
+  it.each(['set-key', 'remove-key'] as const)(
+    'retires evidence before %s, even if registry publication fails',
+    async (action) => {
+      const f = fixture();
+      f.keychain.set('openai:default', first);
+      f.providerStore.setKeychainRef('openai', 'openai:default');
+      await f.port.refresh();
+      expect(f.makePort().load().refreshedAt).toBe(1000);
+      const pending = f.catalogStore.startKeychainDiscovery(f.provider.id, 1);
+      if (pending === undefined) throw new Error('expected pending discovery');
+      client.sqlite
+        .exec(`CREATE TRIGGER fail_registry BEFORE UPDATE OF api_key_keychain_ref ON llm_providers
+      BEGIN SELECT RAISE(ABORT,'failed registry'); END`);
+      const beforeWrite = vi.fn(() => {
+        expect(f.catalogStore.keychainCheckedAt(f.provider.id, 1)).toBeUndefined();
+        expect(f.providerStore.get('openai')?.nativeBindingRevision).toBe(0);
+      });
+      const deps = {
+        io: captureIo().io,
+        global: {
+          cwd: process.cwd(),
+          verbosity: 'normal',
+          json: false,
+          color: false,
+          configPath: undefined,
+        } as const,
+        readSecret: () => Promise.resolve(second),
+        store: f.providerStore,
+        keychain: {
+          ...f.keychain,
+          set: (account: string, key: string) => {
+            beforeWrite();
+            f.keychain.set(account, key);
+          },
+          delete: (account: string) => {
+            beforeWrite();
+            return f.keychain.delete(account);
+          },
+        },
+        resolver: f.resolver,
+      };
+      await expect(runProviderCommand({ action, name: 'openai' }, deps)).rejects.toThrow();
+      expect(beforeWrite).toHaveBeenCalledOnce();
+      expect(
+        f.catalogStore.publishKeychainDiscovery(f.provider.id, 1, pending, [], 1000),
+      ).toBeUndefined();
+      expect(f.catalogStore.startKeychainDiscovery(f.provider.id, 1)).toBeUndefined();
+      expect(f.keychain.get('openai:default')).toBe(action === 'set-key' ? second : null);
+      // Simulate an OS account present after an interrupted removal.
+      f.keychain.set('openai:default', second);
+      const reopened = f.makePort();
+      expect(reopened.load().refreshedAt).toBeUndefined();
+      expect((await reopened.refreshIfStale())?.providers).toContainEqual(
+        expect.objectContaining({ provider: 'openai', invocationCount: 2 }),
+      );
+      expect(reopened.load().refreshedAt).toBe(1000);
+      expect(f.makePort().load().refreshedAt).toBeUndefined();
+      client.sqlite.exec('DROP TRIGGER fail_registry');
+      await runProviderCommand({ action: 'set-key', name: 'openai' }, deps);
+      expect(f.providerStore.get('openai')?.nativeBindingRevision).toBe(2);
+      await reopened.refreshIfStale();
+      expect(f.makePort().load().refreshedAt).toBe(1000);
+    },
+  );
+
+  it('retains an empty or priced-only completed check across reopen without replacing prices', async () => {
+    const f = fixture();
+    f.keychain.set('openai:default', first);
+    f.providerStore.setKeychainRef('openai', 'openai:default');
+    const modelId = 'gpt-5.4-mini';
+    f.catalogStore.upsert({
+      providerId: f.provider.id,
+      modelId,
+      source: 'user',
+      inputCostPerMtokMicrocents: 42,
+      outputCostPerMtokMicrocents: 85,
+    });
+    for (const listed of [true, false]) {
+      const start = f.catalogStore.startKeychainDiscovery(f.provider.id, 1);
+      if (start === undefined) throw new Error('expected pending discovery');
+      f.catalogStore.publishKeychainDiscovery(
+        f.provider.id,
+        1,
+        start,
+        listed ? [{ modelId, displayName: modelId }] : [],
+        1000,
+      );
+      const port = f.makePort();
+      const view = port.load();
+      expect(view.refreshedAt).toBe(1000);
+      const row = view.entries.find((entry) => entry.modelId === modelId);
+      expect(row?.observedAt).toBe(listed ? 1000 : undefined);
+      expect(row?.pricingSource).toBe('user');
+      expect(await port.refreshIfStale()).toBeUndefined();
+    }
+    f.providerStore.beginNativeKeyChange('openai');
+    expect(f.makePort().load().refreshedAt).toBeUndefined();
+    expect(f.catalogStore.listAll()).toMatchObject([
+      { source: 'user', inputCostPerMtokMicrocents: 42 },
+    ]);
   });
 
   it('separates keychain history from a fallback with identical bytes in both directions', async () => {

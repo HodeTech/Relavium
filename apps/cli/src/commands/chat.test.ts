@@ -544,7 +544,16 @@ describe('chatCommand', () => {
       if (deepseekRow === undefined) throw new Error('Missing DeepSeek fixture');
       const store = createSessionStore(file.db);
       const openSessionStore = () => ({ store, db: file.db, close: () => undefined });
-      const providers = scriptedResolver([textTurn('first'), textTurn('next')], 'deepseek');
+      // Explicit compatibility for an unbound historical ID. Never infer this provider.
+      const providers = {
+        ...scriptedResolver([textTurn('first'), textTurn('next')], 'deepseek'),
+        availability: () =>
+          ({
+            status: 'usable',
+            source: { kind: 'standard-env', name: 'DEEPSEEK_API_KEY' },
+            keychainHealth: 'available',
+          }) as const,
+      };
       const { d, out, sessionId } = deps([], [], { openSessionStore, providers });
       const global = { ...d.global, json: true };
       expect(

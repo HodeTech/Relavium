@@ -139,16 +139,22 @@ export function createModelCatalogPort(params: {
       }
       const now = params.now();
       const roster = readPublishedModelRoster(params.db, params.directory, now);
-      const observations =
-        scope === 'connected' && keyedProviders.size === 0
-          ? []
-          : catalogStore
-              .listForBindings(bindings)
-              .filter(
-                (row) =>
-                  scope === 'all' ||
-                  keyedProviders.has(slugByUuid.get(row.providerId) ?? row.providerId),
-              );
+      // Read the completed check and its prices and live rows at the same SQLite
+      // snapshot. A concurrent replacement must never combine two lists.
+      const observations = params.db.transaction(() => {
+        if (scope === 'connected' && keyedProviders.size === 0) return [];
+        for (const [uuid, snapshot] of catalogStore.keychainInventories(bindings)) {
+          const slug = slugByUuid.get(uuid);
+          if (slug !== undefined) invocation.set(slug, snapshot);
+        }
+        return catalogStore
+          .listForBindings(bindings)
+          .filter(
+            (row) =>
+              scope === 'all' ||
+              keyedProviders.has(slugByUuid.get(row.providerId) ?? row.providerId),
+          );
+      });
       const providerSlug = (uuid: string) => slugByUuid.get(uuid) ?? uuid;
       let refreshedAt: number | undefined;
       for (const local of invocation.values())

@@ -229,7 +229,7 @@ function silentIo(io: CliIo): CliIo {
 
 /**
  * Distinguish the EXPECTED keychain-unavailable failure (recoverable → env-var guidance) from an UNEXPECTED fault (e.g. a db write).
- * `providerSetKey` writes to the keychain FIRST, so a keychain-unavailable failure persists NOTHING; mislabeling a *post*-`keychain.set` fault
+ * `providerSetKey` retires previous listing evidence before the OS write, then publishes the reference; mislabeling a *post*-`keychain.set` fault
  * as "keychain unavailable, key not saved" would LIE. `runProviderCommand` wraps `KeychainUnavailableError` in a `CliError(cause)`; the bare
  * `instanceof` is a DEFENSIVE fallback for a future direct caller. The raw error is never rendered.
  */
@@ -655,6 +655,10 @@ async function storeKey(
     upsert: (input) => {
       run.admit();
       return deps.store.upsert(input);
+    },
+    beginNativeKeyChange: (rowName) => {
+      run.admit();
+      deps.store.beginNativeKeyChange(rowName);
     },
     setKeychainRef: (rowName, ref) => {
       run.admit();
