@@ -238,7 +238,7 @@ export const providerRouteApprovals = sqliteTable(
     ),
     check(
       'provider_route_approvals_authority_bytes',
-      sql`length(CAST(${t.authorityJson} AS BLOB)) <= 1024`,
+      sql`length(CAST(${t.authorityJson} AS BLOB)) <= 4096`,
     ),
   ],
 );

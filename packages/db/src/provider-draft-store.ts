@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { canonicalJson, isPrivateOrLocalHost } from '@relavium/shared';
 import {
   CustomProviderIdentitySchema,
@@ -7,6 +8,7 @@ import {
   ProviderRouteApprovalAuthoritySchema,
   ProviderRouteApprovalInputSchema,
   providerRouteCoordinates,
+  normalizeProviderIntranetAddress,
   providerRouteIdentity,
   type ProviderDefinitionV1,
   type ProviderRouteApprovalAuthority,
@@ -107,7 +109,7 @@ const draftColumns = {
 const approvalColumns = {
   ...getTableColumns(providerRouteApprovals),
   authorityJson: sql<string | null>`
-    CASE WHEN length(CAST(${providerRouteApprovals.authorityJson} AS BLOB)) <= 1024
+    CASE WHEN length(CAST(${providerRouteApprovals.authorityJson} AS BLOB)) <= 4096
     THEN ${providerRouteApprovals.authorityJson} ELSE NULL END
   `,
 };
@@ -205,7 +207,7 @@ function readApproval(row: ApprovalRow, draft?: ProviderDraft): ProviderRouteApp
     (row.draftRevision > draft.revision ||
       (row.draftRevision === draft.revision &&
         (row.definitionSha256 !== draft.definitionSha256 ||
-          !matchesRoute(draft, row.routeId, row.routeKey, authority.data.credentialSource))))
+          !matchesRoute(draft, row.routeId, row.routeKey, authority.data))))
   )
     throw new ProviderDraftStorageError();
   return {
@@ -222,13 +224,24 @@ function matchesRoute(
   draft: ProviderDraft,
   routeId: string,
   routeKey: string,
-  source: ProviderRouteApprovalAuthority['credentialSource'],
+  authority: ProviderRouteApprovalAuthority,
 ): boolean {
   const route = providerRouteCoordinates(draft.definition, routeId);
+  if (route === undefined) return false;
+  const addresses = authority.kind === 'policy' ? authority.intranetAddresses : undefined;
+  if (addresses !== undefined) {
+    if (route.loopback || route.scheme !== 'https') return false;
+    if (isIP(route.host) !== 0) {
+      const literal = normalizeProviderIntranetAddress(route.host);
+      if (
+        literal === undefined ||
+        !addresses.some((address) => normalizeProviderIntranetAddress(address) === literal)
+      )
+        return false;
+    }
+  } else if (!route.loopback && isPrivateOrLocalHost(route.host)) return false;
   return (
-    route !== undefined &&
-    (route.loopback || !isPrivateOrLocalHost(route.host)) &&
-    (route.authMode === 'none') === (source === 'none') &&
+    (route.authMode === 'none') === (authority.credentialSource === 'none') &&
     sha256(JSON.stringify(providerRouteIdentity(route))) === routeKey
   );
 }
@@ -484,7 +497,12 @@ function saveRouteApproval(
     draft.revision !== input.draftRevision
   )
     return { kind: 'stale' };
-  if (!matchesRoute(draft, input.route, input.routeKey, input.authority.credentialSource))
+  // Existing records remain inspectable for repair. New plaintext routes must be keyless.
+  if (
+    (providerRouteCoordinates(draft.definition, input.route)?.scheme === 'http' &&
+      input.authority.credentialSource !== 'none') ||
+    !matchesRoute(draft, input.route, input.routeKey, input.authority)
+  )
     return { kind: 'invalid_approval' };
 
   const current = currentApproval(tx, input.provider, input.route);

@@ -407,6 +407,13 @@
       "when": 1797077848628,
       "tag": "0057_native_reference_upgrade",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1797094785656,
+      "tag": "0058_provider_route_policy_capacity",
+      "breakpoints": true
     }
   ]
 }

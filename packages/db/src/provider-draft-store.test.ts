@@ -455,6 +455,92 @@ describe('provider draft registry', () => {
     });
   });
 
+  it.each(['https://[fd12::1]/v1', 'https://relay.internal/v1'])(
+    'requires a verified HTTPS intranet grant for %s and preserves a large policy',
+    async (base_url) => {
+      await withRegistry(async (left, right) => {
+        const first = createProviderDraftStore(left.db, now);
+        const staged = first.stage({ ...proposal, base_url });
+        if (staged.kind !== 'created') throw new Error('Expected private draft.');
+        const route = providerRouteCoordinates(staged.draft.definition, 'default');
+        if (route === undefined) throw new Error('Missing route.');
+        const input = {
+          provider: proposal.id,
+          route: 'default',
+          routeKey: createHash('sha256')
+            .update(JSON.stringify(providerRouteIdentity(route)))
+            .digest('hex'),
+          definitionSha256: staged.draft.definitionSha256,
+          draftRevision: 1,
+          expectedApprovalRevision: null,
+        };
+        const policy = {
+          kind: 'policy',
+          credentialSource: 'keychain',
+          policySha256: 'a'.repeat(64),
+          operations: ['bind', 'generate'],
+          expiresAt: now() + 10_000,
+        };
+        expect(
+          await first.approveRoute({ ...input, authority: policy }, { verifyPolicy: () => true }),
+        ).toEqual({ kind: 'invalid_approval' });
+        if (base_url.includes('fd12'))
+          expect(
+            await first.approveRoute(
+              { ...input, authority: { ...policy, intranetAddresses: ['fd12::2'] } },
+              { verifyPolicy: () => true },
+            ),
+          ).toEqual({ kind: 'invalid_approval' });
+        const authority = {
+          ...policy,
+          intranetAddresses: Array.from(
+            { length: 16 },
+            (_, i) => 'fd12:0000:0000:0000:0000:0000:0000:' + String(i + 1).padStart(4, '0'),
+          ),
+          unpricedGrant: {
+            model: 'm'.repeat(512),
+            max_input_tokens: 32768,
+            max_output_tokens: 4096,
+          },
+        };
+        expect(JSON.stringify(authority).length).toBeGreaterThan(1024);
+        expect(await first.approveRoute({ ...input, authority })).toEqual({ kind: 'stale' });
+        expect(
+          await first.approveRoute({ ...input, authority }, { verifyPolicy: () => true }),
+        ).toMatchObject({ kind: 'approved' });
+        expect(
+          createProviderDraftStore(right.db, now).inspect(proposal.id, 'default')?.approval
+            ?.authority,
+        ).toEqual(authority);
+      });
+    },
+  );
+
+  it('preserves active bindings and pending mutations through the policy capacity migration', async () => {
+    await withRegistry((left) => {
+      const store = createProviderDraftStore(left.db, now);
+      store.stage(proposal);
+      const sql = readFileSync(
+        new URL('../drizzle/0058_provider_route_policy_capacity.sql', import.meta.url),
+        'utf8',
+      );
+      left.sqlite
+        .exec(`INSERT INTO provider_route_approvals VALUES ('example-ai','default',1,1,'${'a'.repeat(64)}','${'b'.repeat(64)}','{}',1);
+       INSERT INTO provider_mutations (id,provider_id,route_id,approval_revision,owner_pid,state,created_at) VALUES ('fixture','example-ai','default',1,1,'writing',1);
+       INSERT INTO provider_route_bindings (provider_id,route_id,revision,approval_revision,source,created_at) VALUES ('example-ai','default',1,1,'environment',1);
+       BEGIN;`);
+      left.sqlite.exec(sql);
+      left.sqlite.exec('COMMIT');
+      expect(left.sqlite.pragma('foreign_key_check')).toEqual([]);
+      expect(left.sqlite.prepare('SELECT * FROM provider_mutations').all()).toMatchObject([
+        { id: 'fixture' },
+      ]);
+      expect(left.sqlite.prepare('SELECT * FROM provider_route_bindings').all()).toMatchObject([
+        { source: 'environment' },
+      ]);
+    });
+  });
+
   it('checks the policy inside the admitted transaction after contention', async () => {
     await withRegistry(async (left, right) => {
       const store = createProviderDraftStore(left.db, now);
