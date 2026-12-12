@@ -1,6 +1,10 @@
 # Add a Provider Key
 
-> Last updated: 2026-06-03
+> Last updated: 2026-12-12
+
+For the CLI, follow [Connect a provider](add-a-provider.md). Its native
+key prompt saves the credential. A model test is a separate action that
+can incur charges. The screens below describe the desktop design.
 
 This runbook covers adding, verifying, and rotating an LLM provider API key (Anthropic,
 OpenAI, Gemini, DeepSeek) so Relavium can run agents on your machine. In the local-first

@@ -18,7 +18,14 @@ For an official built-in connection, use the masked key prompt in Home or pipe a
 printf '%s' "$OPENAI_API_KEY" | relavium provider set-key openai
 ```
 
-Use `relavium provider test openai` to check the connection and `relavium models refresh --providers` to refresh built-in account availability. Use `relavium provider remove-key openai` to remove just the key from a shell.
+To check a single account's model list, open `/providers`, choose the
+account and select **Refresh account models**. The shell command
+`relavium models refresh --providers` checks all supported connected accounts.
+The optional `relavium provider test openai` sends a generation request that
+can incur charges, even with a custom `--base-url`. Inspect prior checks
+with `relavium provider checks`.
+If delivery is uncertain, check the provider's usage history before trying
+again. Use `relavium provider remove-key openai` to remove just the key.
 
 The following example uses a custom public API. Replace the example URL, model ID and limits with documented values for your endpoint.
 
@@ -49,4 +56,8 @@ Keys enter an approved connection through a masked prompt or the bounded stdin i
 | `Pricing evidence required` | Check `catalog status` for the signed generation. For a reviewed custom deployment, obtain its exact account rate and use `models pricing --rate-file` with the model, provider and route. |
 | A withdrawn route | Choose a supported route. A provider or route withdrawal remains in force while the bundle is unavailable. |
 
-`provider test <id>` checks account discovery for a custom connection. A text probe is a separate `provider probe` operation with its own spending admission. Budgeted work requires qualified rates for the chosen deployment. See [Route economics](../reference/shared-core/provider-and-model-resolution.md#billing-record-and-arithmetic) for rate records, approved overrides, and what counts as no-charge evidence.
+For a separately registered ID such as `my-api`, `provider test my-api`
+checks account discovery. A text probe is a separate `provider probe`
+operation with its own spending admission. See [test behavior by ID](../reference/cli/commands.md#relavium-provider)
+for built-in IDs and [route economics](../reference/shared-core/provider-and-model-resolution.md#billing-record-and-arithmetic)
+for rate records, approved overrides and evidence of no charge.

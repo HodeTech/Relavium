@@ -181,7 +181,7 @@ The command set below is the confirmed surface. Commands ship **per workstream**
 | `relavium models refresh --providers` | Check model access on connected native accounts and approved catalog, custom and local routes with discovery. |
 | `relavium models refresh --catalog` | Metadata only — the models.dev catalog. **Needs no provider key.** |
 | `relavium models pricing <model>` | Hand-enter a user price for a model the registry does not know, so the cost cap enforces it. See [`relavium models`](#relavium-models). |
-| `relavium provider <subcommand>` | Manage providers and API keys in the OS keychain (`list` / `add` / `set-key` / `remove-key` / `test`). |
+| `relavium provider <subcommand>` | Manage providers and OS keychain entries, run explicit checks and read local [check history](#relavium-provider). |
 | `relavium permissions list` / `revoke <number>\|--all` | Review the commands remembered for this project and take one back (`revoke <number>`), or take back **every project's** (`revoke --all`, which removes the whole file, its write marks and the digest key). See [`relavium permissions`](#relavium-permissions). |
 
 ## Command manifest
@@ -663,7 +663,7 @@ relavium provider checks --page 2 --json               # older checks as NDJSON
 relavium provider add anthropic                         # register a provider (its default base URL + pricing page)
 relavium provider add openai --pricing-url https://example.com/prices   # override the pricing reference page
 echo "$ANTHROPIC_API_KEY" | relavium provider set-key anthropic   # store a key (read from STDIN, never argv)
-relavium provider test anthropic                        # verify the key with a minimal live request
+relavium provider test anthropic                        # optional live generation, may incur charges
 relavium provider remove-key anthropic                  # delete the key from the keychain
 relavium provider list --verify                         # preview the paid batch
 relavium provider list --verify --authorize-checks "$scope"  # run the exact previewed batch
@@ -685,8 +685,11 @@ relavium provider list --verify --authorize-checks "$scope"  # run the exact pre
   means there is no test verdict. Read `verifyDetail` for the reason.
 - **`add` / `set-key`** auto-register the provider row. `--base-url <url>` on `add` records a custom endpoint that **is now actually used at request routing** (2.5.G S9, [ADR-0065](../../decisions/0065-provider-economics-and-extensibility.md) §3–4 — the earlier "dead-config" gap is closed): the resolver rebinds that provider's adapter to the custom endpoint and routes **all** its egress (streaming `generate`/`stream` + the `models.list` refresh) through the shared **SSRF-validated** hop (`connectValidated` — HTTPS-only, no embedded credentials, every resolved IP range-blocked, connect pinned to the validated IP for DNS-rebinding safety). Custom endpoints are **OpenAI-compatible only** this round (`openai` / `deepseek`); a `--base-url` on `anthropic` / `gemini` is **refused** with a clear message (exit `2`), as is a non-HTTPS / private-loopback / credential-bearing URL, or one carrying **terminal-control / bidirectional characters** (fail-fast at `add`, so the stored value is terminal-safe on every surface). The provider-id set stays **closed** — a custom endpoint reuses the `openai` / `deepseek` id (ADR-0065 §6).
 - **`--pricing-url <url>`** on `add` overrides the seeded `pricing_reference_url` — the public pricing page where you find a model's price to hand-enter via [`relavium models pricing`](#relavium-models) (2.5.G S10, ADR-0065 §1). Each known provider is seeded with its default pricing page; the `add` confirmation echoes it. It is a **display-only pointer**, **never fetched** (not an egress target), so — unlike `--base-url` — it needs no SSRF gate; it is validated as an HTTPS URL with no embedded credentials and stored normalized (control bytes percent-encoded, so it is terminal-safe). Omitting the flag on a re-`add` preserves a previously-set custom pointer.
-- **`test`** authorizes a potentially billable short generation on the named
-  built-in connection. Use `--model <id>` to choose a different model. The
+- **`test`** selects the operation by provider ID. For `anthropic`, `openai`,
+  `gemini` and `deepseek` it authorizes a potentially billable short generation.
+  A custom `--base-url` on `openai` or `deepseek` still uses generation.
+  A separately registered provider ID uses reviewed listing where supported.
+  For a built-in ID, use `--model <id>` to choose a different model. The
   check describes the target and output limit before sending. Saving a key
   alone does not authorize generation. Review diagnostic usage in `/providers`
   before retrying an interrupted check. A provider-managed amount can be unknown.
@@ -1997,7 +2000,7 @@ the release trust profile and qualification recorded in the MVP-9 plan.
 | `provider set-key <id> [--route <id>] [--binding-policy <file>]` | Store a fresh API key for an approved custom route. Select a declared route or omit the flag for `default`. Use a masked terminal prompt or the bounded stdin path for automation. For a policy-approved route, supply the same private policy file. |
 | `provider remove-key <id> [--route <id>] [--force] [--if-draft <revision:sha256>]` | Remove custody for the selected imported route. The optional draft version binds removal to a reviewed revision. The terminal defaults to Cancel. Headless removal requires `--force`. |
 | `provider refresh <id> [--route <route>] [--binding-policy <file>]` | Discover models on one reviewed custom route. Complete keychain and no-key route listings update local account observations. `--json` shows the entire bounded result and whether the refresh was saved. An incomplete listing preserves the last complete batch. A retained signed withdrawal for the provider or the exact route blocks discovery even when the catalog bundle is unavailable. |
-| `provider test <id> [--model <model>]` | A custom `provider test` accepts `--route` and `--binding-policy` and verifies the reviewed listing without a generation call. `--model` remains available for the built-in test. |
+| `provider test <id> [--model <model>]` | Built-in IDs request potentially paid generation, including at a configured base URL. A separate imported ID accepts `--route` and `--binding-policy` to verify a listing without generation. See [operation by ID](#relavium-provider). |
 | `provider probe <id> --model <model> [--route <route>] [--binding-policy <file>]` | Check an exact custom route and model for a bounded synthetic text probe. An admitted probe uses one fixed prompt and a separately authorized spending basis. The command reports `skipped_budget` when the required token evidence or spending admission is unavailable. |
 | `provider rebind <id> [--route <route>] [--binding-policy <file>]` | Review the exact destination and choose a credential source on a TTY, or supply a private operator policy for the exact route. Save or return the current approval revision while the draft awaits connection activation. |
 | `provider enable <id>`, `provider disable <id> [--force]`, `provider remove <id> [--force]` | Change the lifecycle of an imported provider. Disable and remove default to Cancel in a terminal and require `--force` for automation. Enable checks for a current reviewed route. Every request still checks its approval and credentials. Removal revokes every local key binding on the connection and queues OS keychain cleanup. A removed ID stays reserved for historical attribution. |
@@ -2076,8 +2079,10 @@ command manifest.
 - A USD text probe can use the current operator price for its approved
   deployment. The probe records a reservation before dispatch and a receipt
   when the provider returns usage. A changed approval, credential binding or
-  price revision needs a current review. Read-only account discovery remains
-  available through `provider test`.
+  price revision needs a current review. To refresh one account, open
+  `/providers`, select the connection and choose **Refresh account models**.
+  `models refresh --providers` checks all supported connected accounts.
+  See the [test behavior by ID](#relavium-provider) before using `provider test`.
 
 An operator can create an editable definition and use the draft commands
 without contacting the provider.

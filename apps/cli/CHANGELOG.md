@@ -19,6 +19,14 @@ MVP-6 conversational authoring is built on `development`; see its
 
 ### Added
 
+- `relavium provider checks` shows local diagnostic history, including
+  unresolved requests. Use `--page` and `--json` to inspect older checks.
+  Reading history needs no provider access.
+- Model details distinguish the API that will run from a published route.
+  A connection or pricing change can require another confirmation in the
+  picker. A known incompatible tool request stops before it is sent.
+- Catalog recovery reports the minimum acceptable import sequence and a
+  retained pin when a newer accepted generation needs a newer reader.
 - `/activity` keeps a bounded, read-only history of settled delegated workers and
   inline workflow runs across `chat resume`; worker chat/result and inline detail
   pages use sectioned, wrapped reports and the mouse wheel scrolls them.

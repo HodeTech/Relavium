@@ -42,13 +42,17 @@ the conversation forward.
 flowchart LR
   A["First run or Add provider"] --> B["Catalog, URL, local runtime or file"]
   B --> C["Review resolved route and key source"]
-  C --> D["Approve and enter masked key"]
-  D --> E["Check account and model"]
-  E -->|Ready| F["Save connection and choose model"]
-  E -->|Recoverable| G["Explain and retry, change input or save inactive"]
-  G --> C
-  G -->|Leave inactive| H["Return to caller"]
-  F --> H
+  C -->|Built-in| D["Save key with access unchecked"]
+  D --> K["Done · Close"]
+  K -->|Reopen account in /providers| E["Optional · Test a model · may incur charges"]
+  K --> F["Return or choose a model in /models"]
+  E --> G["Inspect the outcome and any charge"]
+  G --> F
+  C -->|Custom| H["Review and approve the connection"]
+  H --> I["Enter required credentials and review model availability"]
+  I -->|Ready| F
+  I -->|Needs attention| J["Repair or keep inactive"]
+  J -->|Repair| C
 ```
 
 1. **Choose.** Present connected and action-required providers first. Keep an
@@ -61,11 +65,10 @@ flowchart LR
    exact route used by the subsequent request. Request only the input the chosen
    provider needs.
 3. **Verify.** A masked prompt reuses the native private input owner.
-   `Test connection` shows what will be sent and whether the minimal generation
-   test may incur charges. An approved account discovery is a cheap first check.
-   Without a list route, let the operator choose a model for an optional test.
-   A saved key can remain untested. Native setup and replacement do not send
-   a paid generation automatically. The guarded interactive `/doctor --deep`
+   Saving or replacing a built-in key leaves access unchecked. Use
+   **Refresh account models** for a supported listing. Choose **Test a model**
+   separately to send a potentially paid generation. A saved key can remain
+   untested. The guarded interactive `/doctor --deep`
    check requires confirmation. Its noninteractive form skips generation.
    [Shell verification](commands.md#relavium-provider) has a separate batch
    preview. Diagnostic history retains uncertain checks across restarts.
@@ -74,12 +77,13 @@ flowchart LR
    report the evidence collected and offer the applicable price or account
    action. An extended adapter test is a deliberate follow-up action with
    its own stated bounds.
-4. **Finish.** On success show the selected model and `Start chat` or `Choose a model`.
-   First-run selection saves a default in the scope the user confirmed.
-   Subsequent connections leave the current selection until the user requests
-   a change. Verification skipped, cancelled or failed can be saved explicitly
-   as an inactive draft with a repair. Writing a secret alone does not mark
-   the draft ready.
+4. **Finish.** Built-in setup ends with **Close**. An existing default
+   stays selected. Home can save the starter as a default only if setup
+   began with no usable connection and no saved default. It checks again
+   before writing so a default saved in the meantime takes precedence.
+   Reopen the account in `/providers` for an optional test or use `/models`
+   to change the selection. A custom draft can remain inactive with a repair action.
+   Writing a secret alone does not mark the draft ready.
 
 System questions use the existing sheet and chord grammar. The user-opened flow
 stays a centered popup with the existing input, resize, keyboard ownership and
@@ -279,7 +283,7 @@ both the coordinator's general-purpose state and accessibility messages.
 | Edit definition | Validate fields as they are completed and focus the first invalid field on continue. Carry safe text through back and resize. Recompute the preview and retire its approval challenge when any effective route field, policy revision or imported file bytes change. |
 | Review and confirm | Focus the destination summary before the consent action. Only the explicit confirm action proceeds to masked input or a no-key test. Back returns to the last edited field. A simultaneous edit or revoked policy returns to review with the changed fact. |
 | Key entry and checking | The key prompt owns Enter and Escape. After submission show a usable summary and wait indicator. Cancel pending discovery or probe at its ownership boundary. On decline focus the action that repairs the observed error. If input ownership was lost, re-enter the key. |
-| Save and finish | While committing, show the pending action and allow leaving the screen once its disposition is known. On commit, focus `Start chat` when the selected chat model is eligible and `Choose model` otherwise. On conflict re-read the committed projection and preserve the proposed safe fields for review. |
+| Save and finish | Show the pending action until its outcome is known. The built-in completion step focuses **Close**. On conflict re-read the committed projection and preserve the proposed safe fields for review. |
 | Return | For a draft or a cancelled flow, restore the original focus and model selection. An already committed connection appears when the provider view is reopened. A known committed change always gets a single confirmation message. |
 
 Cancel/back and resize send explicit coordinator events. Every asynchronous
