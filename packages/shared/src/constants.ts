@@ -167,13 +167,18 @@ export const ERROR_CODES = [
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
 /** Only these host-authored diagnostics can explain an HTTP refusal alongside unresolved spend. */
-const CHARGE_REVIEW = ' The charge remains unconfirmed. Check the account before retrying.';
-export const SCOPED_REFUSAL_NOTICE = Object.freeze({
-  401: 'Check the credential for this provider.' + CHARGE_REVIEW,
-  402: 'Check the provider balance, account credits and usage limit.' + CHARGE_REVIEW,
-  403: 'Check the account permissions for this model.' + CHARGE_REVIEW,
-  404: 'Check the model ID and provider endpoint.' + CHARGE_REVIEW,
-});
+function refusalNotices() {
+  const CHARGE_REVIEW = ' The charge remains unconfirmed. Check the account before retrying.';
+  return Object.freeze({
+    401: 'Check the credential for this provider.' + CHARGE_REVIEW,
+    402: 'Check the provider balance, account credits and usage limit.' + CHARGE_REVIEW,
+    403: 'Check the account permissions for this model.' + CHARGE_REVIEW,
+    404: 'Check the model ID and provider endpoint.' + CHARGE_REVIEW,
+  });
+}
+
+// Allow consumers such as the published catalog validator to omit chat diagnostics.
+export const SCOPED_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices();
 
 export function scopedRefusalNotice(message: string | undefined): string | undefined {
   return Object.values(SCOPED_REFUSAL_NOTICE).find((notice) => notice === message);
