@@ -44,6 +44,7 @@ import { CatalogUpgradeRequiredError } from '../engine/signed-catalog/catalog-ve
 import { CatalogWireError } from '../engine/signed-catalog/wire-json.js';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { sanitizeInline } from '../render/sanitize.js';
 import { writeRecordLines } from '../render/records.js';
 import { CLI_VERSION } from '../version.js';
 import type { CatalogOperation } from './descriptors.js';
@@ -289,7 +290,15 @@ async function useCatalog(
       [
         ...view.revocations
           .slice(0, 20)
-          .map(({ kind, id, reason }) => 'Withdrawn ' + kind + ' ' + id + ' · ' + reason),
+          .map(
+            ({ kind, id, reason }) =>
+              'Withdrawn ' +
+              sanitizeInline(kind) +
+              ' ' +
+              sanitizeInline(id) +
+              ' · ' +
+              sanitizeInline(reason),
+          ),
         ...(view.revocations.length > 20
           ? [
               'Showing 20 of ' +
@@ -302,7 +311,14 @@ async function useCatalog(
           : []),
         ...view.bundle.changes
           .slice(0, 20)
-          .map(({ provider, action, summary }) => provider + ' ' + action + ' · ' + summary),
+          .map(
+            ({ provider, action, summary }) =>
+              sanitizeInline(provider) +
+              ' ' +
+              sanitizeInline(action) +
+              ' · ' +
+              sanitizeInline(summary),
+          ),
         ...(view.bundle.changes.length > 20
           ? [
               'Showing 20 of ' +

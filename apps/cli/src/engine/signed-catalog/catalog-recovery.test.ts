@@ -278,6 +278,26 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     });
   });
 
+  it('renders retained withdrawal labels on one line without changing the structured record', async () => {
+    const { first, reader } = publication();
+    const client = reader('local');
+    expect((await client.run('import', first.asset)).exit).toBe(0);
+    const stored = createClient(join(directory, 'local', 'history.db'));
+    try {
+      stored.sqlite
+        .prepare(
+          'insert into signed_catalog_withdrawals(channel,epoch,kind,identity,reason) values(?,?,?,?,?)',
+        )
+        .run('staging', 1, 'model', 'example/default/row\nname', 'integrity');
+    } finally {
+      stored.sqlite.close();
+    }
+    const diff = await client.run('diff', digest(first));
+    expect(diff.exit).toBe(0);
+    expect(diff.message).toContain('Withdrawn model example/default/row name · integrity');
+    expect(diff.record).toMatchObject({ revocations: [{ id: 'example/default/row\nname' }] });
+  });
+
   it('does not attest a compatible pin over an unreadable active generation during repair', async () => {
     const { bridge, next, reader, publisher, serve } = publication();
     const old = reader('shared');
