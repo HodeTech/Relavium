@@ -41,6 +41,7 @@ export const aliases = Object.freeze({
   '@relavium/core/restricted-yaml': 'packages/core/src/yaml-decode.ts',
   '@relavium/core/tool-dispatch-error': 'packages/core/src/tools/dispatch-error.ts',
   '@relavium/db': 'packages/db/src/index.ts',
+  '@relavium/db/media-store': 'packages/db/src/media-store.ts',
   '@relavium/db/provider-drafts': 'packages/db/src/provider-draft-store.ts',
   '@relavium/db/provider-keys': 'packages/db/src/provider-key-store.ts',
   '@relavium/mcp': 'packages/mcp/src/index.ts',

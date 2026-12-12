@@ -1,6 +1,7 @@
 /** Actual built-entry ownership domain and deliberately unsupported separate-copy witness. */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import { cp, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,31 +14,41 @@ import {
   WorkflowEngine,
 } from '../../../packages/core/dist/index.js';
 import { FilesystemMediaStore } from '../../../packages/db/dist/index.js';
+import { FilesystemMediaStore as WorkerMediaStore } from '../../../packages/db/dist/media-store.js';
 import * as shared from '../../../packages/shared/dist/index.js';
 import * as media from '../../../packages/shared/dist/media-store.js';
 
-// Keep the source workers isolated from each other and from the built-entry checks.
-for (const entry of [
-  '../../../packages/db/src/fixtures/media-temporary-register.ts',
-  '../../../apps/cli/src/engine/fixtures/media-prune-register.ts',
-]) {
+// Run each real producer before inspecting its cold source graph in the child.
+async function verifyProducer(role, entry, directory) {
   const env = { ...process.env };
   delete env.RELAVIUM_USAGE_RUNTIME;
-  execFileSync(
-    process.execPath,
-    [
-      '--experimental-strip-types',
-      '--import',
-      new URL(entry, import.meta.url).href,
-      fileURLToPath(new URL('./media-source-witness.mjs', import.meta.url)),
-    ],
-    { env, timeout: 30_000 },
+  const child = fork(
+    new URL('./media-source-witness.mjs', import.meta.url),
+    [directory, 'producer', role],
+    {
+      env,
+      timeout: 30_000,
+      execArgv: ['--experimental-strip-types', '--import', new URL(entry, import.meta.url).href],
+    },
   );
+  let writing = false;
+  let published = false;
+  child.on('message', (message) => {
+    if (message.stage === 'writing') {
+      writing = true;
+      child.send('release');
+    }
+    if (message.done && typeof message.handle === 'string') published = true;
+  });
+  const [code, signal] = await once(child, 'close');
+  assert.equal(code, 0, role + ' worker failed (' + signal + ')');
+  assert.ok(writing && published, role + ' did not finish publishing');
 }
 
 // The narrower worker entry must preserve object identity, especially the
 // iterator ownership registry and error constructors shared with the engine.
 const { registerNativeMediaIterator } = shared;
+assert.equal(WorkerMediaStore, FilesystemMediaStore);
 for (const [name, value] of Object.entries(media))
   assert.equal(value, shared[name], 'Divergent media binding ' + name);
 
@@ -116,6 +127,16 @@ async function rawStore(register, native, directory) {
 }
 
 try {
+  await verifyProducer(
+    'db',
+    '../../../packages/db/src/fixtures/media-temporary-register.ts',
+    join(scratch, 'db'),
+  );
+  await verifyProducer(
+    'cli',
+    '../../../apps/cli/src/engine/fixtures/media-prune-register.ts',
+    join(scratch, 'cli'),
+  );
   await rawStore(registerNativeMediaIterator, true, join(scratch, 'native'));
   const upstream = source(registerNativeMediaIterator);
   const root = join(scratch, 'core');

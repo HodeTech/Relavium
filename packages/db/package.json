@@ -10,6 +10,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./media-store": {
+      "types": "./dist/media-store.d.ts",
+      "import": "./dist/media-store.js",
+      "default": "./dist/media-store.js"
+    },
     "./provider-keys": {
       "types": "./dist/provider-key-store.d.ts",
       "import": "./dist/provider-key-store.js",

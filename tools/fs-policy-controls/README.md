@@ -223,10 +223,11 @@ the retained-evidence caps, and independent cumulative review.
 
 `pnpm smoke:media-packaging` executes freshly built shared/core/db entry points and
 the untouched CLI bundle in the required local and GitHub CI gates after build.
-In separate cold processes, each native test register must load the DB media store
-through the shared source leaves without the shared root, provider or model schemas
-or shared build output. After that snapshot both workers check binding identity
-and wait for a registered iterator to acknowledge closure on invalid input.
+In separate cold processes the actual DB and CLI test producers each write and publish
+a synthetic object. Their source graphs must include the two shared media and error
+entries and exclude the shared root, provider and model schemas and shared build output.
+After that snapshot both processes check binding identity and wait for a registered
+iterator to acknowledge closure on invalid input.
 The workspace witness proves exact identity through raw store and engine de-inline
 consumption; a physical second shared copy remains foreign, demonstrating the
 unsupported cross-copy boundary. The CLI witness uses synthetic history and real
