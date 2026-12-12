@@ -509,10 +509,9 @@ export function openaiErrorToLlmError(err: unknown, provider: ProviderId, key?: 
  * "accepted" datum reaches the wire and the turn hard-fails `validation` — the exact class of error the maintainer
  * asked to never see again, on any model or provider.
  *
- * So when a request 400s naming a DROPPABLE TUNING param, the adapter strips it and retries once, and REMEMBERS the
- * rejection for this process — every later request on that model skips the param up front, so it costs ONE extra
- * round-trip per (model, param), not one per turn. Only PURE-TUNING params are droppable: dropping one degrades the
- * answer (no reasoning tier / the provider's default temperature) but never changes the request's MEANING.
+ * A 400 naming a droppable tuning parameter can trigger a bounded retry without it. The rejection
+ * belongs to the current invocation and cannot change a later call's temperature or reasoning tier.
+ * Only tuning parameters can be dropped.
  * `tools`, `messages`, `model`, and `response_format` are NEVER auto-stripped — losing them would silently change
  * what was asked, so they stay a loud, honest error rather than a wrong-but-quiet success.
  */

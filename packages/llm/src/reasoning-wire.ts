@@ -46,19 +46,14 @@ export function acceptsReviewedEffort(
  * accepts `{medium, high, xhigh}` and rejects `low` — and it is only possible if the map and the catalog are
  * read together. Two copies of this map would be two chances to disagree about what we send to a provider.
  *
- * **The `off` tier is NOT an effort value on three of the four providers**, and that asymmetry is the reason a
- * literal read of the catalog's `effortValues` is actively wrong (it would drop `off` from every Claude model):
+ * The picker checks the model's controls before offering `off`. See {@link canDisableReasoning}.
  *
- * | provider  | `off` is expressed as                     | so `off` is available when…                          |
- * |-----------|-------------------------------------------|------------------------------------------------------|
- * | anthropic | `thinking: { type: 'disabled' }`          | always — an independent switch, not an effort value   |
- * | deepseek  | `thinking: { type: 'disabled' }`          | always — likewise                                     |
- * | openai    | `reasoning_effort: 'none'`                | **only if `'none'` is in the model's effort values**   |
- * | gemini    | `thinkingConfig.thinkingBudget: 0`        | **only if the model takes a budget whose min is 0**    |
- *
- * That last row is what Google's docs say in prose and what the catalog says in one field: `gemini-2.5-pro` has
- * `budgetTokens.min = 128`, so it **cannot disable thinking at all** — and `off` must therefore not be offered
- * for it. `gemini-2.5-flash` has `min = 0`, so it can.
+ * | Provider | Wire setting | Required model evidence |
+ * |---|---|---|
+ * | Anthropic | `thinking: { type: 'disabled' }` | Explicit toggle |
+ * | DeepSeek | `thinking: { type: 'disabled' }` | Toggle or `none` in the effort values |
+ * | OpenAI | `reasoning_effort: 'none'` | `none` in the effort values |
+ * | Gemini | `thinkingConfig.thinkingBudget: 0` | Toggle or a budget with minimum zero |
  */
 
 /**
@@ -98,13 +93,7 @@ export const ANTHROPIC_WIRE: Record<
   max: 'max', // Anthropic has a native `max`, so all four non-`off` tiers map 1:1.
 };
 
-/**
- * Gemini's `thinkingConfig.thinkingLevel`. `off` is absent: `MINIMAL` is the *lowest* level, **not** off — a
- * model set to MINIMAL still thinks. Disabling is `thinkingBudget: 0`, a different field entirely, which is why
- * mapping `off → MINIMAL` (as the shipped adapter does today) both fails to disable thinking and bills the user
- * for reasoning they asked not to have.
- */
-/** Gemini's thinking ladder, in the CATALOG's (lowercase) vocabulary — the one name for the three levels it takes. */
+/** Gemini's catalog levels. MINIMAL still enables thinking, so disabling uses a zero budget. */
 export type GeminiWireLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
 const GEMINI_WIRE: Record<Exclude<ReasoningEffort, 'off'>, GeminiWireLevel> = {
@@ -412,7 +401,7 @@ export function reasoningBudgetFor(
   // enabled under this cap, so the caller WITHHOLDS the field. The tempting alternative — quietly raising
   // `max_tokens` to make room — would change what the user asked for and what they pay, without telling them.
   // `hi === range.min` is NOT degenerate: the floor itself is a valid budget, and it still sits strictly below the
-  // caller's cap (the caller passes `maxTokens - 1` as the ceiling). Only `hi < min` means no budget exists at all.
+  // caller's cap (the caller uses `thinkingCeiling(maxTokens)`). Only `hi < min` means no budget exists at all.
   if (hi < range.min) return undefined;
   return Math.round(range.min + (hi - range.min) * BUDGET_FRACTION[tier]);
 }
