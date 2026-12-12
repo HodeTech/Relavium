@@ -4,6 +4,12 @@
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
+The [provider and model target design](mvp-9/provider-model-redesign.md)
+of 2026-12-12 covers the remaining routing and catalog work across V1–V7.
+Revision 2 records the [disposition of all 16 review findings](mvp-9/provider-model-redesign.md#review-disposition).
+The [review checkpoint](#provider-and-model-design-review-2026-12-12)
+separates the original evidence from implementation and release gates.
+
 ## Outcome
 
 A person installs Relavium, connects a provider, sees which models their account can
@@ -1182,15 +1188,18 @@ existing behavior until the corresponding cutover is qualified.
 | Vendor-specific launch gates | Verify Evren's live account model list, terms, native credit policy and outcome-unknown behavior. Record an actual listing review before enabling it in the public catalog. Prove the general credit and recovery flow in MVP-9 with controlled fixtures even if any particular provider remains unqualified. |
 | Rollout | MVP-9 owns the stable, production-ready catalog and end-to-end implementation. MVP-10 owns the CLI binary release and the existing release guard under the [release ADR](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md). Existing interactive/headless configuration is migrated with its explicit preferences. |
 
-Before implementation, review the six-step delivery order and the four ADRs
-above as one decision set. Give particular attention to the catalog's
+The [nine redesign increments](mvp-9/provider-model-redesign.md#delivery-sequence)
+build on the original six implementation steps. Before changing behavior,
+review the [accepted ADRs](mvp-9/provider-model-redesign.md#decision-boundaries)
+with the existing identity, catalog, spending and MCP decisions.
+Give particular attention to the catalog's
 interactive refresh default after disclosure, refusal of unpriced capped
 work, operator-global MCP writes, and explicit unattended network MCP
 permission. HodeTech's production repository and stable origin, publisher
 owner and backup, offline root custodians, signing-store access, and
 authorized live test conditions determine V7 readiness. Obtain those
-operating inputs early. Step 1 uses only synthetic entries and test trust
-and can begin once its plan and ADR are accepted.
+operating inputs early. Use synthetic accounts and test trust for the
+initial characterization. Production access is unnecessary for it.
 
 D64 applies the rigor pass, one clean cumulative review round and separate
 security sitting to credentials, URL/egress, first-use consent, catalog trust,
@@ -1235,3 +1244,43 @@ lint, typecheck, tests and artifact build for close-out. Acceptance records
 identify the ref, host/platform, fixtures or qualified non-sensitive test
 conditions, observed outcomes and actual review state. Store only redacted
 reports. Use the normal project and CLI entry points to produce evidence.
+
+### Provider and model design review (2026-12-12)
+
+Six independent reviews covered the [first design](mvp-9/README.md) against
+`5e7fe840b` and the catalog handoff at `994643bce`. The first review left
+ten high and six medium findings open. Retain the shared evaluator, one
+dispatch path and separate historical evidence. Characterization, local
+diagnostics and publisher comparisons can proceed. Existing acceptance
+and release status stay unchanged.
+
+| Before activating | Open decisions and evidence |
+|---|---|
+| New selections and readers | Distinguish primary and ordered fallback choices even for the same pair. Prove old and concurrently open clients cannot drop a pin or send to a different protocol. Resolve private and published name collisions, shared overrides and dated aliases. |
+| Account and picker changes | Establish coverage and refresh order for account evidence. Preserve deliberate text-only use. Test queued Enter when the focused row disappears and measure successful recovery and correct interpretation alongside latency. |
+| Paid operations | Give setup and diagnostic generations an owner. Make uncertain dispatch stop automatic progression. Qualify continuation, media input and pending job recovery across binding changes. Compare the shown route with independently captured transport and receipts for each active consumer. |
+| Catalog promotion | Demonstrate withdrawal delivery to a supported pinned client that skipped a release and cannot consume the new bundle. Keep the existing offline and operating trials. |
+
+Local checks on Node 22.23.1 passed 912 targeted tests in 21 files.
+Synthetic checks reproduced pair-only binding, loss of an unknown session
+field and equal-timestamp refresh suppression. These checks characterize
+the current client. Cross-version binaries, participant tasks, provider
+qualification and the existing release reviews remain outstanding.
+
+### Provider and model design revision 2 (2026-12-12)
+
+The [decision matrix](mvp-9/provider-model-redesign.md#review-disposition)
+assigns each of the ten high and six medium findings a target behavior,
+owner and acceptance case. All 16 are answered in the design. They remain
+open for implementation and independent verification.
+
+| Accepted decision | Required before activation |
+|---|---|
+| [ADR-0210](../../decisions/0210-bind-each-plan-entry-to-its-selected-deployment.md) · entry identity and selection compatibility | Prove [ordered binding and reader protection](mvp-9/provider-model-execution.md#one-binding-for-each-plan-entry) for every affected store. |
+| [ADR-0211](../../decisions/0211-send-once-and-recover-by-operation-outcome.md) · send and recovery | Prove [outcome precedence](mvp-9/provider-model-execution.md#one-disposition-per-send), diagnostic ownership, continuation and accepted job recovery. |
+| [ADR-0212](../../decisions/0212-preserve-operator-intent-across-provider-refreshes.md) · first use and refresh | Prove [selection integrity and task completion](mvp-9/provider-model-journeys.md#release-evidence), scoped observations and [catalog compatibility](mvp-9/catalog-delivery.md#withdrawal-across-a-reader-upgrade). |
+
+Start with the [current-path fixtures](mvp-9/provider-model-redesign.md#delivery-sequence).
+Run producer comparisons alongside the client work. Retain the current
+runtime, original acceptance record, staged activation and V7
+qualification until the corresponding evidence exists.

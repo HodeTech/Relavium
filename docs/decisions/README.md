@@ -189,7 +189,7 @@ flowchart TD
 | 0143 | [A wide table keeps its grid, with each cell wrapped inside its column; records are the last resort](0143-a-wide-table-keeps-its-grid-and-records-are-the-last-resort.md) | Accepted | 2026-11-23 |
 | 0144 | [Fenced code is highlighted by an in-house lexical scanner](0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md) | Accepted | 2026-11-23 |
 | 0145 | [The CLI has one surface language: who started it decides the surface, one `Esc` grammar, one glyph table, and a registry that orders the palette](0145-the-cli-has-one-surface-language.md) | Accepted | 2026-11-24 |
-| 0146 | [The Home and the chat share one calm layout, and the first run has no dead end](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) | Accepted | 2026-11-24 |
+| 0146 | [The Home and the chat share one calm layout, and the first run has no dead end](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) | Accepted, first-run check superseded at cutover by [0212](0212-preserve-operator-intent-across-provider-refreshes.md) | 2026-11-24 |
 | 0147 | [A system-started question is a sheet with one frame and a wait clock that no guard reads](0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md) | Accepted | 2026-11-24 |
 | 0148 | [A report, setting or flow the user starts is a centred popup, closed by `Esc` and leaving nothing behind](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) | Accepted | 2026-11-24 |
 | 0149 | [The model request has a labelled context region, projected by the engine once a turn and never stored](0149-the-model-request-has-a-labelled-context-region.md) | Accepted | 2026-11-29 |
@@ -253,6 +253,9 @@ flowchart TD
 | 0207 | [Personal chats can use a bounded provider allowance](0207-personal-chats-can-use-a-bounded-provider-allowance.md) | Withdrawn in favor of [0208](0208-provider-account-limits-govern-uncapped-byok.md) | 2026-12-07 |
 | 0208 | [Provider account limits govern uncapped BYOK](0208-provider-account-limits-govern-uncapped-byok.md) | Accepted | 2026-12-07 |
 | 0209 | [Chat drafting can use a qualified catalog connection](0209-chat-drafting-can-use-a-qualified-catalog-connection.md) | Accepted; amends 0197 | 2026-12-08 |
+| 0210 | [Bind each plan entry to its selected deployment](0210-bind-each-plan-entry-to-its-selected-deployment.md) | Accepted | 2026-12-12 |
+| 0211 | [Send once and recover by operation outcome](0211-send-once-and-recover-by-operation-outcome.md) | Accepted | 2026-12-12 |
+| 0212 | [Preserve operator intent across provider refreshes](0212-preserve-operator-intent-across-provider-refreshes.md) | Accepted | 2026-12-12 |
 
 ## Creating a new ADR
 

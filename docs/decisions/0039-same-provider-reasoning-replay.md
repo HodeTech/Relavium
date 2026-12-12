@@ -8,6 +8,8 @@
 
 > **Superseded in part 2026-09-02 by [ADR-0090](0090-a-continuation-token-rides-the-part-it-belongs-to.md).** The note immediately above records ADR-0089 §3's sidecar; that section is superseded. The Gemini `functionCall` `thoughtSignature` carrier is an optional `signature` on the canonical `tool_call` part (and on the streamed `tool_call_end`), with the durable union forking a signature-less arm — which is the shape THIS ADR predicted when it recorded the deferral as needing "a continuation-metadata carrier on the canonical `tool_call` (and reasoning) parts". The `redacted_thinking` half remains deferred either way.
 
+> Amended 2026-12-12 by [ADR-0211](0211-send-once-and-recover-by-operation-outcome.md). New routed calls also require a compatible issuer and interaction for reasoning replay.
+
 ## Context
 
 [ADR-0030](0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md) amended the `@relavium/llm` seam **shape** to carry a reasoning channel: a canonical `{ type: 'reasoning', text, signature?, redacted? }` `ContentPart` ([content.ts](../../packages/shared/src/content.ts):447-450) and the `reasoning_start`/`reasoning_delta`/`reasoning_end` `StreamChunk` triad, where `signature` is the provider's **ephemeral same-provider continuity token**. It was explicitly shape-only, and ADR-0030 already stated the *intent* that "only the originating adapter feeds it back." This ADR supplies the missing **replay behavior** and corrects three things a careful read of the merged code shows are not yet true.

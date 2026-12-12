@@ -8,6 +8,8 @@
 
 > **Superseded in part 2026-09-02 by [ADR-0090](0090-a-continuation-token-rides-the-part-it-belongs-to.md).** The extension described immediately above is withdrawn: the Gemini `thoughtSignature` is carried on the canonical `tool_call` part, **not** in a sidecar, because capture and replay straddle two adapter calls and no sidecar can bridge them. **§4's own media-ref sidecar is unchanged** — it works precisely because the `FallbackChain` owns it and re-materializes before invoking the adapter, so its value never has to survive an adapter boundary. That asymmetry is why the pattern did not transfer.
 
+> Amended 2026-12-12 by [ADR-0211](0211-send-once-and-recover-by-operation-outcome.md). Scope re-materialized inputs to the compatible deployment and account within the interaction.
+
 ## Context
 
 [ADR-0031](0031-llm-seam-shape-amendment-multimodal-io.md) made media a first-class seam value and bound the egress-side obligations, but left three of them **shape-without-mechanism, deferred to 1.AF**, and one of them **internally contradictory**:
