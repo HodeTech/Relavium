@@ -4,6 +4,9 @@
 
 The original handoff ends at `a14124625`. The [PR #106 correction record](pr-106-corrections.md)
 tracks subsequent changes, their verification and the remaining external checks.
+The [2026-12-13 qualification record](qualification-2026-12-13.md) follows
+that work with the two-repository rehearsal, Responses pilot, account
+selection and cost corrections, reviews and terminal measurements.
 
 ## Document review · 2026-12-12
 

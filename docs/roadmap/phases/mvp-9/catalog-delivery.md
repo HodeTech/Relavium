@@ -14,6 +14,10 @@ personal rates, preferences and credentials stay local.
 
 ## Coverage at the review cut
 
+This is the 2026-12-12 baseline. See the [2026-12-13 comparison](qualification-2026-12-13.md#coverage-by-provider)
+for the current directory, setup and price counts. The older comparison
+remains reproducible against its own pinned inputs.
+
 The local publisher at `994643b` contains 20 provider definitions and 145
 model records. The reviewed Pages asset at `b38fcc4` and the CLI's
 [setup artifact](../../../../apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts)
