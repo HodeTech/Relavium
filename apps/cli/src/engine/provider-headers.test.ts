@@ -220,7 +220,7 @@ function defaultRefusal(provider: BuiltInProviderId): Response {
   return offlineOpenAiRefusal();
 }
 
-describe('legacy provider headers remain dormant through actual host factories and installed SDK HTTP (ADR-0108)', () => {
+describe('legacy provider headers remain dormant through actual host factories and recorded HTTP (ADR-0108)', () => {
   beforeEach(() => {
     isolateSdkEnvironment();
   });
@@ -316,7 +316,7 @@ describe('legacy provider headers remain dormant through actual host factories a
           expect(recorder.captures).toHaveLength(1);
           expect(customTrap.calls()).toBe(0);
           const capture = recorder.captures[0];
-          if (capture === undefined) throw new Error('missing official SDK HTTP capture');
+          if (capture === undefined) throw new Error('missing official HTTP capture');
           assertEffectiveHeaders(capture, provider);
           if (operation === 'listModels') expect(capture.body).toBe('');
           else expect(capture.body).not.toBe('');
