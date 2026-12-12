@@ -18,6 +18,7 @@ import type {
 } from '../types.js';
 import {
   captureInvocationOptions,
+  chatReceiptObserver,
   ProviderInvocationWork,
   retiringStream,
   trackNativeInvocation,
@@ -928,9 +929,10 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
       },
       stream(request, _key, invocation) {
         const options = captureInvocationOptions(invocation);
+        const observeReceipt = chatReceiptObserver(options);
         return retiringStream(async function* (setWork) {
           let work: ProviderInvocationWork | undefined;
-          let terminal: LlmResult | undefined;
+          const result: { terminal?: LlmResult } = {};
           let terminalReport: ReturnType<typeof terminalOpenAiUsage>;
           let usage: UsageEvidence | undefined;
           const output = new ProviderOutputGuard(binding.id);
@@ -944,116 +946,125 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             const textChunks: string[] = [];
             const correlation = new ResponsesCorrelation(binding.id);
             const pending = pendingContinuation(output, interactionOwner(request, req));
-            for await (const { event, data } of providerServerEvents(
+            yield* providerServerEvents<StreamChunk>(
               () => postProfiledRoute(binding, '/responses', body, active, output, options),
-              () => terminal !== undefined,
+              () => result.terminal !== undefined,
               active,
-              MAX_RESPONSES_FRAME,
-            )) {
-              const frame = streamFrame.safeParse(decodeJson(data, binding.id));
-              if (terminal !== undefined) {
-                if (frame.success && (event === undefined || event === frame.data.type)) {
-                  const status = expectedStatus(frame.data.type);
-                  if (status !== undefined) {
-                    const replay = nativeResult.safeParse(frame.data.response);
-                    if (
-                      replay.success &&
-                      replay.data.status === status &&
-                      replay.data.model === binding.model &&
-                      correlation.isCurrentResponse(replay.data.id)
-                    ) {
-                      const candidate = screenedUsage(
-                        replay.data.usage,
-                        req,
-                        output,
-                        binding,
-                        cap,
-                        status !== 'failed',
-                      );
-                      const report = terminalOpenAiUsage(candidate, replay.data.usage, 'responses');
-                      if (terminalUsageConflicts(terminalReport, report))
-                        usage = contradictoryTerminalUsage(terminal.usage);
+              ({ event, data }, emit) => {
+                const frame = streamFrame.safeParse(decodeJson(data, binding.id));
+                if (result.terminal !== undefined) {
+                  if (frame.success && (event === undefined || event === frame.data.type)) {
+                    const status = expectedStatus(frame.data.type);
+                    if (status !== undefined) {
+                      const replay = nativeResult.safeParse(frame.data.response);
+                      if (
+                        replay.success &&
+                        replay.data.status === status &&
+                        replay.data.model === binding.model &&
+                        correlation.isCurrentResponse(replay.data.id)
+                      ) {
+                        const candidate = screenedUsage(
+                          replay.data.usage,
+                          req,
+                          output,
+                          binding,
+                          cap,
+                          status !== 'failed',
+                        );
+                        const report = terminalOpenAiUsage(
+                          candidate,
+                          replay.data.usage,
+                          'responses',
+                        );
+                        if (terminalUsageConflicts(terminalReport, report)) {
+                          usage = contradictoryTerminalUsage(result.terminal.usage);
+                          observeReceipt?.(usage);
+                        }
+                      }
                     }
                   }
-                }
-                throw invalid(
-                  binding.id,
-                  'protocol',
-                  'The provider sent an event after completing the response.',
-                );
-              }
-              if (
-                !frame.success ||
-                (event !== undefined && event !== frame.data.type) ||
-                frame.data.sequence_number <= sequence
-              )
-                throw invalid(
-                  binding.id,
-                  'protocol',
-                  'The provider sent an invalid Responses stream event.',
-                );
-              const value = frame.data;
-              sequence = value.sequence_number;
-              if (value.type === 'response.output_text.delta') {
-                if (active.signal.aborted) continue;
-                if (value.delta === undefined)
-                  throw invalid(binding.id, 'protocol', 'A text event is missing its delta.');
-                textLength += value.delta.length;
-                if (textLength > MAX_STREAM_TEXT)
-                  throw invalid(binding.id, 'protocol', 'The provider text exceeded its limit.');
-                textChunks.push(value.delta);
-                const text = output.chunk('text', value.delta);
-                if (text !== '') yield { type: 'text_delta', text };
-              } else if (
-                value.type === 'response.created' ||
-                value.type === 'response.in_progress'
-              ) {
-                correlation.response(value.response);
-              } else if (
-                value.type === 'response.output_item.added' ||
-                value.type === 'response.output_item.done'
-              ) {
-                correlation.item(value, value.type === 'response.output_item.done');
-              } else if (
-                value.type === 'response.function_call_arguments.delta' ||
-                value.type === 'response.function_call_arguments.done'
-              ) {
-                correlation.arguments(
-                  value,
-                  value.type === 'response.function_call_arguments.done',
-                );
-              } else if (value.type === 'error') {
-                throw invalid(
-                  binding.id,
-                  'unknown',
-                  'The provider reported a Responses stream failure.',
-                );
-              } else {
-                const outcome = expectedStatus(value.type);
-                if (outcome !== undefined) {
-                  const frame = usageFrame.safeParse(value.response);
-                  if (frame.success)
-                    usage = screenedUsage(frame.data.usage, req, output, binding, cap);
-                  const confirmed = resultFromWire(
-                    value.response,
-                    req,
-                    binding,
-                    pending.remember,
-                    outcome,
-                    correlation,
+                  throw invalid(
+                    binding.id,
+                    'protocol',
+                    'The provider sent an event after completing the response.',
                   );
-                  output.assertClean(confirmed.usage);
-                  usage = confirmed.usage;
-                  terminalReport = terminalOpenAiUsage(
-                    confirmed.usage,
-                    frame.success ? frame.data.usage : undefined,
-                    'responses',
-                  );
-                  terminal = confirmed;
                 }
-              }
-            }
+                if (
+                  !frame.success ||
+                  (event !== undefined && event !== frame.data.type) ||
+                  frame.data.sequence_number <= sequence
+                )
+                  throw invalid(
+                    binding.id,
+                    'protocol',
+                    'The provider sent an invalid Responses stream event.',
+                  );
+                const value = frame.data;
+                sequence = value.sequence_number;
+                if (value.type === 'response.output_text.delta') {
+                  if (active.signal.aborted) return;
+                  if (value.delta === undefined)
+                    throw invalid(binding.id, 'protocol', 'A text event is missing its delta.');
+                  textLength += value.delta.length;
+                  if (textLength > MAX_STREAM_TEXT)
+                    throw invalid(binding.id, 'protocol', 'The provider text exceeded its limit.');
+                  textChunks.push(value.delta);
+                  const text = output.chunk('text', value.delta);
+                  if (text !== '') emit({ type: 'text_delta', text });
+                } else if (
+                  value.type === 'response.created' ||
+                  value.type === 'response.in_progress'
+                ) {
+                  correlation.response(value.response);
+                } else if (
+                  value.type === 'response.output_item.added' ||
+                  value.type === 'response.output_item.done'
+                ) {
+                  correlation.item(value, value.type === 'response.output_item.done');
+                } else if (
+                  value.type === 'response.function_call_arguments.delta' ||
+                  value.type === 'response.function_call_arguments.done'
+                ) {
+                  correlation.arguments(
+                    value,
+                    value.type === 'response.function_call_arguments.done',
+                  );
+                } else if (value.type === 'error') {
+                  throw invalid(
+                    binding.id,
+                    'unknown',
+                    'The provider reported a Responses stream failure.',
+                  );
+                } else {
+                  const outcome = expectedStatus(value.type);
+                  if (outcome !== undefined) {
+                    const frame = usageFrame.safeParse(value.response);
+                    if (frame.success)
+                      usage = screenedUsage(frame.data.usage, req, output, binding, cap);
+                    const confirmed = resultFromWire(
+                      value.response,
+                      req,
+                      binding,
+                      pending.remember,
+                      outcome,
+                      correlation,
+                    );
+                    output.assertClean(confirmed.usage);
+                    usage = confirmed.usage;
+                    terminalReport = terminalOpenAiUsage(
+                      confirmed.usage,
+                      frame.success ? frame.data.usage : undefined,
+                      'responses',
+                    );
+                    result.terminal = confirmed;
+                    observeReceipt?.(usage);
+                  }
+                }
+              },
+              MAX_RESPONSES_FRAME,
+            );
             active.assertActive();
+            const { terminal } = result;
             if (terminal === undefined)
               throw invalid(
                 binding.id,
@@ -1086,7 +1097,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                 error,
                 work,
                 usage,
-                terminal !== undefined && usage?.kind === 'complete',
+                result.terminal !== undefined && usage?.kind === 'complete',
               ).llmError,
             };
           } finally {

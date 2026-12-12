@@ -20,6 +20,7 @@ it.each([false, true])(
       () => Promise.resolve(response),
       () => false,
       work,
+      (event, emit) => emit(event),
     );
     const pending = events.next();
     await Promise.resolve();
@@ -51,6 +52,7 @@ it('retains a cancellation failure after a clean terminal event', async () => {
     () => Promise.resolve(response),
     () => complete,
     new ProviderInvocationWork(undefined, undefined),
+    (event, emit) => emit(event),
   );
   await expect(events.next()).resolves.toMatchObject({ value: { data: 'done' } });
   complete = true;

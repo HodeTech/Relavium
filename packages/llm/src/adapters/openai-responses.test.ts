@@ -5,6 +5,7 @@ import {
 } from '@relavium/shared/provider-definition';
 
 import type { CapabilityFlags, LlmRequest, StreamChunk } from '../types.js';
+import { FallbackChain, type AttemptRecord } from '../fallback-chain.js';
 import type { ProviderFetch } from './invocation-work.js';
 import { createOpenAiResponsesAdapter } from './openai-responses.js';
 
@@ -674,6 +675,70 @@ describe('route-bound stateless Responses', () => {
     });
   });
 });
+
+it.each(['delivered', 'pending', 'conflicting'] as const)(
+  'accounts only delivered Responses receipts on an early consumer return (%s)',
+  async (kind) => {
+    const terminal = { type: 'response.completed', response: completed, sequence_number: 1 };
+    const frames = [
+      { type: 'response.output_text.delta', delta: 'pong', sequence_number: 0 },
+      ...(kind === 'pending' ? [] : [terminal]),
+      ...(kind === 'conflicting'
+        ? [
+            {
+              ...terminal,
+              sequence_number: 2,
+              response: {
+                ...completed,
+                usage: { ...nativeUsage, output_tokens: 5, total_tokens: 21 },
+              },
+            },
+          ]
+        : []),
+    ];
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            frames.map((frame) => 'data: ' + JSON.stringify(frame) + '\n\n').join(''),
+          ),
+        );
+      },
+      cancel,
+    });
+    const provider = adapter(() =>
+      Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    const records: AttemptRecord[] = [];
+    const retained: Promise<unknown>[] = [];
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 2 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      retainWork: (factory) => {
+        const promise = factory();
+        retained.push(promise);
+        return promise;
+      },
+      onAttempt: (record) => records.push(record),
+    });
+    for await (const chunk of chain.stream(request)) {
+      expect(chunk).toEqual({ type: 'text_delta', text: 'pong' });
+      break;
+    }
+    await Promise.allSettled(retained);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    expect(records).toHaveLength(1);
+    expect(records[0]?.usage).toMatchObject(
+      kind === 'delivered'
+        ? { kind: 'complete', usage: { outputTokens: 4 } }
+        : kind === 'conflicting'
+          ? { kind: 'partial', reason: 'contradictory_fields' }
+          : { kind: 'missing' },
+    );
+  },
+);
 
 it.each([true, false])(
   'retains terminal usage delivered with abort (combined=%s) without yielding content',

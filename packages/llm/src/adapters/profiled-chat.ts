@@ -5,9 +5,10 @@ import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
 import { prepareOwnedRequest } from '../output-cap.js';
 import { toWire } from '../tool-normalizer.js';
-import type { LlmProvider, LlmRequest, UsageEvidence } from '../types.js';
+import type { LlmProvider, LlmRequest, StreamChunk, UsageEvidence } from '../types.js';
 import {
   captureInvocationOptions,
+  chatReceiptObserver,
   ProviderInvocationWork,
   retiringStream,
   trackNativeInvocation,
@@ -482,6 +483,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
       },
       stream(request, _key, invocation) {
         const options = captureInvocationOptions(invocation);
+        const observeReceipt = chatReceiptObserver(options);
         return retiringStream(async function* (setWork) {
           let work: ProviderInvocationWork | undefined;
           let usage = missingUsage();
@@ -499,6 +501,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               const report = terminalOpenAiUsage(candidate, raw, 'chat');
               if (finalUsage !== undefined && terminalUsageConflicts(finalReport, report)) {
                 usage = contradictoryTerminalUsage(finalUsage);
+                observeReceipt?.(usage);
                 throw routeCallError(
                   binding.id,
                   'protocol',
@@ -514,110 +517,116 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               finalUsage = candidate;
               finalReport = report ?? finalReport;
               usage = retainUsageObservation(usage, candidate);
+              observeReceipt?.(usage);
             };
             let sawDone = false;
             let sawUsageFooter = false;
             let reasoningOpen = false;
             let textStarted = false;
-            for await (const { data } of providerServerEvents(
+            yield* providerServerEvents<StreamChunk>(
               () => postProfiledRoute(binding, '/chat/completions', body, active, output, options),
               () => sawDone,
               active,
-            )) {
-              if (data === '[DONE]') {
-                if (sawDone || fold.stop === undefined)
-                  throw routeCallError(
-                    binding.id,
-                    'protocol',
-                    sawDone
-                      ? 'The provider repeated the end of the stream.'
-                      : 'The provider omitted the finish reason.',
+              ({ data }, emit) => {
+                if (data === '[DONE]') {
+                  if (sawDone || fold.stop === undefined)
+                    throw routeCallError(
+                      binding.id,
+                      'protocol',
+                      sawDone
+                        ? 'The provider repeated the end of the stream.'
+                        : 'The provider omitted the finish reason.',
+                    );
+                  sawDone = true;
+                  return;
+                }
+                const wire = decodeRouteJson(data, binding.id);
+                const observed = usageFrame.safeParse(wire);
+                if (finalUsage === undefined && observed.success && observed.data.usage != null)
+                  usage = retainUsageObservation(
+                    usage,
+                    chatUsage(observed.data.usage, binding, req, false, output, cap),
                   );
-                sawDone = true;
-                continue;
-              }
-              const wire = decodeRouteJson(data, binding.id);
-              const observed = usageFrame.safeParse(wire);
-              if (finalUsage === undefined && observed.success && observed.data.usage != null)
-                usage = retainUsageObservation(
-                  usage,
-                  chatUsage(observed.data.usage, binding, req, false, output, cap),
-                );
-              const reply = completion(wire, binding);
-              fold.expectResponse(reply.id);
-              const choice = reply.choices[0];
-              if (sawDone || sawUsageFooter || (fold.stop !== undefined && choice !== undefined)) {
+                const reply = completion(wire, binding);
+                fold.expectResponse(reply.id);
+                const choice = reply.choices[0];
                 if (
-                  finalUsage !== undefined &&
-                  reply.usage != null &&
-                  (choice === undefined ||
-                    (choice.finish_reason != null &&
-                      choice.delta !== undefined &&
-                      choice.message === undefined))
-                )
-                  recordTerminalUsage(reply.usage, false);
-                throw routeCallError(
-                  binding.id,
-                  'protocol',
-                  'The provider sent an event after completion.',
-                );
-              }
-              if (choice === undefined) {
-                if (reply.usage == null)
+                  sawDone ||
+                  sawUsageFooter ||
+                  (fold.stop !== undefined && choice !== undefined)
+                ) {
+                  if (
+                    finalUsage !== undefined &&
+                    reply.usage != null &&
+                    (choice === undefined ||
+                      (choice.finish_reason != null &&
+                        choice.delta !== undefined &&
+                        choice.message === undefined))
+                  )
+                    recordTerminalUsage(reply.usage, false);
                   throw routeCallError(
                     binding.id,
                     'protocol',
-                    'The provider sent an empty chat stream event.',
+                    'The provider sent an event after completion.',
                   );
-                if (fold.stop !== undefined) {
-                  recordTerminalUsage(reply.usage);
-                  sawUsageFooter = true;
                 }
-                continue;
-              }
-              if (choice.delta === undefined || choice.message !== undefined)
-                throw routeCallError(
-                  binding.id,
-                  'protocol',
-                  'The provider sent an invalid chat stream event.',
-                );
-              const part = fold.acceptMessage(choice.delta, true);
-              if (!active.signal.aborted && part.reasoning !== undefined) {
-                if (textStarted)
-                  throw routeCallError(
-                    binding.id,
-                    'protocol',
-                    'The provider sent reasoning after response text.',
-                  );
-                const text = output.chunk('reasoning', part.reasoning);
-                if (text !== '' && !reasoningOpen) {
-                  reasoningOpen = true;
-                  yield { type: 'reasoning_start', id: 'reasoning' };
-                }
-                if (text !== '') yield { type: 'reasoning_delta', id: 'reasoning', text };
-              }
-              if (!active.signal.aborted && part.text !== undefined) {
-                textStarted = true;
-                const tail = output.finish('reasoning');
-                if (tail !== '') {
-                  if (!reasoningOpen) {
-                    reasoningOpen = true;
-                    yield { type: 'reasoning_start', id: 'reasoning' };
+                if (choice === undefined) {
+                  if (reply.usage == null)
+                    throw routeCallError(
+                      binding.id,
+                      'protocol',
+                      'The provider sent an empty chat stream event.',
+                    );
+                  if (fold.stop !== undefined) {
+                    recordTerminalUsage(reply.usage);
+                    sawUsageFooter = true;
                   }
-                  yield { type: 'reasoning_delta', id: 'reasoning', text: tail };
+                  return;
                 }
-                if (reasoningOpen) {
-                  yield { type: 'reasoning_end', id: 'reasoning' };
-                  reasoningOpen = false;
+                if (choice.delta === undefined || choice.message !== undefined)
+                  throw routeCallError(
+                    binding.id,
+                    'protocol',
+                    'The provider sent an invalid chat stream event.',
+                  );
+                const part = fold.acceptMessage(choice.delta, true);
+                if (!active.signal.aborted && part.reasoning !== undefined) {
+                  if (textStarted)
+                    throw routeCallError(
+                      binding.id,
+                      'protocol',
+                      'The provider sent reasoning after response text.',
+                    );
+                  const text = output.chunk('reasoning', part.reasoning);
+                  if (text !== '' && !reasoningOpen) {
+                    reasoningOpen = true;
+                    emit({ type: 'reasoning_start', id: 'reasoning' });
+                  }
+                  if (text !== '') emit({ type: 'reasoning_delta', id: 'reasoning', text });
                 }
-                const text = output.chunk('text', part.text);
-                if (text !== '') yield { type: 'text_delta', text };
-              }
-              if (choice.finish_reason != null) {
-                fold.finish(choice.finish_reason, req);
-                if (reply.usage != null) recordTerminalUsage(reply.usage);
-              }
-            }
+                if (!active.signal.aborted && part.text !== undefined) {
+                  textStarted = true;
+                  const tail = output.finish('reasoning');
+                  if (tail !== '') {
+                    if (!reasoningOpen) {
+                      reasoningOpen = true;
+                      emit({ type: 'reasoning_start', id: 'reasoning' });
+                    }
+                    emit({ type: 'reasoning_delta', id: 'reasoning', text: tail });
+                  }
+                  if (reasoningOpen) {
+                    emit({ type: 'reasoning_end', id: 'reasoning' });
+                    reasoningOpen = false;
+                  }
+                  const text = output.chunk('text', part.text);
+                  if (text !== '') emit({ type: 'text_delta', text });
+                }
+                if (choice.finish_reason != null) {
+                  fold.finish(choice.finish_reason, req);
+                  if (reply.usage != null) recordTerminalUsage(reply.usage);
+                }
+              },
+            );
             active.assertActive();
             if (fold.stop === undefined)
               throw routeCallError(

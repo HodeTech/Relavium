@@ -4,6 +4,7 @@ import type {
   LlmProvider,
   MediaGenRequest,
   MediaGenResult,
+  UsageEvidence,
 } from '../types.js';
 
 const observePromise: unknown = Object.getOwnPropertyDescriptor(Promise.prototype, 'then')?.value;
@@ -12,6 +13,8 @@ const nativeInvocationReporters = new WeakSet<object>();
 const conservativeOutcomes = new WeakSet<object>();
 const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
 const chatDispatchGuards = new WeakMap<LlmInvocationOptions, () => void>();
+type ReceiptObserver = (receipt: UsageEvidence) => void;
+const chatReceipts = new WeakMap<LlmInvocationOptions, ReceiptObserver>();
 
 type MediaMethod = NonNullable<LlmProvider['generateMedia']>;
 const nativeMediaReporters = new WeakSet<object>();
@@ -81,10 +84,20 @@ export function withChatDispatchObserver(
   options: LlmInvocationOptions,
   observer: (() => void) | undefined,
   guard?: () => void,
+  receipt?: ReceiptObserver,
 ): LlmInvocationOptions {
+  if (receipt !== undefined) chatReceipts.set(options, receipt);
   if (observer !== undefined) chatDispatchObservers.set(options, observer);
   if (guard !== undefined) chatDispatchGuards.set(options, guard);
   return options;
+}
+
+/** Only owned adapters report a validated receipt before the public terminal.
+ * This observation cannot dispatch, settle an attempt or confirm a clean stop. */
+export function chatReceiptObserver(
+  options: LlmInvocationOptions | undefined,
+): ReceiptObserver | undefined {
+  return options === undefined ? undefined : chatReceipts.get(options);
 }
 
 export function chatDispatchObserver(
@@ -147,6 +160,7 @@ export function captureInvocationOptions(
     }),
     chatDispatchObserver(options),
     chatDispatchGuards.get(options),
+    chatReceiptObserver(options),
   );
 }
 

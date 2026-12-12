@@ -1494,6 +1494,11 @@ export class FallbackChain {
               key,
               reportsNative ? observeInvocation : undefined,
               tracksDispatch,
+              reportsNative
+                ? (receipt) => {
+                    usage = ownUsageEvidence(receipt);
+                  }
+                : undefined,
             ),
           ),
         );
@@ -2449,6 +2454,7 @@ export class FallbackChain {
     key: string,
     observeInvocation: (() => void) | undefined,
     tracksDispatch: boolean,
+    observeReceipt?: (receipt: UsageEvidence) => void,
   ): LlmInvocationOptions {
     const assertCurrentRequest = () => {
       try {
@@ -2581,7 +2587,7 @@ export class FallbackChain {
     const owner = this.#options.scopedSpendOwner;
     const invocation = getRecord().invocation;
     return bindScopedSpend(
-      withChatDispatchObserver(effective, acknowledgeDispatch, assertActive),
+      withChatDispatchObserver(effective, acknowledgeDispatch, assertActive, observeReceipt),
       this.#scopedSpending.get(info),
       {
         ...(owner === undefined ? {} : { owner }),

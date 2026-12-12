@@ -3,6 +3,7 @@ import type { ProviderCreditCap } from '@relavium/shared/provider-definition';
 
 import {
   chatDispatchObserver,
+  chatReceiptObserver,
   trackNativeInvocation,
   withChatDispatchObserver,
 } from './adapters/invocation-work.js';
@@ -243,17 +244,27 @@ export function protectScopedProvider(
     attempt.consumed = true;
     const lease = attempt.quote.open(context);
     const upstream = chatDispatchObserver(options);
+    const receipt = chatReceiptObserver(options);
+    let delivered: UsageEvidence | undefined;
     let dispatched = false;
     return {
       requireUsageResponse: attempt.quote.requireUsageResponse,
       providerManaged: attempt.quote.estimate.providerManaged === true,
-      options: withChatDispatchObserver(options, () => {
-        lease.beforeDispatch();
-        assertDispatch();
-        upstream?.();
-        dispatched = true;
-      }),
-      finish: (usage?: UsageEvidence, refusal?: LlmError) => {
+      options: withChatDispatchObserver(
+        options,
+        () => {
+          lease.beforeDispatch();
+          assertDispatch();
+          upstream?.();
+          dispatched = true;
+        },
+        undefined,
+        (usage) => {
+          delivered = usage;
+          receipt?.(usage);
+        },
+      ),
+      finish: (usage: UsageEvidence | undefined = delivered, refusal?: LlmError) => {
         if (attempt.receipt !== undefined) return attempt.receipt;
         try {
           attempt.receipt = lease.finish(
@@ -303,6 +314,7 @@ export function protectScopedProvider(
           // Decide before dispatch. Never send a second request to retrieve a missing receipt.
           if (scoped.requireUsageResponse) {
             const result = await provider.generate(request, key, scoped.options);
+            chatReceiptObserver(scoped.options)?.(result.usage);
             const receipt = scoped.finish(result.usage);
             if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced') {
               yield {

@@ -103,14 +103,40 @@ async function closeReader(
 // Keep one owned operation per transport read. If a delivered buffer
 // includes a terminal receipt, finish decoding it even as the signal
 // closes the reader. No further read can start after cancellation.
-export async function* providerServerEvents(
+export async function* providerServerEvents<T>(
   open: () => Promise<Response>,
   terminal: () => boolean,
   work: ProviderInvocationWork,
+  accept: (event: ProviderServerEvent, emit: (chunk: T) => void) => void,
   maxFrameChars = MAX_FRAME_CHARS,
-): AsyncGenerator<ProviderServerEvent, void, unknown> {
+): AsyncGenerator<T, void, unknown> {
   const batches = serverBatches(open, terminal, work.signal, maxFrameChars);
-  for await (const batch of work.ownIterator(batches)) yield* batch;
+  // Fold frames already delivered together before control returns to the caller.
+  // Preserve the visible prefix on a malformed tail. Bound queued output even
+  // for a synthetic response containing thousands of deltas in one read.
+  const queued: T[] = [];
+  const emit = (chunk: T) => {
+    queued.push(chunk);
+  };
+  function* flush() {
+    for (const chunk of queued) {
+      if (work.signal.aborted) break;
+      yield chunk;
+    }
+    queued.length = 0;
+  }
+  for await (const batch of work.ownIterator(batches)) {
+    try {
+      for (const event of batch) {
+        if (queued.length >= 256) yield* flush();
+        accept(event, emit);
+      }
+    } catch (error) {
+      yield* flush();
+      throw error;
+    }
+    yield* flush();
+  }
 }
 
 async function* serverBatches(

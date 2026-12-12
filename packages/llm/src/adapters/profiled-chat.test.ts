@@ -762,3 +762,76 @@ it.each([true, false])(
     expect(body.locked).toBe(false);
   },
 );
+
+it.each(['abort', 'break', 'batch', 'conflict', 'scoped'] as const)(
+  'owns delivered terminal usage before yielding text through a retained chain (%s)',
+  async (exit) => {
+    const controller = new AbortController();
+    const usage = {
+      prompt_tokens: 16,
+      completion_tokens: 4,
+      total_tokens: 20,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens_details: { reasoning_tokens: 1 },
+    };
+    const response = events([
+      ...(exit === 'batch' ? [event({ content: 'first' })] : []),
+      { ...event({ content: 'hello' }, 'stop'), usage },
+      ...(exit === 'conflict'
+        ? [
+            {
+              id: 'fixture-stream',
+              model,
+              choices: [],
+              usage: { ...usage, completion_tokens: 5, total_tokens: 21 },
+            },
+          ]
+        : []),
+    ]);
+    const send = vi.fn(() => Promise.resolve(response));
+    const scoped = heldRoute(send);
+    const provider = exit === 'scoped' ? scoped.provider : adapter(send);
+    const attempts: unknown[] = [];
+    const retained: Promise<unknown>[] = [];
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 2 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      beginUsageInvocation: () =>
+        Promise.resolve({
+          producerId: 'test',
+          ordinal: 1,
+          dispatchId: 'turn',
+          round: 0,
+          chainAttempt: 1,
+        }),
+      retainWork: (factory) => {
+        const promise = factory();
+        retained.push(promise);
+        return promise;
+      },
+      newAbortController: () => new AbortController(),
+      setTimer: () => () => undefined,
+      onAttempt: (record) => attempts.push(record),
+    });
+    const seen: string[] = [];
+    for await (const chunk of chain.stream({ ...request, signal: controller.signal })) {
+      if (chunk.type !== 'text_delta') continue;
+      seen.push(chunk.text);
+      if (exit === 'break' || exit === 'scoped') break;
+      controller.abort();
+    }
+    await Promise.allSettled(retained);
+    expect(seen).toEqual([exit === 'batch' ? 'first' : 'hello']);
+    expect(send).toHaveBeenCalledOnce();
+    expect(response.body?.locked).toBe(false);
+    const expected =
+      exit === 'conflict'
+        ? { kind: 'partial', reason: 'contradictory_fields' }
+        : { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } };
+    expect(attempts.at(-1)).toMatchObject({ usage: expected });
+    if (exit === 'scoped') {
+      expect(scoped.finish).toHaveBeenCalledOnce();
+      expect(scoped.finish.mock.calls[0]).toMatchObject([{ kind: 'measured', usage: expected }]);
+    }
+  },
+);
