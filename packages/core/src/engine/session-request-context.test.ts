@@ -44,6 +44,7 @@ function fixture(
     readonly candidateWindows?: { readonly primary: number; readonly fallback: number };
     readonly requiresContext?: true;
     readonly overloadPrimary?: true;
+    readonly terra?: true;
   } = {},
 ) {
   const requests: LlmRequest[] = [];
@@ -97,25 +98,43 @@ function fixture(
       ? provider
       : {
           ...provider,
-          supports: { ...provider.supports, streaming: opts.overloadPrimary === true },
+          ...(opts.terra
+            ? { id: 'openai' as const, officialProtocol: 'openai-chat' as const }
+            : {}),
+          supports: {
+            ...provider.supports,
+            streaming: opts.overloadPrimary === true || opts.terra === true,
+          },
           contextLimit: () => windows.primary,
         };
   const fallback: LlmProvider | undefined =
     windows === undefined
       ? undefined
-      : { ...provider, id: 'openai', contextLimit: () => windows.fallback };
+      : {
+          ...provider,
+          id: opts.terra ? 'anthropic' : 'openai',
+          contextLimit: () => windows.fallback,
+        };
   let turns = 0;
   const agent = AgentSchema.parse({
     id: 'context-fixture',
-    model: 'claude-haiku-4-5',
-    provider: 'anthropic',
+    model: opts.terra ? 'gpt-6.1-terra' : 'claude-haiku-4-5',
+    provider: primary.id,
     system_prompt: opts.systemPrompt ?? system,
     ...(opts.requiresContext === true ? { max_tokens: 64 } : {}),
     ...(opts.tools === undefined ? {} : { tools: opts.tools.map(({ id }) => id) }),
     ...(opts.memory === undefined ? {} : { memory: opts.memory }),
     ...(fallback === undefined
       ? {}
-      : { fallback_chain: [{ model: 'gpt-4o', provider: fallback.id, max_attempts: 1 }] }),
+      : {
+          fallback_chain: [
+            {
+              model: opts.terra ? 'claude-haiku-4-5' : 'gpt-4o',
+              provider: fallback.id,
+              max_attempts: 1,
+            },
+          ],
+        }),
   });
   const session = new AgentSession({
     sessionId: agent.id,
@@ -136,7 +155,7 @@ function fixture(
         list: () => [],
         dispatch: () => Promise.reject(new Error('No tools advertised')),
       },
-      resolveProvider: (id) => (id === 'anthropic' ? primary : fallback),
+      resolveProvider: (id) => (id === primary.id ? primary : fallback),
       keyFor: () => 'fixture-key',
       sleep: () => Promise.resolve(),
       newAbortController: createAbortController,
@@ -224,6 +243,34 @@ describe('session request context projection', () => {
     await session.sendMessage('Select the applicable fixture model.');
     expect(windowTokens).toEqual([24_000]);
     expect(requests.map(({ model }) => model)).toEqual(['gpt-4o']);
+  });
+
+  it('uses the tool-capable fallback window when the primary API cannot accept tool calls', async () => {
+    const seen: (number | undefined)[] = [];
+    const { session, requests } = fixture(
+      (input) => {
+        seen.push(input.firstAttempt?.windowTokens);
+        return capture(input);
+      },
+      {
+        terra: true,
+        candidateWindows: { primary: 1_050_000, fallback: 24_000 },
+        tools: [
+          {
+            id: 'fixture_read',
+            source: 'builtin',
+            description: 'Fixture read',
+            parseArgs: (args) => args,
+            llmVisibleParams: { type: 'object' },
+            policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
+            dispatch: () => Promise.reject(new Error('unused')),
+          },
+        ],
+      },
+    );
+    await session.sendMessage('Select the applicable fixture model.');
+    expect(seen).toEqual([24_000]);
+    expect(requests.map((r) => r.model)).toEqual(['claude-haiku-4-5']);
   });
 
   it('sends a fitting explicit skill when the provider has no authoritative window', async () => {

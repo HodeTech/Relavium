@@ -2926,7 +2926,27 @@ describe('codeForLlmError — the `protocol` mapping (ADR-0082 §9)', () => {
   });
 });
 
-it('keeps a fixed tool protocol diagnostic when the request carries private context', async () => {
+it('keeps the local tool restriction for a private request without reaching an adapter', async () => {
+  const provider: LlmProvider = {
+    ...scriptedProvider('openai', []),
+    officialProtocol: 'openai-chat',
+  };
+  await expect(
+    runAgentTurn(
+      baseParams(provider, {
+        privateContext: true,
+        planEntries: [{ provider, model: 'gpt-6.1-terra', maxAttempts: 1 }],
+        tools: [{ name: 'echo', parameters: { type: 'object' } }],
+      }),
+    ),
+  ).rejects.toMatchObject({
+    code: 'validation',
+    message: 'This model requires the Responses API for tool calls.',
+    retryable: false,
+  });
+});
+
+it('does not infer local tool restrictions from upstream codes', async () => {
   const provider = scriptedProvider('openai', [
     [
       {
@@ -2943,7 +2963,7 @@ it('keeps a fixed tool protocol diagnostic when the request carries private cont
   ]);
   await expect(runAgentTurn(baseParams(provider, { privateContext: true }))).rejects.toMatchObject({
     code: 'validation',
-    message: 'This model requires the Responses API for tool calls.',
+    message: 'The model provider could not complete this request.',
     retryable: false,
   });
 });

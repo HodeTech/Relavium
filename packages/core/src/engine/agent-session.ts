@@ -2663,6 +2663,8 @@ export class AgentSession {
                     provider.supports,
                     { model, messages: selected, tools: llmTools },
                     {
+                      provider: provider.id,
+                      officialProtocol: provider.officialProtocol,
                       catalogAuthoritative: provider.customEndpoint !== true,
                     },
                   ),

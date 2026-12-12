@@ -1090,8 +1090,8 @@ function throwMappedChainError(
     else if (error.status === 402 || error.code === 'quota_exhausted')
       message = 'The provider reported a credit or account usage limit.';
     else message = 'The provider reported a request limit.';
-  } else if (code === 'validation' && error.code === 'tools_require_responses') {
-    message = 'This model requires the Responses API for tool calls.';
+  } else if (code === 'validation' && FallbackChain.isLocalToolRefusal(error)) {
+    message = error.message;
   } else if (
     code === 'validation' &&
     error.provider === 'openai' &&
