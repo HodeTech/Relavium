@@ -5,7 +5,7 @@ import {
   type MediaSurface,
   type ModelCatalogSource,
 } from '@relavium/shared';
-import { and, asc, eq, isNull, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
@@ -13,6 +13,7 @@ import {
   llmProviders,
   modelCatalog,
   nativeKeychainDiscovery,
+  nativeKeychainModels,
   type ModelCatalogRow,
   type NewModelCatalogRow,
 } from './schema.js';
@@ -191,6 +192,10 @@ export interface ModelCatalogStore {
     now: number,
   ) => ReplaceProviderModelsResult | undefined;
   keychainCheckedAt: (providerId: string, revision: number) => number | undefined;
+  /** Last completed check, including empty lists and positive IDs with independent pricing rows. */
+  keychainInventories: (
+    bindings: ReadonlyMap<string, number>,
+  ) => ReadonlyMap<string, { readonly checkedAt: number; readonly ids: ReadonlySet<string> }>;
   /** Preserve pricing and seeds. Read only positive observations from the selected keychain bindings. */
   listForBindings: (bindings: ReadonlyMap<string, number>) => ModelCatalogListing[];
   /** The `AgentRunnerDeps.resolveMediaSurface` projection: a model's media-output surface, or `undefined` when
@@ -400,6 +405,7 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
         and(
           eq(llmProviders.id, id),
           eq(llmProviders.nativeBindingRevision, revision),
+          eq(llmProviders.nativeBindingPending, false),
           isNull(llmProviders.deletedAt),
           eq(llmProviders.isActive, true),
           sql`${llmProviders.apiKeyKeychainRef} = ${llmProviders.name} || ':default'`,
@@ -813,6 +819,17 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
             // An older successful list may still improve the inventory after a newer failure.
             // A newer completed list, including an empty one, always wins.
             const tally = replaceProviderModelsTxn(providerId, rows, now);
+            // Live rows cannot replace operator prices. Keep the positive IDs separately
+            // so a priced ID and an empty list survive reopening with the same binding.
+            db.delete(nativeKeychainModels)
+              .where(eq(nativeKeychainModels.providerId, providerId))
+              .run();
+            const ids = [...new Set(rows.map((row) => row.modelId))];
+            for (let offset = 0; offset < ids.length; offset += 128) {
+              db.insert(nativeKeychainModels)
+                .values(ids.slice(offset, offset + 128).map((modelId) => ({ providerId, modelId })))
+                .run();
+            }
             db.update(order)
               .set({ lastComplete: start, checkedAt: now })
               .where(eq(order.providerId, providerId))
@@ -822,6 +839,29 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
           { behavior: 'immediate' },
         ),
       ),
+
+    keychainInventories: (bindings) => {
+      const inventories = new Map<string, { checkedAt: number; ids: Set<string> }>();
+      if (bindings.size === 0) return inventories;
+      const rows = db
+        .select({
+          id: order.providerId,
+          revision: order.bindingRevision,
+          checkedAt: order.checkedAt,
+          modelId: nativeKeychainModels.modelId,
+        })
+        .from(order)
+        .leftJoin(nativeKeychainModels, eq(nativeKeychainModels.providerId, order.providerId))
+        .where(inArray(order.providerId, [...bindings.keys()]))
+        .all();
+      for (const { id, revision, checkedAt, modelId } of rows) {
+        if (checkedAt === null || bindings.get(id) !== revision) continue;
+        const entry = inventories.get(id) ?? { checkedAt, ids: new Set<string>() };
+        if (modelId !== null) entry.ids.add(modelId);
+        inventories.set(id, entry);
+      }
+      return inventories;
+    },
 
     keychainCheckedAt: (providerId, revision) =>
       db

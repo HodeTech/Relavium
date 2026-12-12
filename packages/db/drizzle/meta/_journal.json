@@ -386,6 +386,13 @@
       "when": 1797074917995,
       "tag": "0054_native_keychain_discovery",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797075657690,
+      "tag": "0055_native_binding_publication",
+      "breakpoints": true
     }
   ]
 }

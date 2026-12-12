@@ -25,7 +25,7 @@ export interface ProviderRecord {
   readonly baseUrl: string;
   /** The OS-keychain `account` holding this provider's key, or `undefined` when no key is set. NEVER the key. */
   readonly apiKeyKeychainRef?: string;
-  /** Local native key publication order. Zero predates tracking. Never proof of a remote account. */
+  /** Local native key publication order. Zero means untracked or publication interrupted. Never proof of a remote account. */
   readonly nativeBindingRevision?: number;
   /** Sensitive legacy data for trusted readers only; never consumed as HTTP headers or publicly projected. */
   readonly defaultHeaders: Record<string, string>;
@@ -62,6 +62,8 @@ export interface ProviderStore {
   get: (name: string) => ProviderRecord | undefined;
   /** Create/update by name. New nonempty headers are refused; trusted returned legacy headers remain sensitive. */
   upsert: (input: ProviderUpsert) => ProviderRecord;
+  /** Retire previous evidence before changing the OS account. */
+  beginNativeKeyChange: (name: string) => void;
   /** Record that a key is stored (the keychain `account` ref) — never the key value. */
   setKeychainRef: (name: string, ref: string) => void;
   /** Clear the keychain ref (the key was removed); the provider row stays registered. */
@@ -172,7 +174,7 @@ function fromRow(row: LlmProviderRow): ProviderRecord {
     displayName: row.displayName,
     baseUrl: row.baseUrl,
     ...(row.apiKeyKeychainRef === null ? {} : { apiKeyKeychainRef: row.apiKeyKeychainRef }),
-    nativeBindingRevision: row.nativeBindingRevision,
+    nativeBindingRevision: row.nativeBindingPending ? 0 : row.nativeBindingRevision,
     defaultHeaders: parseStringRecord(row.defaultHeaders),
     ...(kind === undefined ? {} : { kind }),
     ...(row.pricingReferenceUrl === null ? {} : { pricingReferenceUrl: row.pricingReferenceUrl }),
@@ -264,6 +266,22 @@ export function createProviderStore(
           },
           { behavior: 'immediate' },
         ),
+      );
+    },
+
+    beginNativeKeyChange: (name) => {
+      writeOwned(() =>
+        db
+          .update(llmProviders)
+          .set({ nativeBindingPending: true })
+          .where(
+            and(
+              eq(llmProviders.name, name),
+              isNull(llmProviders.deletedAt),
+              eq(llmProviders.apiKeyKeychainRef, name + ':default'),
+            ),
+          )
+          .run(),
       );
     },
 

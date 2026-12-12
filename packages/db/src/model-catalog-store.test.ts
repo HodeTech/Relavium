@@ -105,6 +105,7 @@ describe('createModelCatalogStore (2.S — media routing + load-check reader)', 
     expect(store.keychainCheckedAt(providerId, 1)).toBe(TS_MS);
     store.replaceProviderModels(providerId, [{ modelId: 'legacy', displayName: 'Legacy' }], TS_MS);
     expect(store.listForBindings(bindings)).toEqual([]);
+    expect(store.keychainInventories(bindings).size).toBe(0);
     expect(store.keychainCheckedAt(providerId, 1)).toBeUndefined();
     expect(store.startKeychainDiscovery(providerId, 1)).toBe(3);
     providerStore.setKeychainRef('openai', 'openai:default');
@@ -133,6 +134,10 @@ describe('createModelCatalogStore (2.S — media routing + load-check reader)', 
       { modelId: 'current' },
       { modelId: 'priced', inputCostPerMtokMicrocents: 5 },
     ]);
+    expect(store.keychainInventories(new Map([[providerId, 1]])).get(providerId)).toEqual({
+      checkedAt: TS_MS,
+      ids: new Set(['current']),
+    });
     expect(store.catalogIdByModelId('current')).toBe(id);
   });
 

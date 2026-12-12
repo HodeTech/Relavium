@@ -103,6 +103,9 @@ export const llmProviders = sqliteTable(
     apiKeyKeychainRef: text('api_key_keychain_ref'),
     // Local publication counter, including writes by older clients to the same account (0053).
     nativeBindingRevision: integer('native_binding_revision').notNull().default(0),
+    nativeBindingPending: integer('native_binding_pending', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     defaultHeaders: jsonText('default_headers').notNull().default('{}'),
     // ADR-0065 §5: the provider's protocol `kind` (a custom OpenAI-compatible `base_url` reuses it) + a pricing
     // page `pricing_reference_url` (a UX pointer for user-supplied pricing, S10). Both NULLABLE — populated for
@@ -141,6 +144,18 @@ export const nativeKeychainDiscovery = sqliteTable(
       sql`${t.bindingRevision} BETWEEN 1 AND 9007199254740991 AND ${t.lastStarted} BETWEEN 1 AND 9007199254740991 AND ${t.lastComplete} BETWEEN 0 AND ${t.lastStarted} AND (${t.checkedAt} IS NULL OR ${t.lastComplete} > 0)`,
     ),
   ],
+);
+
+/** Membership is independent of whether a static seed or an operator price owns the catalog row. */
+export const nativeKeychainModels = sqliteTable(
+  'native_keychain_models',
+  {
+    providerId: text('provider_id')
+      .notNull()
+      .references(() => nativeKeychainDiscovery.providerId),
+    modelId: text('model_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.providerId, t.modelId] })],
 );
 
 /** Imported proposals have their own namespace and carry no connection authority. */
