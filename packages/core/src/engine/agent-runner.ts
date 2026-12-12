@@ -16,7 +16,7 @@
  */
 
 import {
-  DEFAULT_PRIMARY_MAX_ATTEMPTS,
+  workflowPrimaryAttempts,
   MEDIA_BILLED_MODALITIES,
   mediaModalityOf,
   type AbortSignalLike,
@@ -1256,14 +1256,7 @@ function buildPlanEntries(
   // "Authored" is `node.retry ?? agent.retry`, matching `Engine#retryConfig` EXACTLY (ADR-0040 A.8). Checking
   // only `node.retry` looked right and was wrong: an AGENT-level `retry:` also gives the engine a budget, so
   // that reading double-counted it. Two e2e tests caught it, which is what they are for.
-  const aboveChainBudgetExists = (node.retry ?? agent.retry) !== undefined;
-  return resolveModelPlan(
-    deps,
-    node.id,
-    agent,
-    model,
-    aboveChainBudgetExists ? 1 : DEFAULT_PRIMARY_MAX_ATTEMPTS,
-  );
+  return resolveModelPlan(deps, node.id, agent, model, workflowPrimaryAttempts(agent, node));
 }
 
 /** Resolve the node's tool grant: `node.tools` NARROWS `agent.tools` and may never widen it (ADR-0029). */
