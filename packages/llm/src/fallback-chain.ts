@@ -1337,6 +1337,9 @@ export class FallbackChain {
     if (info !== undefined && this.#dispatches.has(info))
       diagnostic = dispatchedFailure(diagnostic, record.customEndpoint);
     const scoped = info === undefined ? undefined : this.#scopedSpending.get(info);
+    // A cancelled stream can still be suspended at a text yield. Settle its
+    // delivered receipt before pricing the attempt, without another read.
+    if (record.providerInvoked) scoped?.finishDelivered?.();
     if (
       record.providerInvoked &&
       diagnostic.kind !== 'cancelled' &&

@@ -1586,6 +1586,16 @@ after cleanup, without a duplicate predecessor record or another admission. This
 core's existing distinction between external observer faults and admission/lease control-flow faults;
 a still-unsettled conservative lease retains its required cleanup obligation.
 
+Profiled Chat Completions and Responses fold the events from one delivered
+read before handing its visible text to the consumer. Long runs of adjacent
+deltas can be coalesced without changing their text. A verified terminal
+receipt belongs to the exact invocation even if the consumer stops after
+the first delta. A failed Responses terminal is subject to the same identity
+and conflicting-counter checks. On early exit the scoped route settles any
+delivered receipt once before the attempt is priced. No additional read or
+retry is authorized to recover a missing receipt. The outcome of a cancelled
+turn remains separate from its measured usage.
+
 A deadline with a still-live correlated producer marks its incomplete record `receiptPending: true`.
 The exact raw promise remains retained; a separate registered retained continuation owns late
 settlement before the host can close. Its `receiptFinal: true`, `coverageOnly: true` record carries

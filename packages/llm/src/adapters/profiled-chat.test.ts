@@ -5,6 +5,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import { LlmProviderError } from '../llm-error.js';
+import { CostTracker } from '../cost-tracker.js';
 import { FallbackChain } from '../fallback-chain.js';
 import { protectScopedProvider, scopedChargeUncertainty } from '../scoped-spending.js';
 import type { LlmRequest, StreamChunk } from '../types.js';
@@ -91,9 +92,11 @@ async function collect(iterable: AsyncIterable<StreamChunk>) {
   return chunks;
 }
 
-function heldRoute(fetch: ProviderFetch, buffered = false) {
+function heldRoute(fetch: ProviderFetch, buffered = false, amount?: number) {
   const beforeDispatch = vi.fn();
-  const finish = vi.fn(() => ({ kind: 'uncertain' as const }));
+  const finish = vi.fn(() =>
+    amount === undefined ? { kind: 'uncertain' as const } : { kind: 'settled' as const, amount },
+  );
   const provider = protectScopedProvider(
     adapter(fetch),
     () => ({
@@ -763,9 +766,23 @@ it.each([true, false])(
   },
 );
 
-it.each(['abort', 'break', 'batch', 'conflict', 'scoped'] as const)(
-  'owns delivered terminal usage before yielding text through a retained chain (%s)',
-  async (exit) => {
+it.each([
+  ['abort', 0],
+  ['break', 0],
+  ['abort', 1],
+  ['conflict', 0],
+  ['scoped', 0],
+  ['break', 255],
+  ['abort', 256],
+  ['scoped', 257],
+  ['conflict', 255],
+  ['scoped-conflict', 256],
+  ['scoped-paid-break', 1],
+  ['scoped-paid-abort', 0],
+  ['partial', 0],
+] as const)(
+  'owns delivered terminal usage before yielding text through a retained chain (%s, %i deltas)',
+  async (exit, count) => {
     const controller = new AbortController();
     const usage = {
       prompt_tokens: 16,
@@ -775,9 +792,11 @@ it.each(['abort', 'break', 'batch', 'conflict', 'scoped'] as const)(
       completion_tokens_details: { reasoning_tokens: 1 },
     };
     const response = events([
-      ...(exit === 'batch' ? [event({ content: 'first' })] : []),
-      { ...event({ content: 'hello' }, 'stop'), usage },
-      ...(exit === 'conflict'
+      ...Array.from({ length: count }, () => event({ content: 'first' })),
+      ...(exit === 'partial'
+        ? [{ ...event({ content: 'hello' }), usage }, event({}, 'stop')]
+        : [{ ...event({ content: 'hello' }, 'stop'), usage }]),
+      ...(exit.endsWith('conflict')
         ? [
             {
               id: 'fixture-stream',
@@ -789,13 +808,16 @@ it.each(['abort', 'break', 'batch', 'conflict', 'scoped'] as const)(
         : []),
     ]);
     const send = vi.fn(() => Promise.resolve(response));
-    const scoped = heldRoute(send);
-    const provider = exit === 'scoped' ? scoped.provider : adapter(send);
+    const metered = exit.startsWith('scoped-paid');
+    const costTracker = new CostTracker();
+    const scoped = heldRoute(send, false, metered ? 37 : undefined);
+    const provider = exit.startsWith('scoped') ? scoped.provider : adapter(send);
     const attempts: unknown[] = [];
     const retained: Promise<unknown>[] = [];
     const chain = new FallbackChain([{ provider, model, maxAttempts: 2 }], {
       keyFor: () => '',
       sleep: () => Promise.resolve(),
+      ...(metered ? { costTracker } : {}),
       beginUsageInvocation: () =>
         Promise.resolve({
           producerId: 'test',
@@ -817,19 +839,25 @@ it.each(['abort', 'break', 'batch', 'conflict', 'scoped'] as const)(
     for await (const chunk of chain.stream({ ...request, signal: controller.signal })) {
       if (chunk.type !== 'text_delta') continue;
       seen.push(chunk.text);
-      if (exit === 'break' || exit === 'scoped') break;
+      if (exit === 'break' || (exit.startsWith('scoped') && !exit.endsWith('abort'))) break;
       controller.abort();
     }
     await Promise.allSettled(retained);
-    expect(seen).toEqual([exit === 'batch' ? 'first' : 'hello']);
+    expect(seen).toEqual([count > 0 ? 'first' : 'hello']);
     expect(send).toHaveBeenCalledOnce();
     expect(response.body?.locked).toBe(false);
     const expected =
-      exit === 'conflict'
-        ? { kind: 'partial', reason: 'contradictory_fields' }
-        : { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } };
+      exit === 'partial'
+        ? { kind: 'partial', known: { inputTokens: 16, outputTokens: 4 } }
+        : exit.endsWith('conflict')
+          ? { kind: 'partial', reason: 'contradictory_fields' }
+          : { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } };
     expect(attempts.at(-1)).toMatchObject({ usage: expected });
-    if (exit === 'scoped') {
+    if (metered) {
+      expect(attempts).toMatchObject([{ cost: { costMicrocents: 37 } }]);
+      expect(costTracker.cumulativeCostMicrocents).toBe(37);
+    }
+    if (exit.startsWith('scoped')) {
       expect(scoped.finish).toHaveBeenCalledOnce();
       expect(scoped.finish.mock.calls[0]).toMatchObject([{ kind: 'measured', usage: expected }]);
     }

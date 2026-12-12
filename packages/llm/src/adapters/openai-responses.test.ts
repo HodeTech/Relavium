@@ -676,20 +676,54 @@ describe('route-bound stateless Responses', () => {
   });
 });
 
-it.each(['delivered', 'pending', 'conflicting'] as const)(
-  'accounts only delivered Responses receipts on an early consumer return (%s)',
-  async (kind) => {
-    const terminal = { type: 'response.completed', response: completed, sequence_number: 1 };
+it.each([
+  ['delivered', 1],
+  ['pending', 1],
+  ['conflicting', 1],
+  ['failed', 1],
+  ['failed conflicting', 1],
+  ['other model', 1],
+  ['delivered', 255],
+  ['delivered', 256],
+  ['delivered', 257],
+  ['conflicting', 257],
+] as const)(
+  'accounts only delivered Responses receipts on an early consumer return (%s, %i deltas)',
+  async (kind, count) => {
+    const failed = kind.startsWith('failed') || kind === 'other model';
+    const delta = count === 1 ? 'pong' : 'x';
+    const response = failed
+      ? {
+          ...completed,
+          status: 'failed',
+          model: kind === 'other model' ? 'lab/other' : model,
+          output: [],
+        }
+      : {
+          ...completed,
+          output: [
+            { type: 'message', content: [{ type: 'output_text', text: delta.repeat(count) }] },
+          ],
+        };
+    const terminal = {
+      type: failed ? 'response.failed' : 'response.completed',
+      response,
+      sequence_number: count,
+    };
     const frames = [
-      { type: 'response.output_text.delta', delta: 'pong', sequence_number: 0 },
+      ...Array.from({ length: count }, (_, sequence_number) => ({
+        type: 'response.output_text.delta',
+        delta,
+        sequence_number,
+      })),
       ...(kind === 'pending' ? [] : [terminal]),
-      ...(kind === 'conflicting'
+      ...(kind.endsWith('conflicting')
         ? [
             {
               ...terminal,
-              sequence_number: 2,
+              sequence_number: count + 1,
               response: {
-                ...completed,
+                ...response,
                 usage: { ...nativeUsage, output_tokens: 5, total_tokens: 21 },
               },
             },
@@ -723,7 +757,7 @@ it.each(['delivered', 'pending', 'conflicting'] as const)(
       onAttempt: (record) => records.push(record),
     });
     for await (const chunk of chain.stream(request)) {
-      expect(chunk).toEqual({ type: 'text_delta', text: 'pong' });
+      expect(chunk).toEqual({ type: 'text_delta', text: delta });
       break;
     }
     await Promise.allSettled(retained);
@@ -731,9 +765,9 @@ it.each(['delivered', 'pending', 'conflicting'] as const)(
     expect(body.locked).toBe(false);
     expect(records).toHaveLength(1);
     expect(records[0]?.usage).toMatchObject(
-      kind === 'delivered'
+      kind === 'delivered' || kind === 'failed'
         ? { kind: 'complete', usage: { outputTokens: 4 } }
-        : kind === 'conflicting'
+        : kind.endsWith('conflicting')
           ? { kind: 'partial', reason: 'contradictory_fields' }
           : { kind: 'missing' },
     );

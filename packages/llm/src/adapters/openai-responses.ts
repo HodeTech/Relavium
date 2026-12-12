@@ -511,7 +511,7 @@ function resultFromWire(
   remember: (item: ContinuationItem) => string | undefined,
   statusHint?: 'completed' | 'incomplete' | 'failed',
   correlation?: ResponsesCorrelation,
-): LlmResult {
+): LlmResult | { readonly failure: LlmProviderError; readonly usage: UsageEvidence } {
   const checked = nativeResult.safeParse(value);
   if (!checked.success)
     throw invalid(binding.id, 'protocol', 'The provider returned an invalid response.');
@@ -530,8 +530,10 @@ function resultFromWire(
     true,
     usageApplicability(req, responsesThinking(req, binding)),
   );
-  if (status === 'failed')
-    throw new LlmProviderError({
+  if (status === 'failed') {
+    // Delay a verified failure until the reader has checked co-delivered
+    // receipts for the same response, just as for a completed response.
+    const failure = new LlmProviderError({
       ...makeLlmError({
         provider: binding.id,
         kind: 'unknown',
@@ -539,6 +541,8 @@ function resultFromWire(
       }),
       usage,
     });
+    return { failure, usage };
+  }
   const content: ContentPart[] = [];
   const calls = new Set<string>();
   const itemIds = new Set<string>();
@@ -918,6 +922,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
           if (frame.success) usage = screenedUsage(frame.data.usage, req, output, binding, cap);
           const pending = pendingContinuation(output, interactionOwner(request, req));
           const result = resultFromWire(wire, req, binding, pending.remember);
+          if ('failure' in result) throw result.failure;
           assertResultClean(result, output);
           if (result.stopReason !== 'content_filter') pending.publish(result);
           return result;
@@ -932,7 +937,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
         const observeReceipt = chatReceiptObserver(options);
         return retiringStream(async function* (setWork) {
           let work: ProviderInvocationWork | undefined;
-          const result: { terminal?: LlmResult } = {};
+          const result: { terminal?: ReturnType<typeof resultFromWire> } = {};
           let terminalReport: ReturnType<typeof terminalOpenAiUsage>;
           let usage: UsageEvidence | undefined;
           const output = new ProviderOutputGuard(binding.id);
@@ -946,7 +951,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             const textChunks: string[] = [];
             const correlation = new ResponsesCorrelation(binding.id);
             const pending = pendingContinuation(output, interactionOwner(request, req));
-            yield* providerServerEvents<StreamChunk>(
+            yield* providerServerEvents(
               () => postProfiledRoute(binding, '/responses', body, active, output, options),
               () => result.terminal !== undefined,
               active,
@@ -1071,6 +1076,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                 'unknown',
                 'The provider stream ended before the response was confirmed.',
               );
+            if ('failure' in terminal) throw terminal.failure;
             const text = terminal.content
               .filter((part) => part.type === 'text')
               .map(({ text }) => text)

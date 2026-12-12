@@ -74,6 +74,7 @@ export interface ScopedAttempt {
   readonly quote: ScopedSpendQuote;
   consumed: boolean;
   receipt?: ScopedSpendReceipt;
+  finishDelivered?: () => void;
   refusalStatus?: ScopedRefusalStatus;
 }
 
@@ -247,7 +248,7 @@ export function protectScopedProvider(
     const receipt = chatReceiptObserver(options);
     let delivered: UsageEvidence | undefined;
     let dispatched = false;
-    return {
+    const scope = {
       requireUsageResponse: attempt.quote.requireUsageResponse,
       providerManaged: attempt.quote.estimate.providerManaged === true,
       options: withChatDispatchObserver(
@@ -261,10 +262,14 @@ export function protectScopedProvider(
         undefined,
         (usage) => {
           delivered = usage;
+          attempt.finishDelivered = () => {
+            scope.finish();
+          };
           receipt?.(usage);
         },
       ),
       finish: (usage: UsageEvidence | undefined = delivered, refusal?: LlmError) => {
+        delete attempt.finishDelivered;
         if (attempt.receipt !== undefined) return attempt.receipt;
         try {
           attempt.receipt = lease.finish(
@@ -284,6 +289,7 @@ export function protectScopedProvider(
         return attempt.receipt;
       },
     };
+    return scope;
   }
   const adapter = trackNativeInvocation(
     {

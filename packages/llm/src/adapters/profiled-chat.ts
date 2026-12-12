@@ -5,7 +5,7 @@ import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
 import { prepareOwnedRequest } from '../output-cap.js';
 import { toWire } from '../tool-normalizer.js';
-import type { LlmProvider, LlmRequest, StreamChunk, UsageEvidence } from '../types.js';
+import type { LlmProvider, LlmRequest, UsageEvidence } from '../types.js';
 import {
   captureInvocationOptions,
   chatReceiptObserver,
@@ -523,7 +523,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             let sawUsageFooter = false;
             let reasoningOpen = false;
             let textStarted = false;
-            yield* providerServerEvents<StreamChunk>(
+            yield* providerServerEvents(
               () => postProfiledRoute(binding, '/chat/completions', body, active, output, options),
               () => sawDone,
               active,
@@ -624,6 +624,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 if (choice.finish_reason != null) {
                   fold.finish(choice.finish_reason, req);
                   if (reply.usage != null) recordTerminalUsage(reply.usage);
+                  else if (usage.kind === 'partial') observeReceipt?.(usage);
                 }
               },
             );

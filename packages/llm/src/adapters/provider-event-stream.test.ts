@@ -2,6 +2,31 @@ import { expect, it, vi } from 'vitest';
 import { ProviderInvocationWork } from './invocation-work.js';
 import { providerServerEvents } from './provider-event-stream.js';
 
+it('bounds a large delivered batch without dropping or reordering visible text', async () => {
+  const parts = Array.from({ length: 1024 }, (_, i) => '字' + i);
+  const response = new Response(parts.map((part) => 'data: ' + part + '\n\n').join(''), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+  const work = new ProviderInvocationWork(undefined, undefined);
+  const chunks: string[] = [];
+  try {
+    for await (const chunk of providerServerEvents(
+      () => Promise.resolve(response),
+      () => false,
+      work,
+      ({ data }, emit) => emit({ type: 'text_delta', text: data }),
+    )) {
+      if (chunk.type !== 'text_delta') throw new Error('Unexpected chunk');
+      chunks.push(chunk.text);
+    }
+    expect(chunks.length).toBeLessThanOrEqual(256);
+    expect(chunks.join('')).toBe(parts.join(''));
+  } finally {
+    work.retire();
+    await work.done;
+  }
+});
+
 it.each([false, true])(
   'joins a pending read on abort even if stream cleanup rejects (%s)',
   async (fails) => {
@@ -20,7 +45,7 @@ it.each([false, true])(
       () => Promise.resolve(response),
       () => false,
       work,
-      (event, emit) => emit(event),
+      (event, emit) => emit({ type: 'text_delta', text: event.data }),
     );
     const pending = events.next();
     await Promise.resolve();
@@ -52,9 +77,9 @@ it('retains a cancellation failure after a clean terminal event', async () => {
     () => Promise.resolve(response),
     () => complete,
     new ProviderInvocationWork(undefined, undefined),
-    (event, emit) => emit(event),
+    (event, emit) => emit({ type: 'text_delta', text: event.data }),
   );
-  await expect(events.next()).resolves.toMatchObject({ value: { data: 'done' } });
+  await expect(events.next()).resolves.toMatchObject({ value: { text: 'done' } });
   complete = true;
   await expect(events.next()).rejects.toBe(failure);
   expect(stream.locked).toBe(false);

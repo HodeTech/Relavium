@@ -1,3 +1,4 @@
+import type { StreamChunk } from '../types.js';
 import type { ProviderInvocationWork } from './invocation-work.js';
 
 const MAX_FRAME_CHARS = 256 * 1024;
@@ -103,19 +104,32 @@ async function closeReader(
 // Keep one owned operation per transport read. If a delivered buffer
 // includes a terminal receipt, finish decoding it even as the signal
 // closes the reader. No further read can start after cancellation.
-export async function* providerServerEvents<T>(
+export async function* providerServerEvents(
   open: () => Promise<Response>,
   terminal: () => boolean,
   work: ProviderInvocationWork,
-  accept: (event: ProviderServerEvent, emit: (chunk: T) => void) => void,
+  accept: (event: ProviderServerEvent, emit: (chunk: StreamChunk) => void) => void,
   maxFrameChars = MAX_FRAME_CHARS,
-): AsyncGenerator<T, void, unknown> {
+): AsyncGenerator<StreamChunk, void, unknown> {
   const batches = serverBatches(open, terminal, work.signal, maxFrameChars);
   // Fold frames already delivered together before control returns to the caller.
   // Preserve the visible prefix on a malformed tail. Bound queued output even
   // for a synthetic response containing thousands of deltas in one read.
-  const queued: T[] = [];
-  const emit = (chunk: T) => {
+  // Both adapters bound total text and allow one reasoning block before
+  // text. Coalesce long runs instead of flushing ahead of a conflicting footer.
+  const queued: StreamChunk[] = [];
+  const emit = (chunk: StreamChunk) => {
+    const last = queued.at(-1);
+    if (
+      queued.length >= 256 &&
+      ((last?.type === 'text_delta' && chunk.type === 'text_delta') ||
+        (last?.type === 'reasoning_delta' &&
+          chunk.type === 'reasoning_delta' &&
+          last.id === chunk.id))
+    ) {
+      last.text += chunk.text;
+      return;
+    }
     queued.push(chunk);
   };
   function* flush() {
@@ -127,10 +141,7 @@ export async function* providerServerEvents<T>(
   }
   for await (const batch of work.ownIterator(batches)) {
     try {
-      for (const event of batch) {
-        if (queued.length >= 256) yield* flush();
-        accept(event, emit);
-      }
+      for (const event of batch) accept(event, emit);
     } catch (error) {
       yield* flush();
       throw error;
