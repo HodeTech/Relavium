@@ -277,8 +277,11 @@ export function errorRecoveryHint(
     case 'context_overflow':
       return undefined; // The visible engine fact and the same policy-aware remedy are in the summary.
     case 'validation':
-      if (message === 'OpenAI Chat Completions rejected the combination of tools and reasoning.')
-        return 'OpenAI rejected tools with reasoning on this connection. Use /effort off, or choose a model with a compatible route in /models.';
+      if (
+        message === 'OpenAI Chat Completions rejected the combination of tools and reasoning.' ||
+        message === 'This model requires the Responses API for tool calls.'
+      )
+        return 'Open /models and select a model that supports tools on this connection. Your session and effort setting are unchanged.';
       return looksLikeContextOverflow(message)
         ? `The request exceeded the model context window. ${contextOverflowRemedy(context?.memoryPolicy, context?.toolsRan ?? true)}`
         : undefined;

@@ -217,6 +217,7 @@ function rowFacts(
   return [
     ...(isCurrent ? ['current'] : []),
     ...(entry.favorite === true ? ['favorite'] : []),
+    ...(entry.toolRestriction === undefined ? [] : ['Tools need Responses']),
     ...(ctx.length > 0 ? [ctx] : []),
     formatModelPrice(entry),
     scrubPopupText(providerName(entry.provider)),
@@ -508,6 +509,7 @@ const SCOPE_NEXT = 'once';
 function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string): string {
   const ctx = formatContextWindow(entry.contextWindowTokens);
   const facts = [
+    ...(entry.toolRestriction === undefined ? [] : ['Tools need Responses']),
     ...(ctx.length > 0 ? [ctx] : []),
     formatModelPrice(entry),
     scrubPopupText(providerName(entry.provider)),

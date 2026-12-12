@@ -365,6 +365,17 @@ describe('qualified model inspection', () => {
     return { code, out: output.out(), err: output.err() };
   }
 
+  it('distinguishes the native API from a published route without probing an account', async () => {
+    const result = await explain('openai/gpt-6.1-terra', {}, false);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('Route responses · Published catalog');
+    expect(result.out).toContain('Native API Chat Completions · Destination unchecked');
+    expect(result.out).toContain(
+      'Official endpoint only · This model requires the Responses API for tool calls.',
+    );
+    expect(JSON.parse((await explain('openai/gpt-6.1-terra')).out)).not.toHaveProperty('nativeApi');
+  });
+
   it('keeps route-specific limits separate and preserves the exact opaque model ID', async () => {
     writeFileSync(
       join(cwd, 'provider.yaml'),

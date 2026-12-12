@@ -17,6 +17,9 @@ import type { ReviewedModelDeployment } from '@relavium/shared/provider-definiti
 export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly routeId?: string;
   readonly catalogRouteId?: string;
+  /** Current built-in transport, independent of the published deployment. */
+  readonly nativeApi?: string;
+  readonly toolRestriction?: string;
   readonly accountListing?: 'listed' | 'not-listed';
   readonly metadataSource?: 'published-catalog';
   readonly promptCacheSupported?: boolean;

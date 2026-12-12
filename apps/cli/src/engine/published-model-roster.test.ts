@@ -1,14 +1,17 @@
+import type { LlmRequest } from '@relavium/llm';
 import {
   resolveProviderProfile,
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
+  projectPublishedBuiltInModels,
   permitsPublishedRouteModel,
   publishedRouteModelIds,
   type PublishedModelRoster,
 } from './published-model-roster.js';
+import { createProviderResolver, KNOWN_PROVIDERS, KNOWN_PROVIDER_IDS } from './providers.js';
 import { bundledProviderDefinitions } from './signed-catalog/setup-proposals.js';
 
 type Model = NonNullable<ProviderDefinitionV1['models']>[number];
@@ -38,6 +41,65 @@ const provider: ProviderDefinitionV1 = {
 const roster = (models: readonly Model[]): PublishedModelRoster => ({
   catalogProviderIds: new Set([provider.id]),
   definitions: [{ ...provider, models: [...models] }],
+});
+
+it('keeps all four starters and records the actual native transport for each packaged OpenAI model', async () => {
+  const paths: string[] = [];
+  vi.stubGlobal('fetch', (input: string | Request | URL) => {
+    paths.push(new URL(input instanceof Request ? input.url : input).pathname);
+    return Promise.resolve(Response.json({ error: { message: 'fixture' } }, { status: 400 }));
+  });
+  try {
+    const resolver = createProviderResolver({});
+    const entries = projectPublishedBuiltInModels({
+      roster: { definitions: bundledProviderDefinitions(), catalogProviderIds: new Set() },
+      observations: [],
+      providerSlug: (id) => id,
+      endpointBaseIdentity: resolver.endpointBaseIdentity,
+      now: Date.parse('2026-12-12T09:00:00Z'),
+    });
+    for (const provider of KNOWN_PROVIDER_IDS) {
+      const modelId = KNOWN_PROVIDERS[provider].starterModel;
+      const starter = entries.find(
+        (item) => item.provider === provider && item.modelId === modelId,
+      );
+      expect(starter?.available).toBe(true);
+      expect(typeof starter?.nativeApi).toBe('string');
+      expect(resolver.resolveProvider(provider, modelId)?.id).toBe(provider);
+    }
+    const openai = entries.filter((item) => item.provider === 'openai');
+    expect(openai).toHaveLength(12);
+    for (const entry of openai) {
+      const model = entry.modelId;
+      expect(entry).toMatchObject({ catalogRouteId: 'responses', nativeApi: 'Chat Completions' });
+      const adapter = resolver.resolveProvider('openai', model);
+      if (adapter === undefined) throw new Error('Missing built-in adapter.');
+      const request: LlmRequest = {
+        model,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+        reasoningEffort: 'medium',
+      };
+      const tools: LlmRequest['tools'] = [{ name: 'read_fixture', parameters: { type: 'object' } }];
+      const before = paths.length;
+      if (model === 'gpt-6.1-terra') {
+        expect(entry.toolRestriction).toContain('Responses API');
+        expect(entry.features).not.toContain('tools');
+        expect(() => adapter.stream({ ...request, tools }, 'fixture')).toThrow(/Responses/);
+        expect(paths).toHaveLength(before);
+      } else expect(entry.toolRestriction).toBeUndefined();
+      const events = [];
+      for await (const event of adapter.stream(
+        { ...request, tools: model === 'gpt-6.1-terra' ? [] : tools },
+        'fixture',
+      ))
+        events.push(event.type);
+      expect(events.at(-1)).toBe('error');
+      expect(paths).toHaveLength(before + 1);
+      expect(paths.at(-1)).toBe('/v1/chat/completions');
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe('catalog-backed execution qualification', () => {

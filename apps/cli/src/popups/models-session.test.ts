@@ -65,18 +65,29 @@ const formOf = (rig: ReturnType<typeof modelsRig>): PopupForm => {
 
 describe('operator and project model scopes', () => {
   it('opens the actions menu and model details by keyboard', () => {
-    const fake = fakeModels({ scope: 'home', current: OPENAI });
+    const entry = {
+      ...model(OPENAI, 'openai'),
+      nativeApi: 'Chat Completions',
+      catalogRouteId: 'responses',
+      toolRestriction: 'This model requires the Responses API for tool calls.',
+    };
+    const fake = fakeModels({ scope: 'home', current: OPENAI, entries: [entry] });
     const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
     expect(rig.open().opened).toBe(true);
     rig.settle();
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(entry));
     rig.press('', ENTER);
     rig.settle();
+    expect(JSON.stringify(rig.step()?.content)).toContain('Tools need Responses');
     rig.press('m', {});
     expect(rig.step()?.rows).toEqual(['i', 'f', 'h', 'a']);
     rig.settle();
     rig.press('', ENTER);
     expect(rig.step()?.content).toMatchObject({ kind: 'report' });
+    const details = JSON.stringify(rig.step()?.content);
+    expect(details).toContain('Native API Chat Completions');
+    expect(details).toContain('Catalog route responses');
+    expect(details).toContain(entry.toolRestriction);
     rig.press('', ESC);
     expect(rig.step()?.index).toBe(1);
   });

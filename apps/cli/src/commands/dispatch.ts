@@ -783,7 +783,10 @@ export interface ModelsDbPorts {
   readonly makeResolver: (
     io: CliIo,
     providerStore: Pick<ProviderStore, 'list'>,
-  ) => Pick<ProviderResolver, 'resolveProvider' | 'keyFor' | 'discoveryBaseUrl'>;
+  ) => Pick<
+    ProviderResolver,
+    'resolveProvider' | 'keyFor' | 'discoveryBaseUrl' | 'endpointBaseIdentity'
+  >;
   /**
    * Fetch models.dev and install it (ADR-0071 §4a). A PORT, exactly like `openDb` and `makeResolver`, and for the
    * same reason: a `models refresh` now has a network leg, and a unit test must be able to drive the whole wiring
@@ -912,6 +915,7 @@ async function withModelsDepsOwned(
         return projectPublishedBuiltInModels({
           roster: readPublishedModelRoster(db, globalConfigDir(homeDir), now),
           observations: [],
+          endpointBaseIdentity: resolver.endpointBaseIdentity,
           providerSlug: (id) => id,
           now,
         });

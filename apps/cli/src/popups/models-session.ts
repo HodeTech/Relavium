@@ -528,6 +528,8 @@ export function openModels(
       value === true ? 'verified' : value === false ? 'unsupported' : 'unverified';
     return [
       `${entry.provider}/${entry.modelId}`,
+      ...(entry.nativeApi === undefined ? [] : [`Native API ${entry.nativeApi}`]),
+      ...(entry.toolRestriction === undefined ? [] : [entry.toolRestriction]),
       entry.catalogRouteId === undefined
         ? `Route ${entry.routeId ?? 'default'}`
         : `Catalog route ${entry.catalogRouteId}`,

@@ -13,6 +13,7 @@ import {
   defaultProviders,
   InvalidBaseUrlError,
   modelAccepts,
+  toolProtocolRestriction,
   isRetryable,
   type EndpointKind,
   LlmProviderError,
@@ -824,6 +825,11 @@ function eligiblePrimaryForKeyProbe(
   if (
     tools.length > 0 &&
     (!provider.supports.tools ||
+      toolProtocolRestriction(
+        agent.provider,
+        node.model ?? agent.model,
+        provider.officialProtocol,
+      ) !== undefined ||
       !modelAccepts(node.model ?? agent.model, 'toolCall', {
         catalogAuthoritative: resolver.endpointKind?.(agent.provider) !== 'custom',
       }))

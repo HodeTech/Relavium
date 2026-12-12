@@ -381,7 +381,10 @@ describe('chat-projection', () => {
     it('explains an OpenAI tools and reasoning conflict with safe chat actions', () => {
       const message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
       const hint = errorRecoveryHint('validation', message);
-      expect(hint).toContain('/effort off');
+      expect(hint).not.toContain('/effort off');
+      expect(
+        errorRecoveryHint('validation', 'This model requires the Responses API for tool calls.'),
+      ).toEqual(hint);
       expect(hint).toContain('/models');
       expect(errorRecoveryHint('validation', `${message} PRIVATE`)).toBeUndefined();
     });

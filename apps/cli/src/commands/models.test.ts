@@ -92,6 +92,35 @@ const REFRESHED: RefreshReport = {
 };
 
 describe('modelsCommand — list', () => {
+  it('shows the published and native API separately on a built-in model', async () => {
+    const { io, out } = captureIo();
+    const refresh = stubRefresh(REFRESHED);
+    const code = await modelsCommand(
+      { refresh: false },
+      {
+        ...deps(io, stubCatalog({ value: [] }), refresh),
+        publishedModels: () => [
+          {
+            modelId: 'gpt-6.1-terra',
+            provider: 'openai',
+            displayName: 'Terra',
+            deprecated: false,
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            catalogRouteId: 'responses',
+            nativeApi: 'Chat Completions',
+            toolRestriction: 'This model requires the Responses API for tool calls.',
+          },
+        ],
+      },
+    );
+    expect(code).toBe(EXIT_CODES.success);
+    expect(out()).toContain(
+      'Catalog route responses · Native API Chat Completions · This model requires the Responses API for tool calls.',
+    );
+  });
+
   it('lists the cached catalog without refreshing when it is non-empty', async () => {
     const { io, out } = captureIo();
     const rowsRef = { value: [modelRow('anthropic', 'claude-x')] };

@@ -151,8 +151,32 @@ The dense projection alone exceeds the 150 ms warm popup target. Profile
 definition decoding, profile composition, per-route reads, price resolution,
 sanitization, sorting and drawing independently before assigning a cause.
 No difference between these timings identifies the cost of one function.
+The [catalog scale test](../../../../apps/cli/src/engine/model-catalog-scale.test.ts)
+runs the same distribution with three providers in the normal suite.
+For the full 300-provider measurement run
+`RELAVIUM_CATALOG_BENCH=1 pnpm exec vitest run --dir apps/cli/src apps/cli/src/engine/model-catalog-scale.test.ts`
+on an idle machine. It checks the complete set of provider and model pairs.
+
 Use [paired terminal trials](provider-model-journeys.md#performance-and-invalidation)
 for acceptance. Retain the same inputs as deterministic fixtures in increment 1.
+
+## Predecessor session readers
+
+On 2026-12-12, compiled the shared and DB source from `v0.1.1` and
+`5e7fe840b` independently against the local Node 22 workspace dependencies.
+Created a temporary SQLite file with each predecessor, held a connection
+open, migrated the file with the current client through 0051 and reopened a
+second predecessor reader. Compared a minimal built-in control with a null
+legacy snapshot and a one-message transcript. Both old readers returned the
+expected snapshot presence and the same owner total of 24 microcents on
+both connections. The development predecessor also read the transcript.
+
+The published `loadFull` failed on the existing removal of
+`session_messages.input_tokens` in [migration 0009](../../../../packages/db/drizzle/0009_lonely_marauders.sql).
+Its `loadSession` still works. Preserve history in the current client and
+direct downgrade users to a compatible reader. Do not treat the old SQL
+failure as a selection guard. This exercise used source readers, not the
+published distribution, and did not qualify a protected writer.
 
 ## Checks run for this proposal
 

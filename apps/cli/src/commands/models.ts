@@ -257,8 +257,14 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
       return EXIT_CODES.success;
     }
   }
-  for (const model of published ?? [])
-    deps.io.writeOut(`${oneLine(model.provider)}/${oneLine(model.modelId)} · Published catalog\n`);
+  for (const model of published ?? []) {
+    const facts = [`${oneLine(model.provider)}/${oneLine(model.modelId)}`, 'Published catalog'];
+    if (model.catalogRouteId !== undefined)
+      facts.push('Catalog route ' + oneLine(model.catalogRouteId));
+    if (model.nativeApi !== undefined) facts.push('Native API ' + oneLine(model.nativeApi));
+    if (model.toolRestriction !== undefined) facts.push(oneLine(model.toolRestriction));
+    deps.io.writeOut(facts.join(' · ') + '\n');
+  }
   if (listings.length > 0 || (published === undefined && reviewed.length === 0))
     renderModelList(deps.io, listings, deps.providerSlug);
   for (const model of reviewed) {

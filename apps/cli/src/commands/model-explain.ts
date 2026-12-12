@@ -1,5 +1,5 @@
 import { BuiltInProviderIdSchema } from '@relavium/llm';
-import { readInstalledModelRoster } from '../engine/published-model-roster.js';
+import { nativeApiFacts, readInstalledModelRoster } from '../engine/published-model-roster.js';
 import {
   parseQualifiedModelReference,
   ProviderRouteIdSchema,
@@ -65,6 +65,12 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
     ctx.io.writeOut('Model limits shown here are declared by the operator.\n');
   } else {
     ctx.io.writeOut('Route ' + route + ' · Published catalog · Account availability unchecked\n');
+    const builtin = BuiltInProviderIdSchema.safeParse(provider);
+    if (builtin.success) {
+      const facts = nativeApiFacts(builtin.data, explanation.reference.model, 'unchecked');
+      ctx.io.writeOut('Native API ' + facts.nativeApi + ' · Destination unchecked\n');
+      if (facts.toolRestriction !== undefined) ctx.io.writeOut(facts.toolRestriction + '\n');
+    }
   }
   ctx.io.writeOut('Context window  ' + (contextTokens ?? 'Unknown') + '\n');
   ctx.io.writeOut('Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');

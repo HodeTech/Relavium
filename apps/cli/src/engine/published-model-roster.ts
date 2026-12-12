@@ -9,7 +9,13 @@ import {
   type ModelCatalogListing,
 } from '@relavium/db';
 import { createProviderDraftStore, ProviderDraftStorageError } from '@relavium/db/provider-drafts';
-import { acceptedTiers, catalogModel, type ModelPricing, type ProviderId } from '@relavium/llm';
+import {
+  acceptedTiers,
+  catalogModel,
+  toolProtocolRestriction,
+  type ModelPricing,
+  type ProviderId,
+} from '@relavium/llm';
 import { isBuiltInLlmProviderId, type BuiltInLlmProviderId } from '@relavium/shared';
 import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
@@ -243,6 +249,30 @@ const NATIVE_WIRE = {
   openai: { protocol: 'openai-chat', path: '', auth: 'bearer' },
 } as const;
 
+export function nativeApiFacts(
+  provider: BuiltInLlmProviderId,
+  model: string,
+  destination: 'official' | 'other' | 'unchecked',
+) {
+  const { protocol } = NATIVE_WIRE[provider];
+  const nativeApi = {
+    'openai-chat': 'Chat Completions',
+    'anthropic-messages': 'Messages',
+    gemini: 'Generate Content',
+  }[protocol];
+  const restriction =
+    destination === 'other' ? undefined : toolProtocolRestriction(provider, model, protocol);
+  return {
+    nativeApi,
+    ...(restriction === undefined
+      ? {}
+      : {
+          toolRestriction:
+            destination === 'unchecked' ? 'Official endpoint only · ' + restriction : restriction,
+        }),
+  };
+}
+
 /** The native selector cannot bind a named route or change the adapter's protocol. */
 function nativePriceMatches(
   definition: ProviderDefinitionV1,
@@ -315,12 +345,24 @@ export function projectPublishedBuiltInModels(
           : output;
       const nativeTiers = acceptedTiers(provider, nativeModel?.reasoning);
       const observedAt = keyed ? seenAt.get(identity) : undefined;
+      const native = nativeApiFacts(
+        provider,
+        id,
+        input.endpointBaseIdentity === undefined
+          ? 'unchecked'
+          : endpoint === undefined
+            ? 'other'
+            : 'official',
+      );
       const features = (['reasoning', 'tools', 'vision'] as const).filter(
-        (feature) => model.capabilities?.[feature] === true,
+        (feature) =>
+          model.capabilities?.[feature] === true &&
+          !(feature === 'tools' && native.toolRestriction !== undefined),
       );
       entries.push({
         modelId: id,
         provider,
+        ...native,
         catalogRouteId: model.route ?? 'default',
         displayName: sanitizeUntrustedInline(model.name ?? id),
         ...(model.limits?.context_tokens === undefined
