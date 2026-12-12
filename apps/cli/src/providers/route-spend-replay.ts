@@ -78,6 +78,18 @@ export function assertNoRunRouteRedispatch(
     ...(checkpoint.providerManagedDispatches ?? []),
     ...(checkpoint.unresolvedDispatches ?? []),
   ]);
+  // The unmarked CLI record carries no proof of the original account.
+  // Reject before preparing a mixed leg, including on the under-lease read.
+  if (
+    checkpoint.catalogAdmissionVersion === undefined &&
+    jobs.size > 0 &&
+    [...interrupted].some((id) => !jobs.has(id))
+  ) {
+    throw new CliError(
+      'invalid_invocation',
+      'This run remains parked. Its history cannot verify the original provider account. Check the job and any charges with that provider before starting a new run.',
+    );
+  }
   const nodes = [
     ...store.readPossiblyDispatchedRunNodes(spendOwnerSha256({ kind: 'run', id: runId })),
     ...interrupted,
@@ -87,11 +99,6 @@ export function assertNoRunRouteRedispatch(
       // A durable job permits a status read. The engine will restore its original handle.
       if (id === null) return true;
       if (jobs.has(id)) return false;
-      // Only an event-backed fence survives independently of this CLI process.
-      // Core admits status reads alone and will not restart the sibling. A
-      // receipt with no matching checkpoint identity still refuses the leg.
-      if (checkpoint.catalogAdmissionVersion === undefined && jobs.size > 0 && interrupted.has(id))
-        return false;
       const status = checkpoint.nodeStates.get(id)?.status;
       return status === undefined || status === 'paused';
     })

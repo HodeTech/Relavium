@@ -390,7 +390,7 @@ async function holdLeaseElsewhere(runId: string, ownerId: string): Promise<void>
 
 describe('a run parked on a media job alone is continued with no decision', () => {
   it(
-    'collects once and stays parked across reinspection when another send has no outcome',
+    'keeps a mixed unmarked job parked without looking up today’s provider or key',
     async () => {
       const provider = jobProvider([DONE]);
       const r = rig(provider);
@@ -412,26 +412,25 @@ describe('a run parked on a media job alone is continued with no decision', () =
           chainAttempt: 1,
         },
       });
-      const end = await started(r.host.resume({ kind: 'media', runId }));
-      expect(end.terminal.disposition).toBe('paused');
-      expect(end.fault).toBeUndefined();
-      expect(runStatus(runId)).toBe('paused');
-      expect(
-        (await store.listInterruptedRuns()).find((entry) => entry.runId === runId)?.resumable,
-      ).toBe(true);
-      const recovered = eventsOf(runId);
-      expect(
-        recovered.filter((event) => event.type === 'node:completed' && event.nodeId === 'paint'),
-      ).toHaveLength(1);
-      expect(
-        recovered.filter((event) => event.type === 'node:started' && event.nodeId === 'again'),
-      ).toHaveLength(0);
-      const repeated = await r.host.resume({ kind: 'media', runId });
-      expect(repeated.kind).toBe('refused');
-      expect(repeated.kind === 'refused' && repeated.message).toContain('charged');
-      expect(eventsOf(runId)).toEqual(recovered);
+      const parked = eventsOf(runId);
+      const current = jobProvider([DONE]);
+      const resolve = vi.spyOn(current.providers, 'resolveProvider');
+      const key = vi.spyOn(current.providers, 'keyFor');
+      const restarted = rig(current);
+      for (const host of [r.host, restarted.host]) {
+        const result = await host.resume({ kind: 'media', runId });
+        expect(result.kind).toBe('refused');
+        expect(result.kind === 'refused' && result.message).toContain('original provider account');
+        expect(eventsOf(runId)).toEqual(parked);
+        expect(runStatus(runId)).toBe('paused');
+      }
+      expect(restarted.builds).not.toHaveBeenCalled();
+      expect(resolve).not.toHaveBeenCalled();
+      expect(key).not.toHaveBeenCalled();
       expect(provider.generated()).toBe(1);
-      expect(provider.polled()).toEqual(['job-1']);
+      expect(provider.polled()).toEqual([]);
+      expect(current.generated()).toBe(0);
+      expect(current.polled()).toEqual([]);
       expect(createRunHistoryReader(client.db).loadRunLeases([runId]).size).toBe(0);
     },
     RESUMED_LEG_MS,
