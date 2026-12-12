@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { AbortControllerLike } from './attempt-deadline.js';
 import { createOpenAiAdapter } from './adapters/openai.js';
 import { CostTracker } from './cost-tracker.js';
+import { ModelInteraction, requestInteraction } from './interaction.js';
 import type { ModelPricing } from './pricing.js';
 import { bindReviewedEfforts } from './reasoning-wire.js';
 import {
@@ -1111,6 +1112,85 @@ describe('FallbackChain.generate — auth handling', () => {
 // --- backoff + rate-limit cooldown -----------------------------------------------------------
 
 describe('FallbackChain — backoff and cooldown', () => {
+  for (const path of ['generate', 'stream'] as const)
+    it.each([2, 2000])(
+      `keeps a pinned ${path} tool round on the fallback after %i ms`,
+      async (elapsed) => {
+        let clock = 0;
+        const interaction = new ModelInteraction();
+        const { options, trace } = makeOptions({ interaction, now: () => clock, cooldownMs: 1000 });
+        const primary = makeProvider({
+          id: 'anthropic',
+          generate: rejects('anthropic', 'rate_limit'),
+          stream: () => streamFrom([errChunk('anthropic', 'rate_limit')]),
+        });
+        const tool = {
+          type: 'tool_call' as const,
+          id: 'c',
+          name: 'echo',
+          args: {},
+          signature: 'issued',
+        };
+        const fallback = makeProvider({
+          id: 'openai',
+          generate: (request, _key, call) => {
+            if (call === 1) requestInteraction(request)?.pin();
+            return Promise.resolve(
+              call === 1
+                ? { ...result(''), content: [tool], stopReason: 'tool_use' }
+                : result('done'),
+            );
+          },
+          stream: (request, _key, call) => {
+            if (call !== 1) return streamFrom([STOP_CHUNK]);
+            requestInteraction(request)?.pin();
+            return streamFrom([
+              { type: 'tool_call_start', id: tool.id, name: tool.name },
+              { type: 'tool_call_delta', id: tool.id, argsJsonDelta: '{}' },
+              { type: 'tool_call_end', id: tool.id, signature: tool.signature },
+              { type: 'stop', stopReason: 'tool_use', usage: { kind: 'complete', usage: USAGE } },
+            ]);
+          },
+        });
+        const chain = new FallbackChain(
+          [entry(primary, 'claude-opus-4-8'), entry(fallback, 'gpt-5.5')],
+          options,
+        );
+        const send = async (request: LlmRequest) =>
+          path === 'generate'
+            ? chain.generate(request)
+            : (await collect(chain.stream(request))).at(-1);
+        expect(await send(userReq)).toMatchObject({ stopReason: 'tool_use' });
+        const issuer = requestInteraction(reqAt(fallback.calls, 0));
+        expect(issuer?.pinned).toBe(true);
+        clock += elapsed;
+        expect(
+          await send({
+            ...userReq,
+            messages: [
+              ...userReq.messages,
+              { role: 'assistant', content: [tool] },
+              {
+                role: 'tool',
+                content: [{ type: 'tool_result', toolCallId: tool.id, result: 'ok' }],
+              },
+            ],
+          }),
+        ).toMatchObject({ stopReason: 'stop' });
+        expect(trace.map(({ provider, outcome }) => [provider, outcome])).toEqual([
+          ['anthropic', 'failed'],
+          ['openai', 'succeeded'],
+          ['anthropic', 'skipped'],
+          ['openai', 'succeeded'],
+        ]);
+        const second = reqAt(fallback.calls, 1);
+        expect(requestInteraction(second)).toBe(issuer);
+        expect(second.messages[1]?.content).toEqual([tool]);
+        interaction.close();
+        expect(issuer?.active).toBe(false);
+      },
+    );
+
   it('exhausts the entry budget with exponential backoff between attempts, then advances', async () => {
     const primary = makeProvider({ id: 'anthropic', generate: rejects('anthropic', 'overloaded') });
     const fallback = makeProvider({ id: 'openai', generate: resolves('ok') });

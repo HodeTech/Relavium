@@ -15,7 +15,7 @@ import type {
   UsageInvocation,
 } from '@relavium/shared';
 
-import type { ModelInteraction } from './interaction.js';
+import { allowsInteractionEntry, type ModelInteraction } from './interaction.js';
 import { type CostTracker, type CostUpdate } from './cost-tracker.js';
 import { UnknownModelError, UnsupportedRequestDataError } from './errors.js';
 import {
@@ -1930,12 +1930,18 @@ export class FallbackChain {
     return resolved;
   }
 
-  /** Whether to skip an entry without consuming an attempt (cooldown or unmet capability). */
+  /** Skip before beginEntry can strip signatures or retire the issuer of a required tool result. */
   #skipReason(
     entry: FallbackPlanEntry,
     run: ChainRun,
     opts?: { readonly streaming?: boolean },
   ): string | undefined {
+    const interaction = this.#options.interaction;
+    if (
+      interaction !== undefined &&
+      !allowsInteractionEntry(interaction, entry.provider, entry.model)
+    )
+      return 'the tool result requires its original destination';
     if (run.broken.has(targetScope(entry)))
       return 'this deployment already failed the stream protocol';
     const req = run.source;

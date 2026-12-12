@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 
 import { ModelInteraction, requestInteraction } from './interaction.js';
+import { FallbackChain } from './fallback-chain.js';
 import { createResponsesPilot } from './adapters/openai-responses.js';
 import type { LlmRequest } from './types.js';
 
@@ -86,5 +87,39 @@ it('refuses a missing required item, replacement issuer and cancelled interactio
   await expect(adapter.generate(result, '')).rejects.toThrow();
   next.close();
   await expect(adapter.generate(result, '')).rejects.toThrow();
+  expect(exchange).toHaveBeenCalledTimes(1);
+});
+
+it('skips lookalike destinations and retires a pinned issuer when its binding rotates', async () => {
+  const { make, exchange } = fixture();
+  const issuer = { ...make(), attemptBinding: 'original' };
+  const interaction = new ModelInteraction();
+  const first = { ...request };
+  interaction.enter(first, issuer);
+  await issuer.generate(first, '');
+  const epoch = requestInteraction(first);
+  expect(epoch?.pinned).toBe(true);
+  const keyFor = vi.fn(() => '');
+  const options = { interaction, keyFor, sleep: () => Promise.resolve() };
+  const replacements = new FallbackChain(
+    [
+      { provider: { ...issuer }, model, maxAttempts: 1 },
+      { provider: issuer, model: 'another-model', maxAttempts: 1 },
+    ],
+    options,
+  );
+  await expect(replacements.generate(request)).rejects.toMatchObject({
+    llmError: { kind: 'bad_request' },
+  });
+  expect(epoch?.active).toBe(true);
+  issuer.attemptBinding = 'rotated';
+  const rotated = new FallbackChain([{ provider: issuer, model, maxAttempts: 1 }], options);
+  await expect(rotated.generate(request)).rejects.toMatchObject({
+    llmError: { kind: 'bad_request' },
+  });
+  expect(epoch?.active).toBe(false);
+  issuer.attemptBinding = 'original';
+  expect(() => interaction.enter(request, issuer)).toThrow();
+  expect(keyFor).not.toHaveBeenCalled();
   expect(exchange).toHaveBeenCalledTimes(1);
 });

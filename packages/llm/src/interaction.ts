@@ -77,32 +77,51 @@ export function requestInteraction(request: LlmRequest): InteractionEpoch | unde
   return requests.get(request);
 }
 
+interface Issuer {
+  readonly provider: LlmProvider;
+  readonly binding: string | undefined;
+  readonly model: string;
+  readonly epoch: InteractionEpoch;
+}
+
+const issuers = new WeakMap<ModelInteraction, Issuer>();
+
+function matchesIssuer(issuer: Issuer, provider: LlmProvider, model: string): boolean {
+  return (
+    issuer.provider === provider &&
+    issuer.model === model &&
+    issuer.binding === provider.attemptBinding
+  );
+}
+
+/** Inspect a candidate without making a hop. Rotation of the issuer itself is terminal. */
+export function allowsInteractionEntry(
+  interaction: ModelInteraction,
+  provider: LlmProvider,
+  model: string,
+): boolean {
+  const issuer = issuers.get(interaction);
+  if (!issuer?.epoch.pinned) return true;
+  if (matchesIssuer(issuer, provider, model)) return issuer.epoch.active;
+  if (issuer.provider === provider && issuer.binding !== provider.attemptBinding)
+    interaction.close();
+  return false;
+}
+
 /**
  * One tool loop. Attempts can have unrelated deadlines. A recipient change retires
  * all old handles even when the next attempt subsequently fails before transport.
  */
 export class ModelInteraction {
   #closed = false;
-  #current:
-    | {
-        provider: LlmProvider;
-        binding: string | undefined;
-        model: string;
-        epoch: InteractionEpoch;
-      }
-    | undefined;
 
   enter(request: LlmRequest, provider: LlmProvider): void {
-    const previous = this.#current;
-    if (
-      previous !== undefined &&
-      (previous.provider !== provider ||
-        previous.model !== request.model ||
-        previous.binding !== provider.attemptBinding)
-    ) {
-      if (previous.epoch.pinned) this.#closed = true;
-      previous.epoch.close();
-      this.#current = undefined;
+    let current = issuers.get(this);
+    if (current !== undefined && !matchesIssuer(current, provider, request.model)) {
+      if (current.epoch.pinned) this.#closed = true;
+      current.epoch.close();
+      issuers.delete(this);
+      current = undefined;
     }
     if (this.#closed)
       throw new LlmProviderError(
@@ -113,22 +132,25 @@ export class ModelInteraction {
             'This tool interaction cannot continue on the selected destination. Start a new turn.',
         }),
       );
-    this.#current ??= {
-      provider,
-      binding: provider.attemptBinding,
-      model: request.model,
-      epoch: new InteractionEpoch(),
-    };
-    requests.set(request, this.#current.epoch);
+    if (current === undefined) {
+      current = {
+        provider,
+        binding: provider.attemptBinding,
+        model: request.model,
+        epoch: new InteractionEpoch(),
+      };
+      issuers.set(this, current);
+    }
+    requests.set(request, current.epoch);
   }
 
   orderedParts(parts: ContentPart[]): ContentPart[] {
-    return this.#current?.epoch.consumeLayout(parts) ?? parts;
+    return issuers.get(this)?.epoch.consumeLayout(parts) ?? parts;
   }
 
   close(): void {
     this.#closed = true;
-    this.#current?.epoch.close();
-    this.#current = undefined;
+    issuers.get(this)?.epoch.close();
+    issuers.delete(this);
   }
 }
