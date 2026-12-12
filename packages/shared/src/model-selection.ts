@@ -78,6 +78,7 @@ const deploymentSchema = z.discriminatedUnion('kind', [
       protocol: z.enum(protocols),
       routeKey: digest,
       origin: z.enum(['operator', 'catalog']),
+      providerUuid: z.string().uuid(),
     })
     .strict(),
 ]);
