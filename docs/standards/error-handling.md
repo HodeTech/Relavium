@@ -64,35 +64,31 @@ before it crosses the seam — no vendor SDK error shape ever escapes the adapte
 `LlmError` is classified so the `FallbackChain` runner can make a policy decision without
 knowing which provider produced it:
 
-- **Retryable** — transient, worth moving to the next provider in the chain (or retrying
-  with backoff): rate limits (HTTP 429), server/overloaded errors (5xx), timeouts, and
-  transport/connection resets. The fallback runner advances to the next provider on a
-  retryable `LlmError` when the attempt's commitment state permits it. Every attempt
-  is reported; actual usage is recorded only when the provider supplies it. An engaged
+- **Retryable** describes a failure class. It grants no independent permission
+  to send. The [outcome rules](../reference/shared-core/llm-provider-seam.md#fallback-lives-outside-the-adapter)
+  apply before backoff, failover or node retry. A confirmed transient refusal
+  can permit a new attempt. A transport failure, timeout or server error after a
+  possible delivery can leave the outcome unknown. Stop automatic replay in
+  that case. Report every attempt. Record actual usage only when the provider supplies it. An engaged
   attempt that holds a bounded reservation retains it as an estimate when trustworthy
   usage is missing, unless a proven pre-content refusal permits release
   ([ADR-0074](../decisions/0074-durable-conservative-budget-commitments.md),
   [ADR-0076](../decisions/0076-durable-per-attempt-realized-cost-ledger.md)).
   An estimate is never reported as actual usage or realized spend.
-- **Fatal** — surface the error and stop: authentication or permission failures
-  (401/403), and account billing or insufficient balance (402, classified `auth`
-  for the fallback policy and reported as `provider_rate_limit` in a chat turn), malformed
-  requests (400, an unsupported model id, a tool schema a provider rejected), classified
-  `context_overflow` (ADR-0096, carried as the same fatal engine `ErrorCode`), content-policy
-  refusals, request cancellation (`AbortSignal`), and — since
-  [ADR-0082](../decisions/0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md) —
-  **`protocol`**, a provider that broke the stream grammar. A fatal error does **not** silently
-  fall through the chain to mask a real bug.
+- **Fatal** failures stop normal retry. Examples include permission denial,
+  insufficient balance, a malformed request, classified `context_overflow`,
+  a content-policy refusal, cancellation and broken stream grammar.
+  Authentication cannot start a blind retry loop. Only the
+  [credential refresh exception](../reference/shared-core/llm-provider-seam.md#fallback-lives-outside-the-adapter)
+  can admit another attempt after an eligible authentication refusal.
+  A 402 maps to `provider_rate_limit` in chat and permits no refresh.
 
-**Two things the classification does NOT decide, and the difference matters.**
-
-*Whether to advance to another provider* is not the same question as *whether to re-run the
-node*. `protocol` is fatal in the second sense — an implementation that cannot keep the grammar
-will not keep it on the second call. But a violation that happened BEFORE any content still advances
-to the next entry, because a different provider may be well-behaved and the user has been shown
-nothing. So `retryable` alone no longer determines failover — the chain's verdict reads the kind
-*and* the commitment state
-([ADR-0082](../decisions/0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md) §9).
+**Failover and node retry have separate conditions.** A protocol failure
+grants no node retry. Advancing to another target requires both an eligible
+outcome and no committed content. In particular, a broken stream after a
+marked dispatch stops the chain even before the first token. Apply
+[ADR-0211](../decisions/0211-send-once-and-recover-by-operation-outcome.md)
+alongside the [stream rules](../decisions/0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md).
 
 *Whether the attempt already produced output* is carried separately, by `LlmError.contentCommitted`.
 The chain sets it when it surfaces a failure past the first non-terminal chunk, and the turn layer

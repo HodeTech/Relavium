@@ -501,6 +501,7 @@ interface LlmError {
   retryable: boolean;        // the classification the fallback runner acts on
   code?: string;             // provider/transport code, normalized where possible (e.g. 'rate_limit', 'overloaded')
   status?: number;           // upstream HTTP status when there was one (429, 5xx, 401, 400, …)
+  retryAfterMs?: number;     // normalized provider delay, a nonnegative integer in milliseconds
   provider: LlmProvider['id']; // which adapter produced it
   message: string;           // human-readable, already redacted of any secret material
   cause?: unknown;           // original error, for debugging/escape hatch only — never re-thrown across the seam
@@ -721,9 +722,12 @@ lifetime-only completion cannot charge or refund. This boundary does not certify
 SDK/network/MCP work or safe host departure; those
 remaining obligations are recorded in [ADR-0103](../../decisions/0103-a-paused-run-hands-off-its-local-producers-before-its-host-closes.md).
 
-A deadline abort is `timeout`; a caller abort is `cancelled`, and **a caller abort wins a same-tick tie** —
-resolved at classification time so the answer is a contract rather than a listener ordering. Rule 7 governs
-both. A timeout after a marked dispatch stops automatic retries, including before the first chunk.
+A caller abort is `cancelled` and wins a same-tick tie. A deadline after
+an acknowledged dispatch returns `unknown` with code `outcome_unknown`.
+It stops automatic replay even before the first visible chunk. Before the
+dispatch marker, or for an adapter without that marker, the deadline
+classification is `timeout`. The [outcome rules](#fallback-lives-outside-the-adapter)
+still apply to the classified error.
 
 The window opens immediately before the seam call — after the pre-egress hook, after media
 re-materialization, after credential resolution. Those are Relavium's own work and must not consume the
@@ -1681,9 +1685,10 @@ followed by each authored `fallback_chain` entry:
   part is optional — but the **call itself survives**: it is the conversation the
   next model still needs, so only the token goes.
 - `AttemptRecord` carries chain-owned `providerInvoked`, `contentReceived` and `customEndpoint`
-  independently of `LlmError`. `providerInvoked` becomes true immediately before calling the
-  already-resolved and receiver-bound `generate` or `stream` method, after a final cancellation check
-  following method lookup and request setup. Local cap preparation, pre-attempt
+  independently of `LlmError`. For a tracked method, `providerInvoked` becomes true
+  at `acknowledgeDispatch`. An unmarked legacy method sets the flag immediately
+  before entering `generate` or `stream` after the final cancellation check.
+  Local cap preparation, pre-attempt
   hooks, credential resolution, cancellation before invocation, deadline setup and method lookup
   failures keep it false. Core uses
   this boundary with or without a budget governor; a failed record alone does not prove invocation.
