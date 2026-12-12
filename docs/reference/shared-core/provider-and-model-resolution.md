@@ -640,6 +640,15 @@ uncertain outcome. Workflow pending records protect an unfinished vertex from
 redispatch. Inline workflows and delegated workers await the parent ledger's
 acknowledgement before sending a provider-managed request.
 
+A native temperature repair consumes a fresh attempt and admission after a
+qualified rejection. The omission applies only to the repaired request.
+An unverified compatible endpoint's response cannot establish a safe
+repair. A native session rechecks its observed recipient before admitting
+waiting input and again at the physical start. The session retains only a
+private comparison capability. Neither a credential nor a derived account
+identifier belongs in a receipt. External edits that predate the current
+process cannot be detected from a keychain reference alone.
+
 - Normalize USD into Relavium's integer microcents with conservative upward
   rounding for reservation. Pin applicable time, context, modalities, cache and
   output meters, including unknown meter/condition behavior and output caps.

@@ -199,8 +199,9 @@ The review range starts after `e0ada269f`.
   drives two exact rows through streamed text, reasoning, an effect and its
   result. A second frame completes the answer. The session closes, the
   database reopens, and a new turn resumes without replaying an effect.
-  Two 16-input and 4-output receipts total 6,000 microcents for the starter
-  and 7,200 for Terra. No encrypted bytes survive in the event stream or
+  After review the greeting and both tool rounds produce three complete
+  16-input and 4-output receipts totaling 9,000 microcents for the starter
+  and 10,800 for Terra. A fourth, interrupted send remains incomplete. No encrypted bytes survive in the event stream or
   SQLite file. The ten other packaged IDs are individually held. A
   text-only selection cannot dispatch tools. No runtime setting installs
   this fixture or changes the built-in protocol.
@@ -238,3 +239,39 @@ The package runs passed 1,924 shared, 2,803 LLM, 6,484 core and 1,429 DB
 tests. Targeted checks after the credential lifetime and upgrade edits
 passed another 30 package and 59 CLI cases. Broader CLI testing and
 independent reviews follow on the integrated revision.
+
+### Step 3 first independent review
+
+Two full reviews and a dedicated D64 sitting covered `e0ada269f..9bfd2e8b2`.
+The workspace run on the initial change exposed old doctor consent
+fixtures, key bootstrap doubles and replay expectations. The corrections
+use the real accounting store and the configured database. The offline
+executor still exercises the original retained-result mismatch matrix.
+Charged invocations now prove zero repeated sends.
+
+- Session continuity covers follow-up messages and the last handoff.
+  A changed connection keeps queued input local. The same native choice
+  has an explicit reconnect action. When a retained host observes an OS
+  edit, its pickers withhold prior discovery and freshness until publication.
+  External edits before this process are outside the comparison.
+- Operator, project and effective defaults are read again before mutation.
+  Search releases the original focus pin. A filter cannot settle an
+  ambiguous identity. Declared tools and verified alternatives are distinct.
+- Unpublished environment accounts need individual checks. Interactive
+  confirmation and credential retrieval must agree. A custom 429 remains
+  uncertain. An unqualified custom 400 cannot trigger tuning repair. A
+  qualified omission cannot suppress the next request's temperature.
+- A protected terminal receipt rejects conflicting duplicate totals.
+  Pending or settled sibling work cannot re-enter a paid loop during
+  accepted media recovery. Recovery retains the interrupted leg on restart.
+- The Responses matrix now uses the CLI persister, real receipt owner,
+  cancellation during dispatch, revocation before transport, the next
+  tool-round context limit and reopened history. Keyboard selection and
+  shell model parsing share the isolated qualified fixture. Its shell route
+  and text-only intent are test inputs. Production built-ins still reject
+  an explicit named route.
+
+Focused reruns included 114 lifecycle and accounting cases, 36 discovery
+cases, 15 disposition cases, 27 replay scenarios, 266 model and doctor
+renderings, and 12 offline pilot cases. These overlapping runs cannot be
+added to obtain a unique test count.
