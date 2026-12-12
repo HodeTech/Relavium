@@ -1602,6 +1602,16 @@ export function createChatStore(
                 (event.type === 'cost:updated' && event.priced === false ? 1 : 0),
           }
         : next;
+      if (
+        fresh &&
+        event.type === 'session:compaction_failed' &&
+        event.deliveryUncertain === true &&
+        (event.reason === 'auto-threshold' || event.reason === 'manual')
+      )
+        state = appendNotice(
+          state,
+          'The summary request may have run. Check provider usage before sending again.',
+        );
       if (fresh && event.type === 'session:turn_completed') {
         if (event.deliveryUncertain === true) {
           state = appendNotice(

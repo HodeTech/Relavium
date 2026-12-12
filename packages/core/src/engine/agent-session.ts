@@ -2219,6 +2219,7 @@ export class AgentSession {
     if (split === undefined) return { kind: 'nothing_to_compact' };
     const plan = this.#resolvePlan();
     if (!plan.ok) return { kind: 'failed', message: plan.message };
+    let summaryUncertain = false;
     let opened = false,
       closed = false;
     let observerFailure: { readonly error: unknown; readonly original: unknown } | undefined;
@@ -2339,7 +2340,8 @@ export class AgentSession {
         if (outcome.kind === 'failed') {
           // A summary has its own spend and never counts as the user's turn. Its delivery
           // uncertainty still holds the queue, even if closing the compaction moment throws.
-          if (active && outcome.deliveryUncertain === true)
+          summaryUncertain = outcome.deliveryUncertain === true;
+          if (active && summaryUncertain)
             this.#failedTurnAccounting = {
               ...(this.#failedTurnAccounting ?? { engaged: false, usage: { input: 0, output: 0 } }),
               deliveryUncertain: true,
@@ -2466,7 +2468,12 @@ export class AgentSession {
         closed = true;
         try {
           await observe(() =>
-            this.#deps.emit({ type: 'session:compaction_failed', reason, error: failure }),
+            this.#deps.emit({
+              type: 'session:compaction_failed',
+              reason,
+              error: failure,
+              ...(summaryUncertain ? { deliveryUncertain: true } : {}),
+            }),
           );
         } catch {
           return settleObserver(observerFailure?.original);

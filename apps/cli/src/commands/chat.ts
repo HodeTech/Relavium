@@ -3734,6 +3734,10 @@ export function createChatLineHandler(
       // Actual first admission opens the engine moment; interactive stores observe it and the
       // onCompactionStart acknowledgement renders plain manual progress outside the turn iterator.
       // A first-pass budget refusal opens none and is reported by this command's typed result.
+      const observeSummary = built.handle.subscribe((event) => {
+        if (event.type === 'session:compaction_failed' && event.deliveryUncertain === true)
+          deliveryPaused = true;
+      });
       try {
         emitOutput(compactionNotice(await built.session.compact('manual')));
       } catch (cause) {
@@ -3742,6 +3746,7 @@ export function createChatLineHandler(
         // Preserve the owned fault above; its presentation remains fixed and content-free.
         emitOutput('compaction failed unexpectedly — the conversation is unchanged.');
       } finally {
+        observeSummary();
         // Idempotent fallback for a command/observer fault; admitted engine work closes its own moment.
         store.clearCompacting();
       }
@@ -4056,6 +4061,8 @@ export function createChatLineHandler(
           notice: emitOutput,
         });
         const observeDelivery = built.handle.subscribe((event) => {
+          if (event.type === 'session:compaction_failed' && event.deliveryUncertain === true)
+            deliveryPaused = true;
           if (event.type !== 'session:turn_completed') return;
           if (event.deliveryUncertain === true) deliveryPaused = true;
           else if (
@@ -6804,7 +6811,11 @@ export function makePlainPrinter(
         if (event.reason !== 'manual') io.writeErr('compacting: summarizing the conversation…\n');
         return;
       case 'session:compaction_failed':
-        if (event.reason !== 'manual')
+        if (event.deliveryUncertain === true && event.reason === 'auto-threshold')
+          io.writeErr(
+            'The summary request may have run. Check provider usage before sending again.\n',
+          );
+        else if (event.reason !== 'manual')
           io.writeErr(
             event.error.code === 'budget_exceeded'
               ? 'Compaction budget refused — the conversation is unchanged.\n'

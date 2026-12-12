@@ -1361,6 +1361,8 @@ export const SessionCompactedEventSchema = z.object({
 export const SessionCompactionFailedEventSchema = z.object({
   type: z.literal('session:compaction_failed'),
   ...sessionBase,
+  // An idle summary has no following turn terminal to hold automatic work (ADR-0211).
+  deliveryUncertain: z.literal(true).optional(),
   reason: SessionCompactionReasonSchema,
   error: z.object(eventErrorFields),
 });

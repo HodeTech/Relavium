@@ -578,6 +578,48 @@ describe('W7 compaction authority, policy and atomic recovery controls', () => {
         h.events.some((e) => e.type === 'session:compacted' && e.reason === 'auto-threshold'),
       ).toBe(enabled);
     });
+  it('holds automatic delivery when an idle summary loses its receipt after a successful turn', async () => {
+    const h = fixture({
+      history: [text('x'.repeat(17600)), text('y'.repeat(17600))],
+      window: 12000,
+      threshold: 0.8,
+      memory: { type: 'summary' },
+      afterTurn: true,
+      provider: {
+        ...createOpenAiAdapter({
+          fetch: (() => {
+            let main = true;
+            return () => {
+              if (!main) return Promise.reject(new Error('lost summary receipt'));
+              main = false;
+              const frame = JSON.stringify({
+                choices: [
+                  { index: 0, delta: { content: 'a'.repeat(4000) }, finish_reason: 'stop' },
+                ],
+                usage: { prompt_tokens: 11, completion_tokens: 5 },
+              });
+              return Promise.resolve(
+                new Response(`data: ${frame}\n\ndata: [DONE]\n\n`, {
+                  headers: { 'Content-Type': 'text/event-stream' },
+                }),
+              );
+            };
+          })(),
+        }),
+        contextLimit: () => 12000,
+      },
+    });
+    await h.session.sendMessage('pending');
+    expect(
+      h.events.filter(
+        (event) =>
+          event.type === 'session:turn_completed' || event.type === 'session:compaction_failed',
+      ),
+    ).toMatchObject([
+      { type: 'session:turn_completed', stopReason: 'stop' },
+      { type: 'session:compaction_failed', reason: 'auto-threshold', deliveryUncertain: true },
+    ]);
+  });
   for (const pass of [1, 2])
     it(`empty summary pass ${pass} leaves old history installed and closes exactly one moment`, async () => {
       const h = fixture({
