@@ -158,7 +158,7 @@ describe('verified catalog install', () => {
     await withCatalog(async (ctx, publisher) => {
       const { value, ...transfer } = publisher.rehearsal(bytes);
       // Check the independent publisher review digest after strict wire validation.
-      // Only the comparison normalizes whitespace. Both stores receive the original bytes.
+      // Compare the parsed projection. Both stores receive the original bytes.
       if (path !== undefined) {
         expect(sha256(Buffer.from(JSON.stringify(value)))).toBe(
           '3be1a920761bc80cf39f7cde6976e160f49b6b4609cc6b839698f065e8bb380a',
@@ -179,6 +179,8 @@ describe('verified catalog install', () => {
         const recipient = { ...other, policy: ctx.policy };
         expect(await installOfflineCatalog(recipient, copy)).toEqual(receipt);
         const reopened = await readInstalledCatalog(recipient);
+        if (!reopened) throw new Error('Missing rehearsal transfer.');
+        expect(gunzipSync(reopened.transfer).equals(bytes)).toBe(true);
         expect(reopened?.bundle).toEqual(bundle);
         expect(reopened?.canExecute).toBe(true);
         expect(recipient.store.snapshot('stable').active).toBeUndefined();

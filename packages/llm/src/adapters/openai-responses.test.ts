@@ -118,6 +118,32 @@ async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[
 }
 
 describe('route-bound stateless Responses', () => {
+  it.each(['abort', 'return'])(
+    'closes a response arriving after %s before retiring work',
+    async (action) => {
+      const controller = new AbortController();
+      const cancel = vi.fn();
+      let release = () => {};
+      const opened = new Promise<Response>((resolve) => {
+        release = () =>
+          resolve(
+            new Response(new ReadableStream<Uint8Array>({ cancel }), {
+              headers: { 'content-type': 'text/event-stream' },
+            }),
+          );
+      });
+      const fetch = vi.fn(() => opened);
+      const stream = adapter(fetch).stream({ ...request, signal: controller.signal }, '');
+      const reader = stream[Symbol.asyncIterator]();
+      const pending = reader.next();
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      const stopping = action === 'abort' ? controller.abort() : reader.return?.();
+      release();
+      await Promise.all([pending, stopping]);
+      expect(cancel).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each([
     { input_tokens: 17, output_tokens: 4, total_tokens: 21 },
     { total_tokens: 999 },
@@ -648,3 +674,45 @@ describe('route-bound stateless Responses', () => {
     });
   });
 });
+
+it.each([true, false])(
+  'retains terminal usage delivered with abort (combined=%s) without yielding content',
+  async (combined) => {
+    const caller = new AbortController();
+    const frame = {
+      type: 'response.completed',
+      sequence_number: combined ? 1 : 0,
+      response: {
+        ...completed,
+        usage: { ...nativeUsage, input_tokens_details: { cached_tokens: 0 } },
+      },
+    };
+    const prefix = combined
+      ? 'data: ' +
+        JSON.stringify({ type: 'response.output_text.delta', delta: 'pong', sequence_number: 0 }) +
+        '\n\n'
+      : '';
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(prefix + 'data: ' + JSON.stringify(frame) + '\n\n'),
+          );
+          caller.abort();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const provider = adapter(() =>
+      Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    const chunks = await collect(provider.stream({ ...request, signal: caller.signal }, ''));
+    expect(chunks).toMatchObject([
+      {
+        type: 'error',
+        error: { usage: { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } } },
+      },
+    ]);
+    expect(body.locked).toBe(false);
+  },
+);

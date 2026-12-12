@@ -493,14 +493,6 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             const active = new ProviderInvocationWork(options, req.signal);
             work = active;
             setWork(active);
-            const response = await postProfiledRoute(
-              binding,
-              '/chat/completions',
-              body,
-              active,
-              output,
-              options,
-            );
             const fold = new ChatFold(binding, req);
             const recordTerminalUsage = (raw: unknown, mayConfirm = true) => {
               const candidate = chatUsage(raw, binding, req, true, output, cap);
@@ -527,8 +519,10 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             let sawUsageFooter = false;
             let reasoningOpen = false;
             let textStarted = false;
-            for await (const { data } of active.ownIterator(
-              providerServerEvents(response, () => sawDone, active.signal),
+            for await (const { data } of providerServerEvents(
+              () => postProfiledRoute(binding, '/chat/completions', body, active, output, options),
+              () => sawDone,
+              active,
             )) {
               if (data === '[DONE]') {
                 if (sawDone || fold.stop === undefined)
@@ -588,7 +582,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                   'The provider sent an invalid chat stream event.',
                 );
               const part = fold.acceptMessage(choice.delta, true);
-              if (part.reasoning !== undefined) {
+              if (!active.signal.aborted && part.reasoning !== undefined) {
                 if (textStarted)
                   throw routeCallError(
                     binding.id,
@@ -602,7 +596,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 }
                 if (text !== '') yield { type: 'reasoning_delta', id: 'reasoning', text };
               }
-              if (part.text !== undefined) {
+              if (!active.signal.aborted && part.text !== undefined) {
                 textStarted = true;
                 const tail = output.finish('reasoning');
                 if (tail !== '') {
@@ -624,6 +618,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 if (reply.usage != null) recordTerminalUsage(reply.usage);
               }
             }
+            active.assertActive();
             if (fold.stop === undefined)
               throw routeCallError(
                 binding.id,

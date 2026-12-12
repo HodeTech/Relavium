@@ -722,3 +722,43 @@ describe('portable Chat Completions wire', () => {
     }
   });
 });
+
+it.each([true, false])(
+  'retains terminal usage delivered with abort (combined=%s) without yielding content',
+  async (combined) => {
+    const caller = new AbortController();
+    const frame = {
+      ...event({ content: 'withheld' }, 'stop'),
+      usage: {
+        prompt_tokens: 16,
+        completion_tokens: 4,
+        total_tokens: 20,
+        prompt_tokens_details: { cached_tokens: 0 },
+        completion_tokens_details: { reasoning_tokens: 1 },
+      },
+    };
+    const prefix = combined ? 'data: ' + JSON.stringify(event({ content: 'hidden' })) + '\n\n' : '';
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(prefix + 'data: ' + JSON.stringify(frame) + '\n\n'),
+          );
+          caller.abort();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const provider = adapter(() =>
+      Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    const chunks = await collect(provider.stream({ ...request, signal: caller.signal }, ''));
+    expect(chunks).toMatchObject([
+      {
+        type: 'error',
+        error: { usage: { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } } },
+      },
+    ]);
+    expect(body.locked).toBe(false);
+  },
+);

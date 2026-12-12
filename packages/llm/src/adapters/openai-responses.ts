@@ -939,26 +939,16 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             const active = new ProviderInvocationWork(options, req.signal);
             work = active;
             setWork(active);
-            const response = await postProfiledRoute(
-              binding,
-              '/responses',
-              body,
-              active,
-              output,
-              options,
-            );
             let sequence = -1;
             let textLength = 0;
             const textChunks: string[] = [];
             const correlation = new ResponsesCorrelation(binding.id);
             const pending = pendingContinuation(output, interactionOwner(request, req));
-            for await (const { event, data } of active.ownIterator(
-              providerServerEvents(
-                response,
-                () => terminal !== undefined,
-                active.signal,
-                MAX_RESPONSES_FRAME,
-              ),
+            for await (const { event, data } of providerServerEvents(
+              () => postProfiledRoute(binding, '/responses', body, active, output, options),
+              () => terminal !== undefined,
+              active,
+              MAX_RESPONSES_FRAME,
             )) {
               const frame = streamFrame.safeParse(decodeJson(data, binding.id));
               if (terminal !== undefined) {
@@ -1005,6 +995,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
               const value = frame.data;
               sequence = value.sequence_number;
               if (value.type === 'response.output_text.delta') {
+                if (active.signal.aborted) continue;
                 if (value.delta === undefined)
                   throw invalid(binding.id, 'protocol', 'A text event is missing its delta.');
                 textLength += value.delta.length;
@@ -1062,6 +1053,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                 }
               }
             }
+            active.assertActive();
             if (terminal === undefined)
               throw invalid(
                 binding.id,

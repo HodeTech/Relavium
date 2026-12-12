@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { ProviderInvocationWork } from './invocation-work.js';
 import { providerServerEvents } from './provider-event-stream.js';
 
 it.each([false, true])(
@@ -14,15 +15,23 @@ it.each([false, true])(
     );
     const stream = new ReadableStream<Uint8Array>({ cancel });
     const response = new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
-    const events = providerServerEvents(response, () => false, controller.signal);
+    const work = new ProviderInvocationWork(undefined, controller.signal);
+    const events = providerServerEvents(
+      () => Promise.resolve(response),
+      () => false,
+      work,
+    );
     const pending = events.next();
+    await Promise.resolve();
     expect(stream.locked).toBe(true);
     controller.abort();
     expect(cancel).toHaveBeenCalledTimes(1);
     await Promise.resolve();
     expect(stream.locked).toBe(true);
     finish();
-    await expect(pending).rejects.toBe(controller.signal.reason);
+    await expect(pending).rejects.toBe(work.signal.reason);
+    work.retire();
+    await work.done;
     expect(stream.locked).toBe(false);
     expect(cancel).toHaveBeenCalledTimes(1);
   },
@@ -38,7 +47,11 @@ it('retains a cancellation failure after a clean terminal event', async () => {
   });
   const response = new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
   let complete = false;
-  const events = providerServerEvents(response, () => complete, new AbortController().signal);
+  const events = providerServerEvents(
+    () => Promise.resolve(response),
+    () => complete,
+    new ProviderInvocationWork(undefined, undefined),
+  );
   await expect(events.next()).resolves.toMatchObject({ value: { data: 'done' } });
   complete = true;
   await expect(events.next()).rejects.toBe(failure);

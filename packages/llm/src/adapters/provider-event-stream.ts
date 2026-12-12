@@ -1,3 +1,5 @@
+import type { ProviderInvocationWork } from './invocation-work.js';
+
 const MAX_FRAME_CHARS = 256 * 1024;
 const MAX_FRAME_LINES = 1_024;
 
@@ -98,12 +100,28 @@ async function closeReader(
   }
 }
 
+// Keep one owned operation per transport read. If a delivered buffer
+// includes a terminal receipt, finish decoding it even as the signal
+// closes the reader. No further read can start after cancellation.
 export async function* providerServerEvents(
-  response: Response,
+  open: () => Promise<Response>,
+  terminal: () => boolean,
+  work: ProviderInvocationWork,
+  maxFrameChars = MAX_FRAME_CHARS,
+): AsyncGenerator<ProviderServerEvent, void, unknown> {
+  const batches = serverBatches(open, terminal, work.signal, maxFrameChars);
+  for await (const batch of work.ownIterator(batches)) yield* batch;
+}
+
+async function* serverBatches(
+  open: () => Promise<Response>,
   terminal: () => boolean,
   signal: AbortSignal,
   maxFrameChars = MAX_FRAME_CHARS,
-): AsyncGenerator<ProviderServerEvent, void, unknown> {
+): AsyncGenerator<Iterable<ProviderServerEvent>, void, unknown> {
+  // Own the iterator before dispatch. A late response must release its body
+  // even when cancellation overtakes the opening request.
+  const response = await open();
   const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
   if (mime !== 'text/event-stream' || response.body === null) {
     await response.body?.cancel();
@@ -131,13 +149,16 @@ export async function* providerServerEvents(
       const next = complete
         ? await Promise.race([reader.read(), Promise.resolve(undefined)])
         : await reader.read();
-      signal.throwIfAborted();
-      if (next === undefined) break;
-      if (next.done === true) break;
+      // A read that already delivered a terminal frame can still settle
+      // usage when cancellation arrives before this continuation runs.
+      if (next === undefined || next.done === true) {
+        signal.throwIfAborted();
+        break;
+      }
       const bytes: unknown = next.value;
       if (!(bytes instanceof Uint8Array))
         throw new Error('The provider stream contained invalid bytes.');
-      yield* decoder.read(bytes);
+      yield decoder.read(bytes);
     }
     decoder.finish();
   } catch (error) {
