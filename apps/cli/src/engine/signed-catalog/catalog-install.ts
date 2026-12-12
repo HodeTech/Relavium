@@ -16,6 +16,7 @@ import {
   type CatalogRevocation,
 } from '@relavium/shared/signed-catalog';
 
+import { CatalogUpgradeRequiredError } from './catalog-version.js';
 import { previewProviderRoute } from '../../providers/route-preview.js';
 
 import {
@@ -382,6 +383,7 @@ function prepareAuthority(ctx: CatalogTrustContext, snapshot: Snapshot): Prepare
       snapshot.withdrawals,
       snapshot.latest === undefined ? undefined : read(snapshot.latest),
       snapshot.active === undefined ? undefined : read(snapshot.active),
+      snapshot.pinned === undefined ? undefined : read(snapshot.pinned),
     ),
     ...(active === undefined ? {} : { active }),
     ...(pinned === undefined ? {} : { pinned }),
@@ -661,16 +663,31 @@ export async function readInstalledCatalog(ctx: CatalogInstallContext, selected?
     snapshot.latest === undefined
       ? undefined
       : readStoredManifest(ctx, catalog.envelopes, snapshot.latest);
-  // Default reads must verify the same active manifest used by dispatch
-  // even when an older pin and a later pending update are both readable.
-  const active =
-    selected === undefined &&
-    snapshot.active &&
-    snapshot.active.sha256 !== receipt.sha256 &&
-    snapshot.active.sha256 !== snapshot.latest?.sha256
-      ? readStoredManifest(ctx, catalog.envelopes, snapshot.active)
-      : undefined;
-  const revocations = knownWithdrawals(snapshot.withdrawals, newest, view.manifest, active);
+  // A diff of a named object must also include withdrawals from a distinct
+  // active generation and pin, including receipts predating the retained index.
+  const related = (other: SignedCatalogReceipt | undefined) => {
+    if (
+      other === undefined ||
+      other.sha256 === receipt.sha256 ||
+      other.sha256 === snapshot.latest?.sha256
+    )
+      return undefined;
+    try {
+      return readStoredManifest(ctx, catalog.envelopes, other);
+    } catch (error) {
+      // An older reader can inspect a compatible repair by digest. It must
+      // never interpret an incompatible pin or default to the repair.
+      if (selected !== undefined && error instanceof CatalogUpgradeRequiredError) return undefined;
+      throw error;
+    }
+  };
+  const revocations = knownWithdrawals(
+    snapshot.withdrawals,
+    newest,
+    view.manifest,
+    related(snapshot.active),
+    snapshot.pinned?.sha256 === snapshot.active?.sha256 ? undefined : related(snapshot.pinned),
+  );
   return {
     ...view,
     revocations,

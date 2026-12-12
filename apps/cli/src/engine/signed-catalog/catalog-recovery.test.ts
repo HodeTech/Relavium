@@ -278,6 +278,27 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     });
   });
 
+  it('includes pinned withdrawals in a named diff even on a legacy receipt without its index', async () => {
+    const { bridge, reader, publisher, serve } = publication();
+    const client = reader('local');
+    expect((await client.run('import', bridge.asset)).exit).toBe(0);
+    expect((await client.run('pin', digest(bridge))).exit).toBe(0);
+    const later = publisher.generation(3);
+    serve(later);
+    expect((await client.run('update')).exit).toBe(0);
+    const stored = createClient(join(directory, 'local', 'history.db'));
+    try {
+      stored.sqlite.exec('DELETE FROM signed_catalog_withdrawals');
+    } finally {
+      stored.sqlite.close();
+    }
+    const diff = await client.run('diff', digest(later));
+    expect(diff.record).toMatchObject({ pinned: false, revocations: [withdrawal] });
+    expect(diff.record).toHaveProperty('bundledModelsSha256');
+    expect(diff.record).not.toHaveProperty('seedSha256');
+    expect(client.inspect().authority?.revocations).toEqual([withdrawal]);
+  });
+
   it('renders retained withdrawal labels on one line without changing the structured record', async () => {
     const { first, reader } = publication();
     const client = reader('local');

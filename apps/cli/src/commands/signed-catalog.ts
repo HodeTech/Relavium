@@ -290,7 +290,7 @@ async function useCatalog(
   const installed = {
     ageDays,
     onlineExpired,
-    seedSha256: CATALOG_SHA256,
+    bundledModelsSha256: CATALOG_SHA256,
     pinned: view.pinned,
     source: view.pinned ? 'pinned_generation' : 'installed_generation',
   };
@@ -359,7 +359,7 @@ async function useCatalog(
         String(ageDays) +
         (ageDays === 1 ? ' day ago' : ' days ago') +
         (view.pinned ? ' · pinned' : ''),
-      'Model catalog seed ' + CATALOG_SHA256,
+      'Bundled model snapshot ' + CATALOG_SHA256,
       view.canExecute
         ? 'Signature and local data verified.'
         : 'This generation no longer permits new work.',
