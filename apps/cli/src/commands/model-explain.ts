@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@relavium/shared';
 import { BuiltInProviderIdSchema } from '@relavium/llm';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import { nativeApiFacts, readInstalledModelRoster } from '../engine/published-model-roster.js';
@@ -114,9 +115,23 @@ export async function modelExplainCommand(
   }
   const route = checkedRoute?.data;
   const directory = globalConfigDir(resolveHomeDir({}));
+  const inspected = BuiltInProviderIdSchema.safeParse(reference.provider).success
+    ? { kind: 'draft_not_found' as const }
+    : await inspectProviderDraft(
+        directory,
+        reference.provider,
+        undefined,
+        () => ctx.invocation?.registry.termination !== undefined,
+      );
+  if (inspected.kind === 'stopped' || ctx.invocation?.registry.termination !== undefined)
+    return EXIT_CODES.success;
   const roster = readInstalledModelRoster(directory, Date.now());
   const publication = roster.definitions.find(({ id }) => id === reference.provider);
-  if (roster.catalogProviderIds.has(reference.provider)) {
+  if (
+    roster.catalogProviderIds.has(reference.provider) &&
+    (inspected.kind === 'draft_not_found' ||
+      (inspected.kind === 'found' && inspected.draft.origin !== 'operator'))
+  ) {
     const variants =
       publication === undefined
         ? undefined
@@ -125,7 +140,7 @@ export async function modelExplainCommand(
       (model) => route === undefined || (model.route ?? 'default') === route,
     );
     if (matches.length > 1) {
-      const routes = matches.map((model) => model.route ?? 'default').sort();
+      const routes = matches.map((model) => model.route ?? 'default').sort(compareCodeUnits);
       return refuse(
         ctx,
         'ambiguous_route',
@@ -157,14 +172,6 @@ export async function modelExplainCommand(
     });
   }
 
-  const inspected = await inspectProviderDraft(
-    directory,
-    reference.provider,
-    undefined,
-    () => ctx.invocation?.registry.termination !== undefined,
-  );
-  if (inspected.kind === 'stopped' || ctx.invocation?.registry.termination !== undefined)
-    return EXIT_CODES.success;
   if (inspected.kind === 'draft_not_found')
     return refuse(
       ctx,
@@ -196,7 +203,7 @@ export async function modelExplainCommand(
       'No current published model has this exact provider and ID.',
     );
   const declared = deploymentIndex(draft.definition).byModel.get(reference.model);
-  const routes = [...(declared?.keys() ?? [])].sort();
+  const routes = [...(declared?.keys() ?? [])].sort(compareCodeUnits);
   if (routes.length === 0)
     return refuse(
       ctx,

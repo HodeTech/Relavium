@@ -387,6 +387,20 @@ describe('qualified model inspection', () => {
     expect(JSON.parse((await explain('openai/gpt-6.1-terra')).out)).not.toHaveProperty('nativeApi');
   });
 
+  it('explains a previously registered operator model when a public provider later claims the name', async () => {
+    writeFileSync(join(cwd, 'provider.yaml'), yaml);
+    expect((await invoke('import', 'provider.yaml')).code).toBe(0);
+    const client = createClient(join(cwd, '.relavium', 'history.db'));
+    try {
+      client.sqlite.prepare('INSERT INTO signed_catalog_provider_ids VALUES (?)').run('example-ai');
+    } finally {
+      client.sqlite.close();
+    }
+    const result = await explain('example-ai/Team/Model-1');
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toMatchObject({ source: 'operator-draft', revision: 1 });
+  });
+
   it('keeps route-specific limits separate and preserves the exact opaque model ID', async () => {
     writeFileSync(
       join(cwd, 'provider.yaml'),
@@ -785,6 +799,18 @@ it('requires an explicit matching version to reconnect a removed import with a f
         })
       ).code,
     ).not.toBe(0);
+    const added = await executeLazyCommand(
+      'models.add',
+      {
+        positionals: ['example-ai/Another'],
+        options: { contextTokens: '4096', maxOutputTokens: '512' },
+      },
+      {
+        io: captureIo().io,
+        global: { cwd, json: true, color: false, configPath: undefined, verbosity: 'normal' },
+      },
+    );
+    expect(added).toBe(2);
     expect(store.inspect(provider)?.lifecycle.state).toBe('removed');
     expect(
       (

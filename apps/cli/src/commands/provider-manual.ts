@@ -14,6 +14,7 @@ import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.
 import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
+import { modelCommandResult } from './model-command-result.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { validateProviderDefinition } from '../providers/definition-file.js';
@@ -105,10 +106,13 @@ export function addCustomProviderCommand(
   );
 }
 
-export async function addManualModelCommand(
+export function addManualModelCommand(
   input: CommandInput,
   ctx: DispatchContext,
 ): Promise<ExitCode> {
+  return modelCommandResult(ctx, 'models add', () => addManualModel(input, ctx));
+}
+async function addManualModel(input: CommandInput, ctx: DispatchContext): Promise<ExitCode> {
   const qualified = input.positionals[0];
   const model = qualified === undefined ? undefined : parseQualifiedModelReference(qualified);
   const route = ProviderRouteIdSchema.safeParse(input.options['route'] ?? 'default');
@@ -128,11 +132,6 @@ export async function addManualModelCommand(
       'Use the exact provider/model ID and positive context and output limits.',
     );
   const directory = globalConfigDir(resolveHomeDir({}));
-  if (readInstalledModelRoster(directory, Date.now()).catalogProviderIds.has(model.provider))
-    throw new CliError(
-      'invalid_invocation',
-      'This provider uses the published model roster. Set up a separate custom provider to add a local model.',
-    );
   const found = await inspectProviderDraft(
     directory,
     model.provider,
@@ -140,6 +139,21 @@ export async function addManualModelCommand(
     () => ctx.invocation?.registry.termination !== undefined,
   );
   if (found.kind === 'stopped') return EXIT_CODES.success;
+  if (found.kind === 'registry_unavailable' || found.kind === 'invalid_saved_draft')
+    throw new CliError(
+      'storage_unavailable',
+      'Check the local provider registry before adding a model.',
+    );
+  const independent =
+    found.kind === 'found' && found.draft.origin === 'operator' && found.catalogBlock === undefined;
+  if (
+    !independent &&
+    readInstalledModelRoster(directory, Date.now()).catalogProviderIds.has(model.provider)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'This provider uses the published model roster. Set up a separate custom provider to add a local model.',
+    );
   if (found.kind !== 'found')
     throw new CliError('invalid_invocation', 'Import this provider before adding a model.');
   const definition = appendManualChatModel(found.draft.definition, {

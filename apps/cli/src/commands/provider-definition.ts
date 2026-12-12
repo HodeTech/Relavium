@@ -283,7 +283,9 @@ export async function saveProviderProposal(
             ? undefined
             : store.inspect(result.definition.id);
         const reconnect =
-          existing?.draft.origin === 'operator' && existing.lifecycle.state === 'removed'
+          action === 'provider import' &&
+          existing?.draft.origin === 'operator' &&
+          existing.lifecycle.state === 'removed'
             ? { state: 'removed' as const, revision: existing.lifecycle.revision }
             : undefined;
         if (
