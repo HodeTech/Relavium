@@ -236,7 +236,8 @@ setup. A successful uncapped attempt can still have an unknown charge.
 The six independent readings of the first design produced ten high
 and six medium findings after consolidation. This revision selects a
 behavior and a falsifiable acceptance case for each. **All 16 have a
-design disposition. None is being marked verified in the product.**
+design disposition.** See the [rollout register](implementation-log.md#rollout-register)
+for the subsequent implementation, measured scope and remaining gates.
 The numbers below identify the [implementation increments](#delivery-sequence).
 A dependent behavior stays off until its gate passes.
 
@@ -329,8 +330,12 @@ flowchart LR
 
 ### Implementation and review plan
 
-The nine increments are the delivery dependencies. Review them in four
-coherent changes. Each change has a committed implementation, independent
+The nine increments are the delivery dependencies. The
+[four local changes](implementation-log.md) cover them in order. A checked
+item below has the stated local proof. An open item can include delivered
+code. Use the [rollout register](implementation-log.md#rollout-register)
+to see which consumers can run, which are exercised with fixtures and
+which still require evidence before activation. Each change has a committed implementation, independent
 cumulative review and corrections, then a fresh cumulative review and
 verified corrections. Keep the additional D64 acceptance gates. Run the
 affected suites, workspace checks and build against the actual revision.
@@ -344,17 +349,17 @@ affected suites, workspace checks and build against the actual revision.
 
 ### 1. Capture and protect the current paths · V1, V3, V5, V6
 
-- [ ] **CLI and LLM** turn the [offline experiments](provider-model-evidence.md)
+- [x] **CLI and LLM** turn the [offline experiments](provider-model-evidence.md)
   into deterministic fixtures for the picker, shell, model-aware resolver,
   adapter request and receipt. Use the real entry points with synthetic
   accounts. Include all starters, Terra with and without tools, and an
   explicitly selected legacy Chat Completions model.
-- [ ] **Immediate mitigation** show the effective native protocol and separate
+- [x] **Immediate mitigation** show the effective native protocol and separate
   published route in details and diagnostics. Stop an explicitly incompatible
   tool request locally when the incompatibility is established. Offer a
   qualified alternative. Keep working legacy text behavior. Remove generic
   advice to turn reasoning off where it cannot establish tool support.
-- [ ] **Exit** reproduce the old mismatch, then demonstrate accurate status
+- [x] **Exit** reproduce the old mismatch, then demonstrate accurate status
   or a pre-send refusal on the same fixtures. Freeze CLI outputs, receipts,
   supported legacy requests and local timing baselines before migration.
 
@@ -376,7 +381,7 @@ affected suites, workspace checks and build against the actual revision.
 
 ### 3. Extract the pure evaluator · V1, V3, V5
 
-- [ ] **Shared and LLM** consolidate profile, feature, lifecycle, limit, evidence
+- [x] **Shared and LLM** consolidate profile, feature, lifecycle, limit, evidence
   and pricing decisions. Pass the effective model on the built-in path too.
   Separate the portable request identity, local selection and ephemeral proof.
   **Core** requests operations through a port and consumes the result.
@@ -417,7 +422,7 @@ affected suites, workspace checks and build against the actual revision.
 
 ### 6. Prove one official named route end to end · V1–V6
 
-- [ ] **OpenAI Responses** is the first pilot. Use code-qualified official
+- [x] **OpenAI Responses** is the first pilot. Use code-qualified official
   targets, the existing encoder and independently qualified bounds, usage
   and continuation. Verify the starter and Terra, every other packaged row
   separately, a same-ID alternative and an unsupported request. Do not infer
@@ -464,7 +469,7 @@ affected suites, workspace checks and build against the actual revision.
   branches, model-only live lookups, old setup generation and legacy
   metadata fetching after their individual exit conditions. Retain required
   legacy readers and history. Protect the new import boundaries in CI.
-- [ ] Update the [resolution](../../../reference/shared-core/provider-and-model-resolution.md),
+- [x] Update the [resolution](../../../reference/shared-core/provider-and-model-resolution.md),
   [protocol](../../../reference/shared-core/provider-protocol-profiles.md),
   [catalog](../../../reference/shared-core/signed-model-catalog.md),
   [database](../../../reference/shared-core/database-schema.md),

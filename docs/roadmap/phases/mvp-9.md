@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–5 passed local acceptance on `development`. Step 6 passed the integrated local checks and separate security reviews. Production and performance qualifications remain in V7.
+- **Status**: Steps 1–5 passed local acceptance on `development`. Step 6 passed the integrated local checks and separate security reviews. For the subsequent provider and model redesign on `development`, see the [four implementation steps](mvp-9/implementation-log.md) and [rollout register](mvp-9/implementation-log.md#rollout-register). Production and performance qualifications remain in V7.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -1271,8 +1271,9 @@ qualification and the existing release reviews remain outstanding.
 
 The [decision matrix](mvp-9/provider-model-redesign.md#review-disposition)
 assigns each of the ten high and six medium findings a target behavior,
-owner and acceptance case. All 16 are answered in the design. They remain
-open for implementation and independent verification.
+owner and acceptance case. All 16 are answered in the design. The
+[implementation log](mvp-9/implementation-log.md) records the subsequent
+changes, their independent reviews and the remaining limits on activation.
 
 | Accepted decision | Required before activation |
 |---|---|
@@ -1280,7 +1281,7 @@ open for implementation and independent verification.
 | [ADR-0211](../../decisions/0211-send-once-and-recover-by-operation-outcome.md) · send and recovery | Prove [outcome precedence](mvp-9/provider-model-execution.md#one-disposition-per-send), diagnostic ownership, continuation and accepted job recovery. |
 | [ADR-0212](../../decisions/0212-preserve-operator-intent-across-provider-refreshes.md) · first use and refresh | Prove [selection integrity and task completion](mvp-9/provider-model-journeys.md#release-evidence), scoped observations and [catalog compatibility](mvp-9/catalog-delivery.md#withdrawal-across-a-reader-upgrade). |
 
-Start with the [current-path fixtures](mvp-9/provider-model-redesign.md#delivery-sequence).
-Run producer comparisons alongside the client work. Retain the current
-runtime, original acceptance record, staged activation and V7
-qualification until the corresponding evidence exists.
+Keep the [current-path fixtures](mvp-9/provider-model-redesign.md#delivery-sequence)
+and repeat the producer comparison with each contract change. Retain the
+original acceptance record, staged activation and V7 qualification until
+the corresponding evidence exists.

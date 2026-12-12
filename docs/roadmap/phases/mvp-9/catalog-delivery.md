@@ -151,22 +151,30 @@ flowchart TD
 
 ### First joint change · reproducible comparison
 
-- [ ] **Relavium** use the [contract exporter](../../../../tools/model-catalog/export-contract.mjs)
+The [implementation log](implementation-log.md#step-4-first-independent-review)
+records the source comparison and the three promotion holds. A baseline
+pass covers a reviewed set of exclusions. The local
+[Linux reproduction](implementation-log.md#publisher-reproduction) passed.
+A verified production seed and strict readiness remain open.
+
+- [x] **Relavium** use the [contract exporter](../../../../tools/model-catalog/export-contract.mjs)
   from a clean build. Attach its manifest, validator, schema and fixture
   hashes to a versioned artifact. Include both a valid mixed-protocol
   result and negative cases for route collision, stale proof, price on the
   wrong deployment, unknown required behavior and scoped withdrawal.
-- [ ] **Publisher** pin the reviewed artifact and run its fixtures before
+- [x] **Publisher** pin the reviewed artifact and run its fixtures before
   normalization. Produce one machine-readable comparison of the previous
   approved selection, new candidate, directory, reviewed CLI selection
   and verified seed where present. Keep exclusions and held rates explicit.
   If the seed is absent, report that gap directly.
-- [ ] **Both** record exact source, selection, overlay and contract revisions.
+- [x] **Both** record exact source, selection, overlay and contract revisions.
   Fail on unreviewed changes to targets, protocol, auth, caps, controls,
   evidence, lifecycle, tariff or selection. Distinguish display-only changes
   from runtime changes. Rebuild from clean inputs twice and compare normalized
-  bytes. Check compression identity in the designated Linux job.
-- [ ] **Exit** when the current 107 tuples and four proofs reproduce and the
+  bytes. Check compression identity on the pinned Linux producer.
+- [ ] Retain the hosted Linux job receipt on the eventual review revision.
+  The local reproduction uses the pinned architecture, runtime and fixtures.
+- [x] **Exit** when the current 107 tuples and four proofs reproduce and the
   44 extra declarations require review. Compute the [effective affected
   set](#ownership-and-effective-changes) for each edit. Preserve all
   unrelated proofs and economic fields.
@@ -274,6 +282,9 @@ label claims qualification of an npm release.
 |---|---|
 | Pin 1, skip 2, import incompatible 3 with minimum 2 | Both builds retained key set 2 and latest manifest 1. Verification refused the pin. The rejected manifest contributed zero withdrawals. The original single-key-set exchange for 2 failed. |
 | Stay on compatible 2 and learn the new minimum | Both builds retained the eligible generation and one withdrawal. Baseline export carried only key set 1. Step 4 exported both sets. The baseline reader pinned at 1 imported the new export, still refused the pin, then verified 2 with one withdrawal after explicit unpin. |
+| Return to reader 0.1.1 after 0.2.0 installed 3 with pin 2 | In five fresh processes the corrected status and verification paths reported epoch 1, accepted sequence 3, root minimum 2, import minimum 3 and retained pin 2. Verification refused and advised an upgrade. |
+| Pin incompatible 3 and install compatible 4 | The old reader checks the active object and withdrawals before offering diff and explicit unpin. A historical diff refusal leaves 4 usable. |
+| Pin compatible 2, install incompatible 3, interrupt correction 4 | Status is partial and verification refuses. Finishing the pending correction restores agreement between verification and execution without removing the pin. |
 | Accept 3 but fail its object integrity check | Both builds retained the manifest and withdrawal, refused recovery to 2 even with both key sets, accepted an exact retry and then installed correction 4. |
 
 The [command tests](../../../../apps/cli/src/engine/signed-catalog/catalog-recovery.test.ts)

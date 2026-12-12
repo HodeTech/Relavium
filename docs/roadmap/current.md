@@ -679,6 +679,10 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    The [guided setup and registration checkpoint](phases/mvp-9.md#step-6-guided-setup-and-registration-correction--2026-12-07)
    records the terminal journeys and both separate security checks. [ADR-0208](../decisions/0208-provider-account-limits-govern-uncapped-byok.md)
    governs provider-managed uncapped BYOK and the [account usage follow-up](phases/mvp-9.md#provider-managed-allowance-follow-up).
+   The [2026-12-12 provider and model work](phases/mvp-9/implementation-log.md)
+   on `development` adds ordered selection, account-aware discovery, durable
+   check history, recovery and publisher comparison. The [rollout register](phases/mvp-9/implementation-log.md#rollout-register)
+   separates active paths from offline tests and routes that remain disabled.
    Production signing, the catalog operating trial and cross-platform qualification remain in V7.
 10. **MVP-10 — Ship v0.2.0.** The D59 release path (superseding ADR, guard change, security sitting); the final
     `development`→`main` checkpoint; release prerequisites and checks (MVP-A22, MVP-A23); v0.2.0 closes 2.6.F's
