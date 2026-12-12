@@ -34,6 +34,9 @@ it('keeps presentation data route-scoped and project defaults isolated', () => {
     expect(store.readProject(projectKey)).toEqual(choice);
     expect(store.readProject('c'.repeat(64))).toBeUndefined();
     expect(store.setProject(projectKey, { ...choice, model: 'Lab/Other' })).toBe(false);
+    expect(store.clearProject(projectKey)).toBe(true);
+    expect(store.readProject(projectKey)).toBeUndefined();
+    expect(store.clearProject(projectKey)).toBe(true);
   } finally {
     client.sqlite.close();
   }

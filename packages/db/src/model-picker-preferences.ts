@@ -138,6 +138,20 @@ export function createModelPickerPreferenceStore(db: Db) {
       return 'saved' as const;
     },
     readProject,
+    clearProject(projectKey: string): boolean {
+      if (!ProviderDigestSchema.safeParse(projectKey).success) return false;
+      return db.transaction(
+        (tx) => {
+          const owner = { scope: 'project' as const, ownerId: projectKey };
+          if (createModelSelectionStore(db).read(owner).selection !== null) return false;
+          tx.delete(projectChatModelDefaults)
+            .where(eq(projectChatModelDefaults.projectKey, projectKey))
+            .run();
+          return true;
+        },
+        { behavior: 'immediate' },
+      );
+    },
     setProject(
       projectKey: string,
       choice: ProjectChatModelDefault,
@@ -175,14 +189,14 @@ export function createModelPickerPreferenceStore(db: Db) {
       // the lock only for SQLite work, after the host checks the directory.
       return db.transaction(
         (tx) => {
+          const current = createModelSelectionStore(db).read({
+            scope: 'project',
+            ownerId: projectKey,
+          });
+          if (current.selection !== null) return false;
           if (expected !== undefined) {
             if (expected.key !== projectKey) return false;
-            const current = createModelSelectionStore(db).read({
-              scope: 'project',
-              ownerId: projectKey,
-            });
             if (
-              current.selection !== null ||
               current.revision !== expected.revision ||
               !isDeepStrictEqual(readProject(projectKey), expected.choice)
             )

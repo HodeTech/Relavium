@@ -67,7 +67,12 @@ function projectLatest(scope: RoutePriceScope, row: ReturnType<typeof readLatest
   if (!matches || row.priceJson === null)
     return { revision: row.revision, status: matches ? 'cleared' : 'review_required' } as const;
   if (hash(row.priceJson) !== row.sha256) throw new RoutePriceOverrideError('invalid_price');
-  const raw: unknown = JSON.parse(row.priceJson);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(row.priceJson);
+  } catch {
+    throw new RoutePriceOverrideError('invalid_price');
+  }
   return {
     status: 'present' as const,
     revision: row.revision,
