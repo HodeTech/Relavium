@@ -1,11 +1,207 @@
 # Provider and model qualification · 2026-12-13
 
-This record covers Relavium `9709036f2..248b4355f` and relavium-catalog
+The initial qualification covers Relavium `9709036f2..248b4355f` and relavium-catalog
 `99a7e23..0b92d81` on `development`. The [implementation log](implementation-log.md)
 and [PR corrections](pr-106-corrections.md) give the earlier baselines.
 The [activation decisions](../mvp-9.md#decisions-and-release-gates) still apply.
 No stable publication, provider traffic, production key change, automatic
 conversion or npm release took place.
+
+The [follow-up](#follow-up--native-compatibility-and-release-review)
+adds the built-in comparison, release holds and latest local results.
+
+## Follow-up · native compatibility and release review
+
+The follow-up covers Relavium `398bb1ffd..3df14a3e8` and relavium-catalog
+`0b92d81..6c3579f` on `development`. Two independent rounds of three
+reviewers each covered the joint catalog change. The publisher pins
+the native review input from `092cb46d6`. Later changes to the test
+workers are recorded in [follow-up verification](#follow-up-verification).
+
+### Operator inspection
+
+The 149 publisher deployments include route IDs. The 84 built-in
+records identify provider and model pairs. Their coverage overlaps
+and the two counts cannot be added.
+For the exact meaning of the sources see [CLI model inspection](../../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands).
+
+| Built-in provider | Shipped | Default route match | Named route only | Outside public selection |
+|---|---:|---:|---:|---:|
+| Anthropic | 18 | 8 | 0 | 10 |
+| DeepSeek | 4 | 2 | 0 | 2 |
+| Gemini | 23 | 7 | 0 | 16 |
+| OpenAI | 39 | 0 | 12 | 27 |
+| **Total** | **84** | **17** | **12** | **55** |
+
+- The 55 snapshot-only records are visible by exact ID while the stable
+  channel is unconfigured. No additions to the picker, automatic setup,
+  fallback order or approved account inventory follow from this.
+- All 29 overlapping pairs retain published precedence. With an unreadable
+  history file, the built CLI still returned `responses` for `openai/gpt-5.5`,
+  rejected `--route default` with `model_route_not_found` and listed the
+  correct route. The Gemini Carbon declaration stayed at 65,536.
+- Human output labels the built-in bounds separately. For
+  `gemini/gemini-4-carbon` an explicit native output cap on the official
+  connection is bounded by 32,768. The catalog declares 65,536. The
+  corresponding flat USD input and output amounts per million tokens
+  are 2 and 10 in the snapshot, 4 and 20 in the candidate. The cache
+  read amount also differs. Keep the existing price authority pending
+  a reviewed decision.
+- The external rehearsal now drives `models explain` across the entire
+  supplied generation in an empty home. It checks exact identity, source,
+  evidence, absent bounds and refusals. Both the packaged and external
+  rehearsals exercise a second generation with a replacement signer,
+  an interrupted transfer, retained withdrawal, verified recovery,
+  re-export and replay rejection. Fixture trust never enters stable state.
+
+### Publisher comparison
+
+Run the [rehearsal commands](#signed-catalog-rehearsal) using the follow-up
+revisions. The additional [native review input](../../../../tools/model-catalog/native-review.mjs)
+has expanded SHA-256 `3bd9ab701d72fe4d207039c79c742e86349db8b08872f56b529b8091f3d0ab2e`.
+The runtime contract, setup and normalized draft digests are unchanged.
+The strict comparison now has **six holds**. `native_floor` joins the
+five in the original table. The normal comparison exits 0 with zero
+unreviewed changes. `--require-ready` exits 1.
+
+The comparison distinguishes reviewed changes from authorization to
+ship them. Keep the current setup, offline defaults and prices while the
+following decisions remain open.
+
+| Release hold | What must be resolved |
+|---|---|
+| `browser_only_additions` | Review all four additional listings for setup. The two Bedrock destinations, direct OpenAI and OpenRouter are separate deployments. |
+| `setup_mismatch` | Of 48 changed setup rows, four are those additions. The other 44 add a positive tool declaration where setup had none. Verify the exact operation before exposing it. |
+| `setup_connection_mismatch` | All six changed connection fields belong to OpenRouter. Review its default endpoint, protocol, authentication and discovery, including the added billing and override objects. |
+| `native_floor` | Preserve every shipped default until the replacement covers the destination, settings, limits, controls and charges described below. |
+| `missing_verified_seed` | Supply and independently verify the production recovery bundle and its public trust configuration. Staging exercises use separate test keys. |
+| `price_coverage` | Resolve the [pricing gaps](#coverage-by-provider) for 80 public deployments. Check the other 31 candidates at the actual time and scope of use. |
+
+Inspect `nativeFloor.rows` for each exact default and its alternatives.
+The comparison uses the client's resolved settings, including explicit
+stream usage for DeepSeek and the native Anthropic structured output
+and cache options. This is a comparison of selected transport settings.
+Account access, complete adapter behavior, pricing admission and
+operation-specific controls still require independent proof.
+
+| Starter | Remaining evidence or discrepancy |
+|---|---|
+| `anthropic/claude-haiku-5-5` | Missing published limits, native request restrictions, cache and output settings, context tier and conditional billing. |
+| `deepseek/deepseek-flash` | The candidate inherits generic Chat settings. Reconcile usage, structured output, reasoning controls, the additional `none` effort and billing scope. |
+| `gemini/gemini-3.1-flash-lite` | Billing conditions still require qualification. |
+| `openai/gpt-5.4-mini` | The published Responses route cannot cover the built-in Chat Completions default. |
+
+Of the 17 matching defaults, 14 lack a rate candidate and one has
+different rates. Nine have differing or absent bounds, ten have profile
+differences, nine require review of request controls and two have
+different reasoning descriptors. Counts overlap. Only `gemini-4-hydrogen`
+and `gemini-4-neon` have no static comparison hold. Neither has been
+approved for migration. The other **82 of 84** built-in entries have
+one or more static holds. The verified seed path additionally checks
+withdrawals against all shipped defaults and uses the verifier's clock
+for tariff intervals.
+
+### Additional platform evidence
+
+Firefox 157 on Linux arm64 ran the local catalog comparison journey in
+a disposable container. It passed nested history, removal, distinct
+route labels, tariff scopes, keyboard focus recovery and the seven
+viewport sizes in [browser measurements](#browser-and-terminal-measurements).
+The local macOS Firefox profile still failed to start. No participant
+study or Windows acceptance is implied.
+
+### CI and cold process measurements
+
+[The earlier hosted run](https://github.com/HodeTech/Relavium/actions/runs/49022290789)
+at `9709036f2` failed on two stale startup test counts and a timed-out
+filesystem worker. The 219 coordinator tests passed. Each startup
+control retained its four required witnesses. The standalone and
+combined cohorts passed 23 and 37 cases
+respectively, both before the controlled removal and after restoration.
+The selected controls do not stand in for the full hosted matrix.
+
+The filesystem media worker previously loaded the entire shared entry
+including the provider and model schemas. `3b6f12437` switched it to
+[narrow imports](../../../../packages/shared/src/media-store.ts).
+The existing implementation still owns the error constructors, byte
+limits and media iterator identity. The phase timeout remains 90 seconds
+and the per-case and hook limits remain 15 seconds.
+
+| Measurement | Earlier observation | Follow-up |
+|---|---:|---:|
+| Uncached local `media-store-temporaries.test.ts` case time, 23 cases | 27.74 s | 22.26 s |
+| Shared source modules per child in the recorded control | 67 in the hosted baseline | 21 locally |
+| Processes in the control | 46 | 46 |
+
+The local cold row is one run per revision. Process module counts use the
+source evaluation journals. Every follow-up phase loaded the same 21
+shared sources in each of 46 children. On `3df14a3e8`, the local fixed,
+controlled removal and restored test file times were 22.15, 29.75 and
+28.48 seconds. All 23 cases passed before and after the removal. Only
+the intended case failed while the change was active.
+Treat these as local observations. The hosted Linux worker had a different
+load and machine. The next remote run must verify the result there.
+
+Reproduce the diagnostics separately on a stable checkout with the
+reviewed native assets, installed workspace and built packages.
+
+```sh
+pnpm --filter @relavium/db exec vitest run src/media-store-temporaries.test.ts --no-cache
+node --test tools/causal-controls/*.test.mjs
+pnpm check:secrets-mutations --mechanism startup-live-config-observation
+pnpm check:secrets-mutations --mechanism startup-doctor-config-observation
+pnpm check:fs-mutations --mechanism media-temp-claim-identity
+pnpm smoke:media-packaging
+pnpm smoke:budget-replay
+```
+
+### Follow-up verification
+
+Two further rounds of three independent reviewers covered the media
+changes. The first correction (`ebd4c2dee`) consolidated source resolution
+for CLI and DB test processes. It also added explicit replay checks
+for the producer and frozen reader. The second (`3df14a3e8`) exercises
+the [actual producers](../../../../tools/fs-policy-controls/fixtures/media-source-witness.mjs)
+over IPC. The CLI producer now uses the DB media entry. Both processes
+publish a synthetic object before the test loads the shared root to
+check class identity and native close acknowledgement. The local DB
+test cache now includes its three tool inputs. No timeout or required
+test count was reduced.
+
+- At `3df14a3e8`, the DB and CLI media suites passed 23 and 16 cases.
+  The usage and scheduling tool tests passed 64 cases. The media
+  packaging checks passed. Budget replay exercised 16 current prefixes,
+  16 expected historical refusals and two positive controls without
+  provider calls.
+- The workspace completed 28 lint, type checking and test tasks with
+  46,431 passing tests and 96 skips. The first formatting check encountered
+  a transient file under `apps/cli/src/chat/auto-probe-*/`. After that
+  file disappeared, the same build and formatting command passed all
+  eight tasks. With an explicit staging file, six CLI suites passed
+  170 cases. The counts overlap.
+- The built executable was checked in an empty home for all 149 publisher
+  rows, all 84 built-in pairs and all 12 incorrect default-route requests
+  for named-only models. The 245 local invocations matched the expected
+  outcomes and left no files in the home. This adds the 55 snapshot-only
+  cases to the earlier inspection exercise.
+- A frozen, offline install in an isolated checkout of `3df14a3e8`
+  passed 177 packaging controls and ten installed CLI cases on macOS
+  arm64 with Node 22.23.1. The existing native inventory matched the
+  source and build inputs. The package SHA-256 was
+  `9e8a0a1c612577ab085ecf2b9b9b9f22d7437c50d845cd5d92c085a065805215`.
+- At `6c3579f`, the publisher passed 59 Python tests, type checking,
+  51 Node tests on macOS and all 52 in a network-disabled Linux
+  container, including the reference gzip check skipped on macOS.
+
+### Independent review handoff
+
+```text
+Review development in Relavium 398bb1ffd..3df14a3e8 and relavium-catalog
+0b92d81..6c3579f. Review the CLI, shared, DB, catalog publisher and test
+tools under ADR-0187, ADR-0210 through ADR-0213 and ADR-0109. Check exact
+route precedence, effective native settings, rates, offline recovery,
+native worker identity and the boundaries of the qualification evidence.
+```
 
 ## What changed for operators
 
@@ -51,7 +247,7 @@ python3.13 -B "$publisher/scripts/compare_catalog.py" "$publisher/curation" --re
 | Runtime contract SHA-256 | `770673fe3c26791a0ad2ba3c4f257b825b4c26b5840e4c217d7eff21bc98d79d` |
 | Normalized staging projection SHA-256 | `3be1a920761bc80cf39f7cde6976e160f49b6b4609cc6b839698f065e8bb380a` |
 | Publisher candidate | 20 providers, 149 deployments, 31 price records, 275 evidence records. Normalized size 150,265 bytes. The comparison reports 22,767 gzip bytes. |
-| Strict holds | `browser_only_additions`, `setup_mismatch`, `setup_connection_mismatch`, `missing_verified_seed`, `price_coverage` |
+| Strict holds at the initial cut | `browser_only_additions`, `setup_mismatch`, `setup_connection_mismatch`, `missing_verified_seed`, `price_coverage` |
 
 The [installation test](../../../../apps/cli/src/engine/signed-catalog/catalog-install.test.ts)
 uses ephemeral test roots. It verifies the projection after strict parsing,
@@ -256,6 +452,9 @@ or a Windows release.
 
 ## Review and verification
 
+This section records the initial qualification through `248b4355f` and
+`0b92d81`. See [follow-up verification](#follow-up-verification) for the latest runs.
+
 Each implementation group received two independent review rounds.
 Reproduced findings were corrected and checked against the associated
 fixtures. The source revisions below identify the implementation and
@@ -295,7 +494,7 @@ runtime dependency, public SDK type or platform import in the engine.
 
 ## Remaining evidence to collect
 
-1. **Distribution.** Reconcile the five holds, sign through the qualified
+1. **Distribution.** Reconcile the six current holds, sign through the qualified
    publisher and prove retrieval, recovery and rotation across the intended
    environments. Keep operational records from the actual trial.
 2. **Inference.** For each named deployment, record the exact account scope,
