@@ -210,11 +210,14 @@ How a workflow run is initiated. Full spec in
 
 ## Providers & Tools
 
-- **Provider** — an LLM vendor (Anthropic, OpenAI, Gemini, DeepSeek) reached
-  through a `@relavium/llm` adapter. Multi-provider routing and fallback are
-  first-class. The provider-agnostic contract every adapter implements is the
-  `LLMProvider` seam:
-  [reference/shared-core/llm-provider-seam.md](reference/shared-core/llm-provider-seam.md).
+- **Provider** — an identity used to request an upstream model. A built-in
+  adapter or a reviewed local connection can serve that identity.
+- **Deployment** — the exact provider, route and upstream model. See
+  [identity and lookup](reference/shared-core/provider-and-model-resolution.md#identity-and-lookup).
+- **Plan entry** — one occurrence of a model in an effective agent plan.
+  The primary and each ordered fallback have separate positions even
+  when the requested pair is identical. See
+  [saved choices](reference/shared-core/provider-and-model-resolution.md#ordered-entries-and-saved-choices).
 - **`@relavium/llm` / LLMProvider seam** — Relavium's own multi-LLM abstraction
   (`packages/llm`): thin hand-rolled adapters over each provider's official TS
   SDK, behind a single provider-agnostic seam that **no vendor SDK type may

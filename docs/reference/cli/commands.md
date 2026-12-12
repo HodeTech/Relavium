@@ -435,6 +435,18 @@ relavium models pricing my-custom-model --provider openai --input 3 --output 9  
 
 ### Read-command `--json` output
 
+For `provider checks --json` each line contains the check `id`, `operation`,
+`provider`, `model`, short `routeFingerprint`, `bindingRevision`, epoch times
+`startedAt` and `finishedAt` in milliseconds, `status`, `billing`, `usage`,
+`charge` and `nextPage`. An empty page emits no records. Pages reflect the
+current state. Use the check ID when comparing successive reads.
+`usage` exposes the evidence kind and known input and output tokens.
+A missing receipt or count is null. A priced `charge` includes the ledger
+status, unit, decimal scale, original reservation and realized amount.
+Divide integer amounts by ten to the power of the scale. A null charge
+or realized amount gives no proof of zero cost. Check the provider account
+before repeating a pending or unknown request.
+
 The non-streaming read commands (`list` / `status` / `gate list` / `chat-list` / `models` / `provider list`, and `logs`) keep the CLI to **one machine-output idiom**: `--json` emits **one result record per line** (NDJSON, `jq`-friendly, stdout-pure with diagnostics on stderr) — the same line-oriented shape `relavium run --json` uses for its `RunEvent` stream ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)). For `logs --json` the records ARE raw `RunEvent`s — the same `RunEvent` data the run streamed (re-serialized from the persisted log, so the field order may differ from the live `run --json` bytes); for the others they are the per-command result records documented above. An unknown `runId` (`logs` / `gate list` / `status <runId>`) is the structured pre-run fault on stderr with exit `2`, stdout empty — exactly as for `run`. (`chat-export --json` is **not** a read command — it emits a single `session:exported` **event**, not a result record, since the export is a session-lifecycle action.)
 
 ### `relavium gate`
@@ -646,6 +658,8 @@ The commands below cover the built-in providers `anthropic`, `openai`,
 
 ```bash
 relavium provider list                                  # registered providers + whether a key is set
+relavium provider checks                               # local model check history
+relavium provider checks --page 2 --json               # older checks as NDJSON
 relavium provider add anthropic                         # register a provider (its default base URL + pricing page)
 relavium provider add openai --pricing-url https://example.com/prices   # override the pricing reference page
 echo "$ANTHROPIC_API_KEY" | relavium provider set-key anthropic   # store a key (read from STDIN, never argv)
@@ -1977,6 +1991,7 @@ the release trust profile and qualification recorded in the MVP-9 plan.
 | `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
 | `provider import <file> [--replace <revision:sha256>]` | Validate and save a local draft. An identical import returns the saved revision. A different definition replaces the saved draft only with its current version. Existing registered connections keep their record. The draft requires explicit route approval before it becomes a connection. |
 | `provider export <id> [--format toml\|yaml] [--output <file>]` | Export the saved portable definition of an imported draft. |
+| `provider checks [--page <number>]` | Read up to 50 retained checks without a key, generation or network call. Start at page 1. Pending and unknown results come first, including checks for removed connections. |
 | `provider list [--verify [--authorize-checks <scope>]]` | Read built-in registrations and imported connections. Imported NDJSON records include the draft revision and per-route review state. Inspect an imported account with `provider test <id> --route <id>`. Unchecked key and verification facts are `null`. |
 | `provider explain <id> [--route <route>]` | Read an imported draft's state, revision, definition digest and counts from the operator database. Inspect the default or named route's protocol and fingerprint. A reviewed registration includes its stable local `providerUuid` in JSON when assigned. Each route remains a proposal until the operator approves it. |
 | `provider set-key <id> [--route <id>] [--binding-policy <file>]` | Store a fresh API key for an approved custom route. Select a declared route or omit the flag for `default`. Use a masked terminal prompt or the bounded stdin path for automation. For a policy-approved route, supply the same private policy file. |

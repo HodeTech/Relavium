@@ -257,6 +257,34 @@ removal advisory under the [catalog contract](../../../reference/shared-core/sig
 Do not extend a data withdrawal to unrelated private authority.
 Previously admitted work still has its original settlement owner.
 
+### H9 local reader evidence · 2026-12-12
+
+Ran the bundled `runCatalogOperation` from development `5e7fe840b` and the
+Step 4 working build based on `94a068424` on macOS arm64, Node 22.23.1.
+Each offline operation ran in a fresh Node process on a temporary home.
+The [fixture publisher](../../../../apps/cli/src/engine/signed-catalog/fixtures/staging-publisher.ts)
+generated disposable staging signatures. Both builds used their stamped
+0.1.1 reader with injected fixture roots and a fixed test clock. The
+newer-reader cases injected 0.2.0 for compatibility checks. Neither version
+label claims qualification of an npm release.
+
+| Exercise | Observed |
+|---|---|
+| Pin 1, skip 2, import incompatible 3 with minimum 2 | Both builds retained key set 2 and latest manifest 1. Verification refused the pin. The rejected manifest contributed zero withdrawals. The original single-key-set exchange for 2 failed. |
+| Stay on compatible 2 and learn the new minimum | Both builds retained the eligible generation and one withdrawal. Baseline export carried only key set 1. Step 4 exported both sets. The baseline reader pinned at 1 imported the new export, still refused the pin, then verified 2 with one withdrawal after explicit unpin. |
+| Accept 3 but fail its object integrity check | Both builds retained the manifest and withdrawal, refused recovery to 2 even with both key sets, accepted an exact retry and then installed correction 4. |
+
+The [command tests](../../../../apps/cli/src/engine/signed-catalog/catalog-recovery.test.ts)
+also exercise manual update with injected DNS and HTTP, interruption
+between pointers, initial object failure and refusal to export an omitted
+withdrawal. The [dispatch test](../../../../apps/cli/src/engine/signed-catalog/catalog-install.test.ts)
+checks an already resolved route with a local tariff and an independent
+connection. See [operator recovery](../../../reference/shared-core/signed-model-catalog.md#recovering-after-a-reader-upgrade).
+The packaged CLI without fixture injection reported `unconfigured` for
+status and refused update. Production signing, live distribution, embedded
+seed parity, automatic refresh and replacement of the legacy metadata path
+remain gated.
+
 ## Promotion and recovery
 
 - **Before stable.** Assign the operator and backup, independent custody

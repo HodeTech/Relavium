@@ -1614,6 +1614,17 @@ wire fixtures. A missing occurrence stays unsupported even if its family,
 base URL or model spelling matches. Production built-ins retain their existing
 protocol and consumer gates.
 
+A pinned continuation selects the issuing candidate even when a higher
+priority candidate becomes available between rounds. A changed issuer
+binding retires that interaction. A summary whose delivery is uncertain
+also stops automatic overflow recovery and holds queued work.
+
+The Gemini adapter loads its SDK on first use. Generation and streaming
+check cancellation after the import and before the dispatch acknowledgement.
+Media dispatch and polling recheck the live credential when the host supplies
+one. The shared transport holds no client or key. The CLI bundle check
+rejects an eager SDK import.
+
 ## Fallback lives outside the adapter
 
 Adapters stay **dumb**: they normalize one provider and nothing more. Fallback

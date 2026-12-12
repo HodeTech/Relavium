@@ -35,6 +35,17 @@ mismatched result stops resolution for that occurrence. Legacy injected
 built-in adapters remain supported. Legacy chat destinations expand in
 their recorded order, skipping providers without configurable endpoints.
 
+The CLI installs ordered resolution for new and resumed chat, inline
+workflows and new and resumed workflow legs. A session retains its owner
+and plan. A workflow retains the effective plan per node. After first
+resolution, subsequent admissions for the same position must match its
+binding. A primary reviewed route affects that exact selection and its
+matching auxiliary call. Independent workflows use the original unbound
+resolver. A different reviewer model resolves independently. A named
+built-in target cannot silently redirect to the built-in default.
+This in-memory comparison ends with the host. Durable choices and accepted
+jobs still require their own recorded evidence on restart.
+
 Version 1 local selections are separate from portable YAML. Match the
 owner, plan revision, length and every ordered entry before consulting a
 deployment. A native reference fixes the default protocol. A reviewed

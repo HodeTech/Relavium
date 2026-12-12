@@ -7,6 +7,14 @@ This page owns the data profile and protocol qualification. The seam owns
 the request, chunks and usage contracts. Assert the actual wire request
 and its normalized result in the adapter tests.
 
+The [contract exporter](../../../tools/model-catalog/export-contract.mjs)
+ships the runtime profile resolver and cases for equal upstream IDs on
+different protocols, route collisions, misplaced evidence and prices,
+unknown behavior and withdrawal scope. A valid profile describes the
+wire format. Model controls, price coverage, tools, streaming and the
+consumer must each qualify independently. See
+[activation evidence](../../roadmap/phases/mvp-9/implementation-log.md).
+
 ## Protocols and presets
 
 Operations are relative to the approved API base. Built-in routes retain

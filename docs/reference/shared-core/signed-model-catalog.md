@@ -363,6 +363,43 @@ a complete manifest response.
 A compromised online signer is mitigated by root revocation and a new authorized
 epoch. Recovery from loss of the root threshold needs a new trusted client release.
 
+### Recovering after a reader upgrade
+
+A root-authorized minimum can advance before the local reader accepts the
+next manifest. An incompatible manifest supplies **no** withdrawal evidence.
+A reader that missed an intermediate compatible withdrawal still stops using
+a generation below the new minimum. See the
+[ordered publication exercise](../../roadmap/phases/mvp-9/catalog-delivery.md#withdrawal-across-a-reader-upgrade).
+
+For a configured channel, use `catalog status` after a refused update or
+import. It reads local state without contacting the publisher. The selected
+generation can be a pin. The active installation and latest accepted manifest
+can both differ from it. With verified local trust, the report includes
+`trustEpoch`, the root-authorized `minSequence`, the current `keySetVersion`
+and `minimumImportSequence`. The last number is the higher of the root
+minimum and the manifest watermark for this epoch. All signature, validity,
+digest and compatibility checks still apply. `admittedAt` records manifest
+acceptance and `installedAt` records the first complete installation.
+
+- On `upgrade_required`, upgrade the CLI or use `catalog import <bundle>`
+  with a compatible generation meeting the current minimum. When none
+  remains eligible, upgrade before resuming affected work.
+- If `downloadPending` is true, retry `catalog update` or import the exact
+  accepted manifest and object or a newer correction. The earlier bridge
+  cannot lower the accepted sequence, even after restarting.
+- A successful installation preserves any local pin. Review a different
+  active installation with `catalog diff <active-manifest-digest>`. Use
+  `catalog unpin` to select it and `catalog verify` to check the result.
+  Verification of a generation grants no exception to a route withdrawal.
+
+`catalog export <file>` carries the complete currently verified public key
+chain with the selected original signed manifest and object. It rechecks
+fresh admission under that chain. An exchange archived before a key update
+cannot recover a client that has already accepted the newer keys. A selected
+manifest missing a known withdrawal scope cannot safely convey that restriction
+to a new home. Export refuses it with `withdrawals_missing`. Use a current
+cumulative publication. Local withdrawal history stays private.
+
 ## Effective price admission
 
 Compare the dated effective price schedule as a function over deployment, usage

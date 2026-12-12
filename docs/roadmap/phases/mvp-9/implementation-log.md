@@ -319,3 +319,56 @@ a conflict between provisional and final incomplete evidence.
 3. Measure startup and repeated use. Reduce unnecessary SDK work, check
    import boundaries and document each retained path and its exit condition.
    Verify both repositories and use two fresh review rounds.
+
+### Initial integration
+
+The preceding CLI pass recorded 33,069 successes, 83 skips and 19 failures.
+Eighteen historical header tests inserted the pre-migration revision into
+a migrated store. `628c73014` models the actual 0057 result. The remaining
+tool-group keyboard check passed on rerun together with all 47 historical
+header cases and the other 15 tool-group tests. This rerun is separate
+from the integrated suite.
+
+- `0da8bcd81` and `981b12bb7` defer Gemini SDK evaluation. The emitted
+  import and adapter ownership are checked by the bundle test. The
+  focused adapter suite passed 249 cases with one skip.
+- `f68512a24` installs the ordered resolver. The CLI tests exercise
+  a recording SDK transport, persisted usage, two routes for one pair,
+  overrides and stale registration. The [independent comparison](../../../../apps/cli/src/engine/model-operation-parity.test.ts)
+  exercised four physical starts and four completed receipts in two
+  tool loops, plus two blocked operations. No mismatches, missing joins,
+  duplicates or sends after refusal were observed. The check fails on
+  each injected mismatch. These denominators cover the two fixtures only.
+- `611daf427` adds [provider checks](../../../reference/cli/commands.md#relavium-provider).
+  Command routing, descriptors and read-only checks passed 205 tests.
+- `9de7b90d0` covers [reader recovery](catalog-delivery.md#h9-local-reader-evidence--2026-12-12).
+  There were 77 focused passes. The local rehearsal has no production roots.
+- Relavium `99ae82afad5cb5cfd6594d123fa70569934473ee` and relavium-catalog
+  `619b2cf` pin manifest `770673fe3c26791a0ad2ba3c4f257b825b4c26b5840e4c217d7eff21bc98d79d`.
+  Two exports compared byte for byte. The publisher reported 49 Node
+  passes, one platform skip and 41 Python passes. Its comparison selected
+  107 of 145 deployments, preserved four exact proofs and held 44 extra
+  declarations. There are 31 rate candidates and 76 held prices. No
+  verified production seed was supplied. The strict check refuses promotion.
+
+### Local terminal comparison
+
+After the concurrent workspace tests ended, three packaged builds alternated
+over 30 trials each. Each process used an empty temporary home, monochrome
+80×24 PTY and no provider credentials. Measure from process start to the
+Home headline, then from Enter on `/models` until the popup text appears.
+Measure resident memory before opening and after reopening. Values are
+p50 / p95. This test measures first paint. It cannot establish task
+completion or peak allocation between samples.
+
+| Build | Cold Home ms | First popup ms | Reopen ms | RSS after reopen MiB |
+|---|---:|---:|---:|---:|
+| `cc340da35` | 616 / 737 | 26 / 31 | 16 / 20 | 172 / 175 |
+| `5e7fe840b` | 653 / 792 | 32 / 41 | 10 / 12 | 223 / 229 |
+| Step 4 integration | 647 / 791 | 32 / 39 | 10 / 12 | 202 / 214 |
+
+The candidate's slowest cold start was 1,207 ms. The p95 increase versus
+the earlier checkpoint stayed below 100 ms. The p95 memory difference
+versus that checkpoint still exceeds 32 MiB. Deferring Gemini reduced the
+difference relative to the immediate baseline. Keep the separate scale,
+cross-platform and participant gates open.

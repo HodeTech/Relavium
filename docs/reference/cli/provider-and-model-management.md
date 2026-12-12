@@ -123,7 +123,8 @@ The official OpenAI check uses Chat Completions with a 16-token output
 cap. A failed check describes the tested model and connection only.
 The host reports a possible charge when it cannot confirm delivery.
 **Diagnostic usage** lists unresolved checks first and offers older
-pages. A matching unresolved check appears before another test, including
+pages. Use [`provider checks`](commands.md#relavium-provider) to read
+the same local history in a shell. A matching unresolved check appears before another test, including
 in the shell and the interactive doctor's confirmation. A provisioned signed profile supplies
 current offers and withdrawals. **Review catalog setup** opens the saved
 provider's setup flow. The selected signed publication or the packaged
