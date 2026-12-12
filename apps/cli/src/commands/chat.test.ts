@@ -4872,8 +4872,7 @@ describe('chatResumeCommand (2.N)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-    // This exercises 257 persisted tool rounds. Use the suite's integration timeout under parallel load.
-  }, 60_000);
+  }, 15_000);
 
   it('seeds the view header (model · cost · prior turns) and the resume intro from the reconstructed state', async () => {
     const store = createSessionStore(client.db);
