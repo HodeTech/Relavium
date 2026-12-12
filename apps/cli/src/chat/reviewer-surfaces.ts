@@ -113,7 +113,11 @@ export function reviewerDoctorChecks(
   if (facts === undefined) return [];
   if (!facts.availability.ok && facts.availability.reason === 'route_unqualified')
     return [
-      warnCheck('reviewer', 'reviewer', 'Reviewer requests are unverified for this connection'),
+      warnCheck(
+        'reviewer',
+        'reviewer',
+        `Reviewer disabled · ${REVIEWER_UNAVAILABLE_TEXT.route_unqualified}.`,
+      ),
     ];
   const reach = deep
     ? 'its provider is checked with the provider keys'

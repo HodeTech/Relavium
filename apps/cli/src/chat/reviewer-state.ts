@@ -80,7 +80,7 @@ export class ReviewerState {
   #tripped = false;
   #firstApprovalSeen = false;
   #firstFailureSeen = false;
-  #startAnnounced = false;
+  #announcedUnqualified: boolean | undefined;
   #tally = {
     calls: 0,
     approvals: 0,
@@ -130,7 +130,7 @@ export class ReviewerState {
     this.#tripped = from.#tripped;
     this.#firstApprovalSeen = from.#firstApprovalSeen;
     this.#firstFailureSeen = from.#firstFailureSeen;
-    this.#startAnnounced = from.#startAnnounced;
+    this.#announcedUnqualified = from.#announcedUnqualified;
     this.#tally = { ...from.#tally };
   }
 
@@ -186,10 +186,10 @@ export class ReviewerState {
     return { ...this.#tally };
   }
 
-  /** Whether the start-of-chat notice is still to be said: `true` once, so a reseat that carries this state does not say it again. */
-  announceStart(): boolean {
-    if (this.#startAnnounced) return false;
-    this.#startAnnounced = true;
+  /** Once per chat, and again when a model switch changes reviewer eligibility. */
+  announceStart(unqualified = false): boolean {
+    if (this.#announcedUnqualified === unqualified) return false;
+    this.#announcedUnqualified = unqualified;
     return true;
   }
 

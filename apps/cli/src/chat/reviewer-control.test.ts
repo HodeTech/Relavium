@@ -124,6 +124,26 @@ describe('the port a chat holds', () => {
     },
   );
 
+  it.each([on, shadow])(
+    'announces the change and excludes unqualified messages after a switch ($mode)',
+    (mode) => {
+      const official = control(mode);
+      official.control.typedTurn([TYPED]);
+      const custom = control(mode, { endpointKind: 'custom' });
+      custom.control.state.adopt(official.control.state);
+      custom.control.typedTurn([TYPED]);
+      custom.control.typedTurn([TYPED]);
+      expect(custom.notices).toHaveLength(1);
+      expect(custom.notices[0]).toContain('Only a verified official endpoint');
+      expect(custom.control.state.window()).toEqual([]);
+      const back = control(mode);
+      back.control.state.adopt(custom.control.state);
+      back.control.typedTurn([{ text: 'new intent' }]);
+      expect(back.notices).toHaveLength(1);
+      expect(back.control.state.window()).toEqual(['new intent']);
+    },
+  );
+
   it('is not there while the reviewer is off: nothing is asked and nothing changes', () => {
     expect(control(resolveReviewerSettings({ mode: 'off' })).control.port).toBeUndefined();
     expect(control(undefined).control.port).toBeUndefined();

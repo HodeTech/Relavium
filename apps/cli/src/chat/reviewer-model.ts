@@ -163,7 +163,8 @@ export function isLargeReviewerModel(
 /** One closed phrase per reason, for `/doctor` and `/permissions`. Fixed text: no model, repository or provider word reaches it. */
 export const REVIEWER_UNAVAILABLE_TEXT: Readonly<Record<ReviewerModelUnavailableReason, string>> = {
   model_unknown: 'its model is not in the catalog',
-  route_unqualified: 'reviewer requests are unverified for this connection',
+  route_unqualified:
+    'reviewer requests are unverified for this connection. Only a verified official endpoint can review. You decide each eligible stop',
   not_chat: 'its model is not a chat model',
   unpriced: 'its model has no price, so its cost cannot be counted',
   provider_differs: 'its model belongs to another provider than this chat',
