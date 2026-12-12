@@ -3074,7 +3074,9 @@ export function createChatLineHandler(
       return;
     delegatedDeliveryTimer = setTimeout(() => {
       delegatedDeliveryTimer = undefined;
-      void flushDelegatedResults();
+      // Choose the batch only after earlier turns have settled. A waiting turn
+      // may have read a worker result, answered its question or paused delivery.
+      void withTurnSlot(flushDelegatedResults);
     }, delayMs);
     delegatedDeliveryTimer.unref?.();
   }
@@ -3146,19 +3148,14 @@ export function createChatLineHandler(
       (pendingDelegated.length === 0 && pendingQuestions.length === 0)
     )
       return;
-    // A result the parent model ALREADY received through delegation_status must not be delivered again as a
-    // new turn. An operator's /activity read does not consume it: `resultWasRead` is set only by model tools.
-    // A question whose worker has already been answered is likewise stale.
+    // Validate the queued result or question itself. A worker can complete
+    // multiple turns with the same ID while delivery is paused.
     const questions = pendingQuestions
       .splice(0, 8)
-      .filter(
-        (question) =>
-          delegationHost?.list().find((worker) => worker.id === question.worker.id)?.question !==
-          undefined,
-      );
+      .filter((question) => delegationHost?.isDeliveryPending(question) === true);
     const batch = pendingDelegated
       .splice(0, Math.max(1, 8 - questions.length))
-      .filter((outcome) => delegationHost?.resultWasRead(outcome.worker.id) !== true);
+      .filter((outcome) => delegationHost?.isDeliveryPending(outcome) === true);
     const frames = [
       ...questions.map(renderDelegatedQuestion),
       ...batch.map(renderDelegatedOutcome),
@@ -3185,7 +3182,7 @@ export function createChatLineHandler(
           : batch.length === 1
             ? `Worker result: ${batch[0]?.worker.name ?? 'worker'} · ${batch[0]?.worker.status ?? 'settled'}`
             : `Worker results: ${String(batch.length)} settled workers`;
-      await sendUserTurn(
+      await sendUserTurnNow(
         frames.join('\n\n'),
         display,
         undefined,
@@ -3879,8 +3876,11 @@ export function createChatLineHandler(
     source?: SubmittedNoteSource,
     skillName?: string,
     admit?: QueuedTurnAdmission,
-    kind: 'user' | 'delegated' = 'user',
   ): Promise<void> {
+    await withTurnSlot(() => sendUserTurnNow(line, display, source, skillName, admit, 'user'));
+  }
+
+  async function withTurnSlot(work: () => Promise<void>): Promise<void> {
     const previous = turnSerial;
     let release: () => void = () => undefined;
     turnSerial = new Promise<void>((resolve) => {
@@ -3888,10 +3888,7 @@ export function createChatLineHandler(
     });
     await previous;
     try {
-      // A delegated delivery can queue behind a user turn that later
-      // becomes uncertain. Recheck after acquiring the serial slot.
-      if (kind === 'delegated' && deliveryPaused) return;
-      await sendUserTurnNow(line, display, source, skillName, admit, kind);
+      await work();
     } finally {
       release();
     }
