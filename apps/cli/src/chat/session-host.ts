@@ -1936,9 +1936,16 @@ function chatKeyTarget(
   if (!agent.tools?.length || !deferChatKeyProbe(agent.provider, agent.model, providers))
     return agent;
   // A per-turn mode may hide every governed tool. Discovery can also change
-  // an MCP-only grant. Only the actual chain can choose a key in those cases.
+  // an MCP-only grant, and a delegate may become unavailable between turns.
+  // Only the actual chain can choose a key in those cases.
   const governed = governedToolIds(definitions);
-  if (!agent.tools.some((id) => !governed.has(id) && BUILTIN_TOOLS.some((tool) => tool.id === id)))
+  if (
+    !agent.tools.some(
+      (id) =>
+        !governed.has(id) &&
+        BUILTIN_TOOLS.some((tool) => tool.id === id && tool.requiresDelegate === undefined),
+    )
+  )
     return undefined;
   for (const entry of agent.fallback_chain ?? []) {
     const candidate = providers.resolveProvider(entry.provider, entry.model);

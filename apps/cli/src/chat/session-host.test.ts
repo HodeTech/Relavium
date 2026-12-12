@@ -4344,11 +4344,24 @@ describe('the default model follows the stored key (MVP-A4)', () => {
         fallback_chain: [{ provider: 'anthropic', model: 'claude-haiku-4-5', max_attempts: 1 }],
       },
     });
-    expect(text.wiredTools).toEqual([]);
+    expect(text.wiredTools).toEqual([]); // No delegate is connected.
     expect(hasKey.mock.calls).toEqual([['openai']]);
     text.session.cancel();
     await text.whenHostSafeToClose();
     hasKey.mockClear();
+    const conditional = await build({
+      providers,
+      askUser: () => Promise.resolve({ kind: 'skipped' }),
+      agent: {
+        ...agent,
+        fallback_chain: [{ provider: 'anthropic', model: 'claude-haiku-4-5', max_attempts: 1 }],
+      },
+    });
+    expect(conditional.wiredTools).toContain('ask_user');
+    expect(conditional.hasTurnCredential?.()).toBe(true);
+    expect(hasKey).not.toHaveBeenCalled();
+    conditional.session.cancel();
+    await conditional.whenHostSafeToClose();
     const blocked = await build({ providers, agent: { ...agent, tools: ['read_file'] } });
     expect(blocked.hasTurnCredential?.()).toBe(true);
     blocked.session.start();
