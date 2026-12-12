@@ -37,6 +37,7 @@ import {
 import {
   LlmConfigError,
   ProviderInvocationWork,
+  invokeMediaWithDispatch,
   LlmProviderError,
   MediaGenResultSchema,
   MediaJobStatusSchema,
@@ -898,7 +899,7 @@ async function executeGenerativeMedia(
     return gated.outcome;
   }
   let admission = gated.admission;
-  let egressStarted = false;
+  const submission = { entered: false, dispatched: false };
   try {
     // A cancel landing inside the (async) budget check costs no egress: re-check before engaging the provider.
     if (ctx.signal.aborted) {
@@ -963,9 +964,8 @@ async function executeGenerativeMedia(
     const deadline = openGenerativeDeadline(deps, ctx.signal);
     let cleanupFailure: { readonly error: unknown } | undefined;
     try {
-      // From this call onward the provider may have accepted/billed the generation even if its SDK throws or omits
-      // a terminal payload. Preserve the bounded reservation in those uncertain paths; only credential resolution
-      // above is proven pre-egress and may release it.
+      // An owned adapter can still refuse locally after entry (for example after a lazy import).
+      // Once dispatch is possible, keep the estimate even if the transport never returns a payload.
       const submitted = await submitGenerativeMedia(
         provider,
         req,
@@ -973,20 +973,18 @@ async function executeGenerativeMedia(
         deadline,
         node.id,
         executionRetainer(ctx),
-        () => {
-          egressStarted = true;
-        },
+        submission,
       );
       if (submitted.kind === 'refused') {
-        if (egressStarted) admission?.settleAtReservedEstimate({ nodeId: node.id });
+        if (submission.dispatched) admission?.settleAtReservedEstimate({ nodeId: node.id });
         return submitted.outcome;
       }
       result = submitted.result;
     } catch (err) {
       const retentionFailure = mediaRetentionFailure(err);
       if (retentionFailure !== undefined) throw retentionFailure.error;
-      if (!egressStarted) throw err;
-      admission?.settleAtReservedEstimate({ nodeId: node.id });
+      if (!submission.entered) throw err;
+      if (submission.dispatched) admission?.settleAtReservedEstimate({ nodeId: node.id });
       return mapGenerateMediaError(err, primary);
     } finally {
       try {
@@ -1022,7 +1020,7 @@ async function executeGenerativeMedia(
     if (outcome.kind === 'media_job') {
       retainMediaJobAdmission(outcome.job, admission);
       admission = undefined; // ownership moved to the engine-owned parked-job lifecycle
-    } else if (outcome.kind !== 'completed' && egressStarted) {
+    } else if (outcome.kind !== 'completed' && submission.dispatched) {
       // A malformed/mismatched provider result is still evidence that the provider processed a request. No exact
       // charge is trustworthy, so retain the bounded estimate instead of treating an internal validation failure as
       // a free call.
@@ -1033,7 +1031,7 @@ async function executeGenerativeMedia(
     // Pricing/outcome construction can throw after the provider accepted the request. Retain E unless actual
     // settlement already consumed the lease; idempotence also prevents a throwing event sink from double billing.
     // Only proven pre-egress failures refund. An async job's admission was transferred and cleared above.
-    if (egressStarted) admission?.settleAtReservedEstimate({ nodeId: node.id });
+    if (submission.dispatched) admission?.settleAtReservedEstimate({ nodeId: node.id });
     else admission?.release();
   }
 }
@@ -1441,12 +1439,13 @@ async function submitGenerativeMedia(
   deadline: DeadlineScope | undefined,
   nodeId: string,
   retainWork: import('@relavium/llm').FallbackChainOptions['retainWork'],
-  onInvoke: () => void,
+  submission: { entered: boolean; dispatched: boolean },
 ): Promise<{ kind: 'ok'; result: MediaGenResult } | { kind: 'refused'; outcome: NodeOutcome }> {
-  if (provider.generateMedia === undefined) {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Compare exact method identity, then invoke with its receiver.
+  const generateMedia = provider.generateMedia;
+  if (generateMedia === undefined) {
     throw new Error('generateMedia is absent — the caller checks this before reaching here');
   }
-  const generateMedia = provider.generateMedia.bind(provider);
   const retain = <T>(factory: () => Promise<T>): Promise<T> => {
     if (retainWork === undefined) return factory();
     let factoryFailure: { readonly error: unknown } | undefined;
@@ -1467,6 +1466,7 @@ async function submitGenerativeMedia(
   let invocation: ProviderInvocationWork | undefined;
   let primaryFailure = false;
   let stopped: { readonly error: Error; readonly outcome: NodeOutcome } | undefined;
+  let closed = false;
   const invoke = (): Promise<MediaGenResult> => {
     invocation =
       retainWork === undefined
@@ -1491,10 +1491,11 @@ async function submitGenerativeMedia(
       };
       throw stopped.error;
     }
-    onInvoke();
-    return invocation === undefined
-      ? generateMedia(request, key)
-      : generateMedia(request, key, invocation);
+    submission.entered = true;
+    return invokeMediaWithDispatch(provider, generateMedia, request, key, invocation, () => {
+      if (closed || submission.dispatched) throw new Error('media submission is no longer open');
+      submission.dispatched = true;
+    });
   };
   const captureResult = (
     result: MediaGenResult,
@@ -1538,6 +1539,7 @@ async function submitGenerativeMedia(
       return { kind: 'refused', outcome: stopped.outcome };
     throw captureProviderFailure(error);
   } finally {
+    closed = true;
     retireProviderInvocation(invocation, primaryFailure);
   }
 }
