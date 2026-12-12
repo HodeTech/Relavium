@@ -63,7 +63,12 @@ import {
   MANAGED_MACOS_MOUNT,
   openVerifiedMacosManagedAdmission,
 } from './macos-managed-attachment.js';
-import { exerciseManagedDispatch } from './macos-managed-dispatch.test-support.js';
+import {
+  checkManagedFixture,
+  exerciseManagedDispatch,
+  managedGroupEvidence,
+  withManagedFixtureClose,
+} from './macos-managed-dispatch.test-support.js';
 import {
   prepareMacosManagedEnrollment,
   provisionMacosManagedCheckout,
@@ -1821,21 +1826,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     } catch (error) {
       failures.push(error);
     }
-    const [first] = failures;
-    if (failures.length === 1 && first instanceof Error) throw first;
-    if (failures.length !== 0)
-      throw new AggregateError(
-        failures,
-        failures
-          .map((error) =>
-            error instanceof MacosManagedAttachmentUnconfirmed
-              ? error.stage
-              : error instanceof Error
-                ? error.message
-                : 'unknown fixture error',
-          )
-          .join('\n'),
-      );
+    checkManagedFixture(failures);
   },
   120_000,
 );
@@ -1856,7 +1847,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         env: { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C', GIT_CONFIG_NOSYSTEM: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
       }).trim();
-    try {
+    const exerciseEnrollment = async () => {
       await mkdir(home, { mode: 0o700 });
       await mkdir(source, { mode: 0o700 });
       await mkdir(mount, { mode: 0o700 });
@@ -2026,9 +2017,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           native,
           signal,
         );
-        let reportedFailure: unknown;
-        try {
-          await attachment.withAttachment(async (owned) => {
+        const useAttachment = () =>
+          attachment.withAttachment(async (owned) => {
             const checkout = join(mount, 'checkout');
             expect(await readFile(join(checkout, 'example.txt'), 'utf8')).toBe(
               'verified contents\n',
@@ -2098,7 +2088,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               },
               new Set(['seatbelt']),
             );
-            try {
+            const checkCommands = async () => {
               const detected = await confinement.detect(signal);
               if (detected.kind !== 'active')
                 throw new Error(
@@ -2123,8 +2113,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               let preparationFailure: unknown;
               let readonlyScratch: string | undefined;
               let createReadonlyScratch = false;
+              const group = managedGroupEvidence();
               const processHost = createNodeProcessCapability({
                 workspaceDir: checkout,
+                nativeProcesses: createNativeProcessController(undefined, group.ports),
                 confinement: {
                   ...confinement,
                   wrap: async (...arguments_) => {
@@ -2698,18 +2690,17 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               createReadonlyScratch = false;
               if (readonlyScratch === undefined) throw new Error('Expected read-only fixture.');
               await expect(lstat(readonlyScratch)).rejects.toMatchObject({ code: 'ENOENT' });
-              const measure = async (kind: 'release' | 'require') => {
-                const started = performance.now();
-                expect(await control.dispatch(signal, { kind })).toMatchObject({ exitCode: 0 });
-                return performance.now() - started;
-              };
               const warmups = 20;
               const pairs = 200;
+              const measure = (kind: 'release' | 'require', index: number) =>
+                group.measure(kind, index, warmups, async () => {
+                  expect(await control.dispatch(signal, { kind })).toMatchObject({ exitCode: 0 });
+                });
               const warm: number[] = [];
               for (let index = 0; index < warmups + pairs; index++) {
                 const confinedFirst = index % 2 !== 0;
-                const first = await measure(confinedFirst ? 'require' : 'release');
-                const second = await measure(confinedFirst ? 'release' : 'require');
+                const first = await measure(confinedFirst ? 'require' : 'release', index);
+                const second = await measure(confinedFirst ? 'release' : 'require', index);
                 if (index >= warmups) warm.push(confinedFirst ? first - second : second - first);
               }
               console.log(
@@ -2738,24 +2729,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 boot: randomUUID(),
                 phase: 'owned',
               };
-            } catch (cause) {
-              reportedFailure = cause;
-              console.error(
-                'Managed checkout fixture failed before closing the command host.',
-                cause,
-              );
-              throw cause;
-            } finally {
-              await confinement.close();
-            }
+            };
+            await withManagedFixtureClose(checkCommands, () => confinement.close());
           });
-        } catch (cause) {
-          if (cause !== reportedFailure)
-            console.error('Managed checkout fixture could not close the command host.', cause);
-          throw cause;
-        } finally {
-          await attachment.close();
-        }
+        await withManagedFixtureClose(useAttachment, () => attachment.close());
         const detached = await record.readAttachment();
         if (detached?.phase !== 'detached' || detached.facts.commandView?.phase !== 'released')
           throw new Error('Expected the released managed view in the detached receipt.');
@@ -2833,8 +2810,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           },
         });
         const reopened = await attachEnrolledMacosProject(record, native, signal);
-        try {
-          await reopened.withAttachment(async () => {
+        const checkRecovery = () =>
+          reopened.withAttachment(async () => {
             await expect(lstat(join(mount, recoveryCase.name))).rejects.toMatchObject({
               code: 'ENOENT',
             });
@@ -2843,16 +2820,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               facts: { commandView: { operation: recoveryCase.operation, phase: 'released' } },
             });
           });
-        } finally {
-          await reopened.close();
-        }
+        await withManagedFixtureClose(checkRecovery, () => reopened.close());
       });
-    } finally {
+    };
+    await withManagedFixtureClose(exerciseEnrollment, async () => {
       const current = await lstat(mount, { bigint: true }).catch(() => undefined);
       const parent = await lstat(root, { bigint: true });
       if (current !== undefined && current.dev === parent.dev)
         await rm(root, { recursive: true, force: true });
-    }
+    });
   },
   105_000,
 );
