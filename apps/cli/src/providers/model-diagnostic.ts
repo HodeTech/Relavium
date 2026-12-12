@@ -193,6 +193,29 @@ function failure(record: AttemptRecord) {
   return undefined;
 }
 
+/** Registration is synchronous. Preserve the exact return value (including a pending
+ * promise) and distinguish an owner refusal from a throw inside the admitted work. */
+function registerDiagnosticWork<T>(
+  register: (start: () => T) => T,
+  start: () => T,
+  onRefusal: (cause: unknown) => void,
+): T {
+  let producerFault: { cause: unknown } | undefined;
+  try {
+    return register(() => {
+      try {
+        return start();
+      } catch (cause) {
+        producerFault = { cause };
+        throw cause;
+      }
+    });
+  } catch (cause) {
+    if (producerFault === undefined || !Object.is(producerFault.cause, cause)) onRefusal(cause);
+    throw cause;
+  }
+}
+
 /** One synthetic operation. The chain owns the physical send and retains its late producer.
  * A late receipt can close a pending row but cannot resume the command or start another call. */
 export async function runNativeCheck(
@@ -232,6 +255,9 @@ export async function runNativeCheck(
   let settled = false;
   let timedOut = false;
   let ownershipFault: { cause: unknown } | undefined;
+  const onRefusal = (cause: unknown) => {
+    ownershipFault ??= { cause };
+  };
   let missingKey = false;
   let refused = false;
   const record = (attempt: AttemptRecord) => {
@@ -288,18 +314,8 @@ export async function runNativeCheck(
     ...(work === undefined
       ? {}
       : {
-          retainWork: <T>(factory: () => Promise<T>) => {
-            // Only synchronous admission failure belongs to the lifetime owner.
-            // An asynchronous rejection belongs to the admitted diagnostic.
-            let retained: Promise<T>;
-            try {
-              retained = work.work.retainWork(factory);
-            } catch (cause) {
-              ownershipFault = { cause };
-              throw cause;
-            }
-            return retained;
-          },
+          retainWork: <T>(factory: () => Promise<T>) =>
+            registerDiagnosticWork((start) => work.work.retainWork(start), factory, onRefusal),
         }),
     beginUsageInvocation: () =>
       Promise.resolve({ producerId: id, ordinal: 1, dispatchId: id, round: 0, chainAttempt: 1 }),
@@ -307,7 +323,7 @@ export async function runNativeCheck(
       try {
         work?.assertAdmitting();
       } catch (cause) {
-        ownershipFault = { cause };
+        onRefusal(cause);
         throw cause;
       }
       if (

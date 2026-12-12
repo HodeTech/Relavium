@@ -153,13 +153,38 @@ describe('scripted doctor and consented diagnostics', () => {
     expect(generate).toHaveBeenCalledWith(expect.anything(), TEST_KEY, expect.anything());
   });
 
-  it('redacts the key from a failing-ping detail', async () => {
-    const generate = vi.fn().mockRejectedValue(new Error(`401 unauthorized for ${TEST_KEY}`));
+  it('propagates an owner refusing registration before the provider can run', async () => {
+    const refused = new Error('owner closed');
+    const generate = vi.fn().mockResolvedValue(pong);
+    const probe = consentedProbe({
+      resolver: resolverWith({ anthropic: fakeProvider(generate) }, { anthropic: TEST_KEY }),
+      candidateIds: ['anthropic'],
+      workOwner: {
+        signal: new AbortController().signal,
+        assertAdmitting: () => undefined,
+        work: {
+          retainWork: () => {
+            throw refused;
+          },
+        },
+      },
+    });
+    await expect(probe()).rejects.toBe(refused);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it.each(['throw', 'reject'])('keeps a provider %s in the redacted diagnostic', async (mode) => {
+    const fault = new Error(`401 unauthorized for ${TEST_KEY}`);
+    const generate = vi.fn(() => {
+      if (mode === 'throw') throw fault;
+      return Promise.reject(fault);
+    });
     const probe = consentedProbe({
       resolver: resolverWith({ anthropic: fakeProvider(generate) }, { anthropic: TEST_KEY }),
       candidateIds: ['anthropic'],
     });
     const [check] = await probe();
+    expect(generate).toHaveBeenCalledOnce();
     expect(check?.status).toBe('fail');
     expect(check?.detail).not.toContain(TEST_KEY);
     expect(check?.detail).toContain('may have run');
