@@ -378,7 +378,7 @@ it
   }
 });
 
-it.each(['approved', 'missing', 'cancelled'] as const)(
+it.each(['approved', 'missing', 'cancelled', 'unlisted'] as const)(
   'reviews only a generated environment source without portable keychain support (%s)',
   async (outcome) => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-env-setup-'));
@@ -396,6 +396,7 @@ it.each(['approved', 'missing', 'cancelled'] as const)(
     const providers = createProviderResolver(env, undefined, {
       reviewedRoutes: { home, cwd: home },
     });
+    const saved: string[] = [];
     const setup = createPortableProviderSetup({
       db: opened.db,
       home,
@@ -404,7 +405,14 @@ it.each(['approved', 'missing', 'cancelled'] as const)(
       env,
       providers,
       size: () => ({ cols: 80, rows: 24 }),
-      writeDefault: () => Promise.reject(new Error('Unexpected default')),
+      writeDefault: (model, provider, admit, deployment) => {
+        const result = prepareGlobalPreferences(
+          { defaultModel: model, defaultProvider: provider, defaultDeployment: deployment },
+          home,
+        ).publish(admit);
+        saved.push(model);
+        return Promise.resolve({ kind: 'saved', durability: result.durability });
+      },
     });
     const prompts: string[] = [];
     const flow: NativePromptFlow = {
@@ -419,16 +427,24 @@ it.each(['approved', 'missing', 'cancelled'] as const)(
       pick: () => Promise.resolve(prompts.length === 0 ? 'evren' : NATIVE_PROMPT_BACK),
       select: ({ message, options, details, initialValue }) => {
         prompts.push(message);
-        expect(details?.join(' ')).not.toContain('fixture-transient-key');
+        expect(details?.join(' ') ?? '').not.toContain('fixture-transient-key');
         if (message === 'Connect to EVREN?') {
           expect(options[0]?.label).toBe('Review environment key');
           return Promise.resolve('continue');
         }
-        if (message === 'EVREN account checked') return Promise.resolve('done');
+        if (message === 'EVREN account checked') return Promise.resolve('model');
+        if (message === 'Choose the default for new chats') {
+          expect(options.map(({ value }) => value)).toEqual(['deepseek-v4.1-flash']);
+          return Promise.resolve(outcome === 'unlisted' ? 'glm-5.3' : 'deepseek-v4.1-flash');
+        }
+        if (message === 'Use evren / deepseek-v4.1-flash for new chats?')
+          return Promise.resolve('use');
         expect(details).toContain(name);
         expect(initialValue).toBe('back');
         expect(options.some(({ value }) => value === 'approve')).toBe(outcome !== 'missing');
-        return Promise.resolve(outcome === 'approved' ? 'approve' : 'back');
+        return Promise.resolve(
+          outcome === 'approved' || outcome === 'unlisted' ? 'approve' : 'back',
+        );
       },
     };
     try {
@@ -439,7 +455,8 @@ it.each(['approved', 'missing', 'cancelled'] as const)(
         assertAdmitting: () => signal.throwIfAborted(),
       });
       const approval = createProviderDraftStore(opened.db).inspect('evren', 'default')?.approval;
-      if (outcome !== 'approved') {
+      expect(saved).toEqual(outcome === 'approved' ? ['deepseek-v4.1-flash'] : []);
+      if (outcome !== 'approved' && outcome !== 'unlisted') {
         expect(approval).toBeUndefined();
         expect(check).not.toHaveBeenCalled();
         return;
@@ -1048,14 +1065,15 @@ it
   }
 });
 
-it.skipIf(process.platform === 'win32')(
-  'offers every published provider and routes a built-in through its native setup',
-  async () => {
+it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as const)(
+  'restores the directory after %s from a pending offer and opens native setup',
+  async (back) => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-all-providers-'));
     const opened = openSessionStore(home);
     const signal = new AbortController().signal;
     try {
       const entries = localCatalogDirectory().filter(({ publishedModels }) => publishedModels > 0);
+      let reviewed = false;
       const flow: NativePromptFlow = {
         begin: () => signal,
         end: () => Promise.resolve(),
@@ -1065,8 +1083,22 @@ it.skipIf(process.platform === 'win32')(
         confirm: () => Promise.reject(new Error('Unexpected confirmation')),
         text: () => Promise.reject(new Error('Unexpected manual entry')),
         password: () => Promise.reject(new Error('Native setup owns its key field')),
-        select: () => Promise.reject(new Error('Native setup owns its steps')),
-        pick: async ({ load }) => {
+        select: ({ details, options }) => {
+          expect(reviewed).toBe(false);
+          expect(details?.join(' ')).toContain('awaiting an approved catalog release');
+          expect(options).toEqual([{ value: 'back', label: 'Back to providers' }]);
+          reviewed = true;
+          return Promise.resolve(back);
+        },
+        pick: async ({ load, initialQuery }) => {
+          if (reviewed) {
+            expect(initialQuery).toBe('openr');
+            expect(await load('openr', false, signal)).toMatchObject({
+              position: { page: 1, value: 'openrouter' },
+            });
+            await load('openai', false, signal);
+            return 'openai';
+          }
           const listed = [];
           let page = await load('', false, signal);
           while ('options' in page) {
@@ -1110,7 +1142,8 @@ it.skipIf(process.platform === 'win32')(
             );
             expect(definition?.base_url).toMatch(/^https:\/\//u);
           }
-          return 'openai';
+          await load('openr', false, signal);
+          return 'openrouter';
         },
       };
       const setup = createPortableProviderSetup({

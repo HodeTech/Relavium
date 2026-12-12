@@ -66,6 +66,37 @@ const formOf = (rig: ReturnType<typeof modelsRig>): PopupForm => {
 };
 
 describe('operator and project model scopes', () => {
+  it('offers only writable scopes after a protected project choice is cleared', () => {
+    const fake = fakeModels({ scope: 'home' });
+    const rig = modelsRig({
+      ...fake.member,
+      readDefaults: () => ({
+        effective: {
+          current: GRADED,
+          provider: 'anthropic',
+          effort: 'medium',
+          deployment: undefined,
+        },
+        operator: {
+          modelId: GRADED,
+          provider: 'anthropic',
+          reasoningEffort: 'medium',
+          deployment: undefined,
+        },
+        project: undefined,
+        notesForNewChats: false,
+      }),
+      saveProjectDefault: () => true,
+      useNext: () => true,
+    });
+    rig.open();
+    rig.settle();
+    rig.press('', ENTER);
+    const scopes = formOf(rig).radio?.options.map(({ label }) => label);
+    expect(scopes).toContain('Next chat only');
+    expect(scopes).not.toContain('This project');
+  });
+
   it('checks even a project default hidden behind a one-shot choice', async () => {
     const fake = fakeModels({ scope: 'home' });
     const saveProjectDefault = vi.fn(() => true);

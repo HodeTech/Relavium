@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadResolvedConfig } from '../config/load.js';
-import { readProjectModelDefault } from '../config/project-model-default.js';
+import { createModelSelectionStore } from '@relavium/db';
+import { projectModelKey, readProjectModelDefault } from '../config/project-model-default.js';
+import { openSessionStore } from '../history/session-open.js';
 import { captureIo } from '../test-support.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
 import type { CommandInput } from './input.js';
@@ -81,6 +83,22 @@ describe('headless model management', () => {
       code: 0,
       result: { inherited: true },
     });
+  });
+  it('keeps a cleared protected revision distinct from a missing project identity', async () => {
+    const ownerId = projectModelKey(cwd, home);
+    if (!ownerId) throw new Error('Missing project identity');
+    const opened = openSessionStore(home);
+    try {
+      createModelSelectionStore(opened.db).compareAndSet({ scope: 'project', ownerId }, 0, null);
+    } finally {
+      opened.close();
+    }
+    for (const choice of ['openai/gpt-5', 'inherit']) {
+      expect(await run('models.default', [choice], { scope: 'project' })).toMatchObject({
+        code: 2,
+        result: { status: 'refused', reason: 'invalid_preference' },
+      });
+    }
   });
   it.each(['user', 'project'])(
     'rejects an incompatible official tool protocol for the %s default',

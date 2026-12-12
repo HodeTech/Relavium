@@ -68,9 +68,9 @@ async function changePreference(
       try {
         owned.commandLifetime?.work.assertAdmitting();
         if (!createModelPickerPreferenceStore(db).clearProject(key))
-          throw new CliError(
-            'invalid_invocation',
-            'Review the protected project selection before clearing this default.',
+          throw new ModelPreferenceRefusal(
+            'invalid_preference',
+            'Use a compatible version to review the protected project selection before clearing this default.',
           );
         if (owned.global.json)
           writeRecordLines(owned.io, [
@@ -214,8 +214,13 @@ async function changePreference(
         };
         if (scope === 'project') {
           const key = projectModelKey(owned.global.cwd, config.homeDir);
-          if (key === undefined || !preferences.setProject(key, selection))
+          if (key === undefined)
             throw new CliError('invalid_invocation', 'Could not confirm this project identity.');
+          if (!preferences.setProject(key, selection))
+            throw new ModelPreferenceRefusal(
+              'invalid_preference',
+              'Could not save this project default. Use a compatible version to review the protected project selection.',
+            );
         } else {
           prepareGlobalPreferences(
             {

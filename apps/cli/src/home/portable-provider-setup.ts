@@ -802,7 +802,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     id: string,
     ui: PortableProviderPrompt,
     updateRoute?: string,
-  ): Promise<ProviderDefinitionV1 | CatalogBuiltInSetup | undefined> => {
+  ): Promise<
+    ProviderDefinitionV1 | CatalogBuiltInSetup | typeof NATIVE_PROMPT_BACK | undefined
+  > => {
     const offers = await readOffers(ui.signal);
     ui.assertAdmitting();
     const definition = catalogDefinition(offers, id);
@@ -926,7 +928,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui.flow.note('This provider has no connection offer in the current catalog.');
       return undefined;
     }
-    await ui.prompt.select({
+    const choice = await ui.prompt.select({
       message: row.name,
       details: [
         row.publishedModels === 0
@@ -941,7 +943,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       initialValue: 'back',
       escape: 'back',
     });
-    return undefined;
+    return !ui.signal.aborted && (choice === NATIVE_PROMPT_BACK || choice === 'back')
+      ? NATIVE_PROMPT_BACK
+      : undefined;
   };
 
   const browseCatalog = async (
@@ -1377,7 +1381,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
   };
 
-  const runnableChatModels = (draft: ProviderDraft, route: string, db: Db = ports.db) => {
+  const runnableChatModels = (
+    draft: ProviderDraft,
+    route: string,
+    db: Db = ports.db,
+    confirmedIds?: ReadonlySet<string>,
+  ) => {
     const now = ports.now();
     const requiresVerifiedPricing = ports.requiresVerifiedPricing?.() === true;
     const inspection = ports.providers.inspectReviewedRoute?.(draft.definition.id, route);
@@ -1397,6 +1406,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       draft.definition.models?.filter((model) => {
         if (
           (model.route ?? 'default') !== route ||
+          confirmedIds?.has(model.id) === false ||
           publishedIds?.has(model.id) === false ||
           (accountModels !== undefined && !accountModels.has(model.id)) ||
           !hasPortableChatProfile(draft.definition, model, now) ||
@@ -1423,7 +1433,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     provider: string,
     route: string,
     ui: PortableProviderPrompt,
-    expected?: SetupConnection,
+    expected?: SetupConnection & { readonly confirmedIds: ReadonlySet<string> },
   ): Promise<OnboardingDefaultResult | undefined> => {
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
     if (draft === undefined || containsCredentialText(draft.definition)) return undefined;
@@ -1445,7 +1455,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui.flow.note(CONNECTION_CHANGED);
       return undefined;
     }
-    const choices = runnableChatModels(draft, route);
+    // A complete environment account listing lives only in this setup flow.
+    // Keep it as an upper bound through the final write, even after a DB refresh.
+    const choices = runnableChatModels(draft, route, ports.db, expected?.confirmedIds);
     if (choices.length === 0) {
       ui.flow.note(
         'No model is ready for chat on this route. Open /models to see the missing requirements.',
@@ -1472,7 +1484,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           current.draftRevision === inspection.draftRevision &&
           current.definitionSha256 === inspection.definitionSha256 &&
           current.bindingRevision === inspection.bindingRevision &&
-          runnableChatModels(draft, route, db).some(({ id }) => id === selected.id) &&
+          runnableChatModels(draft, route, db, expected?.confirmedIds).some(
+            ({ id }) => id === selected.id,
+          ) &&
           providerModelAvailable(
             bindSessionModelDeployment(ports.providers, deployment),
             provider,
@@ -2077,9 +2091,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (updateRoute !== undefined) return { kind: 'account-setup', status: 'ready' };
     const confirmedIds = checked.kind === 'complete' ? checked.modelIds : undefined;
     const runnable =
-      confirmedIds === undefined
-        ? []
-        : runnableChatModels(draft, route).filter(({ id }) => confirmedIds.has(id));
+      confirmedIds === undefined ? [] : runnableChatModels(draft, route, ports.db, confirmedIds);
     const canChoose = runnable.length > 0;
     const next = await finishPrompt.select({
       message:
@@ -2115,7 +2127,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             provider,
             route,
             { ...ui, prompt: finishPrompt },
-            { ...reviewed, keyBindingRevision: keyRevision },
+            { ...reviewed, keyBindingRevision: keyRevision, confirmedIds: checked.modelIds },
           )
         : undefined;
     return {
@@ -2269,7 +2281,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       }
       if (route === '\u0000reconnect') {
         const selected = await connectFromCatalog(provider, ui);
-        if (selected === undefined) continue;
+        if (selected === undefined || selected === NATIVE_PROMPT_BACK) continue;
         if ('kind' in selected) return selected;
         const result = await connectReviewedAccount(selected, ui);
         if (result !== undefined) return result;
@@ -2339,6 +2351,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         previous = await browseCatalog(ui, previous);
         if (previous === undefined) return undefined;
         const provider = await connectFromCatalog(previous.id, ui);
+        if (provider === NATIVE_PROMPT_BACK) continue;
         if (provider === undefined || 'kind' in provider) return provider;
         let back = false;
         const result = await connectReviewedAccount(provider, ui, undefined, () => {
@@ -2446,7 +2459,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const openCatalogUpdate = (provider: string, route: string, ui: PortableProviderPrompt) =>
     safe(async () => {
       const offered = await connectFromCatalog(provider, ui, route);
-      if (offered === undefined || 'kind' in offered) return undefined;
+      if (offered === undefined || offered === NATIVE_PROMPT_BACK || 'kind' in offered)
+        return undefined;
       // The revision is already committed, even when the subsequent review is interrupted.
       try {
         const result = await connectReviewedAccount(offered, ui, route);

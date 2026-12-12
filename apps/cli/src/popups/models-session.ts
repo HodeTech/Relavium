@@ -130,6 +130,9 @@ function readScope(models: ModelsSettingsPort) {
       operator: defaults === undefined ? models.operatorDefault?.() : defaults.operator,
       hasOperator: defaults !== undefined || models.operatorDefault !== undefined,
       project: defaults?.project,
+      // A legacy surface can own its own writer. With a scope snapshot, require
+      // a writable identity even when the project currently inherits its model.
+      projectWritable: defaults === undefined || defaults.project !== undefined,
       scope: models.scope,
       toolFreeReseat: models.toolFreeReseat,
       connectionNeedsReapply: models.connectionNeedsReapply,
@@ -989,7 +992,9 @@ export function openModels(
           )),
       canSaveDefault: entry.toolRestriction === undefined && models.saveDefault !== undefined,
       canSaveProject:
-        entry.toolRestriction === undefined && models.saveProjectDefault !== undefined,
+        snapshot.projectWritable &&
+        entry.toolRestriction === undefined &&
+        models.saveProjectDefault !== undefined,
       canUseNext: entry.toolRestriction === undefined && models.useNext !== undefined,
       providerName: models.providerName,
       notesForThisChat: snapshot.notesForThisChat,
