@@ -1,13 +1,21 @@
 # Provider and model resolution
 
-- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Status**: Implemented on `development` for [MVP-9](../../roadmap/phases/mvp-9.md) within the activation limits below.
 - **Related**: [Provider identities and routes](../../decisions/0186-provider-identities-resolve-to-approved-routes.md), [spend and price basis](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [LLM provider seam](llm-provider-seam.md), [signed model catalog](signed-model-catalog.md).
 
 This contract owns identity, definition admission, resolution and the effective
 billing basis. [Agent YAML](../contracts/agent-yaml-spec.md) owns authored agent
 fields, [config](../contracts/config-spec.md) owns persisted preference keys,
 [database schema](database-schema.md) owns DDL, and the [event contract](../contracts/sse-event-schema.md)
-owns event serialization. Their implementation changes land with the owning unit.
+owns event serialization.
+
+**Activation limits.** The CLI supports built-in connections, packaged
+catalog proposals and explicitly reviewed operator definitions. Production
+signed publication remains unconfigured. Clauses about installed signed
+generations apply to clients with a qualified profile. See
+[signed catalog commands](../cli/commands.md#signed-catalog-commands).
+A description of a wire format or local reader does not enable execution
+through an unqualified adapter.
 
 ## Identity and lookup
 
@@ -69,11 +77,16 @@ project choice that this host cannot execute requires a compatible client.
 See [storage](database-schema.md) and the
 [transition matrix](../../roadmap/phases/mvp-9/provider-model-execution.md#reader-and-writer-transition).
 
-A local definition and a signed item sharing a slug keep separate origins.
-Even byte-identical publication cannot adopt the local approval. An
-unresolved conflict remains subject to retained signed scope and existing
-withdrawal restrictions after restart. An old unmarked local row requires
-origin review. No missing bundle proves a private registration.
+A draft retains its origin across review and restart. A bundled or signed
+catalog proposal is catalog-managed. An independent import or manually
+defined connection is operator-owned. Matching the ID or even the complete
+definition of an operator connection cannot transfer its review to a
+publisher. A catalog withdrawal applies within its scope to catalog-managed
+connections. An independent operator route does not inherit a withdrawal
+by slug alone. An older record with unresolved ownership needs review.
+The absence of a current bundle cannot establish private ownership.
+Inspect [connection state](../cli/provider-and-model-management.md#connection-state-and-focus)
+before reconnecting.
 
 ## Definition contract
 
@@ -97,13 +110,15 @@ before activation. Route normalization and approval belong to the host.
 
 ### File and field representation
 
-File paths proposed by the CLI are `~/.relavium/providers/<id>.toml` or
-`<id>.yaml`. Scaffolding emits TOML by default. Both extensions map to the
-same data. Explicit imports can read another operator-selected path.
-Discovery of operator files rejects symlinks, non-regular files and unsafe
-ownership according to the existing config reader/writer floor. Reject an id
-claimed by two operator files, including the same stem with both extensions.
-Project paths present import candidates only upon an explicit action.
+The CLI reads a single explicitly selected `.toml`, `.yaml` or `.yml`
+file through its bounded configuration reader. It resolves relative paths
+from the working directory. The definition’s `id` supplies the provider
+identity independently of the filename. `provider init` writes TOML to
+stdout by default. See the [import and replacement commands](../cli/commands.md#arguments-and-local-policy).
+
+There is no automatic scan of `~/.relavium/providers/` or project folders.
+Editing a file does not update a saved definition. Import the new revision
+explicitly, then review its destination and credential source again.
 
 Accept UTF-8 up to 256 KiB with maximum depth 12, up to 16 routes including the implicit default, 500 authored
 models, 64 scoped profile overrides and 32 bounded discovery field mappings.
@@ -115,7 +130,7 @@ Paths, label strings and model data are byte-bounded after decoding as well.
 
 | Field | v1 input and rule |
 |---|---|
-| `schema_version`, `id`, `name` | Required. Version is integer 1. Use the [provider id rules](#identity-and-lookup) and a nonempty visible name of at most 128 UTF-8 bytes. File discovery requires stem and id equality. |
+| `schema_version`, `id`, `name` | Required. Version is integer 1. Use the [provider id rules](#identity-and-lookup) and a nonempty visible name of at most 128 UTF-8 bytes. |
 | `protocol`, `base_url`, `[auth]` | Required default route. `protocol` is one of the four named protocols. `base_url` is an absolute URL of at most 2,048 bytes, normalized by the host. Auth accepts exactly `mode`, one of `bearer`, `x-api-key`, `api-key`, `x-goog-api-key` or `none`. Gemini's native auth stays in its built-in adapter. `none` needs a qualified local route. A provider file expresses an auth mode. The host chooses credential custody. |
 | `description`, `[links]`, `[operator]` | Optional. Description up to 2 KiB. Link keys are `docs`, `signup`, `terms`, `pricing`, each a validated public HTTPS URL without user information, a query or a fragment. Operator keys `name`, `type`, `region`, `data_use_note` carry bounded statements. `type` is `company`, `public_sector`, `nonprofit`, `individual` or `unknown`. Signed curation links sourced claims to an evidence id. An operator file's statements are labeled local unless matched to independently qualified evidence. |
 | `preset`, `[compat]` | Optional versioned preset id and typed overlay. An absent preset chooses the safe preset for the given protocol. The [profile reference](provider-protocol-profiles.md) enumerates keys, values and merge semantics. |
@@ -167,6 +182,13 @@ shape = "openai-data"
 [[models]]
 id = "example/chat-v1"
 kind = "chat"
+
+[models.limits]
+context_tokens = 32768
+max_output_tokens = 4096
+
+[models.capabilities]
+streaming = true
 ```
 
 ```yaml
@@ -183,6 +205,11 @@ discovery:
 models:
   - id: example/chat-v1
     kind: chat
+    limits:
+      context_tokens: 32768
+      max_output_tokens: 4096
+    capabilities:
+      streaming: true
 ```
 
 A static-only definition can leave out discovery. The on-screen and machine
@@ -207,21 +234,26 @@ with at most 8 segments. Apply compatible type and range validation. Preserve
 case in raw model ids. A discovered price is evidence for an explicit price
 review, never a price-authority field.
 
-Cache by provider UUID, route identity and credential binding revision.
-Regular background refresh has a 24-hour TTL. Deduplicate by identity and
-use at most three provider refreshes concurrently. Bound a refresh to ten
-pages, 5,000 rows, 2 MiB decoded per page and 10 seconds overall. Treat
-`401/403`, throttling, duplicated pagination tokens, malformed/partial lists,
-unexpected empty lists and cancellation as non-authoritative. Preserve the
-last complete list and a redacted reason. A vetted complete empty list may
-mark entries inactive if the adapter can prove that response means zero models.
-Portable profiles accept a schema-valid terminal response containing zero model
-records. A missing inventory field or malformed response is inconclusive. A custom
-route with an operator-provisioned environment credential returns listing
-evidence for the invocation. Durable account observations require a versioned
-keychain binding or an explicitly approved no-key loopback route.
-Apply a complete batch atomically and retain manual entries, previous
-historical rows, overrides, visibility and aliases.
+An explicit reviewed listing is scoped to the provider UUID, route and
+credential binding revision. The CLI runs at most three concurrent account
+checks and limits a portable listing to ten pages, 5,000 rows, 2 MiB decoded
+per page and 10 seconds overall. A complete page requires HTTP 200,
+`application/json`, the declared collection and conclusive pagination for
+the selected profile. HTTP 206, `Content-Range`, `Link`, unsupported continuation
+indicators, repeated cursors, authentication failures, throttling and aborted
+requests leave the last complete batch intact. A schema-valid terminal list
+can be empty. A missing collection cannot confirm an empty account.
+
+Only a complete, current `provider refresh` result for a keychain binding
+or approved no-key loopback connection can replace its durable observation.
+An environment-source listing and `provider test` on a custom ID are
+invocation-only. Order durable refreshes by start within the same binding
+so a late result cannot overwrite a newer completed check. Apply the batch
+atomically and retain manual declarations, prices, visibility and aliases.
+A prior filtered result can exclude only IDs it covered. A built-in listing
+can confirm a returned ID but leaves omitted IDs unverified. See the
+[native discovery contract](llm-provider-seam.md#model-discovery--the-listmodels-capability-adr-0064).
+
 Refreshing a model list leaves the connection definition untouched. Check
 that the adapter still addresses the registered endpoint before discovery,
 then check the registration again in the same write transaction as the
@@ -252,7 +284,7 @@ For a portable route, the host checks the exact registry, policy and binding
 under a short SQLite write fence and starts the validated native connection
 within that fence. Replacement or revocation blocks new admissions. Native
 work already admitted keeps its existing lifetime and accounting ownership.
-Provider and route withdrawals from verified catalog trust remain in force during
+Applicable catalog provider and route withdrawals remain in force during
 account discovery and catalog setup even if the selected bundle cannot be read.
 
 Public endpoints require certificate-validated HTTPS. Local support is an
@@ -308,7 +340,7 @@ UUID when it first records or reconfirms an admitted review. The UUID stays
 the same across later drafts and route revisions. A registry awaiting migration
 keeps existing drafts and approvals readable. Re-import the definition to
 apply the migration before recording or reconfirming an approval. The
-[database contract](database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
+[database contract](database-schema.md#mvp-9-provider-catalog-and-spend-persistence)
 owns its persistence.
 
 For a route approved with the OS keychain source, the host can record a
@@ -341,10 +373,15 @@ commits before keychain deletion. A stop after commit keeps the outcome and
 reports pending cleanup when the output is still deliverable. Local
 inspection reads recorded authority and custody without retrieving a key.
 
-The CLI admits keychain custody on verified local APFS and the qualified
+For these reviewed routes the CLI admits keychain custody on verified local APFS and the qualified
 Linux storage profiles. Windows needs native registry ACL verification
 before this custody path can be enabled. Offline route review remains
-available according to the platform rules below.
+available according to the platform rules below. On a profile without
+reviewed key storage, Home can present the generated environment source
+for an authenticated HTTPS route. It requires a present credential and
+explicit approval. Such a route appears in the picker while that source
+is available. A keyless local connection needs neither source. Built-in
+key storage follows its separate [credential-source contract](../contracts/config-spec.md#proposed-standard-environment-key-consent--mvp-2).
 
 Built-ins keep their existing standard environment consent and precedence
 on their official routes. For a custom binding select the source explicitly:
@@ -477,15 +514,16 @@ diagnostic before networking.
 | Field | Authority and result |
 |---|---|
 | Route and behavior | Built-in protocol and auth guardrails or the operator-approved definition. A discovered value may suggest a supported setting for review. Unknown required behavior disables that route with a compatibility reason. |
-| Account availability | Explicit provider evidence for that approved credential/route. A complete success can mark a model absent. Timeouts, 401/403, throttles and aborted pagination keep the prior list with a reason. Manual entries and historical references survive discovery. |
+| Account availability | Explicit provider evidence for that approved credential/route. A complete reviewed listing can mark an in-scope model absent. A native omission leaves access unchecked. Timeouts, 401/403, throttles and aborted pagination keep the prior list with a reason. Manual entries and historical references survive discovery. |
 | Capabilities and limits | Resolve operator constraints, organization restrictions, verified probe evidence, bounded provider discovery and signed metadata field by field. Unknown stays unknown. A credible restrictive limit wins for a wire request and a conservative upper bound wins for an estimate. A file or probe cannot promote an unverified feature to an automatic execution grant. |
 | Pricing | Use explicit operator rates with a visible divergence and subject to organization policy, then applicable organization rates, then admitted signed rates for the resolved deployment. A provider's live discovery price may be shown as evidence for reviewed import. Keep all relevant counters, currency, source, observed date and effective date. |
 | Display and lifecycle | Keep operator aliases and visibility above signed information and discovery. Choose a documented earliest retirement when sources disagree. Retired models remain explainable and get a replacement suggestion where evidenced. Switching is an explicit user action. |
 
 The effective view distinguishes selected, available, priced, eligible and verified.
 It includes separate timestamps for signed metadata and account discovery.
-Qualification for the reviewer applies its existing operator-choice and same-provider
-rule against the exact approved route. A workflow, fallback or resume cannot infer
+The [reviewer](../contracts/config-spec.md#reviewer) additionally requires the official
+endpoint of a built-in provider and an eligible operator choice on that
+same provider. A workflow, fallback or resume cannot infer
 a new recipient from a stale alias. Conflicting values and missing data are
 inspectable through the same explanation service used by the GUI projection and CLI.
 
@@ -495,7 +533,7 @@ inspectable through the same explanation service used by the GUI projection and 
 |---|---|
 | Authored workflow or `--agent` | Use the authored provider/model pair, or the next explicit entry under the existing fallback policy. Unavailable entries report the authored location and applicable repair. |
 | Reopen existing chat | Restore the recorded selection, then revalidate against the current admitted route and spending policies. Change it only through a successful reseat. An unavailable saved selection opens the repair flow. |
-| Fresh chat or one-shot | Use an explicit invocation selection first, then an admitted local project default, operator chat default, operator general default, or a key-aware qualified starter. A stale explicit preference presents a repair. Advancing to a different provider is a deliberate choice. |
+| Fresh chat or one-shot | Use an explicit invocation selection first, then the operator’s local project choice, the resolved project/workspace `[chat]` default, the operator’s global preference, or a key-aware starter. A stale explicit preference presents a repair. Advancing to a different provider is a deliberate choice. |
 | Reviewer | Resolve the selected reviewer with the existing same-provider rule and independent route, price and feature eligibility. Where it is unavailable, follow the reviewer entry point's explicit recovery. |
 
 Retain legacy chat flags and operator defaults where they identify one eligible
@@ -541,7 +579,11 @@ at most 12 fractional digits and the meter's accepted range. Limit a rate
 record to 16 tiers, 16 time rules and 12 meters. Bound its intermediate
 integer products to a 256-bit unsigned range and return only checked
 safe integer amounts. Existing USD CLI flags keep their documented
-8-decimal input rule and normalize into this wire representation.
+8-decimal input rule in the built-in pricing store. The
+[reviewed route command](../cli/commands.md#pricing-an-approved-route)
+uses the record below. A valid record alone does not qualify a tariff for
+execution. The CLI’s reviewed text path requires input and output meters
+and does not admit a schedule with a distinct `cache_write_tokens` rate.
 
 ```json
 {

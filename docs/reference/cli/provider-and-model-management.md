@@ -1,6 +1,6 @@
 # Provider and model management
 
-- **Status**: Implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). The plan records production catalog qualification.
+- **Status**: Implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). The shipped roster is available offline. Production signed updates are disabled pending qualification.
 - **Related**: [Home](home.md), [surface language](surface-language.md), [accessibility](accessibility.md), [settings](settings.md), [provider and model resolution](../shared-core/provider-and-model-resolution.md), [signed catalog](../shared-core/signed-model-catalog.md).
 
 ## Entry points
@@ -17,9 +17,9 @@ operations through the [command reference](commands.md#mvp-9-provider-model-and-
 |---|---|---|
 | First run | Pick a curated provider, add a known URL, import a reviewed file or skip. Local runtime setup is an explicit entry. | A ready connection and chosen model, an inactive draft, or a skipped state with a recoverable entry on the Home. |
 | `/providers` on the Home | Review connection health. Add, test, change key, rebind, refresh this account's models, inspect availability and price scope, disable, remove, or export. | Updated provider state and a concrete action. In chat, the active model changes through the chooser at a safe boundary. |
-| `/models` on the Home | Search, filter, favorite, hide, alias, inspect, add a model manually, select a default or use for the next chat. | The chosen scope and model. Existing run/session state remains inspectable. |
+| `/models` on the Home | Search, filter, favorite, hide, alias, inspect, select a default or use for the next chat. Add a manual ID through `/providers` on an operator-defined connection. | The chosen scope and model. Existing run/session state remains inspectable. |
 | `/models` in a chat | Choose this chat's model and see history/context implications before reseat. | An announced model change after the current turn, or the original selection when cancelled or refused. |
-| `/settings → Catalog` | Status, update, changes, freshness policy, explicit pin/import, restore and export choices. `/doctor` gives a short route back to these actions. | The installed or retained generation and a concise reason. |
+| `/settings → Catalog` | Read local status. Signed operations require a qualified trust profile. | The installed or retained generation and a concise reason. |
 | Shell/CI | Script validation, explicit update, qualification, checkout-independent model refs or diagnostics. | Existing machine contract plus versioned, content-free diagnostics for new invocations. |
 
 In model details, streaming and tool calling are shown as verified,
@@ -29,7 +29,9 @@ recipient, authentication and request profile match. The existing connection
 and credential stay in place. Tool grants, mode, spending rules and approval
 checks still apply to each action. When no reasoning effort tier is verified,
 chat uses the provider's default. In an active chat, `/doctor` reports the
-connection capabilities separately from reviewer eligibility.
+connection capabilities separately from [reviewer eligibility](../contracts/config-spec.md#reviewer).
+The CLI reviewer needs an official built-in endpoint. Custom routes and
+unconfirmed endpoints leave the approval decision with the operator.
 
 If a connection recovers or its tool qualification changes while a chat is
 open, select the current model again in `/models` and apply it to **This
@@ -75,8 +77,7 @@ flowchart LR
    Report account authentication, model availability, synthetic generation and
    usage evidence as separate facts. If pricing policy bars a synthetic request,
    report the evidence collected and offer the applicable price or account
-   action. An extended adapter test is a deliberate follow-up action with
-   its own stated bounds.
+   action.
 4. **Finish.** Built-in setup ends with **Close**. An existing default
    stays selected. Home can save the starter as a default only if setup
    began with no usable connection and no saved default. It checks again
@@ -115,11 +116,13 @@ setup · chat verification pending** identifies a provider that can be
 configured while its models await chat qualification. Display-only
 entries say **Setup pending**. The shipped directory works offline. **Other connection
 options → Refresh the public catalog** explicitly reads the configured host.
+Pressing `Esc` during destination review returns to the catalog with the
+search and selected provider preserved.
 
 The catalog supplies provider definitions, model declarations and named routes.
 Before the signed profile is provisioned, the build includes setup proposals
 produced from reviewed publisher curation for the published directory. These
-proposals stage operator drafts. The public directory supplies display names
+proposals stage catalog-managed drafts in the local registry. The public directory supplies display names
 and counts. The four built-in providers use their native setup and adapters
 after selection from the catalog. A native save leaves access unchecked.
 Choose **Test a model** for a separate, potentially paid generation.
@@ -143,8 +146,16 @@ binding. Use a separately registered custom or local connection to maintain
 operator-defined models. Use `/models` to choose a model or apply local
 visibility and preference changes.
 
-Choose a provider and, if offered, the model group for your account. Review the
-supplied destination and enter the API key in the masked field. An account
+Choose a provider and, if offered, the model group for your account. Review
+the supplied destination. For keychain storage enter the API key in the
+masked field. Where reviewed key storage is unavailable, including Windows,
+Home offers **Review environment key** for authenticated HTTPS connections.
+Set the [generated variable](../shared-core/provider-and-model-resolution.md#binding-identity-and-credential-selection)
+in the launching environment, reopen Relavium and choose **Approve environment key**.
+This authorization is specific to the reviewed destination. The route appears
+in the picker only while its credential is available. Catalog-based tool
+qualification requires an interactive catalog connection with keychain
+custody. An environment binding does not supply that evidence. An account
 check runs when the route declares a model-listing endpoint. The final screen
 reports whether the key was saved or the account was checked. The check
 counts only declared models accessible to that credential. The result shows
@@ -164,8 +175,9 @@ the provider before sending again. See [billing admission](../shared-core/provid
 In `/models`, **Refresh the list** checks connected accounts that expose an
 approved model-list endpoint. The heading shows the latest completed check,
 and providers without a listing endpoint are identified separately. On a
-reviewed connection, a complete response is saved against the exact connection
-and credential revision. If a subsequent check fails, the last complete list
+reviewed keychain or keyless loopback connection, a complete response is
+saved against the exact connection and binding revision. Environment-source
+checks apply only to the current invocation. If a subsequent check fails, the last complete list
 remains available and the picker shows which connection needs attention.
 Reviewed connections order checks by their start within each binding.
 An earlier result cannot replace a later completed inventory. A superseded
@@ -174,16 +186,19 @@ covers the models declared on the approved route when it was collected.
 
 Native keychain checks retain the latest completed check for the local
 binding, including an empty list or a list containing only user-priced IDs.
-Changing the endpoint or starting a key replacement invalidates that
-evidence. If publication was interrupted, confirm the active credential
-again before relying on saved account checks. Environment credentials
+A first built-in key save and a rotation both mark the registration
+pending before updating the OS keychain. A pending change cannot authorize
+discovery or generation. Changing the endpoint or starting a key replacement
+invalidates prior evidence. If publication was interrupted, reconnect with
+the intended credential and refresh the account list. Environment credentials
 keep their observations within the invocation. A new process cannot infer
 a default from a previous environment account. An exact, visible historical
 ID can still be requested manually with an explicit provider and environment
 credential. This does not establish that the current account lists it.
 
-A private connection that shares a catalog ID needs a separate provider
-ID. In **Providers**, export the definition, change its ID, import it and
+A published name cannot turn an existing operator definition into a
+catalog connection. To keep both under separate IDs, or if the connection
+reports an origin conflict, assign the private definition a new ID. In **Providers**, export the definition, change its ID, import it and
 review the new destination. For older registrations with uncertain catalog
 ownership, review catalog setup and approve the new revision before use.
 The built-in adapters can confirm model IDs they have seen. An omitted ID
@@ -222,8 +237,8 @@ Escape from the key field returns to destination review. A rejected key offers
 before retrying a local custody failure. **Finish later** keeps the connection
 for a future check. Selecting a saved catalog connection allows a check with
 its current key or a deliberate replacement. An updated catalog definition
-requires a new review. A signed withdrawal stops approval, credential storage
-and account discovery. An intervening change to the key or connection requires
+requires a new review. An applicable signed withdrawal stops approval, credential storage
+and account discovery for the affected catalog connection. An intervening change to the key or connection requires
 another review before using the changed state. A native connection can select
 a published model through its existing qualified adapter. A published route
 or quoted tariff describes its own protocol and destination. The native
@@ -353,9 +368,9 @@ tokens.
  Destination    https://api.example.com/v1
  Key source     OS keychain
  Pricing        Metered · catalog estimate
- Check          Account and one short request with a test prompt
+ Check          Account model list only
  ───────────────────────────────────────────────────────────
- Ctrl+Y test   Ctrl+N cancel   Esc back
+ Review destination and credential source   Esc back
 ```
 
 ```text
@@ -370,13 +385,10 @@ tokens.
  ↑↓ move   Enter details   Esc close
 ```
 
-Use the existing popup conventions to move between filter and action rows. Enter
-opens details for the focused provider or model. The details actions retain
-the candidate identity if discovery updates the list. Show a single primary
-repair action for a blocked row, with further operations in the detail view. The
-connection sketch shows the data an approval sheet discloses when the system
-needs authorization for a new external recipient. It uses the sheet frame and
-wait clock specified by the surface language.
+Enter opens the focused connection’s actions or the selected model’s
+scope or availability view. The sketches illustrate content hierarchy.
+Use the action label on the current screen to confirm a change. A
+generation check has its own disclosure and can incur charges.
 
 ## Model picker and preferences
 
@@ -391,7 +403,7 @@ usable for text-only authored requests. The built-in chat advertises tools
 even on a greeting. Its picker shows the restriction before applying a choice,
 suggests a connected tool-capable alternative when verified and explains an
 empty result otherwise. The same check applies to new-chat defaults in
-`/providers`. A tool-free authored session can select the model for
+`/providers` and to both scopes of `relavium models default`. A tool-free authored session can select the model for
 `This chat` without writing a default. A local tool declaration alone
 does not qualify a suggested alternative. Tool calls [require Responses](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
 A tool request skips that candidate locally. If there is no usable authorized
@@ -404,12 +416,15 @@ for new chats. **Import a provider definition** accepts additional profiles
 and named routes within the available runtime support.
 
 **Use a custom HTTPS address** accepts
-Chat Completions or Responses over HTTPS. To add an unlisted model, open its
-provider and route, choose **Add model by ID**, and enter the exact ID plus
+Chat Completions or Responses over HTTPS. To add a new model to an
+operator-defined provider, open its route, choose **Add model by ID**
+and enter the exact ID plus
 the model's context and output limits. Confirm streaming support for chat.
 The shell `models add` accepts `--streaming` when the endpoint supports it.
-**Import an updated definition** replaces
-a saved draft after confirmation. A resulting revision requires fresh route
+For an existing model with incorrect limits, edit an exported definition
+and use **Import an updated definition** to replace the saved draft after
+confirmation. Built-in and catalog-managed providers use their published
+rosters. See the [connection runbook](../../runbooks/add-a-provider.md#check-availability-and-price-before-use). A resulting revision requires fresh route
 review and, for keychain routes, a new key binding before dispatch. **Export
 definition** writes a portable TOML or YAML file at a fresh path.
 
@@ -436,54 +451,17 @@ The model picker distinguishes matching upstream IDs on different routes.
 An active chat keeps its reviewed destination fingerprint over restart and
 uses the new destination only after the operator selects it again.
 
-- Open from the prepared local projection on the current or default model. Keep
-  focus by provider-qualified identity through refresh or filter, with a stable
-  nearest-row fallback when it disappears. The first frame is usable with cached
-  results. Provider fetch and public catalog fetch have separate actions and
-  independent status. A skipped automatic refresh keeps the current rows and
-  filter.
-- Search display name, exact model id, provider and alias. Exact qualified matches
-  rank first, followed by visible favorites, recent and stable local ranking.
-  Provide discoverable filters by provider, availability, reasoning, tools,
-  vision and pricing class. The default **Models** view shows the configured
-  connections' models, including rows that still need verification. To discover
-  an unconnected provider, use **Add from catalog** in `/providers`.
-- Model details show exact reference, approved route, account availability,
-  limits, features, verified/estimated/unknown price and its date, source,
-  lifecycle and why an action is disabled. Use compact facts on a row and
-  the detail pane for evidence. Label unsupported and unverified separately.
-- Allow hiding, favoriting, renaming a local alias, listing recent, adding a
-  manual id and restoring hidden entries. Keep favorites when a model is
-  temporarily unavailable. A retired model or unsupported protocol returns
-  the applicable history/explanation and replacement path. Catalog-only
-  models present a connect action.
-- Make scope explicit and display its origin. One-shot flags apply to that
-  invocation. Resumed sessions keep their stored selection. Explicit chat
-  reseat changes the live session after an eligible boundary. Authored
-  workflow and fallback references resolve as authored. Project and user
-  defaults follow their documented precedence for new work. Choosing a model
-  inside a chat offers `Use in this chat` and, separately, `Set default` with
-  the destination scope. Reviewer selection uses the same browser with its
-  own disabled reasons and eligibility rules.
-- For a provider or price edit that can invalidate execution, retain the old
-  active route evidence or suspend it under the [approval lifecycle](../shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle).
-  A hide/remove confirmation tells the user how dependent defaults, workflows
-  and stored sessions will behave. Disabling a connection and deleting its
-  credential are separate actions. Both preserve past runs.
+Search by provider, model ID, display name or local alias. The picker uses
+the current local view and can refresh stale account listings in the
+background. The refresh row checks supported connections. Filter by
+provider, route, availability, effort, capabilities or price. To connect
+a new provider, open **Add from catalog** in `/providers`. Esc steps back
+through the picker to the original input.
 
-Give the picker stable row keys even when the same model is available on
-multiple approved routes. An exact model match with several eligible routes
-opens the route choices. Mark the current selection, default and hover/focus
-independently. Enter opens the scoped action when the highlighted row needs
-connection, price review or route selection. Escape closes the most recent
-chooser and returns to the originating input. Clearing a filter resets
-visible results and keeps focus when its row remains. Preserve hidden
-favorites in preference state and show them in the deliberate hidden view.
-For no matching results, offer `Clear filters`. For an empty connected
-account, direct the operator to **Refresh account models** or **Add model by id**
-from the provider's options in `/providers`. The model list's refresh updates
-built-in model lists. On a fresh offline Home, **Add from catalog** offers the
-bundled catalog.
+A filter or account refresh does not select a deployment. If a connection
+needs repair, the Home’s **Providers** action opens that provider, including
+a built-in provider with no key. Returning restores the query and the
+selected row when still present. Recheck the result before applying it.
 
 Use **Models**, **Favorites**, or **Hidden** to change the picker view. In the
 scope panel, `m` opens the model actions, including details, favorite, visibility
@@ -491,11 +469,13 @@ and alias. The shortcut keys `f`, `h` and `a` reach those preferences directly. 
 stays available in details and automation. Preferences belong to the exact
 provider, route and model, so changing one deployment leaves its alternatives
 alone. **Favorites** and **Hidden** can show saved preferences for disconnected
-providers. A hidden favorite remains in the Hidden view.
+providers. A hidden favorite remains in the Hidden view. An old alias can
+still reserve its name. To clear an exact saved preference for a deployment
+that has disappeared, use [the shell cleanup commands](commands.md#mvp-9-provider-model-and-catalog-commands).
 
 A saved key can outlive a model's eligibility or the selection of a default.
-Home directs the operator to `/models` when a reviewed connection has a saved
-key and a chat model still needs to be chosen. The picker identifies connected
+Home directs the operator to `/models` when a connection is available and
+a chat model still needs to be chosen, including on keyless local servers. The picker identifies connected
 credit-billed models that require tariff and usage verification. Their key
 does not need to be entered again to resolve that status.
 
@@ -503,45 +483,29 @@ does not need to be entered again to resolve that status.
 in local operator storage for the current project, identified by its canonical
 path and directory identity. **Next chat only** applies to the next successful
 fresh chat opened from this Home and is consumed when that chat opens. These
-choices affect new chats. Choose **Use in this chat** to change the active one.
+choices affect new chats. Run `relavium models default inherit --scope project`
+to remove the local project override. Choose **This chat** to change the active
+conversation. A model switch must be saved before the host reports success.
+Returning to the effective Home selection and pressing Enter with the
+initial scope and unchanged effort does not write the operator default.
+When the provider decides effort, leaving the suggested tier untouched on
+that same selection preserves the implicit setting.
 
 ## Catalog health and change review
 
-Open `/settings`, choose **Catalog**, then choose **Signed catalog**. The
-initial view reads local state. With a configured publisher, choose
-**Check for updates** to verify and install a signed generation. **Review
-changes** and **Verify local catalog** work with local files. Use the full
-manifest digest to pin a generation and a fresh file path to export it. On
-builds without a signing profile, the view shows the shipped model list and
-its offline status.
+Open `/settings`, choose **Catalog**, then **Signed catalog**. The initial
+view reads local state. **Only status is available in this build**. The
+shipped model list works offline. A successful public directory refresh
+does not enable signed operations.
 
-Use one short visible line when freshness affects work. Details show source,
-generation, age, verification state, last attempt and reason, and pending changes.
-Present price increase, pending decline, new model, retirement and required route
-review as distinct changes. When a price affects a current or saved model, show
-estimated impact with unit and route attribution. `/models` displays the effective
-price. Catalog details explain rejected or pending revisions and offer `Review changes`.
-
-Opening the Home, popup or doctor reads local facts. Show `Checking for updates…`
-alongside usable data when background work is running. Preserve the previous
-selection and latest accepted generation when a refresh fails. For a catalog
-error, detail offers `Try update again` or `Import verified bundle`. The pin
-flow explains age, effects and revocation. The
-[network disclosure](../shared-core/signed-model-catalog.md#network-privacy-and-performance)
-names the request, host and off switch.
-
-### Catalog sketch
-
-```text
- Catalog                                             from Settings
- ───────────────────────────────────────────────────────────────
- stable · Verified · checked 3 h ago
- + 2 models   ·   1 price increase   ·   1 price pending
- › Review changes
-   Update catalog     Import verified bundle
- ───────────────────────────────────────────────────────────────
- ↑↓ move   Enter open   Esc back
-```
+On a build with a qualified signing profile, **Check for updates** verifies
+and installs a signed generation. **Review changes** and **Verify local
+catalog** read local files. Use the full manifest digest to pin a locally
+available generation. Export needs a fresh file path. A newer installation
+can coexist with a pin. Review the active generation before clearing a pin.
+See [signed catalog commands](commands.md#signed-catalog-commands) for the
+reported evidence and [the publication contract](../shared-core/signed-model-catalog.md)
+for activation requirements.
 
 ## Error and recovery language
 
@@ -549,11 +513,11 @@ names the request, host and off switch.
 |---|---|
 | Wrong key, locked keychain, or missing credential | `Key not accepted` or `Keychain unavailable` with `Replace key`, `Unlock and retry` or the documented operator source. |
 | Address or route approval changed | `Review address change` with old and new destination summaries, `Review` and `Keep existing route` where applicable. |
-| No model list, stale cache, or authorization scope | Show the last good model list or `Add model by id`. Mark known account absence separately from a failed refresh. |
+| No model list, stale cache, or authorization scope | Keep the last good account list. Distinguish an omitted model from a failed refresh. Manual additions require an operator-defined route. |
 | Unsupported feature, endpoint, protocol or profile | Explain the unsupported capability at its action. Offer a compatible model, route or client upgrade where supported. |
 | Unpriced, stale or incomplete rate | `Price unknown`, `Price pending` or `Price too old for this run`. Offer `Inspect estimate`, `Set verified price`, `Choose model` or `Update catalog` as permitted. |
 | Provider terms, 429, credit exhausted or outcome unknown | `Open provider terms`, `Retry after …`, `Choose model` or `Check request status` when supported. Confirm legal actions at the provider. Treat an unknown outcome as needing review before repeat. |
-| Invalid or old signed generation | `Catalog update rejected · using generation …`. Offer a redacted inspection and one deliberate recovery action. |
+| Invalid or old signed generation on a qualified build | `Catalog update rejected · using generation …`. Offer a redacted inspection and one deliberate recovery action. |
 
 Messages name in-app actions in the TUI. Script diagnostics include a stable
 cause and an actionable command where applicable. Use existing notation for
