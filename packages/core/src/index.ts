@@ -612,6 +612,7 @@ export {
 } from './skills/catalog.js';
 
 // The reviewer's pure modules (ADR-0158 section 11): the gate, the fit grammar, the frame, the parser and the request parameters.
+export type { ModelPlanResolver } from './engine/provider-resolution.js';
 export * from './reviewer/index.js';
 
 export { AUTHORING_EXAMPLE } from './engine/authoring-guide.js';

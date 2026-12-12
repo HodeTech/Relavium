@@ -50,6 +50,7 @@ import {
 } from '@relavium/llm';
 import {
   CHAT_LIMITS,
+  DEFAULT_PRIMARY_MAX_ATTEMPTS,
   DEFAULT_COMPACT_THRESHOLD,
   RelaviumError,
   SessionInterruptionSchema,
@@ -63,7 +64,12 @@ import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js'
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import { admitInvocationInputs, invocationFrame } from './session-context.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
-import { missingProviderConnection, resolveProviderConnection } from './provider-resolution.js';
+import {
+  missingProviderConnection,
+  resolveModelPlan,
+  type ModelPlanResolver,
+  resolveProviderConnection,
+} from './provider-resolution.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
   noRequestContext,
@@ -402,6 +408,7 @@ export interface SessionDeps {
   readonly retainWork?: import('@relavium/llm').FallbackChainOptions['retainWork'];
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
   readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
+  readonly resolveModelEntry?: ModelPlanResolver;
   /** The shared tool registry (1.T) the agent dispatches through (ADR-0037). */
   readonly registry: ToolRegistry;
   /** The registry's tool defs — the source of the LLM-visible schema for the agent's granted tools. */
@@ -727,18 +734,6 @@ function isProcessResult(value: unknown): value is ProcessResult {
  * `sessionId`, call {@link start} once, then {@link sendMessage} per user turn; {@link cancel} aborts an
  * in-flight turn. Events flow through the injected {@link SessionEventSink}.
  */
-/**
- * The primary chain entry's attempt budget on the SESSION path (chat / one-shot `agent run`).
- *
- * **2, not 1**, and the difference is load-bearing: a session has no above-chain retry loop, so the chain is
- * the only retry there — and a budget of 1 makes even the chain's own backoff unreachable (`attempt < budget`).
- * Until #276 the vendor SDK's internal retry hid that; with the SDK correctly out of the retry business, a
- * transient 429 would end the user's turn with no wait at all. Two attempts restores a single polite retry
- * without touching the authored node-retry budget, which does not exist on this path.
- * ADR-0040 carries the dated amendment.
- */
-const SESSION_PRIMARY_MAX_ATTEMPTS = 2;
-
 export class AgentSession {
   readonly sessionId: string;
 
@@ -2936,11 +2931,6 @@ export class AgentSession {
   #resolvePlan(): PlanResult {
     if (this.#plan !== undefined) return this.#plan;
     const agent = this.#agent;
-    const primary = resolveProviderConnection(this.#deps, agent.provider, agent.model);
-    if (primary === undefined) {
-      this.#plan = { ok: false, ...missingProviderConnection(agent.provider) };
-      return this.#plan;
-    }
     // ADR-0040 makes node retry the engine's ABOVE-chain budget, and the primary entry does not consume it.
     // But a SESSION has no such loop (this comment used to end there, with `maxAttempts: 1`), so on the chat
     // and one-shot `agent run` surfaces the chain was the ONLY place a retry could happen — and with a budget
@@ -2950,18 +2940,13 @@ export class AgentSession {
     // carries a minimal budget of 2 on this path. The WORKFLOW path deliberately stays at 1 (see
     // `agent-runner.ts`) because the engine retries above it there — raising both would multiply the authored
     // budget. Recorded as a dated amendment on ADR-0040.
-    const entries: FallbackPlanEntry[] = [
-      { provider: primary, model: agent.model, maxAttempts: SESSION_PRIMARY_MAX_ATTEMPTS },
-    ];
-    for (const entry of agent.fallback_chain ?? []) {
-      const provider = resolveProviderConnection(this.#deps, entry.provider, entry.model);
-      if (provider === undefined) {
-        this.#plan = { ok: false, ...missingProviderConnection(entry.provider, true) };
-        return this.#plan;
-      }
-      entries.push({ provider, model: entry.model, maxAttempts: entry.max_attempts });
-    }
-    this.#plan = { ok: true, entries };
+    this.#plan = resolveModelPlan(
+      this.#deps,
+      this.sessionId,
+      agent,
+      agent.model,
+      DEFAULT_PRIMARY_MAX_ATTEMPTS,
+    );
     return this.#plan;
   }
 

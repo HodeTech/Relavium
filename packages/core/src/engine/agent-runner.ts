@@ -16,6 +16,7 @@
  */
 
 import {
+  DEFAULT_PRIMARY_MAX_ATTEMPTS,
   MEDIA_BILLED_MODALITIES,
   mediaModalityOf,
   type AbortSignalLike,
@@ -83,7 +84,11 @@ import {
 } from './agent-turn.js';
 import { BudgetExceededError, BudgetPauseError, type BudgetAdmission } from './budget-governor.js';
 import { HostWorkRegistry } from './host-work-registry.js';
-import { missingProviderConnection, resolveProviderConnection } from './provider-resolution.js';
+import {
+  resolveModelPlan,
+  type ModelPlanResolver,
+  resolveProviderConnection,
+} from './provider-resolution.js';
 import type { TurnMoneyPort } from './money-durability.js';
 import { quoteBudgetAllowance } from './budget-allowance.js';
 import { effortToSend, gateReasoningEffort } from './reasoning-effort.js';
@@ -130,6 +135,7 @@ export function takeMediaJobAdmission(job: MediaJobSubmission): BudgetAdmission 
 export interface AgentRunnerDeps {
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
   readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
+  readonly resolveModelEntry?: ModelPlanResolver;
   /**
    * Resolve a canonical model id to its `media_surface` (1.AG Section C, ADR-0045 §1) — the inline-vs-generative
    * routing discriminator, projected from `model_catalog.media_surface`. `'generative'` routes the agent node to
@@ -311,7 +317,7 @@ async function pollMediaJobThroughDeps(
   signal: AbortSignalLike,
   options?: LlmInvocationOptions,
 ): Promise<MediaJobStatus> {
-  const provider = resolveProviderConnection(deps, job.provider);
+  const provider = resolveProviderConnection(deps, job.provider, job.model);
   const poll = provider?.pollMediaJob?.bind(provider);
   if (provider === undefined || poll === undefined) {
     return {
@@ -1226,13 +1232,6 @@ export function realizedMediaCost(
 }
 
 /** Build the ordered fallback plan: primary (node-over-agent model) + each authored fallback entry. */
-/**
- * The primary chain entry's attempt budget on a workflow node with NO authored `retry:` block — the only case
- * where the chain is the sole retry, because the engine's above-chain loop needs an authored budget to run.
- * Mirrors `SESSION_PRIMARY_MAX_ATTEMPTS` in `agent-session.ts`; ADR-0040 carries the dated amendment.
- */
-const UNAUTHORED_PRIMARY_MAX_ATTEMPTS = 2;
-
 function buildPlanEntries(
   agent: Agent,
   node: AgentNode,
@@ -1241,10 +1240,6 @@ function buildPlanEntries(
   | { ok: true; entries: [FallbackPlanEntry, ...FallbackPlanEntry[]] }
   | { ok: false; code: ErrorCode; message: string } {
   const model = node.model ?? agent.model;
-  const primary = resolveProviderConnection(deps, agent.provider, model);
-  if (primary === undefined) {
-    return { ok: false, ...missingProviderConnection(agent.provider) };
-  }
   // The primary entry does NOT consume `node.retry`: ADR-0040 (amending ADR-0038) makes `node.retry` the
   // engine's ABOVE-chain node-retry budget (applied around the whole chain), not the primary provider's
   // within-chain same-model retry. A within-chain primary retry, if ever wanted, is a future primary
@@ -1262,21 +1257,13 @@ function buildPlanEntries(
   // only `node.retry` looked right and was wrong: an AGENT-level `retry:` also gives the engine a budget, so
   // that reading double-counted it. Two e2e tests caught it, which is what they are for.
   const aboveChainBudgetExists = (node.retry ?? agent.retry) !== undefined;
-  const entries: [FallbackPlanEntry, ...FallbackPlanEntry[]] = [
-    {
-      provider: primary,
-      model,
-      maxAttempts: aboveChainBudgetExists ? 1 : UNAUTHORED_PRIMARY_MAX_ATTEMPTS,
-    },
-  ];
-  for (const entry of agent.fallback_chain ?? []) {
-    const provider = resolveProviderConnection(deps, entry.provider, entry.model);
-    if (provider === undefined) {
-      return { ok: false, ...missingProviderConnection(entry.provider, true) };
-    }
-    entries.push({ provider, model: entry.model, maxAttempts: entry.max_attempts });
-  }
-  return { ok: true, entries };
+  return resolveModelPlan(
+    deps,
+    node.id,
+    agent,
+    model,
+    aboveChainBudgetExists ? 1 : DEFAULT_PRIMARY_MAX_ATTEMPTS,
+  );
 }
 
 /** Resolve the node's tool grant: `node.tools` NARROWS `agent.tools` and may never widen it (ADR-0029). */
