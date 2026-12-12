@@ -134,6 +134,7 @@ export interface ModelChoice {
   readonly modelId: string;
   readonly provider: ProviderId;
   readonly reapplyConnection?: true;
+  readonly connectionCurrent?: () => boolean;
   readonly deployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   readonly reasoningEffort?: ReasoningEffort;
 }
@@ -150,7 +151,10 @@ export type DefaultModelSaveResult =
       readonly durability: 'confirmed' | 'unconfirmed';
       readonly effect: 'applies' | 'overridden' | 'unknown';
     }
-  | { readonly kind: 'refused'; readonly reason: 'symlink' | 'failed' | 'cancelled' | 'closing' };
+  | {
+      readonly kind: 'refused';
+      readonly reason: 'symlink' | 'failed' | 'cancelled' | 'closing' | 'changed';
+    };
 
 /**
  * What the `/models` popup reads and does ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -199,6 +203,7 @@ export interface ModelsSettingsPort {
   /** A tool-free authored chat retains its grant on This chat only. */
   readonly toolFreeReseat?: boolean | undefined;
   readonly connectionNeedsReapply?: boolean | undefined;
+  readonly captureConnection?: ModelCatalogPort['captureConnection'];
   readonly defaultDeployment?: () => ModelChoice['deployment'];
   readonly repairConnection?: (
     provider: string,
@@ -228,8 +233,13 @@ export interface ModelsSettingsPort {
    * Save the choice as the default of new chats, through the writer that already writes it and its consent (the global `[preferences]`, the
    * config-rewrite disclosure on its visible card): started once the popup has closed (the hand-off). Absent ⇒ a chat offers no `New chats`.
    */
-  readonly saveDefault?: ((choice: ModelChoice) => Promise<DefaultModelSaveResult>) | undefined;
-  readonly saveProjectDefault?: (choice: ModelChoice) => boolean;
+  readonly saveDefault?:
+    | ((choice: ModelChoice, assertCurrent?: () => void) => Promise<DefaultModelSaveResult>)
+    | undefined;
+  readonly saveProjectDefault?: (
+    choice: ModelChoice,
+    expected: import('../config/project-model-default.js').ModelScopeDefaults['project'],
+  ) => boolean;
   readonly useNext?: (choice: ModelChoice) => boolean;
 }
 

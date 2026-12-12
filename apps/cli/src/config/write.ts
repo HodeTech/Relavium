@@ -263,6 +263,7 @@ export function prepareGlobalPreferences(
   targetPath?: string,
   observer?: ConfigReadObserver,
   cwd?: string | readonly string[],
+  assertCurrent?: () => void,
 ): PreparedConfigWrite {
   // An empty model request performs no I/O; confirmed describes the absence of a pending publication.
   if (
@@ -295,6 +296,7 @@ export function prepareGlobalPreferences(
     targetPath,
     observer,
     cwd,
+    assertCurrent,
   );
 }
 
@@ -983,6 +985,7 @@ function preparePreferenceWrite(
   targetPath?: string,
   observer?: ConfigReadObserver,
   cwd?: string | readonly string[],
+  assertCurrent?: () => void,
 ): PreparedConfigWrite {
   const directories = typeof cwd === 'string' ? [cwd] : cwd;
   return prepareWrite(
@@ -990,9 +993,13 @@ function preparePreferenceWrite(
     home,
     targetPath,
     observer,
-    targetPath === undefined || directories === undefined
-      ? undefined
-      : () => assertOperatorTargetForDirectories(targetPath, directories, home),
+    () => {
+      if (targetPath !== undefined && directories !== undefined)
+        assertOperatorTargetForDirectories(targetPath, directories, home);
+      // Check the reviewed model and defaults against the prepared source
+      // and again just before the final config revision check and rename.
+      assertCurrent?.();
+    },
   );
 }
 

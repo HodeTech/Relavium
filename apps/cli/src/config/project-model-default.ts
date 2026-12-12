@@ -42,11 +42,16 @@ function projectSelection(loaded: LoadedConfig, db: Db) {
   const key = projectModelKey(loaded.cwd, loaded.homeDir);
   if (key === undefined) return undefined;
   try {
-    if (createModelSelectionStore(db).read({ scope: 'project', ownerId: key }).selection !== null)
+    const { revision, selection } = createModelSelectionStore(db).read({
+      scope: 'project',
+      ownerId: key,
+    });
+    if (selection !== null)
       throw new CliError(
         'invalid_invocation',
         'This project uses a protected model selection. Use a compatible version to review its default before starting a chat.',
       );
+    return { key, revision, choice: createModelPickerPreferenceStore(db).readProject(key) };
   } catch (error) {
     if (error instanceof ModelSelectionError)
       throw new CliError(
@@ -55,7 +60,6 @@ function projectSelection(loaded: LoadedConfig, db: Db) {
       );
     throw error;
   }
-  return { key, choice: createModelPickerPreferenceStore(db).readProject(key) };
 }
 
 export function applyProjectModelDefault(loaded: LoadedConfig, db: Db): LoadedConfig {
@@ -139,3 +143,23 @@ export function modelScopeDefaults(
 }
 
 export type ModelScopeDefaults = ReturnType<typeof modelScopeDefaults>;
+
+export function saveProjectModelDefault(
+  db: Db,
+  cwd: string,
+  home: string,
+  choice: Omit<ProjectChatModelDefault, 'model'> & { readonly modelId: string },
+  expected: ModelScopeDefaults['project'],
+): boolean {
+  if (expected === undefined || projectModelKey(cwd, home) !== expected.key) return false;
+  return createModelPickerPreferenceStore(db).setProject(
+    expected.key,
+    {
+      provider: choice.provider,
+      model: choice.modelId,
+      ...(choice.reasoningEffort === undefined ? {} : { reasoningEffort: choice.reasoningEffort }),
+      ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
+    },
+    expected,
+  );
+}

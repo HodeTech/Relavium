@@ -1,4 +1,3 @@
-import { createModelPickerPreferenceStore } from '@relavium/db';
 import { textPerspectiveTurnOptions } from '../chat/text-perspective-turn.js';
 import {
   createAuthoringPort,
@@ -205,7 +204,7 @@ import { findProjectConfigDir, globalConfigDir } from '../config/paths.js';
 import {
   applyProjectModelDefault,
   modelScopeDefaults,
-  projectModelKey,
+  saveProjectModelDefault,
   readProjectModelDefault,
 } from '../config/project-model-default.js';
 import {
@@ -260,6 +259,7 @@ import { loadUserPricingOverlay, readUserPricingOverlay } from '../engine/pricin
 import { mcpSkippedLines, surfaceMcpSkipped } from '../engine/mcp-servers.js';
 import {
   createProviderResolver,
+  retainConnection,
   bindSessionModelDeployment,
   missingKeyMessage,
   providerDisplayName,
@@ -389,6 +389,7 @@ export interface ReseatTarget {
   readonly modelId: string;
   readonly provider: ProviderId;
   readonly reapplyConnection?: true;
+  readonly connectionCurrent?: () => boolean;
   readonly deployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   /**
    * The reasoning-effort tier the picker's effort sub-step chose ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md)),
@@ -425,6 +426,7 @@ export interface ChatModelsPort extends ModelCatalogPort {
     provider: ProviderId,
     reasoningEffort?: ReasoningEffort,
     deployment?: ModelChoice['deployment'],
+    assertCurrent?: () => void,
   ) => Promise<{ readonly durability: 'confirmed' | 'unconfirmed' }>;
 }
 
@@ -487,6 +489,7 @@ function chatModelsSettings(
     current: () => built.agent.model,
     currentProvider: () => built.agent.provider,
     endpointKind: picker.endpointKind,
+    captureConnection: picker.captureConnection,
     currentDeployment: () => built.context.modelDeployment,
     toolFreeReseat: built.context.builtInChat !== true && built.wiredTools?.length === 0,
     boundToolSupport: built.boundToolSupport,
@@ -499,7 +502,17 @@ function chatModelsSettings(
     setEffort,
     ...(write === undefined
       ? {}
-      : { saveDefault: (choice) => saveDefaultModel({ ...save, write }, choice) }),
+      : {
+          saveDefault: (choice, assertCurrent) =>
+            saveDefaultModel(
+              {
+                ...save,
+                write: (model, provider, effort, deployment) =>
+                  write(model, provider, effort, deployment, assertCurrent),
+              },
+              choice,
+            ),
+        }),
   };
 }
 
@@ -4585,19 +4598,15 @@ export function createChatLineHandler(
               failure: (cause) => workOwner?.failure(cause),
             },
             () => modelScopeDefaults(readModelConfig(), opened.db),
-            (choice) => {
+            (choice, expected) => {
               workOwner?.assertAdmitting();
-              const config = readModelSettingsConfig();
-              const project = projectModelKey(modelSettingsCwd, config.homeDir);
-              if (project === undefined) return false;
-              return createModelPickerPreferenceStore(opened.db).setProject(project, {
-                provider: choice.provider,
-                model: choice.modelId,
-                ...(choice.reasoningEffort === undefined
-                  ? {}
-                  : { reasoningEffort: choice.reasoningEffort }),
-                ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
-              });
+              return saveProjectModelDefault(
+                opened.db,
+                modelSettingsCwd,
+                readModelConfig().homeDir,
+                choice,
+                expected,
+              );
             },
           ),
           // `/mode` (one list, two actions: MVP-11 unit 8, OD-25): `Enter` applies this chat through the session's one mode setter, which records
@@ -5122,6 +5131,14 @@ async function buildReseatWiring(
   retainedProjectConfinement: ProjectConfinementObservation | undefined,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
+  const checkConnection = () => {
+    if (target.connectionCurrent?.() === false)
+      throw new CliError(
+        'invalid_invocation',
+        'The selected connection changed. Review the account in /models.',
+      );
+  };
+  checkConnection();
   let start = deps.startingModes.resolve(deps.global.cwd);
   const loaded = loadSessionSpendSnapshot(deps.opened.db, deps.opened.store, oldSessionId);
   if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
@@ -5210,7 +5227,10 @@ async function buildReseatWiring(
       recoveredRouteExposure: loaded.recoveredRouteExposure,
       messages: loaded.messages,
       now: deps.now,
-      providers: deps.providers,
+      providers:
+        target.connectionCurrent === undefined
+          ? deps.providers
+          : retainConnection(deps.providers, target.provider, target.connectionCurrent),
       mcpSecretResolver: deps.mcpSecretResolver,
       ...(deps.mcpRegistrations === undefined ? {} : { mcpRegistrations: deps.mcpRegistrations }),
       ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
@@ -5227,6 +5247,7 @@ async function buildReseatWiring(
   const resumed = host === undefined ? await build() : await host.build(build);
   let seeded: { store: ChatStoreController; persister: SessionPersister };
   try {
+    checkConnection();
     seeded = seedResumedWiring(
       resumed,
       deps.opened,

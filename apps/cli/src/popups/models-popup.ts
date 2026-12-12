@@ -681,7 +681,11 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
   ) => {
     // The native reconnect form can have five options. Keep its warning on
     // one line at the inline floor, with the recipient and data still explicit.
-    if (facts.canReconnect && target.provider !== facts.entry.provider) {
+    if (
+      facts.canReconnect &&
+      facts.entry.deployment === undefined &&
+      target.provider !== facts.entry.provider
+    ) {
       const recipient = scrubPopupText(facts.providerName(facts.entry.provider));
       return facts.notesForNewChats
         ? `New chats send messages and eligible Notes to ${recipient}.`
@@ -699,8 +703,14 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
   const warnForFutureChats = warningFor();
   const projectWarning = facts.canSaveProject ? warningFor(facts.projectDefault) : undefined;
   const nextWarning = facts.canUseNext ? warningFor(facts.nextDefault) : undefined;
+  const currentAccount =
+    facts.scope === 'chat' &&
+    !sameScopeModel(facts) &&
+    facts.currentProvider === facts.entry.provider &&
+    facts.entry.connectionRevision !== undefined &&
+    changedDestination(facts.currentDeployment) === undefined;
   const reconnectWarning =
-    facts.reapplyConnection || facts.canReconnect
+    facts.reapplyConnection || facts.canReconnect || currentAccount
       ? facts.notesForThisChat
         ? 'Shares chat, tool receipts and eligible Notes with this account.'
         : 'Shares chat and short tool receipts with the current account.'
@@ -780,14 +790,15 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
       ? facts.reapplyConnection
         ? reconnectWarning
         : undefined
-      : dataLeavesWarning(
+      : (reconnectWarning ??
+        dataLeavesWarning(
           'this-chat',
           facts.currentProvider,
           facts.entry.provider,
           facts.providerName,
           facts.notesForThisChat,
           changedDestination(facts.currentDeployment),
-        ),
+        )),
   };
   const newChats: PopupFormOption = {
     id: SCOPE_NEW_CHATS,
@@ -936,6 +947,8 @@ export function defaultModelAnnouncement(
   const id = scrubPopupText(modelId);
   if (result.kind === 'refused') {
     switch (result.reason) {
+      case 'changed':
+        return 'Model or settings changed. Review /models again.';
       case 'symlink':
         return 'Default not saved: the config is a symbolic link';
       case 'failed':

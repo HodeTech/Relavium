@@ -1,6 +1,7 @@
 import { createModelDiagnosticStore } from '@relavium/db';
 import {
   diagnosticSummary,
+  PRIOR_CHECK,
   nativeCheckTarget,
   runNativeCheck,
   UNBOUNDED_CHECK,
@@ -31,6 +32,7 @@ import {
   providerRowHint,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { modelChange, ModelChoiceChangedError } from '../popups/model-confirmation.js';
 import { selectableForChat } from '../engine/model-catalog-view.js';
 import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { StandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
@@ -730,28 +732,33 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     };
 
     const diagnosticHistory = async (host: DiagnosticHost) => {
-      const rows = createModelDiagnosticStore(host.db).recent();
-      if (rows.length === 0) {
-        flow.note('No model tests recorded. Saving or listing a connection runs no test.');
-        return;
-      }
-      const sorted = rows.sort(
-        (a, b) =>
-          Number(b.status === 'unknown' || b.status === 'pending') -
-          Number(a.status === 'unknown' || a.status === 'pending'),
-      );
+      const history = createModelDiagnosticStore(host.db);
+      let page = 0;
       for (;;) {
+        const { rows, more } = history.history(page);
+        if (rows.length === 0) {
+          flow.note('No model tests recorded. Saving or listing a connection runs no test.');
+          return;
+        }
         const selected = await entry.select({
           message: 'Diagnostic usage',
-          details: ['Last 50 model checks · unresolved first'],
-          options: sorted.map((row) => ({
-            value: row.id,
-            label: scrubSetupText(`${row.provider} · ${row.model}`),
-            hint: scrubSetupText(diagnosticSummary(row)),
-          })),
+          details: [`Model checks · unresolved first · page ${page + 1}`],
+          options: [
+            ...rows.map((row) => ({
+              value: row.id,
+              label: scrubSetupText(`${row.provider} · ${row.model}`),
+              hint: scrubSetupText(diagnosticSummary(row)),
+            })),
+            ...(page > 0 ? [{ value: ':previous', label: 'Previous checks' }] : []),
+            ...(more ? [{ value: ':next', label: 'More checks' }] : []),
+          ],
           escape: 'back',
         });
-        const row = sorted.find((item) => item.id === selected);
+        if (selected === ':previous' || selected === ':next') {
+          page += selected === ':previous' ? -1 : 1;
+          continue;
+        }
+        const row = rows.find((item) => item.id === selected);
         if (row === undefined) return;
         const action = await entry.select({
           message: scrubSetupText(`${row.provider} · ${row.model}`),
@@ -797,6 +804,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       const answer = await entry.select({
         message: 'Send one potentially paid text request?',
         details: [
+          ...(target.unresolved === null ? [] : [PRIOR_CHECK]),
           scrubSetupText(target.origin),
           target.protocol + ' · ' + scrubSetupText(model),
           `Ping · up to ${target.maxTokens} output token${target.maxTokens === 1 ? '' : 's'} · 10 s`,
@@ -857,6 +865,23 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           .entries.filter(
             (row) => row.provider === id && selectableForChat(row) && row.hidden !== true,
           );
+      const readDefault = () => {
+        const prefs = loadConfigFile(deps.globalConfigPath, GlobalConfigSchema)?.preferences;
+        return JSON.stringify([
+          prefs?.default_model,
+          prefs?.default_provider,
+          prefs?.default_model_deployment,
+          prefs?.reasoning_effort,
+        ]);
+      };
+      let previous: string;
+      try {
+        previous = readDefault();
+      } catch (cause) {
+        if (!(cause instanceof ConfigError)) throw cause;
+        flow.note('Could not read the saved model. Check the global config.');
+        return undefined;
+      }
       const ready = choices();
       if (ready.length === 0) {
         flow.note('No model is ready for this account. Open /models for availability.');
@@ -868,11 +893,27 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         escape: 'back',
       });
       if (typeof model !== 'string') return undefined;
-      if (!choices().some(({ modelId }) => modelId === model)) {
-        flow.note('The model is no longer available. Choose a current model.');
+      const selected = ready.find((row) => row.modelId === model);
+      const assertCurrent = () => {
+        assertAdmitting();
+        const current = choices().find((row) => row.modelId === model);
+        if (
+          selected === undefined ||
+          modelChange(selected, current) !== undefined ||
+          readDefault() !== previous
+        )
+          throw new ModelChoiceChangedError();
+      };
+      let result: OnboardingDefaultResult;
+      try {
+        assertCurrent();
+        result = await models.saveDefault(model, id, assertCurrent);
+      } catch (cause) {
+        if (!(cause instanceof ModelChoiceChangedError) && !(cause instanceof ConfigError))
+          throw cause;
+        flow.note('The connection, model or default changed. Choose a current model.');
         return undefined;
       }
-      const result = await models.saveDefault(model, id, assertAdmitting);
       if (result.kind === 'cancelled') return undefined;
       await showDone({
         message: modelDefaultMessage(result),

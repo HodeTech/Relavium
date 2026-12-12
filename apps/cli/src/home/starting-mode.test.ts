@@ -565,40 +565,22 @@ describe('Home configured starting modes and frozen clear binding', () => {
         const selection = f.fresh[0]?.built.startingMode;
         const hook = f.fresh[0]?.policy()?.confirm;
         writeFileSync(f.configPath, '[preferences]\ndefault_mode="PRIVATE_INVALID_MODE"\n');
-        if (retained) {
-          // The live popup shows the chat's own bound model and tier. Switching to a replacement is
-          // the strict settings read (the reseat's build); a file change alone is not an observed revocation.
-          await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
-          await vi.waitFor(() => expect(f.props.controller.getSnapshot().submitBusy).toBe(false));
-          // Said on the Home's channel, never into the transcript (ADR-0148 §6).
-          expect(prior?.store.getSnapshot().state.warnings.join(' ')).not.toContain(
-            'could not be switched',
-          );
-          await vi.waitFor(() =>
-            expect(
-              f.stdout.frames.some((frame) =>
-                plain(frame).includes('The model could not be switched'),
-              ),
-            ).toBe(true),
-          );
-        } else {
-          // The bare Home's popup reads the effective default as it opens: the config that does not parse is its error state, drawn in
-          // the popup and never as the Home's notice.
-          const popups = await openModelsPopup(f.props, { live: true });
-          expect(popups.getSnapshot().frame?.steps[0]?.content).toMatchObject({
-            kind: 'error',
-            what: 'Could not read the chat settings.',
-          });
-          await vi.waitFor(() =>
-            expect(
-              f.stdout.frames.some((frame) =>
-                plain(frame).includes('Could not read the chat settings.'),
-              ),
-            ).toBe(true),
-          );
-          expect(f.props.controller.getSnapshot().notice).toBeUndefined();
-          popups.input('', { escape: true });
-        }
+        // Both scopes now read all defaults on open. A failed read stops
+        // selection before the form, including in a retained live chat.
+        const popups = await openModelsPopup(f.props, { live: true });
+        expect(popups.getSnapshot().frame?.steps[0]?.content).toMatchObject({
+          kind: 'error',
+          what: 'Could not read the chat settings.',
+        });
+        await vi.waitFor(() =>
+          expect(
+            f.stdout.frames.some((frame) =>
+              plain(frame).includes('Could not read the chat settings.'),
+            ),
+          ).toBe(true),
+        );
+        expect(f.props.controller.getSnapshot().notice).toBeUndefined();
+        popups.input('', { escape: true });
         expect(f.props.popups?.getSnapshot().open).toBe(false);
         expect(f.props.controller.getSnapshot().session).toBe(prior);
         expect(f.error()).toBeUndefined();

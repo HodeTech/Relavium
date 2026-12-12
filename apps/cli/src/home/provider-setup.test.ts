@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -6,7 +14,7 @@ import type { ProviderStore } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigError } from '../config/errors.js';
-import { globalConfigPath } from '../config/write.js';
+import { globalConfigPath, prepareGlobalPreferences } from '../config/write.js';
 import { loadConfigFile } from '../config/load.js';
 import { GlobalConfigSchema } from '@relavium/shared';
 import { createProviderResolver } from '../engine/providers.js';
@@ -197,6 +205,74 @@ describe('provider setup coordinator', () => {
     expect(f.messages.join(' ')).not.toContain('Terra fixture');
     expect(f.messages.join('\n')).not.toContain('fixture-key');
   });
+
+  it.each(['binding', 'limits', 'default', 'late binding', 'late default'])(
+    'refuses a changed native choice through publication (%s)',
+    async (race) => {
+      const f = fixture(['openai', 'choose_model', 'gpt-5', 'cancel'], {
+        env: { RELAVIUM_OPENAI_API_KEY: 'fixture-key' },
+      });
+      const original = '[preferences]\ndefault_model = "earlier"\n';
+      const other = '[preferences]\ndefault_model = "concurrent"\n';
+      mkdirSync(join(home, '.relavium'));
+      const path = globalConfigPath(home);
+      writeFileSync(path, original);
+      let generation = 1;
+      let output = 512;
+      const select = f.flow.select;
+      const saveDefault = vi.fn(async (model: string, provider: string, admit: () => void) => {
+        const prepared = prepareGlobalPreferences(
+          { defaultModel: model, defaultProvider: provider },
+          home,
+        );
+        if (race === 'late binding') generation++;
+        if (race === 'late default') writeFileSync(path, other);
+        await Promise.resolve();
+        return { kind: 'saved' as const, ...prepared.publish(admit) };
+      });
+      const coordinator = createProviderSetupCoordinator({
+        ...f.deps,
+        flow: {
+          ...f.flow,
+          select: async (request) => {
+            const answer = await select(request);
+            if (answer === 'gpt-5') {
+              if (race === 'binding') generation++;
+              if (race === 'limits') output++;
+              if (race === 'default') writeFileSync(path, other);
+            }
+            return answer;
+          },
+        },
+        nativeModels: {
+          load: () => ({
+            refreshedAt: undefined,
+            entries: [
+              {
+                modelId: 'gpt-5',
+                provider: 'openai',
+                displayName: 'GPT-5',
+                available: true,
+                deprecated: false,
+                priceKnown: true,
+                pricingSource: 'catalog',
+                connectionRevision: String(generation),
+                maxOutputTokens: output,
+              },
+            ],
+          }),
+          refreshNative: () => Promise.resolve({ providers: [] }),
+          saveDefault,
+        },
+      });
+      await coordinator.run('explicit');
+      expect(saveDefault).toHaveBeenCalledTimes(race.startsWith('late') ? 1 : 0);
+      expect(f.messages).toContain(
+        'The connection, model or default changed. Choose a current model.',
+      );
+      expect(readFileSync(path, 'utf8')).toBe(race.endsWith('default') ? other : original);
+    },
+  );
 
   it('defers cancellation and allows explicit provider selection to reoffer consent', async () => {
     const f = fixture([NATIVE_PROMPT_CANCEL, 'openai', 'use'], {

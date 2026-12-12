@@ -1,11 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
 import { createClient, runMigrations, createModelSelectionStore } from '@relavium/db';
 import { loadResolvedConfig } from './load.js';
 import { globalConfigDir } from './paths.js';
-import { projectModelKey, readProjectModelDefault } from './project-model-default.js';
+import {
+  projectModelKey,
+  readProjectModelDefault,
+  saveProjectModelDefault,
+  modelScopeDefaults,
+} from './project-model-default.js';
 
 it('distinguishes a missing setting from an unreadable store or a protected choice', () => {
   const home = mkdtempSync(join(tmpdir(), 'project-binding-'));
@@ -51,6 +56,30 @@ it('distinguishes a missing setting from an unreadable store or a protected choi
       client.sqlite.close();
     }
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it('refuses a replaced project directory even when the old and new defaults are both empty', () => {
+  const home = mkdtempSync(join(tmpdir(), 'project-replaced-'));
+  const client = createClient(':memory:');
+  try {
+    runMigrations(client.db);
+    const cwd = join(home, 'project');
+    mkdirSync(cwd);
+    const loaded = loadResolvedConfig({ cwd, home });
+    const expected = modelScopeDefaults(loaded, client.db).project;
+    expect(expected).toBeDefined();
+    renameSync(cwd, join(home, 'old'));
+    mkdirSync(cwd);
+    const choice = { provider: 'openai', modelId: 'gpt-5' };
+    expect(saveProjectModelDefault(client.db, cwd, home, choice, expected)).toBe(false);
+    const latest = modelScopeDefaults(loaded, client.db).project;
+    expect(latest?.key).not.toEqual(expected?.key);
+    expect(latest?.choice).toBeUndefined();
+    expect(saveProjectModelDefault(client.db, cwd, home, choice, latest)).toBe(true);
+  } finally {
+    client.sqlite.close();
     rmSync(home, { recursive: true, force: true });
   }
 });

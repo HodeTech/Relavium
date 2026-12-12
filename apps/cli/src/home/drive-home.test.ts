@@ -1607,13 +1607,15 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           vi.mocked(randomUUID).mockImplementationOnce(() => {
             throw new Error('PRIVATE_HOME_CONFIG_INVARIANT');
           });
-        } else writeFileSync(configFile, '[preferences\n');
+        }
         // `Enter` on opus, `Enter` on its form: the popup closes and hands the default to the Home's writer.
         for (const ch of 'claude-opus-5-5') popups.input(ch, {});
         popups.input('', { return: true });
         await settleModelsForm(popups); // the form is a frame of its own, with its own settle
         popups.input('', { return: true });
         expect(popups.getSnapshot().open).toBe(false);
+        // Inject after confirmation, before the deferred publication.
+        if (mode === 'known-config-refusal') writeFileSync(configFile, '[preferences\n');
         // Native preference publication now awaits visible rewrite acknowledgement.
         // Observe the settled write before checking owner disposition and the word on the Home's channel.
         await flush();
@@ -1637,7 +1639,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           await vi.waitFor(
             () =>
               expect(props.notifications?.getSnapshot().current?.text).toBe(
-                'The default model could not be saved',
+                'Model or settings changed. Review /models again.',
               ),
             { timeout: WAIT_MS },
           );

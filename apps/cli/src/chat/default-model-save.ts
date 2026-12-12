@@ -25,6 +25,7 @@ import {
   type ConfigWriteResult,
 } from '../config/write.js';
 import type { NoticeFlush } from '../engine/effect-retention.js';
+import { ModelChoiceChangedError } from '../popups/model-confirmation.js';
 import type { DefaultModelSaveResult, ModelChoice } from '../popups/settings-port.js';
 import { CliError } from '../process/errors.js';
 import type { NativePromptFlow, NativePromptUi } from '../render/tui/native-prompt-channel.js';
@@ -84,6 +85,7 @@ export async function saveDefaultModel(
   } catch (cause) {
     if (options.closing()) return { kind: 'refused', reason: 'closing' };
     // A card that could not be shown published nothing: the save is refused, and the session goes on (it is no fault of the terminal).
+    if (cause instanceof ModelChoiceChangedError) return { kind: 'refused', reason: 'changed' };
     if (!(cause instanceof NativeHostUnavailableError)) options.failure?.(cause);
     return { kind: 'refused', reason: refusalOf(cause) };
   }
@@ -176,9 +178,10 @@ export function createChatDefaultModelWriter(
   provider: ProviderId,
   reasoningEffort?: ReasoningEffort,
   deployment?: ReviewedModelDeployment,
+  assertCurrent?: () => void,
 ) => Promise<ConfigWriteResult> {
   const { runtime, flow } = options;
-  return async (modelId, provider, reasoningEffort, deployment) => {
+  return async (modelId, provider, reasoningEffort, deployment, assertCurrent) => {
     options.assertAdmitting();
     const prepared = prepareGlobalPreferences(
       {
@@ -192,6 +195,7 @@ export function createChatDefaultModelWriter(
       runtime.configPath === globalConfigPath(runtime.homeDir) ? undefined : runtime.configPath,
       startingModeConfigObserver(runtime.authority),
       options.cwd === undefined ? undefined : runtime.configWriteDirectories(options.cwd),
+      assertCurrent,
     );
     // A config that does not exist yet loses nothing: it is written with no card, as the Home writes it.
     if (!prepared.rewriteNeeded) return prepared.publish(options.assertAdmitting);

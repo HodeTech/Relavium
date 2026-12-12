@@ -3623,6 +3623,40 @@ describe('chatCommand', () => {
     expect(full?.session.totalCostMicrocents).toBeGreaterThan(0); // both turns' cost accrued (carried, not reset)
   });
 
+  it.each(['teardown', 'build'])(
+    'refuses a changed account during standalone /models %s',
+    async (phase) => {
+      const { d, err, store } = deps([], [textTurn('hello')]);
+      const io = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
+      let current = true;
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        await ctx.processLine('hello');
+        ctx.onReseat?.({
+          modelId: 'claude-opus-4-8',
+          provider: 'anthropic',
+          connectionCurrent: () => current,
+        });
+        if (phase === 'teardown') current = false;
+        return { kind: ctx.stopReason() };
+      };
+      const buildResumedSession = vi.fn<typeof buildResumedChatSession>(async (options) => {
+        const built = await buildResumedChatSession(options);
+        current = false;
+        return built;
+      });
+      await chatCommand(
+        { agent: undefined },
+        { ...d, ...INERT_HOIST, io, drive, buildResumedSession },
+      );
+      expect(buildResumedSession).toHaveBeenCalledTimes(phase === 'build' ? 1 : 0);
+      expect(err()).toContain('The selected connection changed');
+      expect(err()).toContain('relavium chat resume id-0');
+      expect(store.loadFull('id-0')?.session.agentSnapshot?.model).not.toBe('claude-opus-4-8');
+    },
+  );
+
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
     const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };

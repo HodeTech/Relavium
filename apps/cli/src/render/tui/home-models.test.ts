@@ -328,6 +328,49 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     ).toBe(true);
   });
 
+  it.each(['build', 'drain'])(
+    'never publishes a connection that changed during %s',
+    async (phase) => {
+      const a = chatSession('claude-opus-4-8');
+      const b = chatSession('claude-sonnet-4-6');
+      let current = true;
+      const announce = vi.fn();
+      const start = vi.fn();
+      const next: HomeChatSession = {
+        ...b.session,
+        startReseated: async (drain) => {
+          current = false;
+          if (!(await drain())) return false;
+          start();
+          return true;
+        },
+      };
+      const { c, opened, typeLine } = await inChat(
+        {
+          models: homeModels().port,
+          announce,
+          reseatChat: async () => {
+            await Promise.resolve();
+            if (phase === 'build') current = false;
+            return next;
+          },
+        },
+        a.session,
+      );
+      typeLine('/models');
+      membersOf(opened).switchModel?.({
+        modelId: 'claude-sonnet-4-6',
+        provider: 'anthropic',
+        connectionCurrent: () => current,
+      });
+      await vi.waitFor(() => expect(c.getSnapshot().submitBusy).toBe(false));
+      expect(c.getSnapshot().session).toBe(phase === 'build' ? a.session : undefined);
+      expect(start).not.toHaveBeenCalled();
+      expect(b.teardown).toHaveBeenCalledOnce();
+      expect(announce).toHaveBeenCalledOnce();
+    },
+  );
+
   it('a reseat whose build fails says so on the Home’s channel, never in the transcript, and the chat stays, taking input', async () => {
     const a = chatSession('claude-opus-4-8');
     const note = vi.spyOn(a.store, 'note');

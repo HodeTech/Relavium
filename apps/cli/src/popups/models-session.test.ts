@@ -77,7 +77,7 @@ describe('operator and project model scopes', () => {
         effort: 'medium' as const,
         deployment: undefined,
       },
-      project: { key: 'fixture', choice: { provider: 'openai', model: project } },
+      project: { key: 'fixture', revision: 0, choice: { provider: 'openai', model: project } },
       operator: {
         modelId: GRADED,
         provider: 'anthropic',
@@ -110,6 +110,63 @@ describe('operator and project model scopes', () => {
     expect(rig.step()?.index).toBe(0);
     expect(readDefaults).toHaveBeenCalledTimes(3);
   });
+
+  it.each(['operator', 'project', 'identity', 'binding', 'once'] as const)(
+    'rejects a %s change after Enter and before the deferred save',
+    async (race) => {
+      const entry = { ...model(GRADED, 'anthropic'), connectionRevision: '1' };
+      const fake = fakeModels({ scope: 'home', entries: [entry] });
+      let changed = false;
+      const saveProjectDefault = vi.fn(() => true);
+      const useNext = vi.fn(() => true);
+      const changePreference = vi.fn(() => 'saved' as const);
+      const rig = modelsRig({
+        ...fake.member,
+        saveProjectDefault,
+        useNext,
+        changePreference,
+        readDefaults: () => ({
+          effective: {
+            current: changed && race === 'once' ? NO_TIER : GRADED,
+            provider: 'anthropic',
+            effort: undefined,
+            deployment: undefined,
+          },
+          project: {
+            key: changed && race === 'identity' ? 'new' : 'old',
+            revision: 0,
+            choice: { provider: 'openai', model: changed && race === 'project' ? NO_TIER : OPENAI },
+          },
+          operator: {
+            modelId: changed && race === 'operator' ? NO_TIER : OPENAI,
+            provider: 'openai',
+            reasoningEffort: undefined,
+            deployment: undefined,
+          },
+          notesForNewChats: false,
+        }),
+      });
+      rig.open();
+      rig.settle();
+      rig.press('', ENTER);
+      if (race === 'identity' || race === 'project' || race === 'once') rig.press('', DOWN);
+      if (race === 'once') rig.press('', DOWN);
+      rig.settle();
+      rig.press('', ENTER);
+      expect(rig.step()).toBeUndefined();
+      changed = true;
+      if (race === 'binding') {
+        const moved = { ...entry, connectionRevision: '2' };
+        fake.setEntries([moved]);
+      }
+      await settleWork();
+      expect(fake.saved).toEqual([]);
+      expect(saveProjectDefault).not.toHaveBeenCalled();
+      expect(useNext).not.toHaveBeenCalled();
+      expect(changePreference).not.toHaveBeenCalled();
+      expect(rig.announced).toEqual([expect.stringContaining('Review /models')]);
+    },
+  );
 
   it('reviews the latest default and effort even when they changed before opening the form', () => {
     const fake = fakeModels({ scope: 'home' });
@@ -424,6 +481,121 @@ describe('opening', () => {
       },
     ]);
   });
+
+  it('keeps a collapsed dated pin out of the rolling alias reconnect path', () => {
+    const entry = { ...model(BUDGET, 'anthropic'), nativeApi: 'Messages', connectionRevision: '1' };
+    const fake = fakeModels({ current: BUDGET + '-20250929', entries: [entry], effort: undefined });
+    const rig = opened(fake);
+    expect(rig.step()?.highlighted).toBe(BUDGET);
+    rig.press('', ENTER);
+    expect(formOf(rig).radio?.options.map(({ id }) => id)).not.toContain('reconnect');
+    rig.settle();
+    rig.press('', ENTER);
+    expect(fake.switched).toEqual([]);
+  });
+
+  it('reconnects an exact native model without manufacturing a reasoning tier', () => {
+    const entry = { ...model(GRADED, 'anthropic'), nativeApi: 'Messages', connectionRevision: '1' };
+    const fake = fakeModels({ entries: [entry], effort: undefined });
+    const rig = opened(fake);
+    rig.press('', ENTER);
+    const index = formOptionIndex(formOf(rig).radio, 'reconnect');
+    for (let i = 0; i < index; i++) rig.press('', DOWN);
+    rig.settle();
+    rig.press('', ENTER);
+    expect(fake.switched).toEqual([
+      { modelId: GRADED, provider: 'anthropic', reapplyConnection: true },
+    ]);
+  });
+
+  it('warns about account and Notes and retains the confirmed account on a same-provider switch', () => {
+    const entry = { ...model(BUDGET, 'anthropic'), nativeApi: 'Messages', connectionRevision: '2' };
+    const fake = fakeModels({ entries: [model(GRADED, 'anthropic'), entry] });
+    let account = 'second';
+    const rig = modelsRig({
+      ...fake.member,
+      notesForThisChat: () => true,
+      captureConnection: () => {
+        const reviewed = account;
+        return () => account === reviewed;
+      },
+    });
+    rig.open();
+    rig.settle();
+    highlight(rig, BUDGET);
+    rig.press('', ENTER);
+    expect(formOf(rig).guarded).toBe(true);
+    expect(formOf(rig).radio?.options[0]?.warning).toContain('eligible Notes with this account');
+    rig.settle();
+    rig.press('', ENTER);
+    expect(fake.switched[0]?.connectionCurrent?.()).toBe(true);
+    account = 'third';
+    expect(fake.switched[0]?.connectionCurrent?.()).toBe(false);
+  });
+
+  it.each(['keep', 'reconnect', 'limits', 'binding'])(
+    'offers a deliberate reconnect for a declared private model (%s)',
+    (action) => {
+      const deployment = {
+        provider: 'private-lab',
+        model: 'Lab',
+        route: 'named',
+        routeKey: 'a'.repeat(64),
+      };
+      const entry = {
+        ...model(deployment.model, deployment.provider),
+        routeId: deployment.route,
+        deployment,
+        connectionRevision: '1',
+        connectionCapabilities: { tools: true, streaming: true, reasoning: undefined },
+      };
+      const fake = fakeModels({
+        entries: [entry],
+        current: deployment.model,
+        provider: deployment.provider,
+      });
+      const rig = modelsRig({
+        ...fake.member,
+        currentDeployment: () => deployment,
+        boundToolSupport: true,
+        changePreference: () => 'saved',
+      });
+      rig.open();
+      rig.settle();
+      rig.press('', ENTER);
+      rig.settle();
+      rig.press('i', {});
+      const details = JSON.stringify(rig.step()?.content);
+      expect(details).toContain('Streaming declared');
+      expect(details).toContain('Tools declared');
+      expect(details).not.toContain('Tools verified');
+      rig.press('', ESC);
+      const index = formOptionIndex(formOf(rig).radio, 'reconnect');
+      expect(index).toBeGreaterThan(0);
+      if (action !== 'keep') for (let i = 0; i < index; i++) rig.press('', DOWN);
+      if (action === 'limits' || action === 'binding') {
+        const changed =
+          action === 'limits'
+            ? { ...entry, maxOutputTokens: 100 }
+            : { ...entry, connectionRevision: '2' };
+        fake.setEntries([changed]);
+      }
+      rig.settle();
+      rig.press('', ENTER);
+      expect(fake.switched).toEqual(
+        action === 'reconnect'
+          ? [
+              {
+                provider: deployment.provider,
+                modelId: deployment.model,
+                deployment,
+                reapplyConnection: true,
+              },
+            ]
+          : [],
+      );
+    },
+  );
 
   it('offers to reapply a recovered native model without a named deployment', () => {
     const fake = fakeModels({ current: NO_TIER, provider: 'openai' });

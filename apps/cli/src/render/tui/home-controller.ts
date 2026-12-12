@@ -689,8 +689,13 @@ export interface HomeModelsPort {
   ) => import('../../config/project-model-default.js').ModelScopeDefaults;
   inspectPrice?: import('../../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
   endpointKind?: ModelCatalogPort['endpointKind'];
+  captureConnection?: ModelCatalogPort['captureConnection'];
   changePreference?: import('../../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
-  saveProjectDefault?: (choice: ModelChoice, cwd?: string) => boolean;
+  saveProjectDefault?: (
+    choice: ModelChoice,
+    expected: import('../../config/project-model-default.js').ModelScopeDefaults['project'],
+    cwd?: string,
+  ) => boolean;
   useNext?: (choice: ModelChoice) => boolean;
   /** The current resolved default reasoning-effort tier (ADR-0066 §6) — the `✓`/opening highlight of the bare-Home
    *  effort sub-step; `undefined` ⇒ none set (the sub-list opens on a neutral middle tier). */
@@ -706,6 +711,7 @@ export interface HomeModelsPort {
     reasoningEffort?: ReasoningEffort,
     chatDirectory?: string,
     deployment?: ReseatTarget['deployment'],
+    assertCurrent?: () => void,
   ) =>
     | void
     | { readonly durability: 'confirmed' | 'unconfirmed' }
@@ -2637,6 +2643,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             await next.teardown().catch(() => undefined);
             return;
           }
+          if (target.connectionCurrent?.() === false) {
+            await next.teardown().catch(() => undefined);
+            if (!exiting && state.session === old) {
+              (deps.announce ?? old.settings?.announce)?.(MODEL_SWITCH_FAILED);
+              set({ submitBusy: false });
+            }
+            return;
+          }
           const carried = carryPausedQueue(old.store, next.store);
           next.store.adoptReviewer(old.store);
           const retire = (): Promise<void> => {
@@ -2667,7 +2681,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                     clearTeardown();
                   }, clearTeardown),
                 );
-                return retired && !exiting && state.session === old;
+                return (
+                  retired &&
+                  !exiting &&
+                  state.session === old &&
+                  target.connectionCurrent?.() !== false
+                );
               })
               .catch(() => false);
             if (!ready || exiting || state.session !== old) {
@@ -4075,6 +4094,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const saveNextSessionDefault = async (
     choice: ModelChoice,
+    assertCurrent?: () => void,
     chatDirectory?: string,
   ): Promise<DefaultModelSaveResult> => {
     const port = deps.models;
@@ -4094,6 +4114,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const result = await saveDefaultModel(
       {
         write: (model, provider, effort, deployment) => {
+          if (assertCurrent !== undefined)
+            return port.writeDefault(
+              model,
+              provider,
+              effort,
+              chatDirectory,
+              deployment,
+              assertCurrent,
+            );
           if (deployment !== undefined)
             return port.writeDefault(model, provider, effort, chatDirectory, deployment);
           return chatDirectory === undefined
@@ -4166,6 +4195,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     | 'changePreference'
     | 'inspectPrice'
     | 'endpointKind'
+    | 'captureConnection'
     | 'useNext'
   > => ({
     load: port.load,
@@ -4173,6 +4203,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     refresh: port.refresh,
     providerName: providerDisplayName,
     endpointKind: port.endpointKind,
+    captureConnection: port.captureConnection,
     notesForNewChats: port.notesForNewChats,
     ...(port.inspectPrice === undefined ? {} : { inspectPrice: port.inspectPrice }),
     ...(port.changePreference === undefined ? {} : { changePreference: port.changePreference }),
@@ -4258,8 +4289,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               ...(port.saveProjectDefault === undefined
                 ? {}
                 : {
-                    saveProjectDefault: (choice: ModelChoice) => {
-                      if (exiting || port.saveProjectDefault?.(choice) !== true) return false;
+                    saveProjectDefault: (choice, expected) => {
+                      if (exiting || port.saveProjectDefault?.(choice, expected) !== true)
+                        return false;
                       set(nextModelStatusPatch());
                       return true;
                     },
@@ -4330,12 +4362,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         switchModel: (choice) => {
           reseatChat(active, choice);
         },
-        saveDefault: (choice) => saveNextSessionDefault(choice, settings.operator?.cwd),
+        saveDefault: (choice, assertCurrent) =>
+          saveNextSessionDefault(choice, assertCurrent, settings.operator?.cwd),
         ...(port.saveProjectDefault === undefined
           ? {}
           : {
-              saveProjectDefault: (choice: ModelChoice) =>
-                !exiting && port.saveProjectDefault?.(choice, settings.operator?.cwd) === true,
+              saveProjectDefault: (choice, expected) =>
+                !exiting &&
+                port.saveProjectDefault?.(choice, expected, settings.operator?.cwd) === true,
             }),
       },
     };

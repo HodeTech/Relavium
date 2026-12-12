@@ -12,6 +12,7 @@ export function modelChange(
     before.modelId !== after.modelId ||
     before.routeId !== after.routeId ||
     before.connectionRevision !== after.connectionRevision ||
+    before.metadataSource !== after.metadataSource ||
     before.deployment?.routeKey !== after.deployment?.routeKey ||
     before.protocol !== after.protocol ||
     before.nativeApi !== after.nativeApi ||
@@ -54,4 +55,12 @@ export function modelChange(
   )
     return 'Pricing changed';
   return undefined;
+}
+
+/** A normal refusal, including a change while the config rewrite notice was being painted. */
+export class ModelChoiceChangedError extends Error {
+  constructor() {
+    super('Model or default changed. Review the current model list.');
+    this.name = 'ModelChoiceChangedError';
+  }
 }

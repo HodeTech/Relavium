@@ -1,3 +1,4 @@
+import { ModelChoiceChangedError } from '../popups/model-confirmation.js';
 import { CHAT_KEYBOARD_OPTIONS } from '../render/tui/composer-keyboard.js';
 import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
 import type { SavedDraft } from '../authoring/draft.js';
@@ -16,7 +17,7 @@ import { resolveWorkRoot } from '../config/work-root.js';
 import {
   applyProjectModelDefault,
   modelScopeDefaults,
-  projectModelKey,
+  saveProjectModelDefault,
 } from '../config/project-model-default.js';
 import type { PopupWorkOwner } from '../popups/popup-work.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
@@ -57,7 +58,6 @@ import {
   createEffectJournalPort,
   createEffectJournalStore,
   createHistoryArchiveStore,
-  createModelPickerPreferenceStore,
   createSessionUsageStore,
   createProviderStore,
   createRunHistoryReader,
@@ -139,6 +139,7 @@ import { readUserPricingOverlay } from '../engine/pricing-overlay.js';
 import { clampChatTier } from '../engine/tool-host/assemble.js';
 import {
   createProviderResolver,
+  retainConnection,
   providerEndpointContext,
   providerHasKey,
   providerModelAvailable,
@@ -1141,20 +1142,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,
       currentDefaultProvider: () => readEffectiveChat().defaultProvider,
       currentDefaultDeployment: () => readEffectiveChat().defaultDeployment,
-      saveProjectDefault: (choice, cwd = deps.global.cwd) => {
+      saveProjectDefault: (choice, expected, cwd = deps.global.cwd) => {
         assertHomeAdmitting();
-        const key = projectModelKey(cwd, homeDir);
-        return (
-          key !== undefined &&
-          createModelPickerPreferenceStore(opened.db).setProject(key, {
-            provider: choice.provider,
-            model: choice.modelId,
-            ...(choice.reasoningEffort === undefined
-              ? {}
-              : { reasoningEffort: choice.reasoningEffort }),
-            ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
-          })
-        );
+        return saveProjectModelDefault(opened.db, cwd, homeDir, choice, expected);
       },
       useNext: (choice) => {
         assertHomeAdmitting();
@@ -1172,7 +1162,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // Write to the SAME file the picker re-reads + the started session resolves (honors `--config`), so a `/models`
       // write is never a silent no-op to a different file (2.5.G S7). The effort rides the SAME atomic write; an
       // absent `reasoningEffort` (a non-reasoning model) leaves any prior effort default unchanged.
-      writeDefault: async (modelId, provider, reasoningEffort, chatDirectory, deployment) => {
+      writeDefault: async (
+        modelId,
+        provider,
+        reasoningEffort,
+        chatDirectory,
+        deployment,
+        assertCurrent,
+      ) => {
         ownership?.surface.work.assertAdmitting();
         try {
           const prepared = prepareGlobalPreferences(
@@ -1188,6 +1185,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             chatDirectory === undefined || chatDirectory === deps.global.cwd
               ? deps.global.cwd
               : [deps.global.cwd, chatDirectory],
+            assertCurrent,
           );
           // A plain Home picker write needs the same real disclosure evidence as setup, without adding another confirmation or terminal
           // owner: a rewrite is published behind the card the stand-alone chat's writer uses (`withDefaultModelCard`), a new file with none.
@@ -1208,7 +1206,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           invocationDefault = undefined;
           return saved;
         } catch (cause) {
-          if (!isDefaultModelCancelled(cause)) ownership?.surface.work.failure(cause);
+          if (!(cause instanceof ModelChoiceChangedError) && !isDefaultModelCancelled(cause))
+            ownership?.surface.work.failure(cause);
           throw cause;
         }
       },
@@ -2001,6 +2000,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
+        if (target?.connectionCurrent?.() === false)
+          throw new CliError(
+            'invalid_invocation',
+            'The selected connection changed. Review the account in /models.',
+          );
         let start = startingModes.resolve(deps.global.cwd);
         const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
         if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
@@ -2112,7 +2116,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(restoreSignal === undefined ? {} : { mcpConnectSignal: restoreSignal }),
             messages: loaded.messages,
             now,
-            providers,
+            providers:
+              target?.connectionCurrent === undefined
+                ? providers
+                : retainConnection(providers, target.provider, target.connectionCurrent),
             mcpSecretResolver,
             mcpRegistrations: config.mcpServers,
             ...(resolvePrice.size === 0 ? {} : { resolvePrice }),

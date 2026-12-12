@@ -62,7 +62,7 @@ import {
 } from './models-popup.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { visibleRows, type PopupFormValues } from './popup-reducer.js';
-import { modelChange } from './model-confirmation.js';
+import { modelChange, ModelChoiceChangedError } from './model-confirmation.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import { scrubPopupText } from './popup-text.js';
 import {
@@ -299,14 +299,28 @@ function savesNothing(
  * must be rewritten, is a frame of its own that no key has reached), on the port's owner; what it came to is said on the host's channel. The
  * writer's adapter never rejects; a fault that escapes it anyway is the owner's and is said as a failed save, so nobody is left without word.
  */
-function handOffDefault(port: SettingsPort, models: ModelsSettingsPort, choice: ModelChoice): void {
+function handOffDefault(
+  port: SettingsPort,
+  models: ModelsSettingsPort,
+  choice: ModelChoice,
+  current: () => boolean,
+  remember: () => void,
+): void {
   const save = models.saveDefault;
   if (save === undefined) return;
   startPopupWork(
     port.workOwner,
     async () => {
       await macrotask();
-      const said = defaultModelAnnouncement(choice.modelId, await save(choice));
+      if (!current()) {
+        port.announce('Model or settings changed. Review /models again.');
+        return;
+      }
+      const result = await save(choice, () => {
+        if (!current()) throw new ModelChoiceChangedError();
+      });
+      if (result.kind === 'saved') remember();
+      const said = defaultModelAnnouncement(choice.modelId, result);
       if (said !== undefined) port.announce(said);
     },
     () => {
@@ -650,8 +664,14 @@ export function openModels(
     const alternative =
       entry.toolRestriction === undefined ? undefined : view.entries.find(verifiedTools);
     const exact = entry.connectionCapabilities;
-    const fact = (value: boolean | undefined) =>
-      value === true ? 'verified' : value === false ? 'unsupported' : 'unverified';
+    const fact = (value: boolean | undefined, verified = false) =>
+      value === true
+        ? verified
+          ? 'verified'
+          : 'declared'
+        : value === false
+          ? 'unsupported'
+          : 'unverified';
     return [
       `${entry.provider}/${entry.modelId}`,
       ...(entry.nativeApi === undefined ? [] : [`Native API ${entry.nativeApi}`]),
@@ -679,7 +699,7 @@ export function openModels(
       ...(exact === undefined
         ? [`Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`]
         : [
-            `Streaming ${fact(exact.streaming)} · Tools ${fact(exact.tools)}`,
+            `Streaming ${fact(exact.streaming)} · Tools ${fact(exact.tools, entry.toolsQualified === true)}`,
             effortOptionsDescription(entry.effortTiers, exact.reasoning),
           ]),
       ...(entry.promptCacheSupported === undefined
@@ -929,9 +949,12 @@ export function openModels(
     }
     const resolved = resolveScope(snapshot, view);
     const sameModel = modelRowId(entry) === resolved.currentRow;
+    // A collapsed rolling alias can mark a dated pin, but reconnecting
+    // through that alias would silently change the active model.
+    const exactConnection =
+      models.scope === 'chat' && sameModel && entry.modelId === inForce.current;
     const reapplyConnection =
-      models.scope === 'chat' &&
-      sameModel &&
+      exactConnection &&
       (snapshot.connectionNeedsReapply === true ||
         (entry.deployment !== undefined &&
           snapshot.boundToolSupport !== undefined &&
@@ -948,7 +971,9 @@ export function openModels(
       projectDefault: snapshot.project?.choice ?? resolved.future,
       nextDefault: resolved.future,
       canReconnect:
-        models.scope === 'chat' && sameModel && !reapplyConnection && entry.nativeApi !== undefined,
+        exactConnection &&
+        !reapplyConnection &&
+        (entry.nativeApi !== undefined || entry.deployment !== undefined),
       currentEffort: inForce.effort,
       canSaveDefault: entry.toolRestriction === undefined && models.saveDefault !== undefined,
       canSaveProject:
@@ -1129,28 +1154,44 @@ export function openModels(
       apply: (context, values) => {
         const picked = chosen;
         if (picked === undefined || !picked.entry.available || picked.entry.hidden === true) return;
-        // Compare the same catalog scope the form used to infer the current
-        // choice. The selected row itself must still pass the connected view.
-        const comparison = viewIndex === 0 ? undefined : readView();
-        const snapshot = readCatalog(models);
-        const scopeCatalog = viewIndex === 0 ? snapshot : comparison;
-        const current = snapshot?.entries.find(
-          (entry) =>
-            entry.provider === picked.entry.provider &&
-            modelRowId(entry) === modelRowId(picked.entry),
-        );
-        const choice = current === undefined ? undefined : choiceOf(current, values);
+        const capture = models.captureConnection;
+        const connection =
+          scopeOfValues(models.scope, values) === 'this-chat' &&
+          (!picked.sameModel || picked.reapplyConnection || values.radio === SCOPE_RECONNECT);
+        const connectionCurrent = connection
+          ? capture?.(picked.entry.provider, picked.entry.deployment)
+          : undefined;
+        // Resolve the selected row and all displayed scopes together on Enter,
+        // again after hand-off, and at the writer's final publication check.
+        const compare = (scopeSnapshot: ScopeSnapshot) => {
+          const comparison = viewIndex === 0 ? undefined : readView();
+          const snapshot = readCatalog(models);
+          const scopeCatalog = viewIndex === 0 ? snapshot : comparison;
+          const current = snapshot?.entries.find(
+            (entry) =>
+              entry.provider === picked.entry.provider &&
+              modelRowId(entry) === modelRowId(picked.entry),
+          );
+          const changed =
+            modelChange(picked.original, current) ??
+            (current === undefined ? undefined : modelChange(picked.entry, checkPrice(current))) ??
+            (scopeCatalog !== undefined &&
+            picked.scopeRevision === JSON.stringify(resolveScope(scopeSnapshot, scopeCatalog))
+              ? undefined
+              : 'Selection scope changed');
+          return { current, changed, scopeCatalog };
+        };
         const scopeSnapshot = refreshScope(context);
         if (scopeSnapshot === undefined) return;
-        const changed =
-          modelChange(picked.original, current) ??
-          (current === undefined ? undefined : modelChange(picked.entry, checkPrice(current))) ??
-          (scopeCatalog !== undefined &&
-          picked.scopeRevision === JSON.stringify(resolveScope(scopeSnapshot, scopeCatalog))
-            ? undefined
-            : 'Selection scope changed');
+        const { current, changed, scopeCatalog } = compare(scopeSnapshot);
+        const choice = current === undefined ? undefined : choiceOf(current, values);
+        const stillCurrent = () => {
+          const latest = readScope(models);
+          return latest !== undefined && compare(latest).changed === undefined;
+        };
         if (
           changed !== undefined ||
+          (connection && capture !== undefined && connectionCurrent?.() !== true) ||
           current?.available !== true ||
           (current.toolRestriction !== undefined &&
             scopeOfValues(models.scope, values) !== 'this-chat') ||
@@ -1176,7 +1217,8 @@ export function openModels(
         const reconnect = values.radio === SCOPE_RECONNECT;
         const same = !reconnect && unchanged(picked, values);
         const change = models.changePreference;
-        if (!same && change !== undefined)
+        const remember = () => {
+          if (same || change === undefined) return;
           startPopupWork(
             port.workOwner,
             async () => {
@@ -1185,34 +1227,46 @@ export function openModels(
             },
             () => undefined,
           );
+        };
         // Closed first: a reseat, a tier or a writer's card then has the screen, and the word on the hint row is drawn at once.
         context.close();
         const scope = scopeOfValues(models.scope, values);
         if (scope === 'project' || scope === 'once') {
-          const action = scope === 'project' ? models.saveProjectDefault : models.useNext;
-          if (action !== undefined)
-            startPopupWork(
-              port.workOwner,
-              async () => {
-                await macrotask();
-                port.announce(
-                  action(choice)
-                    ? scope === 'project'
-                      ? 'Project model default saved.'
-                      : 'Model selected for the next chat.'
-                    : 'The model could not be selected for that scope.',
-                );
-              },
-              () => port.announce('The model could not be selected for that scope.'),
-            );
+          const action =
+            scope === 'project'
+              ? () => models.saveProjectDefault?.(choice, scopeSnapshot.project)
+              : () => models.useNext?.(choice);
+          startPopupWork(
+            port.workOwner,
+            async () => {
+              await macrotask();
+              if (!stillCurrent()) {
+                port.announce('Model or settings changed. Review /models again.');
+                return;
+              }
+              const saved = action();
+              if (saved) remember();
+              port.announce(
+                saved
+                  ? scope === 'project'
+                    ? 'Project model default saved.'
+                    : 'Model selected for the next chat.'
+                  : 'The model could not be selected for that scope.',
+              );
+            },
+            () => port.announce('The model could not be selected for that scope.'),
+          );
           return;
         }
         if (scope === 'this-chat') {
+          remember();
+          const reapplying = reconnect || picked.reapplyConnection;
+          const target = reapplying && standIn ? choiceOf(picked.entry, {}) : choice;
           applyToThisChat(
             port,
             models,
             reconnect ? { ...picked, reapplyConnection: true } : picked,
-            choice,
+            connectionCurrent === undefined ? target : { ...target, connectionCurrent },
             same,
             standIn,
           );
@@ -1232,7 +1286,7 @@ export function openModels(
           return;
         }
         // What the form shows is what is saved (ADR-0066 §6: the default model and its tier in one write), the stand-in tier included.
-        handOffDefault(port, models, choice);
+        handOffDefault(port, models, choice, stillCurrent, remember);
       },
     },
   );
