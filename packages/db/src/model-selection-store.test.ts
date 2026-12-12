@@ -6,6 +6,7 @@ import { LocalModelSelectionSchema, type AgentSessionRecord } from '@relavium/sh
 import { it, expect } from 'vitest';
 import { createClient, runMigrations } from './client.js';
 import { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
+import { createHistoryArchiveStore } from './history-archive-store.js';
 import { createSessionStore } from './session-store.js';
 
 const session = { scope: 'session', ownerId: 'history' } as const;
@@ -263,6 +264,62 @@ it('keeps immutable attempt attribution when a protected session changes before 
     expect(choices.recentAttempts('history')[0]?.state).toBe('incomplete');
     expect(sessions.loadSessionCostBreakdown('history').coverage.unknownCalls).toBe(1);
     expect(choices.read(session)).toMatchObject({ revision: 2, selection: next });
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('maintains protected and ordinary sessions atomically without opening a transcript writer', async () => {
+  const client = createClient(':memory:');
+  try {
+    runMigrations(client.db);
+    const sessions = createSessionStore(client.db);
+    sessions.createSession(legacy);
+    sessions.createSession({ ...legacy, id: 'ordinary', totalConservativeMicrocents: 0 });
+    const choices = createModelSelectionStore(client.db);
+    if (selection.scope !== 'session') throw new Error('Expected a session');
+    choices.adoptSession('history', choices.legacyToken('history'), selection);
+    sessions.recordSessionCost({
+      id: 'cost',
+      sessionId: 'history',
+      model: agent.model,
+      ts: 5,
+      inputTokens: 2,
+      outputTokens: 3,
+      priced: true,
+      costMicrocents: 7,
+    });
+    sessions.recordSessionConservativeCommitment({
+      id: 'hold',
+      sessionId: 'history',
+      model: agent.model,
+      estimateMicrocents: 15,
+      ts: 6,
+    });
+    expect(
+      sessions.releaseSessionConservativeCommitments('history', 7, {
+        id: 'release',
+        sequenceNumber: 1,
+        timestamp: ts,
+      }),
+    ).toBe(32);
+    const archives = createHistoryArchiveStore(client.db, '/workspace', {
+      uuid: () => 'review-archive',
+      now: () => Date.parse(ts) + 1000,
+      heldRuns: () => new Set(),
+    });
+    const { archive } = (await archives.prepare()).publish();
+    expect(archive.sessionCount).toBe(2);
+    archives.restore(archive);
+    expect(sessions.loadSession('history')).toMatchObject({
+      totalCostMicrocents: 451,
+      totalConservativeMicrocents: 0,
+    });
+    expect(choices.read(session)).toEqual({ revision: 1, selection });
+    expect(() => sessions.updateSession(legacy)).toThrow();
+    expect(() =>
+      client.sqlite.exec("UPDATE agent_sessions SET title='old writer' WHERE id='history'"),
+    ).toThrow();
   } finally {
     client.sqlite.close();
   }

@@ -163,6 +163,8 @@ export function publishFreshSelection(
   persist(tx, { scope: 'session', ownerId: sessionId }, 0, input);
 }
 
+/** Internal, selection-independent archive or accounting mutation. */
+export const maintainSession = Symbol('maintainSession');
 export const settleSelectedAttempt = Symbol('settleSelectedAttempt');
 
 /** Open only within the caller's immediate transaction. Never expose an unlocked store.
@@ -171,13 +173,15 @@ export const settleSelectedAttempt = Symbol('settleSelectedAttempt');
 export function protectSelectionWrite(
   tx: TxDb,
   sessionId: string,
-  expected: number | typeof settleSelectedAttempt,
+  expected: number | typeof settleSelectedAttempt | typeof maintainSession,
 ) {
   const owner = { scope: 'session', ownerId: sessionId } as const;
   const current = read(tx, owner);
+  if (expected === maintainSession && current.revision === 0) return undefined;
   if (
     current.selection?.scope !== 'session' ||
-    (expected !== settleSelectedAttempt &&
+    (expected !== maintainSession &&
+      expected !== settleSelectedAttempt &&
       (typeof expected !== 'number' || current.revision !== expected))
   )
     throw new ModelSelectionError('stale');

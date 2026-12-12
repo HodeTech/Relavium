@@ -29,7 +29,8 @@ import {
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 import { withBusyRetry } from './retry.js';
 import { acknowledgeRouteSessionCost } from './route-spend-store.js';
-import { withSessionUsageWrite } from './session-usage-write.js';
+import { maintainSession } from './model-selection-store.js';
+import { withSessionMaintenance, withSessionUsageWrite } from './session-usage-write.js';
 import {
   applyActiveContext,
   SessionActiveContextError,
@@ -952,7 +953,9 @@ export function createSessionStore(db: Db): SessionStore {
             );
           return acknowledge || true;
         },
-        settlementGuard(db, entry.usageReceipt),
+        entry.usageReceipt === undefined
+          ? maintainSession
+          : settlementGuard(db, entry.usageReceipt),
       );
       if (typeof accepted === 'function') accepted();
       return accepted !== false;
@@ -967,7 +970,7 @@ export function createSessionStore(db: Db): SessionStore {
       // Note what it does NOT touch: `cost_microcents`, `total_cost_microcents`, `call_count`, `input_tokens`,
       // `output_tokens`. A conservative commitment is an ESTIMATE, not a call and not spend, so ADR-0070's
       // `SUM(cost_microcents) == total_cost_microcents` holds by construction rather than by care.
-      withSessionUsageWrite(db, [entry.sessionId], (tx) => {
+      withSessionMaintenance(db, [entry.sessionId], (tx) => {
         tx.insert(sessionCosts)
           .values({
             id: entry.id, // discarded on conflict — the target is the unique index, never the PK
@@ -1020,7 +1023,7 @@ export function createSessionStore(db: Db): SessionStore {
       //
       // Returns the amount released, read INSIDE the transaction, so the number reported to the user is the
       // number that was actually cleared rather than a re-read that a concurrent commitment could have moved.
-      withSessionUsageWrite(db, [sessionId], (tx) => {
+      withSessionMaintenance(db, [sessionId], (tx) => {
         const released = loadSession(sessionId, tx)?.totalConservativeMicrocents ?? 0;
         if (released === 0) return 0; // nothing held — do not touch `updated_at` for a no-op, and record nothing
         // ADR-0148 §6: the release's content-free record row, in THIS transaction, naming the amount read above. A row that cannot be
