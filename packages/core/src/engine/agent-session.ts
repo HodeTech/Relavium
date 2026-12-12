@@ -515,6 +515,8 @@ export interface SessionDeps {
   /** Pre-egress budget hook (default no-op; 1.AC fills it — ADR-0028). */
   /** A hard operator limit applied to durable USD reservations by the host. */
   readonly scopedUsdMaximum?: number;
+  /** A delegated session owns its own turns, while the durable chat owns its receipts. */
+  readonly scopedParentSessionId?: string;
   readonly scopedStrictPricing?: true;
   readonly preEgress?: PreEgressHook;
   readonly maxTokensEstimate?: number;
@@ -2175,6 +2177,9 @@ export class AgentSession {
       kind: 'session',
       id: this.sessionId,
       ...(this.#effectTurnKey === undefined ? {} : { sessionTurn: this.#effectTurnKey }),
+      ...(this.#deps.scopedParentSessionId === undefined
+        ? {}
+        : { inlineSessionId: this.#deps.scopedParentSessionId }),
       ...(this.#deps.scopedUsdMaximum === undefined
         ? {}
         : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),

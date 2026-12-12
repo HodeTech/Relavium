@@ -2527,7 +2527,11 @@ async function driveAgentTurn(
   };
   const routeCommitment = (owns: boolean) => ({
     ...(owns ? { routeLedgerOwnsCommitment: true as const } : {}),
-    ...(owns && params.scopedSpendOwner?.inlineSessionId !== undefined
+    // Inline workflows forward their own holds. A delegated chat already
+    // settles a paired parent reservation and must never emit a second hold.
+    ...(owns &&
+    params.scopedSpendOwner?.kind === 'run' &&
+    params.scopedSpendOwner.inlineSessionId !== undefined
       ? { forwardRouteCommitment: true as const }
       : {}),
   });
