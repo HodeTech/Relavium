@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -709,4 +710,65 @@ test('all twelve native consumers keep own-run separated downloads and validate 
     (step) => !step.run?.includes('artifact.mjs select'),
   );
   assert.throws(() => checkRetryConsumers(altered, release));
+});
+
+// Exercise the same browser-free production graph as the native image. Keep
+// each explicit source mapping bound to the workspace's public export.
+test('the lower host bundles all workspace imports from the declared source paths', async () => {
+  const file = 'tools/native-fs/lower-host-run.mjs';
+  const ast = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const sources = new Map();
+  function collect(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'sources') {
+      assert.ok(ts.isObjectLiteralExpression(node.initializer));
+      for (const pair of node.initializer.properties) {
+        assert.ok(
+          ts.isPropertyAssignment(pair) &&
+            ts.isStringLiteral(pair.name) &&
+            ts.isStringLiteral(pair.initializer),
+        );
+        const name = pair.name.text;
+        const [, pkg, ...parts] = name.split('/');
+        const publication = JSON.parse(read('packages/' + pkg + '/package.json'));
+        const key = parts.length === 0 ? '.' : './' + parts.join('/');
+        const entry = publication.exports[key].import;
+        assert.equal(name, publication.name + (parts.length === 0 ? '' : '/' + parts.join('/')));
+        const source =
+          'packages/' + pkg + '/' + entry.replace(/^\.\/dist\//u, 'src/').replace(/\.js$/u, '.ts');
+        assert.equal(pair.initializer.text, source);
+        assert.ok(!sources.has(name));
+        sources.set(name, fileURLToPath(new URL('../../' + source, import.meta.url)));
+      }
+    }
+    ts.forEachChild(node, collect);
+  }
+  collect(ast);
+  assert.ok(sources.size > 0);
+  const rootRequire = createRequire(import.meta.url);
+  const esbuild = rootRequire(
+    rootRequire.resolve('esbuild', { paths: [rootRequire.resolve('vitest/package.json')] }),
+  );
+  const result = await esbuild.build({
+    absWorkingDir: fileURLToPath(new URL('../../', import.meta.url)),
+    entryPoints: ['apps/cli/src/engine/tool-host/lower-host-fixture.ts'],
+    write: false,
+    bundle: true,
+    metafile: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'esm',
+    external: ['../../../native/fs-metadata/runtime/loader.cjs'],
+    plugins: [
+      {
+        name: 'checked-workspace-source',
+        setup(build) {
+          build.onResolve({ filter: /^@relavium\// }, ({ path }) => {
+            assert.ok(sources.has(path), 'Missing lower-host source mapping for ' + path);
+            return { path: sources.get(path) };
+          });
+        },
+      },
+    ],
+  });
+  assert.ok(Object.hasOwn(result.metafile.inputs, 'packages/core/src/tools/registry.ts'));
 });

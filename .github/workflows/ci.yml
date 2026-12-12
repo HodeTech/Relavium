@@ -172,6 +172,8 @@ jobs:
       - name: Build
         run: pnpm turbo run build
 
+      - name: Verify the reviewed catalog publisher contract
+        run: node tools/model-catalog/check-export.mjs
       - name: Verify the reviewer evaluation harness (offline)
         run: pnpm test:reviewer-eval
 
@@ -730,6 +732,9 @@ jobs:
       - name: DB concurrency suite (BEGIN IMMEDIATE + SQLITE_BUSY retry + WAL behave identically on Windows)
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         run: pnpm --filter @relavium/db test
+      - name: Provider custody and MCP authority on Windows
+        if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
+        run: pnpm --filter relavium exec vitest run --no-file-parallelism --maxWorkers=1 src/providers/provider-platform.test.ts src/mcp/consent-prompt.test.ts src/popups/mcp-registration-editor.test.ts
       - name: CLI concurrency + query-shape harness (cross-process spawn + EXPLAIN plans on Windows)
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         run: pnpm --filter relavium exec vitest run concurrency perf-budget session-chain
