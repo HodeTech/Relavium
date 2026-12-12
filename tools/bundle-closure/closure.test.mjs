@@ -247,6 +247,25 @@ for (const specifier of [
   });
 }
 
+test('only the Gemini adapter may request its SDK, and only on demand', () => {
+  for (const kind of ['import-statement', 'dynamic-import']) {
+    const value = candidate();
+    value.metafile.inputs['src/index.ts'].imports.push({
+      path: '@google/genai',
+      kind,
+      external: true,
+    });
+    refuses(value, 'GEMINI_LOADER');
+  }
+  const value = candidate();
+  value.metafile.outputs['dist/index.js'].imports.push({
+    path: '@google/genai',
+    kind: 'import-statement',
+    external: true,
+  });
+  refuses(value, 'GEMINI_LOADER');
+});
+
 test('a relative external cannot disguise an unbundled chunk', () => {
   const value = candidate();
   value.metafile.outputs['dist/index.js'].imports.push({

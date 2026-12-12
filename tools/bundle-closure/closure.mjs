@@ -359,6 +359,13 @@ export function checkBundleClosure({
         nativeImports += 1;
         continue;
       }
+      if (
+        (imported.path === '@google/genai' || imported.path.startsWith('@google/genai/')) &&
+        (imported.kind !== 'dynamic-import' ||
+          path !== '../../packages/llm/dist/adapters/gemini.js')
+      ) {
+        refuse('GEMINI_LOADER', 'the Gemini SDK must load on demand inside its adapter');
+      }
       if (imported.external === true) assertExternal(imported.path);
       else if (!Object.hasOwn(inputs, imported.path)) {
         refuse('MISSING_INPUT', `input ${path} references absent input ${imported.path}`);
@@ -429,6 +436,11 @@ export function checkBundleClosure({
     }
     const neighbours = new Set();
     function normalizeEdge(imported, metadata) {
+      if (
+        (imported.path === '@google/genai' || imported.path.startsWith('@google/genai/')) &&
+        imported.kind !== 'dynamic-import'
+      )
+        refuse('GEMINI_LOADER', 'the emitted Gemini SDK import must remain lazy');
       if (imported.path === NATIVE_OUTPUT_IMPORT) {
         if (
           imported.kind !== 'dynamic-import' ||
