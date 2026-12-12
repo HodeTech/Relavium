@@ -317,6 +317,47 @@ it.skipIf(process.platform === 'win32')(
       expect(unavailableSessionEntry(agent, bind(primary.routeKey), owner)).toMatchObject({
         fallbackIndex: 0,
       });
+      // Another terminal can reapprove a more capable definition at the
+      // very same endpoint. The existing session still owns its old plan.
+      const revised = await drafts.replace(
+        {
+          ...definition,
+          models: definition.models?.map((item) => ({
+            ...item,
+            capabilities: { streaming: true, tools: true },
+            limits: { context_tokens: 8192, max_output_tokens: 256 },
+          })),
+        },
+        staged.draft,
+        { verifyRegistry: () => true },
+      );
+      if (revised.kind !== 'updated')
+        throw new Error('Expected the reviewed definition to advance');
+      const prior = drafts.inspectForConnection(definition.id, 'default', 'fixture')?.approval;
+      expect(
+        await drafts.approveRoute({
+          provider: definition.id,
+          route: 'default',
+          routeKey: primary.routeKey,
+          definitionSha256: revised.draft.definitionSha256,
+          draftRevision: revised.draft.revision,
+          expectedApprovalRevision: prior?.revision ?? null,
+          authority: { kind: 'interactive', credentialSource: 'none' },
+        }),
+      ).toMatchObject({ kind: 'approved' });
+      const fresh = resolver.resolveProvider(requested.provider, requested.model, primary);
+      expect(fresh).toBeDefined();
+      expect(fresh).not.toBe(selected);
+      expect(bound.resolveModelEntry?.({ owner, entry: entries[0], entries })).toBeUndefined();
+      expect(
+        bound.resolveModelEntry?.({
+          owner,
+          entry: single[0],
+          entries: single,
+          operation: 'auxiliary',
+        }),
+      ).toBeUndefined();
+      expect(fresh?.attemptBinding).not.toEqual(selected?.attemptBinding);
     } finally {
       opened.close();
       rmSync(home, { recursive: true, force: true });

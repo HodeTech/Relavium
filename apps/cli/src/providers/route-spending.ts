@@ -552,7 +552,18 @@ export function createGovernedRouteAdapter(
       },
     };
   };
-  const attemptBinding = JSON.stringify([connection.routeKey, connection.keyBindingRevision ?? 0]);
+  // The same target may be reapproved with different controls, economics
+  // or grants. A retained plan must not acquire the replacement authority.
+  const attemptBinding = JSON.stringify([
+    connection.providerUuid,
+    connection.lifecycleRevision,
+    connection.routeKey,
+    connection.definitionSha256,
+    connection.draftRevision,
+    connection.approvalRevision,
+    connection.credentialSource,
+    connection.keyBindingRevision,
+  ]);
   return protectScopedProvider(
     raw,
     prepare,

@@ -96,6 +96,7 @@ export interface AdmittedProviderRoute {
   readonly discovery: ProviderDefinitionV1['discovery'];
   readonly limits: ProviderDefinitionV1['limits'];
   readonly providerUuid: string;
+  readonly lifecycleRevision?: number;
   readonly draftRevision: number;
   readonly definitionSha256: string;
   readonly routeKey: string;
@@ -387,6 +388,7 @@ export function admitProviderRoute(
     discovery: providerRouteDiscovery(draft.definition, route.route),
     limits: declared?.limits,
     providerUuid,
+    lifecycleRevision: snapshot.lifecycle.revision,
     draftRevision: draft.revision,
     definitionSha256: draft.definitionSha256,
     routeKey: approval.routeKey,
