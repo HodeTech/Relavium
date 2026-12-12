@@ -767,6 +767,10 @@ class RunExecution {
   readonly #gateTimers = new Map<string, () => void>();
   /** Parked async media jobs by nodeId (1.AG Section D) — the engine-owned poll/checkpoint/resume/cancel loop. */
   readonly #pendingMediaJobs = new Map<string, ParkedMediaJob>();
+  // A crashed sibling can bar all new dispatch while allowing status reads.
+  // Keep each job through pinning and the durable node result, past #clearMediaJob.
+  #recoveryJobs: Set<string> | undefined;
+  #recoveryDetached = false;
   /** An accounting callback can cancel synchronously; completion must precede the terminal total. */
   #mediaAccountingDepth = 0;
   #mediaAccountingDone: Promise<void> | undefined;
@@ -1717,23 +1721,45 @@ class RunExecution {
    */
   async #effectResumeGateOrFail(): Promise<boolean> {
     if (this.#failure !== undefined || this.#cancelling || this.#abort.signal.aborted) return false;
+    if (!(await this.#journalResumeGateOrFail())) return false;
     const cp = this.#checkpoint;
-    const needsGeneration = (nodeId: string): boolean =>
-      !cp?.pendingMediaJobs.some((job) => job.nodeId === nodeId);
+    if (cp === undefined) return true;
+    const accepted = new Set(cp.pendingMediaJobs.map((job) => job.nodeId));
+    const needsGeneration = (nodeId: string): boolean => !accepted.has(nodeId);
     if (
-      cp?.unresolvedDispatches?.some(needsGeneration) === true ||
-      cp?.providerManagedDispatches?.some(needsGeneration) === true
-    ) {
-      this.#failure = {
-        error: {
-          code: 'provider_unavailable',
-          message:
-            'A previous provider request may have run. Check its usage before starting a new run.',
-          retryable: false,
-        },
-      };
-      return false;
+      !cp.unresolvedDispatches?.some(needsGeneration) &&
+      !cp.providerManagedDispatches?.some(needsGeneration)
+    )
+      return true;
+    if (accepted.size > 0 && cp.catalogAdmissionVersion === undefined) {
+      // ADR-0211: keep the original unmarked job and all of its accounting.
+      // A status read cannot authorize a new generation, even downstream of success.
+      if (
+        this.#executor.pollMediaJob === undefined ||
+        cp.pendingMediaJobs.some(
+          ({ nodeId }) => this.#plan.vertices.get(nodeId)?.config.kind !== 'agent',
+        )
+      )
+        throw new EngineStateError(
+          'admission_record_unreadable',
+          'The accepted media job cannot be verified. Recover it with its original workflow and provider.',
+          { runId: this.runId },
+        );
+      this.#recoveryJobs = accepted;
+      return true;
     }
+    this.#failure = {
+      error: {
+        code: 'provider_unavailable',
+        message:
+          'A previous provider request may have run. Check its usage before starting a new run.',
+        retryable: false,
+      },
+    };
+    return false;
+  }
+
+  async #journalResumeGateOrFail(): Promise<boolean> {
     if (this.#effectResume === undefined) return true;
     let blocking: readonly UnresolvedEffect[];
     try {
@@ -2774,6 +2800,10 @@ class RunExecution {
     }
     // A checkpoint approval can await its durable intent while sibling paid reservations stay passive.
     if (this.#checkpoint !== undefined && this.#failure === undefined && !this.#cancelling) return;
+    if (this.#recoveryJobs !== undefined && !this.#cancelling && this.#failure === undefined) {
+      await this.#advanceMediaRecovery();
+      return;
+    }
     // Emit a durable `node:skipped` for each vertex the loop just dimmed — BEFORE any terminal settle —
     // so the event log is a complete, replayable record (1.R reconstructs a skipped vertex from this).
     for (const { id, reason } of this.#propagateSkips()) {
@@ -2983,6 +3013,28 @@ class RunExecution {
     } finally {
       signal.removeEventListener('abort', onAbort);
     }
+  }
+
+  /** Only accepted jobs may advance during recovery. Keep the original pause
+   * and outstanding usage evidence. The v2 dispatch hold is for qualified text
+   * work only, and a new pause with fictitious gates or jobs would be false. */
+  async #advanceMediaRecovery(): Promise<void> {
+    if (this.#pendingMediaJobs.size > 0 || this.#pendingGates.size > 0)
+      await this.#emitPausedOnce();
+    if (
+      this.#recoveryJobs?.size !== 0 ||
+      this.#failure !== undefined ||
+      this.#cancelling ||
+      this.#settled
+    )
+      return;
+    this.#recoveryDetached = true;
+    this.#settled = true;
+    // A raw provider receipt can outlive the visible result. Keep renewing
+    // the fence until #retireHostWhenQuiet has joined every entered actor.
+    this.#disarmPausedTimers(true);
+    this.#closeStream?.();
+    this.#beginHostRetirement();
   }
 
   /** Nothing was ready this step: while idle, pause if a gate pends, else stall loudly (invariant). */
@@ -4799,6 +4851,15 @@ class RunExecution {
         await this.#settleMediaJobDone(vertex, job, status.media);
         return;
       case 'failed':
+        // A missing status binding or credential says nothing about the accepted
+        // job. Leave it available for reinspection without charging or resubmitting.
+        if (
+          (status.error.kind === 'auth' || status.error.kind === 'unknown') &&
+          this.#recoveryJobs?.delete(vertex.id)
+        ) {
+          this.#schedule();
+          return;
+        }
         await this.#settleMediaJobFailed(vertex, job, {
           code: codeForLlmError(status.error),
           message:
@@ -4867,6 +4928,7 @@ class RunExecution {
       // (submit→done), parallel to how `#dispatch` captures `startedAtMs` before a synchronous node's await (M2).
       job.submittedAtMs,
     );
+    if (this.#recoveryJobs?.delete(vertex.id)) this.#schedule();
   }
 
   /** A media job failed / timed out: emit the paid job's lone cost addend (§5 — the provider billed even though
@@ -5600,8 +5662,8 @@ class RunExecution {
     for (const disarm of timers) disarm();
   }
 
-  #disarmPausedTimers(): void {
-    this.#stopHeartbeat();
+  #disarmPausedTimers(keepHeartbeat = false): void {
+    if (!keepHeartbeat) this.#stopHeartbeat();
     this.#disarmRunTimeout();
     this.#disarmGraceWindow();
     for (const id of [...this.#nodeDeadlineDisarm.keys()]) this.#disarmNodeDeadline(id);
@@ -5656,7 +5718,7 @@ class RunExecution {
         if (this.#settled) {
           this.#beginHostRetirement();
           await this.#hostRetirement;
-          return this.#finalDeparture('closed');
+          return this.#finalDeparture(this.#recoveryDetached ? 'detached' : 'closed');
         }
         if (!this.#sameDeparturePause(generation, resolvedGates)) return { kind: 'continue' };
         if (this.#serviceDepartureDeadline()) continue;
@@ -5731,7 +5793,8 @@ class RunExecution {
     this.#stopHeartbeat();
     await this.#parkingWork;
     if (this.#ownership === 'held') await this.#releaseOwnership();
-    this.#onSettled(this.runId);
+    if (this.#recoveryDetached) this.#onDetached(this.runId);
+    else this.#onSettled(this.runId);
     this.#wakeDeparture();
   }
 

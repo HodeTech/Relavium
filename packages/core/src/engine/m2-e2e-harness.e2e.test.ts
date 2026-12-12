@@ -1318,6 +1318,93 @@ workflow:
     expect(costsOf(events2).filter((c) => c.nodeId === 'work')).toHaveLength(1);
   });
 
+  it.each([false, true])(
+    're-attaches accepted media once while a sibling remains unresolved (managed=%s)',
+    async (managed) => {
+      const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: mixed-media
+  max_parallel: 1
+  agents:
+    - { id: painter, model: gpt-image-1, provider: openai, system_prompt: Draw }
+    - { id: writer, model: claude, provider: anthropic, system_prompt: Write }
+  nodes:
+    - { id: accepted, type: agent, agent_ref: painter, prompt_template: First, output_modalities: [image] }
+    - { id: interrupted, type: agent, agent_ref: writer, prompt_template: Second }
+    - { id: later, type: output }
+  edges:
+    - { from: accepted, to: later }
+`);
+      // Cut a real two-submission history at the second pending record. The second
+      // provider's response was never durable, even if the provider accepted it.
+      const original = new InMemoryRunStore();
+      const first = asyncMediaProvider([{ state: 'pending' }]);
+      const startHost = createInMemoryHost({ store: original, mediaStore: stubMediaStore() });
+      const handle = buildEngine(
+        startHost,
+        (id) => (id === 'openai' ? first.provider : provider(textTurn('not durable'))),
+        (model) => (model === 'claude' ? 'chat' : 'generative'),
+      ).start({ workflow });
+      await drive(handle, startHost, { breakOnPause: true });
+      const { runId } = handle;
+      const store = new InMemoryRunStore();
+      for (const event of original.eventsFor(runId)) {
+        if (event.type === 'cost:usage_pending' && event.nodeId === 'interrupted') {
+          await store.persistEvent(managed ? { ...event, providerManaged: true } : event);
+          break;
+        }
+        await store.persistEvent(event);
+      }
+      expect(first.generateCalls()).toBe(1);
+      const before = reconstructCheckpointState(store.eventsFor(runId));
+      expect(before?.pendingMediaJobs.map((job) => job.nodeId)).toEqual(['accepted']);
+      expect(managed ? before?.providerManagedDispatches : before?.unresolvedDispatches).toContain(
+        'interrupted',
+      );
+      const second = asyncMediaProvider([{ state: 'done', media: IMAGE_PART }]);
+      const host = createInMemoryHost({ store, mediaStore: stubMediaStore() });
+      const resume = (statusAccess = true) =>
+        buildEngine(
+          host,
+          () => (statusAccess ? second.provider : undefined),
+          () => 'generative',
+        ).resumeFromCheckpoint({ runId, workflow });
+      if (managed) {
+        const blocked = await resume(false);
+        host.fireTimers();
+        const held = await drive(blocked, host);
+        expect(costsOf(held.events)).toHaveLength(0);
+        expect(await blocked.depart()).toMatchObject({ kind: 'detached' });
+        const preserved = reconstructCheckpointState(store.eventsFor(runId));
+        expect(preserved?.runStatus).toBe('paused');
+        expect(preserved?.pendingMediaJobs).toEqual(before?.pendingMediaJobs);
+        expect(second.pollCalls()).toBe(0);
+      }
+      const recovery = await resume();
+      host.fireTimers();
+      const { events } = await drive(recovery, host);
+      expect(events.map((event) => event.type)).not.toContain('run:failed');
+      expect(events.some((event) => event.type === 'node:started')).toBe(false);
+      expect(costsOf(events)).toHaveLength(1);
+      expect(firstMediaRef(nodeOutput(events, 'accepted'))).toMatch(/^media:\/\/sha256-/);
+      expect(await recovery.depart()).toMatchObject({
+        kind: 'detached',
+        moneyDurability: 'durable',
+      });
+      const after = reconstructCheckpointState(store.eventsFor(runId));
+      expect(after?.runStatus).toBe('paused');
+      expect(after?.pendingMediaJobs).toEqual([]);
+      expect(managed ? after?.providerManagedDispatches : after?.unresolvedDispatches).toEqual([
+        'interrupted',
+      ]);
+      await expect(resume()).rejects.toMatchObject({ code: 'run_not_paused' });
+      expect(reconstructCheckpointState(store.eventsFor(runId))).toEqual(after);
+      expect(second.pollCalls()).toBe(1);
+      expect(second.generateCalls()).toBe(0);
+      expect(host.armedCount()).toBe(0);
+    },
+  );
+
   it('conservative commitment: a usage-less attempt is DURABLE and still consumes the cap after a resume (ADR-0074 §1/§2)', async () => {
     // The end-to-end proof for the whole of C2, and the case that had no test at any layer. Before ADR-0074 the
     // retained estimate lived only in memory, so a crash reset it to zero and the resumed run spent again against

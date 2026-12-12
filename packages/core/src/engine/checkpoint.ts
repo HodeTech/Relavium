@@ -528,7 +528,19 @@ export function createCheckpointReconstructor(): {
     eventCount++;
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
-    coverage.apply(event);
+    // Only the coverage fold can accept a disposition for a live invocation. Its
+    // identity includes model, dispatch, round and chain attempt. A stale refusal
+    // after a settlement (or an incomplete disposition) cannot clear the fence.
+    const dispositionMatched =
+      event.type === 'cost:usage_disposition'
+        ? coverage.disposition(
+            event.model,
+            event.invocation,
+            event.disposition,
+            event.receiptPending,
+          )
+        : false;
+    if (event.type !== 'cost:usage_disposition') coverage.apply(event);
     if (event.type === 'cost:usage_pending') {
       const key = JSON.stringify([event.invocation.producerId, event.invocation.ordinal]);
       const pending = event.providerManaged === true ? providerManagedByNode : unresolvedByNode;
@@ -537,6 +549,7 @@ export function createCheckpointReconstructor(): {
       pending.set(event.nodeId, attempts);
     } else if (
       event.type === 'cost:usage_disposition' &&
+      dispositionMatched &&
       (event.disposition.kind === 'not_invoked' || event.disposition.kind === 'official_refusal')
     ) {
       // A charge acknowledges money, not delivery of a result. Restarting a paid

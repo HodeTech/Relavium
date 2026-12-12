@@ -11,7 +11,12 @@ import {
 import { createOpenAiAdapter } from '@relavium/llm/adapters';
 import type { LlmProvider, StreamChunk } from '@relavium/llm';
 import { AgentSession } from './agent-session.js';
-import { DEFAULT_AGENT_TURN_LIMITS, runAgentTurn, type AgentTurnParams } from './agent-turn.js';
+import {
+  DEFAULT_AGENT_TURN_LIMITS,
+  captureAgentTurnOutcome,
+  runAgentTurn,
+  type AgentTurnParams,
+} from './agent-turn.js';
 import { MoneyDurability, type SettledAttemptDraft } from './money-durability.js';
 import { KNOWN_EMPTY_RECEIPTS } from './turn-receipts.js';
 
@@ -162,18 +167,17 @@ function nativeReply(repair: boolean) {
   return { provider, calls: () => calls };
 }
 
-it('actual custom SDK repair unknown survives both durable coverage and returned turn coverage', async () => {
+it('a custom SDK rejection holds delivery and coverage without a second start', async () => {
   const native = nativeReply(true);
   const h = accounting(native.provider, 2);
-  const result = await runAgentTurn(h.params);
-  expect(native.calls()).toBe(2);
-  expect(result.text).toBe('summary');
-  expect(result.usageCoverage).toEqual({
+  const result = await captureAgentTurnOutcome(h.params);
+  expect(native.calls()).toBe(1);
+  expect(result).toMatchObject({ kind: 'failed', deliveryUncertain: true });
+  expect(h.fold.snapshot().coverage).toEqual({
     unverified: false,
     pendingInvocations: 0,
     unknownCalls: 1,
   });
-  expect(h.fold.snapshot().coverage).toEqual(result.usageCoverage);
 });
 
 it('a custom SDK summary with no receipt remains unknown in successful compaction coverage', async () => {

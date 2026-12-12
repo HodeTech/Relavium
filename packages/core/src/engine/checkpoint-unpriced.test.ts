@@ -293,6 +293,22 @@ it('keeps native and capped calls fenced across a restart until an exact disposi
   ]);
   const unsent = valid({ ...common, disposition: { kind: 'not_invoked', reason: 'cancelled' } });
   expect(reconstructCheckpointState([...first, unsent])?.unresolvedDispatches).toBeUndefined();
+  for (const conflict of [
+    { model: 'another-model' },
+    { invocation: { ...invocation(1), dispatchId: 'another-dispatch' } },
+    { invocation: { ...invocation(1), round: 10 } },
+  ]) {
+    const receipt = valid({ ...unsent, ...conflict });
+    expect(reconstructCheckpointState([...first, receipt])?.unresolvedDispatches).toEqual([
+      'agent',
+    ]);
+  }
+  const late = valid({ ...unsent, ...base(4) });
+  const charged = settled(3, { priced: false, invocation: invocation(1) });
+  for (const prior of [incomplete, charged])
+    expect(reconstructCheckpointState([...first, prior, late])?.unresolvedDispatches).toEqual([
+      'agent',
+    ]);
   const next = pending(3, 2);
   const known = settled(4, { priced: false, invocation: invocation(2) });
   expect(

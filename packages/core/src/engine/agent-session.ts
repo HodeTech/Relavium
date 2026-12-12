@@ -835,6 +835,22 @@ export class AgentSession {
   #lastEffectTurnKey = 0;
   /** Memoized provider fallback plan (the agent binding is fixed for the session). */
   #plan: PlanResult | undefined;
+  readonly #credentialLifetime = Object.freeze({});
+
+  /** A queued turn may resume only against a still-current session. A failed
+   * preflight keeps drafts local. The dispatch guard also checks late changes. */
+  canContinueRecipient(): boolean {
+    const plan = this.#plan;
+    if (plan === undefined) return true;
+    if (!plan.ok) return false;
+    try {
+      return plan.entries.every(
+        ({ provider }) => provider.recipientCurrent?.(this.#credentialLifetime) !== false,
+      );
+    } catch {
+      return false;
+    }
+  }
   /**
    * The compaction summary (ADR-0062, **placed** per [ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md))
    * — the folded-away earlier conversation. Set by {@link compact}, restored on {@link resume}, untouched by
@@ -2118,6 +2134,7 @@ export class AgentSession {
     // NOT `#chainCapabilities()`, which carries both).
     const capabilities: ChainCapabilities = {
       keyFor: deps.keyFor,
+      credentialLifetime: this.#credentialLifetime,
       sleep: deps.sleep,
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.setTimer === undefined
@@ -2967,6 +2984,7 @@ export class AgentSession {
     const deps = this.#deps;
     return {
       keyFor: deps.keyFor,
+      credentialLifetime: this.#credentialLifetime,
       sleep: deps.sleep,
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.onAuthError === undefined ? {} : { onAuthError: deps.onAuthError }),

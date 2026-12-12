@@ -260,6 +260,7 @@ export type PreEgressHook = (
 export type ChainCapabilities = Pick<
   FallbackChainOptions,
   | 'keyFor'
+  | 'credentialLifetime'
   | 'sleep'
   | 'now'
   | 'onAuthError'
