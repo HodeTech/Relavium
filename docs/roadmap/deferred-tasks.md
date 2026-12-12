@@ -1300,10 +1300,13 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
   has an integration test, but the ChatApp inline copy has no direct test (matching the existing no-ChatApp-integration
   boundary). Extracting the capture step to one pure reducer (like the mention/effort submodes) would let both
   surfaces test the same function. **Scheduled → 2.6.M** (with tool-render v2). **Not pulled into the CLI MVP (checked 2026-11-04):** MVP-3 takes only render v2's two named behaviours, and paused Step 14b owns the shared reducer's call-site swap. *(low · apps/cli/src/render/tui/chat-ink.tsx + home-controller.ts)*
-- [ ] **Live `web_search` / `http_request` egress credential resolver.** `assembleToolEnv` accepts an
-  `egressCredentialResolver` and the egress arm attaches it host-side as a Bearer, but the chat/Home session-host does
-  not yet wire it to the keychain — so a `web_search` needing a provider key currently 401s (surfaced, never a crash).
-  Wire the provider-key resolver through when the chat surface needs authenticated egress. **Scheduled → 2.6.M** (the `web_search` activation). **Pulled into the CLI MVP 2026-11-04 (MVP-7, `web_search` activation).** *(low · apps/cli/src/chat/session-host.ts)*
+- [ ] **Live `web_search` credential resolution in chat.** The
+  [current path](phases/mvp-7/baseline.md#what-can-be-demonstrated-today) can fail
+  before sending because the trusted endpoint is absent. A configured but
+  unauthenticated request can also receive a 401. Wire the OS keychain only to the
+  [approved keyed operation](phases/mvp-7/web-execution.md#search-dispatch)
+  in both chat hosts. Keep search credentials out of generic HTTP and MCP.
+  **Scheduled → 2.6.M** (pulled into MVP-7 on 2026-11-04). *(apps/cli/src/chat/session-host.ts)*
 - [ ] **Session-level budget pause/resume (rides the EA4 machine).** The EA4 pause/resume state landed for mid-turn
   abort + approval; the ADR-0028 session budget `pause_for_approval` can now ride the same machine (today a chat
   cost-cap trip settles the turn loudly as `budget_exceeded` — the REPL is the approval gate). See also the 1.V

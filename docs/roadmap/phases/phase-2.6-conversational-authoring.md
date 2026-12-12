@@ -1026,23 +1026,23 @@ sensitive-read floors).
   race between streaming tokens and the overlay. A turn paused on `ask_user` shows
   `Waiting for your input…` in the transcript; a timeout (configurable, default 5min) auto-dismisses
   the overlay with a `timed_out` error the agent can handle.
-- **`web_search` activation** *(deferred pull-in)*: wire the `egressCredentialResolver` from the keychain
-  (today a configured search 401s) and document the config-pinned provider contract; `http_request`
-  unchanged.
-  - **Architecture note:** `web_search` is a **Relavium-engine-side HTTPS GET** to a config-pinned search
-    API endpoint (Brave Search / SearXNG / etc.). It does **not** use the LLM provider's built-in web
-    search feature — no provider SDK call, no model-side quota consumption. Search API credentials are
-    resolved from the OS keychain via the same `egressCredentialResolver` seam as `http_request`, never
-    stored in config files or YAML. The credential resolver plumbing already exists in
-    `apps/cli/src/engine/tool-host/egress.ts` but is **not wired** by any production caller (no
-    `egressCredentialResolver` is passed in `session-host.ts` or `build-engine.ts`). The Phase 2.6 task
-    is to: (a) add a per-provider search-API key store (keychain namespace `search:*`), (b) wire the
-    resolver in the **chat-session and Home-chat** tool-environment factories **only** — the workflow-run
-    factory (`build-engine.ts`) keeps its `fs`+`process` boundary, which
-    [Explicitly out of scope](#explicitly-out-of-scope--phase-3--later) and `build-engine.ts`'s own comment
-    both call permanent and ADR-gated, so wiring it here would breach it silently, (c) surface search-provider
-    configuration in `/providers` and the onboarding wizard, and (d) document the config-pinned provider
-    contract in `built-in-tools.md`.
+- **`web_search` activation** *(deferred pull-in, MVP-7)*.
+  [ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) selects
+  [one project search choice](mvp-7/search.md). Account-free search uses
+  the gated MCP attachment. The existing built-in targets a separate,
+  optional keyed API. A known URL uses an independently authorized read.
+  - The [current GET implementation](mvp-7/baseline.md#what-can-be-demonstrated-today)
+    still needs a trusted endpoint and credential resolution. Wiring a
+    key alone cannot activate the selected API. Review its
+    [typed POST and effect handling](mvp-7/web-execution.md#search-dispatch)
+    before implementation. Keep search independent of model-native tools.
+  - Wire keychain resolution only for the approved chat search operation in
+    standalone and Home chat. Preserve the workflow restriction in
+    `build-engine.ts` and the separate general HTTP policy. Include
+    [setup and management](mvp-7/experience.md#search-setup) in first run,
+    Home `/providers` and `/permissions`. Update the
+    [built-in reference](../../reference/shared-core/built-in-tools.md)
+    at landing. The D90 review and route qualification remain open.
 - **`http_request` has no config path to ever populate `allowedDomains` for chat** *(review finding,
   structurally the same gap as the `web_search` activation above):* `http_request` is advertised to chat
   agents (`wireEgressOs=true` for `chat-read-write`), but only `allowed_commands`/`allowed_command_globs`
@@ -1083,15 +1083,15 @@ sensitive-read floors).
   *Direction set 2026-11-04 (D62, see [MVP-A14](#cli-mvp-additions--2026-11-04)):* the built-in agent also gets
   `write_file`/`edit_file` and `run_command` under the approval card; this lands only with its ADR-0057 amendment and
   security review.
-- **Curl/wget as web-search substrate** *(research item)*: evaluate whether `curl` / `wget` / `httpie` /
-  `xh` should be **default-allowed** in the built-in chat agent's `allowed_commands` as an alternative
-  web-search path — the model can already use `web_search` (once credential-resolved), but a
-  `run_command`-backed `curl` gives the model raw HTTP access under the existing `shell: false`,
-  allowlist-exact-match, and mode-gated approval floor. The research must weigh: (a) the UX benefit of a
-  no-config web path vs (b) the security implications of a default-allowlisted network command (even
-  with `shell: false`, arg injection through the model is a concern), and (c) whether the answer differs
-  for the built-in agent vs explicitly-authored agents. Record the decision as an amendment to 2.6.M's
-  acceptance criteria or as a deferred Phase 2.6 follow-up.
+- **D49 research for MVP-7** · 2026-12-13. The
+  [comparison of Web access paths](mvp-7/baseline.md#ways-to-reach-the-web)
+  recommends no default exemption for `curl`, `wget`, `httpie` or `xh`
+  on either built-in or authored agents. A direct command can avoid account
+  setup but cannot provide uniform destination review, credential handling
+  or source evidence across installations. The selected account-free route
+  addresses first use while retaining explicit network permission. Existing
+  reviewed command grants keep their own policy. Record the maintainer's
+  disposition before finalizing the default grant.
 
 **Acceptance:** the toolbelt covers read / edit / search / find / exec / web / todo / ask-user /
 `invoke_agent` (now wired for chat — 2.6.N); each tool
