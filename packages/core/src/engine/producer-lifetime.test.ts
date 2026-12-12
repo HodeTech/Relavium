@@ -375,7 +375,8 @@ it('generative entry refusal releases proven pre-egress admission and escapes th
   if (context === undefined) throw new Error('missing actual context');
   const events: NodeStreamEvent[] = [];
   // Only the budget and continuation ports below are live after the capture run.
-  const { money: _ended, ...freshContext } = context;
+  const { money: ended, ...freshContext } = context;
+  expect(ended).toBeDefined();
   const fresh = {
     ...freshContext,
     signal: new AbortController().signal,

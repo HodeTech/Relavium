@@ -884,10 +884,9 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
         [403, 'permissions'],
         [404, 'model ID'],
       ]);
-      expect(terminal).toMatchObject({
-        error: { message: expect.stringContaining(hints.get(status) ?? 'missing status') },
-      });
-      expect(JSON.stringify(terminal)).toContain('charge remains unconfirmed');
+      if (terminal?.type !== 'session:turn_completed') throw new Error('missing terminal');
+      expect(terminal.error?.message).toContain(hints.get(status) ?? 'missing status');
+      expect(terminal.error?.message).toContain('charge remains unconfirmed');
       expect(JSON.stringify(terminal)).not.toContain('private refusal detail');
       expect(send).toHaveBeenCalledTimes(2);
     },
