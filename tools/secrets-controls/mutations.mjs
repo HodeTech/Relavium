@@ -1872,7 +1872,7 @@ export const mutations = [
     '    wiring.startingModes?.read(deps.global.cwd) ??\n',
     '',
     ['apps/cli/src/commands/chat-starting-mode.test.ts'],
-    21,
+    23,
     "revokes configured auto after '/export' observes 'plan', preserving explicit current choice",
     'W2_STARTUP_LIVE_CONFIG_OBSERVATION',
     [
@@ -1893,7 +1893,7 @@ export const mutations = [
       '        }\n',
     '',
     ['apps/cli/src/commands/chat-starting-mode.test.ts', 'apps/cli/src/home/starting-mode.test.ts'],
-    34,
+    37,
     "revokes configured auto after '/doctor' observes 'plan', preserving explicit current choice",
     'W2_STARTUP_LIVE_CONFIG_OBSERVATION',
     [

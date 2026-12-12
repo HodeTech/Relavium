@@ -299,6 +299,7 @@ test('secrets workload corrections retain independent complete-count and reader-
     // MVP-9 adds account changes during both teardown and construction of the replacement chat.
     ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 212],
     ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 212],
+    ['startup-live-config-observation', 'apps/cli/src/commands/chat-starting-mode.test.ts', 23],
   ]) {
     const control = secretsControls.find((entry) => entry.id === id);
     assert.ok(control, `${id}: missing control`);
@@ -306,6 +307,14 @@ test('secrets workload corrections retain independent complete-count and reader-
     assert.equal(control.expectedTests, expectedTests, `${id}: complete workload drift`);
   }
   for (const [id, files, expectedTests] of [
+    [
+      'startup-doctor-config-observation',
+      [
+        'apps/cli/src/commands/chat-starting-mode.test.ts',
+        'apps/cli/src/home/starting-mode.test.ts',
+      ],
+      37,
+    ],
     [
       'diagnostic-residual-scrub',
       ['apps/cli/src/render/sanitize.test.ts', 'apps/cli/src/process/render-error.test.ts'],
