@@ -19,8 +19,14 @@ INSERT INTO `__new_provider_route_approvals`("provider_id", "route_id", "revisio
 -- Preserve pending mutations and every binding across the parent table rebuild.
 CREATE TEMP TABLE saved_provider_bindings AS SELECT * FROM provider_route_bindings;--> statement-breakpoint
 CREATE TEMP TABLE saved_provider_mutations AS SELECT * FROM provider_mutations;--> statement-breakpoint
-DELETE FROM provider_route_bindings;--> statement-breakpoint
-DELETE FROM provider_mutations;--> statement-breakpoint
+-- Only detach children whose keys are in the snapshot. Any missing child must
+-- keep its foreign key and block the parent drop so the transaction rolls back.
+DELETE FROM provider_route_bindings
+WHERE (provider_id, route_id, revision) IN (
+	SELECT provider_id, route_id, revision FROM temp.saved_provider_bindings
+);--> statement-breakpoint
+DELETE FROM provider_mutations
+WHERE id IN (SELECT id FROM temp.saved_provider_mutations);--> statement-breakpoint
 DROP TABLE `provider_route_approvals`;--> statement-breakpoint
 ALTER TABLE `__new_provider_route_approvals` RENAME TO `provider_route_approvals`;--> statement-breakpoint
 INSERT INTO provider_route_bindings SELECT * FROM saved_provider_bindings;--> statement-breakpoint
