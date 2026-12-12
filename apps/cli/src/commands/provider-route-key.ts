@@ -1,3 +1,8 @@
+import {
+  assertProviderRouteCatalogTrust,
+  ProviderRouteAdmissionError,
+} from '../providers/approved-route.js';
+import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
 import { join } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
 import { select } from '@clack/prompts';
@@ -57,6 +62,8 @@ type Action = 'provider set-key' | 'provider remove-key';
 
 const REPAIR = {
   invalid_definition: 'Choose an imported provider ID and a declared route ID.',
+  route_withdrawn:
+    'The catalog no longer authorizes this route. Check the catalog or choose another connection.',
   draft_not_found: 'Import the provider definition before setting or removing a key.',
   invalid_draft_version: 'Pass the revision and SHA-256 shown by provider explain to --if-draft.',
   route_not_found: 'Choose a route declared in the imported provider draft.',
@@ -442,6 +449,22 @@ export async function providerRouteKeyCommand(
             },
           };
         } else if (policyPath !== undefined) return refuse('binding_policy_mismatch');
+        const assertRouteCurrent: NonNullable<KeyGuards['assertRouteCurrent']> = (tx) =>
+          assertProviderRouteCatalogTrust(
+            tx,
+            { ...subject, directory: folder },
+            catalogChannelProfile('stable'),
+            Date.now,
+            work?.signal ?? new AbortController().signal,
+          );
+        assertProviderRouteCatalogTrust(
+          client.db,
+          { ...subject, directory: folder },
+          catalogChannelProfile('stable'),
+          Date.now,
+          work?.signal ?? new AbortController().signal,
+        );
+        guards = { ...guards, assertRouteCurrent };
         const key = await readKey(
           owned,
           `${subject.provider} / ${subject.route} (${preview.origin})`,
@@ -466,6 +489,10 @@ export async function providerRouteKeyCommand(
         }
       }
     } catch (cause) {
+      if (cause instanceof ProviderRouteAdmissionError)
+        return refuse(
+          cause.reason === 'registry_unavailable' ? 'registry_unavailable' : 'route_withdrawn',
+        );
       if (cause instanceof ProviderDraftStorageError) return refuse('invalid_saved_draft');
       if (cause instanceof ProviderKeyStorageUpgradeRequired)
         return refuse('registry_upgrade_required');

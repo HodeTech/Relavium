@@ -60,6 +60,7 @@ export interface PublishedModelRoster {
   ) => PublishedTariff | undefined;
   readonly definitions: readonly ProviderDefinitionV1[];
   readonly catalogProviderIds: ReadonlySet<string>;
+  readonly recipients?: readonly ProviderDefinitionV1[];
 }
 
 function publishedRoster(
@@ -73,13 +74,13 @@ function publishedRoster(
   const revoked = new Set(revocations.map(({ kind, id }) => kind + ':' + id));
   return {
     ...(hasToolQualification === undefined ? {} : { hasToolQualification }),
+    recipients: [...packaged, ...source, ...activeProviders],
     // Keep identities that are withdrawn or missing from a current generation catalog-owned.
     catalogProviderIds: new Set([
       ...packaged.map(({ id }) => id),
       ...source.map(({ id }) => id),
       ...activeProviders.map(({ id }) => id),
       ...savedCatalogIds,
-      ...revocations.flatMap(({ id }) => id.split('/', 1)),
     ]),
     definitions: source
       .filter(

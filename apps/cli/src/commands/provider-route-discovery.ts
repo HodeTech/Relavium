@@ -215,12 +215,15 @@ export async function providerRouteDiscoveryCommand(
         result.reason === 'unsafe_native_diagnostics')
     )
       return refused(owned, action, result.reason, EXIT_CODES.invalidInvocation, identity);
-    const rosterIds = publishedRouteModelIds(
-      readInstalledModelRoster(directory, Date.now()),
-      identity.provider,
-      identity.route,
-      connection.routeKey,
-    );
+    const rosterIds =
+      connection.origin === 'operator'
+        ? undefined
+        : publishedRouteModelIds(
+            readInstalledModelRoster(directory, Date.now()),
+            identity.provider,
+            identity.route,
+            connection.routeKey,
+          );
     if (result.kind === 'unsupported')
       return refused(owned, action, 'unsupported', EXIT_CODES.invalidInvocation, identity);
     return displayDiscovery(

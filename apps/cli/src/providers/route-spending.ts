@@ -1,3 +1,4 @@
+import type { RoutePriceRecord } from '@relavium/shared/route-price';
 import type { RoutePricingFacts } from './route-pricing.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -49,16 +50,18 @@ import {
 
 import {
   catalogUptimeMs,
-  readCatalogExecutionAuthority,
   STRICT_CATALOG_AGE_MS,
 } from '../engine/signed-catalog/catalog-install.js';
 import {
   catalogChannelProfile,
   type CatalogChannelProfile,
 } from '../engine/signed-catalog/catalog-profile.js';
-import { readPublishedModelRoster } from '../engine/published-model-roster.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
-import { CLI_VERSION } from '../version.js';
+import {
+  catalogRouteScope,
+  installedCatalogAuthority,
+  isWithdrawn,
+} from './catalog-route-scope.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import { permitsCatalogDeployment } from './catalog-model-qualification.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
@@ -198,11 +201,7 @@ export function createGovernedRouteAdapter(
   // the reviewed charged-context bound before DNS, credential custody or native I/O.
   const inputLimit =
     unpriced && grant !== undefined ? Math.min(contextLimit, grant.max_input_tokens) : contextLimit;
-  const catalogModel = readRegistry((db) =>
-    readPublishedModelRoster(db, runtime.directory, clock()).definitions.some(
-      ({ id }) => id === provider,
-    ),
-  );
+  const catalogModel = connection.catalogManaged === true;
   const account = readRegistry((db) => readRouteAccountLimits(db, connection, model, catalogModel));
   if (account.excluded) return undefined;
   const accountCurrent = (db: Db | TxDb) =>
@@ -211,6 +210,19 @@ export function createGovernedRouteAdapter(
     ...connection,
     startConnection: (signal, start, assertDeployment) =>
       connection.startConnection(signal, start, (tx) => {
+        if (
+          signedCatalogBlocksRoute(
+            connection,
+            model,
+            tx,
+            runtime.directory,
+            clock(),
+            true,
+            catalogProfile,
+            uptimeMs,
+          )
+        )
+          throw new ProviderRouteAdmissionError('route_withdrawn');
         if (!accountCurrent(tx)) throw new ProviderRouteAdmissionError('route_changed');
         assertDeployment?.(tx);
       }),
@@ -645,8 +657,9 @@ function selectPriceView(
   return laterTurn && compare(candidate, before) ? { price, authority } : undefined;
 }
 
-function installedCatalogAuthority(
-  db: Db,
+function pricingScope(
+  connection: RoutePricingFacts,
+  db: Db | TxDb,
   directory: string,
   now: number,
   signal: AbortSignal,
@@ -654,47 +667,30 @@ function installedCatalogAuthority(
   profile: CatalogChannelProfile | undefined,
   uptimeMs: (() => number) | null,
 ) {
-  const store = createSignedCatalogStore(db);
-  return profile === undefined
-    ? undefined
-    : readCatalogExecutionAuthority(
-        {
-          store,
-          directory: join(directory, 'catalog-objects'),
-          policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
-          now: () => now,
-          ...(uptimeMs === null ? {} : { uptimeMs }),
-          signal,
-        },
-        preparedOnly,
-      );
-}
-
-function withdrawn(
-  connection: RoutePricingFacts,
-  model: string,
-  authority: ReturnType<typeof installedCatalogAuthority>,
-): boolean {
-  const { provider, route } = connection.route;
-  const deployment = catalogDeploymentId(provider, route, model);
-  return (
-    authority?.revocations.some(({ kind, id }) =>
-      kind === 'provider'
-        ? id === provider
-        : kind === 'route'
-          ? id === provider + '/' + route
-          : id === deployment,
-    ) === true
+  return catalogRouteScope(
+    db,
+    connection.route.provider,
+    connection.route.route,
+    connection.origin === undefined
+      ? undefined
+      : { origin: connection.origin, definition: connection.definition },
+    () => installedCatalogAuthority(db, directory, now, signal, preparedOnly, profile, uptimeMs),
   );
 }
 
 function blocksCatalogDependentRoute(
   connection: RoutePricingFacts,
   model: string,
-  authority: ReturnType<typeof installedCatalogAuthority>,
+  scope: ReturnType<typeof pricingScope>,
   now: number,
 ): boolean {
-  if (withdrawn(connection, model, authority)) return true;
+  if (scope.kind === 'private') return false;
+  const { authority } = scope;
+  if (
+    scope.kind !== 'current' ||
+    isWithdrawn(authority, connection.route.provider, connection.route.route, model)
+  )
+    return true;
   const { provider, route } = connection.route;
   const bundled = bundledProviderSetup(provider);
   const published =
@@ -724,14 +720,15 @@ function blocksCatalogDependentRoute(
 function signedCatalogBlocksRoute(
   connection: AdmittedProviderRoute,
   model: string,
-  db: Db,
+  db: Db | TxDb,
   directory: string,
   now: number,
   preparedOnly = false,
   profile = catalogChannelProfile('stable'),
   uptimeMs: (() => number) | null = catalogUptimeMs,
 ): boolean {
-  const authority = installedCatalogAuthority(
+  const authority = pricingScope(
+    connection,
     db,
     directory,
     now,
@@ -754,7 +751,8 @@ function effectiveRoutePrice(
   profile = catalogChannelProfile('stable'),
   uptimeMs: (() => number) | null = catalogUptimeMs,
 ): CurrentRoutePrice | undefined {
-  const trust = installedCatalogAuthority(
+  const trust = pricingScope(
+    connection,
     db,
     directory,
     now,
@@ -771,12 +769,13 @@ function resolveCurrentRoutePrice(
   model: string,
   db: Db,
   now: number,
-  trust: ReturnType<typeof installedCatalogAuthority>,
+  scope: ReturnType<typeof pricingScope>,
   override?: ReturnType<ReturnType<typeof createRoutePriceOverrideStore>['routeReader']>,
 ): CurrentRoutePrice | undefined {
   const { provider, route } = connection.route;
   const deployment = catalogDeploymentId(provider, route, model);
-  if (blocksCatalogDependentRoute(connection, model, trust, now)) return undefined;
+  if (blocksCatalogDependentRoute(connection, model, scope, now)) return undefined;
+  const trust = scope.authority;
   if (
     connection.credentialSource === 'environment' ||
     resolveProviderProfile(connection.definition, route, model)?.compat.usage_layout === 'evren'
@@ -841,6 +840,40 @@ function resolveCurrentRoutePrice(
   };
 }
 
+/** Both sides of a dry run use the same catalog, clock and reviewed route. */
+export function previewRouteRates(
+  connection: AdmittedProviderRoute,
+  model: string,
+  db: Db,
+  directory: string,
+  now: number,
+  proposed: RoutePriceRecord | null,
+): { before: RoutePriceRecord | null; after: RoutePriceRecord | null } {
+  const trust = pricingScope(
+    connection,
+    db,
+    directory,
+    now,
+    new AbortController().signal,
+    false,
+    catalogChannelProfile('stable'),
+    catalogUptimeMs,
+  );
+  const before = resolveCurrentRoutePrice(connection, model, db, now, trust);
+  const after = resolveCurrentRoutePrice(connection, model, db, now, trust, () =>
+    proposed === null
+      ? undefined
+      : {
+          status: 'present',
+          value: proposed,
+          revision: 0,
+          createdAt: now,
+          sha256: fingerprint(proposed),
+        },
+  );
+  return { before: before?.price ?? null, after: after?.price ?? null };
+}
+
 export interface ReviewedModelPrice {
   /** Exclusive local cache boundary, even when the current answer is unpriced. */
   readonly recheckAt?: number;
@@ -865,7 +898,8 @@ export function reviewedModelRateReader(
   directory: string,
   now: number,
 ): (model: string) => ReviewedModelPrice {
-  const trust = installedCatalogAuthority(
+  const trust = pricingScope(
+    connection,
     db,
     directory,
     now,

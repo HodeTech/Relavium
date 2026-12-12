@@ -57,6 +57,7 @@ export function reviewedInventory(db: Db, directory: string) {
       route: coordinates,
       routeKey: route.routeKey,
       catalogManaged: draft.origin === 'catalog',
+      origin: draft.origin,
       approvalRevision: approval.revision,
       keyBindingRevision: revision,
       credentialSource: source,

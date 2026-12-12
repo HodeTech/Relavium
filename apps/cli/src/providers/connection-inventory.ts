@@ -9,8 +9,8 @@ import { isOwnedStorageFailure, type Db, type ProviderObservationKey } from '@re
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { providerRouteCoordinates } from '@relavium/shared/provider-definition';
 
-import { registrationScope } from '@relavium/llm';
-import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
+import type { CatalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
+import { inspectRouteCatalog } from './catalog-route-scope.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { containsCredentialText } from './definition-text-safety.js';
@@ -44,6 +44,8 @@ export function readConnectionInventory(
   db: Db,
   now: number,
   registryScope?: string,
+  directory: string = '',
+  profile?: CatalogChannelProfile,
   forRefresh?: (provider: string, route: string, key: ProviderObservationKey | undefined) => void,
 ) {
   const keys =
@@ -72,23 +74,11 @@ export function readConnectionInventory(
       .map(({ provider }) => provider) ?? []),
   ]);
   const drafts = createProviderDraftStore(db);
-  const known = new Set(drafts.catalogManagedIds());
   return drafts
     .list(forRefresh === undefined ? 'all' : 'approved')
     .flatMap(({ draft, approvals, lifecycle, providerUuid }) => {
       const { definition } = draft;
       if (containsCredentialText(definition.id)) return [];
-      const scope = registrationScope(
-        draft.origin ?? 'legacy',
-        draft.catalogManaged || known.has(definition.id),
-        bundledProviderSetup(definition.id) !== undefined,
-      );
-      const conflict =
-        scope === 'private-conflict'
-          ? 'origin_conflict'
-          : scope === 'review-origin'
-            ? 'review_origin'
-            : undefined;
       const { byRoute } = deploymentIndex(definition);
       const routes = [
         { id: 'default', protocol: definition.protocol },
@@ -97,6 +87,7 @@ export function readConnectionInventory(
         .filter(({ id }) => !containsCredentialText(id))
         .map(({ id, protocol }) => {
           const approval = approvals.get(id);
+          const conflict = inspectRouteCatalog(db, draft, id, directory, now, profile);
           const state: RouteState =
             lifecycle.state === 'enabled'
               ? (conflict ?? routeState(draft, approval, now))
@@ -193,17 +184,29 @@ function localRegistryScope(directory: string): string | undefined {
 }
 
 /** Scope custody metadata to the operator's current physical registry. */
-export function readLocalConnectionInventory(db: Db, now: number, directory: string) {
-  return readConnectionInventory(db, now, localRegistryScope(directory));
+export function readLocalConnectionInventory(
+  db: Db,
+  now: number,
+  directory: string,
+  profile?: CatalogChannelProfile,
+) {
+  return readConnectionInventory(db, now, localRegistryScope(directory), directory, profile);
 }
 
 // Keep registry identifiers out of the visible connection inventory.
 export function reviewedAccountTargets(db: Db, now: number, directory: string) {
   const targets: { provider: string; route: string; key: ProviderObservationKey | undefined }[] =
     [];
-  readConnectionInventory(db, now, localRegistryScope(directory), (provider, route, key) => {
-    targets.push({ provider, route, key });
-  });
+  readConnectionInventory(
+    db,
+    now,
+    localRegistryScope(directory),
+    directory,
+    undefined,
+    (provider, route, key) => {
+      targets.push({ provider, route, key });
+    },
+  );
   return targets;
 }
 
@@ -222,7 +225,7 @@ export function hasLocalReviewedProviderKey(db: Db, now: number, directory: stri
         return (
           snapshot?.lifecycle.state === 'enabled' &&
           snapshot.catalogConflict !== true &&
-          (snapshot.draft.origin === 'catalog' || bundledProviderSetup(provider) === undefined) &&
+          inspectRouteCatalog(db, snapshot.draft, route, directory, now) === undefined &&
           snapshot.approval?.revision === approvalRevision &&
           routeState(snapshot.draft, snapshot.approval, now) === 'reviewed'
         );

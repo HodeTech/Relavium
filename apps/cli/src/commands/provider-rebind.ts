@@ -1,3 +1,8 @@
+import {
+  assertProviderRouteCatalogTrust,
+  ProviderRouteAdmissionError,
+} from '../providers/approved-route.js';
+import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
 import { join } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
 import { select } from '@clack/prompts';
@@ -34,10 +39,12 @@ import type { CommandInput, DispatchContext } from './input.js';
 const ACTION = 'provider rebind';
 const REPAIR = {
   invalid_definition: 'Choose a valid custom provider ID and route ID.',
+  route_withdrawn:
+    'The catalog no longer authorizes this route. Check the catalog or choose another connection.',
   draft_not_found: 'Import a provider definition before reviewing its route.',
   route_not_found: 'Choose a route declared in the imported provider draft.',
   unsupported_destination:
-    'Use public HTTPS or an exact loopback address. Intranet routes need a separately admitted host policy.',
+    'Use HTTPS for authenticated routes or a keyless loopback address. Intranet routes need a separately admitted host policy.',
   binding_policy_required:
     'Use an interactive terminal or supply an operator-owned TOML file with --binding-policy.',
   binding_policy_invalid:
@@ -218,6 +225,12 @@ export async function providerRebindCommand(
     };
     const refuse = (reason: RebindReason) =>
       rebindOutcome(owned, reason, { ...identity, valid: true });
+    if (inspected.catalogBlock !== undefined)
+      return refuse(
+        inspected.catalogBlock === 'review_required' ? 'registry_unavailable' : 'route_withdrawn',
+      );
+    if (review.origin.startsWith('http://') && review.authMode !== 'none')
+      return refuse('unsupported_destination');
     const inspectPolicy = (file: string) =>
       inspectProviderBindingPolicy(home, owned.global.cwd, file, identity, Date.now());
 
@@ -268,6 +281,14 @@ export async function providerRebindCommand(
           authority,
         },
         {
+          assertRouteCurrent: (tx) =>
+            assertProviderRouteCatalogTrust(
+              tx,
+              { ...identity, directory },
+              catalogChannelProfile('stable'),
+              Date.now,
+              work?.signal ?? new AbortController().signal,
+            ),
           ...(work === undefined
             ? {}
             : {
@@ -322,6 +343,10 @@ export async function providerRebindCommand(
       }
       return EXIT_CODES.success;
     } catch (cause) {
+      if (cause instanceof ProviderRouteAdmissionError)
+        return refuse(
+          cause.reason === 'registry_unavailable' ? 'registry_unavailable' : 'route_withdrawn',
+        );
       if (cause instanceof ProviderDraftStorageError) return refuse('invalid_saved_draft');
       if (isOwnedStorageFailure(cause)) return refuse('commit_failed');
       throw cause;

@@ -278,8 +278,17 @@ export async function saveProviderProposal(
       let staged: StageProviderDraftResult;
       try {
         const store = createProviderDraftStore(opened.db);
+        const existing =
+          expected === undefined || catalogManaged
+            ? undefined
+            : store.inspect(result.definition.id);
+        const reconnect =
+          existing?.draft.origin === 'operator' && existing.lifecycle.state === 'removed'
+            ? { state: 'removed' as const, revision: existing.lifecycle.revision }
+            : undefined;
         if (
           catalogManaged !== true &&
+          existing?.draft.origin !== 'operator' &&
           readPublishedModelRoster(opened.db, directory, Date.now()).catalogProviderIds.has(
             result.definition.id,
           )
@@ -299,6 +308,7 @@ export async function saveProviderProposal(
               )
             : await store.replace(result.definition, expected, {
                 verifyRegistry: () => sameRegistry(previous, inspectRegistry()),
+                ...(reconnect === undefined ? {} : { reconnect }),
                 ...(catalogManaged === true ? { catalogManaged } : {}),
                 ...(work === undefined
                   ? {}
@@ -481,9 +491,10 @@ async function readProviderDraftCommand(
     approval.definitionSha256 === draft.definitionSha256
       ? {
           state:
-            approval.authority.kind === 'policy' && approval.authority.expiresAt <= Date.now()
+            inspected.catalogBlock ??
+            (approval.authority.kind === 'policy' && approval.authority.expiresAt <= Date.now()
               ? 'expired'
-              : 'approved',
+              : 'approved'),
           revision: approval.revision,
           credentialSource: approval.authority.credentialSource,
           approvedAt: approval.approvedAt,
@@ -502,6 +513,7 @@ async function readProviderDraftCommand(
         ...summary,
         ...preview,
         lifecycle: inspected.lifecycle,
+        ...(inspected.catalogBlock === undefined ? {} : { catalogBlock: inspected.catalogBlock }),
         ...(inspected.providerUuid === undefined ? {} : { providerUuid: inspected.providerUuid }),
         ...(matchingApproval === undefined ? {} : { routeApproval: matchingApproval }),
         ...(keyCustody === undefined ? {} : { keyCustody }),
@@ -518,7 +530,13 @@ async function readProviderDraftCommand(
     ctx.io.writeOut(`Route SHA-256 ${preview.routeKey}\n`);
     ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\n`);
     ctx.io.writeOut(`Replace version ${summary.replaceVersion}\n`);
-    if (matchingApproval?.state === 'expired') {
+    if (inspected.catalogBlock !== undefined) {
+      ctx.io.writeOut(
+        inspected.catalogBlock === 'withdrawn'
+          ? 'The catalog withdrew this route or cannot authorize it. Choose another connection.\n'
+          : 'Check the catalog and review the registration origin before use.\n',
+      );
+    } else if (matchingApproval?.state === 'expired') {
       ctx.io.writeOut('Route policy expired. Renew it and review the route again.\n');
     } else if (matchingApproval?.state === 'approved') {
       ctx.io.writeOut(

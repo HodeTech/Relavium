@@ -117,6 +117,7 @@ type DraftRegistryInspection =
       readonly lifecycle: ProviderLifecycle;
       readonly providerUuid?: string;
       readonly approval: ProviderRouteApproval | undefined;
+      readonly catalogBlock?: 'origin_conflict' | 'review_origin' | 'withdrawn' | 'review_required';
       readonly keyBindingRevision?: number;
       readonly registry: Extract<DraftRegistryState, { kind: 'regular' }>;
     }
@@ -137,7 +138,12 @@ export async function inspectProviderDraft(
   const [
     { openReadOnlyClient, isOwnedStorageFailure },
     { createProviderDraftStore, ProviderDraftStorageError },
-  ] = await Promise.all([import('@relavium/db'), import('@relavium/db/provider-drafts')]);
+    { inspectRouteCatalog },
+  ] = await Promise.all([
+    import('@relavium/db'),
+    import('@relavium/db/provider-drafts'),
+    import('./catalog-route-scope.js'),
+  ]);
   if (isStopping()) return { kind: 'stopped' };
   if (!sameRegistry(registry, registryState())) return { kind: 'registry_unavailable' };
   let opened: ReturnType<typeof openReadOnlyClient>;
@@ -153,6 +159,11 @@ export async function inspectProviderDraft(
         readonly lifecycle: ProviderLifecycle;
         readonly providerUuid?: string;
         readonly approval: ProviderRouteApproval | undefined;
+        readonly catalogBlock?:
+          | 'origin_conflict'
+          | 'review_origin'
+          | 'withdrawn'
+          | 'review_required';
         readonly keyBindingRevision?: number;
       }
     | undefined;
@@ -161,6 +172,16 @@ export async function inspectProviderDraft(
     const store = createProviderDraftStore(opened.db);
     const scope = process.platform === 'win32' ? undefined : providerKeyRegistryScope(registry);
     found = store.inspect(provider, route, scope);
+    if (found !== undefined && route !== undefined) {
+      const catalogBlock = inspectRouteCatalog(
+        opened.db,
+        found.draft,
+        route,
+        directory,
+        Date.now(),
+      );
+      if (catalogBlock !== undefined) found = { ...found, catalogBlock };
+    }
   } catch (cause) {
     if (cause instanceof ProviderDraftStorageError) return { kind: 'invalid_saved_draft' };
     if (isOwnedStorageFailure(cause)) return { kind: 'registry_unavailable' };

@@ -252,7 +252,18 @@ it.each(['operator', 'catalog'] as const)(
         base_url: 'https://elsewhere.example.test/v1',
         models: [{ ...model, id: 'Other' }],
       };
-      const conflict = read(roster([other]));
+      if (origin === 'operator') {
+        expect(read(roster([other]))).toMatchObject([
+          {
+            available: true,
+            modelId: model.id,
+            routePriceSource: 'operator',
+            accountListing: 'not-listed',
+          },
+        ]);
+        inspectReviewedRoute.mockClear();
+      }
+      const conflict = read(roster([origin === 'operator' ? definition : other]));
       expect(conflict).toMatchObject([
         {
           available: false,

@@ -755,3 +755,50 @@ function validationEvidence(file: string) {
   if (!parsed.valid) throw new Error('Expected a valid test definition.');
   return { definitionSha256: parsed.definitionSha256, ...previewProviderRoute(parsed.definition) };
 }
+
+it('requires an explicit matching version to reconnect a removed import with a fresh review', async () => {
+  writeFileSync(join(cwd, 'example.toml'), toml);
+  const first = await invoke('import', 'example.toml');
+  expect(first.code).toBe(0);
+  const { db, sqlite } = createClient(join(cwd, '.relavium', 'history.db'));
+  try {
+    const store = createProviderDraftStore(db);
+    const provider = 'example-ai';
+    const saved = store.inspect(provider);
+    if (!saved) throw new Error('Missing import');
+    expect(
+      store.changeLifecycle(
+        {
+          provider,
+          expectedVersion: saved.draft,
+          expectedLifecycle: saved.lifecycle,
+          state: 'removed',
+        },
+        () => true,
+      ),
+    ).toMatchObject({ kind: 'saved' });
+    expect((await invoke('import', 'example.toml')).code).not.toBe(0);
+    expect(
+      (
+        await invoke('import', 'example.toml', true, {
+          replace: '2:' + saved.draft.definitionSha256,
+        })
+      ).code,
+    ).not.toBe(0);
+    expect(store.inspect(provider)?.lifecycle.state).toBe('removed');
+    expect(
+      (
+        await invoke('import', 'example.toml', true, {
+          replace: '1:' + saved.draft.definitionSha256,
+        })
+      ).code,
+    ).toBe(0);
+    expect(store.inspect(provider, 'default')).toMatchObject({
+      draft: { revision: 2, origin: 'operator' },
+      lifecycle: { state: 'enabled' },
+      approval: undefined,
+    });
+  } finally {
+    sqlite.close();
+  }
+});

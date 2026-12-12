@@ -59,7 +59,6 @@ import {
   admitProviderRoute,
   assertProviderRouteCatalogTrust,
   ProviderRouteAdmissionError,
-  readProviderRouteWithdrawals,
   type AdmittedProviderRoute,
 } from '../providers/approved-route.js';
 import {
@@ -255,47 +254,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
   const accountObservations = createProviderAccountObservations(ports.now);
   const catalogProfile = () => catalogChannelProfile('stable', ports.catalogMirror?.());
-  const list = () => {
-    const connections = readLocalConnectionInventory(ports.db, ports.now(), directory);
-    const profile = catalogProfile();
-    if (profile === undefined || connections.length === 0) return connections;
-    try {
-      const withdrawals = new Set(
-        readProviderRouteWithdrawals(
-          ports.db,
-          directory,
-          profile,
-          ports.now,
-          new AbortController().signal,
-        ).map(({ kind, id }) => `${kind}:${id}`),
-      );
-      if (withdrawals.size === 0) return connections;
-      return connections.map((connection) => {
-        if (connection.state !== 'enabled') return connection;
-        const routes = connection.routes.map((route) =>
-          withdrawals.has(`provider:${connection.name}`) ||
-          withdrawals.has(`route:${connection.name}/${route.id}`)
-            ? {
-                ...route,
-                state: 'withdrawn' as const,
-                access: undefined,
-                canSaveKey: false,
-                canDiscoverWithPolicy: false,
-              }
-            : route,
-        );
-        return {
-          ...connection,
-          routes,
-          hasCurrentKey: routes.some(({ access }) => access === 'saved-key'),
-        };
-      });
-    } catch (error) {
-      if (error instanceof ProviderRouteAdmissionError && error.reason === 'registry_unavailable')
-        return connections;
-      throw error;
-    }
-  };
+  const list = () =>
+    readLocalConnectionInventory(ports.db, ports.now(), directory, catalogProfile());
   let refreshedDirectory:
     | {
         readonly mirror: string | undefined;
@@ -1321,12 +1281,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         if (expected === undefined) ui.flow.note(message);
         return { kind: 'reopen', message };
       }
-      const rosterIds = publishedRouteModelIds(
-        readPublishedModelRoster(ports.db, directory, ports.now()),
-        provider,
-        route,
-        connection.routeKey,
-      );
+      const rosterIds =
+        connection.origin === 'operator'
+          ? undefined
+          : publishedRouteModelIds(
+              readPublishedModelRoster(ports.db, directory, ports.now()),
+              provider,
+              route,
+              connection.routeKey,
+            );
       const matched = matchPublishedDiscovery(result, connection, rosterIds);
       if (matched.kind === 'complete') {
         ui.flow.note(
@@ -1353,12 +1316,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const prices = inspection?.modelPrices?.(db, now);
     if (inspection === undefined || prices === undefined) return [];
     const roster = readPublishedModelRoster(db, directory, now);
-    const publishedIds = publishedRouteModelIds(
-      roster,
-      draft.definition.id,
-      route,
-      inspection.routeKey,
-    );
+    const publishedIds =
+      draft.origin === 'operator'
+        ? undefined
+        : publishedRouteModelIds(roster, draft.definition.id, route, inspection.routeKey);
     const observation = createProviderObservationStore(db).load(inspection);
     const accountModels =
       publishedIds === undefined || observation?.refresh.lastCompleteAt == null
@@ -2092,15 +2053,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         return;
       }
       const publishedRoster = readPublishedModelRoster(ports.db, directory, ports.now());
-      const managedByCatalog = publishedRoster.catalogProviderIds.has(provider);
+      const currentDraft = createProviderDraftStore(ports.db, ports.now).get(provider);
+      const managedByCatalog =
+        currentDraft?.origin !== 'operator' && publishedRoster.catalogProviderIds.has(provider);
       const published = publishedRoster.definitions.find(({ id }) => id === provider);
-      const currentDraft =
-        published === undefined
-          ? undefined
-          : createProviderDraftStore(ports.db, ports.now).get(provider);
       const privateConflict = connection.routes.some((entry) => entry.state === 'origin_conflict');
       const reviewOrigin = connection.routes.some((entry) => entry.state === 'review_origin');
       const catalogUpdate =
+        managedByCatalog &&
         !privateConflict &&
         currentDraft !== undefined &&
         published !== undefined &&

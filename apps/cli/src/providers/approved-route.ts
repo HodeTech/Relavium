@@ -14,6 +14,8 @@ import { canonicalJson } from '@relavium/shared';
 import {
   createProviderDraftStore,
   inspectProviderConnectionSnapshot,
+  inspectProviderDraftSnapshot,
+  type ProviderDraft,
   ProviderDraftStorageError,
   withProviderDispatchAdmission,
   type ProviderRouteApproval,
@@ -25,7 +27,11 @@ import {
   type ProviderRouteCoordinates,
 } from '@relavium/shared/provider-definition';
 
-import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
+import {
+  catalogRouteScope,
+  installedCatalogAuthority,
+  isWithdrawn,
+} from './catalog-route-scope.js';
 import { readCatalogWithdrawals } from '../engine/signed-catalog/catalog-install.js';
 import {
   catalogChannelProfile,
@@ -94,6 +100,7 @@ export interface AdmittedProviderRoute {
   readonly route: ProviderRouteCoordinates;
   readonly definition: ProviderDefinitionV1;
   readonly catalogManaged?: boolean;
+  readonly origin?: ProviderDraft['origin'];
   readonly discovery: ProviderDefinitionV1['discovery'];
   readonly limits: ProviderDefinitionV1['limits'];
   readonly providerUuid: string;
@@ -157,18 +164,26 @@ export function assertProviderRouteCatalogTrust(
   now: () => number,
   signal: AbortSignal,
 ): void {
-  const retained = readProviderRouteWithdrawals(db, input.directory, profile, now, signal);
-  if (
-    retained.some(
-      ({ kind, id }) =>
-        (kind === 'provider' && id === input.provider) ||
-        (kind === 'route' && id === `${input.provider}/${input.route}`) ||
-        (kind === 'model' &&
-          input.model !== undefined &&
-          id === `${input.provider}/${input.route}/${input.model}`),
+  try {
+    const saved = inspectProviderDraftSnapshot(db, input.provider);
+    const scope = catalogRouteScope(db, input.provider, input.route, saved?.draft, () =>
+      installedCatalogAuthority(db, input.directory, now(), signal, false, profile),
+    );
+    if (
+      scope.kind === 'blocked' ||
+      isWithdrawn(scope.authority, input.provider, input.route, input.model)
     )
-  )
-    fail('route_withdrawn');
+      fail('route_withdrawn');
+    if (scope.kind === 'conflict') fail('route_not_approved');
+  } catch (error) {
+    if (
+      error instanceof CatalogWireError ||
+      error instanceof SignedCatalogStateError ||
+      isOwnedStorageFailure(error)
+    )
+      fail('registry_unavailable');
+    throw error;
+  }
 }
 
 /** Read the same retained withdrawals for a connection browser or dispatch. */
@@ -213,12 +228,9 @@ export function admitProviderRoute(
   const scope = providerKeyRegistryScope(registry);
   if (scope === undefined) fail('registry_unavailable');
   const now = deps.now ?? Date.now;
-  const discoveryCatalog =
-    input.operation === 'discover'
-      ? (deps.catalogProfile ?? catalogChannelProfile('stable'))
-      : undefined;
-  const assertDiscoveryTrust = (db: Db | TxDb, signal: AbortSignal): void =>
-    assertProviderRouteCatalogTrust(db, input, discoveryCatalog, now, signal);
+  const profile = deps.catalogProfile ?? catalogChannelProfile('stable');
+  const assertTrust = (db: Db | TxDb, signal: AbortSignal): void =>
+    assertProviderRouteCatalogTrust(db, input, profile, now, signal);
   const assertRegistry = () => {
     const current = approvalRegistryState(directory);
     if (
@@ -234,7 +246,7 @@ export function admitProviderRoute(
       const opened = openReadOnlyClient(join(directory, 'history.db'));
       try {
         assertRegistry();
-        assertDiscoveryTrust(opened.db, signal);
+        assertTrust(opened.db, signal);
         const snapshot = createProviderDraftStore(opened.db).inspectForConnection(
           input.provider,
           input.route,
@@ -263,7 +275,6 @@ export function admitProviderRoute(
     draft === undefined ||
     approval === undefined ||
     snapshot.catalogConflict === true ||
-    (draft.origin !== 'catalog' && bundledProviderSetup(input.provider) !== undefined) ||
     approval.draftRevision !== draft.revision ||
     approval.definitionSha256 !== draft.definitionSha256 ||
     containsProviderCredentialText(draft.definition)
@@ -322,7 +333,7 @@ export function admitProviderRoute(
   const assertSnapshot = (transaction: TxDb, signal: AbortSignal) => {
     signal.throwIfAborted();
     assertRegistry();
-    assertDiscoveryTrust(transaction, signal);
+    assertTrust(transaction, signal);
     assertMatch(
       inspectProviderConnectionSnapshot(transaction, input.provider, input.route, scope),
       signal,
@@ -406,6 +417,7 @@ export function admitProviderRoute(
     route,
     definition: draft.definition,
     catalogManaged: draft.origin === 'catalog',
+    origin: draft.origin,
     discovery: providerRouteDiscovery(draft.definition, route.route),
     limits: declared?.limits,
     providerUuid,

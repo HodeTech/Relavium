@@ -279,15 +279,22 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       if (draft === undefined)
         return { routes: [], published: undefined, toolQualification: undefined };
       const now = Date.now();
-      const roster = readPublishedModelRoster(db, directory, now);
+      // Admission separately verifies any name collision. Operator-owned routes
+      // must never acquire a public account listing, tool proof or deployment.
+      const roster =
+        draft.origin === 'operator' ? undefined : readPublishedModelRoster(db, directory, now);
       const routes = (draft.definition.models ?? [])
         .filter((item) => item.id === model)
         .map(({ route }) => route ?? 'default')
-        .filter((route) => permitsPublishedRouteModel(roster, draft.definition, route, model, now));
+        .filter(
+          (route) =>
+            roster === undefined ||
+            permitsPublishedRouteModel(roster, draft.definition, route, model, now),
+        );
       return {
         routes,
-        published: roster.definitions.find(({ id }) => id === provider),
-        toolQualification: roster.hasToolQualification,
+        published: roster?.definitions.find(({ id }) => id === provider),
+        toolQualification: roster?.hasToolQualification,
       };
     });
   const resolve = (

@@ -13,6 +13,7 @@ export type RoutePricingFacts = Pick<
   | 'keyBindingRevision'
   | 'operation'
   | 'catalogManaged'
+  | 'origin'
   | 'credentialSource'
   | 'definition'
   | 'definitionSha256'

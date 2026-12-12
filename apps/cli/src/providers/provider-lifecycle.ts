@@ -37,7 +37,8 @@ export const lifecycleRepair = {
   unavailable: 'Check the local provider registry and try again.',
   missing: 'Import a definition for this provider first.',
   changed: 'The provider changed during review. Refresh and try again.',
-  removed: 'This connection was removed. Use catalog setup to reconnect a catalog provider.',
+  removed:
+    'Reconnect catalog providers through catalog setup. For an imported definition, get the version from provider explain, run provider import <file> --replace <revision:sha256>, then review the route again.',
   needs_review: 'Review at least one current route before enabling the provider.',
   upgrade_required: 'Re-import the provider definition to initialize the registry, then retry.',
 } as const;

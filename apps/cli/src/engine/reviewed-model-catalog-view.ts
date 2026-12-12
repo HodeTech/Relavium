@@ -1,3 +1,4 @@
+import { independentRecipient } from '../providers/catalog-route-scope.js';
 import { createProviderObservationStore, type Db, type ProviderObservationKey } from '@relavium/db';
 import {
   evaluateModelOperation,
@@ -132,12 +133,18 @@ function projectReviewed(
     );
     if (scope === 'withdrawn') continue;
     // A public slug collision cannot import the public recipient, rates or tool proof.
-    // Retain the current spending gate until independent registrations are qualified.
-    const conflict = scope === 'private-conflict' || scope === 'review-origin';
     const published = scope === 'catalog' ? release : undefined;
     const localModels = deploymentIndex(definition).byRoute;
     const byRoute = published === undefined ? localModels : deploymentIndex(published).byRoute;
     for (const [routeId, models] of byRoute) {
+      const conflict =
+        scope === 'review-origin' ||
+        (scope === 'private-conflict' &&
+          !independentRecipient(
+            definition,
+            routeId,
+            catalog?.recipients ?? catalog?.definitions ?? [],
+          ));
       const publishedKey =
         published === undefined ? undefined : previewProviderRoute(published, routeId)?.routeKey;
       const routeChanged =
@@ -188,6 +195,7 @@ function projectReviewed(
         key !== undefined,
         key?.catalogToolQualification,
         scope,
+        conflict,
       ]);
       const saved = prior?.routes.get(identity);
       if (

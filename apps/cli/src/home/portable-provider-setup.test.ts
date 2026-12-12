@@ -1027,7 +1027,7 @@ it.skipIf(process.platform === 'win32')(
         schema_version: 1,
         id: provider,
         name: 'Local retained key',
-        base_url: 'http://127.0.0.1:9999/v1',
+        base_url: 'https://127.0.0.1:9999/v1',
         protocol: 'openai-chat',
         auth: { mode: 'bearer' },
       };
@@ -1281,7 +1281,7 @@ it.skipIf(process.platform === 'win32').each(['keep', 'new-key', 'retry'] as con
       const source = bundledProviderSetup('amazon-bedrock');
       if (source === undefined) throw new Error('Expected a catalog provider with named routes');
       const drafts = createProviderDraftStore(opened.db);
-      const staged = drafts.stage(source);
+      const staged = drafts.stage(source, { catalogManaged: true });
       if (staged.kind !== 'created') throw new Error('Expected a fresh provider revision');
       const actions = ['\u0000remove', scenario === 'keep' ? 'cancel' : 'remove', 'done'];
       const flow: NativePromptFlow = {
@@ -1342,7 +1342,10 @@ it.skipIf(process.platform === 'win32').each(['keep', 'new-key', 'retry'] as con
           models: source.models?.filter(({ route }) => route !== 'messages') ?? [],
         };
         expect(
-          await drafts.replace(revised, staged.draft, { verifyRegistry: () => true }),
+          await drafts.replace(revised, staged.draft, {
+            catalogManaged: true,
+            verifyRegistry: () => true,
+          }),
         ).toMatchObject({ kind: 'updated' });
       }
       const setup = createPortableProviderSetup({
