@@ -29,6 +29,20 @@ for (const [specifier, load] of [
 await assert.rejects(import('@relavium/shared/not-exported'), {
   message: 'Unowned Relavium subpath forbidden: @relavium/shared/not-exported',
 });
+for (const [specifier, load] of [
+  ['@relavium/shared/provider-definition', () => import('@relavium/shared/provider-definition')],
+  ['@relavium/shared/route-price', () => import('@relavium/shared/route-price')],
+  [
+    '@relavium/shared/route-price-admission',
+    () => import('@relavium/shared/route-price-admission'),
+  ],
+  ['@relavium/shared/route-spend', () => import('@relavium/shared/route-spend')],
+  ['@relavium/shared/route-spend-basis', () => import('@relavium/shared/route-spend-basis')],
+  ['@relavium/shared/signed-catalog', () => import('@relavium/shared/signed-catalog')],
+])
+  await assert.rejects(load(), {
+    message: `Unowned Relavium subpath forbidden: ${specifier}`,
+  });
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const errorJson = (e) => ({
   name: e.name,

@@ -48,6 +48,20 @@ const aliases = Object.fromEntries(
     ['@relavium/shared/fs-root-limits', 'packages/shared/src/fs-root-limits.ts'],
     ['@relavium/shared/fs-path-component', 'packages/shared/src/fs-path-component.ts'],
     ['@relavium/shared/terminal-safe', 'packages/shared/src/terminal-safe.ts'],
+    // Only today's producer has these leaves. Keep the predecessor's alias set frozen.
+    ...(mode === 'producer'
+      ? [
+          ['@relavium/shared/provider-definition', 'packages/shared/src/provider-definition.ts'],
+          ['@relavium/shared/route-price', 'packages/shared/src/route-price.ts'],
+          [
+            '@relavium/shared/route-price-admission',
+            'packages/shared/src/route-price-admission.ts',
+          ],
+          ['@relavium/shared/route-spend', 'packages/shared/src/route-spend.ts'],
+          ['@relavium/shared/route-spend-basis', 'packages/shared/src/route-spend-basis.ts'],
+          ['@relavium/shared/signed-catalog', 'packages/shared/src/signed-catalog.ts'],
+        ]
+      : []),
     ['@relavium/llm', 'packages/llm/src/index.ts'],
     ['@relavium/llm/adapters', 'packages/llm/src/adapters/index.ts'],
     ['@relavium/llm/scrub-secrets', 'packages/llm/src/scrub-secrets.ts'],
