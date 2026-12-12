@@ -58,6 +58,7 @@ import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { createChatModeControl } from '../commands/chat.js';
+import { admitNestedAttempt } from '../engine/parent-budget.js';
 import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { wrapTranscript } from '../render/tui/chat-projection.js';
@@ -2928,7 +2929,23 @@ describe('buildGovernorWiring', () => {
     expect(typeof wiring?.updateCost).toBe('function');
   });
 
-  it('keeps an external commitment debit and marks durability broken when its write rejects', async () => {
+  it('releases the parent reservation when the nested cap refuses an attempt', async () => {
+    const config = { ...EMPTY_CHAT, maxCostMicrocents: 800_000, onExceed: 'fail' as const };
+    const parent = buildGovernorWiring(config);
+    const child = buildGovernorWiring({ ...config, maxCostMicrocents: 1 });
+    if (parent === undefined || child === undefined) throw new Error('Expected two governors');
+    const info = requestInfo({ model: 'claude-haiku-4-5', maxTokens: 1000 });
+    await expect(admitNestedAttempt(parent.preEgress, child.preEgress, info)).rejects.toMatchObject(
+      {
+        code: 'budget_exceeded',
+      },
+    );
+    const next = await parent.preEgress(info);
+    expect(next?.reservedMicrocents).toBeGreaterThan(config.maxCostMicrocents / 2);
+    next?.release();
+  });
+
+  it('keeps a nested commitment debit and marks durability broken when its write rejects', async () => {
     const wiring = buildGovernorWiring({
       ...EMPTY_CHAT,
       maxCostMicrocents: 1_000_000,
@@ -2937,27 +2954,46 @@ describe('buildGovernorWiring', () => {
     if (wiring === undefined) throw new Error('Expected a budget governor');
     const failure = new Error('the commitment ledger is unavailable');
     wiring.attachConservativeWriter(() => Promise.reject(failure));
-    await expect(
-      wiring.recordExternalCommitment({ model: 'claude-haiku-4-5', estimateMicrocents: 42 }),
-    ).rejects.toBe(failure);
+    const admission = await admitNestedAttempt(
+      wiring.preEgress,
+      undefined,
+      requestInfo({ model: 'claude-haiku-4-5', maxTokens: 1000 }),
+    );
+    expect(admission?.reservedMicrocents).toBeGreaterThan(0);
+    admission?.settleAtReservedEstimate();
+    await expect(wiring.flushBudgetCommitments()).rejects.toMatchObject({ cause: failure });
     expect(wiring.conservativeState()).toEqual({
-      microcents: 42,
+      microcents: admission?.reservedMicrocents,
       durabilityBroken: true,
     });
+  });
 
-    const healthy = buildGovernorWiring({
-      ...EMPTY_CHAT,
-      maxCostMicrocents: 1_000_000,
-      onExceed: 'fail',
+  it('keeps an inline route hold once without duplicating its receipt in the chat ledger', async () => {
+    const config = { ...EMPTY_CHAT, maxCostMicrocents: 1_000_000, onExceed: 'fail' as const };
+    const parent = buildGovernorWiring(config);
+    const child = buildGovernorWiring(config);
+    if (parent === undefined || child === undefined) throw new Error('Expected two governors');
+    const write = vi.fn(() => Promise.resolve());
+    parent.attachConservativeWriter(write);
+    const forward = vi.fn(() => parent.flushBudgetCommitments());
+    child.attachConservativeWriter(forward);
+    const admission = await admitNestedAttempt(
+      parent.preEgress,
+      child.preEgress,
+      requestInfo({ model: 'claude-haiku-4-5', maxTokens: 1000 }),
+    );
+    expect(admission?.reservedMicrocents).toBeGreaterThan(0);
+    admission?.settleAtReservedEstimate({
+      routeLedgerOwnsCommitment: true,
+      forwardRouteCommitment: true,
     });
-    if (healthy === undefined) throw new Error('Expected a budget governor');
-    healthy.attachConservativeWriter(() => Promise.resolve());
-    await healthy.recordExternalCommitment({
-      model: 'claude-haiku-4-5',
-      estimateMicrocents: 43,
-    });
-    expect(healthy.conservativeState()).toEqual({
-      microcents: 43,
+    await child.flushBudgetCommitments();
+    expect(forward).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
+    expect(parent.releaseConservativeCommitments()).toBe(0);
+    expect(parent.conservativeState()).toEqual({
+      microcents: admission?.reservedMicrocents,
+      routeHeldMicrocents: admission?.reservedMicrocents,
       durabilityBroken: false,
     });
   });

@@ -11,6 +11,7 @@ import {
   type ExecutionHost,
   type FsScopeTier,
   type McpCapability,
+  type PreEgressHook,
   type ToolDef,
   type ToolHost,
   WorkflowEngine,
@@ -33,10 +34,13 @@ import { effortWithheldNote } from '../chat/effort-notice.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { hostAbortController, hostDeadlineTimer, hostSleep } from '../process/sleep.js';
 import { createCliHost } from './host.js';
+import { admitNestedAttempt } from './parent-budget.js';
 import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  /** A blocking inline workflow spends against the live parent chat as well as its own budget. */
+  readonly parentPreEgress?: PreEgressHook;
   /**
    * The tool-host profile the run uses. `workflow-read-write` is the author-trusted shell/Home run; a model-authored
    * inline workflow passes `chat-read-only`, so a generated definition can never reach fs-write or a model command.
@@ -267,12 +271,26 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   };
 
   const endpointKind = providers.endpointKind;
+  const executor = createStandardNodeExecutor({ sandbox, agent, humanGate: {} });
+  const parent = options.parentPreEgress;
   return new WorkflowEngine({
     host,
     ...(options.maxTokensEstimate === undefined
       ? {}
       : { maxTokensEstimate: options.maxTokensEstimate }),
-    executor: createStandardNodeExecutor({ sandbox, agent, humanGate: {} }),
+    // A workflow supplies its own dispatch-scoped hook, which takes precedence over the agent
+    // default. Compose at the dispatch boundary to keep the run's own cap and liveness checks.
+    executor:
+      parent === undefined
+        ? executor
+        : {
+            ...executor,
+            execute: (context) =>
+              executor.execute({
+                ...context,
+                preEgress: (info) => admitNestedAttempt(parent, context.preEgress, info),
+              }),
+          },
     ...(options.checkDispatchAdmission === undefined
       ? {}
       : { checkDispatchAdmission: options.checkDispatchAdmission }),

@@ -80,6 +80,7 @@ import {
 } from './inline-activity.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
 import { requiresVerifiedChatPricing, type ResolvedChatConfig } from '../config/resolve.js';
+import { admitNestedAttempt } from '../engine/parent-budget.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
 import { assertStartingModeDispatch, type ChatModeSelection } from './starting-mode.js';
@@ -418,38 +419,6 @@ export interface DelegatedUsageWriter {
   readonly begin: SessionUsageWriter['begin'];
   readonly disposition: SessionUsageWriter['disposition'];
   readonly record: (draft: SettledAttemptDraft) => void | Promise<void>;
-}
-
-/** Both governors reserve before dispatch. Only the root persists a hold
- * when both have a reservation. Local settlement stays idempotent. */
-async function admitWorkerAttempt(
-  parent: GovernorWiring,
-  worker: GovernorWiring | undefined,
-  info: Parameters<GovernorWiring['preEgress']>[0],
-): Promise<Awaited<ReturnType<GovernorWiring['preEgress']>>> {
-  const root = await parent.preEgress(info);
-  try {
-    const child = await worker?.preEgress(info);
-    if (root === undefined) return child;
-    if (child === undefined) return root;
-    return {
-      settle: (amount) => {
-        root.settle(amount);
-        child.settle(amount);
-      },
-      settleAtReservedEstimate: (origin) => {
-        root.settleAtReservedEstimate(origin);
-        child.settleAtReservedEstimate(origin);
-      },
-      release: () => {
-        root.release();
-        child.release();
-      },
-    };
-  } catch (failure) {
-    root?.release();
-    throw failure;
-  }
 }
 
 export interface BuiltChatSession {
@@ -1306,6 +1275,10 @@ function buildSessionRuntime(
   };
   const refreshAccounting = (): void => {
     accountingSnapshot = usageWriter?.readSnapshot?.();
+    // The durable total also covers late charges that no longer have a live admission to settle.
+    // updateCost is a monotonic floor, so already settled worker and inline attempts count only once.
+    if (accountingSnapshot !== undefined)
+      governor?.updateCost(accountingSnapshot.cumulativeCostMicrocents);
     publicationUncertain = false;
   };
   const accountingFields = () => {
@@ -1446,8 +1419,8 @@ function buildSessionRuntime(
   };
   /**
    * A nested inline run spends through its own engine, so its egress never reaches this session's money port.
-   * Fold each billed egress into BOTH places the parent relies on: the governor (so the next parent egress is
-   * admitted against the real total) and the durable session ledger (so a resume restores it as spend).
+   * Forward its usage to the durable session ledger. The paired admission already settles the live
+   * governor synchronously, so replaying the row there would charge the same attempt twice.
    *
    * Additive on purpose — the inline result's `costMicrocents` is a cumulative for ITS run, while the ledger
    * wants the per-egress increment. A failed write rejects to the inline runner, which stops the run; the cap
@@ -1508,7 +1481,6 @@ function buildSessionRuntime(
   const recordInlineCost = async (
     cost: import('./inline-workflow.js').InlineWorkflowCost,
   ): Promise<void> => {
-    governor?.recordExternalCost(cost.costMicrocents);
     if (usageWriter === undefined) return;
     const mapped =
       cost.invocation === undefined
@@ -1547,6 +1519,9 @@ function buildSessionRuntime(
         (accountingSnapshot?.cumulativeCostMicrocents ?? cumulativeCost) + cost.costMicrocents,
       ),
     );
+    publishAcknowledged(() => {
+      usageCoverage?.complete(cost.model, invocation);
+    });
     // The charge settles this attempt. A later event for the same node must not borrow the correlation.
     forgetInlineUsage(invocation);
   };
@@ -1833,7 +1808,7 @@ function buildSessionRuntime(
         throw new Error(SESSION_DURABILITY_FAILURE, { cause: failure });
       }
       if (parent?.governor === undefined) return governor?.preEgress(info);
-      return admitWorkerAttempt(parent.governor, governor, info);
+      return admitNestedAttempt(parent.governor.preEgress, governor?.preEgress, info);
     },
     ...(governor === undefined
       ? {}
@@ -2453,12 +2428,15 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
+      parentPreEgress: workflowGovernor?.preEgress,
+      resolvePrice: sessionAgentPricing(agent, opts.resolvePrice),
+      maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
       parentSessionId: sessionId,
       parentTools: parentOfferedTools,
       onListenerError: opts.onListenerError,
       // A second inline run in the same turn must see what the first one spent. The governor carries the
-      // parent's realized total (including inline rows folded by `recordInlineCost`) and the conservative
+      // parent's realized total (including paired inline settlements) and the conservative
       // commitments; the local total is the fallback for an uncapped session (where it cannot bind anyway).
       parentSpentMicrocents: () => inlineParentSpent(workflowGovernor, inlineWorkflowCost),
       signal,
@@ -2471,8 +2449,8 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       onUsageDisposition: async (disposition) => {
         await recordInlineUsageDisposition?.(disposition);
       },
-      onCommitment: async (commitment) => {
-        await workflowGovernor?.recordExternalCommitment(commitment);
+      onCommitment: async () => {
+        await workflowGovernor?.flushBudgetCommitments();
       },
     });
     inlineWorkflowCost = addInlineRunCost(inlineWorkflowCost, result);
@@ -3144,6 +3122,9 @@ export async function buildResumedChatSession(
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
+      parentPreEgress: workflowGovernor?.preEgress,
+      resolvePrice: sessionAgentPricing(agent, opts.resolvePrice),
+      maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
       parentSessionId: record.id,
       parentTools: parentOfferedTools,
@@ -3160,8 +3141,8 @@ export async function buildResumedChatSession(
       onUsageDisposition: async (disposition) => {
         await recordInlineUsageDisposition?.(disposition);
       },
-      onCommitment: async (commitment) => {
-        await workflowGovernor?.recordExternalCommitment(commitment);
+      onCommitment: async () => {
+        await workflowGovernor?.flushBudgetCommitments();
       },
     });
     inlineWorkflowCost = addInlineRunCost(inlineWorkflowCost, result);
@@ -3404,20 +3385,6 @@ export interface SessionConservativeCommitment {
 export interface GovernorWiring {
   readonly preEgress: NonNullable<SessionDeps['preEgress']>;
   readonly updateCost: NonNullable<SessionDeps['updateCost']>;
-  /**
-   * Fold a nested run's realized spend into the parent's admission math. The row is already durable in the
-   * session ledger; this only makes the next parent egress see it as spent (a nested inline run settles in its
-   * own engine, so the parent's cumulative never includes it on its own).
-   */
-  readonly recordExternalCost: (microcents: number) => void;
-  /**
-   * Record and persist a nested run's conservative commitment (ADR-0074 §2): the parent cap must hold the
-   * money even though the nested engine owned the attempt. Rejects when no durable writer is attached, the
-   * same fail-closed posture as the governor's own commitment emit.
-   */
-  readonly recordExternalCommitment: (
-    commitment: SessionConservativeCommitment & { readonly routeLedgerOwnsCommitment?: true },
-  ) => Promise<void>;
   /** The governor's realized total, external nested-run spend included. */
   readonly realizedCostMicrocents: number;
   /** Seed the conservative total on `chat-resume` (ADR-0074 §4) — see `AgentSession.resume`. */
@@ -3550,26 +3517,6 @@ export function buildGovernorWiring(
   return {
     preEgress: (info) => governor.checkPreEgress(info),
     updateCost: (cumulative) => governor.updateCost(cumulative),
-    recordExternalCost: (microcents) => governor.recordExternalCost(microcents),
-    recordExternalCommitment: async (commitment) => {
-      // Count it in memory FIRST: a failed write must not reopen headroom for money already committed.
-      governor.recordExternalConservativeCost(
-        commitment.estimateMicrocents,
-        commitment.routeLedgerOwnsCommitment === true,
-      );
-      if (commitment.routeLedgerOwnsCommitment === true) return;
-      try {
-        if (writeCommitment === undefined) {
-          throw new Error(
-            'a conservative commitment was made before the session persister was attached',
-          );
-        }
-        await writeCommitment(commitment);
-      } catch (cause) {
-        governor.noteExternalCommitmentFailure(cause);
-        throw cause;
-      }
-    },
     get realizedCostMicrocents() {
       return governor.realizedCostMicrocents;
     },

@@ -3,9 +3,11 @@ import { InMemoryRunStore } from '@relavium/core';
 import type {
   FsScopeTier,
   InlineWorkflowNodeStatus,
+  PreEgressHook,
   RunWorkflowResult,
   WorkflowDefinition,
 } from '@relavium/core';
+import type { PricingOverlay } from '@relavium/llm';
 import type {
   AbortSignalLike,
   RunEvent,
@@ -33,6 +35,9 @@ export interface InlineWorkflowInput {
   readonly homeDir: string;
   readonly nativeProcesses?: NativeProcessController | undefined;
   readonly parentCapMicrocents?: number | undefined;
+  readonly parentPreEgress?: PreEgressHook | undefined;
+  readonly resolvePrice?: PricingOverlay | undefined;
+  readonly maxTokensEstimate?: number | undefined;
   readonly parentStrictPricing?: boolean;
   readonly parentSessionId?: string;
   readonly parentSpentMicrocents: () => number;
@@ -275,6 +280,11 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   try {
     engine = await buildEngine({
       providers: retainModelPlans(input.providers),
+      ...(input.parentPreEgress === undefined ? {} : { parentPreEgress: input.parentPreEgress }),
+      ...(input.resolvePrice === undefined ? {} : { resolvePrice: input.resolvePrice }),
+      ...(input.maxTokensEstimate === undefined
+        ? {}
+        : { maxTokensEstimate: input.maxTokensEstimate }),
       host: createCliHost(new InlineUsageRunStore(input.onUsagePending)),
       toolProfile: 'chat-read-only',
       toolEnv: {
@@ -316,6 +326,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   let cancelled: Extract<RunEvent, { type: 'run:cancelled' }> | undefined;
   let timedOut = false;
   let paused = false;
+  let budgetPaused = false;
   let aborted = false;
   let terminalCostMicrocents = 0;
   let costFailure: string | undefined;
@@ -411,6 +422,9 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
         case 'run:timeout':
           timedOut = true;
           break;
+        case 'budget:paused':
+          budgetPaused = true;
+          break;
         case 'run:paused':
           paused = true;
           handle.cancel();
@@ -470,8 +484,10 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (paused)
     return {
       status: 'failed',
-      reason:
-        'The inline workflow paused on a gate or media job, which an inline run cannot answer.',
+      reason: budgetPaused
+        ? 'The inline workflow would exceed the conversation budget. Review /cost before retrying.'
+        : 'The inline workflow paused on a gate or media job, which an inline run cannot answer.',
+      costMicrocents: cancelled?.cumulativeCostMicrocents ?? terminalCostMicrocents,
       summary: summaryOf(),
     };
   if (timedOut)
