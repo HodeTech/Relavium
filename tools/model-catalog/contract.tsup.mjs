@@ -2,6 +2,7 @@ export default {
   entry: {
     'catalog-contract-v1': '../../tools/model-catalog/review-contract.mjs',
     'directory-seed': 'src/engine/signed-catalog/directory-seed.ts',
+    'native-review': '../../tools/model-catalog/native-review.mjs',
   },
   external: ['node:crypto'],
   format: ['esm'],

@@ -1,5 +1,5 @@
 import { compareCodeUnits } from '@relavium/shared';
-import { BuiltInProviderIdSchema } from '@relavium/llm';
+import { BuiltInProviderIdSchema, CATALOG_SNAPSHOT } from '@relavium/llm';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import { browserListings } from '../engine/signed-catalog/browser-listings.js';
 import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
@@ -41,7 +41,12 @@ function refuse(
 interface ModelExplanation {
   readonly reference: QualifiedModelReference;
   readonly route: string;
-  readonly source: 'operator-draft' | 'builtin-catalog' | 'published-catalog' | 'browser-only';
+  readonly source:
+    | 'operator-draft'
+    | 'builtin-catalog'
+    | 'builtin-snapshot'
+    | 'published-catalog'
+    | 'browser-only';
   readonly toolRoundTrip?: 'verified' | 'unverified';
   readonly textStreaming?: 'recorded' | 'unverified';
   readonly revision?: number;
@@ -55,6 +60,24 @@ function displayReference({ provider, model }: QualifiedModelReference): string 
   return sanitizeInline(provider + '/' + model).replace(/[\u2028\u2029]/gu, (separator) =>
     separator === '\u2028' ? '\\u2028' : '\\u2029',
   );
+}
+
+function shippedModel({ provider, model }: QualifiedModelReference) {
+  const entry = Object.hasOwn(CATALOG_SNAPSHOT, model) ? CATALOG_SNAPSHOT[model] : undefined;
+  return entry?.provider === provider ? entry : undefined;
+}
+
+function showSnapshotDifferences(ctx: DispatchContext, explanation: ModelExplanation): void {
+  if (explanation.source !== 'builtin-catalog') return;
+  const snapshot = shippedModel(explanation.reference);
+  if (snapshot === undefined) return;
+  const differences = [];
+  if (snapshot.contextWindowTokens !== explanation.contextTokens)
+    differences.push('Context window ' + snapshot.contextWindowTokens);
+  if (snapshot.maxOutputTokens !== explanation.maxOutputTokens)
+    differences.push('Maximum output ' + snapshot.maxOutputTokens);
+  if (differences.length > 0)
+    ctx.io.writeOut('Built-in snapshot · ' + differences.join(' · ') + '\n');
 }
 
 function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
@@ -76,7 +99,14 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
       'No setup or verified rate is bundled for this model.\nRun relavium models to inspect installed choices.\n',
     );
   } else {
-    ctx.io.writeOut('Route ' + route + ' · Published catalog · Account availability unchecked\n');
+    if (source === 'builtin-snapshot') {
+      ctx.io.writeOut('Route default · Built-in snapshot · Account availability unchecked\n');
+      ctx.io.writeOut(
+        'Compatibility record only. Current support and tool access are unverified.\n',
+      );
+    } else {
+      ctx.io.writeOut('Route ' + route + ' · Published catalog · Account availability unchecked\n');
+    }
     const builtin = BuiltInProviderIdSchema.safeParse(provider);
     if (builtin.success) {
       const facts = nativeApiFacts(builtin.data, explanation.reference.model, 'unchecked');
@@ -96,6 +126,7 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
     );
   ctx.io.writeOut('Context window  ' + (contextTokens ?? 'Unknown') + '\n');
   ctx.io.writeOut('Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
+  showSnapshotDifferences(ctx, explanation);
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
   if (replacement !== undefined)
     ctx.io.writeOut('Suggested replacement  ' + displayReference(replacement) + '\n');
@@ -147,8 +178,8 @@ export async function modelExplainCommand(
     return EXIT_CODES.success;
   const roster = readInstalledModelRoster(directory, Date.now());
   const publication = roster.definitions.find(({ id }) => id === reference.provider);
-  // A current signed channel (including a failed read) or an operator draft
-  // owns its namespace. Never fill a withdrawn or private row from the browser.
+  // Only supplement an entirely absent model. A named route, private
+  // declaration or signed channel (even on read failure) owns its namespace.
   if (
     catalogChannelProfile('stable') === undefined &&
     (inspected.kind === 'draft_not_found' ||
@@ -158,6 +189,20 @@ export async function modelExplainCommand(
     const listing = browserListings.find(
       (item) => item.provider === reference.provider && item.model === reference.model,
     );
+    const shipped = shippedModel(reference);
+    if (listing === undefined && shipped !== undefined) {
+      if (route !== undefined && route !== 'default')
+        return refuse(ctx, 'model_route_not_found', 'Available routes: default.', {
+          routes: ['default'],
+        });
+      return show(ctx, {
+        reference,
+        route: 'default',
+        source: 'builtin-snapshot',
+        contextTokens: shipped.contextWindowTokens,
+        maxOutputTokens: shipped.maxOutputTokens,
+      });
+    }
     if (listing !== undefined) {
       if (route !== undefined && route !== listing.route)
         return refuse(ctx, 'model_route_not_found', 'Available routes: ' + listing.route + '.', {

@@ -267,4 +267,13 @@ const setup = proposalData(
   ),
 );
 writeJson(client, { version: 1, setup, directory: CATALOG_DIRECTORY_SEED });
-process.stdout.write(JSON.stringify({ ...artifact(manifest), client: artifact(client) }) + '\n');
+const nativePath = join(outputDirectory, 'native-review.mjs');
+// eslint-disable-next-line no-restricted-syntax -- Import the metadata built alongside the directory.
+const { nativeReview } = await import(pathToFileURL(nativePath).href);
+unlinkSync(nativePath);
+const native = 'native-review-v1.json';
+writeJson(native, nativeReview);
+process.stdout.write(
+  JSON.stringify({ ...artifact(manifest), client: artifact(client), native: artifact(native) }) +
+    '\n',
+);

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -16,8 +16,8 @@ import {
 } from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { CostTracker, FallbackChain } from '@relavium/llm';
-import { canonicalJson } from '@relavium/shared';
-import { CatalogBundleV1Schema } from '@relavium/shared/signed-catalog';
+import { canonicalJson, isBuiltInLlmProviderId } from '@relavium/shared';
+import { CatalogBundleV1Schema, type CatalogBundleV1 } from '@relavium/shared/signed-catalog';
 import {
   ProviderDefinitionV1Schema,
   providerRouteCoordinates,
@@ -62,7 +62,7 @@ import {
 } from './catalog-install.js';
 import * as catalogProfile from './catalog-profile.js';
 import { stagingPublisher } from './fixtures/staging-publisher.js';
-import { openCatalogExchange } from './catalog-verifier.js';
+import { openCatalogExchange, readExchangeTransfer } from './catalog-verifier.js';
 import { readCatalogConnectionOffers } from './connection-offers.js';
 import { projectCatalogDirectory } from './public-directory.js';
 import { bundledProviderDefinitions } from './setup-proposals.js';
@@ -96,6 +96,71 @@ async function withCatalog<T>(
   } finally {
     client.sqlite.close();
     rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+async function checkOfflineExplanations(bundle: CatalogBundleV1, packaged: ReadonlySet<string>) {
+  const cwd = mkdtempSync(join(tmpdir(), 'relavium-offline-models-'));
+  const proofs = new Set(
+    bundle.evidence
+      .filter((item) => item.id.startsWith('tool-round-trip-'))
+      .map((item) => item.appliesTo),
+  );
+  const listings = new Set(
+    browserListings.map(({ provider, route, model }) => [provider, route, model].join('/')),
+  );
+  const counts = { packaged: 0, browser: 0, excluded: 0 };
+  vi.stubEnv('HOME', cwd);
+  vi.stubEnv('USERPROFILE', cwd);
+  try {
+    for (const { id: provider, models } of bundle.providers) {
+      for (const model of models ?? []) {
+        const route = model.route ?? 'default';
+        const id = [provider, route, model.id].join('/');
+        const io = captureIo();
+        const code = await executeLazyCommand(
+          'models.explain',
+          { positionals: [provider + '/' + model.id], options: { route } },
+          {
+            io: io.io,
+            global: { cwd, json: true, color: false, configPath: undefined, verbosity: 'normal' },
+          },
+        );
+        expect(io.err(), id).toBe('');
+        const record: unknown = JSON.parse(io.out());
+        if (!packaged.has(id) && !listings.has(id)) {
+          expect(code, id).toBe(2);
+          expect(record, id).toMatchObject({ status: 'refused' });
+          counts.excluded += 1;
+          continue;
+        }
+        const browser = listings.has(id);
+        counts[browser ? 'browser' : 'packaged'] += 1;
+        expect(code, id).toBe(0);
+        const source = isBuiltInLlmProviderId(provider) ? 'builtin-catalog' : 'published-catalog';
+        expect(record, id).toMatchObject({
+          provider,
+          route,
+          model: model.id,
+          status: 'ok',
+          source: browser ? 'browser-only' : source,
+          textStreaming: model.capabilities?.streaming === true ? 'recorded' : 'unverified',
+          toolRoundTrip: proofs.has(id) ? 'verified' : 'unverified',
+        });
+        for (const [field, value] of Object.entries({
+          contextTokens: model.limits?.context_tokens,
+          maxOutputTokens: model.limits?.max_output_tokens,
+        })) {
+          if (value === undefined) expect(record, id).not.toHaveProperty(field);
+          else expect(record, id).toHaveProperty(field, value);
+        }
+      }
+    }
+    expect(counts).toEqual({ packaged: 107, browser: 4, excluded: 38 });
+    expect(readdirSync(cwd)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(cwd, { recursive: true, force: true });
   }
 }
 
@@ -157,7 +222,7 @@ describe('verified catalog install', () => {
           )
         : readFileSync(path);
     await withCatalog(async (ctx, publisher) => {
-      const { value, ...transfer } = publisher.rehearsal(bytes);
+      const { value, rotate, ...transfer } = publisher.rehearsal(bytes);
       // Check the independent publisher review digest after strict wire validation.
       // Compare the parsed projection. Both stores receive the original bytes.
       if (path !== undefined) {
@@ -176,6 +241,7 @@ describe('verified catalog install', () => {
       expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
       if (path !== undefined) {
         expect(bundle.providers).toHaveLength(browserDirectory.length);
+        await checkOfflineExplanations(bundle, new Set(packaged));
         for (const { id, name, models } of bundle.providers) {
           const publishedModels =
             packaged.filter((row) => row.startsWith(id + '/')).length +
@@ -212,6 +278,49 @@ describe('verified catalog install', () => {
         expect(reopened?.bundle).toEqual(bundle);
         expect(reopened?.canExecute).toBe(true);
         expect(recipient.store.snapshot('stable').active).toBeUndefined();
+
+        // Exercise an interrupted rotation with the entire catalog. The old
+        // signer loses authority before the replacement object arrives.
+        const withdrawal = {
+          kind: 'model',
+          id: 'openai/responses/gpt-5.4-mini',
+          reason: 'security',
+        };
+        expect(ids.has(withdrawal.id)).toBe(true);
+        const next = rotate([withdrawal]);
+        const parts = openCatalogExchange(next.offline);
+        const damaged = readExchangeTransfer(parts.bundle);
+        damaged.writeUInt8(damaged.readUInt8(0) ^ 1, 0);
+        await expect(
+          installCatalogParts(recipient, {
+            keySets: parts.keySets,
+            manifest: () => Promise.resolve({ envelope: parts.manifest }),
+            download: () => Promise.resolve(damaged),
+          }),
+        ).rejects.toThrow('Bundle transfer integrity failure');
+        expect(readCatalogExecutionAuthority(recipient)).toMatchObject({
+          revocations: [withdrawal],
+        });
+        expect(await readInstalledCatalog(recipient)).toMatchObject({ canExecute: false });
+        await expect(exportInstalledCatalog(recipient)).rejects.toThrow(
+          'No authorized signed catalog',
+        );
+        await expect(pinInstalledCatalog(recipient, receipt.manifestSha256)).rejects.toThrow(
+          'execution authority',
+        );
+        await installOfflineCatalog(recipient, next.offline);
+        const recovered = await readInstalledCatalog(recipient);
+        expect(recovered?.canExecute).toBe(true);
+        expect(recovered?.bundle).toEqual({ ...bundle, sequence: 2 });
+        expect(recovered?.revocations).toEqual([withdrawal]);
+        await installOfflineCatalog(ctx, await exportInstalledCatalog(recipient));
+        await expect(installOfflineCatalog(ctx, copy)).rejects.toThrow();
+        expect(await readInstalledCatalog(ctx)).toMatchObject({
+          canExecute: true,
+          bundle: { sequence: 2 },
+          revocations: [withdrawal],
+        });
+        expect(ctx.store.head('stable')).toBeUndefined();
       });
     });
   });

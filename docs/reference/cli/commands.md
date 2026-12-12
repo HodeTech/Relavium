@@ -2070,7 +2070,7 @@ the release trust profile and qualification recorded in the MVP-9 plan.
 | `models add <qualified-model> --context-tokens <count> --max-output-tokens <count> [--streaming] [--local-execution] [--route <id>]`, `models hide <qualified-model> [--route <id>]`, `models show <qualified-model> [--route <id>]` | Add a new ID to an operator-defined route with positive token limits and output at most context. For changed limits on an existing ID, edit and replace the definition. Built-in and catalog-managed providers use their published rosters. Hide and show change picker visibility only. Choose `--streaming` for a model with verified streaming chat support. Use `--local-execution` only for an exact model that executes on the device without upstream charges through a keyless loopback API. A new declaration revises the provider draft and requires renewed route approval. |
 | `models alias <qualified-model> <alias>`, `models favorite <qualified-model> [--remove]`, `models default <qualified-model> [--scope user\|project]` | Manage local labels, favorites and explicit defaults. These three commands also accept `--route <id>` for custom deployments. Pass an empty quoted alias to clear a label. Use `--remove` to unfavorite or `models show` to unhide. These cleanup actions can still target an exact saved preference after its deployment disappears. Choose an available model. Built-in defaults must support chat tools. A reviewed route may offer text-only chat and needs verified USD pricing when a chat cost cap or strict pricing is active. The default scope is `user`. |
 | `models default inherit --scope project` | Clear the local project override without changing operator settings or saved chats. Future chats resume [normal selection](../shared-core/provider-and-model-resolution.md#selection-order). Omit `--route`. A protected selection requires a compatible client. |
-| `models explain <qualified-model> [--route <id>]` | Read an exact published built-in model or a local model declaration offline. Catalog connections use the published model roster. Multiple exact routes require an explicit choice. Alternatively pass the upstream model ID and `--provider <id>`. Missing token limits are unknown. |
+| `models explain <qualified-model> [--route <id>]` | Inspect an exact catalog entry, built-in compatibility record or local model declaration offline. Multiple exact routes require an explicit choice. Alternatively pass the upstream model ID and `--provider <id>`. Missing token limits are unknown. |
 | `chat --provider <id> --model <id> --route <id>` | Choose an approved custom deployment for a fresh chat or a one-shot request. The model ID is opaque and case-sensitive. A persisted chat retains its reviewed route fingerprint. |
 | `models pricing <model> --provider <id>` | Use the [built-in USD flags](#relavium-models) or the [approved route form](#pricing-an-approved-route) according to provider identity. |
 | `catalog status` and other `catalog` subcommands | See [signed catalog commands](#signed-catalog-commands) for the shipped-only result and the operations that require a trust profile. |
@@ -2305,6 +2305,15 @@ reviewed listing outside the setup package. It supplies published token
 limits and grants no connection, pricing or execution authority. For
 example, `relavium models explain openrouter/openai/gpt-6.3-astra` preserves
 the slash in the upstream ID. Private declarations retain precedence.
+
+Before a stable catalog channel is configured, `builtin-snapshot` identifies
+an exact built-in pair absent from the published roster and browser listings.
+For example, `relavium models explain anthropic/claude-haiku-4-5` reads its
+bundled limits on `default`. These records omit lifecycle and catalog
+evidence. Inspection grants no execution or setup rights. A named listing
+for the same pair precludes this fallback, even with `--route default`.
+For published built-ins, JSON retains the published limits. Human output
+labels differing or additional snapshot bounds separately.
 
 Logical registry contents
 stay read-only. SQLite can open WAL sidecars when reading an existing database.

@@ -161,7 +161,14 @@ export function stagingPublisher(offersChat = false, raisedMinSequence = 2) {
     const { identity, value } = readBundle(bytes, MAX_EXPANDED_BYTES);
     if (identity.channel !== 'staging' || identity.epoch !== 1 || identity.sequence !== 1)
       throw new Error('Expected the first staging generation.');
-    return { value, ...exchange(1, bytes, [], {}) };
+    return {
+      value,
+      ...exchange(1, bytes, [], {}),
+      rotate: (withdrawals: readonly object[]) =>
+        exchange(2, Buffer.from(JSON.stringify({ ...value, sequence: 2 })), withdrawals, {
+          useSuccessor: true,
+        }),
+    };
   }
 
   function exchange(
@@ -172,8 +179,12 @@ export function stagingPublisher(offersChat = false, raisedMinSequence = 2) {
       alsoSignWithSuccessor?: boolean;
       minClientVersion?: string;
       raisedFloor?: boolean;
+      useSuccessor?: boolean;
     },
   ) {
+    const keySets = [bootstrap];
+    if (qualification.useSuccessor) keySets.push(revoked);
+    else if (qualification.raisedFloor) keySets.push(raised);
     const object = gzipSync(decoded);
     const asset = sha256(object);
     const manifest = seal(
@@ -181,7 +192,7 @@ export function stagingPublisher(offersChat = false, raisedMinSequence = 2) {
       {
         ...publication,
         sequence,
-        keySetVersion: qualification.raisedFloor ? 2 : 1,
+        keySetVersion: keySets.length,
         issuedAt,
         expiresAt,
         minClientVersion: qualification.minClientVersion ?? '0.2.0',
@@ -195,7 +206,7 @@ export function stagingPublisher(offersChat = false, raisedMinSequence = 2) {
         revocations,
       },
       [
-        publisher.privateKey,
+        qualification.useSuccessor ? replacement.privateKey : publisher.privateKey,
         ...(qualification.alsoSignWithSuccessor ? [replacement.privateKey] : []),
       ],
     );
@@ -203,7 +214,7 @@ export function stagingPublisher(offersChat = false, raisedMinSequence = 2) {
       JSON.stringify({
         schemaVersion: 1,
         manifest,
-        keySets: qualification.raisedFloor ? [bootstrap, raised] : [bootstrap],
+        keySets,
         bundle: object.toString('base64'),
       }),
     );

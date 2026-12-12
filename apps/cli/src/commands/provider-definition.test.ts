@@ -13,8 +13,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClient } from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
+import { CATALOG_SNAPSHOT } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as catalogProfile from '../engine/signed-catalog/catalog-profile.js';
+import { bundledProviderDefinitions } from '../engine/signed-catalog/setup-proposals.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { previewProviderRoute } from '../providers/route-preview.js';
 import { captureIo } from '../test-support.js';
@@ -375,6 +378,74 @@ describe('qualified model inspection', () => {
     );
     return { code, out: output.out(), err: output.err() };
   }
+
+  it('can explain every exact shipped pair while keeping published routes authoritative', async () => {
+    const packaged = bundledProviderDefinitions();
+    let legacy = 0;
+    for (const model of Object.values(CATALOG_SNAPSHOT)) {
+      const { provider, modelId } = model;
+      const published = packaged
+        .find(({ id }) => id === provider)
+        ?.models?.find(({ id }) => id === modelId);
+      const result = await explain(provider + '/' + modelId);
+      expect(result.code, modelId).toBe(0);
+      expect(result.err).toBe('');
+      const row: unknown = JSON.parse(result.out);
+      if (published !== undefined) {
+        expect(row).toMatchObject({
+          provider,
+          model: modelId,
+          source: 'builtin-catalog',
+          route: published.route ?? 'default',
+        });
+        continue;
+      }
+      legacy += 1;
+      expect(row).toMatchObject({
+        provider,
+        model: modelId,
+        source: 'builtin-snapshot',
+        route: 'default',
+        contextTokens: model.contextWindowTokens,
+        maxOutputTokens: model.maxOutputTokens,
+      });
+      expect(row).not.toHaveProperty('toolRoundTrip');
+      expect(row).not.toHaveProperty('textStreaming');
+      expect(row).not.toHaveProperty('lifecycle');
+    }
+    expect(legacy).toBe(55);
+    expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+  });
+
+  it('keeps the compatibility lookup exact and disables it under signed authority', async () => {
+    const id = 'anthropic/claude-haiku-4-5';
+    const legacy = await explain(id, { route: 'default' }, false);
+    expect(legacy.out).toContain('Built-in snapshot');
+    expect(legacy.out).toContain('Native API Messages');
+    expect(legacy.out).not.toContain('Published catalog');
+    expect((await explain(id, { route: 'other' })).code).toBe(2);
+    expect((await explain('openai/claude-haiku-4-5')).code).toBe(2);
+    expect((await explain('anthropic/Claude-haiku-4-5')).code).toBe(2);
+    expect((await explain('openai/gpt-5.5', { route: 'default' })).code).toBe(2);
+    const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue({
+      channel: 'stable',
+      publicRoots: [],
+      base: 'https://catalog.example.test',
+    });
+    try {
+      expect((await explain(id)).code).toBe(2);
+    } finally {
+      profile.mockRestore();
+    }
+  });
+
+  it('labels differing snapshot limits without replacing the published declaration', async () => {
+    const id = 'gemini/gemini-4-carbon';
+    const human = await explain(id, {}, false);
+    expect(human.out).toContain('Maximum output  65536');
+    expect(human.out).toContain('Built-in snapshot · Maximum output 32768');
+    expect(JSON.parse((await explain(id)).out)).toMatchObject({ maxOutputTokens: 65536 });
+  });
 
   it('distinguishes the native API from a published route without probing an account', async () => {
     const result = await explain('openai/gpt-6.1-terra', {}, false);

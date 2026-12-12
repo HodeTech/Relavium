@@ -396,7 +396,11 @@ For a published built-in, model details and human-readable listings distinguish
 the **native API** used by the built-in adapter from the **catalog route**.
 A route in the catalog does not switch the adapter. `models explain` works
 offline and labels the destination unchecked. Its official-endpoint guidance
-is conditional. The version 1 JSON record keeps its existing fields.
+is conditional. For models with different local and published limits,
+the extra `Built-in snapshot` line identifies the bounds shipped in this
+binary. A model retained for compatibility can appear here even when
+absent from the picker. See [model inspection](commands.md#mvp-9-provider-model-and-catalog-commands)
+for the version 1 source and route rules.
 
 On the official OpenAI Chat Completions connection, `gpt-6.1-terra` remains
 usable for text-only authored requests. The built-in chat advertises tools

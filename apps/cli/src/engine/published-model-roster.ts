@@ -31,6 +31,7 @@ import { permitsCatalogDeployment } from '../providers/catalog-model-qualificati
 import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { NATIVE_WIRE } from './native-provider-metadata.js';
 import { nativeToolRestriction } from './native-tool-availability.js';
 import type { ModelPickerEntry } from './model-catalog-view.js';
 import {
@@ -255,13 +256,6 @@ interface PublishedBuiltInInput {
   readonly endpointBaseIdentity?: ((id: ProviderId) => string | undefined) | undefined;
   readonly now: number;
 }
-
-const NATIVE_WIRE = {
-  anthropic: { path: '/v1', auth: 'x-api-key' },
-  deepseek: { path: '', auth: 'bearer' },
-  gemini: { path: '/v1beta', auth: 'x-goog-api-key' },
-  openai: { path: '', auth: 'bearer' },
-} as const;
 
 export function nativeApiFacts(
   provider: BuiltInLlmProviderId,
