@@ -27,6 +27,8 @@ export interface ProviderRecord {
   readonly apiKeyKeychainRef?: string;
   /** Local native key publication order. Zero means untracked or publication interrupted. Never proof of a remote account. */
   readonly nativeBindingRevision?: number;
+  /** An OS mutation started but has not yet been published, including a first installation. */
+  readonly nativeBindingPending?: true;
   /** Sensitive legacy data for trusted readers only; never consumed as HTTP headers or publicly projected. */
   readonly defaultHeaders: Record<string, string>;
   /** The provider's protocol `kind` (ADR-0065 §5) — a custom OpenAI-compatible `base_url` reuses it. `undefined`
@@ -177,6 +179,7 @@ function fromRow(row: LlmProviderRow): ProviderRecord {
     baseUrl: row.baseUrl,
     ...(row.apiKeyKeychainRef === null ? {} : { apiKeyKeychainRef: row.apiKeyKeychainRef }),
     nativeBindingRevision: row.nativeBindingPending ? 0 : row.nativeBindingRevision,
+    ...(row.nativeBindingPending ? { nativeBindingPending: true } : {}),
     defaultHeaders: parseStringRecord(row.defaultHeaders),
     ...(kind === undefined ? {} : { kind }),
     ...(row.pricingReferenceUrl === null ? {} : { pricingReferenceUrl: row.pricingReferenceUrl }),
@@ -198,8 +201,27 @@ export function createProviderStore(
       .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
       .get();
 
-  const writeOwned = <T>(operation: () => T): T =>
-    hasOwnedClient(db) ? withOwnedSqlite(operation) : operation();
+  // The history writer normally uses NORMAL. A keychain effect can outlive that
+  // commit on power loss. Sync both the intent and its publication on this connection.
+  const writeOwned = <T>(operation: () => T): T => {
+    const durable = () => {
+      const sqlite = db.$client;
+      if (sqlite.inTransaction) throw new Error('Key custody requires its own commit.');
+      const previous: unknown = sqlite.pragma('synchronous', { simple: true });
+      const fullSync: unknown = sqlite.pragma('fullfsync', { simple: true });
+      if (typeof previous !== 'number') throw new Error('Unknown SQLite durability setting.');
+      const useFullSync = process.platform === 'darwin' && fullSync === 0;
+      try {
+        if (previous < 2) sqlite.pragma('synchronous = FULL');
+        if (useFullSync) sqlite.pragma('fullfsync = ON');
+        return operation();
+      } finally {
+        if (useFullSync) sqlite.pragma('fullfsync = OFF');
+        if (previous < 2) sqlite.pragma('synchronous = ' + String(previous));
+      }
+    };
+    return hasOwnedClient(db) ? withOwnedSqlite(durable) : durable();
+  };
 
   return {
     list: () =>
@@ -276,13 +298,7 @@ export function createProviderStore(
         db
           .update(llmProviders)
           .set({ nativeBindingPending: true })
-          .where(
-            and(
-              eq(llmProviders.name, name),
-              isNull(llmProviders.deletedAt),
-              eq(llmProviders.apiKeyKeychainRef, name + ':default'),
-            ),
-          )
+          .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
           .run(),
       );
     },
@@ -309,10 +325,13 @@ export function createProviderStore(
     },
 
     setKeychainRef: (name, ref) => {
-      db.update(llmProviders)
-        .set({ apiKeyKeychainRef: ref, updatedAt: deps.now() })
-        .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
-        .run();
+      writeOwned(() =>
+        db
+          .update(llmProviders)
+          .set({ apiKeyKeychainRef: ref, updatedAt: deps.now() })
+          .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
+          .run(),
+      );
     },
 
     archive: (name) => {
@@ -323,8 +342,7 @@ export function createProviderStore(
           .set({ apiKeyKeychainRef: null, deletedAt: time, updatedAt: time })
           .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
           .run();
-      if (hasOwnedClient(db)) withOwnedSqlite(write);
-      else write();
+      writeOwned(write);
     },
 
     clearKeychainRef: (name) => {

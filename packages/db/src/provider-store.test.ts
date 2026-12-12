@@ -259,6 +259,29 @@ describe('createProviderStore', () => {
     expect(catalog.providerRefreshedAt(a.id)).toBeUndefined();
   });
 
+  it('commits first-key intent and publication at full durability, then restores the history settings', () => {
+    store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
+    const mode = () => client.sqlite.pragma('synchronous', { simple: true });
+    const before = mode();
+    const samples = () => client.sqlite.prepare('SELECT mode FROM sync_samples').pluck().all();
+    client.sqlite.exec(`
+      CREATE TEMP TABLE sync_samples(mode INTEGER);
+      CREATE TEMP TRIGGER sample_custody AFTER UPDATE OF native_binding_pending, api_key_keychain_ref
+      ON llm_providers BEGIN INSERT INTO sync_samples SELECT * FROM pragma_synchronous; END;`);
+    store.beginNativeKeyChange('openai');
+    expect(samples()).toEqual([2]);
+    expect(mode()).toBe(before);
+    expect(store.get('openai')?.nativeBindingPending).toBe(true);
+    expect(store.get('openai')?.apiKeyKeychainRef).toBeUndefined();
+    store.setKeychainRef('openai', 'openai:default');
+    expect(samples()).toEqual([2, 2, 2]);
+    expect(store.get('openai')?.nativeBindingPending).toBeUndefined();
+    expect(mode()).toBe(before);
+    expect(() => client.sqlite.transaction(() => store.beginNativeKeyChange('openai'))()).toThrow(
+      'own commit',
+    );
+  });
+
   it('rolls back revision and evidence together if the writer cannot commit', () => {
     const a = store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
     const catalog = createModelCatalogStore(client.db, { now: () => TS_MS, uuid: randomUUID });
@@ -293,12 +316,14 @@ it('keeps publication order across a restart, remove and re-add with an unchange
     store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
     store.setKeychainRef('openai', 'openai:default');
     store.clearKeychainRef('openai');
+    store.beginNativeKeyChange('openai');
     first.sqlite.close();
     const reopened = createClient(path);
     try {
       runMigrations(reopened.db);
       const next = createProviderStore(reopened.db, deps);
-      expect(next.get('openai')?.nativeBindingRevision).toBe(2);
+      expect(next.get('openai')?.nativeBindingPending).toBe(true);
+      expect(next.get('openai')?.nativeBindingRevision).toBe(0);
       next.setKeychainRef('openai', 'openai:default');
       expect(next.get('openai')?.nativeBindingRevision).toBe(3);
       next.archive('openai');
