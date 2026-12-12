@@ -107,6 +107,19 @@ it('keeps the legacy barrier, selection, grant and totals atomic across interrup
   }
 });
 
+it('distinguishes an old store from the loss of protected choices after migration', () => {
+  const client = createClient(':memory:');
+  try {
+    const store = createModelSelectionStore(client.db);
+    expect(store.read(session)).toEqual({ revision: 0, selection: null });
+    runMigrations(client.db);
+    client.sqlite.exec('DROP TABLE local_model_selections');
+    expect(() => store.read(session)).toThrow(ModelSelectionError);
+  } finally {
+    client.sqlite.close();
+  }
+});
+
 it('preserves tombstone revisions, refuses unknown selection formats and blocks predecessor project overwrites', () => {
   const client = createClient(':memory:');
   try {

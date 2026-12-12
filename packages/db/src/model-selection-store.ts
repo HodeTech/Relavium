@@ -47,8 +47,17 @@ function read(db: Db | TxDb, owner: Owner): Choice {
     db.get(
       sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_model_selections'`,
     ) === undefined
-  )
+  ) {
+    if (
+      db.get(
+        sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'`,
+      ) !== undefined &&
+      db.get(sql`SELECT 1 FROM __drizzle_migrations WHERE created_at>=1797073575481 LIMIT 1`) !==
+        undefined
+    )
+      throw new ModelSelectionError('unavailable');
     return { revision: 0, selection: null };
+  }
   const row = db
     .select({
       revision: selections.revision,
