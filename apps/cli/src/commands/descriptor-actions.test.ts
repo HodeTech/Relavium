@@ -513,6 +513,9 @@ const cases: readonly Case[] = [
       'binding.toml',
       '--rate-file',
       'rating.json',
+      '--dry-run',
+      '--if-revision',
+      '0',
     ],
     positionals: ['Lab/Model'],
     options: {
@@ -520,6 +523,8 @@ const cases: readonly Case[] = [
       route: 'default',
       bindingPolicy: 'binding.toml',
       rateFile: 'rating.json',
+      dryRun: true,
+      ifRevision: '0',
     },
   },
   {

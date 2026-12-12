@@ -168,6 +168,10 @@ export async function providerRouteProbeCommand(
         return EXIT_CODES.success;
       }
       const guidance: Readonly<Record<string, string>> = {
+        invalid_key: 'Check the credential for this route before another probe.',
+        quota_exhausted: 'Check the provider account balance and quota before another probe.',
+        permission_denied: 'Verify the account has permission to use this model.',
+        model_unavailable: 'Check the exact upstream model ID and the approved endpoint.',
         token_bounds_unavailable:
           'Review the model context window and output limit before probing.',
         price_admission_unavailable:

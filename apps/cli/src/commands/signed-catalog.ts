@@ -114,7 +114,17 @@ function refuse(
       ...detail,
     },
     message: repair[reason],
-    exit: statusOnly ? EXIT_CODES.success : EXIT_CODES.invalidInvocation,
+    exit: statusOnly
+      ? EXIT_CODES.success
+      : [
+            'storage_unavailable',
+            'verification_failed',
+            'rate_limited',
+            'clock_changed',
+            'concurrent_change',
+          ].includes(reason)
+        ? EXIT_CODES.workflowFailed
+        : EXIT_CODES.invalidInvocation,
   };
 }
 

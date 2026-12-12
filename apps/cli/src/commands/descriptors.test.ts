@@ -60,9 +60,30 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
               : arg,
           ),
         };
+      if (entry.id === 'models')
+        return {
+          ...entry,
+          description: 'List the local model catalog. Run models refresh to check connected lists.',
+        };
+      if (entry.id === 'provider.add' && entry.args !== undefined)
+        return {
+          ...entry,
+          args: [
+            entry.args[0],
+            { name: 'protocol', type: 'string', description: 'required with a custom base URL' },
+            {
+              name: 'authMode',
+              type: 'string',
+              description: 'authentication header mode for a custom provider',
+            },
+            ...entry.args.slice(1),
+          ],
+        };
       if (entry.id === 'provider.list' && entry.args !== undefined)
         return {
           ...entry,
+          effect: 'write',
+          description: 'List providers locally. Authorized verification can send paid requests.',
           args: entry.args.map((arg) =>
             arg.name === 'verify'
               ? {
@@ -75,6 +96,8 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
       if (entry.id === 'provider.test' && entry.args !== undefined)
         return {
           ...entry,
+          effect: 'write',
+          description: 'Test a connection live. A text check may incur charges.',
           args: entry.args.map((arg) =>
             arg.name === 'model'
               ? {
@@ -242,8 +265,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
       {
         id: 'provider.probe',
         label: 'Probe provider model',
-        description:
-          'Check the approved route and spending eligibility for a synthetic model request.',
+        description: 'Send a potentially paid synthetic request on an approved model route.',
         args: [
           { name: 'name', type: 'string', required: true, description: 'imported provider ID' },
           {
@@ -253,7 +275,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
             description: 'exact model ID on the reviewed route',
           },
         ],
-        effect: 'read',
+        effect: 'write',
       },
       {
         id: 'catalog.status',
@@ -393,8 +415,10 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
       },
       {
         id: 'models.default',
-        label: 'Choose the default model for the operator or this project.',
-        description: 'Choose the default model for the operator or this project.',
+        label:
+          'Choose a default model. Use inherit --scope project to remove the project override.',
+        description:
+          'Choose a default model. Use inherit --scope project to remove the project override.',
         effect: 'write',
         args: [
           {
@@ -469,6 +493,18 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
             required: true,
             description: 'exact provider/model reference',
           },
+          {
+            name: 'contextTokens',
+            type: 'string',
+            description: 'verified model context limit',
+            required: true,
+          },
+          {
+            name: 'maxOutputTokens',
+            type: 'string',
+            description: 'verified model output limit',
+            required: true,
+          },
         ],
       },
       {
@@ -505,6 +541,23 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
             required: true,
             description: 'registered MCP server name',
           },
+          {
+            name: 'ifRevision',
+            type: 'string',
+            description: 'publish only against this operator file revision',
+            required: true,
+          },
+          { name: 'dryRun', type: 'boolean', description: 'show a safe preview without writing' },
+          ...(action === 'remove'
+            ? [
+                {
+                  name: 'force',
+                  type: 'boolean',
+                  description: 'confirm removal in non-TTY use',
+                  required: true,
+                },
+              ]
+            : []),
         ],
       })),
     ];
@@ -513,7 +566,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         id: 'mcp.test',
         label: 'Test MCP connection',
         description: 'Connect once and discover MCP tools without running them.',
-        effect: 'read',
+        effect: 'write',
         args: [
           {
             name: 'name',

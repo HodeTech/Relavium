@@ -22,11 +22,25 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { approvedPriceScope, routeRateUnitMatches } from '../providers/route-pricing.js';
+import { previewRouteRates } from '../providers/route-spending.js';
 import { writeRecordLines } from '../render/records.js';
 import type { CommandInput, DispatchContext } from './input.js';
 
 const legacyFlags = ['input', 'output', 'cached', 'image', 'audio', 'video'];
 const PRICE_BYTES = 65536;
+
+function describeRates(price: RoutePriceRecord | null): string {
+  if (price === null) return 'no verified schedule';
+  const base = price.rates.map(
+    (rate) => `${rate.meter} ${rate.amount} per ${String(rate.per)} ${rate.quantityUnit}`,
+  );
+  const conditions = price.contextTiers.length + (price.timeRules?.length ?? 0);
+  return (
+    `${price.unit} · ${base.join(', ')} · from ${price.effectiveFrom}` +
+    (price.effectiveUntil === undefined ? '' : ` until ${price.effectiveUntil}`) +
+    (conditions > 0 ? ` · ${String(conditions)} conditions (see --json)` : '')
+  );
+}
 
 function refuse(ctx: DispatchContext, reason: string, message: string): ExitCode {
   if (ctx.global.json)
@@ -47,6 +61,17 @@ export function modelsRoutePricingCommand(
   const rateFile = input.options['rateFile'];
   const bindingPolicy = input.options['bindingPolicy'];
   const clear = input.options['clear'] === true;
+  const preview = input.options['dryRun'] === true;
+  const expected = input.options['ifRevision'];
+  if (
+    expected !== undefined &&
+    (typeof expected !== 'string' ||
+      !/^(?:0|[1-9][0-9]*)$/u.test(expected) ||
+      !Number.isSafeInteger(Number(expected)))
+  )
+    return Promise.resolve(
+      refuse(ctx, 'invalid_revision', 'Use the revision reported by --dry-run.'),
+    );
   if (
     !provider.success ||
     !model.success ||
@@ -127,20 +152,44 @@ export function modelsRoutePricingCommand(
         const store = createRoutePriceOverrideStore(resource.db);
         const scope = approvedPriceScope(connection, model.data);
         const before = store.latest(scope);
-        const row = store.replace(scope, proposed, before?.revision, Date.now(), (tx) =>
-          connection.assertSnapshot(tx, signal),
+        const revision = before?.revision ?? 0;
+        if (expected !== undefined && Number(expected) !== revision)
+          return refuse(
+            owned,
+            'override_changed',
+            'The price changed. Check --dry-run before saving.',
+          );
+        const now = Date.now();
+        const effective = previewRouteRates(
+          connection,
+          model.data,
+          resource.db,
+          directory,
+          now,
+          proposed,
         );
+        const previous = before?.status === 'present' ? before.value : null;
+        const row = preview
+          ? undefined
+          : store.replace(scope, proposed, before?.revision, now, (tx) =>
+              connection.assertSnapshot(tx, signal),
+            );
         if (owned.global.json)
           writeRecordLines(owned.io, [
             {
               schemaVersion: 1,
               action: 'models pricing',
               status: 'ok',
+              preview,
               provider: provider.data,
               route: route.data,
               model: model.data,
-              revision: row.revision,
+              previousRevision: revision,
+              revision: row?.revision ?? revision,
               source: proposed === null ? 'cleared' : 'operator',
+              previous,
+              proposed,
+              effective,
               ...(proposed === null
                 ? {}
                 : {
@@ -152,7 +201,18 @@ export function modelsRoutePricingCommand(
           ]);
         else
           owned.io.writeOut(
-            (proposed === null ? 'Cleared' : 'Saved') + ' the price for the approved deployment.\n',
+            [
+              `${provider.data}/${model.data} · route ${route.data}`,
+              'Previous override  ' + describeRates(previous),
+              'Proposed override  ' + (proposed === null ? 'remove' : describeRates(proposed)),
+              'Effective before  ' + describeRates(effective.before),
+              'Effective after   ' + describeRates(effective.after),
+              preview
+                ? `Preview only. Replace --dry-run with --if-revision ${String(revision)} to apply.`
+                : proposed === null
+                  ? 'Cleared the override.'
+                  : 'Saved the override.',
+            ].join('\n') + '\n',
           );
         return EXIT_CODES.success;
       } finally {

@@ -174,6 +174,7 @@ function setup(
     },
     global: { cwd, configPath: path, json: false, color: false, verbosity: 'normal' },
     keychain: {
+      claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
       get: (account) => storedKeys.get(account) ?? null,
       set: (account, value) => {
         if (!manualKeys) throw new Error('unexpected key write');
@@ -351,160 +352,179 @@ describe('driveHome native provider setup', () => {
     }
   });
 
-  it.each(['picker', 'setup'] as const)(
-    'replaces an invocation-only model after a later successful %s save',
-    async (route) => {
-      const f = setup(false, false, undefined, true);
-      const p = await f.ready();
-      const ui = p.nativePrompt;
-      if (!ui) throw new Error('Native setup missing');
-      try {
-        const original = f.path + '.original';
-        writeFileSync(original, baseline);
-        rmSync(f.path);
-        symlinkSync(original, f.path);
-        f.announce(p);
-        const labelOf = async (value: string): Promise<string | undefined> => {
-          await vi.waitFor(
-            () =>
-              expect(ui.getSnapshot().options.some((option) => option.value === value)).toBe(true),
-            { timeout: STEP_WAIT_MS },
-          );
-          return ui.getSnapshot().options.find((option) => option.value === value)?.label;
-        };
-        await choose(ui, 'use');
-        // Two recovery cards in a row, each saying what it uses (round 2, B6): the source's variable, then the model. Without `Retry saving`
-        // the source's is the first row a held `Enter` would answer, so it is guarded too (MVP-11 unit 6).
-        expect(await labelOf('once')).toBe('Use OPENAI_API_KEY for this invocation only');
-        expect(ui.getSnapshot().options.find((option) => option.value === 'once')?.guarded).toBe(
-          true,
+  it.each([
+    {
+      route: 'picker',
+      description: 'replaces an invocation-only model after a later successful picker save',
+    },
+    {
+      route: 'setup',
+      description: 'replaces an invocation-only model after a later successful setup save',
+    },
+    {
+      route: 'authoring',
+      description: 'preserves the invocation-only model in both authoring templates',
+    },
+  ] as const)('$description', async ({ route }) => {
+    const f = setup(false, false, undefined, true);
+    const p = await f.ready();
+    const ui = p.nativePrompt;
+    if (!ui) throw new Error('Native setup missing');
+    try {
+      const original = f.path + '.original';
+      writeFileSync(original, baseline);
+      rmSync(f.path);
+      symlinkSync(original, f.path);
+      f.announce(p);
+      const labelOf = async (value: string): Promise<string | undefined> => {
+        await vi.waitFor(
+          () =>
+            expect(ui.getSnapshot().options.some((option) => option.value === value)).toBe(true),
+          { timeout: STEP_WAIT_MS },
         );
-        await choose(ui, 'once'); // separate source authority
-        expect(await labelOf('once')).toBe(
-          `Use ${KNOWN_PROVIDERS.openai.starterModel} for this invocation only`,
+        return ui.getSnapshot().options.find((option) => option.value === value)?.label;
+      };
+      await choose(ui, 'use');
+      // Two recovery cards in a row, each saying what it uses (round 2, B6): the source's variable, then the model. Without `Retry saving`
+      // the source's is the first row a held `Enter` would answer, so it is guarded too (MVP-11 unit 6).
+      expect(await labelOf('once')).toBe('Use OPENAI_API_KEY for this invocation only');
+      expect(ui.getSnapshot().options.find((option) => option.value === 'once')?.guarded).toBe(
+        true,
+      );
+      await choose(ui, 'once'); // separate source authority
+      expect(await labelOf('once')).toBe(
+        `Use ${KNOWN_PROVIDERS.openai.starterModel} for this invocation only`,
+      );
+      await choose(ui, 'once'); // separate invocation model
+      // The popup's Done step says what was allowed and that the consent was not saved.
+      await vi.waitFor(() => expect(ui.getSnapshot().final).toBe('ok'), {
+        timeout: STEP_WAIT_MS,
+      });
+      expect(ui.getSnapshot().details).toContain(
+        'Allowed for this invocation only; the consent was not saved.',
+      );
+      await closeDone(ui);
+      await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
+        timeout: STEP_WAIT_MS,
+      });
+      rmSync(f.path);
+      writeFileSync(f.path, baseline); // operator repairs the target before the next save
+      await vi.waitFor(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false), {
+        timeout: STEP_WAIT_MS,
+      });
+      if (route === 'authoring') {
+        // Both authoring starters must use the current invocation override, even
+        // when the persisted route now names a different model.
+        const starter = KNOWN_PROVIDERS.openai.starterModel;
+        const persisted = 'fixture-other-route';
+        writeFileSync(
+          f.path,
+          `${baseline}default_model = "${persisted}"\ndefault_provider = "openai"\n`,
         );
-        await choose(ui, 'once'); // separate invocation model
-        // The popup's Done step says what was allowed and that the consent was not saved.
-        await vi.waitFor(() => expect(ui.getSnapshot().final).toBe('ok'), {
+        for (const template of ['model-starter', 'agent-starter']) {
+          await vi.waitFor(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false), {
+            timeout: STEP_WAIT_MS,
+          });
+          p.controller.handlePaste('/create');
+          p.controller.handleKey('', { return: true });
+          await choose(ui, template);
+          // Closing the first review keeps its draft. Starting a different
+          // template now requires an explicit replacement choice.
+          if (template === 'agent-starter') await choose(ui, 'replace');
+          await choose(ui, 'details');
+          const shown: string[] = [];
+          for (let page = 0; page < 12; page++) {
+            await vi.waitFor(
+              () => expect(ui.getSnapshot().message).toContain('Destination and models'),
+              {
+                timeout: STEP_WAIT_MS,
+              },
+            );
+            const snapshot = ui.getSnapshot();
+            shown.push(...snapshot.details);
+            if (!snapshot.options.some((option) => option.value === 'next')) break;
+            await choose(ui, 'next');
+          }
+          expect(shown.join(' ')).toContain(starter);
+          expect(shown.join(' ')).not.toContain(persisted);
+          await choose(ui, 'review');
+          await choose(ui, 'close');
+          await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
+            timeout: STEP_WAIT_MS,
+          });
+        }
+        return;
+      }
+      let chosen: string;
+      if (route === 'picker') {
+        // The `/models` popup on the bare Home: another keyed OpenAI model, its form's `Enter` sets the default of new chats.
+        const popups = await openModelsPopup(p, { tryMs: 2_000 });
+        const listed = popups.getSnapshot().frame?.steps[0]?.content;
+        if (listed?.kind !== 'list') throw new Error('the /models popup listed nothing');
+        const row = listed.rows.find(
+          (candidate) =>
+            candidate.enabled !== false &&
+            candidate.section !== true &&
+            (candidate.detail ?? '').includes('OpenAI') &&
+            candidate.label !== KNOWN_PROVIDERS.openai.starterModel,
+        );
+        if (!row) throw new Error('No alternate keyed model');
+        chosen = row.label;
+        for (const char of chosen) popups.input(char, {});
+        const frame = popups.getSnapshot().frame;
+        if (!frame) throw new Error('the popup closed');
+        const { state } = currentStep(frame);
+        const index = visibleRows(state).findIndex((candidate) => candidate.id === row.id);
+        if (index < 0) throw new Error('Selected model not visible');
+        for (let press = 0; press < Math.abs(state.selected - index); press += 1)
+          popups.input('', state.selected < index ? { downArrow: true } : { upArrow: true });
+        expect(popups.getSnapshot().frame?.steps[0]?.selected).toBe(index);
+        popups.input('', { return: true });
+        await settleModelsForm(popups); // the form is a frame of its own, with its own settle
+        popups.input('', { return: true });
+        expect(popups.getSnapshot().open).toBe(false);
+        await vi.waitFor(() => expect(readFileSync(f.path, 'utf8')).toContain(chosen), {
           timeout: STEP_WAIT_MS,
         });
-        expect(ui.getSnapshot().details).toContain(
-          'Allowed for this invocation only; the consent was not saved.',
-        );
+      } else {
+        // The old source is gone: this is a new first-usable-source setup,
+        // rather than key maintenance that must preserve the current model.
+        delete f.env['OPENAI_API_KEY'];
+        for (const char of '/providers') p.controller.handleKey(char, {});
+        p.controller.handleKey('', { return: true });
+        await chooseCatalogProvider(ui, 'anthropic');
+        await pasteKey(ui, 'second-synthetic-provider-key');
         await closeDone(ui);
         await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
           timeout: STEP_WAIT_MS,
         });
-        rmSync(f.path);
-        writeFileSync(f.path, baseline); // operator repairs the target before the next save
-        if (route === 'picker') {
-          // Both authoring starters must use the current invocation override, even
-          // when the persisted route now names a different model.
-          const starter = KNOWN_PROVIDERS.openai.starterModel;
-          const persisted = 'fixture-other-route';
-          writeFileSync(
-            f.path,
-            `${baseline}default_model = "${persisted}"\ndefault_provider = "openai"\n`,
-          );
-          for (const template of ['model-starter', 'agent-starter']) {
-            for (const char of '/create') p.controller.handleKey(char, {});
-            p.controller.handleKey('', { return: true });
-            await choose(ui, template);
-            // Closing the first review keeps its draft. Starting a different
-            // template now requires an explicit replacement choice.
-            if (template === 'agent-starter') await choose(ui, 'replace');
-            await choose(ui, 'details');
-            const shown: string[] = [];
-            for (let page = 0; page < 12; page++) {
-              await vi.waitFor(
-                () => expect(ui.getSnapshot().message).toContain('Destination and models'),
-                {
-                  timeout: STEP_WAIT_MS,
-                },
-              );
-              const snapshot = ui.getSnapshot();
-              shown.push(...snapshot.details);
-              if (!snapshot.options.some((option) => option.value === 'next')) break;
-              await choose(ui, 'next');
-            }
-            expect(shown.join(' ')).toContain(starter);
-            expect(shown.join(' ')).not.toContain(persisted);
-            await choose(ui, 'review');
-            await choose(ui, 'close');
-            await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
-              timeout: STEP_WAIT_MS,
-            });
-          }
-          writeFileSync(f.path, baseline);
-        }
-        let chosen: string;
-        if (route === 'picker') {
-          // The `/models` popup on the bare Home: another keyed OpenAI model, its form's `Enter` sets the default of new chats.
-          const popups = await openModelsPopup(p, { tryMs: 2_000 });
-          const listed = popups.getSnapshot().frame?.steps[0]?.content;
-          if (listed?.kind !== 'list') throw new Error('the /models popup listed nothing');
-          const row = listed.rows.find(
-            (candidate) =>
-              candidate.enabled !== false &&
-              candidate.section !== true &&
-              (candidate.detail ?? '').includes('OpenAI') &&
-              candidate.label !== KNOWN_PROVIDERS.openai.starterModel,
-          );
-          if (!row) throw new Error('No alternate keyed model');
-          chosen = row.label;
-          for (const char of chosen) popups.input(char, {});
-          const frame = popups.getSnapshot().frame;
-          if (!frame) throw new Error('the popup closed');
-          const { state } = currentStep(frame);
-          const index = visibleRows(state).findIndex((candidate) => candidate.id === row.id);
-          if (index < 0) throw new Error('Selected model not visible');
-          for (let press = 0; press < Math.abs(state.selected - index); press += 1)
-            popups.input('', state.selected < index ? { downArrow: true } : { upArrow: true });
-          expect(popups.getSnapshot().frame?.steps[0]?.selected).toBe(index);
-          popups.input('', { return: true });
-          await settleModelsForm(popups); // the form is a frame of its own, with its own settle
-          popups.input('', { return: true });
-          expect(popups.getSnapshot().open).toBe(false);
-          await vi.waitFor(() => expect(readFileSync(f.path, 'utf8')).toContain(chosen), {
-            timeout: STEP_WAIT_MS,
-          });
-        } else {
-          // The old source is gone: this is a new first-usable-source setup,
-          // rather than key maintenance that must preserve the current model.
-          delete f.env['OPENAI_API_KEY'];
-          for (const char of '/providers') p.controller.handleKey(char, {});
-          p.controller.handleKey('', { return: true });
-          await chooseCatalogProvider(ui, 'anthropic');
-          await pasteKey(ui, 'second-synthetic-provider-key');
-          await closeDone(ui);
-          await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
-            timeout: STEP_WAIT_MS,
-          });
-          chosen = KNOWN_PROVIDERS.anthropic.starterModel;
-        }
-        expect(readFileSync(f.path, 'utf8')).toContain(chosen);
-        // The popup opens on the default in force now: the model just saved.
-        const reopened = await openModelsPopup(p, { tryMs: 2_000 });
-        const frame = reopened.getSnapshot().frame;
-        if (!frame) throw new Error('the /models popup did not open');
-        const { state } = currentStep(frame);
-        expect(visibleRows(state)[state.selected]?.label).toBe(chosen);
-        reopened.input('', { escape: true });
-        for (const char of 'next chat') p.controller.handleKey(char, {});
-        p.controller.handleKey('', { return: true });
-        await vi.waitFor(() => expect(f.built).toHaveLength(1), { timeout: STEP_WAIT_MS });
-        expect(f.built[0]?.model).toBe(chosen);
-        await vi.waitFor(() => expect(p.controller.getSnapshot().mode).toBe('home'), {
-          timeout: STEP_WAIT_MS,
-        });
-      } finally {
-        ui.input('', { ...key, escape: true });
-        p.controller.handleKey('', { escape: true });
-        p.controller.handleKey('', { escape: true });
-        await f.end(p);
+        chosen = KNOWN_PROVIDERS.anthropic.starterModel;
       }
-    },
-  );
+      expect(readFileSync(f.path, 'utf8')).toContain(chosen);
+      // The popup opens on the default in force now: the model just saved.
+      await vi.waitFor(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false), {
+        timeout: STEP_WAIT_MS,
+      });
+      const reopened = await openModelsPopup(p, { tryMs: 2_000 });
+      const frame = reopened.getSnapshot().frame;
+      if (!frame) throw new Error('the /models popup did not open');
+      const { state } = currentStep(frame);
+      expect(visibleRows(state)[state.selected]?.label).toBe(chosen);
+      reopened.input('', { escape: true });
+      for (const char of 'next chat') p.controller.handleKey(char, {});
+      p.controller.handleKey('', { return: true });
+      await vi.waitFor(() => expect(f.built).toHaveLength(1), { timeout: STEP_WAIT_MS });
+      expect(f.built[0]?.model).toBe(chosen);
+      await vi.waitFor(() => expect(p.controller.getSnapshot().mode).toBe('home'), {
+        timeout: STEP_WAIT_MS,
+      });
+    } finally {
+      ui.input('', { ...key, escape: true });
+      p.controller.handleKey('', { escape: true });
+      p.controller.handleKey('', { escape: true });
+      await f.end(p);
+    }
+  });
 
   it('waits for mounted renderer and paints rewrite notice before granting a standard source and starter default', async () => {
     const f = setup(true);
@@ -680,6 +700,7 @@ it('retains the committed key fact when cancellation occurs inside keychain publ
         io,
         store: createProviderStore(db.db, { uuid: () => 'id', now: () => 1 }),
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: () => null,
           set: (_account, value) => {
             stored.push(value);
@@ -704,7 +725,10 @@ it('retains the committed key fact when cancellation occurs inside keychain publ
     channel.ui.input('\r', { ...key, return: true });
     await running;
     expect(stored).toEqual(['credential-7139']);
-    expect(db.sqlite.prepare('SELECT * FROM llm_providers').all()).toHaveLength(0);
+    // The first key write leaves a durable pending intent, even when the UI closes during publication.
+    expect(
+      db.sqlite.prepare('SELECT name,native_binding_pending FROM llm_providers').all(),
+    ).toEqual([{ name: 'openai', native_binding_pending: 1 }]);
     expect(channel.ui.getSnapshot().note).toContain('stored');
     expect(channel.ui.getSnapshot().note).not.toContain('7139');
     await channel.flow.end();
@@ -737,7 +761,12 @@ it('retains the saved default fact when cancellation follows publication', async
         initialProvider: 'openai',
         io,
         store: createProviderStore(db.db, { uuid: () => 'id', now: () => 1 }),
-        keychain: { get: () => null, set: () => {}, delete: () => false },
+        keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+          get: () => null,
+          set: () => {},
+          delete: () => false,
+        },
         resolver: { resolveProvider: () => undefined, keyFor: () => '' },
         validate: () => Promise.resolve({ ok: true, reason: 'ok', detail: 'ok' }),
         writeDefaultModel: () => {
@@ -788,6 +817,7 @@ it('does not swallow an unrelated storage failure merely because cancellation al
         io,
         store: createProviderStore(db.db, { uuid: () => 'id', now: () => 1 }),
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: () => null,
           set: () => {
             channel.flow.cancel();

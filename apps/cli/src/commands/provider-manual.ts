@@ -14,7 +14,7 @@ import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.
 import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
-import { modelCommandResult } from './model-command-result.js';
+import { modelCommandResult, ModelPreferenceRefusal } from './model-command-result.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { validateProviderDefinition } from '../providers/definition-file.js';
@@ -155,7 +155,10 @@ async function addManualModel(input: CommandInput, ctx: DispatchContext): Promis
       'This provider uses the published model roster. Set up a separate custom provider to add a local model.',
     );
   if (found.kind !== 'found')
-    throw new CliError('invalid_invocation', 'Import this provider before adding a model.');
+    throw new ModelPreferenceRefusal(
+      'provider_not_found',
+      'Import this provider before adding a model.',
+    );
   const definition = appendManualChatModel(found.draft.definition, {
     route: route.data,
     model: model.model,

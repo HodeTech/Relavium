@@ -289,12 +289,16 @@ export async function runNativeCheck(
       ? {}
       : {
           retainWork: <T>(factory: () => Promise<T>) => {
+            // Only synchronous admission failure belongs to the lifetime owner.
+            // An asynchronous rejection belongs to the admitted diagnostic.
+            let retained: Promise<T>;
             try {
-              return work.work.retainWork(factory);
+              retained = work.work.retainWork(factory);
             } catch (cause) {
               ownershipFault = { cause };
               throw cause;
             }
+            return retained;
           },
         }),
     beginUsageInvocation: () =>

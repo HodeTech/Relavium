@@ -34,6 +34,7 @@ interface AuthoredOption extends OptionDescriptor {
   /** Internal projections only; neither field is serialized in CLI discovery. */
   readonly compatibility?: boolean;
   readonly model?: boolean;
+  readonly modelRequired?: boolean;
 }
 export interface CommandDescriptor {
   readonly path: readonly string[];
@@ -346,7 +347,11 @@ export const MODEL_PREFERENCE_COMMANDS = [
   { action: 'favorite', description: 'Add or remove a model from Favorites.' },
   { action: 'hide', description: 'Hide a model from the default picker view.' },
   { action: 'show', description: 'Restore a hidden model to the picker.' },
-  { action: 'default', description: 'Choose the default model for the operator or this project.' },
+  {
+    action: 'default',
+    description:
+      'Choose a default model. Use inherit --scope project to remove the project override.',
+  },
 ] as const;
 
 export const PROVIDER_LIFECYCLE_COMMANDS = [
@@ -1118,7 +1123,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['models'],
     label: 'List models',
-    description: 'List the cached model catalog (refreshes on first run if empty).',
+    description: 'List the local model catalog. Run models refresh to check connected lists.',
     effect: 'read',
     availability: 'implemented',
     aliases: [],
@@ -1161,6 +1166,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
           'verified model context limit',
         ),
         required: true,
+        model: true,
       },
       {
         ...managedOption(
@@ -1170,6 +1176,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
           'verified model output limit',
         ),
         required: true,
+        model: true,
       },
     ],
     executorId: 'models.add',
@@ -1309,6 +1316,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         'file',
         'dated rate schedule for an exact approved route',
       ),
+      managedFlag('dryRun', '--dry-run', 'preview an approved route price change without saving'),
+      managedOption(
+        'ifRevision',
+        '--if-revision',
+        'revision',
+        'require the previewed route price revision (zero if absent)',
+      ),
       {
         binding: 'input',
         spellings: ['--input-price'],
@@ -1441,7 +1455,11 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         command.action === 'list'
           ? [managedOption('offset', '--offset', 'offset', 'start at the reported MCP page offset')]
           : [
-              ...MCP_MUTATION_OPTIONS,
+              ...MCP_MUTATION_OPTIONS.map((option) => ({
+                ...option,
+                model: true,
+                modelRequired: option.binding === 'ifRevision',
+              })),
               ...(command.action === 'add' || command.action === 'edit'
                 ? MCP_CONNECTION_OPTIONS
                 : []),
@@ -1459,7 +1477,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
                   ]
                 : []),
               ...(command.action === 'remove'
-                ? [managedFlag('force', '--force', 'confirm removal in non-TTY use')]
+                ? [
+                    {
+                      ...managedFlag('force', '--force', 'confirm removal in non-TTY use'),
+                      model: true,
+                      modelRequired: true,
+                    },
+                  ]
                 : []),
             ],
       executorId: 'mcp.' + command.action,
@@ -1476,7 +1500,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     path: ['mcp', 'test'],
     label: 'Test MCP connection',
     description: 'Connect once and discover MCP tools without running them.',
-    effect: 'read',
+    effect: 'write',
     availability: 'implemented',
     aliases: [],
     positionals: [
@@ -1743,8 +1767,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['provider', 'list'],
     label: 'List providers',
-    description: 'List registered providers and whether a key is set.',
-    effect: 'read',
+    description: 'List providers locally. Authorized verification can send paid requests.',
+    effect: 'write',
     availability: 'implemented',
     aliases: [],
     positionals: [],
@@ -1789,13 +1813,19 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
       },
     ],
     options: [
-      managedOption('protocol', '--protocol', 'protocol', 'API protocol for a custom provider'),
-      managedOption(
-        'authMode',
-        '--auth-mode',
-        'mode',
-        'authentication header mode for a custom provider',
-      ),
+      {
+        ...managedOption('protocol', '--protocol', 'protocol', 'required with a custom base URL'),
+        model: true,
+      },
+      {
+        ...managedOption(
+          'authMode',
+          '--auth-mode',
+          'mode',
+          'authentication header mode for a custom provider',
+        ),
+        model: true,
+      },
 
       {
         binding: 'baseUrl',
@@ -1904,8 +1934,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['provider', 'test'],
     label: 'Test provider key',
-    description: 'Verify a provider key with a minimal live request.',
-    effect: 'read',
+    description: 'Test a connection live. A text check may incur charges.',
+    effect: 'write',
     availability: 'implemented',
     aliases: [],
     positionals: [
@@ -1965,8 +1995,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['provider', 'probe'],
     label: 'Probe provider model',
-    description: 'Check the approved route and spending eligibility for a synthetic model request.',
-    effect: 'read',
+    description: 'Send a potentially paid synthetic request on an approved model route.',
+    effect: 'write',
     availability: 'implemented',
     aliases: [],
     positionals: [
@@ -2521,7 +2551,7 @@ export function legacyManifestEntries(): CommandManifestEntry[] {
           .map((arg) => ({
             name: arg.binding,
             type: arg.type,
-            ...(arg.required ? { required: true } : {}),
+            ...((arg.modelRequired ?? arg.required) ? { required: true } : {}),
             description: arg.description,
           })),
       ];

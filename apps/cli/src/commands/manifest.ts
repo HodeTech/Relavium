@@ -28,7 +28,7 @@ export const CommandArgSchema = z
      */
     name: z.string().min(1),
     type: z.enum(['string', 'number', 'boolean']),
-    /** A required positional; omit ⇒ optional (an option or an optional positional). */
+    /** Required for a headless invocation. The command description details conditional alternatives. */
     required: z.boolean().optional(),
     description: z.string().min(1).optional(),
   })
@@ -36,7 +36,7 @@ export const CommandArgSchema = z
 
 /**
  * A command's **effect** — a forward-looking annotation for agent discoverability and (later) approval gating.
- * `read` never mutates; `write` creates/modifies; `destructive` irreversibly removes. The enum ships now so the
+ * `read` never mutates; `write` includes external execution and potentially paid calls; `destructive` irreversibly removes. The enum ships now so the
  * manifest shape is stable, but **enforcement** (approval-gating a `destructive` entry) is owned by
  * [ADR-0057](../../../../docs/decisions/0057-cli-chat-modes-and-per-tool-approval.md) (workstream 2.5.E); 2.5.C
  * only records the annotation.

@@ -138,7 +138,7 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     for (const failure of ['manifest', undefined] as const) {
       const paths = serve(next, failure);
       expect(await old.run('update')).toMatchObject({
-        exit: 2,
+        exit: failure ? 1 : 2,
         record: {
           channel: 'staging',
           reason: failure ? 'verification_failed' : 'upgrade_required',
@@ -180,7 +180,7 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
       revocations: [withdrawal],
       selected: { manifest: { sequence: 2 } },
     });
-    expect((await skipped.run('import', bridge.asset)).exit).toBe(2);
+    expect((await skipped.run('import', bridge.asset)).exit).toBe(1);
     expect(skipped.inspect().authority?.executionBlocked).toBe(true);
     expect((await healthy.run('export', 'recovery.json')).exit).toBe(0);
     expect(openCatalogExchange(readFileSync(join(directory, 'recovery.json')))).toMatchObject({
@@ -204,7 +204,7 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     });
     expect((await skipped.run('unpin')).exit).toBe(0);
     expect(skipped.inspect().authority?.selected?.manifest.sequence).toBe(2);
-    expect((await skipped.run('pin', digest(first))).exit).toBe(2);
+    expect((await skipped.run('pin', digest(first))).exit).toBe(1);
   });
 
   it('keeps an accepted manifest after failed download, retries it and permits forward correction', async () => {
@@ -212,7 +212,7 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     const upgraded = reader('new', '0.3.0');
     expect((await upgraded.run('import', first.asset)).exit).toBe(0);
     const paths = serve(next, 'bundle');
-    expect((await upgraded.run('update')).exit).toBe(2);
+    expect((await upgraded.run('update')).exit).toBe(1);
     expect(paths.at(-1)).toBe('/v1/objects/' + next.asset + '.json.gz');
     expect(upgraded.inspect()).toMatchObject({
       active: { sequence: 1 },
@@ -237,7 +237,7 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
         keySets: publisher.raisedTrust,
       }),
     );
-    expect((await upgraded.run('import', 'recovery.json')).exit).toBe(2);
+    expect((await upgraded.run('import', 'recovery.json')).exit).toBe(1);
     expect(upgraded.inspect().latest?.sequence).toBe(3);
     serve(next);
     expect((await upgraded.run('update')).exit).toBe(0);
@@ -255,7 +255,7 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     const { next, reader, serve } = publication();
     const fresh = reader('empty', '0.3.0');
     const paths = serve(next, 'bundle');
-    expect((await fresh.run('update')).exit).toBe(2);
+    expect((await fresh.run('update')).exit).toBe(1);
     expect(paths).toContain('/v1/staging/keys/1.json');
     const pending = await fresh.run('status');
     expect(pending.record).toMatchObject({
@@ -307,7 +307,7 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     expect((await newer.run('import', next.asset)).exit).toBe(0);
     const correction = publisher.generation(4, [withdrawal], '3', undefined, { raisedFloor: true });
     serve(correction, 'bundle');
-    expect((await newer.run('update')).exit).toBe(2);
+    expect((await newer.run('update')).exit).toBe(1);
     expect(() => old.inspect()).toThrow('Client upgrade required');
     const status = await old.run('status');
     expect(status.record).toMatchObject({
@@ -381,7 +381,7 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
         expect((await newer.run('import', next.asset)).exit).toBe(0);
       } else {
         serve(next, 'bundle');
-        expect((await newer.run('update')).exit).toBe(2);
+        expect((await newer.run('update')).exit).toBe(1);
       }
       for (const action of ['status', 'verify'] as const) {
         const result = await old.run(action);
@@ -406,8 +406,10 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
         expect(result.message).not.toMatch(/catalog status|catalog import|catalog unpin/u);
       }
       expect(() => old.inspect()).toThrow('Client upgrade required');
-      expect((await old.run('export', 'refused.json')).exit).toBe(2);
-      expect((await old.run('import', bridge.asset)).exit).toBe(2);
+      expect((await old.run('export', 'refused.json')).exit).toBe(
+        state === 'first download' ? 1 : 2,
+      );
+      expect((await old.run('import', bridge.asset)).exit).toBe(1);
       expect((await newer.run('status')).record).toMatchObject({
         latestManifestSha256: digest(next),
         minimumImportSequence: 3,

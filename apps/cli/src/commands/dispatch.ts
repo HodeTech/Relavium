@@ -112,6 +112,7 @@ import { importCommand, type ImportCommandArgs } from './import.js';
 import { listCommand } from './list.js';
 import { logsCommand, logsFollowCommand } from './logs.js';
 import { modelsCommand, type ModelsCommandArgs } from './models.js';
+import { CustomProviderIdentitySchema } from '@relavium/shared/provider-definition';
 import { modelsPricingCommand, type ModelsPricingCommandArgs } from './models-pricing.js';
 import {
   PRICING_FIELDS,
@@ -992,7 +993,13 @@ function buildRefreshAxis(input: CommandInput): {
  * before the db opens); the core is injected in unit tests directly (never touching `~/.relavium/history.db`).
  */
 const executeModelsPricing: CommandExecutor = (input, ctx) => {
-  if (['route', 'rateFile', 'bindingPolicy'].some((key) => input.options[key] !== undefined))
+  if (
+    (input.options['clear'] === true &&
+      CustomProviderIdentitySchema.safeParse(input.options['provider']).success) ||
+    ['route', 'rateFile', 'bindingPolicy', 'dryRun', 'ifRevision'].some(
+      (key) => input.options[key] !== undefined,
+    )
+  )
     return import('./models-route-pricing.js').then(({ modelsRoutePricingCommand }) =>
       modelsRoutePricingCommand(input, ctx),
     );

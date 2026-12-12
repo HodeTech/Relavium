@@ -55,6 +55,41 @@ export async function assertInstalledWorkflows(context) {
     );
     return result;
   };
+  // Assert both process channels and the exit together, with no keyring or network.
+  const modelHome = join(root, 'model-preference-home');
+  mkdirSync(modelHome);
+  for (const [args, exit, expected] of [
+    [['favorite', 'not-qualified'], 2, { reason: 'invalid_invocation' }],
+    [['favorite', 'openai/gpt-5.4-mini'], 0, { favorite: true }],
+    [['favorite', 'openai/gpt-5.4-mini', '--remove'], 0, { favorite: false }],
+    [['alias', 'openai/gpt-5.4-mini', 'work'], 0, { alias: 'work' }],
+    [['alias', 'openai/other', 'work'], 2, { reason: 'alias_in_use' }],
+    [
+      ['add', 'unknown-fixture/model', '--context-tokens', '1000', '--max-output-tokens', '100'],
+      2,
+      { reason: 'provider_not_found' },
+    ],
+  ]) {
+    const before = calls().length;
+    const result = await invoke(cli(['models', ...args, '--json']), {
+      cwd: modelHome,
+      env: environment(modelHome),
+    });
+    assertExit(result, exit);
+    assert.equal(result.stderr, '');
+    assert.equal(result.stdout.trimEnd().split('\n').length, 1);
+    const record = JSON.parse(result.stdout);
+    assert.equal(record.schemaVersion, 1);
+    assert.equal(record.action, 'models ' + args[0]);
+    assert.equal(record.status, exit === 0 ? 'ok' : 'refused');
+    for (const [field, value] of Object.entries(expected)) assert.equal(record[field], value);
+    assert.equal(
+      calls()
+        .slice(before)
+        .some((call) => call.denied || call.operation === 'sdk-fetch'),
+      false,
+    );
+  }
   const dbPath = join(home, '.relavium/history.db');
   const query = (sql, ...params) => {
     const db = new Database(dbPath, { readonly: true, fileMustExist: true });

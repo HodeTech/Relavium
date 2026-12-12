@@ -95,7 +95,12 @@ export function providerLifecycleCommand(
       confirm,
       lifetime?.work.assertAdmitting ?? (() => {}),
     );
-    if (result.kind !== 'saved') return report(result.kind, lifecycleRepair[result.kind]);
+    if (result.kind !== 'saved')
+      return report(
+        result.kind,
+        lifecycleRepair[result.kind],
+        result.kind === 'unavailable' ? EXIT_CODES.workflowFailed : EXIT_CODES.invalidInvocation,
+      );
     if (owned.global.json)
       writeRecordLines(io, [
         {

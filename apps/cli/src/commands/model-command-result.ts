@@ -3,6 +3,20 @@ import type { ExitCode } from '../process/exit-codes.js';
 import { writeRecordLines } from '../render/records.js';
 import type { DispatchContext } from './input.js';
 
+export class ModelPreferenceRefusal extends CliError {
+  constructor(
+    readonly reason:
+      | 'alias_in_use'
+      | 'invalid_preference'
+      | 'route_not_declared'
+      | 'provider_not_found'
+      | 'tools_unsupported',
+    message: string,
+  ) {
+    super('invalid_invocation', message);
+  }
+}
+
 /** Once dispatched, known model command refusals have the same result channel as success.
  * Leave cancellation, output failures and unexpected exceptions to the process owner. */
 export async function modelCommandResult(
@@ -29,7 +43,7 @@ export async function modelCommandResult(
         schemaVersion: 1,
         action,
         status: error.code === 'storage_unavailable' ? 'failed' : 'refused',
-        reason: error.code,
+        reason: error instanceof ModelPreferenceRefusal ? error.reason : error.code,
       },
     ]);
     return error.exitCode;
