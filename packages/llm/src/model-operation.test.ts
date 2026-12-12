@@ -178,6 +178,28 @@ describe('conditional model operation evidence (ADR-0210)', () => {
     ).toBe('not-listed');
   });
 
+  it('narrows declared capabilities with account negatives and never grants the opposite', () => {
+    const result = evaluateModelOperation({
+      ...facts,
+      account: {
+        manual: false,
+        coverage: 'inventory',
+        observed: {
+          id: model.id,
+          capabilities: { tools: false, streaming: false, reasoning: false, vision: true },
+        },
+      },
+    });
+    expect(result.reason).toBe('streaming_required');
+    expect(result.capabilities).toMatchObject({
+      tools: false,
+      streaming: false,
+      reasoning: false,
+      vision: false,
+    });
+    expect(result.controls.effortTiers).toEqual([]);
+  });
+
   it('intersects controls and limits while keeping context authority and positive observations separate', () => {
     const limited = {
       ...facts,

@@ -76,6 +76,7 @@ export interface ModelOperationFacts {
         readonly declared: Model | undefined;
         readonly profile: EffectiveProviderProfile | undefined;
         readonly requiresUpdate: boolean;
+        readonly registrationIssue?: 'origin_conflict' | 'review_origin';
         readonly approved: boolean;
         readonly enabled: boolean;
         readonly effortTiers: readonly ReasoningEffort[];
@@ -108,6 +109,8 @@ const remedies = {
   retired: 'Choose an active model.',
   unsupported: 'Choose a supported deployment for this operation.',
   catalog_update: 'Review the changed deployment.',
+  origin_conflict: 'Keep the private registration separate. Choose a different provider ID.',
+  review_origin: 'Review the earlier registration before adopting this catalog connection.',
   review: 'Review the connection.',
   connect: 'Connect the selected account.',
   listing_only: 'Connect the account for generation.',
@@ -229,13 +232,33 @@ function requestFit(
   return authoritativeContext === undefined ? 'within-declared-limits' : 'fits';
 }
 
+/** Account evidence can remove declared behavior. A positive observation cannot grant it. */
+export function restrictModelByAccount(
+  model: Model,
+  observed: ProviderModelObservation['capabilities'] | undefined,
+): Model {
+  if (observed === undefined) return model;
+  const denied = Object.fromEntries(
+    Object.entries(observed).filter(([, allowed]) => allowed === false),
+  );
+  return {
+    ...model,
+    capabilities: {
+      ...model.capabilities,
+      ...denied,
+      ...(observed.tools === false ? { parallel_tools: false } : {}),
+    },
+  };
+}
+
 /** ADR-0210. A decision is conditional evidence for planning, never authorization to start. */
 export function evaluateModelOperation(facts: ModelOperationFacts) {
-  const { installed, model, target, selection, measurement } = facts;
-  const local = target.kind === 'native' ? model : target.declared;
-  const lifecycle = lifecycleAt(model, local, facts.now);
+  const { installed, target, selection, measurement } = facts;
   const account = accountEvidence(facts);
   const observation = account === 'listed' ? facts.account?.observed : undefined;
+  const model = restrictModelByAccount(facts.model, observation?.capabilities);
+  const local = target.kind === 'native' ? model : target.declared;
+  const lifecycle = lifecycleAt(model, local, facts.now);
   const native = target.kind === 'native';
   const authoritativeContext =
     native && target.destination === 'official' ? restrictive(target.context) : undefined;
@@ -284,7 +307,20 @@ export function evaluateModelOperation(facts: ModelOperationFacts) {
   if (selection?.approvedCount === 0 && !native) reasons.push('review');
   if (!native && !target.enabled) reasons.push('disabled');
   if (lifecycle === 'retired') reasons.push('retired');
-  if (!installedFor(facts)) reasons.push('unsupported');
+  if (!native && target.registrationIssue !== undefined) reasons.push(target.registrationIssue);
+  if (
+    !installedFor(facts) &&
+    !(
+      target.kind === 'reviewed' &&
+      target.requiresUpdate &&
+      target.profile === undefined &&
+      installed.qualified &&
+      installed.activation !== 'suspended' &&
+      installed.consumer === facts.consumer &&
+      (installed.protocol === 'openai-chat' || installed.protocol === 'openai-responses')
+    )
+  )
+    reasons.push('unsupported');
   if (!native) {
     if (target.requiresUpdate) reasons.push('catalog_update');
     if (

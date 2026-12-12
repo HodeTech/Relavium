@@ -127,6 +127,7 @@ export type { LlmConfigErrorCode } from './errors.js';
 
 export {
   evaluateModelOperation,
+  restrictModelByAccount,
   compareModelDecisions,
   registrationScope,
 } from './model-operation.js';
