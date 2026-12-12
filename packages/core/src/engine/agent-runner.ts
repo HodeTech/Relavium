@@ -87,7 +87,7 @@ import { HostWorkRegistry } from './host-work-registry.js';
 import {
   resolveModelPlan,
   type ModelPlanResolver,
-  resolveProviderConnection,
+  resolveSingleModel,
 } from './provider-resolution.js';
 import type { TurnMoneyPort } from './money-durability.js';
 import { quoteBudgetAllowance } from './budget-allowance.js';
@@ -317,7 +317,7 @@ async function pollMediaJobThroughDeps(
   signal: AbortSignalLike,
   options?: LlmInvocationOptions,
 ): Promise<MediaJobStatus> {
-  const provider = resolveProviderConnection(deps, job.provider, job.model);
+  const provider = resolveSingleModel(deps, job.jobId, 'job-status', job.provider, job.model);
   const poll = provider?.pollMediaJob?.bind(provider);
   if (provider === undefined || poll === undefined) {
     return {

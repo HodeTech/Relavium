@@ -43,6 +43,7 @@ export function resolveProviderConnection(
 export type ModelPlanResolver = (
   intent: Readonly<{
     owner: string;
+    operation?: 'auxiliary' | 'job-status';
     entries: readonly ModelPlanEntry[];
     entry: ModelPlanEntry;
   }>,
@@ -52,6 +53,22 @@ export interface ModelPlanDependencies {
   readonly resolveProvider: (provider: LlmProviderId, model?: string) => LlmProvider | undefined;
   /** An installed resolver owns the entire plan. A missing binding cannot fall through to a legacy call. */
   readonly resolveModelEntry?: ModelPlanResolver;
+}
+
+/** A reviewer or accepted job has its own exact request and no generation fallback. */
+export function resolveSingleModel(
+  deps: ModelPlanDependencies,
+  owner: string,
+  operation: 'auxiliary' | 'job-status',
+  provider: LlmProviderId,
+  model: string,
+): LlmProvider | undefined {
+  if (deps.resolveModelEntry === undefined) return resolveProviderConnection(deps, provider, model);
+  const entries = modelPlanEntries({ provider, model }, 1);
+  const adapter = deps.resolveModelEntry(
+    Object.freeze({ owner, operation, entry: entries[0], entries }),
+  );
+  return adapter?.id === provider ? adapter : undefined;
 }
 
 type ResolvedPlan =

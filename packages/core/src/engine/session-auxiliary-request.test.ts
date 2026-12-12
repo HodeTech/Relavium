@@ -445,6 +445,27 @@ describe('the auxiliary request', () => {
     await turn;
   });
 
+  it('uses the exact reviewer model and cannot fall through an ordered refusal', async () => {
+    const legacy = vi.fn(() => undefined);
+    const ordered = vi.fn(() => undefined);
+    const { session } = rig([], { resolveProvider: legacy, resolveModelEntry: ordered });
+    session.start();
+    expect(
+      (await session.runAuxiliaryRequest(input(undefined, { model: 'other-reviewer' }))).kind,
+    ).toBe('failed');
+    expect(ordered).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: 'auxiliary',
+        entry: { index: 0, provider: 'anthropic', model: 'other-reviewer', maxAttempts: 1 },
+      }),
+    );
+    expect(legacy).not.toHaveBeenCalled();
+    const other = rig([], { resolveProvider: legacy });
+    other.session.start();
+    await other.session.runAuxiliaryRequest(input(undefined, { model: 'other-reviewer' }));
+    expect(legacy).toHaveBeenCalledWith('anthropic', 'other-reviewer');
+  });
+
   it('fails closed with a secret-free reason when the provider is not wired', async () => {
     const { session } = rig([], { resolveProvider: () => undefined });
     session.start();

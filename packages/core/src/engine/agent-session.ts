@@ -68,7 +68,7 @@ import {
   missingProviderConnection,
   resolveModelPlan,
   type ModelPlanResolver,
-  resolveProviderConnection,
+  resolveSingleModel,
 } from './provider-resolution.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
@@ -2077,7 +2077,13 @@ export class AgentSession {
         input.model !== this.#agent.model)
     )
       return { kind: 'failed', message: 'text perspectives require the active bound turn' };
-    const provider = resolveProviderConnection(this.#deps, this.#agent.provider, this.#agent.model);
+    const provider = resolveSingleModel(
+      this.#deps,
+      this.sessionId,
+      'auxiliary',
+      this.#agent.provider,
+      input.model,
+    );
     if (provider === undefined)
       return {
         kind: 'failed',
