@@ -708,6 +708,30 @@ describe('FallbackChain — ADR-0030 strip-on-failover', () => {
     expect(result.content).toEqual([{ type: 'text', text: 'ok' }]);
     expect(keys).toEqual(['anthropic']);
     expect(trace.filter((r) => r.outcome === 'skipped')).toHaveLength(2);
+    const native = {
+      ...userReq,
+      providerOptions: {
+        tools: [
+          { type: 'function', function: { name: 'read_file', parameters: { type: 'object' } } },
+        ],
+      },
+    };
+    await expect(new FallbackChain([primary], options).generate(native)).rejects.toMatchObject({
+      llmError: { code: 'tools_require_responses' },
+    });
+    const incapable = entry(
+      makeProvider({ id: 'anthropic', supports: { tools: false }, generate: resolves('unused') }),
+      'claude-opus-4-8',
+    );
+    for (const entries of [
+      [primary, incapable],
+      [incapable, primary],
+    ]) {
+      await expect(new FallbackChain(entries, options).generate(req)).rejects.toThrow(
+        /'tools' capability not supported/,
+      );
+    }
+    expect(keys).toEqual(['anthropic']);
   });
 
   it('skips a MODEL the catalog says rejects tools, for free, even on a tool-capable provider (CR-51)', async () => {

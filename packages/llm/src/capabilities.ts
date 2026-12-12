@@ -15,7 +15,10 @@ import type { CapabilityFlags, LlmProvider, LlmRequest, ProviderId } from './typ
 /** One capability flag name. */
 export type Capability = keyof CapabilityFlags;
 
-type CapabilityRequest = Pick<LlmRequest, 'model' | 'tools' | 'outputModalities'> & {
+type CapabilityRequest = Pick<
+  LlmRequest,
+  'model' | 'tools' | 'outputModalities' | 'providerOptions'
+> & {
   readonly messages: Readonly<LlmRequest['messages']>;
 };
 
@@ -185,15 +188,25 @@ export interface CatalogAuthority {
  * brand-new id), so missing metadata never withholds a capability a model actually has.
  */
 function toolCallReason(req: CapabilityRequest, catalog: CatalogAuthority): string | null {
-  if (req.tools === undefined || req.tools.length === 0) return null;
   if (catalog.provider !== undefined && catalog.catalogAuthoritative !== false) {
     const restriction = toolProtocolRestriction(
       catalog.provider,
       req.model,
       catalog.officialProtocol,
     );
-    if (restriction !== undefined) return restriction;
+    if (restriction !== undefined) {
+      // Match the Chat Completions body spread. An explicit [] overrides native
+      // tools. The legacy functions field is independent of that override.
+      const tools = req.tools ?? req.providerOptions?.['tools'];
+      const functions = req.providerOptions?.['functions'];
+      if (
+        (Array.isArray(tools) && tools.length > 0) ||
+        (Array.isArray(functions) && functions.length > 0)
+      )
+        return restriction;
+    }
   }
+  if (req.tools === undefined || req.tools.length === 0) return null;
   return modelAccepts(req.model, 'toolCall', catalog)
     ? null
     : `model '${req.model}' does not accept tool definitions`;

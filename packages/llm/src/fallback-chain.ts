@@ -595,6 +595,13 @@ type GenerateAttempt =
   | { readonly status: 'error'; readonly error: LlmError };
 
 export class FallbackChain {
+  static readonly #localToolRefusal = Symbol();
+
+  /** Upstream error codes alone cannot establish a pre-send refusal. */
+  static isLocalToolRefusal(error: LlmError): boolean {
+    return error.cause === FallbackChain.#localToolRefusal;
+  }
+
   readonly #plan: readonly FallbackPlanEntry[];
   readonly #options: FallbackChainOptions;
   readonly #scopedSpending = new WeakMap<PreAttemptInfo, ScopedAttempt>();
@@ -2065,11 +2072,12 @@ export class FallbackChain {
     // still has an entry that will come back, so a retry has a real chance. The reverse default would be the
     // damaging one — a permanent failure for a temporary condition.
     const cooledDown = reasons.includes(COOLDOWN_SKIP_REASON);
-    if (!cooledDown && reasons.includes(RESPONSES_TOOLS_REQUIRED)) {
+    if (reasons.every((reason) => reason === RESPONSES_TOOLS_REQUIRED)) {
       return makeLlmError({
         provider: this.#exhaustedProvider,
         kind: 'bad_request',
         code: 'tools_require_responses',
+        cause: FallbackChain.#localToolRefusal,
         message: RESPONSES_TOOLS_REQUIRED,
       });
     }

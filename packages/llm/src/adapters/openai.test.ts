@@ -309,6 +309,30 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     },
   );
 
+  it('checks native function definitions with the same precedence as the final body', async () => {
+    const fetch = vi.fn(() => Promise.resolve(sse([dchunk({ content: 'ok' }, 'stop')])));
+    const adapter = createOpenAiAdapter({ fetch });
+    const fn = { name: 'read_fixture', parameters: { type: 'object' } };
+    const tools = [{ type: 'function', function: fn }];
+    const model = 'gpt-6.1-terra';
+    for (const req of [
+      { model, messages, providerOptions: { tools } },
+      { model, messages, providerOptions: { functions: [fn] } },
+      { model, messages, tools: [], providerOptions: { functions: [fn] } },
+    ]) {
+      await expect(adapter.generate(req, 'k')).rejects.toThrow(/Responses/);
+      expect(() => adapter.stream(req, 'k')).toThrow(/Responses/);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    for (const req of [
+      { model, messages, tools: [], providerOptions: { tools } },
+      { model, messages, providerOptions: { tools: [], functions: [] } },
+    ]) {
+      expect((await collect(adapter.stream(req, 'k'))).at(-1)?.type).toBe('stop');
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the chosen effort after a tools conflict on official Chat Completions', async () => {
     const efforts: unknown[] = [];
     const adapter = createOpenAiAdapter({
