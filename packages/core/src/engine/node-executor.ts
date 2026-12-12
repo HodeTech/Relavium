@@ -30,6 +30,7 @@ import type {
 
 import type { LlmInvocationOptions, MediaJobStatus } from '@relavium/llm';
 
+import type { CheckpointPendingMediaJob } from './checkpoint.js';
 import type { RunEventDraft } from './event-bus.js';
 import type { PlanVertex } from '../run-plan.js';
 
@@ -285,6 +286,12 @@ export type BudgetDispatchPreparationResult =
   | { readonly kind: 'prepared'; readonly preparation: BudgetDispatchPreparation }
   | Extract<NodeOutcome, { kind: 'failed' }>;
 
+/** A status capability scoped to one accepted submission, with no generation authority. */
+export type MediaStatusReader = (
+  signal: AbortSignalLike,
+  options: LlmInvocationOptions,
+) => Promise<MediaJobStatus>;
+
 /** The injected per-vertex executor. 1.O (`AgentRunner`) and 1.P (node handlers) implement it. */
 export interface NodeExecutor {
   /**
@@ -323,4 +330,15 @@ export interface NodeExecutor {
     signal: AbortSignalLike,
     options?: LlmInvocationOptions,
   ): Promise<MediaJobStatus>;
+  /**
+   * ADR-0211 mixed recovery only. Bind without I/O from immutable host evidence
+   * matching the run, node, submission, original target and account. Return
+   * undefined if proof or status authority is missing. Each read must recheck
+   * access and reject on a lookup fault. A fulfilled failed status is a
+   * conclusive result of the job. Never delegate to the current default route.
+   */
+  bindMediaJobStatus?(
+    runId: string,
+    job: Required<CheckpointPendingMediaJob>,
+  ): MediaStatusReader | undefined;
 }

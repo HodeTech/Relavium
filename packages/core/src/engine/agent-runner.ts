@@ -136,6 +136,8 @@ export interface AgentRunnerDeps {
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
   readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
   readonly resolveModelEntry?: ModelPlanResolver;
+  /** Separate, host-proven status capability. Neither provider resolution nor keyFor can supply it. */
+  readonly bindMediaJobStatus?: NonNullable<NodeExecutor['bindMediaJobStatus']>;
   /**
    * Resolve a canonical model id to its `media_surface` (1.AG Section C, ADR-0045 §1) — the inline-vs-generative
    * routing discriminator, projected from `model_catalog.media_surface`. `'generative'` routes the agent node to
@@ -299,6 +301,9 @@ export function createAgentNodeExecutor(deps: AgentRunnerDeps): NodeExecutor {
     // The engine owns the async media-job poll loop (1.AG Section D), but provider + credential resolution
     // lives here (the AgentRunnerDeps), so the engine delegates the actual poll back through the executor.
     pollMediaJob: (job, signal, options) => pollMediaJobThroughDeps(deps, job, signal, options),
+    ...(deps.bindMediaJobStatus === undefined
+      ? {}
+      : { bindMediaJobStatus: deps.bindMediaJobStatus.bind(deps) }),
   };
 }
 

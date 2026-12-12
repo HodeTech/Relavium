@@ -1337,6 +1337,7 @@ workflow:
 `);
       // Cut a real two-submission history at the second pending record. The second
       // provider's response was never durable, even if the provider accepted it.
+      const originalAccount = {};
       const original = new InMemoryRunStore();
       const first = asyncMediaProvider([{ state: 'pending' }]);
       const startHost = createInMemoryHost({ store: original, mediaStore: stubMediaStore() });
@@ -1347,7 +1348,7 @@ workflow:
       ).start({ workflow });
       await drive(handle, startHost, { breakOnPause: true });
       const { runId } = handle;
-      const store = new InMemoryRunStore();
+      const store = new InMemoryRunStore(JSON.stringify(workflow));
       for (const event of original.eventsFor(runId)) {
         if (event.type === 'cost:usage_pending' && event.nodeId === 'interrupted') {
           await store.persistEvent(managed ? { ...event, providerManaged: true } : event);
@@ -1363,23 +1364,58 @@ workflow:
       );
       const second = asyncMediaProvider([{ state: 'done', media: IMAGE_PART }]);
       const host = createInMemoryHost({ store, mediaStore: stubMediaStore() });
-      const resume = (statusAccess = true) =>
-        buildEngine(
+      const originalJob = original
+        .eventsFor(runId)
+        .find((event) => event.type === 'media_job:submitted');
+      if (originalJob === undefined) throw new Error('missing accepted job');
+      const resume = (account = originalAccount) =>
+        new WorkflowEngine({
           host,
-          () => (statusAccess ? second.provider : undefined),
-          () => 'generative',
-        ).resumeFromCheckpoint({ runId, workflow });
-      if (managed) {
-        const blocked = await resume(false);
-        host.fireTimers();
-        const held = await drive(blocked, host);
-        expect(costsOf(held.events)).toHaveLength(0);
-        expect(await blocked.depart()).toMatchObject({ kind: 'detached' });
-        const preserved = reconstructCheckpointState(store.eventsFor(runId));
-        expect(preserved?.runStatus).toBe('paused');
-        expect(preserved?.pendingMediaJobs).toEqual(before?.pendingMediaJobs);
-        expect(second.pollCalls()).toBe(0);
-      }
+          executor: createStandardNodeExecutor({
+            sandbox,
+            agent: {
+              resolveProvider: () => {
+                throw new Error('must not resolve current provider');
+              },
+              keyFor: () => {
+                throw new Error('must not use current key');
+              },
+              tools: [],
+              registry: echoRegistry,
+              sleep: () => Promise.resolve(),
+              bindMediaJobStatus(owner, job) {
+                if (
+                  account !== originalAccount ||
+                  owner !== runId ||
+                  job.nodeId !== originalJob.nodeId ||
+                  job.jobId !== originalJob.jobId ||
+                  job.provider !== originalJob.provider ||
+                  job.model !== originalJob.model ||
+                  job.modality !== originalJob.modality ||
+                  job.startedAt !== originalJob.startedAt ||
+                  job.deadlineAt !== originalJob.deadlineAt ||
+                  job.units !== originalJob.units ||
+                  job.acceptedCostMicrocents !== originalJob.acceptedCostMicrocents
+                )
+                  return undefined;
+                return (signal) =>
+                  second.provider.pollMediaJob?.(job.jobId, 'synthetic', signal) ??
+                  Promise.reject(new Error('unavailable'));
+              },
+            },
+          }),
+        }).resumeFromCheckpoint({ runId, workflow });
+      const absent = buildEngine(
+        host,
+        () => second.provider,
+        () => 'generative',
+      );
+      await expect(absent.resumeFromCheckpoint({ runId, workflow })).rejects.toMatchObject({
+        code: 'admission_record_unreadable',
+      });
+      await expect(resume({})).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+      expect(reconstructCheckpointState(store.eventsFor(runId))).toEqual(before);
+      expect(second.pollCalls()).toBe(0);
       const recovery = await resume();
       host.fireTimers();
       const { events } = await drive(recovery, host);
