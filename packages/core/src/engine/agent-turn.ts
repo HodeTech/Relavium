@@ -311,8 +311,9 @@ export interface AgentTurnParams {
   /** Measured candidate plans for the first constructed request, never a vendor option. */
   readonly preparedOutputCaps?: readonly PreparedOutputCapPlan[];
   /** Normalized reasoning-effort tier (ADR-0066) — passed onto every chain attempt's `LlmRequest.reasoningEffort`;
-   *  each adapter maps it to the provider's native control. Gated to a reasoning-capable primary model by the caller. */
+   *  each attempt gates its own model before transport. */
   readonly reasoningEffort?: ReasoningEffort;
+  readonly withholdPrimaryEffort?: boolean;
   /** Only the default, priced five-minute lifetime is available to engine turns. */
   readonly cache?: { readonly enabled: true };
   /** Content-free observation of the actual, selected provider request. */
@@ -463,7 +464,15 @@ export class AgentTurnError extends RelaviumError {
  *  Exported so the generative `generateMedia` dispatch (1.AG Section C, agent-runner) maps its provider
  *  errors through the SAME taxonomy as the chat path — one classification, never a second vocabulary. */
 export function codeForLlmError(error: LlmError): ErrorCode {
-  if (error.status === 402 || error.status === 429 || error.code === 'quota_exhausted')
+  const refusal = scopedChargeUncertainty(error)?.refusalStatus;
+  if (refusal === 401 || refusal === 403) return 'provider_auth';
+  if (refusal === 404) return 'provider_unavailable';
+  if (
+    refusal === 402 ||
+    error.status === 402 ||
+    error.status === 429 ||
+    error.code === 'quota_exhausted'
+  )
     return 'provider_rate_limit';
   if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid')
     return 'provider_unavailable';
@@ -1085,7 +1094,17 @@ function throwMappedChainError(
       content.some((part) => part.type === 'tool_call' && isPrivateContextTool(part.name)),
     );
   let message = error.message;
-  if (code === 'provider_rate_limit') {
+  const declined = scopedChargeUncertainty(error)?.refusalStatus;
+  if (declined !== undefined) {
+    const guidance = {
+      401: 'Check the credential for this provider.',
+      402: 'Check the provider balance, account credits and usage limit.',
+      403: 'Check the account permissions for this model.',
+      404: 'Check the model ID and provider endpoint.',
+    };
+    message =
+      guidance[declined] + ' The charge remains unconfirmed. Check the account before retrying.';
+  } else if (code === 'provider_rate_limit') {
     if (error.code === 'outcome_unknown')
       message =
         'The provider reported a request limit. The request outcome could not be confirmed.';
@@ -2849,6 +2868,7 @@ async function driveAgentTurn(
   const interaction = new ModelInteraction();
   const chain = new FallbackChain([...params.planEntries], {
     interaction,
+    ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
     ...(catalogDraft === undefined && params.captureToolAdvertisement === undefined
       ? {}

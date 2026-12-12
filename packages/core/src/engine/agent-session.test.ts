@@ -3112,6 +3112,7 @@ it('ADR-0060 retains the same user-only frame over a provider fallback and tool 
     ...TOOL_AGENT,
     system_prompt: 'Focus: {{ctx.focus}}',
     session_context: { focus: 'accessibility' },
+    reasoning_effort: 'high',
     fallback_chain: [{ provider: 'openai', model: 'gpt-5', max_attempts: 1 }],
   });
   const s = new AgentSession({
@@ -3132,7 +3133,8 @@ it('ADR-0060 retains the same user-only frame over a provider fallback and tool 
     'anthropic',
     'openai',
   ]);
-  for (const { request } of requests) {
+  for (const { id, request } of requests) {
+    expect(request.reasoningEffort).toBe(id === 'openai' ? 'high' : undefined);
     expect(request.system).toBe('Focus: accessibility');
     expect(request.messages[0]?.role).toBe('user');
     expect(JSON.stringify(request.messages)).toContain('plain-marker');

@@ -2675,7 +2675,10 @@ export class AgentSession {
     ) {
       this.#deps.onEffortWithheld?.(effortGate, this.#agent.model);
     }
-    const reasoningEffort = effortToSend(effortGate);
+    const primaryEffort = effortToSend(effortGate);
+    // A primary-only veto must survive retries without erasing the operator's
+    // requested tier for an eligible fallback on this same turn.
+    const reasoningEffort = plan.entries.length > 1 ? this.reasoningEffort : primaryEffort;
     let cacheEnabled = false;
     const messages = this.#turnMessages({
       context,
@@ -2742,6 +2745,9 @@ export class AgentSession {
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),
       ...(this.#agent.max_tokens === undefined ? {} : { maxTokens: this.#agent.max_tokens }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(primaryEffort === undefined && reasoningEffort !== undefined
+        ? { withholdPrimaryEffort: true }
+        : {}),
       ...(cacheEnabled ? { cache: { enabled: true } } : {}),
       nodeId: this.#agentRef,
       emit: (event) => {

@@ -603,6 +603,11 @@ async function prepareAgentDispatch(
     planEntries: plan.entries,
     ...(responseFormat === undefined ? {} : { responseFormat }),
     ...generation.fields,
+    ...(plan.entries.length > 1 &&
+    generation.fields.reasoningEffort === undefined &&
+    agent.reasoning_effort !== undefined
+      ? { reasoningEffort: agent.reasoning_effort, withholdPrimaryEffort: true }
+      : {}),
     ...(maxTokensEstimate === undefined ? {} : { maxTokensEstimate }),
     ...(node.output_modalities === undefined ? {} : { outputModalities: node.output_modalities }),
     ...(mediaUnitsEstimate === undefined ? {} : { mediaUnitsEstimate }),
