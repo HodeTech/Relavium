@@ -66,7 +66,7 @@ import { openCatalogExchange } from './catalog-verifier.js';
 import { readCatalogConnectionOffers } from './connection-offers.js';
 import { projectCatalogDirectory } from './public-directory.js';
 import { bundledProviderDefinitions } from './setup-proposals.js';
-import { browserListings } from './browser-listings.js';
+import { browserDirectory, browserListings } from './browser-listings.js';
 
 const now = Date.parse('2026-12-07T12:00:00Z');
 
@@ -174,6 +174,20 @@ describe('verified catalog install', () => {
       const packaged = deployed([...bundledProviderDefinitions()]);
       expect(packaged).toHaveLength(107);
       expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
+      if (path !== undefined) {
+        expect(bundle.providers).toHaveLength(browserDirectory.length);
+        for (const { id, name, models } of bundle.providers) {
+          const publishedModels =
+            packaged.filter((row) => row.startsWith(id + '/')).length +
+            browserListings.filter((row) => row.provider === id).length;
+          expect(browserDirectory.find((row) => row.id === id)).toEqual({
+            id,
+            name,
+            modelCount: models?.length ?? 0,
+            publishedModels,
+          });
+        }
+      }
       for (const listing of browserListings) {
         const id = [listing.provider, listing.route, listing.model].join('/');
         expect(packaged).not.toContain(id);

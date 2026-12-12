@@ -2116,8 +2116,9 @@ model picker's cached display.
 A legacy project default and its protected revision are read in one
 transaction. A cleared protected selection leaves no default to apply
 and still fences legacy writes. Conversion of a saved session requires
-`ended` status and zero pending session usage invocations both at review
-and under the conversion lock. These storage checks cannot drain an
+`ended` status and no live session usage invocations both at review
+and under the conversion lock. An incomplete receipt can still post a late
+cost until retirement. These storage checks cannot drain an
 older process with an in-memory plan. Production conversion remains off.
 
 ## MCP authority store — MVP-9

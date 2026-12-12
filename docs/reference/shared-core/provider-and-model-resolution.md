@@ -247,7 +247,11 @@ can be empty. A missing collection cannot confirm an empty account.
 Only a complete, current `provider refresh` result for a keychain binding
 or approved no-key loopback connection can replace its durable observation.
 An environment-source listing and `provider test` on a custom ID are
-invocation-only. Order durable refreshes by start within the same binding
+invocation-only. When a complete environment listing is available during
+setup or connection management, choosing a default is limited to IDs in
+that listing. The write rechecks the reviewed route and the same local
+credential witness. Leaving the connection discards this temporary list.
+Order durable refreshes by start within the same binding
 so a late result cannot overwrite a newer completed check. Apply the batch
 atomically and retain manual declarations, prices, visibility and aliases.
 A prior filtered result can exclude only IDs it covered. A built-in listing

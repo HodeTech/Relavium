@@ -148,12 +148,9 @@ function legacySession(db: Db | TxDb, ownerId: string) {
     db
       .select({ ordinal: sessionUsageInvocations.ordinal })
       .from(sessionUsageInvocations)
-      .where(
-        and(
-          eq(sessionUsageInvocations.sessionId, ownerId),
-          eq(sessionUsageInvocations.coverageState, 'pending'),
-        ),
-      )
+      // An incomplete invocation still owns the right to post a late cost.
+      // Its row disappears only after final accounting or retirement.
+      .where(eq(sessionUsageInvocations.sessionId, ownerId))
       .get() !== undefined
   )
     throw new ModelSelectionError('unavailable');

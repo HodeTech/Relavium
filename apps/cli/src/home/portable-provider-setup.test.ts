@@ -385,10 +385,15 @@ it.each(['approved', 'missing', 'cancelled', 'unlisted'] as const)(
     const opened = openSessionStore(home);
     const signal = new AbortController().signal;
     const storage = vi.spyOn(registrySupport, 'hasSupportedKeyStorage').mockReturnValue(false);
-    const check = vi.spyOn(routeDiscovery, 'discoverApprovedProviderModels').mockResolvedValue({
-      kind: 'complete',
-      models: [{ id: 'deepseek-v4.1-flash', capabilities: {} }],
-    });
+    const check = vi
+      .spyOn(routeDiscovery, 'discoverApprovedProviderModels')
+      .mockImplementation(async (connection, current) => {
+        await connection.readCredential?.(current);
+        return {
+          kind: 'complete',
+          models: [{ id: 'deepseek-v4.1-flash', capabilities: {} }],
+        };
+      });
     const name = 'RELAVIUM_PROVIDER_EVREN_API_KEY';
     const env: Record<string, string | undefined> = {
       [name]: outcome === 'missing' ? undefined : 'fixture-transient-key',
@@ -481,6 +486,44 @@ it.each(['approved', 'missing', 'cancelled', 'unlisted'] as const)(
         ),
       ).toBe(true);
       expect(JSON.stringify(choices())).not.toContain('fixture-transient-key');
+      if (outcome === 'unlisted') {
+        const notes: string[] = [];
+        const actions = [
+          'default',
+          'refresh',
+          'default',
+          'glm-5.3',
+          'default',
+          'deepseek-v4.1-flash',
+          'use',
+        ];
+        let picks = 0;
+        const management: NativePromptFlow = {
+          ...flow,
+          note: (text) => notes.push(text),
+          select: ({ message, options }) => {
+            const action = actions.shift();
+            if (action === undefined) throw new Error('Unexpected management prompt');
+            if (message === 'Choose the default for new chats') {
+              expect(options.map(({ value }) => value)).toEqual(['deepseek-v4.1-flash']);
+              picks++;
+            }
+            if (action === 'use') env[name] = 'fixture-replaced-key';
+            return Promise.resolve(action);
+          },
+        };
+        await setup.open('evren', {
+          flow: management,
+          prompt: management,
+          signal,
+          assertAdmitting: () => signal.throwIfAborted(),
+        });
+        expect(actions).toEqual([]);
+        expect(picks).toBe(2);
+        expect(notes).toContain('Checked 1 declared model. The saved listing is unchanged.');
+        expect(notes.join(' ')).not.toContain('fixture-replaced-key');
+        expect(saved).toEqual([]);
+      }
       delete env[name];
       expect(setup.list()[0]?.routes[0]?.access).toBeUndefined();
       expect(hasLocalReviewedConnection(opened.db, Date.now(), directory, env)).toBe(false);

@@ -110,7 +110,7 @@ it('keeps the legacy barrier, selection, grant and totals atomic across interrup
   }
 });
 
-it.each(['active', 'idle', 'exported', 'pending'] as const)(
+it.each(['active', 'idle', 'exported', 'pending', 'incomplete'] as const)(
   'keeps legacy ownership when a session becomes %s before conversion',
   (state) => {
     const client = createClient(':memory:');
@@ -121,8 +121,9 @@ it.each(['active', 'idle', 'exported', 'pending'] as const)(
       const store = createModelSelectionStore(client.db);
       if (selection.scope !== 'session') throw new Error('Expected a session fixture');
       const reviewed = store.legacyToken(legacy.id);
-      if (state === 'pending') {
-        createSessionUsageStore(client.db).beginInvocation({
+      if (state === 'pending' || state === 'incomplete') {
+        const usage = createSessionUsageStore(client.db);
+        const receipt = usage.beginInvocation({
           sessionId: legacy.id,
           producerId: 'chat',
           dispatchId: 'turn-1',
@@ -130,6 +131,14 @@ it.each(['active', 'idle', 'exported', 'pending'] as const)(
           round: 0,
           chainAttempt: 1,
         });
+        if (state === 'incomplete') {
+          expect(
+            usage.disposition(receipt, {
+              kind: 'incomplete',
+              evidence: { kind: 'missing', reason: 'not_reported' },
+            }),
+          ).toBe(true);
+        }
       } else sessions.updateSession({ ...legacy, status: state });
       expect(() => store.legacyToken(legacy.id)).toThrow(ModelSelectionError);
       expect(() => store.adoptSession(legacy.id, reviewed, selection)).toThrow(ModelSelectionError);

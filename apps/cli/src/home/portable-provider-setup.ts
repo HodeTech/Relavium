@@ -138,10 +138,13 @@ type PortableSetupResult = OnboardingDefaultResult | HostedSetupResult | Catalog
 type AccountRecovery =
   | { readonly kind: 'retry'; readonly message: string; readonly replaceKey?: true }
   | { readonly kind: 'reopen'; readonly message: string };
-type AccountCheck =
-  | { readonly kind: 'complete'; readonly modelIds: ReadonlySet<string> }
-  | { readonly kind: 'unsupported' }
-  | AccountRecovery;
+type CompleteAccountCheck = {
+  readonly kind: 'complete';
+  readonly modelIds: ReadonlySet<string>;
+  readonly assertCurrent: (signal: AbortSignal) => void;
+  readonly transient: boolean;
+};
+type AccountCheck = CompleteAccountCheck | { readonly kind: 'unsupported' } | AccountRecovery;
 type AccountFailure =
   | Extract<RouteDiscovery, { kind: 'failed' | 'partial' }>['reason']
   | ProviderRouteAdmissionError['reason'];
@@ -1364,12 +1367,19 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             );
       const matched = matchPublishedDiscovery(result, connection, rosterIds);
       if (matched.kind === 'complete') {
+        const count = matched.models.length;
+        const summary = `${count} declared ${count === 1 ? 'model' : 'models'}`;
         ui.flow.note(
           saved
-            ? `Confirmed ${matched.models.length} declared models on this account.`
-            : `Checked ${matched.models.length} declared models. The saved listing is unchanged.`,
+            ? `Confirmed ${summary} on this account.`
+            : `Checked ${summary}. The saved listing is unchanged.`,
         );
-        return { kind: 'complete', modelIds: new Set(matched.models.map(({ id }) => id)) };
+        return {
+          kind: 'complete',
+          modelIds: new Set(matched.models.map(({ id }) => id)),
+          assertCurrent: connection.assertCurrent,
+          transient: connection.credentialSource === 'environment',
+        };
       } else if (matched.kind === 'unsupported') {
         ui.flow.note('This route has no supported list endpoint. Use the exact model ID.');
         return { kind: 'unsupported' };
@@ -1433,7 +1443,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     provider: string,
     route: string,
     ui: PortableProviderPrompt,
-    expected?: SetupConnection & { readonly confirmedIds: ReadonlySet<string> },
+    account?: CompleteAccountCheck,
+    expected?: SetupConnection,
   ): Promise<OnboardingDefaultResult | undefined> => {
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
     if (draft === undefined || containsCredentialText(draft.definition)) return undefined;
@@ -1457,7 +1468,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
     // A complete environment account listing lives only in this setup flow.
     // Keep it as an upper bound through the final write, even after a DB refresh.
-    const choices = runnableChatModels(draft, route, ports.db, expected?.confirmedIds);
+    account?.assertCurrent(ui.signal);
+    const choices = runnableChatModels(draft, route, ports.db, account?.modelIds);
     if (choices.length === 0) {
       ui.flow.note(
         'No model is ready for chat on this route. Open /models to see the missing requirements.',
@@ -1477,6 +1489,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const deployment = { provider, model: selected.id, route, routeKey: inspection.routeKey };
     const available = () =>
       readReviewedRegistry(registry, (db) => {
+        account?.assertCurrent(ui.signal);
         const current = ports.providers.inspectReviewedRoute?.(provider, route);
         return (
           current?.routeKey === inspection.routeKey &&
@@ -1484,7 +1497,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           current.draftRevision === inspection.draftRevision &&
           current.definitionSha256 === inspection.definitionSha256 &&
           current.bindingRevision === inspection.bindingRevision &&
-          runnableChatModels(draft, route, db, expected?.confirmedIds).some(
+          runnableChatModels(draft, route, db, account?.modelIds).some(
             ({ id }) => id === selected.id,
           ) &&
           providerModelAvailable(
@@ -1801,6 +1814,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     displayName: string,
     ui: PortableProviderPrompt,
     managedByCatalog: boolean,
+    listings: Map<string, CompleteAccountCheck>,
   ): Promise<OnboardingDefaultResult | typeof NATIVE_PROMPT_BACK | undefined> => {
     let previous: string | undefined;
     for (;;) {
@@ -1871,7 +1885,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const signal = AbortSignal.any([stop.signal, ui.signal]);
         ui.flow.busy('Checking account models', { onBack: () => stop.abort() });
         try {
-          await refreshRoute(provider, route, {
+          const refreshed = await refreshRoute(provider, route, {
             ...ui,
             signal,
             assertAdmitting() {
@@ -1879,6 +1893,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
               signal.throwIfAborted();
             },
           });
+          if (refreshed.kind === 'complete') {
+            if (refreshed.transient) listings.set(route, refreshed);
+            else listings.delete(route);
+          }
         } catch (cause) {
           if (!stop.signal.aborted || cause !== signal.reason) throw cause;
         }
@@ -1886,7 +1904,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         await viewAccountUsage(provider, route, displayName, ui);
       else if (choice === 'add_model') await addModel(provider, route, ui);
       else if (choice === 'default') {
-        const result = await chooseDefault(provider, route, ui);
+        const result = await chooseDefault(provider, route, ui, listings.get(route));
         if (result !== undefined && result.kind !== 'cancelled') return result;
       } else return;
     }
@@ -2123,12 +2141,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     });
     const defaultChoice =
       next === 'model' && checked.kind === 'complete'
-        ? await chooseDefault(
-            provider,
-            route,
-            { ...ui, prompt: finishPrompt },
-            { ...reviewed, keyBindingRevision: keyRevision, confirmedIds: checked.modelIds },
-          )
+        ? await chooseDefault(provider, route, { ...ui, prompt: finishPrompt }, checked, {
+            ...reviewed,
+            keyBindingRevision: keyRevision,
+          })
         : undefined;
     return {
       kind: 'account-setup',
@@ -2141,6 +2157,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     provider: string,
     ui: PortableProviderPrompt,
   ): Promise<PortableSetupResult | typeof NATIVE_PROMPT_BACK | undefined> => {
+    const listings = new Map<string, CompleteAccountCheck>();
     let previous: string | undefined;
     for (;;) {
       if (ui.signal.aborted) return;
@@ -2339,6 +2356,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         connection.displayName,
         ui,
         managedByCatalog,
+        listings,
       );
       if (result !== NATIVE_PROMPT_BACK) return result;
     }

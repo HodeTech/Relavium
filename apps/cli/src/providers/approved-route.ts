@@ -327,6 +327,9 @@ export function admitProviderRoute(
   const assertCurrent = (signal: AbortSignal) => {
     signal.throwIfAborted();
     assertMatch(readSnapshot(signal), signal);
+    // An environment account can change without advancing any database revision.
+    if (input.operation === 'discover' && source === 'environment' && proof !== undefined)
+      checkedCredential();
   };
   const assertSnapshot = (transaction: TxDb, signal: AbortSignal) => {
     signal.throwIfAborted();
