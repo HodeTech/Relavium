@@ -1,6 +1,5 @@
 import {
   DELEGABLE_READ_TOOLS,
-  isBuiltInLlmProviderId,
   DELEGATION_CHILD_TOOLS,
   DELEGATION_DEFAULT_MAX_ACTIVE,
   DELEGATION_DEFAULT_MAX_DEPTH,
@@ -106,6 +105,7 @@ export interface DelegationHostOptions {
   readonly parentMaxCostMicrocents: number | undefined;
   /** The root chat's realized spend now, read by the root's launch gate. */
   readonly parentCostMicrocents: () => number;
+  readonly parentIncludesWorkers?: boolean;
   /** The current chat mode, used only to refuse a personal-library keep in plan mode. */
   readonly mode: () => ChatMode;
   readonly route: () => { readonly provider: Agent['provider']; readonly model: string };
@@ -752,19 +752,13 @@ export class DelegationHost {
     if (
       this.#depth === 0 &&
       cap > 0 &&
-      this.#options.parentCostMicrocents() + this.#tree.spendMicrocents >= cap * 0.9
+      this.#options.parentCostMicrocents() +
+        (this.#options.parentIncludesWorkers === true ? 0 : this.#tree.spendMicrocents) >=
+        cap * 0.9
     )
       return refusal('The chat budget is nearly spent; delegated work cannot start now.');
-    if (
-      (this.#options.childMaxCostMicrocents ?? 0) > 0 &&
-      [
-        input.agent.provider,
-        ...(input.agent.fallback_chain ?? []).map(({ provider }) => provider),
-      ].some((provider) => !isBuiltInLlmProviderId(provider))
-    )
-      return refusal(
-        'Workers with a USD cap require built-in providers. Choose a built-in model or remove the worker USD cap in Settings.',
-      );
+    // The worker builder validates the actual reviewed price and every
+    // pre-egress cap. A provider identifier alone says nothing about price.
     if (!this.#tree.admit())
       return refusal(
         'The delegation tree has reached its live-worker ceiling. Wait for one to finish or stop one.',

@@ -127,6 +127,7 @@ describe('delegated result delivery into the parent chat', () => {
         delegation: {
           port: delegation,
           buildSession: createDelegationSessionFactory({
+            parentUsage: built.delegatedUsage,
             buildSession: buildChatSession,
             cwd,
             projectConfigDir: undefined,

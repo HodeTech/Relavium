@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { AgentDefinition } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { buildChatSession } from '../chat/session-host.js';
+import { buildChatSession, type DelegatedUsageWriter } from '../chat/session-host.js';
 import { scriptedProvider, scriptedResolver, textTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createDelegationSessionFactory } from './session.js';
@@ -23,10 +23,28 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
+function testLedger(): DelegatedUsageWriter {
+  let ordinal = 0;
+  return {
+    sessionId: 'root',
+    begin: (draft) =>
+      Promise.resolve({
+        producerId: 'root',
+        dispatchId: 'test',
+        ordinal: ++ordinal,
+        round: draft.round,
+        chainAttempt: draft.chainAttempt,
+      }),
+    disposition: () => undefined,
+    persistCommitment: () => Promise.resolve(),
+    record: () => undefined,
+  };
+}
+
 const CHILD: AgentDefinition = {
   id: 'pr-reviewer',
   provider: 'anthropic',
-  model: 'claude-test',
+  model: 'claude-haiku-4-5',
   system_prompt: 'Review the supplied change and return evidence.',
   tools: ['read_file'],
 };
@@ -34,6 +52,7 @@ const CHILD: AgentDefinition = {
 describe('the delegated child-session factory', () => {
   it('builds a one-shot child with the host’s capabilities and no delegation of its own', async () => {
     const build = createDelegationSessionFactory({
+      parentUsage: testLedger(),
       buildSession: buildChatSession,
       cwd,
       projectConfigDir: undefined,
@@ -97,6 +116,7 @@ describe('the delegated child-session factory', () => {
         : provider,
     );
     const build = createDelegationSessionFactory({
+      parentUsage: testLedger(),
       buildSession: buildChatSession,
       cwd,
       homeDir: home,
@@ -127,6 +147,7 @@ describe('the delegated child-session factory', () => {
       const agent = { ...CHILD, model: 'claude-haiku-4-5', max_tokens: 128 };
       const requests = vi.fn();
       const build = createDelegationSessionFactory({
+        parentUsage: testLedger(),
         buildSession: buildChatSession,
         cwd,
         projectConfigDir: undefined,
@@ -159,6 +180,7 @@ describe('the delegated child-session factory', () => {
 
   it('refuses a child whose provider has no usable key', async () => {
     const build = createDelegationSessionFactory({
+      parentUsage: testLedger(),
       buildSession: buildChatSession,
       cwd,
       projectConfigDir: undefined,

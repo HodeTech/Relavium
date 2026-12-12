@@ -12,7 +12,6 @@ import {
 } from '../chat/session-host.js';
 import type { AgentDefinition, AskUserDelegate } from '@relavium/core';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
-import type { UsageInvocation } from '@relavium/shared';
 import type { DelegationDelegates } from './port.js';
 
 export interface DelegationSessionFactoryOptions {
@@ -50,7 +49,15 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
   },
 ) => Promise<BuiltChatSession> {
   return async (agent, child) => {
+    const parent = options.parentUsage;
+    if (parent === undefined)
+      throw new Error('Durable usage for the delegated request is unavailable.');
     const built = await options.buildSession({
+      delegationParent: parent,
+      ...(parent.maxTokensEstimate === undefined
+        ? {}
+        : { maxTokensEstimate: parent.maxTokensEstimate }),
+      ...(parent.resolvePrice === undefined ? {} : { resolvePrice: parent.resolvePrice }),
       requestContext: 'none',
       instructions: noInstructions,
       oneShot: true,
@@ -60,7 +67,11 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       cwd: options.cwd,
       projectConfigDir: options.projectConfigDir,
       operatorHomeDir: options.homeDir,
-      chat: { ...options.chat, maxCostMicrocents: child.maxCostMicrocents },
+      chat: {
+        ...options.chat,
+        maxCostMicrocents: child.maxCostMicrocents,
+        ...(child.maxCostMicrocents === undefined ? {} : { onExceed: 'fail', strictCostCap: true }),
+      },
       providers: options.providers,
       now: options.now,
       uuid: options.uuid,
@@ -84,38 +95,19 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       return effectTurn;
     });
     built.attachEffectJournal(() => unwiredEffectJournal());
-    // Provider-managed attempts borrow the parent's durable usage ledger without creating a child session.
-    const parentUsage = options.parentUsage;
-    const parentReceipts = new WeakSet<UsageInvocation>();
-    let usageOrdinal = 0;
+    // No child row exists. Use the very same invocation at route dispatch,
+    // parent settlement and any late receipt, including priced attempts.
     built.attachUsageWriter({
       initialCoverage: () => undefined,
-      begin: async (draft) => {
-        if (draft.providerManaged === true) {
-          if (parentUsage === undefined)
-            throw new Error('Durable usage for the delegated request is unavailable.');
-          const invocation = await parentUsage.begin(draft);
-          parentReceipts.add(invocation);
-          return invocation;
-        }
-        return {
-          producerId: `delegated:${built.sessionId}`,
-          ordinal: ++usageOrdinal,
-          dispatchId: built.sessionId,
-          round: draft.round,
-          chainAttempt: draft.chainAttempt,
-        };
-      },
-      disposition: (draft) => {
-        if (parentReceipts.has(draft.invocation)) return parentUsage?.disposition(draft);
-        return undefined;
-      },
-      record: (draft) => {
-        if (draft.invocation !== undefined && parentReceipts.has(draft.invocation))
-          return parentUsage?.record(draft);
-        return undefined;
-      },
+      begin: parent.begin,
+      disposition: parent.disposition,
+      record: parent.record,
     });
+    built.governor?.attachConservativeWriter((commitment) =>
+      parent.governor === undefined
+        ? parent.persistCommitment(commitment)
+        : parent.governor.flushBudgetCommitments(),
+    );
     return built;
   };
 }

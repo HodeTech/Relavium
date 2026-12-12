@@ -3243,6 +3243,7 @@ export function createChatLineHandler(
             ? {}
             : { childMaxTotalTokens: wiring.delegation.childMaxTotalTokens }),
           parentCostMicrocents: () => store.getSnapshot().state.cumulativeCostMicrocents,
+          parentIncludesWorkers: built.delegatedUsage !== undefined,
           mode: () => store.getSnapshot().mode,
           route: () => ({ provider: built.agent.provider, model: built.agent.model }),
           providers: wiring.delegation.providers,

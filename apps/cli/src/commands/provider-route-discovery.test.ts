@@ -1,3 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import { createSessionPersister } from '../chat/persister.js';
+import { buildChatSession } from '../chat/session-host.js';
+import { createDelegationSessionFactory } from '../delegation/session.js';
+import { noInstructions } from '../instructions/options.js';
+import { resolveConfig } from '../config/resolve.js';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -5,6 +11,10 @@ import { join } from 'node:path';
 import { BudgetGovernor } from '@relavium/core';
 import {
   createModelDiagnosticStore,
+  createSessionStore,
+  createSessionUsageStore,
+  createRouteSpendStore,
+  spendOwnerSha256,
   createModelPickerPreferenceStore,
   createProviderObservationStore,
   createRunHistoryReader,
@@ -29,6 +39,7 @@ import { createGovernedRouteAdapter } from '../providers/route-spending.js';
 import {
   assertNoRunRouteRedispatch,
   restoreRunRouteExposure,
+  restoreSessionRouteExposure,
 } from '../providers/route-spend-replay.js';
 import { captureIo } from '../test-support.js';
 import type { CommandInput } from './input.js';
@@ -910,12 +921,129 @@ workflow:
         result: { source: 'operator-draft', route: 'default', model },
       });
 
+      // Exercise the same approved transport through real child sessions.
+      // One full reservation fits alongside the first charge, but two do not.
+      const rootDb = openExistingRegistryWriter(join(directory, 'history.db'));
+      try {
+        const sessions = createSessionStore(rootDb.db);
+        const deployment = { provider, model, route: 'default', routeKey: route.routeKey };
+        const agent = { id: 'worker', provider, model, system_prompt: 'Reply briefly.' };
+        const common = {
+          cwd: workspace,
+          projectConfigDir: undefined,
+          providers: resolver,
+          now: Date.now,
+          chat: { ...resolveConfig({}).chat, maxCostMicrocents: 922000, onExceed: 'fail' as const },
+        };
+        const parent = await buildChatSession({
+          ...common,
+          agent: { ...agent, id: 'root' },
+          agentRef: undefined,
+          modelDeployment: deployment,
+          uuid: randomUUID,
+          requestContext: 'none',
+          instructions: noInstructions,
+          outputStoreFactory: () => Promise.resolve(undefined),
+        });
+        const persistence = createSessionPersister({
+          store: sessions,
+          usageStore: createSessionUsageStore(rootDb.db),
+          mode: 'fresh',
+          sessionId: parent.sessionId,
+          agent: parent.agent,
+          context: parent.context,
+          handle: parent.handle,
+          governor: parent.governor,
+          attachUsageWriter: parent.attachUsageWriter,
+          attachDurabilityProbe: parent.attachDurabilityProbe,
+          attachEffectTurnAllocator: parent.attachEffectTurnAllocator,
+          now: Date.now,
+          uuid: randomUUID,
+        });
+        persistence.start();
+        parent.session.start();
+        try {
+          const buildWorker = createDelegationSessionFactory({
+            ...common,
+            buildSession: buildChatSession,
+            parentUsage: parent.delegatedUsage,
+            homeDir: home,
+            uuid: randomUUID,
+          });
+          for (const [cap, expected] of [
+            [1, 'budget_exceeded'],
+            [500000, 'stop'],
+            [500000, 'validation'],
+            [500000, 'budget_exceeded'],
+          ] as const) {
+            outputTokens = expected === 'validation' ? 500 : 3;
+            const child = await buildWorker(agent, {
+              modelDeployment: deployment,
+              maxCostMicrocents: cap,
+              onListenerError: vi.fn(),
+            });
+            const results: string[] = [];
+            const unsubscribe = child.handle.subscribe((event) => {
+              if (event.type === 'session:turn_completed')
+                results.push(event.error?.code ?? event.stopReason);
+            });
+            try {
+              child.session.start();
+              await child.session.sendMessage('hello');
+              expect(results).toEqual([expected]);
+              expect(sessions.loadSession(child.sessionId)).toBeUndefined();
+            } finally {
+              unsubscribe();
+              child.session.cancel();
+              await child.whenHostSafeToClose();
+              await child.closeMcp?.();
+              await child.closeOutputStore?.();
+            }
+          }
+          const breakdown = sessions.loadSessionCostBreakdown(parent.sessionId);
+          expect(breakdown.totalCostMicrocents).toBe(1400);
+          expect(breakdown.coverage.pendingInvocations).toBe(0);
+          expect(parent.governor?.realizedCostMicrocents).toBe(1400);
+          const exposure = createRouteSpendStore(rootDb.db).readUsdExposure(
+            spendOwnerSha256({ kind: 'session', id: parent.sessionId }),
+          );
+          expect(exposure).toHaveLength(2);
+          expect(
+            exposure.find((row) => row.status === 'settled')?.sessionCostAcknowledgedAt,
+          ).toBeTypeOf('number');
+          expect(exposure.find((row) => row.status === 'uncertain')).toMatchObject({
+            reserved: 460800,
+            sessionCostAcknowledgedAt: null,
+          });
+          expect(parent.governor?.conservativeState()).toMatchObject({
+            microcents: 460800,
+            routeHeldMicrocents: 460800,
+          });
+          expect(sessions.loadSession(parent.sessionId)?.totalConservativeMicrocents).toBe(0);
+          const reader = openReadOnlyClient(join(directory, 'history.db'));
+          try {
+            expect(restoreSessionRouteExposure(reader.db, parent.sessionId)).toBe(460800);
+          } finally {
+            reader.sqlite.close();
+          }
+        } finally {
+          parent.session.cancel();
+          await parent.whenHostSafeToClose();
+          persistence.close();
+          await parent.closeMcp?.();
+          await parent.closeOutputStore?.();
+        }
+      } finally {
+        rootDb.sqlite.close();
+      }
+      expect(requests).toHaveLength(10);
+
       const originalPolicy = readFileSync(policyFile, 'utf8');
       writeFileSync(policyFile, '# replaced policy\n', { mode: 0o600 });
       await expect(adapter.generate(req, ambient)).rejects.toMatchObject({
         llmError: { kind: 'bad_request', code: 'policy_changed', retryable: false },
       });
-      expect(seen).toHaveLength(12);
+      expect(seen).toHaveLength(14);
 
       const creditUnit = provider + ':fixture-credit';
       writeFileSync(
@@ -961,7 +1089,7 @@ credit_cap = { provider = "${provider}", unit = "${creditUnit}", scale = 3, max_
         );
         const credit = await enter('run', { positionals: [workflowFile], options: {} });
         expect(credit.code, credit.diagnostic).toBe(maximum === 4000 ? 1 : 0);
-        expect(requests).toHaveLength(maximum === 4000 ? 8 : 9);
+        expect(requests).toHaveLength(maximum === 4000 ? 10 : 11);
       }
       const ledger = openReadOnlyClient(join(directory, 'history.db'));
       try {
@@ -1039,15 +1167,15 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       await expect(retirementChain.generate(req)).rejects.toMatchObject({
         llmError: { code: 'model_retired' },
       });
-      expect(requests).toHaveLength(9);
+      expect(requests).toHaveLength(11);
       // The same grant remains usable because the refused call never dispatched.
       writeFileSync(workflowFile, approvalWorkflow.replace(/^ {2}budget:.*\n/mu, ''));
       const first = await enter('run', { positionals: [workflowFile], options: {} });
       expect(first.code, first.diagnostic).toBe(0);
-      expect(requests).toHaveLength(10);
+      expect(requests).toHaveLength(12);
       const reused = await enter('run', { positionals: [workflowFile], options: {} });
       expect(reused.code, reused.diagnostic).toBe(1);
-      expect(requests).toHaveLength(10);
+      expect(requests).toHaveLength(12);
       const refusalProbe = admitProviderRoute({
         provider,
         route: 'default',

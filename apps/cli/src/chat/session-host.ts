@@ -189,6 +189,8 @@ const SESSION_DURABILITY_FAILURE =
  */
 
 export interface BuildChatSessionOptions {
+  /** A worker spends through its root chat and its own optional ceiling. */
+  readonly delegationParent?: DelegatedUsageWriter;
   readonly notesConfig?: ResolvedNotesConfig;
   readonly undoConfig?: ResolvedUndoConfig | undefined;
   readonly requestContext: 'chat' | 'none';
@@ -394,6 +396,7 @@ export interface SessionUsageWriter {
   /** Atomic durable projection; absent only on reference in-memory writers. */
   readonly readSnapshot?: () => SessionAccountingSnapshot;
   readonly initialCoverage: () => UsageCoverageSnapshot | undefined;
+  readonly persistCommitment?: (commitment: SessionConservativeCommitment) => Promise<void>;
   readonly begin: (draft: PendingUsageDraft) => Promise<UsageInvocation>;
   readonly disposition: (draft: UsageDispositionDraft) => void | Promise<void>;
   readonly record: (
@@ -406,9 +409,47 @@ export interface SessionUsageWriter {
 }
 
 export interface DelegatedUsageWriter {
+  readonly sessionId: string;
+  readonly usdMaximum?: number;
+  readonly maxTokensEstimate?: number;
+  readonly resolvePrice?: PricingOverlay;
+  readonly governor?: GovernorWiring;
+  readonly persistCommitment: (commitment: SessionConservativeCommitment) => Promise<void>;
   readonly begin: SessionUsageWriter['begin'];
   readonly disposition: SessionUsageWriter['disposition'];
   readonly record: (draft: SettledAttemptDraft) => void | Promise<void>;
+}
+
+/** Both governors reserve before dispatch. Only the root persists a hold
+ * when both have a reservation. Local settlement stays idempotent. */
+async function admitWorkerAttempt(
+  parent: GovernorWiring,
+  worker: GovernorWiring | undefined,
+  info: Parameters<GovernorWiring['preEgress']>[0],
+): Promise<Awaited<ReturnType<GovernorWiring['preEgress']>>> {
+  const root = await parent.preEgress(info);
+  try {
+    const child = await worker?.preEgress(info);
+    if (root === undefined) return child;
+    if (child === undefined) return root;
+    return {
+      settle: (amount) => {
+        root.settle(amount);
+        child.settle(amount);
+      },
+      settleAtReservedEstimate: (origin) => {
+        root.settleAtReservedEstimate(origin);
+        child.settleAtReservedEstimate(origin);
+      },
+      release: () => {
+        root.release();
+        child.release();
+      },
+    };
+  } catch (failure) {
+    root?.release();
+    throw failure;
+  }
 }
 
 export interface BuiltChatSession {
@@ -572,6 +613,7 @@ type SessionRuntimeOptions = Pick<
   | 'checkpoint'
   | 'chat'
   | 'oneShot'
+  | 'delegationParent'
   | 'maxTokensEstimate'
   | 'deadlineTimer'
   | 'now'
@@ -1340,9 +1382,23 @@ function buildSessionRuntime(
         }),
   });
   const moneyPort = money.turnPort(() => cumulativeCost);
+  const parent = opts.delegationParent;
+  const maximum = opts.chat.onExceed === 'warn' ? undefined : opts.chat.maxCostMicrocents;
+  const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
   const delegatedUsage: DelegatedUsageWriter = {
+    sessionId,
+    ...(maximum === undefined || maximum <= 0 ? {} : { usdMaximum: maximum }),
+    ...(opts.maxTokensEstimate === undefined ? {} : { maxTokensEstimate: opts.maxTokensEstimate }),
+    ...(opts.resolvePrice === undefined ? {} : { resolvePrice: opts.resolvePrice }),
+    ...(governor === undefined ? {} : { governor }),
+    persistCommitment: async (commitment) => {
+      const persist = requiredUsageWriter().persistCommitment;
+      if (persist === undefined)
+        throw new Error('Durable delegated commitment storage is unavailable.');
+      await observeAccounting(() => persist(commitment));
+    },
     begin: async (draft) => {
-      if (draft.providerManaged !== true || requiredUsageWriter().readSnapshot === undefined)
+      if (requiredUsageWriter().readSnapshot === undefined)
         throw new Error('Durable usage for the delegated request is unavailable.');
       const begin = moneyPort.beginUsageInvocation;
       if (begin === undefined)
@@ -1365,12 +1421,15 @@ function buildSessionRuntime(
       await observeAccounting(() => money.join());
     },
     record: async (draft) => {
-      if (draft.invocation === undefined || draft.priced || draft.costMicrocents !== 0)
-        throw new Error('Invalid provider-managed usage receipt.');
+      if (draft.invocation === undefined || (!draft.priced && draft.costMicrocents !== 0))
+        throw new Error('Invalid delegated usage receipt.');
       if (moneyPort.claimUsage?.(draft.invocation, 'complete') !== true) return;
       await observeAccounting(() =>
         Promise.resolve(
-          requiredUsageWriter().record({ ...draft, unattributedModel: true }, cumulativeCost),
+          requiredUsageWriter().record(
+            { ...draft, unattributedModel: true },
+            (accountingSnapshot?.cumulativeCostMicrocents ?? cumulativeCost) + draft.costMicrocents,
+          ),
         ),
       );
       publishAcknowledged(() => {
@@ -1750,11 +1809,10 @@ function buildSessionRuntime(
       ? {}
       : { compactThreshold: opts.chat.compactThreshold }),
     ...(opts.chat.maxMessages === undefined ? {} : { maxMessages: opts.chat.maxMessages }),
-    ...(opts.chat.maxCostMicrocents === undefined ||
-    opts.chat.maxCostMicrocents <= 0 ||
-    opts.chat.onExceed === 'warn'
+    ...(parent === undefined ? {} : { scopedParentSessionId: parent.sessionId }),
+    ...(durableMaximum === undefined || durableMaximum <= 0
       ? {}
-      : { scopedUsdMaximum: opts.chat.maxCostMicrocents }),
+      : { scopedUsdMaximum: durableMaximum }),
     ...(requiresVerifiedChatPricing(opts.chat) ? { scopedStrictPricing: true } : {}),
     // ALWAYS present, cap or no cap (#W15-4). `RunEventBus` isolates listener errors, so a persister that
     // cannot write still let the turn report success — the durable transcript and the cost columns silently
@@ -1774,7 +1832,8 @@ function buildSessionRuntime(
         // The message names the state without echoing the store's own text, which can carry a path.
         throw new Error(SESSION_DURABILITY_FAILURE, { cause: failure });
       }
-      return governor?.preEgress(info);
+      if (parent?.governor === undefined) return governor?.preEgress(info);
+      return admitWorkerAttempt(parent.governor, governor, info);
     },
     ...(governor === undefined
       ? {}

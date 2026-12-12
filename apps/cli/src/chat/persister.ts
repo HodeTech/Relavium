@@ -872,6 +872,7 @@ export function createSessionPersister(
   // already lost stops spending instead of carrying on above a transcript that fell behind.
   deps.attachUsageWriter({
     initialCoverage: () => initialUsageCoverage,
+    persistCommitment: (commitment) => persister.recordConservativeCommitment(commitment),
     readSnapshot: () => {
       const snapshot = deps.store.loadSessionCostBreakdown(deps.sessionId);
       totalCostMicrocents = snapshot.totalCostMicrocents;
