@@ -24,7 +24,6 @@ import {
 import {
   completeSessionUsageInvocation,
   settlementGuard,
-  acknowledgeSessionUsageComplete,
   type SessionUsageReceipt,
 } from './session-usage-receipt.js';
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
@@ -862,25 +861,27 @@ export function createSessionStore(db: Db): SessionStore {
       else write();
     },
 
-    recordSessionCost: (entry) => {
+    recordSessionCost: (input) => {
+      // Snapshot once before a busy retry. Settlement and duplicate comparison
+      // must use exactly the same primitive totals as the committed rows.
+      const entry = { ...input };
       // ONE transaction, TWO additive writes. `BEGIN IMMEDIATE` takes the write lock up front (never a DEFERRED
       // read→write upgrade race) and `withBusyRetry` waits out residual contention — the ADR-0064 §2.5.I convention.
       const accepted = withSessionUsageWrite(
         db,
         [entry.sessionId],
         (tx) => {
+          let acknowledge: (() => void) | false = false;
           if (entry.usageReceipt !== undefined) {
-            if (
-              !completeSessionUsageInvocation(
-                db,
-                tx,
-                entry.usageReceipt,
-                entry.sessionId,
-                entry.model,
-                entry,
-              )
-            )
-              return false;
+            acknowledge = completeSessionUsageInvocation(
+              db,
+              tx,
+              entry.usageReceipt,
+              entry.sessionId,
+              entry.model,
+              entry,
+            );
+            if (!acknowledge) return false;
           } else if (entry.accountingBasis !== 'native_media') {
             // Uncorrelated old API calls retain numeric compatibility, never assert complete coverage.
             tx.update(agentSessions)
@@ -949,13 +950,12 @@ export function createSessionStore(db: Db): SessionStore {
               entry.costMicrocents,
               entry.ts,
             );
-          return true;
+          return acknowledge || true;
         },
         settlementGuard(db, entry.usageReceipt),
       );
-      if (accepted && entry.usageReceipt !== undefined)
-        acknowledgeSessionUsageComplete(db, entry.usageReceipt);
-      return accepted;
+      if (typeof accepted === 'function') accepted();
+      return accepted !== false;
     },
 
     recordSessionConservativeCommitment: (entry) => {

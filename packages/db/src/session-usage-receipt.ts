@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   UsageDispositionSchema,
   UsageInvocationSchema,
   UsageModelSchema,
@@ -53,6 +54,8 @@ export function createFreshOneShotUsageOwner(
 interface ReceiptAuthority {
   readonly db: Db;
   readonly selected: boolean;
+  disposition?: string;
+  completed?: string;
   retired: boolean;
 }
 // Weak keys, never a completed-invocation registry. Only a still-held live receipt retains its entry.
@@ -228,6 +231,12 @@ export function disposeSessionUsageInvocation(
 ): boolean {
   const disposition = UsageDispositionSchema.parse(value);
   const held = authority(db, receipt);
+  const summary = held.selected ? canonicalJson(disposition) : undefined;
+  if (held.selected && (held.retired || held.disposition !== undefined)) {
+    if (held.disposition !== summary || held.completed !== undefined)
+      throw new SessionUsageError('receipt_invalid');
+    return false;
+  }
   if (held.retired) return false;
   const accepted = withSessionUsageWrite(
     db,
@@ -247,8 +256,29 @@ export function disposeSessionUsageInvocation(
     },
     settlementGuard(db, receipt),
   );
+  if (accepted && summary !== undefined) held.disposition = summary;
   if (accepted && disposition.kind !== 'incomplete') held.retired = true;
   return accepted;
+}
+
+type SelectedTotals = Pick<
+  import('./session-store.js').SessionCostEntry,
+  | 'inputTokens'
+  | 'outputTokens'
+  | 'costMicrocents'
+  | 'priced'
+  | 'cacheReadTokens'
+  | 'cacheWriteTokens'
+>;
+function totalsSummary(totals: SelectedTotals) {
+  return canonicalJson([
+    totals.inputTokens,
+    totals.outputTokens,
+    totals.costMicrocents,
+    totals.priced,
+    totals.cacheReadTokens ?? 0,
+    totals.cacheWriteTokens ?? 0,
+  ]);
 }
 
 /** Called ONLY inside recordSessionCost's owning transaction, before either actual-money write. */
@@ -258,12 +288,16 @@ export function completeSessionUsageInvocation(
   receipt: SessionUsageReceipt,
   sessionId: string,
   model: string,
-  totals: { inputTokens: number; outputTokens: number; costMicrocents: number; priced: boolean },
-): boolean {
+  totals: SelectedTotals,
+): false | (() => void) {
   const held = authority(db, receipt);
   if (receipt.sessionId !== sessionId || receipt.model !== model)
     throw new SessionUsageError('receipt_invalid');
-  if (held.retired) return false;
+  if (held.retired) {
+    if (held.selected && held.completed !== totalsSummary(totals))
+      throw new SessionUsageError('receipt_invalid');
+    return false;
+  }
   const current = state(tx, receipt);
   if (held.selected)
     setDisposition(tx, receipt, 'complete', {
@@ -274,11 +308,12 @@ export function completeSessionUsageInvocation(
     });
   changeCoverage(tx, receipt, current === 'pending' ? -1 : 0, current === 'incomplete' ? -1 : 0);
   tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
-  return true;
-}
-/** Authority is consumed only AFTER the entire actual-cost transaction successfully commits. */
-export function acknowledgeSessionUsageComplete(db: Db, receipt: SessionUsageReceipt): void {
-  authority(db, receipt).retired = true;
+  const summary = held.selected ? totalsSummary(totals) : undefined;
+  // The caller invokes this only after both cost writes have committed.
+  return () => {
+    held.retired = true;
+    if (summary !== undefined) held.completed = summary;
+  };
 }
 
 export function retireSessionUsageInvocation(db: Db, receipt: SessionUsageReceipt): void {

@@ -219,12 +219,28 @@ it('keeps immutable attempt attribution when a protected session changes before 
     };
     expect(sessions.recordSessionCost(cost)).toBe(true);
     expect(sessions.recordSessionCost(cost)).toBe(false);
+    for (const changed of [
+      { costMicrocents: 148 },
+      { cacheReadTokens: 1 },
+      { priced: false },
+      { inputTokens: 6 },
+    ])
+      expect(() => sessions.recordSessionCost({ ...cost, ...changed })).toThrow(
+        'session usage coverage',
+      );
+    expect(() =>
+      usage.disposition(receipt, { kind: 'not_invoked', reason: 'credentials' }),
+    ).toThrow('session usage coverage');
     expect(sessions.loadSession('history')?.totalCostMicrocents).toBe(591);
     expect(choices.recentAttempts('history')).toMatchObject([
       { state: 'complete', costMicrocents: 147, selectionRevision: 1, slot: 0 },
     ]);
     const rejected = usage.beginInvocation({ ...pending, selection: { slot: 0, revision: 2 } });
     expect(usage.disposition(rejected, { kind: 'not_invoked', reason: 'credentials' })).toBe(true);
+    expect(usage.disposition(rejected, { kind: 'not_invoked', reason: 'credentials' })).toBe(false);
+    expect(() => usage.disposition(rejected, { kind: 'not_invoked', reason: 'cancelled' })).toThrow(
+      'session usage coverage',
+    );
     expect(choices.recentAttempts('history')[0]).toMatchObject({
       state: 'not_invoked',
       costMicrocents: null,
