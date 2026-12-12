@@ -276,7 +276,9 @@ export function settleRouteSpend(
   if (policy.mediaOutput.some((meter) => quantity[meter] === undefined)) return undefined;
   // Only nonzero charges require a unique time multiplier. Keep the full vector for
   // all presence checks above, including separate reasoning and cache counters.
-  const billable = vector.filter(({ meter }) => (quantity[meter] ?? 0) !== 0);
+  const billable = vector.filter(
+    ({ meter, amount }) => (quantity[meter] ?? 0) !== 0 && /[1-9]/u.test(amount),
+  );
   const rates = selectedRates(price, billable, window, false);
   return rates === undefined
     ? undefined

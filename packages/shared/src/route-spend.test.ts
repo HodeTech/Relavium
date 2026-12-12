@@ -94,6 +94,20 @@ describe('route-scoped price calculations', () => {
       ],
     };
     expect(settleRouteSpend(price, metering, { kind: 'complete', usage }, window)).toBe(1300);
+    const freeReads = RoutePriceRecordSchema.parse({
+      ...price,
+      rates: price.rates.map((rate) =>
+        rate.meter === 'cache_read_tokens' ? { ...rate, amount: '0.000' } : rate,
+      ),
+    });
+    expect(
+      settleRouteSpend(
+        freeReads,
+        metering,
+        { kind: 'complete', usage: { ...usage, cacheReadTokens: 1 } },
+        window,
+      ),
+    ).toBe(1300);
     expect(
       settleRouteSpend(
         price,
