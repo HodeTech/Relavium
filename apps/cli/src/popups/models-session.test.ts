@@ -13,7 +13,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
-import { formOptionIndex, type PopupForm } from './frame-model.js';
+import { formFits, formLines, formOptionIndex, type PopupForm } from './frame-model.js';
+import { ModelViewFilters } from './model-view-filters.js';
 import {
   BUDGET,
   DOWN,
@@ -65,6 +66,116 @@ const formOf = (rig: ReturnType<typeof modelsRig>): PopupForm => {
 };
 
 describe('operator and project model scopes', () => {
+  it('checks even a project default hidden behind a one-shot choice', async () => {
+    const fake = fakeModels({ scope: 'home' });
+    const saveProjectDefault = vi.fn(() => true);
+    let project = OPENAI;
+    const readDefaults = vi.fn(() => ({
+      effective: {
+        current: GRADED,
+        provider: 'anthropic',
+        effort: 'medium' as const,
+        deployment: undefined,
+      },
+      project: { key: 'fixture', choice: { provider: 'openai', model: project } },
+      operator: {
+        modelId: GRADED,
+        provider: 'anthropic',
+        reasoningEffort: 'medium' as const,
+        deployment: undefined,
+      },
+      notesForNewChats: false,
+    }));
+    const rig = modelsRig({
+      ...fake.member,
+      readDefaults,
+      saveProjectDefault,
+      useNext: () => true,
+    });
+    rig.open();
+    rig.settle();
+    rig.press('', ENTER);
+    const form = formOf(rig);
+    expect(form.radio?.options.map((option) => option.warning)).toEqual([
+      undefined,
+      expect.stringContaining('from OpenAI to Anthropic'),
+      undefined,
+    ]);
+    rig.press('', DOWN);
+    rig.settle();
+    project = NO_TIER;
+    rig.press('', ENTER);
+    await settleWork();
+    expect(saveProjectDefault).not.toHaveBeenCalled();
+    expect(rig.step()?.index).toBe(0);
+    expect(readDefaults).toHaveBeenCalledTimes(3);
+  });
+
+  it('reviews the latest default and effort even when they changed before opening the form', () => {
+    const fake = fakeModels({ scope: 'home' });
+    let moved = false;
+    const rig = modelsRig({
+      ...fake.member,
+      current: () => (moved ? OPENAI : GRADED),
+      currentProvider: () => (moved ? 'openai' : 'anthropic'),
+      currentEffort: () => (moved ? 'high' : 'medium'),
+    });
+    rig.open();
+    rig.settle();
+    moved = true;
+    rig.press('', ENTER);
+    expect(formOf(rig).warning).toContain('from OpenAI to Anthropic');
+    expect(formOf(rig).guarded).toBe(true);
+    expect(formOf(rig).tabs?.initial).toBe('high');
+    rig.press('', ESC);
+    const list = rig.step()?.content;
+    if (list?.kind !== 'list') throw new Error('Expected the model list.');
+    expect(list.rows.find((row) => row.id === OPENAI)?.detail).toContain('current');
+    expect(rig.step()?.highlighted).toBe(GRADED);
+  });
+
+  it('updates the scope on retry after a change while confirming', () => {
+    const fake = fakeModels({ scope: 'home' });
+    let moved = false;
+    const rig = modelsRig({
+      ...fake.member,
+      current: () => (moved ? OPENAI : GRADED),
+      currentProvider: () => (moved ? 'openai' : 'anthropic'),
+    });
+    rig.open();
+    rig.settle();
+    rig.press('', ENTER);
+    rig.settle();
+    moved = true;
+    rig.press('', ENTER);
+    expect(rig.step()?.index).toBe(0);
+    rig.settle();
+    rig.press('', ENTER);
+    expect(formOf(rig).warning).toContain('from OpenAI to Anthropic');
+    expect(fake.saved).toEqual([]);
+  });
+
+  it('invalidates a masked operator default change before writing New chats', async () => {
+    const fake = fakeModels({ scope: 'home' });
+    let saved = OPENAI;
+    const rig = modelsRig({
+      ...fake.member,
+      operatorDefault: () => ({ provider: 'openai', modelId: saved }),
+    });
+    rig.open();
+    rig.settle();
+    rig.press('', ENTER);
+    rig.settle();
+    saved = NO_TIER;
+    rig.press('', ENTER);
+    await settleWork();
+    expect(fake.saved).toEqual([]);
+    expect(rig.step()?.index).toBe(0);
+    rig.settle();
+    rig.press('', ENTER);
+    expect(formOf(rig).warning).toContain('from OpenAI to Anthropic');
+  });
+
   it('opens the actions menu and model details by keyboard', () => {
     const entry = {
       ...model(OPENAI, 'openai'),
@@ -244,6 +355,30 @@ describe('opening', () => {
     expect(scopes).toEqual(['connected', 'all', 'connected']);
   });
 
+  it('can leave a disconnected default for a connected favorite', async () => {
+    const fake = fakeModels({ scope: 'home' });
+    const favorite = { ...model(NO_TIER, 'openai'), favorite: true };
+    const disconnected = model(GRADED, 'anthropic', { available: false });
+    const rig = modelsRig({
+      ...fake.member,
+      load: (scope) => ({
+        entries: scope === 'all' ? [disconnected, favorite] : [favorite],
+        refreshedAt: undefined,
+      }),
+      changePreference: () => 'saved',
+    });
+    rig.open();
+    rig.settle();
+    highlight(rig, MODELS_VIEW_ROW);
+    rig.press('', ENTER);
+    highlight(rig, NO_TIER);
+    rig.press('', ENTER);
+    rig.settle();
+    rig.press('', ENTER);
+    await settleWork();
+    expect(fake.saved).toEqual([{ modelId: NO_TIER, provider: 'openai' }]);
+  });
+
   it('opens on the alias of a dated pin in force', () => {
     const fake = fakeModels({
       entries: [model(OPENAI, 'openai'), model('claude-sonnet-4-5', 'anthropic')],
@@ -289,6 +424,76 @@ describe('opening', () => {
       },
     ]);
   });
+
+  it('offers to reapply a recovered native model without a named deployment', () => {
+    const fake = fakeModels({ current: NO_TIER, provider: 'openai' });
+    const rig = modelsRig({ ...fake.member, connectionNeedsReapply: true });
+    rig.open();
+    rig.settle();
+    rig.press('', ENTER);
+    expect(formOf(rig).radio?.options[0]?.detail).toContain('connection update');
+    rig.settle();
+    rig.press('', ENTER);
+    expect(fake.switched).toEqual([
+      { provider: 'openai', modelId: NO_TIER, reapplyConnection: true },
+    ]);
+  });
+
+  it.each(['keep', 'reconnect', 'rotate'])(
+    'requires a deliberate native reconnect and the same reviewed account (%s)',
+    (action) => {
+      const entry = {
+        ...model(GRADED, 'anthropic'),
+        nativeApi: 'Messages',
+        connectionRevision: '1',
+      };
+      const fake = fakeModels({ entries: [entry] });
+      const rig = modelsRig(
+        {
+          ...fake.member,
+          saveProjectDefault: () => true,
+          useNext: () => true,
+          notesForThisChat: () => true,
+          notesForNewChats: () => true,
+          defaultProvider: () => 'openai',
+        },
+        { pageRows: 10 },
+      );
+      rig.open();
+      rig.settle();
+      rig.press('', ENTER);
+      const form = formOf(rig);
+      expect(formFits(form, 10, 66)).toBe(true);
+      expect(form.radio?.initial).toBe('chat');
+      const chosen = formOptionIndex(form.radio, 'reconnect');
+      const rows = formLines(form, { selected: chosen }, 66, 'compact')
+        .map((line) => line.text)
+        .join('\n');
+      expect(rows).toContain('Reconnect this chat');
+      expect(rows).toContain('eligible Notes');
+      if (action !== 'keep') for (let index = 0; index < chosen; index++) rig.press('', DOWN);
+      if (action === 'rotate') {
+        const rotated = { ...entry, connectionRevision: '2' };
+        fake.setEntries([rotated]);
+      }
+      rig.settle();
+      rig.press('', ENTER);
+      expect(fake.switched).toEqual(
+        action === 'reconnect'
+          ? [
+              {
+                provider: 'anthropic',
+                modelId: GRADED,
+                reasoningEffort: 'medium',
+                reapplyConnection: true,
+              },
+            ]
+          : [],
+      );
+      expect(rig.step()?.index).toBe(action === 'rotate' ? 0 : undefined);
+      expect(fake.saved).toEqual([]);
+    },
+  );
 
   it('a config that cannot be read is the error state, with nothing to refresh, and nothing applies', async () => {
     const fake = fakeModels({ currentThrows: true });
@@ -1022,6 +1227,47 @@ describe('applying on the bare Home (the default of new chats)', () => {
 });
 
 describe('rendered model identity during refresh (ADR-0212)', () => {
+  it('rechecks an inferred current provider if a second deployment appears', () => {
+    const east = { ...model('shared-model', 'north'), routeId: 'east' };
+    const west = { ...east, routeId: 'west' };
+    const fake = fakeModels({ entries: [east], current: east.modelId, provider: undefined });
+    const rig = opened(fake);
+    rig.press('', ENTER);
+    rig.settle();
+    fake.setEntries([east, west]);
+    rig.press('', ENTER);
+    expect(rig.step()?.index).toBe(0);
+    expect(fake.switched).toEqual([]);
+    expect(fake.saved).toEqual([]);
+    rig.settle();
+    rig.press('', ENTER);
+    expect(formOf(rig).radio?.options[0]?.warning).toContain('This chat moves to north');
+  });
+
+  it.each(['type', 'paste'])(
+    'releases a renamed selection on a new search edit (%s)',
+    async (edit) => {
+      const first = { ...model('A', 'north'), routeId: 'east', alias: 'Best' };
+      const next = { ...model('B', 'north'), routeId: 'west', alias: 'BestX' };
+      const fake = fakeModels({ entries: [first, next], current: undefined });
+      const rig = opened(fake);
+      rig.host.paste('Best');
+      expect(rig.step()?.highlighted).toBe(modelRowId(first));
+      await settleWork();
+      const renamed = { ...first, alias: 'New' };
+      fake.setEntries([renamed, next]);
+      fake.stale[0]?.resolve({ providers: [{ provider: 'north', status: 'refreshed' }] });
+      await settleWork();
+      rig.settle();
+      expect(rig.step()?.highlighted).toBe(modelRowId(first));
+      if (edit === 'type') rig.press('X');
+      else rig.host.paste('X');
+      expect(rig.step()?.rows).not.toContain(modelRowId(first));
+      expect(rig.step()?.highlighted).toBe(modelRowId(next));
+      rig.press('', ENTER);
+      expect(formOf(rig).summary).toContain('west');
+    },
+  );
   it('keeps a disappearing exact result inert through repeated Enter, then allows deliberate movement', async () => {
     const first = { ...model('Same', 'north'), routeId: 'east' };
     const next = { ...first, routeId: 'west' };
@@ -1101,12 +1347,23 @@ it('relaxes search only for a tool-qualified child and restores the exact search
   };
   const blocked = { ...model('Text', 'west'), toolRestriction: 'Text only' };
   const hidden = { ...ready, hidden: true, routeId: 'hidden' };
-  const fake = fakeModels({ entries: [ready, blocked, hidden], current: undefined });
+  const native = {
+    ...model(GRADED, 'anthropic'),
+    nativeApi: 'Messages',
+    features: ['tools'] as const,
+  };
+  const filters = new ModelViewFilters();
+  const options = filters.options([native], (id) => id);
+  expect(options.rows.find((row) => row.id === 'features:tools')?.label).toBe('Tools (declared)');
+  filters.choose('features:tools', options.byId);
+  expect(filters.matches(native)).toBe(true);
+  const fake = fakeModels({ entries: [ready, blocked, hidden, native], current: undefined });
   const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
   rig.open();
   rig.settle();
   rig.host.paste('Text');
   highlight(rig, MODELS_TOOLS_ROW);
+  expect(JSON.stringify(rig.step()?.content)).toContain('Show models with verified tools');
   const original = rig.step()?.state;
   rig.press('', ENTER);
   rig.settle();

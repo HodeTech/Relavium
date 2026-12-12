@@ -187,7 +187,7 @@ export function currentModelEntry(
     );
     return native.length === 1 ? native[0] : undefined;
   }
-  if (exact.length > 0) return exact[0];
+  if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined;
   const alias = datedPinBase(current);
   if (alias === undefined) return undefined;
   const pins = entries.filter(
@@ -492,7 +492,7 @@ export function modelsListContent(
     if (preferenceView === 'Models')
       rows.push({
         id: MODELS_TOOLS_ROW,
-        label: 'Show all models with tools',
+        label: 'Show models with verified tools',
         pinned: true,
       });
     rows.push(
@@ -538,6 +538,9 @@ export interface ScopeFacts {
   readonly currentProvider: string | undefined;
   readonly currentDeployment?: ModelChoice['deployment'];
   readonly reapplyConnection?: boolean;
+  readonly canReconnect?: boolean;
+  readonly projectDefault?: ModelRecipient;
+  readonly nextDefault?: ModelRecipient;
   readonly defaultDeployment?: ModelChoice['deployment'];
   /**
    * The provider new chats start on today (the provider of the default model, not of this chat: a chat bound to another agent runs on a
@@ -554,7 +557,13 @@ export interface ScopeFacts {
   readonly notesForNewChats?: boolean | undefined;
 }
 
-/** The radio's two options, by id. */
+interface ModelRecipient {
+  readonly provider: string | undefined;
+  readonly deployment?: ModelChoice['deployment'];
+}
+
+/** The radio options, by id. */
+export const SCOPE_RECONNECT = 'reconnect';
 export const SCOPE_THIS_CHAT = 'chat';
 export const SCOPE_NEW_CHATS = 'new';
 const SCOPE_PROJECT = 'project';
@@ -634,6 +643,8 @@ export function dataLeavesWarning(
 
 /** What `This chat` does with the model chosen: switch to it, set its tier, or, for the model in force with no tier, nothing. */
 function thisChatDetail(facts: ScopeFacts, hasTiers: boolean): string {
+  if (facts.canReconnect)
+    return hasTiers ? 'apply effort to this connection' : 'keep this connection';
   if (!sameScopeModel(facts)) return 'switches the model now; the conversation stays';
   if (facts.reapplyConnection === true)
     return 'applies the connection update; keeps the conversation';
@@ -662,17 +673,44 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
     facts.entry.deployment === undefined || deployment?.routeKey === facts.entry.deployment.routeKey
       ? undefined
       : (facts.entry.destination ?? facts.entry.deployment.route);
-  const warnForFutureChats = dataLeavesWarning(
-    'new-chats',
-    facts.defaultProvider,
-    facts.entry.provider,
-    facts.providerName,
-    facts.notesForNewChats,
-    changedDestination(facts.defaultDeployment),
-  );
+  const warningFor = (
+    target: ModelRecipient = {
+      provider: facts.defaultProvider,
+      deployment: facts.defaultDeployment,
+    },
+  ) => {
+    // The native reconnect form can have five options. Keep its warning on
+    // one line at the inline floor, with the recipient and data still explicit.
+    if (facts.canReconnect && target.provider !== facts.entry.provider) {
+      const recipient = scrubPopupText(facts.providerName(facts.entry.provider));
+      return facts.notesForNewChats
+        ? `New chats send messages and eligible Notes to ${recipient}.`
+        : `New chats send messages to ${recipient}.`;
+    }
+    return dataLeavesWarning(
+      'new-chats',
+      target.provider,
+      facts.entry.provider,
+      facts.providerName,
+      facts.notesForNewChats,
+      changedDestination(target.deployment),
+    );
+  };
+  const warnForFutureChats = warningFor();
+  const projectWarning = facts.canSaveProject ? warningFor(facts.projectDefault) : undefined;
+  const nextWarning = facts.canUseNext ? warningFor(facts.nextDefault) : undefined;
+  const reconnectWarning =
+    facts.reapplyConnection || facts.canReconnect
+      ? facts.notesForThisChat
+        ? 'Shares chat, tool receipts and eligible Notes with this account.'
+        : 'Shares chat and short tool receipts with the current account.'
+      : undefined;
   // Another provider (or one not known to be the same), for this chat or, where the form can save the default, for the chats to come: the
   // form sends data elsewhere, so its `Enter` is guarded (`PopupForm.guarded`).
   const moves =
+    reconnectWarning !== undefined ||
+    projectWarning !== undefined ||
+    nextWarning !== undefined ||
     facts.currentProvider !== facts.entry.provider ||
     changedDestination(facts.currentDeployment) !== undefined ||
     ((facts.scope === 'home' || facts.canSaveDefault) &&
@@ -686,7 +724,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
             id: SCOPE_PROJECT,
             label: 'This project',
             detail: 'default for new chats in this project',
-            warning: warnForFutureChats,
+            warning: projectWarning,
           },
         ]
       : []),
@@ -696,7 +734,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
             id: SCOPE_NEXT,
             label: 'Next chat only',
             detail: 'leave saved defaults as they are',
-            warning: warnForFutureChats,
+            warning: nextWarning,
           },
         ]
       : []),
@@ -706,7 +744,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
       kind: 'form',
       summary,
       tabs,
-      warning: warnForFutureChats,
+      warning: additional.length === 0 ? warnForFutureChats : undefined,
       ...(additional.length === 0
         ? {}
         : {
@@ -715,19 +753,33 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
               verb: 'scope',
               initial: SCOPE_NEW_CHATS,
               options: [
-                { id: SCOPE_NEW_CHATS, label: 'New chats', detail: 'operator default' },
+                {
+                  id: SCOPE_NEW_CHATS,
+                  label: 'New chats',
+                  detail: 'operator default',
+                  warning: warnForFutureChats,
+                },
                 ...additional,
               ],
             },
           }),
       ...guarded,
     };
+  if (facts.canReconnect)
+    additional.push({
+      id: SCOPE_RECONNECT,
+      label: 'Reconnect this chat',
+      detail: 'use the current account for this model',
+      warning: reconnectWarning,
+    });
   const thisChat: PopupFormOption = {
     id: SCOPE_THIS_CHAT,
     label: 'This chat',
     detail: thisChatDetail(facts, tabs !== undefined),
     warning: sameScopeModel(facts)
-      ? undefined
+      ? facts.reapplyConnection
+        ? reconnectWarning
+        : undefined
       : dataLeavesWarning(
           'this-chat',
           facts.currentProvider,
@@ -740,7 +792,9 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
   const newChats: PopupFormOption = {
     id: SCOPE_NEW_CHATS,
     label: 'New chats',
-    detail: 'saves it as your default; this chat stays',
+    detail: facts.canReconnect
+      ? 'save as the operator default'
+      : 'saves it as your default; this chat stays',
     // The chats to come start on the other provider: said as the Home says it (it is the scope a provider change opens on).
     warning: warnForFutureChats,
   };

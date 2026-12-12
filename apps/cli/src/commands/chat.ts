@@ -204,7 +204,7 @@ import {
 import { findProjectConfigDir, globalConfigDir } from '../config/paths.js';
 import {
   applyProjectModelDefault,
-  operatorModelDefault,
+  modelScopeDefaults,
   projectModelKey,
   readProjectModelDefault,
 } from '../config/project-model-default.js';
@@ -471,9 +471,7 @@ function chatModelsSettings(
   store: Pick<ChatStoreController, 'getSnapshot'>,
   setEffort: (effort: ReasoningEffort) => void,
   save: Omit<DefaultModelSaveOptions, 'write'>,
-  readDefaultProvider: () => string | undefined,
-  readDefaultEffort: () => ReasoningEffort | undefined,
-  notesForNewChats: () => boolean,
+  readDefaults: NonNullable<ModelsSettingsPort['readDefaults']>,
   saveProjectDefault?: ModelsSettingsPort['saveProjectDefault'],
 ): ModelsSettingsPort | undefined {
   if (picker === undefined) return undefined;
@@ -494,18 +492,9 @@ function chatModelsSettings(
     boundToolSupport: built.boundToolSupport,
     connectionNeedsReapply: built.connectionNotice !== undefined,
     currentEffort: () => store.getSnapshot().reasoningEffort,
-    defaultModel: save.readEffective,
-    defaultProvider: readDefaultProvider,
-    ...(save.readEffectiveDeployment === undefined
-      ? {}
-      : { defaultDeployment: save.readEffectiveDeployment }),
-    defaultEffort: readDefaultEffort,
-    ...(save.readOperatorDefault === undefined
-      ? {}
-      : { operatorDefault: save.readOperatorDefault }),
+    readDefaults,
     providerName: providerDisplayName,
     notesForThisChat: () => built.notes?.modelContextEnabled === true,
-    notesForNewChats,
     ...(saveProjectDefault === undefined ? {} : { saveProjectDefault }),
     setEffort,
     ...(write === undefined
@@ -2893,12 +2882,10 @@ export function createChatLineHandler(
       configPath: deps.global.configPath,
     });
   const modelSettingsCwd = built.context.workingDir;
-  const readModelSettingsConfig = () =>
-    applyProjectModelDefault(
-      wiring.startingModes?.read(modelSettingsCwd) ??
-        loadResolvedConfig({ cwd: modelSettingsCwd, configPath: deps.global.configPath }),
-      opened.db,
-    );
+  const readModelConfig = () =>
+    wiring.startingModes?.read(modelSettingsCwd) ??
+    loadResolvedConfig({ cwd: modelSettingsCwd, configPath: deps.global.configPath });
+  const readModelSettingsConfig = () => applyProjectModelDefault(readModelConfig(), opened.db);
   /**
    * A fault as this handler's output may draw it (RUNCORE-3): a broken config file is named from the project or `~`, never by its
    * absolute path, which would ride the transcript (a screen share, a screenshot, a pasted log). The fault itself, which the work owner
@@ -3965,7 +3952,14 @@ export function createChatLineHandler(
           else pendingNotices.push(REQUEST_CONTEXT_FAULT_NOTICE);
         }
       }
-      if (cancelled() || (admit !== undefined && !admit.begin())) return;
+      if (cancelled()) return;
+      if (admit !== undefined) {
+        if (!built.session.canContinueRecipient()) {
+          admit.refuse('Waiting messages kept · connection changed · reconnect in /models');
+          return;
+        }
+        if (!admit.begin()) return;
+      }
       const showUser = (): void => {
         if (kind === 'delegated') {
           // A worker result is host-delivered context, not something the person typed. It gets a transcript
@@ -4587,13 +4581,10 @@ export function createChatLineHandler(
                 readModelSettingsConfig().config.chat.defaultDeployment,
               readEffectiveProvider: () => readModelSettingsConfig().config.chat.defaultProvider,
               readEffectiveEffort: () => readModelSettingsConfig().config.chat.reasoningEffort,
-              readOperatorDefault: () => operatorModelDefault(readModelSettingsConfig()),
               closing: noticesStopped,
               failure: (cause) => workOwner?.failure(cause),
             },
-            () => readModelSettingsConfig().config.chat.defaultProvider,
-            () => readModelSettingsConfig().config.chat.reasoningEffort,
-            () => readLiveConfig().config.notes.indexTokens > 0,
+            () => modelScopeDefaults(readModelConfig(), opened.db),
             (choice) => {
               workOwner?.assertAdmitting();
               const config = readModelSettingsConfig();

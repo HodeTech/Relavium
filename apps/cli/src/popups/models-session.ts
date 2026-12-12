@@ -4,7 +4,7 @@
  * it opens the popup over the host's popup host with what the port reads now, refreshes the catalog as the popup's work, and applies the
  * second step's form through the port's writers. Loaded with `settings-session.ts`, the first time a setting is asked for.
  *
- * **Reads.** What is in force (the model, its provider, the tier) and the catalog are read once, when the popup opens, synchronously and
+ * **Reads.** What is in force (the model, its provider, the tier) and the catalog are read at open and checked again for confirmation, synchronously and
  * never while a frame is drawn (the person asked: this is the key's handler), so the list opens on the model in force. A config or a
  * catalog that cannot be read is the popup's error state, never a note. The refresh of empty or stale providers is then started as the
  * popup's work (`startPopupWork`: after one macrotask, on the port's owner, a fault to the owner and never an unhandled rejection), and
@@ -27,7 +27,6 @@
 import type { ReasoningEffort } from '@relavium/shared';
 import type { ModelPickerPreferencePatch } from '@relavium/db';
 
-import { ConfigError } from '../config/errors.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
 import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
@@ -53,6 +52,7 @@ import {
   MODEL_VIEWS,
   modelsListContent,
   modelsSpec,
+  SCOPE_RECONNECT,
   scopeForm,
   scopeOfValues,
   tierLabel,
@@ -94,56 +94,86 @@ interface Chosen {
   readonly reapplyConnection: boolean;
 }
 
-function readInForce(models: ModelsSettingsPort): InForce | undefined {
+/** Legacy ports only know the effective default. A failed read cannot establish a no-op. */
+function legacyDefault(models: ModelsSettingsPort): InForce {
   try {
     return {
-      current: models.current(),
-      provider: models.currentProvider(),
-      deployment: models.currentDeployment?.(),
-      effort: models.currentEffort(),
+      current: models.defaultModel?.(),
+      provider: models.defaultProvider?.(),
+      deployment: models.defaultDeployment?.(),
+      effort: models.defaultEffort?.(),
+    };
+  } catch {
+    return { current: undefined, provider: undefined, deployment: undefined, effort: undefined };
+  }
+}
+
+/** Read the facts for presentation and comparison together. A failed read cannot authorize a change. */
+function readScope(models: ModelsSettingsPort) {
+  try {
+    const defaults = models.readDefaults?.();
+    const inForce: InForce =
+      models.scope === 'home' && defaults !== undefined
+        ? defaults.effective
+        : {
+            current: models.current(),
+            provider: models.currentProvider(),
+            deployment: models.currentDeployment?.(),
+            effort: models.currentEffort(),
+          };
+    const effective =
+      defaults?.effective ?? (models.scope === 'home' ? inForce : legacyDefault(models));
+    return {
+      inForce,
+      effective,
+      operator: defaults === undefined ? models.operatorDefault?.() : defaults.operator,
+      hasOperator: defaults !== undefined || models.operatorDefault !== undefined,
+      project: defaults?.project,
+      scope: models.scope,
+      toolFreeReseat: models.toolFreeReseat,
+      connectionNeedsReapply: models.connectionNeedsReapply,
+      boundToolSupport: models.boundToolSupport,
+      notesForThisChat: models.notesForThisChat?.(),
+      notesForNewChats: defaults?.notesForNewChats ?? models.notesForNewChats?.(),
     };
   } catch {
     return undefined;
   }
 }
 
-/**
- * The provider new chats start on: the one the default is persisted with, else the one of the default model's catalog row; with no default
- * configured, new chats take the provider the key-aware fallback finds, which for a chat on the default agent is the chat's own (`own`).
- * `undefined`: not known (a read that failed), which the form treats as a move.
- */
-function defaultProviderOf(
-  models: ModelsSettingsPort,
-  view: CatalogView,
-  own: string | undefined,
-): string | undefined {
-  try {
-    const persisted = models.defaultProvider?.();
-    if (persisted !== undefined) return persisted;
-    const model = models.defaultModel?.();
-    return model === undefined ? own : currentProviderOf(view.entries, model, undefined);
-  } catch {
-    return undefined;
-  }
+type ScopeSnapshot = NonNullable<ReturnType<typeof readScope>>;
+
+function effectiveProvider(snapshot: ScopeSnapshot, view: CatalogView, own: string | undefined) {
+  const { current, provider } = snapshot.effective;
+  return (
+    provider ?? (current === undefined ? own : currentProviderOf(view.entries, current, undefined))
+  );
 }
 
-function defaultDeploymentOf(models: ModelsSettingsPort): InForce['deployment'] {
-  try {
-    return models.defaultDeployment?.();
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    return undefined;
-  }
-}
-
-function notesForNewChatsOf(models: ModelsSettingsPort): boolean | undefined {
-  try {
-    return models.notesForNewChats?.();
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    // Keep the disclosure visible when live settings cannot be read. The write or reseat still checks current config.
-    return true;
-  }
+/** Include catalog-derived identities in the confirmation. A second match can invalidate an inference. */
+function resolveScope(snapshot: ScopeSnapshot, view: CatalogView) {
+  const { inForce } = snapshot;
+  const marked = currentModelEntry(
+    view.entries,
+    inForce.current,
+    inForce.provider,
+    inForce.deployment,
+  );
+  const currentProvider = inForce.provider ?? marked?.provider;
+  const futureProvider = effectiveProvider(snapshot, view, currentProvider);
+  const operator = snapshot.operator?.modelId === undefined ? undefined : snapshot.operator;
+  return {
+    snapshot,
+    currentProvider,
+    current: marked?.modelId,
+    currentRow: marked === undefined ? undefined : modelRowId(marked),
+    future: { provider: futureProvider, deployment: snapshot.effective.deployment },
+    defaultDeployment: operator === undefined ? snapshot.effective.deployment : operator.deployment,
+    defaultProvider:
+      operator === undefined
+        ? futureProvider
+        : currentProviderOf(view.entries, operator.modelId, operator.provider),
+  };
 }
 
 function readCatalog(
@@ -243,30 +273,25 @@ function applyToThisChat(
  * change, so the writer runs as it always did: only a default KNOWN to be the choice closes with "Already the default".
  */
 function savesNothing(
-  models: ModelsSettingsPort,
+  snapshot: ScopeSnapshot,
   view: CatalogView,
   own: string | undefined,
   choice: ModelChoice,
 ): boolean {
-  try {
-    if (models.operatorDefault !== undefined) {
-      const saved = models.operatorDefault();
-      return (
-        saved?.modelId === choice.modelId &&
-        saved.provider === choice.provider &&
-        saved.deployment?.routeKey === choice.deployment?.routeKey &&
-        (choice.reasoningEffort === undefined || saved.reasoningEffort === choice.reasoningEffort)
-      );
-    }
-    if (models.defaultModel?.() !== choice.modelId) return false;
-    if (defaultProviderOf(models, view, own) !== choice.provider) return false;
-    if (models.defaultDeployment?.()?.routeKey !== choice.deployment?.routeKey) return false;
-    return choice.reasoningEffort === undefined
-      ? true
-      : models.defaultEffort !== undefined && models.defaultEffort() === choice.reasoningEffort;
-  } catch {
-    return false;
-  }
+  const saved = snapshot.hasOperator
+    ? snapshot.operator
+    : {
+        modelId: snapshot.effective.current,
+        provider: effectiveProvider(snapshot, view, own),
+        deployment: snapshot.effective.deployment,
+        reasoningEffort: snapshot.effective.effort,
+      };
+  return (
+    saved?.modelId === choice.modelId &&
+    saved.provider === choice.provider &&
+    saved.deployment?.routeKey === choice.deployment?.routeKey &&
+    (choice.reasoningEffort === undefined || saved.reasoningEffort === choice.reasoningEffort)
+  );
 }
 
 /**
@@ -323,7 +348,7 @@ export function openModels(
   )
     return MISSING;
   const now = models.now ?? ((): number => Date.now());
-  const inForce = readInForce(models);
+  let inForce = readScope(models)?.inForce;
   let viewIndex = position?.viewIndex ?? 0;
   let recoveryRow = position?.resumeSelection === true ? position.row : undefined;
   const readView = (): CatalogView | undefined => {
@@ -357,6 +382,17 @@ export function openModels(
   let chosen: Chosen | undefined;
   const filters = position?.filters ?? new ModelViewFilters();
 
+  // A view or filter can hide a namesake. It cannot resolve an ambiguous active model.
+  const visibleCurrent = (entries: readonly ModelPickerEntry[]) => {
+    const current = currentModelEntry(
+      view.entries,
+      inForce?.current,
+      inForce?.provider,
+      inForce?.deployment,
+    );
+    return current !== undefined && entries.includes(current) ? current.modelId : undefined;
+  };
+
   const listed = (status: CatalogStatus = refreshStatus): PopupContent => {
     const presentation = models.changePreference === undefined ? undefined : MODEL_VIEWS[viewIndex];
     const entries =
@@ -377,7 +413,7 @@ export function openModels(
             );
     return modelsListContent(
       { ...view, entries },
-      inForce?.current,
+      visibleCurrent(entries),
       status,
       now(),
       models.providerName,
@@ -397,7 +433,7 @@ export function openModels(
     snapshot?: CatalogView,
     announce = true,
   ): void => {
-    if (context.signal.aborted) return;
+    if (context.signal.aborted || inForce === undefined) return;
     refreshStatus = status;
     const read = snapshot ?? readView();
     if (read === undefined) {
@@ -489,6 +525,7 @@ export function openModels(
   };
 
   const updateStatus = (context: PopupContext) => {
+    if (inForce === undefined) return;
     const content = listed();
     context.setContent(
       MODELS_STEP.model,
@@ -847,16 +884,19 @@ export function openModels(
     }
   };
 
-  const scopeRevision = () =>
-    JSON.stringify([
-      readInForce(models),
-      models.scope,
-      models.toolFreeReseat,
-      defaultDeploymentOf(models),
-      defaultProviderOf(models, view, inForce?.provider),
-      models.notesForThisChat?.(),
-      notesForNewChatsOf(models),
-    ]);
+  const refreshScope = (context: PopupContext) => {
+    const snapshot = readScope(models);
+    const previous = inForce;
+    inForce = snapshot?.inForce;
+    if (snapshot === undefined) {
+      chosen = undefined;
+      context.goToStep(MODELS_STEP.model);
+      context.setContent(MODELS_STEP.model, MODELS_SETTINGS_FAILED);
+    } else if (JSON.stringify(previous) !== JSON.stringify(inForce)) {
+      updateStatus(context);
+    }
+    return snapshot;
+  };
   const checkPrice = (rowEntry: ModelPickerEntry): ModelPickerEntry => {
     const checked =
       rowEntry.deployment === undefined || models.inspectPrice === undefined
@@ -878,53 +918,50 @@ export function openModels(
         };
   };
   const selectEntry = (context: PopupContext, rowEntry: ModelPickerEntry): void => {
-    if (inForce === undefined) return;
+    const snapshot = refreshScope(context);
+    if (snapshot === undefined) return;
+    const { inForce } = snapshot;
     const entry = checkPrice(rowEntry);
     if (!entry.available || entry.hidden === true) {
       chosen = undefined;
       inspectUnavailable(context, entry);
       return;
     }
-    const marked = currentModelEntry(
-      view.entries,
-      inForce.current,
-      inForce.provider,
-      inForce.deployment,
-    );
-    const currentProvider = currentProviderOf(view.entries, inForce.current, inForce.provider);
-    const sameModel = marked !== undefined && modelRowId(entry) === modelRowId(marked);
+    const resolved = resolveScope(snapshot, view);
+    const sameModel = modelRowId(entry) === resolved.currentRow;
     const reapplyConnection =
       models.scope === 'chat' &&
       sameModel &&
-      entry.deployment !== undefined &&
-      (models.connectionNeedsReapply === true ||
-        (models.boundToolSupport !== undefined &&
-          (entry.connectionCapabilities?.tools === true) !== models.boundToolSupport));
+      (snapshot.connectionNeedsReapply === true ||
+        (entry.deployment !== undefined &&
+          snapshot.boundToolSupport !== undefined &&
+          (entry.connectionCapabilities?.tools === true) !== snapshot.boundToolSupport));
     const form = scopeForm({
       entry,
       scope: models.scope,
-      current: marked?.modelId,
-      currentProvider,
+      current: resolved.current,
+      currentProvider: resolved.currentProvider,
       currentDeployment: inForce.deployment,
       reapplyConnection,
-      defaultDeployment: defaultDeploymentOf(models),
-      defaultProvider:
-        models.scope === 'home'
-          ? currentProvider
-          : defaultProviderOf(models, view, currentProvider),
+      defaultDeployment: resolved.defaultDeployment,
+      defaultProvider: resolved.defaultProvider,
+      projectDefault: snapshot.project?.choice ?? resolved.future,
+      nextDefault: resolved.future,
+      canReconnect:
+        models.scope === 'chat' && sameModel && !reapplyConnection && entry.nativeApi !== undefined,
       currentEffort: inForce.effort,
       canSaveDefault: entry.toolRestriction === undefined && models.saveDefault !== undefined,
       canSaveProject:
         entry.toolRestriction === undefined && models.saveProjectDefault !== undefined,
       canUseNext: entry.toolRestriction === undefined && models.useNext !== undefined,
       providerName: models.providerName,
-      notesForThisChat: models.notesForThisChat?.(),
-      notesForNewChats: notesForNewChatsOf(models),
+      notesForThisChat: snapshot.notesForThisChat,
+      notesForNewChats: snapshot.notesForNewChats,
     });
     chosen = {
       entry,
       original: rowEntry,
-      scopeRevision: scopeRevision(),
+      scopeRevision: JSON.stringify(resolved),
       form,
       sameModel,
       reapplyConnection,
@@ -959,7 +996,7 @@ export function openModels(
     const relaxed = [...(filter.length > 0 ? ['search'] : []), ...filters.dimensions];
     const rows = modelRows(
       alternatives,
-      inForce?.current,
+      visibleCurrent(alternatives),
       models.providerName,
       inForce?.provider,
       inForce?.deployment,
@@ -982,7 +1019,7 @@ export function openModels(
     context.openChild(
       {
         id: 'models-with-tools',
-        title: 'Models with tools',
+        title: 'Models with verified tools',
         origin,
         steps: [
           {
@@ -1092,17 +1129,26 @@ export function openModels(
       apply: (context, values) => {
         const picked = chosen;
         if (picked === undefined || !picked.entry.available || picked.entry.hidden === true) return;
+        // Compare the same catalog scope the form used to infer the current
+        // choice. The selected row itself must still pass the connected view.
+        const comparison = viewIndex === 0 ? undefined : readView();
         const snapshot = readCatalog(models);
+        const scopeCatalog = viewIndex === 0 ? snapshot : comparison;
         const current = snapshot?.entries.find(
           (entry) =>
             entry.provider === picked.entry.provider &&
             modelRowId(entry) === modelRowId(picked.entry),
         );
         const choice = current === undefined ? undefined : choiceOf(current, values);
+        const scopeSnapshot = refreshScope(context);
+        if (scopeSnapshot === undefined) return;
         const changed =
           modelChange(picked.original, current) ??
           (current === undefined ? undefined : modelChange(picked.entry, checkPrice(current))) ??
-          (picked.scopeRevision === scopeRevision() ? undefined : 'Selection scope changed');
+          (scopeCatalog !== undefined &&
+          picked.scopeRevision === JSON.stringify(resolveScope(scopeSnapshot, scopeCatalog))
+            ? undefined
+            : 'Selection scope changed');
         if (
           changed !== undefined ||
           current?.available !== true ||
@@ -1114,7 +1160,7 @@ export function openModels(
           choice.reasoningEffort !== choiceOf(picked.entry, values).reasoningEffort
         ) {
           chosen = undefined;
-          reload(context, refreshStatus, true, viewIndex === 0 ? snapshot : undefined, false);
+          reload(context, refreshStatus, true, scopeCatalog, false);
           context.goToStep(MODELS_STEP.model);
           context.notify(
             (changed ?? 'Model availability changed') + '. Choose a current model and effort.',
@@ -1127,7 +1173,8 @@ export function openModels(
           inForce?.effort === undefined &&
           picked.form.tabs !== undefined &&
           values.tab === picked.form.tabs.initial;
-        const same = unchanged(picked, values);
+        const reconnect = values.radio === SCOPE_RECONNECT;
+        const same = !reconnect && unchanged(picked, values);
         const change = models.changePreference;
         if (!same && change !== undefined)
           startPopupWork(
@@ -1161,18 +1208,25 @@ export function openModels(
           return;
         }
         if (scope === 'this-chat') {
-          applyToThisChat(port, models, picked, choice, same, standIn);
+          applyToThisChat(
+            port,
+            models,
+            reconnect ? { ...picked, reapplyConnection: true } : picked,
+            choice,
+            same,
+            standIn,
+          );
           return;
         }
-        if (models.scope === 'home' && models.operatorDefault === undefined && same) {
+        if (models.scope === 'home' && !scopeSnapshot.hasOperator && same) {
           port.announce(alreadyDefaultAnnouncement(choice.modelId));
           return;
         }
         // A chat's `New chats` for what already is the default of new chats changes nothing either: no write, no card, said so (OD-25).
         const own = currentProviderOf(view.entries, inForce?.current, inForce?.provider);
         if (
-          (models.scope === 'chat' || models.operatorDefault !== undefined) &&
-          savesNothing(models, view, own, choice)
+          (models.scope === 'chat' || scopeSnapshot.hasOperator) &&
+          savesNothing(scopeSnapshot, view, own, choice)
         ) {
           port.announce(alreadyDefaultAnnouncement(choice.modelId));
           return;

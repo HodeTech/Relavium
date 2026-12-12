@@ -411,6 +411,18 @@ decision. A display name, favorite marker or renewed observation timestamp
 alone leaves the choice intact. Search and navigation use local projections.
 Only a current admission can dispatch a request.
 
+**Tools (declared)** filters by a declared feature. **Show models with verified tools**
+requires evidence for this connection's actual protocol. A text-only selection
+does not qualify. An unqualified model name shared across connections requires
+a choice even when a filter hides one of them.
+
+If the account changes, waiting messages stay local. Use **Reconnect this chat**
+on the same built-in model to deliberately start a fresh binding. Before
+confirming a default, check the scope and recipient. A changed operator
+or project default requires another review. A successful listing under one
+account does not establish access for another. Recheck after editing the OS
+keychain outside Relavium, especially after restarting the CLI.
+
 The model picker distinguishes matching upstream IDs on different routes.
 An active chat keeps its reviewed destination fingerprint over restart and
 uses the new destination only after the operator selects it again.

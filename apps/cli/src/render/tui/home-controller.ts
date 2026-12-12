@@ -684,7 +684,9 @@ export interface HomeModelsPort {
   /** The provider the default is persisted with (`[chat].default_provider`), when one is set (the chat's `/models` judges "New chats" by it). */
   currentDefaultProvider?: (() => string | undefined) | undefined;
   currentDefaultDeployment?: () => ReseatTarget['deployment'];
-  operatorDefault?: () => ModelChoice | undefined;
+  readDefaults?: (
+    cwd?: string,
+  ) => import('../../config/project-model-default.js').ModelScopeDefaults;
   inspectPrice?: import('../../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
   endpointKind?: ModelCatalogPort['endpointKind'];
   changePreference?: import('../../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
@@ -4164,7 +4166,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     | 'changePreference'
     | 'inspectPrice'
     | 'endpointKind'
-    | 'operatorDefault'
     | 'useNext'
   > => ({
     load: port.load,
@@ -4173,7 +4174,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     providerName: providerDisplayName,
     endpointKind: port.endpointKind,
     notesForNewChats: port.notesForNewChats,
-    ...(port.operatorDefault === undefined ? {} : { operatorDefault: port.operatorDefault }),
     ...(port.inspectPrice === undefined ? {} : { inspectPrice: port.inspectPrice }),
     ...(port.changePreference === undefined ? {} : { changePreference: port.changePreference }),
     ...(port.useNext === undefined
@@ -4193,6 +4193,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const homeSettings = (): SettingsPort | undefined => {
     const port = deps.models;
+    const readDefaults = port?.readDefaults;
     const announce = deps.announce;
     if (announce === undefined) return undefined;
     const startupMode = deps.startupMode;
@@ -4214,6 +4215,23 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             models: {
               scope: 'home',
               ...catalogOf(port),
+              ...(readDefaults === undefined
+                ? {}
+                : {
+                    readDefaults: () => {
+                      const defaults = readDefaults();
+                      return defaults.effective.current !== undefined
+                        ? defaults
+                        : {
+                            ...defaults,
+                            effective: {
+                              ...defaults.effective,
+                              current: state.status?.model,
+                              provider: state.status?.provider,
+                            },
+                          };
+                    },
+                  }),
               ...(deps.providerSetup === undefined
                 ? {}
                 : {
@@ -4283,6 +4301,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const settings = active.settings;
     if (settings === undefined) return undefined;
     const port = deps.models;
+    const readDefaults = port?.readDefaults;
     if (port === undefined || deps.reseatChat === undefined || active.onSetEffort === undefined)
       return settings.models === undefined ? settings : { ...settings, models: undefined };
     return {
@@ -4290,6 +4309,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       models: {
         scope: 'chat',
         ...catalogOf(port),
+        ...(readDefaults === undefined
+          ? {}
+          : { readDefaults: () => readDefaults(settings.operator?.cwd) }),
         current: () => active.store.getSnapshot().state.model,
         currentProvider: () => active.provider,
         currentDeployment: () => active.modelDeployment,

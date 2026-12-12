@@ -15,7 +15,7 @@ import { settleSkillsScan } from '../skills/inventory.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import {
   applyProjectModelDefault,
-  operatorModelDefault,
+  modelScopeDefaults,
   projectModelKey,
 } from '../config/project-model-default.js';
 import type { PopupWorkOwner } from '../popups/popup-work.js';
@@ -1130,7 +1130,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const models: HomeModelsPort = {
       ...modelCatalog,
       currentDefault: readEffectiveDefault,
-      operatorDefault: () => operatorModelDefault(startingModes.read(deps.global.cwd)),
+      readDefaults: (cwd = deps.global.cwd) => {
+        const loaded = startingModes.read(cwd);
+        return modelScopeDefaults(
+          applyInvocationDefault(loaded, invocationDefault),
+          opened.db,
+          nextModel === undefined ? undefined : effectiveLocalChat(loaded, nextModel),
+        );
+      },
       notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,
       currentDefaultProvider: () => readEffectiveChat().defaultProvider,
       currentDefaultDeployment: () => readEffectiveChat().defaultDeployment,

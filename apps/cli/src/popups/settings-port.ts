@@ -191,6 +191,8 @@ export interface ModelsSettingsPort {
    * the catalog says of the model (ADR-0059). Absent or `undefined` ⇒ the provider is the one the default model's catalog row names.
    */
   readonly defaultProvider?: (() => string | undefined) | undefined;
+  /** All scopes from one configuration and project read. */
+  readonly readDefaults?: () => import('../config/project-model-default.js').ModelScopeDefaults;
   readonly operatorDefault?: () => ModelChoice | undefined;
   readonly currentDeployment?: () => ModelChoice['deployment'];
   readonly boundToolSupport?: boolean | undefined;

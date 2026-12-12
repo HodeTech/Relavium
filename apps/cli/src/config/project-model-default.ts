@@ -1,4 +1,3 @@
-import { ProviderIdentitySchema } from '@relavium/shared/provider-definition';
 import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,6 +8,7 @@ import {
   isOwnedStorageFailure,
   openReadOnlyClient,
   type Db,
+  type ProjectChatModelDefault,
 } from '@relavium/db';
 
 import { CliError } from '../process/errors.js';
@@ -37,10 +37,10 @@ export function projectModelKey(cwd: string, home: string): string | undefined {
   }
 }
 
-export function applyProjectModelDefault(loaded: LoadedConfig, db: Db): LoadedConfig {
-  if (loaded.cwd === undefined) return loaded;
+function projectSelection(loaded: LoadedConfig, db: Db) {
+  if (loaded.cwd === undefined) return undefined;
   const key = projectModelKey(loaded.cwd, loaded.homeDir);
-  if (key === undefined) return loaded;
+  if (key === undefined) return undefined;
   try {
     if (createModelSelectionStore(db).read({ scope: 'project', ownerId: key }).selection !== null)
       throw new CliError(
@@ -55,7 +55,17 @@ export function applyProjectModelDefault(loaded: LoadedConfig, db: Db): LoadedCo
       );
     throw error;
   }
-  const choice = createModelPickerPreferenceStore(db).readProject(key);
+  return { key, choice: createModelPickerPreferenceStore(db).readProject(key) };
+}
+
+export function applyProjectModelDefault(loaded: LoadedConfig, db: Db): LoadedConfig {
+  return withProjectSelection(loaded, projectSelection(loaded, db)?.choice);
+}
+
+function withProjectSelection(
+  loaded: LoadedConfig,
+  choice: ProjectChatModelDefault | undefined,
+): LoadedConfig {
   if (choice === undefined) return loaded;
   return {
     ...loaded,
@@ -100,20 +110,32 @@ export function readProjectModelDefault(loaded: LoadedConfig): LoadedConfig {
   }
 }
 
-/** Compare the New chats action with its own operator config, independent of applied project scope. */
-export function operatorModelDefault(loaded: LoadedConfig) {
+/** Read all writable choices even when a one-shot or project choice masks another default. */
+export function modelScopeDefaults(
+  loaded: LoadedConfig,
+  db: Db,
+  once?: LoadedConfig['config']['chat'],
+) {
+  const project = projectSelection(loaded, db);
+  const effective = once ?? withProjectSelection(loaded, project?.choice).config.chat;
   const preferences = loaded.globalConfig?.preferences;
-  const modelId = preferences?.default_model;
-  const provider = ProviderIdentitySchema.safeParse(preferences?.default_provider);
-  if (modelId === undefined || !provider.success) return undefined;
   return {
-    modelId,
-    provider: provider.data,
-    ...(preferences?.reasoning_effort === undefined
-      ? {}
-      : { reasoningEffort: preferences.reasoning_effort }),
-    ...(preferences?.default_model_deployment === undefined
-      ? {}
-      : { deployment: preferences.default_model_deployment }),
+    effective: {
+      current: effective.defaultModel,
+      provider: effective.defaultProvider,
+      deployment: effective.defaultDeployment,
+      effort: effective.reasoningEffort,
+    },
+    // Keep legacy model-only preferences in the comparison too.
+    operator: {
+      modelId: preferences?.default_model,
+      provider: preferences?.default_provider,
+      reasoningEffort: preferences?.reasoning_effort,
+      deployment: preferences?.default_model_deployment,
+    },
+    project,
+    notesForNewChats: loaded.config.notes.indexTokens > 0,
   };
 }
+
+export type ModelScopeDefaults = ReturnType<typeof modelScopeDefaults>;

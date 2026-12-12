@@ -769,6 +769,8 @@ it('keeps a native favorite, alias and visibility on its real default beside a n
   };
   expect(modelRowId(native)).toEqual(modelRowId({ ...base, routeId: 'default' }));
   expect(modelRowId(named)).not.toEqual(modelRowId(native));
+  expect(currentModelEntry([named, native], 'same')).toBeUndefined();
+  expect(currentProviderOf([native, named], 'same', undefined)).toBeUndefined();
   expect(currentModelEntry([named, native], 'same', 'openai')).toBe(native);
   expect(currentModelEntry([named, native], 'same', 'openai', named.deployment)).toBe(named);
   expect(

@@ -9,7 +9,7 @@ export function modelViewFeatures(entry: ModelPickerEntry): readonly string[] {
   if (known === undefined) return [];
   return [
     ...(known.reasoning === undefined ? [] : ['reasoning']),
-    ...(known.requestCapabilities?.toolCall === false ? [] : ['tools']),
+    ...(known.requestCapabilities?.toolCall === true ? ['tools'] : []),
     ...(known.inputModalities?.includes('image') === true ? ['vision'] : []),
   ];
 }
@@ -87,7 +87,7 @@ export function createModelViewFilters(
       items: (
         [
           ['reasoning', 'Reasoning'],
-          ['tools', 'Tools'],
+          ['tools', 'Tools (declared)'],
           ['vision', 'Vision'],
         ] as const
       ).map(([id, label]) =>

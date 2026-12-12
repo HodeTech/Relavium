@@ -46,7 +46,6 @@ export interface DefaultModelSaveOptions {
   readonly write: DefaultModelWrite;
   /** The effective default model, read again after the write (project → workspace → global); it may throw. */
   readonly readEffective: () => string | undefined;
-  readonly readOperatorDefault?: () => ModelChoice | undefined;
   readonly readEffectiveProvider?: () => string | undefined;
   readonly readEffectiveEffort?: () => ReasoningEffort | undefined;
   readonly readEffectiveDeployment?: () => ReviewedModelDeployment | undefined;

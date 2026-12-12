@@ -181,6 +181,8 @@ export interface PopupSpec {
 /** The state of one step while the popup is open. */
 export interface PopupStepState {
   readonly content: PopupContent;
+  /** The refreshed list before temporarily retaining a choice for the current query. */
+  readonly unpinnedContent?: PopupContent | undefined;
   readonly chordArmed?: true | undefined;
   /** The highlighted row, an index into the rows the filter leaves. */
   readonly selected: number;
@@ -913,6 +915,9 @@ function edited(frame: PopupFrame, state: PopupStepState, filter: string): Popup
   const next = {
     ...state,
     filter,
+    ...(filter !== state.filter && state.unpinnedContent !== undefined
+      ? { content: state.unpinnedContent, unpinnedContent: undefined }
+      : {}),
     ...(state.replaceEntry === true ? { replaceEntry: undefined } : {}),
   };
   return {
@@ -1396,10 +1401,12 @@ export function withContent(
     ...frame,
     steps: frame.steps.map((state, index) => {
       if (index !== stepIndex) return state;
-      content = keepRenderedChoice(state, content);
+      const refreshed = content;
+      content = keepRenderedChoice(state, refreshed);
       const next = {
         ...state,
         content,
+        unpinnedContent: content === refreshed ? undefined : refreshed,
         ...(frame.spec.steps[index]?.chordOnDemand === true ? { chordArmed: undefined } : {}),
         ...(controls === undefined ? {} : { controls }),
         ...(enter === undefined ? {} : { enter }),
