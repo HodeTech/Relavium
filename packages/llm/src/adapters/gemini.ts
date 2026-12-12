@@ -27,7 +27,12 @@ import {
   prepareOwnedRequest,
   type PreparedOutputCapPlan,
 } from '../output-cap.js';
-import { LlmProviderError, kindFromHttpStatus, makeLlmError } from '../llm-error.js';
+import {
+  LlmProviderError,
+  kindFromHttpStatus,
+  makeLlmError,
+  missingMediaResult,
+} from '../llm-error.js';
 import {
   geminiWireValue,
   acceptedWireValue,
@@ -1236,7 +1241,7 @@ async function geminiGenerateImage(
   }
   const first = response.generatedImages?.[0];
   const b64 = first?.image?.imageBytes;
-  if (b64 === undefined || b64.length === 0) {
+  if (typeof b64 !== 'string' || b64.trim().length === 0) {
     // A dropped candidate carries the RAI reason but no bytes — surface it as content_filter, not the
     // generic no-data path below (which is a genuine provider-contract violation).
     if (first?.raiFilteredReason !== undefined && first.raiFilteredReason.length > 0) {
@@ -1248,13 +1253,7 @@ async function geminiGenerateImage(
         }),
       );
     }
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: PROVIDER,
-        kind: 'bad_request',
-        message: 'Gemini image generation returned no base64 image data',
-      }),
-    );
+    throw missingMediaResult(PROVIDER);
   }
   // The vendor reports the ACTUAL bytes' MIME; bareMimeType strips `;`-parameters + validates (the
   // production de-inline path runs no MIME regex), defaulting to png (Imagen's default) on an absent/illegal
@@ -1302,15 +1301,8 @@ async function geminiGenerateVideo(
   } catch (err) {
     throw new LlmProviderError(geminiErrorToLlmError(err));
   }
-  if (!op.name) {
-    // `!op.name` covers undefined, a runtime null (the API may null an operation name), and an empty string.
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: PROVIDER,
-        kind: 'bad_request',
-        message: 'Veo generateVideos returned no operation name',
-      }),
-    );
+  if (typeof op?.name !== 'string' || op.name.trim().length === 0) {
+    throw missingMediaResult(PROVIDER);
   }
   return { jobId: encodeMediaJobId(op.name), raw: { name: op.name } };
 }

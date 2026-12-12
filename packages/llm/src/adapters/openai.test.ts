@@ -1295,13 +1295,15 @@ describe('OpenAI-compatible adapter', () => {
     expect(result.media?.mimeType).toBe('audio/opus');
   });
 
-  it('generateMedia (audio) maps an empty audio body to a typed bad_request LlmProviderError', async () => {
+  it('generateMedia (audio) maps an empty audio body to a typed outcome_unknown LlmProviderError', async () => {
     const adapter = createOpenAiAdapter({
       fetch: () => Promise.resolve(new Response('', { status: 200 })),
     });
     await expect(
       genMedia(adapter, { model: 'gpt-4o-mini-tts', prompt: 'x', modality: 'audio' }, 'k'),
-    ).rejects.toMatchObject({ llmError: { kind: 'bad_request', retryable: false } });
+    ).rejects.toMatchObject({
+      llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
+    });
   });
 
   it('generateMedia rejects DeepSeek any modality with a typed capability error (OpenAI video is the async Sora arm — tested separately)', async () => {
@@ -1317,7 +1319,7 @@ describe('OpenAI-compatible adapter', () => {
     ).rejects.toThrowError(UnsupportedCapabilityError);
   });
 
-  it('generateMedia maps a no-data image response to a typed bad_request LlmProviderError', async () => {
+  it('generateMedia maps a no-data image response to a typed outcome_unknown LlmProviderError', async () => {
     const adapter = createOpenAiAdapter({
       fetch: () =>
         Promise.resolve(
@@ -1329,7 +1331,9 @@ describe('OpenAI-compatible adapter', () => {
     });
     await expect(
       genMedia(adapter, { model: 'gpt-image-1', prompt: 'x', modality: 'image' }, 'k'),
-    ).rejects.toThrowError(LlmProviderError);
+    ).rejects.toMatchObject({
+      llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
+    });
   });
 
   it('generateMedia rejects count > 1 (single-artifact SYNC seam) with a typed bad_request before any egress', async () => {
@@ -2889,3 +2893,20 @@ it.each([
     ).resolves.toMatchObject({ stopReason: expected });
   },
 );
+
+it('refuses a changed OpenAI credential before a paid media fetch', async () => {
+  let calls = 0;
+  const adapter: LlmProvider = {
+    ...createOpenAiAdapter({
+      fetch: () => {
+        calls++;
+        throw new Error('must stay local');
+      },
+    }),
+    credentialCurrent: () => false,
+  };
+  await expect(
+    adapter.generateMedia?.({ model: 'sora-2', modality: 'video', prompt: 'sea' }, 'synthetic'),
+  ).rejects.toMatchObject({ llmError: { kind: 'auth', retryable: false } });
+  expect(calls).toBe(0);
+});

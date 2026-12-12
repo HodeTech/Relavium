@@ -32,6 +32,8 @@ import {
   isProviderInvocationCancelled,
   captureInvocationOptions,
   trackNativeInvocation,
+  trackNativeMediaInvocation,
+  withChatDispatchObserver,
   type ProviderFetch,
 } from './invocation-work.js';
 import { assertStreamable, assertSupported } from '../capabilities.js';
@@ -40,7 +42,12 @@ import {
   UnsupportedCapabilityError,
   UnsupportedRequestDataError,
 } from '../errors.js';
-import { LlmProviderError, kindFromHttpStatus, makeLlmError } from '../llm-error.js';
+import {
+  LlmProviderError,
+  kindFromHttpStatus,
+  makeLlmError,
+  missingMediaResult,
+} from '../llm-error.js';
 import { catalogModel, catalogModelIds, modelAccepts } from '../catalog/lookup.js';
 import { isNonChatModelId } from '../model-kind.js';
 import {
@@ -1462,6 +1469,57 @@ export interface OpenAiAdapterDeps {
   readonly maxRetries?: number;
 }
 
+function mediaTransport(
+  provider: LlmProvider | undefined,
+  key: string,
+  signal: AbortSignalLike | undefined,
+  options: LlmInvocationOptions | undefined,
+  submit: boolean,
+) {
+  let stale = false;
+  const guard = () => {
+    try {
+      if (provider?.credentialCurrent?.(key) !== false) return;
+    } catch {
+      // Do not propagate a credential resolver's diagnostic through the SDK.
+    }
+    stale = true;
+    throw new Error('The OpenAI connection changed.');
+  };
+  // Polling can also download the completed artifact. Check both reads, while
+  // a submission owns exactly one physical start.
+  const work = new ProviderInvocationWork(
+    withChatDispatchObserver(
+      {
+        retainWork: (factory) => (options === undefined ? factory() : options.retainWork(factory)),
+      },
+      submit ? () => options?.nativeInvocationStarted?.() : undefined,
+      guard,
+    ),
+    signal,
+  );
+  return {
+    work,
+    async run<T>(invoke: () => Promise<T>): Promise<T> {
+      try {
+        return await work.retainWork(invoke);
+      } catch (error) {
+        if (stale)
+          throw new LlmProviderError(
+            makeLlmError({
+              provider: 'openai',
+              kind: 'auth',
+              message: 'The OpenAI connection changed. Review the provider before continuing.',
+            }),
+          );
+        throw error;
+      } finally {
+        work.retire();
+      }
+    },
+  };
+}
+
 /** Build an OpenAI-compatible `LlmProvider`. Exposed as `openaiAdapter` / `deepseekAdapter`. */
 /**
  * **The off-chain paths deliberately run with NO SDK retry either — and that is a knowing residual, not an
@@ -1531,7 +1589,16 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       baseURL,
       // The SDK's ambient debug mode prints request bodies. Relavium owns public diagnostics.
       logLevel: 'off',
-      ...(sdkFetch === undefined ? {} : { fetch: sdkFetch }),
+      // The SDK probes multipart support with this exact local data URL.
+      // It consumes neither the provider's send nor the host's network grant.
+      ...(sdkFetch === undefined
+        ? {}
+        : {
+            fetch: (input, init) =>
+              input === 'data:,' && init === undefined
+                ? Promise.resolve(new Response(''))
+                : sdkFetch(input, init),
+          }),
       // ALWAYS passed, never conditionally: an absent option means the SDK's own default (2), which is
       // exactly the pre-emption #276 is about. Explicit beats implicit. Floored, because a negative value
       // makes the SDK's retry loop unbounded (`retriesRemaining - 1` stays truthy at -1).
@@ -1542,7 +1609,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     });
   };
 
-  return trackNativeInvocation({
+  const adapter = trackNativeInvocation({
     id: providerId,
     customEndpoint: endpoint === 'custom',
     ...official,
@@ -1805,10 +1872,12 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
             nested['response_format'] !== undefined))
       )
         throw unsupportedOutputFormat();
-      const work =
-        options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
+      // The SDK can defer its first fetch. Check the exact credential at the
+      // transport boundary, after both budget admission and request preparation.
+      const binding = mediaTransport(this, key, req.signal, options, true);
+      const { work } = binding;
       const invoke = async (): Promise<MediaGenResult> => {
-        const client = createClient(key, undefined, work);
+        const client = createClient(key, 0, work);
         // Separate-endpoint generation, dispatched by modality (1.AG/1.AH, ADR-0045 §1): image → gpt-image-1
         // (images.generate, SYNC); audio → TTS (audio.speech, SYNC); video → Sora (videos.create, ASYNC LRO —
         // returns an opaque jobId the engine polls via pollMediaJob below).
@@ -1831,11 +1900,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           `OpenAI generateMedia has no surface for modality '${String(unhandled)}'`,
         );
       };
-      try {
-        return await (work === undefined ? invoke() : work.retainWork(invoke));
-      } finally {
-        work?.retire();
-      }
+      return binding.run(invoke);
     },
     /**
      * Poll one async media job (Sora video LRO, 1.AH A3, [ADR-0045](../../../../docs/decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md)).
@@ -1869,19 +1934,23 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       // ignoring the user's cancel and holding a run slot and an event-loop timer. Resilience here has to be a
       // retry WE own — abort-aware and ceiling-bounded — which is the follow-up; an unbounded one is worse
       // than none.
-      const work = options === undefined ? undefined : new ProviderInvocationWork(options, signal);
-      const invoke = () =>
-        pollMediaJobSora(createClient(key, undefined, work), jobId, providerId, signal, key, work);
-      try {
-        return await (work === undefined ? invoke() : work.retainWork(invoke));
-      } finally {
-        work?.retire();
-      }
+      const binding = mediaTransport(this, key, signal, options, false);
+      return binding.run(() =>
+        pollMediaJobSora(
+          createClient(key, 0, binding.work),
+          jobId,
+          providerId,
+          signal,
+          key,
+          binding.work,
+        ),
+      );
     },
     // ADR-0062 context-compaction seam — the shared defaults (covers both OpenAI and DeepSeek via this one
     // factory; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
   });
+  return trackNativeMediaInvocation(adapter);
 }
 
 /**
@@ -1925,14 +1994,8 @@ async function openAiGenerateImage(
     throw new LlmProviderError(openaiErrorToLlmError(err, providerId, key));
   }
   const b64 = response.data?.[0]?.b64_json;
-  if (b64 === undefined || b64.length === 0) {
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: providerId,
-        kind: 'bad_request',
-        message: 'OpenAI image generation returned no base64 image data',
-      }),
-    );
+  if (typeof b64 !== 'string' || b64.trim().length === 0) {
+    throw missingMediaResult(providerId);
   }
   const mimeType = outputFormat === undefined ? 'image/png' : `image/${outputFormat}`;
   return {
@@ -1977,13 +2040,7 @@ async function openAiGenerateSpeech(
     throw new LlmProviderError(openaiErrorToLlmError(err, providerId, key));
   }
   if (bytes.length === 0) {
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: providerId,
-        kind: 'bad_request',
-        message: 'OpenAI TTS returned no audio bytes',
-      }),
-    );
+    throw missingMediaResult(providerId);
   }
   return {
     media: {
@@ -2060,14 +2117,8 @@ async function openAiGenerateVideo(
   } catch (err) {
     throw new LlmProviderError(openaiErrorToLlmError(err, providerId, key));
   }
-  if (video.id.length === 0) {
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: providerId,
-        kind: 'bad_request',
-        message: 'Sora video creation returned no job id',
-      }),
-    );
+  if (typeof video?.id !== 'string' || video.id.trim().length === 0) {
+    throw missingMediaResult(providerId);
   }
   return { jobId: encodeMediaJobId(video.id), raw: { id: video.id, status: video.status } };
 }

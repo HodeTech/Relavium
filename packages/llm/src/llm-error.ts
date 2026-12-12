@@ -181,3 +181,16 @@ function clampRetryAfter(ms: number): number | undefined {
   if (!Number.isFinite(ms) || ms < 0) return undefined;
   return Math.round(Math.min(ms, RETRY_AFTER_CEILING_MS));
 }
+
+/** A successful transport response without a usable result says nothing about billing. */
+export function missingMediaResult(provider: ProviderId): LlmProviderError {
+  return new LlmProviderError(
+    makeLlmError({
+      provider,
+      kind: 'unknown',
+      code: 'outcome_unknown',
+      message:
+        'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+    }),
+  );
+}
