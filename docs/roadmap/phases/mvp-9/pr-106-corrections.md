@@ -112,9 +112,9 @@ identified the one-millisecond receipt race.
 | `1ebf251fa` | The catalog suite passed 45 tests, including original signatures and expiry at the exact authorization boundary. |
 | `ee1104486` | Eight new [MCP command tests](../../../../apps/cli/src/commands/mcp-management.test.ts) run through dispatch. They cover validation, discovery, consent, secret changes and continued denial of built-in network attachment. Seven require a local authority store unavailable on Windows. Portable coverage remains in the Windows workflow. |
 
-### Final source verification
+### Verification before the SonarCloud follow-up
 
-The final local application revision including tests is `ee1104486`. The installed
+The initial correction run used `ee1104486`. The installed
 package passed all 177 controls and 10 smoke scenarios on macOS with
 Node 22.23.1. All 37 production source map controls passed. The archive
 SHA-256 was `173cb1b5b6abfcd2ee4039378f08bbc74ecb17b006b8764c118e8f12fd5137db`.
@@ -124,14 +124,14 @@ test isolation, wire controls and both publisher digests passed.
 `pnpm turbo run lint typecheck test` passed all 28 tasks on `ee1104486`.
 The seven workspace suites reported 46,334 passed and 96 skipped, including
 33,248 passed and 83 skipped in the CLI. Build and format checks passed all
-eight tasks. Tool lint and type checking passed. The final source passed the
+eight tasks. Tool lint and type checking passed. That revision also passed the
 four additional removal and restoration controls for dormant headers,
 diagnostic reads, startup dispatch and standard input forwarding.
 Each of the 278 declared source mutations still matched exactly one target.
 This last check covers source locations only.
 
 The local merge simulation with `ee5514136` produced the same tree as
-`ee1104486`. The final documentation commit updates the evidence, guides
+`ee1104486`. Commit `ad7140f25` updates the evidence, guides
 and references. Earlier mixed-source workspace runs caught an unfinished
 WebSocket test setup and the admission-time race. Both corresponding tests
 passed in the complete rerun.
@@ -143,9 +143,42 @@ at `a14124625`. The package and mutation checks use clean local copies of the in
 new revision are separate evidence. No live key, production publisher,
 external inference or paid service is needed for these tests.
 
+### SonarCloud follow-up
+
+The [analysis on `ad7140f25`](https://github.com/HodeTech/Relavium/runs/150777022764)
+failed one of five conditions. Reliability on new code was E and the gate
+requires A. Security and maintainability were A, duplicate lines were 1.3%
+and all security hotspots had been reviewed.
+
+- [Migration 0058](../../../../packages/db/drizzle/0058_provider_route_policy_capacity.sql)
+  temporarily detaches only the binding revisions and mutations present in
+  its snapshots. The [upgrade test](../../../../packages/db/src/migration-0058-upgrade.test.ts)
+  starts from 0057. Omitting either kind of child leaves a foreign key that
+  blocks the parent drop and rolls back the transaction. A complete copy
+  preserves the active and retired bindings and both pending operations.
+  Databases that already applied 0058 do not rerun this migration.
+- [Native diagnostics](../../../../apps/cli/src/providers/model-diagnostic.ts)
+  preserve the original promise. Only a refusal by the work owner escapes
+  as an admission failure. [Doctor tests](../../../../apps/cli/src/chat/doctor-deep.test.ts)
+  cover a refusal before dispatch, a synchronous provider throw, a rejected
+  promise and late completion. The local SonarJS S4822 check reproduced the
+  finding on line 295 of the analyzed revision and cleared on the change.
+
+The workspace run on the code in `854739fd8` passed 28 tasks, with
+46,336 tests passed and 96 skipped. Build and format checks passed all
+eight tasks. The installed package passed 177 controls, 10 smoke scenarios
+and 37 source map controls on the same macOS setup and native assets as
+above. Migration sync, test isolation and bundle checks passed.
+
+The first independent review led to two test changes. `55e2b5bfe` covers
+equal revisions on different routes and providers. `ab46924c0` checks the
+original error at both outer and nested work registration. All 1,449 DB
+tests and the 46 affected CLI tests passed on the updated fixtures.
+Two new reviewers checked the combined changes.
+
 ### Merge conditions
 
-At handoff the draft still points to `a14124625`. The corrected branch needs fresh hosted results. The earlier run reported failures for packaging, source maps,
+The earlier run on `a14124625` reported failures for packaging, source maps,
 the three secrets shards, workspace checks and the quality gate. The
 macOS 26 qualification observation could not be reproduced on the local OS.
 The updated managed-dispatch test preserves the command result and both
@@ -155,8 +188,9 @@ close failures for diagnosis on the affected host.
   including full secrets retention and aggregation, package installation,
   Windows, the Node tiers and coverage. Local mutation samples and source
   checks do not certify all hosted shards.
-- Inspect the new quality report and the macOS 26 observation before
-  claiming platform qualification. No checks or ratings were waived.
+- Require a new hosted SonarCloud analysis of the corrections. Verify the
+  macOS 26 observation before claiming platform qualification. No checks or
+  ratings were waived.
 - Keep D90, production catalog activation, the [rollout register](implementation-log.md#rollout-register)
   and release authorization independent. Historical media jobs without
   account evidence and uncertain charges remain visible for review.
