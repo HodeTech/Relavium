@@ -163,11 +163,20 @@ export async function prepareMcpConnectionReview(
       return testMcpConnection(
         entry,
         options,
-        (live, current) => {
+        (live, current, unsupported) => {
           inspect?.(live, current);
           return key === undefined
             ? Promise.resolve(false)
-            : retainMcpDiscovery(context, entry, key, live, start, assertAdmitting, current);
+            : retainMcpDiscovery(
+                context,
+                entry,
+                key,
+                live,
+                start,
+                assertAdmitting,
+                current,
+                unsupported,
+              );
         },
         program,
       );

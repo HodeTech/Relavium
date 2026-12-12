@@ -1,6 +1,7 @@
 import { parseWorkflow, type WorkflowDefinition } from '@relavium/core';
 import {
   McpError,
+  McpDeadlineError,
   type McpClient,
   type McpConnection,
   type HttpServerSpec,
@@ -790,6 +791,43 @@ describe('connectAgentMcp', () => {
     });
     expect(seen?.[0]?.id).toBe('fs'); // the resolver's config reached the starter
     expect(client).toBe(expected);
+  });
+
+  it('keeps connection timeouts distinct from consent refusals', async () => {
+    await expect(
+      connectAgentMcp([stdioRef()], {
+        cwd: '/work',
+        consentGate: PASS_CONSENT,
+        startMcpClient: () => Promise.reject(new McpDeadlineError('fs', 'connect', 250)),
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_invocation', timedOut: true });
+  });
+
+  it('refuses credential-bearing registrations before consent and inline credential queries before dialing', async () => {
+    const registrations: McpServerRegistration[] = [
+      { name: 'old', transport: 'stdio', command: 'fixture', args: ['--token', 'fixture'] },
+      { name: 'old', transport: 'http', url: 'https://example.invalid/mcp?api_key=fixture' },
+    ];
+    for (const registration of registrations) {
+      await expect(
+        connectAgentMcp([{ ref: 'old' }], {
+          cwd: '/work',
+          registrations: [registration],
+          consentGate: () => {
+            throw new Error('Unexpected consent');
+          },
+          startMcpClient: () => {
+            throw new Error('Unexpected connection');
+          },
+        }),
+      ).rejects.toThrow(/Repair the MCP/);
+    }
+    expect(() =>
+      resolveServerConfigs(
+        [{ id: 'old', transport: 'http', url: 'https://example.invalid/mcp?token=fixture' }],
+        '/work',
+      ),
+    ).toThrow(/must not embed credentials/);
   });
 
   it('wraps an McpError connect failure as a typed CliError with the secret-free message, no cause', async () => {

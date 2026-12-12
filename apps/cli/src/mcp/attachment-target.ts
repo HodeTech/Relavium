@@ -1,3 +1,4 @@
+import { soleMcpSecretName } from './secret-reference.js';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -101,7 +102,7 @@ function credentialRevisions(
 ): readonly unknown[] | undefined {
   const result: unknown[] = [];
   for (const authored of Object.values(entry.registration.env ?? {}).sort()) {
-    const name = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(authored)?.[1];
+    const name = soleMcpSecretName(authored);
     if (name === undefined) continue; // Validated test-only literals have no credential revision.
     const custody = inspectStdioSecret(home, name);
     if (!custody.current || custody.state === 'pending' || custody.state === 'withdrawn')

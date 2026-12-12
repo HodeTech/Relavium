@@ -1,3 +1,4 @@
+import { soleMcpSecretName } from './secret-reference.js';
 import { McpServerRegistrationSchema, type McpServerRegistration } from '@relavium/shared';
 
 import { loadRepositoryConfig, resolveHomeDir } from '../config/load.js';
@@ -166,7 +167,7 @@ export function exactMcpRegistrationReview(
 ): readonly string[] {
   if (restrictOnly) return [describeMcpConnection(row)];
   const environment = Object.entries(row.env ?? {}).map(([variable, reference]) => {
-    const secret = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(reference)?.[1];
+    const secret = soleMcpSecretName(reference);
     if (secret === undefined && options.allowLiteralEnvironment !== true)
       throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
     return (

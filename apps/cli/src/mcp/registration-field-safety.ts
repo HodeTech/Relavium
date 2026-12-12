@@ -1,3 +1,4 @@
+import { soleMcpSecretName } from './secret-reference.js';
 import { mcpServerNamespace, type McpServerRegistration } from '@relavium/shared';
 
 import { containsCredentialText } from '../providers/definition-text-safety.js';
@@ -61,7 +62,7 @@ export function hasUnsafeMcpRegistrationFields(
     (url !== undefined && hasMcpUrlCredentialFields(new URL(url))) ||
     Object.entries(env ?? {}).some(
       ([variable, value]) =>
-        !/^\{\{secrets\.[A-Za-z0-9._-]+\}\}$/u.test(value) &&
+        soleMcpSecretName(value) === undefined &&
         (options.allowLiteralEnvironment !== true ||
           isCredentialField(variable) ||
           /[{}]/u.test(value)),

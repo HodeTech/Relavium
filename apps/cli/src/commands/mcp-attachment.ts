@@ -10,10 +10,15 @@ import {
 } from '../config/write.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
 import { fingerprint, isMcpConsentDigest } from '../engine/mcp-consent.js';
-import { closePreparedMcp, connectAgentMcp } from '../engine/mcp-servers.js';
+import {
+  closePreparedMcp,
+  connectAgentMcp,
+  McpConnectionFailedError,
+} from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   approveMcpAttachment,
+  McpAttachmentTooLargeError,
   inspectMcpAttachment,
   mcpLiveToolProofs,
   mcpAttachmentVersion,
@@ -316,6 +321,15 @@ export function mcpAttachmentCommand(
           'revision_changed',
           'Refresh the attachment and live discovery before retrying.',
           true,
+        );
+      if (error instanceof McpAttachmentTooLargeError)
+        return refuse('selection_too_large', error.message);
+      if (error instanceof McpConnectionFailedError)
+        return refuse(
+          error.timedOut ? 'connection_timeout' : 'connection_failed',
+          error.timedOut
+            ? 'The MCP connection timed out. Test the server and review its timeout.'
+            : 'The MCP connection failed. Test the server before retrying.',
         );
       if (error instanceof CliError && error.code === 'invalid_invocation')
         return refuse(

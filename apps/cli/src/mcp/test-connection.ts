@@ -24,7 +24,11 @@ export interface McpConnectionTestResult {
 export async function testMcpConnection(
   selected: LocalMcpRegistration,
   options: Omit<ConnectAgentMcpOptions, 'registrations'>,
-  retain?: (live: McpDiscovery, stillCurrent: () => boolean) => Promise<boolean>,
+  retain?: (
+    live: McpDiscovery,
+    stillCurrent: () => boolean,
+    unsupported: boolean,
+  ) => Promise<boolean>,
   program?: McpAttachmentTarget,
 ): Promise<McpConnectionTestResult> {
   const { registration } = selected;
@@ -74,17 +78,17 @@ export async function testMcpConnection(
         );
       }
     }
+    const unsupported = client.hasToolsCapability?.(id) === false;
     const cached =
       live === undefined || retain === undefined
         ? false
-        : await retain(live, () => read() === live);
+        : await retain(live, () => read() === live, unsupported);
     return {
-      discovery:
-        client.hasToolsCapability?.(id) === false
-          ? 'not_supported'
-          : client.skipped.length === 0 && read() !== undefined
-            ? 'complete'
-            : 'partial',
+      discovery: unsupported
+        ? 'not_supported'
+        : client.skipped.length === 0 && read() !== undefined
+          ? 'complete'
+          : 'partial',
       authentication: registration.auth === undefined ? 'none' : 'bearer_sent',
       tools: client.toolDefs.length,
       skipped: client.skipped.length,

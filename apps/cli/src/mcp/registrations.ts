@@ -1,3 +1,4 @@
+import { soleMcpSecretName } from './secret-reference.js';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 
@@ -99,7 +100,7 @@ export function stdioCredentialNames(registration: McpServerRegistration): reado
   return [
     ...new Set(
       Object.values(registration.env ?? {}).flatMap((ref) => {
-        const name = /^\{\{secrets\.([A-Za-z0-9._-]{1,64})\}\}$/u.exec(ref)?.[1];
+        const name = soleMcpSecretName(ref);
         return name === undefined ? [] : [name];
       }),
     ),

@@ -1,3 +1,4 @@
+import { McpAttachmentTooLargeError } from '../mcp/attachment-authority.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 import { McpError } from '@relavium/mcp';
 
@@ -85,6 +86,14 @@ export function openMcpAttachmentEditor(
         try {
           await operation();
         } catch (error) {
+          if (error instanceof McpAttachmentTooLargeError) {
+            if (!signal.aborted && context.stepIndex() === step) {
+              context.goToStep(TOOLS);
+              showTools(context);
+              context.notify(error.message);
+            }
+            return;
+          }
           const known =
             (signal.aborted && Object.is(error, signal.reason)) ||
             error instanceof McpAuthorityDatabaseError ||

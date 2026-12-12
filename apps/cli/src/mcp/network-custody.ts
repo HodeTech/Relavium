@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { containsResolvedCredential } from '@relavium/llm/scrub-secrets';
 import { join } from 'node:path';
 
 import {
@@ -27,7 +26,10 @@ import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
-import type { McpResponseCredentialCheck } from './protected-response.js';
+import {
+  mcpResponseCredentialCheck,
+  type McpResponseCredentialCheck,
+} from './protected-response.js';
 import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 import { reviewableMcpBearerEndpoint } from './endpoint.js';
@@ -810,7 +812,7 @@ export function mcpNetworkAuthorization(
                     ...request,
                     headers: { ...request.headers, authorization: `Bearer ${value}` },
                   },
-                  (received) => containsResolvedCredential(received, value),
+                  mcpResponseCredentialCheck(value),
                 );
               }),
             true,

@@ -1,3 +1,4 @@
+import { soleMcpSecretName } from './secret-reference.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, opendirSync, realpathSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,6 +64,7 @@ const recordSchema = z
     observedAt: z.number().int().nonnegative(),
     protocolVersion: z.string().refine(isMcpProtocolVersion),
     peer: hash,
+    unsupported: z.literal(true).optional(),
     tools: z.array(hash).max(INGRESS_BOUNDS.toolsPerServer),
   })
   .strict();
@@ -126,7 +128,7 @@ export async function mcpDiscoveryKey(
     const executable = lstatSync(spawn.resolvedCommand, { bigint: true });
     const credentials: string[] = [];
     for (const ref of Object.values(registration.env ?? {})) {
-      const name = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(ref)?.[1];
+      const name = soleMcpSecretName(ref);
       if (name === undefined) return undefined;
       const credential = inspectStdioSecret(home, name);
       if (!credential.current || credential.state === 'pending' || credential.state === 'withdrawn')
@@ -170,7 +172,11 @@ function checkedRecord(value: unknown): DiscoveryRecord | undefined {
   const parsed = recordSchema.safeParse(value);
   if (!parsed.success) return undefined;
   const record = parsed.data;
-  if (record.observedAt < record.startedAt || new Set(record.tools).size !== record.tools.length)
+  if (
+    (record.unsupported === true && record.tools.length > 0) ||
+    record.observedAt < record.startedAt ||
+    new Set(record.tools).size !== record.tools.length
+  )
     return undefined;
   return record;
 }
@@ -234,7 +240,7 @@ function makeRoom(directory: InstructionStateDirectory, replacing: string): bool
 }
 
 interface CacheSummary {
-  readonly status: 'complete' | 'stale';
+  readonly status: 'complete' | 'stale' | 'not_supported';
   readonly checkedAt: number;
   readonly tools: number;
 }
@@ -255,7 +261,12 @@ export function readMcpDiscoverySummaries(home: string, now = Date.now()) {
           if (record === undefined || record.observedAt > now) continue;
           const byKey = indexed.get(record.registration) ?? new Map<string, CacheSummary>();
           byKey.set(entry.name, {
-            status: now - record.observedAt > TTL_MS ? 'stale' : 'complete',
+            status:
+              now - record.observedAt > TTL_MS
+                ? 'stale'
+                : record.unsupported === true
+                  ? 'not_supported'
+                  : 'complete',
             checkedAt: record.observedAt,
             tools: record.tools.length,
           });
@@ -286,26 +297,13 @@ function toolDigests(server: string, live: McpDiscovery): readonly string[] | un
   return admitted.defs.map((tool) => mcpDigest([tool.id, canonicalJson(tool.llmVisibleParams)]));
 }
 
-/** An invalidation from one connection never erases a different, newer observation. */
-export function mcpDiscoveryInvalidation(
-  home: string,
-  key: string,
-  server: string,
-  live: McpDiscovery,
-): () => void {
-  const expected = toolDigests(server, live);
+// Capture before the listing starts. An event or a contradictory first listing can
+// only invalidate the exact generation present at the beginning of this connection.
+export function mcpDiscoveryInvalidation(home: string, key: string) {
   const directory = cacheFolder(home, false);
   const previous = directory === undefined ? undefined : readRecord(directory, key);
-  if (
-    directory === undefined ||
-    expected === undefined ||
-    previous === undefined ||
-    previous.protocolVersion !== live.identity.protocolVersion ||
-    previous.peer !== mcpDigest([live.identity.peerVersion]) ||
-    canonicalJson(previous.tools) !== canonicalJson(expected)
-  )
-    return () => undefined;
-  return () => {
+  if (directory === undefined || previous === undefined) return undefined;
+  const invalidate = () => {
     try {
       withMcpOperatorClaim(home, (verify) => {
         verify();
@@ -316,6 +314,18 @@ export function mcpDiscoveryInvalidation(
     } catch {
       // A failed cache cleanup cannot restore runtime authority.
     }
+  };
+  return (server: string, live: McpDiscovery) => {
+    const expected = toolDigests(server, live);
+    if (
+      expected === undefined ||
+      previous.unsupported === true ||
+      previous.protocolVersion !== live.identity.protocolVersion ||
+      previous.peer !== mcpDigest([live.identity.peerVersion]) ||
+      canonicalJson(previous.tools) !== canonicalJson(expected)
+    )
+      invalidate();
+    return invalidate;
   };
 }
 
@@ -328,6 +338,7 @@ export async function retainMcpDiscovery(
   startedAt: number,
   assertAdmitting: () => void,
   stillCurrent: () => boolean,
+  unsupported = false,
 ): Promise<boolean> {
   if (!HEX.test(key)) return false;
   const home = resolveHomeDir(context);
@@ -339,6 +350,7 @@ export async function retainMcpDiscovery(
     connection: key,
     startedAt,
     observedAt: Date.now(),
+    ...(unsupported ? { unsupported: true } : {}),
     protocolVersion: live.identity.protocolVersion,
     peer: mcpDigest([live.identity.peerVersion]),
     registration: registrationCacheId(entry),

@@ -684,11 +684,15 @@ export function openMcpManagement(
             async () => {
               const result = await prepared.publish(context.signal);
               const message =
-                result === 'cancelled'
-                  ? 'MCP credential change cancelled.'
-                  : result === 'cleanup_pending'
-                    ? 'MCP credential withdrawn. Keychain cleanup is pending.'
-                    : 'MCP credential updated.';
+                result === 'disarmed'
+                  ? 'Managed MCP access disabled. Unlock the keychain and retry withdrawal to finish cleanup.'
+                  : result === 'unconfirmed'
+                    ? 'Withdrawal could not be confirmed. Check the keychain and review this registration.'
+                    : result === 'cancelled'
+                      ? 'MCP credential change cancelled.'
+                      : result === 'cleanup_pending'
+                        ? 'MCP credential withdrawn. Keychain cleanup is pending.'
+                        : 'MCP credential updated.';
               if (context.signal.aborted) {
                 port.announce(message);
                 return;

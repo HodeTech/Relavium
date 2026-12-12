@@ -367,16 +367,16 @@ export function openMcpRegistrationEditor(
         try {
           if (!(websocket ? /^wss?:\/\//iu : /^https?:\/\//iu).test(value))
             throw new CliError('invalid_invocation', 'Unsupported URL scheme.');
+          if (URL.canParse(value) && hasMcpUrlCredentialFields(new URL(value))) {
+            context.notify('Remove credential fields from the server URL.');
+            return;
+          }
           const endpoint = assertSafeNetworkEndpoint(
             'registration',
             value,
             selectedTransport,
             true,
           );
-          if (hasMcpUrlCredentialFields(new URL(value))) {
-            context.notify('Remove credential fields from the server URL.');
-            return;
-          }
           target = value;
           if (endpoint === undefined) {
             context.goToStep(next);

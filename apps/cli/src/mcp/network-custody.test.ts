@@ -8,6 +8,10 @@ import { openHttpConnection, startMcpClient } from '@relavium/mcp';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
+import { KeychainUnavailableError } from '../secrets/keychain.js';
+import * as keychain from '../secrets/os-keychain.js';
+import { prepareMcpCredentialReview } from './credential-review.js';
 import { prepareMcpRegistration } from '../config/write.js';
 import { connectAgentMcp } from '../engine/mcp-servers.js';
 import { readMcpRegistrations } from './registrations.js';
@@ -211,6 +215,80 @@ describe.skipIf(process.platform === 'win32')(
         );
         await expect(stream.read()).rejects.toThrow('MCP response contained protected data.');
         expect(dirty.dispose).toHaveBeenCalled();
+      });
+    });
+
+    it('keeps events following leading and consecutive empty lines across split CRLF and a BOM', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const send = f.dial(f.provision(first).bindingVersion);
+        f.openConnection.mockResolvedValueOnce(
+          nativeResponse(200, 'text/event-stream', [
+            '\ufeff\r',
+            '\n\r',
+            '\ndata: 1\r\n\r',
+            '\n\ndata: 2\n\n\ndata: 3\r\r',
+          ]),
+        );
+        expect((await (await send(endpoint)).text()).split('\n').filter(Boolean)).toEqual([
+          'data: 1',
+          'data: 2',
+          'data: 3',
+        ]);
+      });
+    });
+
+    it('checks encoded and split fields before publishing authenticated content', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const send = f.dial(f.provision(first).bindingVersion);
+        for (const body of [
+          { data: Buffer.from(first).toString('base64') },
+          { data: Buffer.from(first).toString('hex') },
+          { parts: [first.slice(0, 4), first.slice(4)] },
+          {
+            content: [
+              { type: 'text', text: first.slice(0, 4) },
+              { type: 'text', text: first.slice(4) },
+            ],
+          },
+        ]) {
+          f.openConnection.mockResolvedValueOnce(
+            nativeResponse(200, 'application/json', [JSON.stringify(body)]),
+          );
+          await expect((await send(endpoint)).text()).rejects.toThrow(
+            'MCP response contained protected data.',
+          );
+        }
+      });
+    });
+
+    it('returns a disarmed result when a locked native control interrupts withdrawal', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        f.provision(first);
+        const review = prepareMcpCredentialReview(
+          f.context,
+          { namespace: name, source: 'operator' },
+          'test',
+          true,
+          createNativePromptChannel().flow,
+          'home',
+          () => undefined,
+        );
+        const mock = vi
+          .spyOn(keychain, 'createOsKeychainStore')
+          .mockImplementation((service) => f.keychain(service ?? ''));
+        f.set.mockImplementationOnce(() => {
+          throw new KeychainUnavailableError('Locked fixture');
+        });
+        try {
+          await expect(review.publish()).resolves.toBe('disarmed');
+          expect(f.status()).toMatchObject({ ready: false, cleanupPending: true });
+          await expect(review.publish()).resolves.toBe('disarmed');
+        } finally {
+          mock.mockRestore();
+        }
       });
     });
 

@@ -49,9 +49,7 @@ export async function readMcpManagementView(
     try {
       return readMcpAttachmentDecisions(
         context,
-        rows.flatMap(({ registration }) =>
-          registration.transport === 'stdio' ? [registration.name] : [],
-        ),
+        rows.map(({ registration }) => registration.name),
       );
     } catch {
       return undefined;

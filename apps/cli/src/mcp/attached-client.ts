@@ -103,6 +103,10 @@ async function openAttachedServer(
   };
   // A registration that is offline or stale does not cancel the chat's other host acquisition.
   delete options.onFailure;
+  delete options.authoredContext;
+  const observeCache = await mcpDiscoveryKey(context, row)
+    .then((key) => (key === undefined ? undefined : mcpDiscoveryInvalidation(home, key)))
+    .catch(() => undefined);
   const live = await connectAgentMcp([{ ref: target.name }], {
     ...options,
     guardStdioStart: (_serverId: string, start: () => void) =>
@@ -126,11 +130,10 @@ async function openAttachedServer(
   if (live === undefined) return undefined;
   let accepted = false;
   try {
-    const key = await mcpDiscoveryKey(context, row).catch(() => undefined);
     let discovery = live.readDiscovery?.(target.id);
-    if (key !== undefined && discovery !== undefined) {
+    if (observeCache !== undefined && discovery !== undefined && sameAuthority()) {
       try {
-        const invalidate = mcpDiscoveryInvalidation(home, key, target.id, discovery);
+        const invalidate = observeCache(target.id, discovery);
         live.onToolListChanged?.(target.id, invalidate);
       } catch {
         // Local cache I/O cannot grant or deny a live tool.

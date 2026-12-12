@@ -3,6 +3,7 @@ import {
   MCP_DEADLINES,
   McpAbortedError,
   McpConnectError,
+  McpNoConnectionError,
   McpDeadlineError,
   McpError,
   openWindow,
@@ -41,6 +42,8 @@ import {
   type McpServerRegistration,
 } from '@relavium/shared';
 
+import { authoredRegistrationChecks, liveAuthoredMcp } from '../mcp/authored-client.js';
+import { hasUnsafeMcpRegistrationFields } from '../mcp/registration-field-safety.js';
 import { assertSafeNetworkEndpoint } from '../mcp/endpoint.js';
 import type { McpBearerHopAuthorization } from '../mcp/network-custody.js';
 import { CLI_VERSION } from '../version.js';
@@ -120,6 +123,7 @@ export interface ConnectAgentMcpOptions {
   /** The host may authorize only a resolved, approved network registration. */
   readonly authorizeBearer?: (ref: ResolvedServerRef) => McpBearerHopAuthorization | undefined;
   /** Enable existing operator custody only for explicit registered references. */
+  readonly authoredContext?: { readonly home: string; readonly configPath?: string };
   readonly networkRegistrationHome?: string;
   /** Retain complete live discovery evidence until the explicit check closes. */
   readonly captureDiscovery?: boolean;
@@ -198,6 +202,11 @@ export function resolveMcpServerRef(
   }
   if (reg.disabled === true)
     throw new CliError('invalid_invocation', 'This MCP registration is disabled.');
+  if (hasUnsafeMcpRegistrationFields(reg, { allowLiteralEnvironment: true }))
+    throw new CliError(
+      'invalid_invocation',
+      'Repair the MCP registration’s credential fields before connecting.',
+    );
   return {
     // The originating registration NAME, carried outside the schema because `McpServerRefSchema` is
     // `.strict()` and has nowhere for it — and this shape is host-internal and never re-parsed (see the note
@@ -688,7 +697,7 @@ async function registeredNetworkAuthorization(
 export async function connectAgentMcp(
   mcpServers: readonly McpServerRef[] | undefined,
   opts: ConnectAgentMcpOptions,
-): Promise<McpClient | undefined> {
+): Promise<(McpClient & Partial<ReturnType<typeof liveAuthoredMcp>>) | undefined> {
   opts.assertAdmitting?.();
   // Resolve any by-name `ref` entries to inline against the config registrations (Step 4b) BEFORE building the
   // stdio configs — so the rest of the pipeline always sees a self-contained, inline server.
@@ -697,10 +706,19 @@ export async function connectAgentMcp(
   );
   // **The gate, before anything is built** (ADR-0084 §1). On the resolved INLINE refs, because an agent may
   // declare a server with no `[[mcp_servers]]` registration at all — the imported-artifact case.
+  const checks =
+    opts.authoredContext === undefined
+      ? undefined
+      : authoredRegistrationChecks(
+          { ...opts.authoredContext, cwd: opts.cwd },
+          opts.registrations ?? [],
+          mcpServers ?? [],
+        );
   requireGateForStdio(inline, opts.consentGate);
   const consented = await opts.consentGate?.(inline, opts.cwd, opts.artifact);
   opts.assertAdmitting?.();
   if (opts.connectSignal?.aborted) throw new CliError('internal', 'MCP connection was cancelled.');
+  checks?.assertCurrent();
   const configs = resolveServerConfigs(
     inline,
     opts.cwd,
@@ -709,9 +727,18 @@ export async function connectAgentMcp(
     consented,
     opts.nativeProcesses,
     opts.authorizeBearer ?? (await registeredNetworkAuthorization(opts, inline)),
-    opts.guardStdioStart,
+    checks === undefined
+      ? opts.guardStdioStart
+      : (id, start) => {
+          checks.assertCurrent(id);
+          if (opts.guardStdioStart === undefined) start();
+          else opts.guardStdioStart(id, start);
+        },
   );
   if (configs.length === 0) return undefined;
+  const authenticated = new Set(
+    configs.filter((server) => server.authenticated === true).map((server) => server.id),
+  );
   opts.assertAdmitting?.();
   const client = await startMcpClientFailLoud(
     opts.captureDiscovery === true
@@ -726,7 +753,16 @@ export async function connectAgentMcp(
   );
   try {
     opts.assertAdmitting?.();
-    return client;
+    if (checks === undefined) return client;
+    checks.assertCurrent();
+    for (const ref of inline) {
+      const id = ref.id;
+      if (ref.registrationName !== undefined && ref.transport === 'stdio' && id !== undefined)
+        client.installStdioToolAdmission?.(id, (_name, send) =>
+          checks.current(id) ? send() : Promise.reject(new McpNoConnectionError(id)),
+        );
+    }
+    return liveAuthoredMcp(client, checks.current, authenticated);
   } catch (cause) {
     opts.onFailure?.(cause);
     try {
@@ -782,6 +818,15 @@ export async function closePreparedMcp(
  * is never masked as `invalid_invocation`). Shared by the chat ({@link connectAgentMcp}) and run ({@link
  * connectWorkflowMcp}) host paths so both surface the same typed, secret-free failure.
  */
+export class McpConnectionFailedError extends CliError {
+  constructor(
+    readonly timedOut: boolean,
+    detail: string,
+  ) {
+    super('invalid_invocation', detail);
+  }
+}
+
 async function startMcpClientFailLoud(
   configs: readonly McpServerConfig[],
   custom: ConnectAgentMcpOptions['startMcpClient'],
@@ -813,8 +858,8 @@ async function startMcpClientFailLoud(
       throw new CliError('internal', WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
     }
     if (err instanceof McpError) {
-      throw new CliError(
-        'invalid_invocation',
+      throw new McpConnectionFailedError(
+        err instanceof McpDeadlineError,
         `MCP server connection failed: ${err.message}${deadlineHint(err)}`,
       );
     }

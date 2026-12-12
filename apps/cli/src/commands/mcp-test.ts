@@ -209,7 +209,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
         },
         cacheKey === undefined
           ? undefined
-          : (live, current) =>
+          : (live, current, unsupported) =>
               retainMcpDiscovery(
                 context,
                 entry,
@@ -218,6 +218,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
                 startedAt,
                 () => work?.assertAdmitting(),
                 current,
+                unsupported,
               ),
         program,
       );

@@ -1,3 +1,4 @@
+import { hasMcpUrlCredentialFields } from './registration-field-safety.js';
 import type { LocalEndpoint } from '@relavium/db';
 import {
   extractEgressAuthority,
@@ -47,10 +48,10 @@ export function assertSafeNetworkEndpoint(
       `MCP server '${serverId}': malformed url or unsupported scheme (http/https/ws/wss only).`,
     );
   }
-  if (parsed.hasCredentials || urlHasCredentials(url)) {
+  if (parsed.hasCredentials || urlHasCredentials(url) || hasMcpUrlCredentialFields(new URL(url))) {
     throw new CliError(
       'invalid_invocation',
-      `MCP server '${serverId}': the url must not embed credentials (user:pass@…) — use env/keychain auth.`,
+      `MCP server '${serverId}': the url must not embed credentials. Use a reviewed credential reference.`,
     );
   }
   if (isMetadataOrLinkLocal(parsed.host)) {

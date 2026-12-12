@@ -1,7 +1,47 @@
 import { SafeEgressError } from '@relavium/db';
+import { containsResolvedCredential } from '@relavium/llm/scrub-secrets';
 
 /** A request-local exact-value check owned by native credential custody. */
 export type McpResponseCredentialCheck = (value: unknown) => boolean;
+
+// Only bounded representations of this request's exact credential. No heuristic
+// can establish that an arbitrary remote transformation is free of sensitive data.
+export function mcpResponseCredentialCheck(credential: string): McpResponseCredentialCheck {
+  const bytes = Buffer.from(credential, 'utf8');
+  const hex = bytes.toString('hex');
+  const variants = new Set([
+    credential,
+    bytes.toString('base64').replace(/=+$/u, ''),
+    bytes.toString('base64url'),
+    hex,
+    hex.toUpperCase(),
+    encodeURIComponent(credential),
+  ]);
+  const contains = (value: unknown) => {
+    for (const variant of variants) if (containsResolvedCredential(value, variant)) return true;
+    return false;
+  };
+  return (value) => {
+    if (contains(value)) return true;
+    if (value === null || typeof value !== 'object') return false;
+    const strings: string[] = [];
+    const text: string[] = [];
+    const pending: unknown[] = [value];
+    while (pending.length !== 0) {
+      const item = pending.pop();
+      if (typeof item === 'string') strings.push(item);
+      else if (typeof item === 'object' && item !== null) {
+        if ('text' in item && typeof item.text === 'string') text.push(item.text);
+        const children = Object.values(item);
+        for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+      }
+    }
+    return (
+      (strings.length > 1 && contains(strings.join(''))) ||
+      (text.length > 1 && contains(text.join('')))
+    );
+  };
+}
 
 export class McpProtectedResponseError extends SafeEgressError {
   constructor() {

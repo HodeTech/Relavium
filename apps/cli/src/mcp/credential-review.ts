@@ -1,3 +1,6 @@
+import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
+import { ConfigWriteRefusedError } from '../config/write.js';
+import { KeychainUnavailableError } from '../secrets/keychain.js';
 import { resolveHomeDir } from '../config/load.js';
 import { framedFlow } from '../home/framed-flow.js';
 import type { PopupOrigin } from '../popups/frame-model.js';
@@ -6,6 +9,7 @@ import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import {
   approvedMcpSsePath,
   inspectMcpNetworkCredential,
+  McpNetworkCustodyError,
   provisionMcpNetworkCredential,
   readMcpNetworkTarget,
   readMcpWithdrawalTarget,
@@ -68,7 +72,9 @@ export function prepareMcpCredentialReview(
         ? ['New use of this credential will be refused.']
         : ['Enter the value in masked input after confirming.']),
     ],
-    async publish(signal?: AbortSignal): Promise<'committed' | 'cleanup_pending' | 'cancelled'> {
+    async publish(
+      signal?: AbortSignal,
+    ): Promise<'committed' | 'cleanup_pending' | 'cancelled' | 'unconfirmed' | 'disarmed'> {
       const admit = () => {
         signal?.throwIfAborted();
         assertAdmitting();
@@ -99,28 +105,62 @@ export function prepareMcpCredentialReview(
         }
       }
       admit();
-      if (target !== undefined && binding !== undefined) {
-        const result = remove
-          ? withdrawMcpNetworkCredential(context, target, binding.mutationVersion, admit)
-          : secret === undefined
-            ? undefined
-            : provisionMcpNetworkCredential(
-                context,
-                target,
-                secret,
-                binding.mutationVersion,
-                admit,
-                undefined,
-                continuationPath === undefined ? {} : { continuationPath },
-              );
-        if (result?.cleanupPending === true) return 'cleanup_pending';
-      } else if (stdio !== undefined) {
-        const current = findMcpSelection(context, selection);
-        if (current === undefined || !stdioCredentialNames(current.registration).includes(name))
-          throw new Error('MCP credential reference changed.');
-        writeStdioSecret(home, name, secret, stdio.token, createOsKeychainStore(), admit);
+      try {
+        if (target !== undefined && binding !== undefined) {
+          const result = remove
+            ? withdrawMcpNetworkCredential(context, target, binding.mutationVersion, admit)
+            : secret === undefined
+              ? undefined
+              : provisionMcpNetworkCredential(
+                  context,
+                  target,
+                  secret,
+                  binding.mutationVersion,
+                  admit,
+                  undefined,
+                  continuationPath === undefined ? {} : { continuationPath },
+                );
+          if (result?.cleanupPending === true) return 'cleanup_pending';
+        } else if (stdio !== undefined) {
+          const current = findMcpSelection(context, selection);
+          if (current === undefined || !stdioCredentialNames(current.registration).includes(name))
+            throw new McpAuthorityDatabaseError('conflict');
+          writeStdioSecret(home, name, secret, stdio.token, createOsKeychainStore(), admit);
+        }
+        return 'committed';
+      } catch (error) {
+        if (
+          !remove ||
+          !(
+            error instanceof KeychainUnavailableError ||
+            error instanceof McpAuthorityDatabaseError ||
+            error instanceof McpNetworkCustodyError ||
+            error instanceof ConfigWriteRefusedError ||
+            isOwnedStorageFailure(error)
+          )
+        )
+          throw error;
+        // The durable marker may have disarmed dispatch before a native update failed.
+        // Inspect local proof without reopening the keychain or claiming a completed delete.
+        try {
+          if (target !== undefined && binding !== undefined) {
+            const after = inspectMcpNetworkCredential(home, target);
+            if (
+              !after.ready &&
+              after.cleanupPending &&
+              after.bindingVersion !== binding.bindingVersion
+            )
+              return 'disarmed';
+          } else if (stdio !== undefined) {
+            const after = inspectStdioSecret(home, name);
+            if (after.token !== stdio.token && (after.state === 'pending' || !after.current))
+              return 'disarmed';
+          }
+        } catch {
+          return 'unconfirmed';
+        }
+        return 'unconfirmed';
       }
-      return 'committed';
     },
   };
 }

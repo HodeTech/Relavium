@@ -1,3 +1,4 @@
+import { soleMcpSecretName } from '../mcp/secret-reference.js';
 import { createHash } from 'node:crypto';
 import { constants, closeSync, lstatSync, mkdirSync, openSync } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
@@ -35,15 +36,6 @@ export function isMcpConsentDigest(value: unknown): value is string {
     /^[a-f0-9]{64}$/u.test(value.slice(DIGEST_VERSION.length + 1))
   );
 }
-
-/**
- * An authored env value that is EXACTLY one secret reference — nothing before it, nothing after.
- *
- * Anchored on purpose: `prefix-{{secrets.a}}` is a template, not a reference, and treating it as one would
- * digest two different authored strings identically. It contributes a literal instead, which is correct and
- * also the conservative direction (a change to the prefix re-prompts).
- */
-const SOLE_SECRET_REFERENCE = /^\{\{\s*secrets\.([A-Za-z0-9._-]+)\s*\}\}$/;
 
 /** What a declaration contributes to the digest for one environment variable (ADR-0084 §3). */
 type EnvDigestEntry =
@@ -181,11 +173,11 @@ async function canonicalize(path: string): Promise<string> {
 export function fingerprint(spawn: ResolvedStdioSpawn): string {
   const env: Record<string, EnvDigestEntry> = {};
   for (const [name, value] of Object.entries(spawn.env)) {
-    const reference = SOLE_SECRET_REFERENCE.exec(value);
+    const reference = soleMcpSecretName(value);
     env[name] =
-      reference?.[1] === undefined
+      reference === undefined
         ? { kind: 'literal', value }
-        : { kind: 'secret-ref', name: reference[1] };
+        : { kind: 'secret-ref', name: reference };
   }
   const payload = canonicalJson({
     transport: 'stdio',

@@ -2087,6 +2087,16 @@ function mcpOptionsFor(
     ...(opts.startMcpClient === undefined ? {} : { startMcpClient: opts.startMcpClient }),
     ...(opts.mcpSecretResolver === undefined ? {} : { resolveSecret: opts.mcpSecretResolver }),
     ...(opts.mcpRegistrations === undefined ? {} : { registrations: opts.mcpRegistrations }),
+    ...(opts.operatorHomeDir === undefined
+      ? {}
+      : {
+          authoredContext: {
+            home: opts.operatorHomeDir,
+            ...(opts.operatorConfigPath === undefined
+              ? {}
+              : { configPath: opts.operatorConfigPath }),
+          },
+        }),
     ...(opts.operatorHomeDir === undefined || opts.operatorConfigPath !== undefined
       ? {}
       : { networkRegistrationHome: opts.operatorHomeDir }),
@@ -2518,7 +2528,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       invocationInputs,
       deps: {
         ...deps,
-        ...(attachedMcp === undefined ? {} : attachedMcpAdvertisement(attachedMcp)),
+        ...liveMcpAdvertisement(mcp),
         ...(opts.oneShot === true ? {} : chatAttemptDeadline(sessionAgent)),
         whenReady,
       },
@@ -2592,12 +2602,19 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   }
 }
 
-function attachedMcpAdvertisement(client: AttachedMcpClient) {
+function liveMcpAdvertisement(
+  client:
+    | (McpClient & Partial<Pick<AttachedMcpClient, 'availableToolIds' | 'refreshToolDiscovery'>>)
+    | undefined,
+) {
+  const refresh = client?.refreshToolDiscovery;
+  const read = client?.availableToolIds;
+  if (client === undefined || refresh === undefined || read === undefined) return {};
   const managed = new Set(client.toolDefs.map(({ id }) => id));
   return {
-    refreshToolAdvertisement: (signal: AbortSignalLike) => client.refreshToolDiscovery(signal),
+    refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal),
     captureToolAdvertisement: () => {
-      const available = client.availableToolIds();
+      const available = read();
       return (id: string) => !managed.has(id) || available.has(id);
     },
   };
@@ -3227,7 +3244,7 @@ export async function buildResumedChatSession(
         context,
         deps: {
           ...deps,
-          ...(attachedMcp === undefined ? {} : attachedMcpAdvertisement(attachedMcp)),
+          ...liveMcpAdvertisement(mcp),
           ...chatAttemptDeadline(sessionAgent),
           whenReady: () => attached.handle?.whenConsumersReady() ?? Promise.resolve(),
         },

@@ -466,11 +466,13 @@ class McpMessageTooLargeError extends SafeEgressError {
 
 const CR = 0x0d;
 const LF = 0x0a;
+const UTF8_BOM = [0xef, 0xbb, 0xbf];
 
 /** Both streaming and protected ingress use the same byte and SSE boundary accounting. */
 class McpFrameMeter {
   #messageBytes = 0;
-  #afterTerminator = false;
+  #lineStart = true;
+  #bomOffset = 0;
   #pendingCr = false;
   readonly #max: number;
   readonly #eventStream: boolean;
@@ -492,21 +494,29 @@ class McpFrameMeter {
       const isLf = byte === LF;
       this.#messageBytes += 1;
       if (this.#messageBytes > this.#max) throw new McpMessageTooLargeError(this.#max);
+      // The response decoder consumes exactly one initial BOM, even across chunks.
+      if (this.#bomOffset < UTF8_BOM.length) {
+        if (byte === UTF8_BOM[this.#bomOffset]) {
+          this.#bomOffset++;
+          continue;
+        }
+        if (this.#bomOffset > 0) this.#lineStart = false;
+        this.#bomOffset = UTF8_BOM.length;
+      }
       if (isLf && this.#pendingCr) {
         this.#pendingCr = false;
         continue;
       }
       if (isCr || isLf) {
         this.#pendingCr = isCr;
-        if (this.#afterTerminator) {
+        if (this.#lineStart) {
           this.#messageBytes = 0;
-          this.#afterTerminator = false;
           return { end: offset + 1, boundary: true };
         }
-        this.#afterTerminator = true;
+        this.#lineStart = true;
       } else {
         this.#pendingCr = false;
-        this.#afterTerminator = false;
+        this.#lineStart = false;
       }
     }
     return { end: chunk.length, boundary: false };

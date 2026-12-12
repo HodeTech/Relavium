@@ -123,6 +123,12 @@ export function readMcpAttachmentDecisions(
   return withLocalMcpAuthority(home, false, inspect) ?? inspect();
 }
 
+export class McpAttachmentTooLargeError extends Error {
+  constructor() {
+    super('Select fewer MCP tools. The previous approval is unchanged.');
+  }
+}
+
 export function approveMcpAttachment(
   target: McpAttachmentTarget,
   live: McpDiscovery,
@@ -159,6 +165,8 @@ export function approveMcpAttachment(
           protocolVersion: live.identity.protocolVersion,
           tools: [...tools],
         });
+        // Match mcp-authority-store.decisionRow before changing the independent marker.
+        if (JSON.stringify(payload).length > 64 * 1024) throw new McpAttachmentTooLargeError();
         const anchor = anchorDigest(target.subject, previousRevision + 1, 'approved', payload);
         publishMcpAttachmentAnchor(home, target.subject, anchor, verify);
         store.append(subject, previousRevision, {
