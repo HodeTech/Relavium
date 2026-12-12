@@ -2,6 +2,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadResolvedConfig } from '../config/load.js';
+import { readProjectModelDefault } from '../config/project-model-default.js';
 import { captureIo } from '../test-support.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
 import type { CommandInput } from './input.js';
@@ -20,7 +22,10 @@ describe('headless model management', () => {
     rmSync(home, { recursive: true, force: true });
   });
   async function run(id: string, positionals: string[], options: CommandInput['options'] = {}) {
-    const captured = captureIo({ OPENAI_API_KEY: 'synthetic-fixture-key' });
+    const captured = captureIo({
+      OPENAI_API_KEY: 'synthetic-fixture-key',
+      GEMINI_API_KEY: 'synthetic-fixture-key',
+    });
     const code = await executeLazyCommand(
       id,
       { positionals, options },
@@ -80,10 +85,18 @@ describe('headless model management', () => {
   it.each(['user', 'project'])(
     'rejects an incompatible official tool protocol for the %s default',
     async (scope) => {
-      expect(await run('models.default', ['openai/gpt-6.1-terra'], { scope })).toMatchObject({
-        code: 2,
-        result: { status: 'refused' },
-      });
+      expect(await run('models.default', ['openai/gpt-5'], { scope })).toMatchObject({ code: 0 });
+      for (const model of ['openai/gpt-6.1-terra', 'gemini/gemini-3.5-live-translate-preview']) {
+        expect(await run('models.default', [model], { scope })).toMatchObject({
+          code: 2,
+          result: { status: 'refused', reason: 'tools_unsupported' },
+        });
+        const loaded = readProjectModelDefault(loadResolvedConfig({ cwd, configPath: undefined }));
+        expect(loaded.config.chat).toMatchObject({
+          defaultModel: 'gpt-5',
+          defaultProvider: 'openai',
+        });
+      }
     },
   );
   it('routes clear to the custom default route before approval', async () => {

@@ -5,7 +5,6 @@ import {
   type ModelPickerPreferencePatch,
 } from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
-import { toolProtocolRestriction } from '@relavium/llm';
 import { isBuiltInLlmProviderId } from '@relavium/shared';
 import {
   parseQualifiedModelReference,
@@ -16,6 +15,7 @@ import { loadResolvedConfig } from '../config/load.js';
 import { projectModelKey } from '../config/project-model-default.js';
 import { prepareGlobalPreferences } from '../config/write.js';
 import { openLocalDb } from '../db/open.js';
+import { nativeToolRestriction, MODEL_WITHOUT_TOOLS } from '../engine/native-tool-availability.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -177,11 +177,20 @@ async function changePreference(
             'Connect the model before setting it as the default.',
           );
         if (isBuiltInLlmProviderId(choice.provider)) {
-          const restriction = toolProtocolRestriction(
-            choice.provider,
-            choice.modelId,
-            providers.resolveProvider(choice.provider, choice.modelId)?.officialProtocol,
-          );
+          const adapter = providers.resolveProvider(choice.provider, choice.modelId);
+          if (adapter === undefined)
+            throw new ModelPreferenceRefusal(
+              'provider_not_found',
+              'Reconnect the provider before choosing this default.',
+            );
+          const restriction = adapter.supports.tools
+            ? nativeToolRestriction(
+                choice.provider,
+                choice.modelId,
+                adapter.officialProtocol,
+                !adapter.customEndpoint,
+              )
+            : MODEL_WITHOUT_TOOLS;
           if (restriction !== undefined)
             throw new ModelPreferenceRefusal(
               'tools_unsupported',

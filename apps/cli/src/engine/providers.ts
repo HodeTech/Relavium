@@ -13,8 +13,6 @@ import {
   createCustomOpenAiProvider,
   defaultProviders,
   InvalidBaseUrlError,
-  modelAccepts,
-  toolProtocolRestriction,
   isRetryable,
   type EndpointKind,
   LlmProviderError,
@@ -31,6 +29,7 @@ import {
 } from '@relavium/shared';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
+import { nativeToolRestriction } from './native-tool-availability.js';
 import { nativeCatalogProvider } from './native-catalog.js';
 import { isModelOccurrence } from './model-plan.js';
 import { CliError } from '../process/errors.js';
@@ -935,14 +934,12 @@ function eligiblePrimaryForKeyProbe(
   if (
     tools.length > 0 &&
     (!provider.supports.tools ||
-      toolProtocolRestriction(
+      nativeToolRestriction(
         agent.provider,
         node.model ?? agent.model,
         provider.officialProtocol,
-      ) !== undefined ||
-      !modelAccepts(node.model ?? agent.model, 'toolCall', {
-        catalogAuthoritative: resolver.endpointKind?.(agent.provider) !== 'custom',
-      }))
+        resolver.endpointKind?.(agent.provider) !== 'custom',
+      ) !== undefined)
   )
     return false;
   // Output media capability is also evaluated by the runtime adapter and catalog.

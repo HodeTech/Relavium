@@ -14,7 +14,6 @@ import {
   catalogModel,
   collapseAliasDatedPinPairs,
   evaluateModelOperation,
-  toolProtocolRestriction,
   type ModelPricing,
   type ProviderId,
 } from '@relavium/llm';
@@ -32,6 +31,7 @@ import { permitsCatalogDeployment } from '../providers/catalog-model-qualificati
 import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { nativeToolRestriction } from './native-tool-availability.js';
 import type { ModelPickerEntry } from './model-catalog-view.js';
 import {
   catalogUptimeMs,
@@ -274,8 +274,7 @@ export function nativeApiFacts(
     'anthropic-messages': 'Messages',
     gemini: 'Generate Content',
   }[protocol];
-  const restriction =
-    destination === 'other' ? undefined : toolProtocolRestriction(provider, model, protocol);
+  const restriction = nativeToolRestriction(provider, model, protocol, destination !== 'other');
   return {
     nativeApi,
     ...(restriction === undefined

@@ -24,6 +24,7 @@ import { datedPinBase } from '@relavium/llm';
 import type { ReasoningEffort } from '@relavium/shared';
 
 import { effortRowLabel, effortTiersFor, projectEffortToRow } from '../chat/effort-notice.js';
+import { MODEL_WITHOUT_TOOLS } from '../engine/native-tool-availability.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { formatAge, formatPricePair } from '../render/notation.js';
 import type {
@@ -228,7 +229,9 @@ function rowFacts(
   return [
     ...(isCurrent ? ['current'] : []),
     ...(entry.favorite === true ? ['favorite'] : []),
-    ...(entry.toolRestriction === undefined ? [] : ['Tools need Responses']),
+    ...(entry.toolRestriction === undefined
+      ? []
+      : [entry.toolRestriction === MODEL_WITHOUT_TOOLS ? 'No tool calls' : 'Tools need Responses']),
     ...(ctx.length > 0 ? [ctx] : []),
     ...(entry.routeId === undefined
       ? []
@@ -246,6 +249,10 @@ export function unavailableModelReason(
   scrub = scrubPopupText,
 ): string {
   const provider = scrub(providerName(entry.provider));
+  if (entry.toolRestriction === MODEL_WITHOUT_TOOLS)
+    return entry.unavailableReason === 'no-key'
+      ? `no key for ${provider} · no tool calls`
+      : MODEL_WITHOUT_TOOLS;
   if (entry.toolRestriction !== undefined)
     return entry.unavailableReason === 'no-key'
       ? `no key for ${provider} · tools need Responses`
@@ -573,7 +580,9 @@ const SCOPE_NEXT = 'once';
 function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string): string {
   const ctx = formatContextWindow(entry.contextWindowTokens);
   const facts = [
-    ...(entry.toolRestriction === undefined ? [] : ['Tools need Responses']),
+    ...(entry.toolRestriction === undefined
+      ? []
+      : [entry.toolRestriction === MODEL_WITHOUT_TOOLS ? 'No tool calls' : 'Tools need Responses']),
     ...(ctx.length > 0 ? [ctx] : []),
     formatModelPrice(entry),
     scrubPopupText(providerName(entry.provider)),
