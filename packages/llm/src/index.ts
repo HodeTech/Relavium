@@ -127,6 +127,7 @@ export type { LlmConfigErrorCode } from './errors.js';
 
 // Capability gating + the providerOptions escape hatch (1.D).
 export {
+  toolProtocolRestriction,
   requiredCapabilities,
   supportsRequest,
   isOutputCombinationSupported,

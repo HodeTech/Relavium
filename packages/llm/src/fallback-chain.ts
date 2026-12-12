@@ -25,6 +25,7 @@ import {
   type SetDeadlineTimer,
 } from './attempt-deadline.js';
 import { isRetryable, LlmProviderError, makeLlmError, snapshotLlmError } from './llm-error.js';
+import { RESPONSES_TOOLS_REQUIRED } from './capabilities.js';
 import { verifyStreamGrammar } from './stream-grammar.js';
 import { ProviderIdSchema } from './types.js';
 import type {
@@ -1824,11 +1825,14 @@ export class FallbackChain {
       req,
       candidateFor(entry),
       entry.provider.supports,
+      entry.provider.officialProtocol,
     );
     if (unsupported !== null) {
       // Per-modality (1.AF): an incapable provider is SKIPPED with the specific reason, never silently
       // flattened; the reason matches the adapter-entry `assertMediaCapabilities` throw (one predicate).
-      return `provider cannot serve the request: ${unsupported}`;
+      return unsupported === RESPONSES_TOOLS_REQUIRED
+        ? unsupported
+        : `provider cannot serve the request: ${unsupported}`;
     }
     return undefined;
   }
@@ -2061,6 +2065,14 @@ export class FallbackChain {
     // still has an entry that will come back, so a retry has a real chance. The reverse default would be the
     // damaging one — a permanent failure for a temporary condition.
     const cooledDown = reasons.includes(COOLDOWN_SKIP_REASON);
+    if (!cooledDown && reasons.includes(RESPONSES_TOOLS_REQUIRED)) {
+      return makeLlmError({
+        provider: this.#exhaustedProvider,
+        kind: 'bad_request',
+        code: 'tools_require_responses',
+        message: RESPONSES_TOOLS_REQUIRED,
+      });
+    }
     return makeLlmError({
       provider: this.#exhaustedProvider,
       kind: cooledDown ? 'rate_limit' : 'bad_request',

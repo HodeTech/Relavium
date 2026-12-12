@@ -3,7 +3,7 @@ import { requestSupportReason } from './capabilities.js';
 import { LlmConfigError, UnsupportedRequestDataError } from './errors.js';
 import { copyInertDataInto } from './inert-data.js';
 import { assertOwnedCacheFields } from './request-cache.js';
-import type { CapabilityFlags, LlmRequest, ProviderId } from './types.js';
+import type { CapabilityFlags, LlmProvider, LlmRequest, ProviderId } from './types.js';
 import type { EndpointKind } from '@relavium/shared';
 
 /**
@@ -387,6 +387,7 @@ export function ownedRequestSupportReason(
   source: OwnedLlmRequest | LlmRequest,
   candidate: RequestCandidate,
   supports: CapabilityFlags,
+  officialProtocol?: LlmProvider['officialProtocol'],
 ): string | null {
   const state = ownedState(source);
   const outcome = candidateOutcome(state, candidate);
@@ -394,6 +395,8 @@ export function ownedRequestSupportReason(
     supports,
     { ...state.payload, model: outcome.candidate.model },
     {
+      provider: outcome.candidate.provider,
+      officialProtocol,
       catalogAuthoritative: outcome.candidate.endpoint === 'official',
     },
   );

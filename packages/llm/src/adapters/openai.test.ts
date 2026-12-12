@@ -258,7 +258,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
       },
     });
     const request: LlmRequest = {
-      model: 'gpt-6.1-terra',
+      model: 'gpt-5.6-terra',
       messages,
       tools: [
         {
@@ -282,6 +282,33 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     expect(efforts).toEqual([undefined, 'max', undefined, 'none']);
   });
 
+  it.each([undefined, 'off', 'medium'] as const)(
+    'refuses official Terra tool calls locally with effort %s',
+    async (effort) => {
+      const fetch = vi.fn(() => Promise.resolve(sse([dchunk({ content: 'ok' }, 'stop')])));
+      const adapter = createOpenAiAdapter({ baseURL: 'https://api.openai.com/v1/', fetch });
+      const req: LlmRequest = {
+        model: 'gpt-6.1-terra',
+        messages,
+        tools: [{ name: 'read_fixture', parameters: { type: 'object' } }],
+        ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      };
+      await expect(adapter.generate(req, 'k')).rejects.toThrow(/Responses/);
+      expect(() => adapter.stream(req, 'k')).toThrow(/Responses/);
+      expect(fetch).not.toHaveBeenCalled();
+      await collect(adapter.stream({ ...req, tools: [] }, 'k'));
+      expect(fetch).toHaveBeenCalledTimes(1);
+      for (const baseURL of ['https://gateway.example.org/v1', 'https://api.openai.com/custom']) {
+        const custom = createOpenAiAdapter({ baseURL, fetch });
+        expect((await collect(custom.stream(req, 'k'))).at(-1)?.type).toBe('stop');
+      }
+      expect(
+        (await collect(adapter.stream({ ...req, model: 'gpt-5.6-terra' }, 'k'))).at(-1)?.type,
+      ).toBe('stop');
+      expect(fetch).toHaveBeenCalledTimes(4);
+    },
+  );
+
   it('keeps the chosen effort after a tools conflict on official Chat Completions', async () => {
     const efforts: unknown[] = [];
     const adapter = createOpenAiAdapter({
@@ -294,7 +321,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
             {
               error: {
                 message:
-                  "Function tools with reasoning_effort are not supported for gpt-6.1-terra in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
+                  "Function tools with reasoning_effort are not supported for gpt-5.6-terra in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
                 type: 'invalid_request_error',
                 param: 'reasoning_effort',
               },
@@ -305,7 +332,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
       },
     });
     const request: LlmRequest = {
-      model: 'gpt-6.1-terra',
+      model: 'gpt-5.6-terra',
       messages,
       tools: [{ name: 'read_fixture', parameters: { type: 'object' } }],
       reasoningEffort: 'medium',

@@ -3,6 +3,7 @@ import type { AbortSignalLike } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import type { AbortControllerLike } from './attempt-deadline.js';
+import { createOpenAiAdapter } from './adapters/openai.js';
 import { CostTracker } from './cost-tracker.js';
 import type { ModelPricing } from './pricing.js';
 import { bindReviewedEfforts } from './reasoning-wire.js';
@@ -676,6 +677,37 @@ describe('FallbackChain — ADR-0030 strip-on-failover', () => {
 
     const second = flaky.calls[1]?.messages.flatMap((m) => m.content) ?? [];
     expect(second.find((p) => p.type === 'tool_call')).toMatchObject({ signature: 'g' });
+  });
+
+  it('skips a known incompatible wire before key lookup and admits only the authorized fallback', async () => {
+    const keys: ProviderId[] = [];
+    const { options, trace } = makeOptions({
+      keyFor: (id) => {
+        keys.push(id);
+        return 'fixture';
+      },
+    });
+    const primary: FallbackPlanEntry = {
+      provider: createOpenAiAdapter({ fetch: () => Promise.reject(new Error('unexpected send')) }),
+      model: 'gpt-6.1-terra',
+      maxAttempts: 1,
+    };
+    const req: LlmRequest = {
+      ...userReq,
+      tools: [{ name: 'read_file', parameters: { type: 'object' } }],
+    };
+    await expect(new FallbackChain([primary], options).generate(req)).rejects.toMatchObject({
+      llmError: { kind: 'bad_request', code: 'tools_require_responses', retryable: false },
+    });
+    expect(keys).toEqual([]);
+    const backup = makeProvider({ id: 'anthropic', generate: resolves('ok') });
+    const result = await new FallbackChain(
+      [primary, entry(backup, 'claude-opus-4-8')],
+      options,
+    ).generate(req);
+    expect(result.content).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(keys).toEqual(['anthropic']);
+    expect(trace.filter((r) => r.outcome === 'skipped')).toHaveLength(2);
   });
 
   it('skips a MODEL the catalog says rejects tools, for free, even on a tool-capable provider (CR-51)', async () => {

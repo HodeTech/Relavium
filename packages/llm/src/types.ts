@@ -1,3 +1,4 @@
+import type { ProviderProtocol } from '@relavium/shared/provider-definition';
 import type { JSONSchema7 } from 'json-schema';
 import { z } from 'zod';
 
@@ -575,6 +576,8 @@ export interface LlmProvider {
    * must never withhold a capability a model actually has.
    */
   readonly customEndpoint?: boolean;
+  /** Exact official target verified by the adapter. Absence conveys no protocol evidence. */
+  readonly officialProtocol?: ProviderProtocol;
   generate(req: LlmRequest, key: string, options?: LlmInvocationOptions): Promise<LlmResult>;
   stream(req: LlmRequest, key: string, options?: LlmInvocationOptions): AsyncIterable<StreamChunk>;
   readonly supports: CapabilityFlags;

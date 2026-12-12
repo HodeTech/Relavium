@@ -107,6 +107,15 @@ accepted final wave evidence is tracked by the [closing register](../../roadmap/
 
 ## The core interface
 
+The optional `LlmProvider.officialProtocol` qualifies a transport restriction
+only when the adapter has established the exact official API base. Omission
+carries no proof either way. It is independent of host-level catalog authority
+and grants no capability. `toolProtocolRestriction` is shared by the adapter,
+candidate checks and host projection. It applies only to non-empty tool
+requests. A skip precedes credential lookup and transport and leaves the
+authorized fallback order intact. The fixed `tools_require_responses` error
+survives private-context redaction without upstream text.
+
 The interface in `packages/llm/src/types.ts` is deliberately small: a
 normalized request in, either a normalized result or a normalized chunk stream
 out.

@@ -1525,7 +1525,22 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
   // By HOST, not by "was a string passed": DeepSeek's own `api.deepseek.com` is official (it is our default), and
   // so is `https://api.openai.com/v1/` typed out by hand. See {@link endpointKindFor}.
   const endpoint: EndpointKind = endpointKindFor(providerId, deps.baseURL);
-  const catalogAuthority = { catalogAuthoritative: endpoint !== 'custom' };
+  // Host-level catalog authority is broader than proof of the exact official API base.
+  const api = new URL(baseURL);
+  const official =
+    providerId === 'openai' &&
+    api.origin === 'https://api.openai.com' &&
+    api.pathname.replace(/\/$/u, '') === '/v1' &&
+    !api.username &&
+    !api.password &&
+    !/[?#]/u.test(baseURL)
+      ? { officialProtocol: 'openai-chat' as const }
+      : {};
+  const catalogAuthority = {
+    catalogAuthoritative: endpoint !== 'custom',
+    provider: providerId,
+    ...official,
+  };
   // Host-qualified so two custom gateways never share learned param rejections (see `endpointScope`).
   const rejectionScope = endpointScope(endpoint, deps.baseURL);
   const createClient = (
@@ -1554,6 +1569,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
   return trackNativeInvocation({
     id: providerId,
     customEndpoint: endpoint === 'custom',
+    ...official,
     supports,
     async generate(
       req: LlmRequest,
