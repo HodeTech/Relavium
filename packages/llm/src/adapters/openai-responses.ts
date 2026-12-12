@@ -955,7 +955,8 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
               () => postProfiledRoute(binding, '/responses', body, active, output, options),
               () => result.terminal !== undefined,
               active,
-              ({ event, data }, emit) => {
+              ({ event, data }, emit, checkTailOnly) => {
+                if (checkTailOnly && result.terminal === undefined) return;
                 const frame = streamFrame.safeParse(decodeJson(data, binding.id));
                 if (result.terminal !== undefined) {
                   if (frame.success && (event === undefined || event === frame.data.type)) {
@@ -988,6 +989,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                       }
                     }
                   }
+                  if (checkTailOnly) return;
                   throw invalid(
                     binding.id,
                     'protocol',

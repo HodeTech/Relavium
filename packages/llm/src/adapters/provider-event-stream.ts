@@ -108,7 +108,11 @@ export async function* providerServerEvents(
   open: () => Promise<Response>,
   terminal: () => boolean,
   work: ProviderInvocationWork,
-  accept: (event: ProviderServerEvent, emit: (chunk: StreamChunk) => void) => void,
+  accept: (
+    event: ProviderServerEvent,
+    emit: (chunk: StreamChunk) => void,
+    checkTailOnly: boolean,
+  ) => void,
   maxFrameChars = MAX_FRAME_CHARS,
 ): AsyncGenerator<StreamChunk, void, unknown> {
   const batches = serverBatches(open, terminal, work.signal, maxFrameChars);
@@ -140,13 +144,22 @@ export async function* providerServerEvents(
     queued.length = 0;
   }
   for await (const batch of work.ownIterator(batches)) {
+    let fault: { cause: unknown } | undefined;
     try {
-      for (const event of batch) accept(event, emit);
+      for (const event of batch) {
+        try {
+          // Keep the first diagnosis. Later frames in this same read can
+          // only contradict a receipt already owned by this response.
+          accept(event, emit, fault !== undefined);
+        } catch (cause) {
+          fault ??= { cause };
+        }
+      }
     } catch (error) {
-      yield* flush();
-      throw error;
+      fault ??= { cause: error };
     }
     yield* flush();
+    if (fault !== undefined) throw fault.cause;
   }
 }
 

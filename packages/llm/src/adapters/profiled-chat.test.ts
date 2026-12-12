@@ -777,6 +777,7 @@ it.each([
   ['scoped', 257],
   ['conflict', 255],
   ['scoped-conflict', 256],
+  ['scoped-duplicate-conflict', 1],
   ['scoped-paid-break', 1],
   ['scoped-paid-abort', 0],
   ['partial', 0],
@@ -796,6 +797,7 @@ it.each([
       ...(exit === 'partial'
         ? [{ ...event({ content: 'hello' }), usage }, event({}, 'stop')]
         : [{ ...event({ content: 'hello' }, 'stop'), usage }]),
+      ...(exit === 'scoped-duplicate-conflict' ? [{ ...event({}, 'stop'), usage }] : []),
       ...(exit.endsWith('conflict')
         ? [
             {

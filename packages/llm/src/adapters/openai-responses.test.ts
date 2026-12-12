@@ -682,6 +682,7 @@ it.each([
   ['conflicting', 1],
   ['failed', 1],
   ['failed conflicting', 1],
+  ['duplicate conflicting', 1],
   ['other model', 1],
   ['delivered', 255],
   ['delivered', 256],
@@ -717,6 +718,7 @@ it.each([
         sequence_number,
       })),
       ...(kind === 'pending' ? [] : [terminal]),
+      ...(kind === 'duplicate conflicting' ? [terminal] : []),
       ...(kind.endsWith('conflicting')
         ? [
             {

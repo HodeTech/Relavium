@@ -527,7 +527,8 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               () => postProfiledRoute(binding, '/chat/completions', body, active, output, options),
               () => sawDone,
               active,
-              ({ data }, emit) => {
+              ({ data }, emit, checkTailOnly) => {
+                if (checkTailOnly && (finalUsage === undefined || data === '[DONE]')) return;
                 if (data === '[DONE]') {
                   if (sawDone || fold.stop === undefined)
                     throw routeCallError(
@@ -551,6 +552,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 fold.expectResponse(reply.id);
                 const choice = reply.choices[0];
                 if (
+                  checkTailOnly ||
                   sawDone ||
                   sawUsageFooter ||
                   (fold.stop !== undefined && choice !== undefined)
@@ -564,6 +566,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                         choice.message === undefined))
                   )
                     recordTerminalUsage(reply.usage, false);
+                  if (checkTailOnly) return;
                   throw routeCallError(
                     binding.id,
                     'protocol',
