@@ -778,6 +778,7 @@ export class AgentSession {
   #failedTurnAccounting:
     | {
         readonly engaged: boolean;
+        readonly deliveryUncertain?: true;
         readonly usage: { readonly input: number; readonly output: number };
         readonly observerFailure?: { readonly error: unknown };
         /** The settled tool history of the failed attempt, structure only (ADR-0119; a retained `ask_user` call also carries its question record, ADR-0133); `[]` means none dispatched. */
@@ -2814,6 +2815,7 @@ export class AgentSession {
     if (outcome.kind === 'succeeded') return outcome.result;
     this.#failedTurnAccounting = {
       engaged: outcome.engaged,
+      ...(outcome.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: outcome.usage,
       // ADR-0119: a failure before the first tool round never created a history, which means "none dispatched".
       toolHistory: outcome.toolHistory ?? [],
@@ -2848,6 +2850,7 @@ export class AgentSession {
         if (retry.kind === 'failed') {
           this.#failedTurnAccounting = {
             engaged: outcome.engaged || retry.engaged,
+            ...(retry.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
             usage,
             // Overflow recovery is only attempted before the first tool round (`recoverableOverflow` requires
             // `!turnCommitted`), so the first attempt dispatched nothing and the retry's list is the whole turn's. The
@@ -2920,6 +2923,9 @@ export class AgentSession {
     this.#deps.emit({
       type: 'session:turn_completed',
       stopReason,
+      ...(this.#failedTurnAccounting?.deliveryUncertain === true
+        ? { deliveryUncertain: true }
+        : {}),
       tokensUsed,
       ...(toolHistory === undefined ? {} : { toolHistory: [...toolHistory] }),
       ...(retained?.interruption === undefined ? {} : { interruption: retained.interruption }),

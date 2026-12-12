@@ -239,26 +239,21 @@ it('the installed OpenAI SDK late generate receipt retains its original ledger d
       return Promise.resolve(wire('fallback', 1));
     },
   });
-  const f = fixture(first, second, () => old.resolve(wire('late old answer', 7)));
+  const f = fixture(first, second);
   const running = captureAgentTurnOutcome(f.params);
   await until(() => oldCalls === 1);
   f.expire();
   const outcome = await running;
   const published = JSON.stringify(outcome);
+  expect(outcome).toMatchObject({ kind: 'failed', deliveryUncertain: true });
+  expect(f.fold.snapshot().coverage.unknownCalls).toBe(1);
+  old.resolve(wire('late old answer', 7));
   await f.join();
   expect(JSON.stringify(outcome)).toBe(published);
-  expect(outcome).toMatchObject({ kind: 'succeeded', result: { model: 'new', text: 'fallback' } });
   expect(oldCalls).toBe(1);
-  expect(fallbackCalls).toBe(1);
-  expect(
-    f.records.map((record) => [
-      record.model,
-      record.attemptNumber,
-      record.invocation?.chainAttempt,
-    ]),
-  ).toEqual([
-    ['new', 2, 2],
-    ['old', 1, 1],
+  expect(fallbackCalls).toBe(0);
+  expect(f.records).toMatchObject([
+    { model: 'old', attemptNumber: 1, invocation: { chainAttempt: 1 } },
   ]);
   expect(f.fold.snapshot().coverage.unknownCalls).toBe(0);
   expect(f.fold.retainedInvocations).toBe(0);

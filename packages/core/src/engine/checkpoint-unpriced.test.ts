@@ -269,3 +269,33 @@ describe('checkpoint price-gap compatibility (ADR-0104 / R10-MONEY-1)', () => {
     expect(state?.usageCoverage?.coverage).toEqual(legacyCoverage);
   });
 });
+
+it('keeps native and capped calls fenced across a restart until an exact disposition', () => {
+  const coverage = valid({ ...base(1), type: 'cost:coverage_started', basis: 'complete' });
+  const first = [started, coverage, pending(2, 1)];
+  expect(reconstructCheckpointState(first)?.unresolvedDispatches).toEqual(['agent']);
+  const common = {
+    ...base(3),
+    type: 'cost:usage_disposition' as const,
+    nodeId: 'agent',
+    model: 'model-without-rate',
+    invocation: invocation(1),
+  };
+  const incomplete = valid({
+    ...common,
+    disposition: {
+      kind: 'incomplete',
+      evidence: { kind: 'partial', known: { inputTokens: 1 }, reason: 'missing_fields' },
+    },
+  });
+  expect(reconstructCheckpointState([...first, incomplete])?.unresolvedDispatches).toEqual([
+    'agent',
+  ]);
+  const unsent = valid({ ...common, disposition: { kind: 'not_invoked', reason: 'cancelled' } });
+  expect(reconstructCheckpointState([...first, unsent])?.unresolvedDispatches).toBeUndefined();
+  const next = pending(3, 2);
+  const known = settled(4, { priced: false, invocation: invocation(2) });
+  expect(
+    reconstructCheckpointState([started, coverage, next, known])?.unresolvedDispatches,
+  ).toEqual(['agent']);
+});

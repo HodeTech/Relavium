@@ -43,7 +43,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function accounting(provider: LlmProvider) {
+function accounting(provider: LlmProvider, maxAttempts = 1) {
   const fold = new UsageCoverageFold();
   fold.start('complete');
   let ordinal = 0,
@@ -82,7 +82,7 @@ function accounting(provider: LlmProvider) {
     nodeId: 'review',
     messages: [],
     temperature: 0.7,
-    planEntries: [{ provider, model: 'repair-review-fixture', maxAttempts: 1 }],
+    planEntries: [{ provider, model: 'repair-review-fixture', maxAttempts }],
     chainCapabilities: {
       keyFor: () => 'offline',
       sleep: () => Promise.resolve(),
@@ -164,7 +164,7 @@ function nativeReply(repair: boolean) {
 
 it('actual custom SDK repair unknown survives both durable coverage and returned turn coverage', async () => {
   const native = nativeReply(true);
-  const h = accounting(native.provider);
+  const h = accounting(native.provider, 2);
   const result = await runAgentTurn(h.params);
   expect(native.calls()).toBe(2);
   expect(result.text).toBe('summary');

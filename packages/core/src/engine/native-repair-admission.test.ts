@@ -44,6 +44,7 @@ function fixture({
   pause = false,
   hold,
   fallback = false,
+  ambiguous = false,
 }: {
   custom?: boolean;
   cap?: number;
@@ -53,6 +54,7 @@ function fixture({
   pause?: boolean;
   hold?: 'admission' | 'pending';
   fallback?: boolean;
+  ambiguous?: boolean;
 } = {}) {
   const controller = new AbortController();
   let release!: () => void;
@@ -104,6 +106,7 @@ function fixture({
     maxRetries: 0,
     fetch: (_url, init) => {
       calls++;
+      if (ambiguous) return Promise.resolve(new Response('', { status: 503 }));
       if (typeof init?.body !== 'string') throw new Error('expected native JSON request');
       bodies.push(init.body);
       const sent: unknown = JSON.parse(init.body);
@@ -154,7 +157,7 @@ function fixture({
     temperature: 0.7,
     maxTokens: 10,
     planEntries: [
-      { provider, model, maxAttempts: 1 },
+      { provider, model, maxAttempts: 2 },
       ...(fallback ? [{ provider, model: 'native-repair-fallback', maxAttempts: 1 }] : []),
     ],
     chainCapabilities: {
@@ -384,9 +387,13 @@ it('a repair admission completing after a newer fallback settles cannot consume 
 });
 
 for (const custom of [false, true])
-  for (const cap of [10, 20])
-    it(`actual workflow persists native repair exposure (custom=${custom}, cap=${cap})`, async () => {
-      const h = fixture({ custom });
+  for (const { cap, ambiguous } of [
+    { cap: 10, ambiguous: false },
+    { cap: 20, ambiguous: false },
+    { cap: 30, ambiguous: true },
+  ])
+    it(`workflow persists native exposure (custom=${custom}, cap=${cap}, ambiguous=${ambiguous})`, async () => {
+      const h = fixture({ custom, ambiguous });
       const actualPrices = new Map([[model, { ...price, inputPerMtokMicrocents: 0 }]]);
       const store = new InMemoryRunStore(),
         host = createInMemoryHost({ store });
@@ -414,7 +421,15 @@ for (const custom of [false, true])
                 max_tokens: 10,
               },
             ],
-            nodes: [{ id: 'a', type: 'agent', agent_ref: 'a', prompt_template: 'hi' }],
+            nodes: [
+              {
+                id: 'a',
+                type: 'agent',
+                agent_ref: 'a',
+                prompt_template: 'hi',
+                ...(ambiguous ? { retry: { max: 3, backoff: 'linear', backoff_ms: 1 } } : {}),
+              },
+            ],
             edges: [],
           },
         }),
@@ -423,20 +438,20 @@ for (const custom of [false, true])
         workflow,
       });
       for await (const event of handle.events) expect(event.runId).toBe(handle.runId);
-      const blocked = custom && cap === 10;
+      const blocked = ambiguous || (custom && cap === 10);
       const events = store.eventsFor(handle.runId);
       expect(events.at(-1)?.type).toBe(blocked ? 'run:failed' : 'run:completed');
       expect(h.calls()).toBe(blocked ? 1 : 2);
       const cp = await host.checkpointer.load(handle.runId);
       expect(cp?.cumulativeCostMicrocents).toBe(0);
-      expect(cp?.conservativeCostMicrocents).toBe(custom ? 10 : 0);
+      expect(cp?.conservativeCostMicrocents).toBe(custom || ambiguous ? 10 : 0);
       expect(cp?.usageCoverage?.coverage).toEqual({
         unverified: false,
         pendingInvocations: 0,
-        unknownCalls: custom ? 1 : 0,
+        unknownCalls: custom || ambiguous ? 1 : 0,
       });
       expect(events.filter((event) => event.type === 'budget:estimate_committed')).toHaveLength(
-        custom ? 1 : 0,
+        custom || ambiguous ? 1 : 0,
       );
       expect(await handle.depart()).toMatchObject({ moneyDurability: 'durable' });
     });

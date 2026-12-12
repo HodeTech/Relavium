@@ -46,6 +46,7 @@ import type {
 import {
   CostTracker,
   FallbackChain,
+  ModelInteraction,
   LlmProviderError,
   estimateRequestTokens,
   makeLlmError,
@@ -833,7 +834,7 @@ async function streamOneTurn(
     }
     if (chunk.type === 'stop') stopReason = chunk.stopReason;
   }
-  return { content: accumulatorToContent(acc), stopReason };
+  return { content: chain.orderedAssistantParts(accumulatorToContent(acc)), stopReason };
 }
 
 function observeStreamChunk(chunk: StreamChunk, usage: TurnUsageAccumulator): void {
@@ -1150,7 +1151,15 @@ export function contextOverflowMessage(
  *   exists to remove, with only ADR-0080's effect journal standing between it and a duplicated side effect.
  */
 export function foldRetryable(error: LlmError, turnCommitted = false): boolean {
-  return error.retryable && error.contentCommitted !== true && !turnCommitted;
+  return (
+    error.retryable &&
+    error.code !== 'outcome_unknown' &&
+    error.code !== 'protocol_invalid' &&
+    error.code !== 'route_spend_uncertain' &&
+    error.code !== 'quota_exhausted' &&
+    error.contentCommitted !== true &&
+    !turnCommitted
+  );
 }
 
 /** Fold a single stream chunk into the accumulator, emitting `agent:token` for visible text deltas. */
@@ -2130,6 +2139,7 @@ export type CapturedAgentTurnOutcome =
       readonly kind: 'failed';
       readonly error: unknown;
       readonly failureOrigin: 'observer' | 'turn';
+      readonly deliveryUncertain?: true;
       readonly overflowEntry?: FallbackPlanEntry;
       readonly engaged: boolean;
       readonly usage: { readonly input: number; readonly output: number };
@@ -2345,6 +2355,7 @@ export async function captureAgentTurnOutcome(
           ? 'observer'
           : 'turn',
       engaged: acc.engaged,
+      ...(acc.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: knownUsage,
       ...(acc.toolHistory === undefined ? {} : { toolHistory: [...acc.toolHistory] }),
       ...(acc.toolHistory !== undefined && uncertainHistories.has(acc.toolHistory)
@@ -2408,6 +2419,7 @@ function attachPublicTurnAccounting(
 
 /** The one canonical per-turn accounting accumulator, independent of failure classification. */
 interface TurnUsageAccumulator {
+  deliveryUncertain?: true;
   unknownCalls?: number;
   input: number;
   output: number;
@@ -2563,6 +2575,7 @@ async function driveAgentTurn(
     // the next entry's streamed tokens would be mis-attributed to a provider that never ran.
     if (record.outcome === 'skipped') return;
     const lateReceipt = record.receiptFinal === true;
+    if (!lateReceipt && record.deliveryUncertain === true) usage.deliveryUncertain = true;
     const receipt =
       lateReceipt && record.preAttemptInfo !== undefined
         ? pendingReceipts.get(record.preAttemptInfo)
@@ -2587,6 +2600,8 @@ async function driveAgentTurn(
       record.outcome === 'failed' &&
       !record.contentReceived &&
       evidence.kind === 'missing' &&
+      record.error?.code !== 'outcome_unknown' &&
+      record.error?.code !== 'protocol_invalid' &&
       ((!record.customEndpoint &&
         (record.error?.kind === 'context_overflow' ||
           (status !== undefined && PRE_CONTENT_REFUSAL_STATUSES.has(status)))) ||
@@ -2830,7 +2845,9 @@ async function driveAgentTurn(
   };
 
   const catalogDraft = params.singleResponse === true ? undefined : params.singleResponse;
+  const interaction = new ModelInteraction();
   const chain = new FallbackChain([...params.planEntries], {
+    interaction,
     ...params.chainCapabilities,
     ...(catalogDraft === undefined && params.captureToolAdvertisement === undefined
       ? {}
@@ -2914,7 +2931,7 @@ async function driveAgentTurn(
     ...(preEgress === undefined && params.money === undefined
       ? {}
       : {
-          preAttempt: async (info: PreAttemptInfo) => {
+          preAttempt: async (info: PreAttemptInfo, selected: LlmRequest) => {
             delete usage.preAttemptFailure;
             const currentRound = round;
             const slot: AdmissionSlot = {
@@ -2947,7 +2964,13 @@ async function driveAgentTurn(
               }
               // This is the only admitting boundary. Re-check after the governor await and release any newly
               // acquired lease before propagating a cancellation during warning durability/admission.
-              const { request, inputTokensEstimate } = currentRound;
+              const { request } = currentRound;
+              // The fallback may have removed signed parts or rematerialized media for this
+              // recipient. Measure exactly those messages, retaining the plan-wide allowance.
+              const inputTokensEstimate =
+                selected.messages === request.messages
+                  ? currentRound.inputTokensEstimate
+                  : estimateOwnedInput(selected);
               const nextAdmission = await preEgress({
                 ...info,
                 route: 'text',
@@ -3210,6 +3233,7 @@ async function driveAgentTurn(
   } finally {
     // An iterator consumer/fold/event sink can throw before FallbackChain emits its record. The provider may
     // already have received work, so close that half-open admission conservatively rather than freeing capacity.
+    interaction.close();
     settleUnreportedAttemptAdmission(primaryFailure);
   }
 }

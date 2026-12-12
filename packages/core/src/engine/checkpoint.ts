@@ -121,6 +121,8 @@ export interface CheckpointState {
   readonly usageCoverage?: UsageCoverageSnapshot;
   /** Unfinished vertices whose prior provider-managed calls cannot safely be repeated. */
   readonly providerManagedDispatches?: readonly string[];
+  /** Incomplete or unacknowledged provider calls on an unfinished node (ADR-0211). */
+  readonly unresolvedDispatches?: readonly string[];
   readonly schemaVersion: number;
   readonly runStatus: RunStatus;
   /** The surrogate `workflows.id` UUID from `run:started` — resume refuses a different workflow (identity guard). */
@@ -490,6 +492,7 @@ export function createCheckpointReconstructor(): {
 } {
   const coverage = new UsageCoverageFold();
   const providerManagedByNode = new Map<string, Set<string>>();
+  const unresolvedByNode = new Map<string, Set<string>>();
   const acc: ReconAccumulator = {
     started: false,
     runId: '',
@@ -526,24 +529,31 @@ export function createCheckpointReconstructor(): {
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
     coverage.apply(event);
-    if (event.type === 'cost:usage_pending' && event.providerManaged === true) {
+    if (event.type === 'cost:usage_pending') {
       const key = JSON.stringify([event.invocation.producerId, event.invocation.ordinal]);
-      const attempts = providerManagedByNode.get(event.nodeId) ?? new Set<string>();
+      const pending = event.providerManaged === true ? providerManagedByNode : unresolvedByNode;
+      const attempts = pending.get(event.nodeId) ?? new Set<string>();
       attempts.add(key);
-      providerManagedByNode.set(event.nodeId, attempts);
+      pending.set(event.nodeId, attempts);
     } else if (
       event.type === 'cost:usage_disposition' &&
       (event.disposition.kind === 'not_invoked' || event.disposition.kind === 'official_refusal')
     ) {
-      const attempts = providerManagedByNode.get(event.nodeId);
-      attempts?.delete(JSON.stringify([event.invocation.producerId, event.invocation.ordinal]));
-      if (attempts?.size === 0) providerManagedByNode.delete(event.nodeId);
+      // A charge acknowledges money, not delivery of a result. Restarting a paid
+      // node after settlement but before its durable terminal would pay twice.
+      const key = JSON.stringify([event.invocation.producerId, event.invocation.ordinal]);
+      for (const pending of [unresolvedByNode, providerManagedByNode]) {
+        const attempts = pending.get(event.nodeId);
+        attempts?.delete(key);
+        if (attempts?.size === 0) pending.delete(event.nodeId);
+      }
     } else if (
       event.type === 'node:completed' ||
       event.type === 'node:failed' ||
       event.type === 'node:skipped'
     ) {
       providerManagedByNode.delete(event.nodeId);
+      unresolvedByNode.delete(event.nodeId);
     }
     acc.lastSequenceNumber = Math.max(acc.lastSequenceNumber, event.sequenceNumber);
     if (event.type === 'cost:updated') {
@@ -636,6 +646,9 @@ export function createCheckpointReconstructor(): {
       .map(([id]) => id);
     return {
       usageCoverage: coverage.snapshot(),
+      ...(unresolvedByNode.size === 0
+        ? {}
+        : { unresolvedDispatches: [...unresolvedByNode.keys()] }),
       ...(providerManagedByNode.size === 0
         ? {}
         : { providerManagedDispatches: [...providerManagedByNode.keys()] }),

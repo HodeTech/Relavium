@@ -3441,7 +3441,7 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
     },
   );
 
-  it('prices pre-strip input for every fallback and recomputes after the tool loop', async () => {
+  it('prices the exact prepared input for every fallback and recomputes after the tool loop', async () => {
     const original: LlmMessage[] = [
       {
         role: 'assistant',
@@ -3503,8 +3503,8 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
     const expected = estimateRequestTokens({ system: '', messages: original });
     expect(seen.map((info) => info.provider)).toEqual(['anthropic', 'openai', 'anthropic']);
     expect(seen[0]?.inputTokensEstimate).toBe(expected);
-    expect(seen[1]?.inputTokensEstimate).toBe(expected);
-    expect(seen[2]?.inputTokensEstimate).toBeGreaterThan(expected);
+    expect(seen.map(({ inputTokensEstimate }) => inputTokensEstimate)).toEqual(dispatched);
+    expect(seen[2]?.inputTokensEstimate).toBeGreaterThan(dispatched[1] ?? 0);
     const fallbackRequest = fallbackCalls[0];
     const continuationRequest = primaryCalls[1];
     if (fallbackRequest === undefined || continuationRequest === undefined)

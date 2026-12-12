@@ -1717,6 +1717,23 @@ class RunExecution {
    */
   async #effectResumeGateOrFail(): Promise<boolean> {
     if (this.#failure !== undefined || this.#cancelling || this.#abort.signal.aborted) return false;
+    const cp = this.#checkpoint;
+    const needsGeneration = (nodeId: string): boolean =>
+      !cp?.pendingMediaJobs.some((job) => job.nodeId === nodeId);
+    if (
+      cp?.unresolvedDispatches?.some(needsGeneration) === true ||
+      cp?.providerManagedDispatches?.some(needsGeneration) === true
+    ) {
+      this.#failure = {
+        error: {
+          code: 'provider_unavailable',
+          message:
+            'A previous provider request may have run. Check its usage before starting a new run.',
+          retryable: false,
+        },
+      };
+      return false;
+    }
     if (this.#effectResume === undefined) return true;
     let blocking: readonly UnresolvedEffect[];
     try {
