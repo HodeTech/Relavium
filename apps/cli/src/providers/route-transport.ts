@@ -42,6 +42,9 @@ interface ProviderRouteTransport {
 export const PROVIDER_ROUTE_DEADLINE_MS = 120_000;
 const IDLE_MS = 15_000;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+// Only the Responses SSE profile repeats generated text in terminal events. Its event
+// envelopes count against the streamed byte limit too, even when deltas are very short.
+const MAX_RESPONSES_STREAM_BYTES = 64 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_ROUTE_CONCURRENCY = 8;
 const activeRoutes = new Map<string, number>();
@@ -203,6 +206,11 @@ export function createProviderRouteTransport(
     deadlineMs: withinLimit(PROVIDER_ROUTE_DEADLINE_MS, input.limits?.deadlineMs),
     idleMs: withinLimit(IDLE_MS, input.limits?.idleMs),
     maxBytes: withinLimit(MAX_RESPONSE_BYTES, input.limits?.maxBytes),
+    ...(input.operations.length === 1 &&
+    input.operations[0]?.method === 'POST' &&
+    input.operations[0].path === '/responses'
+      ? { maxEventStreamBytes: withinLimit(MAX_RESPONSES_STREAM_BYTES, input.limits?.maxBytes) }
+      : {}),
     maxRequestBytes: withinLimit(MAX_REQUEST_BYTES, input.limits?.maxRequestBytes),
     headersForConnection: async (request, signal, protectResponseCredential) => {
       await assertCurrent(signal);

@@ -69,6 +69,7 @@ export interface ProviderFetchPolicy {
   readonly deadlineMs: number;
   readonly idleMs: number;
   readonly maxBytes: number;
+  readonly maxEventStreamBytes?: number;
   readonly maxRequestBytes: number;
   readonly headersForConnection: (
     request: HopRequest,
@@ -303,9 +304,15 @@ function toResponse(
       hop.dispose();
       return new Response(null, { status: hop.status, headers });
     }
-    if (policy !== undefined && Number(headers.get('content-length')) > policy.maxBytes)
+    const bodyPolicy =
+      policy?.maxEventStreamBytes !== undefined &&
+      hop.status === 200 &&
+      headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream'
+        ? { ...policy, maxBytes: policy.maxEventStreamBytes }
+        : policy;
+    if (bodyPolicy !== undefined && Number(headers.get('content-length')) > bodyPolicy.maxBytes)
       throw new SafeEgressError('too_large', 'the provider response exceeds the configured limit');
-    prepared = hopBodyToStream(hop, work, signal, policy);
+    prepared = hopBodyToStream(hop, work, signal, bodyPolicy);
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (err) {
     prepared?.close();
