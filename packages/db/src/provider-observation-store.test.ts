@@ -1,76 +1,238 @@
-import { createClient, runMigrations } from './client.js';
-import { createProviderDraftStore } from './provider-draft-store.js';
-import { createProviderObservationStore } from './provider-observation-store.js';
-import { operatorProviderIdentities } from './schema.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { expect, it } from 'vitest';
 
-it('orders refresh status and complete model snapshots independently', () => {
-  const opened = createClient();
+import { createClient, runMigrations } from './client.js';
+import { createProviderDraftStore } from './provider-draft-store.js';
+import {
+  createProviderObservationStore,
+  readCompleteProviderModelObservation,
+} from './provider-observation-store.js';
+import { ProviderDraftStorageError } from './provider-registry-error.js';
+import {
+  operatorProviderIdentities,
+  providerDiscoveryRefreshes,
+  providerModelObservations,
+} from './schema.js';
+
+const key = {
+  providerUuid: '78c95cd2-52f3-4493-988f-f083c99cdb51',
+  routeId: 'default',
+  approvalRevision: 1,
+  bindingRevision: 7,
+};
+const active = () => undefined;
+const complete = (start: number, checkedAt: number, id: string) => ({
+  status: 'complete' as const,
+  start,
+  checkedAt,
+  models: [{ id, contextTokens: 1024, capabilities: {} }],
+});
+
+function fixture(path?: string) {
+  const opened = createClient(path);
+  runMigrations(opened.db);
+  const id = 'discovery-fixture';
+  expect(
+    createProviderDraftStore(opened.db).stage({
+      schema_version: 1,
+      id,
+      name: 'Fixture',
+      protocol: 'openai-chat',
+      base_url: 'https://fixture.example.com/v1',
+      auth: { mode: 'bearer' },
+    }),
+  ).toMatchObject({ kind: 'created' });
+  opened.db
+    .insert(operatorProviderIdentities)
+    .values({ id: key.providerUuid, providerSlug: id, createdAt: 1 })
+    .run();
+  return { ...opened, store: createProviderObservationStore(opened.db) };
+}
+
+it('orders starts across connections independently of the clock and reverse completion', () => {
+  const root = mkdtempSync(join(tmpdir(), 'relavium-observation-'));
+  const path = join(root, 'history.db');
+  const first = fixture(path);
+  const second = createClient(path);
   try {
-    runMigrations(opened.db);
-    const id = 'discovery-fixture';
-    const providerUuid = '78c95cd2-52f3-4493-988f-f083c99cdb51';
+    const peer = createProviderObservationStore(second.db);
+    const stale = first.store.start(key, active);
+    const success = peer.start(key, active);
+    const failed = first.store.start(key, active);
+    expect([stale, success, failed]).toEqual([1, 2, 3]);
+    expect(peer.load(key)).toBeUndefined();
     expect(
-      createProviderDraftStore(opened.db).stage({
-        schema_version: 1,
-        id,
-        name: 'Fixture',
-        protocol: 'openai-chat',
-        base_url: 'https://fixture.example.com/v1',
-        auth: { mode: 'bearer' },
-      }),
-    ).toMatchObject({ kind: 'created' });
-    opened.db
-      .insert(operatorProviderIdentities)
-      .values({ id: providerUuid, providerSlug: id, createdAt: 1 })
-      .run();
-    const store = createProviderObservationStore(opened.db);
-    const key = { providerUuid, routeId: 'default', approvalRevision: 1, bindingRevision: 7 };
-    expect(
-      store.record(
+      first.store.record(
         key,
         {
           status: 'partial',
-          checkedAt: 200,
+          start: failed,
+          checkedAt: 100,
           reason: 'invalid_response',
           models: [{ id: 'Partial', capabilities: {} }],
         },
-        () => undefined,
+        active,
       ),
     ).toBe('stored');
     expect(
-      store.record(
+      peer.record(
         key,
         {
-          status: 'complete',
-          checkedAt: 100,
+          ...complete(success, 100, 'LastComplete'),
           finishedAt: 240,
-          models: [{ id: 'LastComplete', contextTokens: 1024, capabilities: {} }],
         },
-        () => undefined,
+        active,
       ),
     ).toBe('stored');
-    expect(
-      store.record(
-        key,
-        {
-          status: 'complete',
-          checkedAt: 90,
-          models: [{ id: 'Superseded', capabilities: {} }],
-        },
-        () => undefined,
-      ),
-    ).toBe('superseded');
-    expect(store.load(key)).toMatchObject({
+    expect(first.store.record(key, complete(stale, 300, 'Superseded'), active)).toBe('superseded');
+    expect(first.store.load(key)).toMatchObject({
       refresh: {
-        checkedAt: 200,
+        checkedAt: 100,
         status: 'partial',
+        lastAttempt: failed,
+        lastComplete: success,
         lastCompleteAt: 100,
         lastCompleteFinishedAt: 240,
+        coverage: 'inventory',
+        listScope: 'route-models',
+        formatVersion: 1,
       },
       models: [{ id: 'LastComplete', contextTokens: 1024 }],
     });
+    const newer = peer.start(key, active);
+    expect(peer.record(key, { ...complete(newer, 50, 'Empty'), models: [] }, active)).toBe(
+      'stored',
+    );
+    expect(first.store.load(key)).toMatchObject({
+      refresh: { lastComplete: newer, lastAttempt: newer, lastCompleteAt: 50 },
+      models: [],
+    });
+    expect(first.store.start({ ...key, bindingRevision: 8 }, active)).toBe(1);
+    expect(first.store.start({ ...key, approvalRevision: 2 }, active)).toBe(1);
+    expect(first.store.start({ ...key, routeId: 'other' }, active)).toBe(1);
   } finally {
-    opened.sqlite.close();
+    first.sqlite.close();
+    second.sqlite.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('preserves a legacy filtered list through a failed refresh and fences predecessor writes', () => {
+  const { db, store, sqlite } = fixture();
+  try {
+    const prior = { ...key, checkedAt: 400, lastCompleteAt: 400, status: 'complete' as const };
+    db.insert(providerDiscoveryRefreshes).values(prior).run();
+    const model = {
+      ...key,
+      modelId: 'A',
+      observationJson: JSON.stringify(complete(1, 400, 'A').models[0]),
+    };
+    db.insert(providerModelObservations).values(model).run();
+    expect(store.header(key)).toMatchObject({ coverage: 'legacy-filtered', lastComplete: 0 });
+    const write = sqlite.prepare('UPDATE provider_discovery_refreshes SET checked_at = 501');
+    const first = store.start(key, active);
+    store.record(
+      key,
+      { start: first, checkedAt: 100, status: 'failed', reason: 'deadline', models: [] },
+      active,
+    );
+    expect(
+      store.readSnapshot((tx) => readCompleteProviderModelObservation(tx, key, 'B')),
+    ).toMatchObject({
+      refresh: { coverage: 'legacy-filtered', status: 'failed', lastCompleteAt: 400 },
+      model: undefined,
+    });
+    expect(store.load(key)?.models).toMatchObject([{ id: 'A', contextTokens: 1024 }]);
+    const next = store.start(key, active);
+    store.record(key, complete(next, 200, 'B'), active);
+    const guarded = 'Ordered provider discovery requires a compatible writer';
+    expect(() => write.run()).toThrow(guarded);
+    expect(() => sqlite.exec('DELETE FROM provider_discovery_refreshes')).toThrow(guarded);
+    expect(() => sqlite.exec('DELETE FROM provider_model_observations')).toThrow(guarded);
+    expect(() => sqlite.exec("UPDATE provider_model_observations SET model_id='B2'")).toThrow(
+      guarded,
+    );
+    expect(() =>
+      sqlite.exec(
+        'INSERT OR REPLACE INTO provider_discovery_refreshes SELECT * FROM provider_discovery_refreshes',
+      ),
+    ).toThrow(guarded);
+    expect(() =>
+      sqlite.exec(
+        'INSERT OR REPLACE INTO provider_model_observations SELECT * FROM provider_model_observations',
+      ),
+    ).toThrow(guarded);
+    expect(store.load(key)).toMatchObject({
+      refresh: { coverage: 'inventory', lastComplete: 2 },
+      models: [{ id: 'B' }],
+    });
+    expect(db.select().from(providerModelObservations).all()).toMatchObject([{ modelId: 'B' }]);
+  } finally {
+    sqlite.close();
+  }
+});
+
+it('rolls back the header, inventory and guard on retirement, and rejects unallocated starts', () => {
+  const { store, sqlite } = fixture();
+  try {
+    const retired = () => {
+      throw new ProviderDraftStorageError();
+    };
+    expect(() => store.start(key, retired)).toThrow(ProviderDraftStorageError);
+    const initial = store.start(key, active);
+    expect(initial).toBe(1);
+    store.record(key, complete(initial, 1, 'A'), active);
+    const second = store.start(key, active);
+    const previous = store.load(key);
+    expect(() => store.record(key, complete(second + 1, 2, 'B'), active)).toThrow(
+      ProviderDraftStorageError,
+    );
+    expect(() => store.record(key, complete(second, 2, 'B'), retired)).toThrow(
+      ProviderDraftStorageError,
+    );
+    let checked = 0;
+    expect(() =>
+      store.record(key, complete(second, 2, 'B'), () => {
+        if (++checked === 2) retired();
+      }),
+    ).toThrow(ProviderDraftStorageError);
+    expect(store.load(key)).toEqual(previous);
+    expect(() => sqlite.exec('DELETE FROM provider_model_observations')).toThrow(
+      'compatible writer',
+    );
+    expect(store.start(key, active)).toBe(3);
+  } finally {
+    sqlite.close();
+  }
+});
+
+it('reads a pre-order inventory conservatively and refuses writes with incomplete fencing', () => {
+  const { db, store, sqlite } = fixture();
+  try {
+    db.insert(providerDiscoveryRefreshes)
+      .values({
+        ...key,
+        checkedAt: 100,
+        lastCompleteAt: 100,
+        status: 'complete',
+      })
+      .run();
+    const start = store.start(key, active);
+    sqlite.exec('DROP TRIGGER provider_model_observations_admission_delete');
+    expect(() => store.record(key, complete(start, 200, 'B'), active)).toThrow(
+      ProviderDraftStorageError,
+    );
+    expect(() => store.start(key, active)).toThrow(ProviderDraftStorageError);
+    sqlite.exec('DROP TABLE provider_discovery_order');
+    expect(store.load(key)).toMatchObject({
+      refresh: { coverage: 'legacy-filtered', lastCompleteAt: 100, formatVersion: 0 },
+      models: [],
+    });
+    expect(() => store.assertAvailable()).toThrow(ProviderDraftStorageError);
+  } finally {
+    sqlite.close();
   }
 });

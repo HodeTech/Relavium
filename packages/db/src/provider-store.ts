@@ -25,6 +25,8 @@ export interface ProviderRecord {
   readonly baseUrl: string;
   /** The OS-keychain `account` holding this provider's key, or `undefined` when no key is set. NEVER the key. */
   readonly apiKeyKeychainRef?: string;
+  /** Local native key publication order. Zero predates tracking. Never proof of a remote account. */
+  readonly nativeBindingRevision?: number;
   /** Sensitive legacy data for trusted readers only; never consumed as HTTP headers or publicly projected. */
   readonly defaultHeaders: Record<string, string>;
   /** The provider's protocol `kind` (ADR-0065 §5) — a custom OpenAI-compatible `base_url` reuses it. `undefined`
@@ -161,6 +163,8 @@ function coerceProviderKind(value: string | null): ProviderKind | undefined {
 }
 
 function fromRow(row: LlmProviderRow): ProviderRecord {
+  if (!Number.isSafeInteger(row.nativeBindingRevision) || row.nativeBindingRevision < 0)
+    throw new TypeError('Stored native binding revision is invalid.');
   const kind = coerceProviderKind(row.kind);
   return {
     id: row.id,
@@ -168,6 +172,7 @@ function fromRow(row: LlmProviderRow): ProviderRecord {
     displayName: row.displayName,
     baseUrl: row.baseUrl,
     ...(row.apiKeyKeychainRef === null ? {} : { apiKeyKeychainRef: row.apiKeyKeychainRef }),
+    nativeBindingRevision: row.nativeBindingRevision,
     defaultHeaders: parseStringRecord(row.defaultHeaders),
     ...(kind === undefined ? {} : { kind }),
     ...(row.pricingReferenceUrl === null ? {} : { pricingReferenceUrl: row.pricingReferenceUrl }),

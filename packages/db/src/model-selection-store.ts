@@ -1,0 +1,183 @@
+import { createHash } from 'node:crypto';
+import {
+  canonicalJson,
+  LocalModelSelectionSchema,
+  type LocalModelSelection,
+} from '@relavium/shared';
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import type { Db, TxDb } from './client.js';
+import {
+  agentSessions,
+  sessionMessages,
+  localModelSelections as selections,
+  projectChatModelDefaults,
+} from './schema.js';
+import { withOwnedSqlite } from './storage-failure-facts.js';
+
+type Scope = LocalModelSelection['scope'];
+type Owner = Readonly<{ scope: Scope; ownerId: string }>;
+type Choice = Readonly<{ revision: number; selection: LocalModelSelection | null }>;
+const maxBytes = 1024 * 1024;
+
+export class ModelSelectionError extends Error {
+  constructor(readonly reason: 'invalid' | 'stale' | 'unavailable') {
+    super('The saved model selection needs review.');
+    this.name = 'ModelSelectionError';
+  }
+}
+
+function key({ scope, ownerId }: Owner) {
+  if (
+    ownerId.length === 0 ||
+    ownerId.length > 512 ||
+    (scope !== 'session' && !/^[0-9a-f]{64}$/u.test(ownerId))
+  )
+    throw new ModelSelectionError('invalid');
+  return and(eq(selections.scope, scope), eq(selections.ownerId, ownerId));
+}
+
+function validate(scope: Scope, data: unknown): LocalModelSelection {
+  const parsed = LocalModelSelectionSchema.safeParse(data);
+  if (!parsed.success || parsed.data.scope !== scope) throw new ModelSelectionError('invalid');
+  return parsed.data;
+}
+
+function read(db: Db | TxDb, owner: Owner): Choice {
+  if (
+    db.get(
+      sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_model_selections'`,
+    ) === undefined
+  )
+    return { revision: 0, selection: null };
+  const row = db
+    .select({
+      revision: selections.revision,
+      writing: selections.writing,
+      size: sql<number | null>`length(CAST(${selections.value} as BLOB))`,
+      value: sql<
+        string | null
+      >`CASE WHEN length(CAST(${selections.value} as BLOB))<=${maxBytes} THEN ${selections.value} END`,
+    })
+    .from(selections)
+    .where(key(owner))
+    .get();
+  if (row === undefined) return { revision: 0, selection: null };
+  if (row.writing || !Number.isSafeInteger(row.revision) || row.revision < 1)
+    throw new ModelSelectionError('invalid');
+  if (row.size === null && owner.scope !== 'session')
+    return { revision: row.revision, selection: null };
+  if (row.value === null) throw new ModelSelectionError('invalid');
+  try {
+    const selection = validate(owner.scope, JSON.parse(row.value));
+    if (canonicalJson(selection) !== row.value) throw new ModelSelectionError('invalid');
+    return { revision: row.revision, selection };
+  } catch {
+    throw new ModelSelectionError('invalid');
+  }
+}
+
+function persist(
+  tx: TxDb,
+  owner: Owner,
+  expected: number,
+  input: LocalModelSelection | null,
+): Choice {
+  const current = read(tx, owner);
+  if (current.revision !== expected || !Number.isSafeInteger(expected + 1))
+    throw new ModelSelectionError('stale');
+  if (input === null && owner.scope === 'session') throw new ModelSelectionError('invalid');
+  const selection = input === null ? null : validate(owner.scope, input);
+  const value = selection === null ? null : canonicalJson(selection);
+  if (value !== null && Buffer.byteLength(value, 'utf8') > maxBytes)
+    throw new ModelSelectionError('invalid');
+  const revision = expected + 1;
+  if (expected === 0)
+    tx.insert(selections)
+      .values({ scope: owner.scope, ownerId: owner.ownerId, revision, value })
+      .run();
+  else if (
+    tx
+      .update(selections)
+      .set({ revision, value })
+      .where(and(key(owner), eq(selections.revision, expected)))
+      .run().changes !== 1
+  )
+    throw new ModelSelectionError('stale');
+  return { revision, selection };
+}
+
+/** A predecessor row has no generation. Compare all of its persisted facts at conversion. */
+function snapshotToken(db: Db | TxDb, row: typeof agentSessions.$inferSelect): string {
+  const transcript = db
+    .select({
+      count: sql<number>`count(*)`,
+      last: sql<number | null>`max(${sessionMessages.sequenceNumber})`,
+    })
+    .from(sessionMessages)
+    .where(eq(sessionMessages.sessionId, row.id))
+    .get();
+  return createHash('sha256').update(canonicalJson({ row, transcript })).digest('hex');
+}
+
+function legacySession(db: Db | TxDb, ownerId: string) {
+  const row = db
+    .select()
+    .from(agentSessions)
+    .where(and(eq(agentSessions.id, ownerId), isNull(agentSessions.deletedAt)))
+    .get();
+  if (row === undefined || row.agentSnapshot === null || row.status === 'active')
+    throw new ModelSelectionError('unavailable');
+  return row;
+}
+
+/** Storage mechanism only. Product writers remain off until each consumer is qualified. */
+export function createModelSelectionStore(db: Db) {
+  const transaction = <T>(operation: (tx: TxDb) => T) =>
+    withOwnedSqlite(() => db.transaction(operation, { behavior: 'immediate' }));
+  return {
+    read: (owner: Owner) => withOwnedSqlite(() => read(db, owner)),
+    legacyToken: (sessionId: string) =>
+      withOwnedSqlite(() => snapshotToken(db, legacySession(db, sessionId))),
+    adoptSession: (
+      sessionId: string,
+      token: string,
+      selection: Extract<LocalModelSelection, { scope: 'session' }>,
+    ) =>
+      transaction((tx) => {
+        const original = legacySession(tx, sessionId);
+        if (
+          snapshotToken(tx, original) !== token ||
+          original.agentSnapshot === null ||
+          canonicalJson(JSON.parse(original.agentSnapshot) as unknown) !==
+            canonicalJson(selection.agent)
+        )
+          throw new ModelSelectionError('stale');
+        const owner = { scope: 'session', ownerId: sessionId } as const;
+        if (
+          tx
+            .update(agentSessions)
+            .set({ agentSnapshot: null })
+            .where(eq(agentSessions.id, sessionId))
+            .run().changes !== 1
+        )
+          throw new ModelSelectionError('stale');
+        return persist(tx, owner, 0, selection);
+      }),
+    compareAndSet: (owner: Owner, expected: number, input: LocalModelSelection | null) =>
+      transaction((tx) => {
+        if (owner.scope === 'session' && expected === 0)
+          throw new ModelSelectionError('unavailable');
+        if (
+          owner.scope === 'project' &&
+          expected === 0 &&
+          tx
+            .select({ key: projectChatModelDefaults.projectKey })
+            .from(projectChatModelDefaults)
+            .where(eq(projectChatModelDefaults.projectKey, owner.ownerId))
+            .get() !== undefined
+        )
+          throw new ModelSelectionError('unavailable');
+        return persist(tx, owner, expected, input);
+      }),
+  };
+}

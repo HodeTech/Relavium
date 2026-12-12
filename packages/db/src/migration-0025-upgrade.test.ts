@@ -64,7 +64,7 @@ it('preserves the previous session and enables bounded, closed approval measurem
       )
       .run();
     const sessionTriggers = client.sqlite.prepare(
-      "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'session_messages' ORDER BY name",
+      "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'session_messages' AND name NOT IN ('session_messages_admission_insert','session_messages_admission_update','session_messages_admission_delete') ORDER BY name",
     );
     const oldTriggers = sessionTriggers.all();
     expect(oldTriggers).toHaveLength(3);

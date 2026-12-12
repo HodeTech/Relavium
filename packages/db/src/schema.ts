@@ -101,6 +101,8 @@ export const llmProviders = sqliteTable(
     baseUrl: text('base_url').notNull(),
     // keychain `account` identifier — NEVER the key itself (ADR-0006).
     apiKeyKeychainRef: text('api_key_keychain_ref'),
+    // Local publication counter, including writes by older clients to the same account (0053).
+    nativeBindingRevision: integer('native_binding_revision').notNull().default(0),
     defaultHeaders: jsonText('default_headers').notNull().default('{}'),
     // ADR-0065 §5: the provider's protocol `kind` (a custom OpenAI-compatible `base_url` reuses it) + a pricing
     // page `pricing_reference_url` (a UX pointer for user-supplied pricing, S10). Both NULLABLE — populated for
@@ -201,6 +203,91 @@ export const providerRouteApprovals = sqliteTable(
     check(
       'provider_route_approvals_authority_bytes',
       sql`length(CAST(${t.authorityJson} AS BLOB)) <= 1024`,
+    ),
+  ],
+);
+
+/** A row survives clear so an older compare-and-set cannot recreate a choice. */
+export const localModelSelections = sqliteTable(
+  'local_model_selections',
+  {
+    scope: text('scope', { enum: ['session', 'project', 'plan'] }).notNull(),
+    ownerId: text('owner_id').notNull(),
+    revision: integer('revision').notNull(),
+    value: jsonText('value'),
+    writing: integer('writing', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.scope, t.ownerId] }),
+    check('model_selection_revision', sql`${t.revision} BETWEEN 1 AND 9007199254740991`),
+    check('model_selection_scope', sql`${t.scope} IN ('session','project','plan')`),
+    check('model_selection_live_session', sql`${t.scope} != 'session' OR ${t.value} IS NOT NULL`),
+  ],
+);
+
+/** Revision-specific evidence, absent on predecessor-written drafts. */
+export const providerDraftOrigins = sqliteTable('provider_draft_origins', {
+  providerId: text('provider_id').primaryKey().notNull(),
+  draftRevision: integer('draft_revision').notNull(),
+  definitionSha256: text('definition_sha256').notNull(),
+  origin: text('origin', { enum: ['operator', 'catalog'] }).notNull(),
+});
+
+/** A diagnostic owns exactly one chargeable operation, independent of a run or session. */
+export const modelDiagnostics = sqliteTable(
+  'model_diagnostics',
+  {
+    id: uuidPk(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    routeKey: text('route_key').notNull(),
+    billing: text('billing', { enum: ['priced', 'provider-managed'] }).notNull(),
+    operation: text('operation', { enum: ['test', 'probe', 'verify', 'doctor'] }).notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    status: text('status', { enum: ['pending', 'complete', 'refused', 'unknown'] }).notNull(),
+    startedAt: epochMs('started_at').notNull(),
+    finishedAt: epochMs('finished_at'),
+    usage: jsonText('usage'),
+  },
+  (t) => [
+    check(
+      'model_diagnostic_completion',
+      sql`(${t.status} = 'pending') = (${t.finishedAt} IS NULL)`,
+    ),
+  ],
+);
+
+/** A reviewed route has one bounded list scope per approved physical binding (ADR-0212). */
+export const providerDiscoveryOrder = sqliteTable(
+  'provider_discovery_order',
+  {
+    providerUuid: text('provider_uuid')
+      .notNull()
+      .references(() => operatorProviderIdentities.id),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    lastStarted: integer('last_started').notNull(),
+    lastAttempt: integer('last_attempt').notNull(),
+    lastComplete: integer('last_complete').notNull(),
+    committingStart: integer('committing_start'),
+    formatVersion: integer('format_version').notNull(),
+    listScope: text('list_scope', { enum: ['route-models'] }).notNull(),
+    coverage: text('coverage', { enum: ['legacy-filtered', 'inventory'] }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision] }),
+    check(
+      'provider_discovery_order_revisions',
+      sql`${t.approvalRevision} > 0 AND ${t.bindingRevision} >= 0`,
+    ),
+    check(
+      'provider_discovery_order_starts',
+      sql`${t.lastStarted} BETWEEN 1 AND 9007199254740991 AND ${t.lastAttempt} BETWEEN 0 AND ${t.lastStarted} AND ${t.lastComplete} BETWEEN 0 AND ${t.lastAttempt} AND (${t.committingStart} IS NULL OR ${t.committingStart} BETWEEN 1 AND ${t.lastStarted})`,
+    ),
+    check(
+      'provider_discovery_order_scope',
+      sql`${t.formatVersion} = 1 AND ${t.listScope} = 'route-models' AND ((${t.coverage} = 'legacy-filtered' AND ${t.lastComplete} = 0) OR (${t.coverage} = 'inventory' AND ${t.lastComplete} > 0))`,
     ),
   ],
 );

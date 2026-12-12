@@ -1,6 +1,6 @@
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import type { CatalogRevocation, SignedCatalogChannel } from '@relavium/shared/signed-catalog';
-import { and, asc, desc, eq, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, lt, lte, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -11,7 +11,6 @@ import {
 import { withBusyRetry } from './retry.js';
 import {
   catalogRetryWindows,
-  providerDefinitionDrafts,
   signedCatalogHeads,
   signedCatalogKeySets,
   signedCatalogProviderIds,
@@ -69,18 +68,11 @@ function recordProviderScope(
   providers: readonly string[],
 ): void {
   if (providers.length > 0) {
+    // Retain withdrawal scope across offline reopens. A slug match is not
+    // adoption and cannot change the origin of an existing draft (ADR-0212).
     tx.insert(signedCatalogProviderIds)
       .values(providers.map((providerId) => ({ providerId })))
       .onConflictDoNothing()
-      .run();
-    tx.update(providerDefinitionDrafts)
-      .set({ catalogManaged: true })
-      .where(
-        and(
-          inArray(providerDefinitionDrafts.providerId, providers),
-          eq(providerDefinitionDrafts.catalogManaged, false),
-        ),
-      )
       .run();
   }
   tx.update(signedCatalogReceipts)

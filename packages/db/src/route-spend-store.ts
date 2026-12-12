@@ -24,18 +24,20 @@ import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
 import {
   agentSessions,
+  modelDiagnostics,
   routeSpendAttempts,
   routeUnpricedGrants,
   signedCatalogHeads,
 } from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
-const invocationId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
+export const invocationId =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
 const isCount = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
 export type RouteSpendAttempt = typeof routeSpendAttempts.$inferSelect;
 
 export function spendOwnerSha256(owner: {
-  readonly kind: 'session' | 'run';
+  readonly kind: 'session' | 'run' | 'diagnostic';
   readonly id: string;
 }): string {
   return createHash('sha256')
@@ -128,7 +130,7 @@ function lookup(db: Db | TxDb, id: string): RouteSpendAttempt | undefined {
   return db.select().from(routeSpendAttempts).where(eq(routeSpendAttempts.invocationId, id)).get();
 }
 
-function basisOf(row: RouteSpendAttempt): RouteSpendBasis {
+export function basisOf(row: RouteSpendAttempt): RouteSpendBasis {
   const candidate: unknown = JSON.parse(row.basisJson);
   const basis = RouteSpendBasisSchema.safeParse(candidate);
   if (
@@ -285,13 +287,35 @@ function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: n
     : { status: 'settled' as const, realized };
 }
 
-/** A reservation survives process exit. Every capacity change shares one immediate transaction. */
-export function createRouteSpendStore(db: Db) {
-  function write<T>(operation: (tx: TxDb) => T): T {
-    if (db.$client.inTransaction) throw new RouteSpendStateError('storage_unavailable');
-    return withOwnedSqlite(() =>
-      withBusyRetry(() => db.transaction(operation, { behavior: 'immediate' })),
-    );
+/** Every capacity change must commit before a caller can observe success. */
+function writeSpend<T>(db: Db, operation: (tx: TxDb) => T): T {
+  if (db.$client.inTransaction) throw new RouteSpendStateError('storage_unavailable');
+  return withOwnedSqlite(() =>
+    withBusyRetry(() => db.transaction(operation, { behavior: 'immediate' })),
+  );
+}
+
+/** Package-private. A diagnostic and its ledger row must move in the same transaction. */
+export function withDiagnosticSpend<T>(
+  db: Db,
+  operation: (tx: TxDb, ledger: Pick<ReturnType<typeof spendWrites>, 'reserve' | 'settle'>) => T,
+): T {
+  return writeSpend(db, (tx) =>
+    operation(
+      tx,
+      spendWrites((work) => work(tx), true),
+    ),
+  );
+}
+
+function spendWrites(write: <T>(work: (tx: TxDb) => T) => T, diagnostic: boolean) {
+  function assertOwner(tx: TxDb, id: string) {
+    const owner = tx
+      .select({ id: modelDiagnostics.id })
+      .from(modelDiagnostics)
+      .where(eq(modelDiagnostics.id, id))
+      .get();
+    if ((owner !== undefined) !== diagnostic) throw new RouteSpendStateError('conflicting_receipt');
   }
 
   return {
@@ -331,6 +355,7 @@ export function createRouteSpendStore(db: Db) {
       const reserved = reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window);
       if (reserved === undefined) throw new RouteSpendStateError('incomplete_price');
       return write((tx) => {
+        assertOwner(tx, input.invocationId);
         const view = input.view;
         if (view !== undefined) {
           const current = readLatestView(tx, view.scopeSha256, view.routeKey, basis.model);
@@ -444,6 +469,7 @@ export function createRouteSpendStore(db: Db) {
       if (Buffer.byteLength(outcomeJson) > 8192)
         throw new RouteSpendStateError('conflicting_receipt');
       return write((tx) => {
+        assertOwner(tx, invocationId);
         const row = lookup(tx, invocationId);
         if (row === undefined) throw new RouteSpendStateError('conflicting_receipt');
         checkClock(now, row.createdAt);
@@ -463,6 +489,13 @@ export function createRouteSpendStore(db: Db) {
           .get();
       });
     },
+  };
+}
+
+/** A reservation survives process exit. */
+export function createRouteSpendStore(db: Db) {
+  return {
+    ...spendWrites((work) => writeSpend(db, work), false),
 
     attempt(id: string) {
       return withOwnedSqlite(() => lookup(db, id));

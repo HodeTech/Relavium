@@ -6,7 +6,11 @@ import { and, eq, getTableColumns, getTableName, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { ProviderDraftStorageError } from './provider-registry-error.js';
-import { providerDiscoveryRefreshes, providerModelObservations } from './schema.js';
+import {
+  providerDiscoveryOrder,
+  providerDiscoveryRefreshes,
+  providerModelObservations,
+} from './schema.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
 
 export interface ProviderObservationKey {
@@ -18,6 +22,7 @@ export interface ProviderObservationKey {
 
 type RefreshStatus = typeof providerDiscoveryRefreshes.$inferSelect.status;
 type Refresh = {
+  readonly start: number;
   readonly checkedAt: number;
   readonly finishedAt?: number;
   readonly status: RefreshStatus;
@@ -29,6 +34,10 @@ const MAX_MODELS = 5_000;
 const INSERT_ROWS = 128;
 const SCHEMA = [
   {
+    table: getTableName(providerDiscoveryOrder),
+    columns: Object.values(getTableColumns(providerDiscoveryOrder)).map(({ name }) => name),
+  },
+  {
     table: getTableName(providerDiscoveryRefreshes),
     columns: Object.values(getTableColumns(providerDiscoveryRefreshes)).map(({ name }) => name),
   },
@@ -37,6 +46,18 @@ const SCHEMA = [
     columns: Object.values(getTableColumns(providerModelObservations)).map(({ name }) => name),
   },
 ];
+
+const ORDER_GUARDS = [
+  getTableName(providerDiscoveryRefreshes),
+  getTableName(providerModelObservations),
+].flatMap((table) => ['insert', 'update', 'delete'].map((event) => `${table}_admission_${event}`));
+
+function assertOrderGuards(tx: TxDb) {
+  const result = tx.get<{ count: number }>(
+    sql`SELECT count(*) AS count FROM sqlite_master WHERE type='trigger' AND name IN ${ORDER_GUARDS}`,
+  );
+  if (result?.count !== ORDER_GUARDS.length) throw new ProviderDraftStorageError();
+}
 
 function checkedObservation(value: unknown): ProviderModelObservation {
   const parsed = ProviderModelObservationSchema.safeParse(value);
@@ -57,6 +78,15 @@ function decodeObservation(modelId: string, observationJson: string): ProviderMo
   return model;
 }
 
+function orderKey(key: ProviderObservationKey) {
+  return and(
+    eq(providerDiscoveryOrder.providerUuid, key.providerUuid),
+    eq(providerDiscoveryOrder.routeId, key.routeId),
+    eq(providerDiscoveryOrder.approvalRevision, key.approvalRevision),
+    eq(providerDiscoveryOrder.bindingRevision, key.bindingRevision),
+  );
+}
+
 function refreshKey(key: ProviderObservationKey) {
   return and(
     eq(providerDiscoveryRefreshes.providerUuid, key.providerUuid),
@@ -75,13 +105,47 @@ function observationKey(key: ProviderObservationKey) {
   );
 }
 
+function readOrder(tx: TxDb, key: ProviderObservationKey) {
+  const order = tx.select().from(providerDiscoveryOrder).where(orderKey(key)).get();
+  if (
+    order !== undefined &&
+    (order.formatVersion !== 1 ||
+      order.listScope !== 'route-models' ||
+      order.committingStart !== null ||
+      !Number.isSafeInteger(order.lastStarted) ||
+      !Number.isSafeInteger(order.lastAttempt) ||
+      !Number.isSafeInteger(order.lastComplete) ||
+      order.coverage !== (order.lastComplete > 0 ? 'inventory' : 'legacy-filtered'))
+  )
+    throw new ProviderDraftStorageError();
+  return order;
+}
+
+function readRefresh(tx: TxDb, key: ProviderObservationKey) {
+  const refresh = tx.select().from(providerDiscoveryRefreshes).where(refreshKey(key)).get();
+  if (refresh === undefined) return undefined;
+  // A read-only client can open the previous schema before a writer runs migrations.
+  const migrated = tx.get(
+    sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${getTableName(providerDiscoveryOrder)}`,
+  );
+  const order = migrated === undefined ? undefined : readOrder(tx, key);
+  return {
+    ...refresh,
+    formatVersion: order?.formatVersion ?? 0,
+    listScope: order?.listScope ?? 'route-models',
+    coverage: order?.coverage ?? 'legacy-filtered',
+    lastAttempt: order?.lastAttempt ?? 0,
+    lastComplete: order?.lastComplete ?? 0,
+  };
+}
+
 /** Check a complete listing and one exact model in the same snapshot. */
 export function readCompleteProviderModelObservation(
   tx: TxDb,
   key: ProviderObservationKey,
   modelId: string,
 ) {
-  const refresh = tx.select().from(providerDiscoveryRefreshes).where(refreshKey(key)).get();
+  const refresh = readRefresh(tx, key);
   if (refresh?.lastCompleteAt == null) return undefined;
   const row = tx
     .select()
@@ -123,10 +187,13 @@ export function createProviderObservationStore(db: Db) {
         }
       });
     },
+    header(key: ProviderObservationKey) {
+      return owned(() => db.transaction((tx) => readRefresh(tx, key)));
+    },
     load(key: ProviderObservationKey) {
       return owned(() =>
         db.transaction((tx) => {
-          const refresh = tx.select().from(providerDiscoveryRefreshes).where(refreshKey(key)).get();
+          const refresh = readRefresh(tx, key);
           if (refresh === undefined) return undefined;
           const rows = tx
             .select()
@@ -144,6 +211,40 @@ export function createProviderObservationStore(db: Db) {
       );
     },
 
+    /** Reserve order before I/O. An interrupted refresh consumes its number without publishing. */
+    start(key: ProviderObservationKey, assertCurrent: (tx: TxDb) => void): number {
+      return owned(() =>
+        db.transaction(
+          (tx) => {
+            assertCurrent(tx);
+            assertOrderGuards(tx);
+            const previous = readOrder(tx, key);
+            const lastStarted = (previous?.lastStarted ?? 0) + 1;
+            if (!Number.isSafeInteger(lastStarted)) throw new ProviderDraftStorageError();
+            if (previous === undefined) {
+              tx.insert(providerDiscoveryOrder)
+                .values({
+                  ...key,
+                  lastStarted,
+                  lastAttempt: 0,
+                  lastComplete: 0,
+                  committingStart: null,
+                  formatVersion: 1,
+                  listScope: 'route-models',
+                  coverage: 'legacy-filtered',
+                })
+                .run();
+            } else {
+              tx.update(providerDiscoveryOrder).set({ lastStarted }).where(orderKey(key)).run();
+            }
+            assertCurrent(tx);
+            return lastStarted;
+          },
+          { behavior: 'immediate' },
+        ),
+      );
+    },
+
     record(
       key: ProviderObservationKey,
       result: Refresh,
@@ -151,6 +252,8 @@ export function createProviderObservationStore(db: Db) {
     ): 'stored' | 'superseded' {
       const finishedAt = result.finishedAt ?? result.checkedAt;
       if (
+        !Number.isSafeInteger(result.start) ||
+        result.start <= 0 ||
         !Number.isSafeInteger(finishedAt) ||
         finishedAt < result.checkedAt ||
         !Number.isSafeInteger(result.checkedAt) ||
@@ -158,7 +261,7 @@ export function createProviderObservationStore(db: Db) {
         result.models.length > MAX_MODELS
       )
         throw new ProviderDraftStorageError();
-      // A catalog intersection can be complete with no matching model IDs.
+      // A validated terminal response may prove that this route has no models.
       const complete = result.status === 'complete';
       const rows = complete
         ? result.models.map((value) => {
@@ -172,16 +275,18 @@ export function createProviderObservationStore(db: Db) {
         db.transaction(
           (tx) => {
             assertCurrent(tx);
+            assertOrderGuards(tx);
+            const order = readOrder(tx, key);
+            if (order === undefined || result.start > order.lastStarted)
+              throw new ProviderDraftStorageError();
+            const replacesStatus = order.lastAttempt < result.start;
+            const replacesModels = complete && order.lastComplete < result.start;
+            if (!replacesStatus && !replacesModels) return 'superseded';
             const previous = tx
               .select()
               .from(providerDiscoveryRefreshes)
               .where(refreshKey(key))
               .get();
-            const replacesStatus = previous === undefined || previous.checkedAt < result.checkedAt;
-            const replacesModels =
-              complete &&
-              (previous?.lastCompleteAt == null || previous.lastCompleteAt < result.checkedAt);
-            if (!replacesStatus && !replacesModels) return 'superseded';
             const latest =
               replacesStatus || previous === undefined
                 ? {
@@ -203,6 +308,13 @@ export function createProviderObservationStore(db: Db) {
                 ? finishedAt
                 : (previous?.lastCompleteFinishedAt ?? null),
             };
+            // The predecessor can read these tables, but its timestamp-based UPSERT must
+            // never give a filtered list the coverage of an ordered inventory. The guard
+            // opens only inside this immediate transaction and rolls back with the rows.
+            tx.update(providerDiscoveryOrder)
+              .set({ committingStart: result.start })
+              .where(orderKey(key))
+              .run();
             tx.insert(providerDiscoveryRefreshes)
               .values({ ...key, ...state })
               .onConflictDoUpdate({
@@ -222,6 +334,15 @@ export function createProviderObservationStore(db: Db) {
                   .values(rows.slice(index, index + INSERT_ROWS))
                   .run();
             }
+            tx.update(providerDiscoveryOrder)
+              .set({
+                committingStart: null,
+                lastAttempt: replacesStatus ? result.start : order.lastAttempt,
+                lastComplete: replacesModels ? result.start : order.lastComplete,
+                coverage: replacesModels ? 'inventory' : order.coverage,
+              })
+              .where(orderKey(key))
+              .run();
             assertCurrent(tx);
             return 'stored';
           },

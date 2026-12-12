@@ -24,6 +24,7 @@ import {
   operatorProviderIdentities,
   operatorProviderLifecycle,
   providerDefinitionDrafts,
+  providerDraftOrigins,
   providerRouteApprovals,
   providerRouteBindings,
   signedCatalogProviderIds,
@@ -37,6 +38,7 @@ export interface ProviderDraft {
   readonly revision: number;
   readonly createdAt: string;
   readonly catalogManaged: boolean;
+  readonly origin?: 'catalog' | 'operator' | 'legacy';
 }
 
 export interface ProviderDraftVersion {
@@ -116,6 +118,7 @@ function sha256(text: string): string {
 
 type DraftRow = Omit<typeof providerDefinitionDrafts.$inferSelect, 'definitionJson'> & {
   readonly definitionJson: string | null;
+  readonly origin?: string | null;
 };
 
 function readDraft(row: DraftRow): ProviderDraft {
@@ -147,7 +150,15 @@ function readDraft(row: DraftRow): ProviderDraft {
     definitionSha256: row.definitionSha256,
     revision: row.revision,
     createdAt: epochMsToIso(row.createdAt),
-    catalogManaged: row.catalogManaged,
+    // An older catalog installer can set the legacy bit when a name collides.
+    // An exact, revision-bound origin always wins over that bit.
+    catalogManaged: row.origin === 'catalog' || (row.origin !== 'operator' && row.catalogManaged),
+    origin:
+      row.origin === 'operator'
+        ? 'operator'
+        : row.origin === 'catalog' || row.catalogManaged
+          ? 'catalog'
+          : 'legacy',
   };
 }
 
@@ -383,10 +394,19 @@ function draftTableState(db: Db | TxDb): 'missing' | 'operator-only' | 'current'
   return 'operator-only';
 }
 
-function selectedDraftColumns(state: 'operator-only' | 'current') {
-  return state === 'current'
-    ? draftColumns
-    : { ...draftColumns, catalogManaged: sql<boolean>`0`.mapWith(() => false) };
+function selectedDraftColumns(db: Db | TxDb, state: 'operator-only' | 'current') {
+  const columns =
+    state === 'current'
+      ? draftColumns
+      : { ...draftColumns, catalogManaged: sql<boolean>`0`.mapWith(() => false) };
+  if (!tableExists(db, 'provider_draft_origins')) return columns;
+  return {
+    ...columns,
+    origin: sql<string | null>`(SELECT origin FROM provider_draft_origins AS history
+    WHERE history.provider_id = provider_definition_drafts.provider_id
+      AND history.draft_revision = provider_definition_drafts.revision
+      AND history.definition_sha256 = provider_definition_drafts.definition_sha256)`,
+  };
 }
 
 function currentDraftRow(
@@ -396,7 +416,7 @@ function currentDraftRow(
 ): DraftRow | undefined {
   if (state === 'missing') return undefined;
   return db
-    .select(selectedDraftColumns(state))
+    .select(selectedDraftColumns(db, state))
     .from(providerDefinitionDrafts)
     .where(eq(providerDefinitionDrafts.providerId, provider))
     .get();
@@ -410,8 +430,20 @@ function currentDraft(db: Db | TxDb, provider: string): ProviderDraft | undefine
 export interface ProviderDraftInspection {
   readonly draft: ProviderDraft;
   readonly providerUuid?: string;
+  readonly catalogConflict?: true;
   readonly lifecycle: ProviderLifecycle;
   readonly approval: ProviderRouteApproval | undefined;
+}
+
+export function hasCatalogProviderScope(db: Db | TxDb, provider: string): boolean {
+  return (
+    hasSignedProviderScope(db) &&
+    db
+      .select({ id: signedCatalogProviderIds.providerId })
+      .from(signedCatalogProviderIds)
+      .where(eq(signedCatalogProviderIds.providerId, provider))
+      .get() !== undefined
+  );
 }
 
 /** Use the caller's snapshot when another authority operation must also check the approval. */
@@ -429,6 +461,9 @@ export function inspectProviderDraftSnapshot(
     : undefined;
   return {
     draft,
+    ...(!draft.catalogManaged && hasCatalogProviderScope(db, provider)
+      ? { catalogConflict: true as const }
+      : {}),
     lifecycle: providerLifecycle(db, provider),
     ...(providerUuid === undefined ? {} : { providerUuid }),
     approval: row === undefined ? undefined : readApproval(row, draft),
@@ -519,17 +554,23 @@ function prepareDraftWrite(
       (tx): StageProviderDraftResult => {
         if (verifyRegistry?.() === false) return { kind: 'registry_changed' };
         const table = draftTableState(tx);
+        const rememberOrigin = (draft: ProviderDraft): ProviderDraft => {
+          if (!tableExists(tx, 'provider_draft_origins')) return draft;
+          const origin = catalogManaged ? ('catalog' as const) : ('operator' as const);
+          const facts = {
+            providerId,
+            draftRevision: draft.revision,
+            definitionSha256: draft.definitionSha256,
+            origin,
+          };
+          tx.insert(providerDraftOrigins)
+            .values(facts)
+            .onConflictDoUpdate({ target: providerDraftOrigins.providerId, set: facts })
+            .run();
+          return { ...draft, origin };
+        };
         if (catalogManaged && table !== 'current') throw new ProviderDraftStorageError();
-        if (
-          !catalogManaged &&
-          hasSignedProviderScope(tx) &&
-          tx
-            .select({ id: signedCatalogProviderIds.providerId })
-            .from(signedCatalogProviderIds)
-            .where(eq(signedCatalogProviderIds.providerId, providerId))
-            .get() !== undefined
-        )
-          return { kind: 'conflict' };
+        if (!catalogManaged && hasCatalogProviderScope(tx, providerId)) return { kind: 'conflict' };
         const existing = currentDraftRow(tx, providerId, table);
         if (existing === undefined && expected !== undefined) return { kind: 'draft_not_found' };
         requireTableColumns(tx, 'llm_providers', ['id', 'name']);
@@ -541,7 +582,7 @@ function prepareDraftWrite(
         if (legacy !== undefined) return { kind: 'legacy_provider' };
         if (existing !== undefined) {
           const draft = readDraft(existing);
-          if (draft.catalogManaged && !catalogManaged) return { kind: 'conflict' };
+          if (draft.catalogManaged !== catalogManaged) return { kind: 'conflict' };
           const lifecycle = providerLifecycle(tx, providerId);
           if (
             reconnect === undefined
@@ -556,13 +597,6 @@ function prepareDraftWrite(
           )
             return { kind: 'conflict' };
           if (reconnect === undefined && existing.definitionJson === definitionJson) {
-            if (!draft.catalogManaged && catalogManaged) {
-              tx.update(providerDefinitionDrafts)
-                .set({ catalogManaged: true })
-                .where(eq(providerDefinitionDrafts.providerId, providerId))
-                .run();
-              return { kind: 'unchanged', draft: { ...draft, catalogManaged: true } };
-            }
             return { kind: 'unchanged', draft };
           }
           if (expected === undefined) return { kind: 'conflict' };
@@ -587,7 +621,7 @@ function prepareDraftWrite(
             .map(({ id }) => id)
             .filter((id) => !configured.has(id))
             .sort();
-          return { kind: 'updated', draft: updated, removedRoutes };
+          return { kind: 'updated', draft: rememberOrigin(updated), removedRoutes };
         }
         const row = {
           providerId,
@@ -608,7 +642,7 @@ function prepareDraftWrite(
         } else {
           tx.insert(providerDefinitionDrafts).values(row).run();
         }
-        return { kind: 'created', draft };
+        return { kind: 'created', draft: rememberOrigin(draft) };
       },
       { behavior: 'immediate' },
     );
@@ -686,7 +720,7 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
           const hasApprovals = hasApprovalTable(tx);
           if (scope === 'approved' && !hasApprovals) return [];
           const drafts = tx
-            .select(selectedDraftColumns(table))
+            .select(selectedDraftColumns(tx, table))
             .from(providerDefinitionDrafts)
             .where(
               scope === 'all'

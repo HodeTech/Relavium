@@ -1,0 +1,138 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LocalModelSelectionSchema, type AgentSessionRecord } from '@relavium/shared';
+import { it, expect } from 'vitest';
+import { createClient, runMigrations } from './client.js';
+import { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
+import { createSessionStore } from './session-store.js';
+
+const session = { scope: 'session', ownerId: 'history' } as const;
+const agent = { id: 'test', model: 'gpt-5.4-mini', provider: 'openai', system_prompt: 'Hello' };
+const entry = {
+  index: 0,
+  model: agent.model,
+  provider: agent.provider,
+  maxAttempts: 2,
+  deployment: {
+    kind: 'official',
+    provider: 'openai',
+    protocol: 'openai-responses',
+    route: 'responses',
+    routeKey: 'a'.repeat(64),
+  },
+} as const;
+const planRevision = 'b'.repeat(64);
+const ts = '2026-12-12T00:00:00.000Z';
+const legacy: AgentSessionRecord = {
+  id: 'history',
+  agentSlug: agent.id,
+  agentSnapshot: agent,
+  context: { workingDir: '/workspace', fsScopeTier: 'sandboxed' },
+  status: 'ended',
+  createdAt: ts,
+  updatedAt: ts,
+  totalInputTokens: 11,
+  totalOutputTokens: 3,
+  totalCostMicrocents: 444,
+  totalConservativeMicrocents: 17,
+};
+const selection = LocalModelSelectionSchema.parse({
+  version: 1,
+  scope: 'session',
+  toolAccess: 'text-only',
+  agent,
+  planRevision,
+  entries: [entry],
+});
+
+it('keeps the legacy barrier, selection, grant and totals atomic across interrupted and stale conversions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'model-selection-'));
+  const path = join(dir, 'history.db');
+  const client = createClient(path);
+  const second = createClient(path);
+  try {
+    runMigrations(client.db);
+    const stale = createSessionStore(second.db);
+    stale.createSession(legacy);
+    const store = createModelSelectionStore(client.db);
+    if (selection.scope !== 'session') throw new Error('Expected a session fixture');
+    const token = store.legacyToken('history');
+    second.sqlite.exec("UPDATE agent_sessions SET title='changed'");
+    expect(() => store.adoptSession('history', token, selection)).toThrow(ModelSelectionError);
+    const changed = store.legacyToken('history');
+    expect(() =>
+      store.adoptSession('history', changed, { ...selection, entries: [{ ...entry, index: 1 }] }),
+    ).toThrow(ModelSelectionError);
+    expect(stale.loadSession('history')?.agentSnapshot).toEqual(agent);
+    expect(store.read(session)).toEqual({ revision: 0, selection: null });
+    stale.appendMessage({
+      sessionId: 'history',
+      id: 'late',
+      role: 'user',
+      sequenceNumber: 0,
+      timestamp: ts,
+      content: [{ type: 'text', text: 'late turn' }],
+    });
+    expect(() => store.adoptSession('history', changed, selection)).toThrow(ModelSelectionError);
+    store.adoptSession('history', store.legacyToken('history'), selection);
+    expect(stale.loadFull('history')?.session).toMatchObject({
+      totalCostMicrocents: 444,
+      totalConservativeMicrocents: 17,
+    });
+    expect(stale.loadSession('history')?.agentSnapshot).toBeUndefined();
+    expect(() => stale.updateSession(legacy)).toThrow();
+    expect(() =>
+      stale.appendMessage({
+        sessionId: 'history',
+        id: 'new',
+        role: 'user',
+        sequenceNumber: 1,
+        timestamp: ts,
+        content: [{ type: 'text', text: 'old turn' }],
+      }),
+    ).toThrow();
+    expect(() => second.sqlite.exec("DELETE FROM agent_sessions WHERE id='history'")).toThrow();
+    expect(() =>
+      second.sqlite.exec('INSERT OR REPLACE INTO agent_sessions SELECT * FROM agent_sessions'),
+    ).toThrow();
+    expect(createModelSelectionStore(second.db).read(session)).toEqual({ revision: 1, selection });
+    expect(() => store.compareAndSet(session, 1, null)).toThrow(ModelSelectionError);
+    expect(stale.loadMessages('history')).toHaveLength(1);
+    expect(stale.loadSession('history')?.agentSnapshot).toBeUndefined();
+  } finally {
+    client.sqlite.close();
+    second.sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('preserves tombstone revisions, refuses unknown selection formats and blocks predecessor project overwrites', () => {
+  const client = createClient(':memory:');
+  try {
+    runMigrations(client.db);
+    const store = createModelSelectionStore(client.db);
+    const key = { scope: 'project', ownerId: 'c'.repeat(64) } as const;
+    const choice = LocalModelSelectionSchema.parse({
+      version: 1,
+      scope: 'project',
+      entries: [entry],
+      planRevision,
+    });
+    expect(store.compareAndSet(key, 0, choice).revision).toBe(1);
+    expect(() =>
+      client.sqlite
+        .prepare(
+          'INSERT OR REPLACE INTO project_chat_model_defaults(project_key,provider,model) VALUES(?,?,?)',
+        )
+        .run(key.ownerId, 'openai', 'x'),
+    ).toThrow(/Protected model/);
+    expect(store.compareAndSet(key, 1, null)).toEqual({ revision: 2, selection: null });
+    expect(() => store.compareAndSet(key, 0, choice)).toThrow(ModelSelectionError);
+    expect(store.compareAndSet(key, 2, choice).revision).toBe(3);
+    client.sqlite.exec(`UPDATE local_model_selections SET value='{"version":99}'`);
+    expect(() => store.read(key)).toThrow(ModelSelectionError);
+  } finally {
+    client.sqlite.close();
+  }
+});

@@ -8,6 +8,7 @@
  * factory / migration runner. Internal column helpers in `schema.ts` are not exported.
  */
 
+export { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
 export {
   llmProviders,
   modelCatalog,
@@ -92,6 +93,7 @@ export {
   type NativeCreditSpending,
 } from './route-spend-store.js';
 export { createRouteUnpricedStore } from './route-unpriced-store.js';
+export { createModelDiagnosticStore } from './model-diagnostic-store.js';
 export {
   createRoutePriceOverrideStore,
   RoutePriceOverrideError,
