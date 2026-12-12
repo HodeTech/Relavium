@@ -366,6 +366,12 @@ export function checkBundleClosure({
       ) {
         refuse('GEMINI_LOADER', 'the Gemini SDK must load on demand inside its adapter');
       }
+      if (
+        imported.path === '@anthropic-ai/sdk' &&
+        (imported.kind !== 'dynamic-import' ||
+          path !== '../../packages/llm/dist/adapters/anthropic.js')
+      )
+        refuse('ANTHROPIC_LOADER', 'the Anthropic SDK must load on demand inside its adapter');
       if (imported.external === true) assertExternal(imported.path);
       else if (!Object.hasOwn(inputs, imported.path)) {
         refuse('MISSING_INPUT', `input ${path} references absent input ${imported.path}`);
@@ -441,6 +447,8 @@ export function checkBundleClosure({
         imported.kind !== 'dynamic-import'
       )
         refuse('GEMINI_LOADER', 'the emitted Gemini SDK import must remain lazy');
+      if (imported.path === '@anthropic-ai/sdk' && imported.kind !== 'dynamic-import')
+        refuse('ANTHROPIC_LOADER', 'the emitted Anthropic SDK import must remain lazy');
       if (imported.path === NATIVE_OUTPUT_IMPORT) {
         if (
           imported.kind !== 'dynamic-import' ||

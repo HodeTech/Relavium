@@ -247,24 +247,29 @@ for (const specifier of [
   });
 }
 
-test('only the Gemini adapter may request its SDK, and only on demand', () => {
-  for (const kind of ['import-statement', 'dynamic-import']) {
+for (const [name, path, code] of [
+  ['Gemini', '@google/genai', 'GEMINI_LOADER'],
+  ['Anthropic', '@anthropic-ai/sdk', 'ANTHROPIC_LOADER'],
+]) {
+  test(`only the ${name} adapter may request its SDK, and only on demand`, () => {
+    for (const kind of ['import-statement', 'dynamic-import']) {
+      const value = candidate();
+      value.metafile.inputs['src/index.ts'].imports.push({
+        path,
+        kind,
+        external: true,
+      });
+      refuses(value, code);
+    }
     const value = candidate();
-    value.metafile.inputs['src/index.ts'].imports.push({
-      path: '@google/genai',
-      kind,
+    value.metafile.outputs['dist/index.js'].imports.push({
+      path,
+      kind: 'import-statement',
       external: true,
     });
-    refuses(value, 'GEMINI_LOADER');
-  }
-  const value = candidate();
-  value.metafile.outputs['dist/index.js'].imports.push({
-    path: '@google/genai',
-    kind: 'import-statement',
-    external: true,
+    refuses(value, code);
   });
-  refuses(value, 'GEMINI_LOADER');
-});
+}
 
 test('a relative external cannot disguise an unbundled chunk', () => {
   const value = candidate();
