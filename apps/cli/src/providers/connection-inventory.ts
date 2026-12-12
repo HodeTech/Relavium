@@ -1,3 +1,5 @@
+import { hasRouteEnvironmentCredential } from './route-credential.js';
+import { compareCodeUnits } from '@relavium/shared';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import {
   createProviderDraftStore,
@@ -39,15 +41,22 @@ function routeState(
   return 'reviewed';
 }
 
-/** View the local registry without resolving any credential. */
-export function readConnectionInventory(
-  db: Db,
-  now: number,
-  registryScope?: string,
-  directory: string = '',
-  profile?: CatalogChannelProfile,
-  forRefresh?: (provider: string, route: string, key: ProviderObservationKey | undefined) => void,
-) {
+interface InventoryOptions {
+  readonly registryScope?: string | undefined;
+  readonly directory?: string;
+  readonly profile?: CatalogChannelProfile | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly approvedOnly?: boolean;
+  readonly forRefresh?: (
+    provider: string,
+    route: string,
+    key: ProviderObservationKey | undefined,
+  ) => void;
+}
+
+/** The view carries availability only. It never opens the keychain or returns a credential. */
+export function readConnectionInventory(db: Db, now: number, options: InventoryOptions = {}) {
+  const { registryScope, directory = '', profile, forRefresh, env = {}, approvedOnly } = options;
   const keys =
     registryScope === undefined ? undefined : createProviderKeyStore(db, registryScope).inventory();
   type Binding = { approvalRevision: number; revision: number };
@@ -75,7 +84,7 @@ export function readConnectionInventory(
   ]);
   const drafts = createProviderDraftStore(db);
   return drafts
-    .list(forRefresh === undefined ? 'all' : 'approved')
+    .list(forRefresh === undefined && !approvedOnly ? 'all' : 'approved')
     .flatMap(({ draft, approvals, lifecycle, providerUuid }) => {
       const { definition } = draft;
       if (containsCredentialText(definition.id)) return [];
@@ -95,17 +104,25 @@ export function readConnectionInventory(
           const coordinates = providerRouteCoordinates(definition, id);
           const requiresKey = coordinates !== undefined && coordinates.authMode !== 'none';
           const binding = saved.get(definition.id)?.get(id);
-          const access =
-            state !== 'reviewed' || approval === undefined
-              ? undefined
-              : approval.authority.kind === 'interactive' &&
-                  approval.authority.credentialSource === 'none' &&
-                  coordinates?.loopback === true &&
-                  !requiresKey
+          const connectionAccess = () => {
+            if (state !== 'reviewed' || approval === undefined || coordinates === undefined)
+              return undefined;
+            const { authority } = approval;
+            if (authority.credentialSource === 'none')
+              return authority.kind === 'interactive' && coordinates.loopback && !requiresKey
                 ? ('keyless' as const)
-                : binding?.approvalRevision === approval.revision
-                  ? ('saved-key' as const)
-                  : undefined;
+                : undefined;
+            if (coordinates.scheme !== 'https' || !requiresKey) return undefined;
+            if (authority.credentialSource === 'environment')
+              return authority.kind === 'interactive' &&
+                hasRouteEnvironmentCredential(env, definition.id, id, approval.routeKey)
+                ? ('environment' as const)
+                : undefined;
+            return binding?.approvalRevision === approval.revision
+              ? ('saved-key' as const)
+              : undefined;
+          };
+          const access = connectionAccess();
           const canDiscoverWithPolicy =
             state === 'reviewed' &&
             approval?.authority.kind === 'policy' &&
@@ -149,7 +166,7 @@ export function readConnectionInventory(
         ...new Set([...approvals.keys(), ...(retained.get(definition.id) ?? [])]),
       ]
         .filter((id) => !currentRoutes.has(id) && !containsCredentialText(id))
-        .sort();
+        .sort(compareCodeUnits);
       return [
         {
           name: definition.id,
@@ -189,53 +206,48 @@ export function readLocalConnectionInventory(
   now: number,
   directory: string,
   profile?: CatalogChannelProfile,
+  env: Readonly<Record<string, string | undefined>> = {},
 ) {
-  return readConnectionInventory(db, now, localRegistryScope(directory), directory, profile);
+  return readConnectionInventory(db, now, {
+    registryScope: localRegistryScope(directory),
+    directory,
+    profile,
+    env,
+  });
 }
 
 // Keep registry identifiers out of the visible connection inventory.
 export function reviewedAccountTargets(db: Db, now: number, directory: string) {
   const targets: { provider: string; route: string; key: ProviderObservationKey | undefined }[] =
     [];
-  readConnectionInventory(
-    db,
-    now,
-    localRegistryScope(directory),
+  readConnectionInventory(db, now, {
+    registryScope: localRegistryScope(directory),
     directory,
-    undefined,
-    (provider, route, key) => {
+    forRefresh: (provider, route, key) => {
       targets.push({ provider, route, key });
     },
-  );
+  });
   return targets;
 }
 
-/** Check only stored bindings and their current routes. Home need not read unrelated drafts. */
-export function hasLocalReviewedProviderKey(db: Db, now: number, directory: string): boolean {
+/** Use the same connection criteria as setup, including anonymous local servers. */
+export function hasLocalReviewedConnection(
+  db: Db,
+  now: number,
+  directory: string,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
   const scope = localRegistryScope(directory);
   if (scope === undefined) return false;
   try {
-    const bindings = createProviderKeyStore(db, scope).inventory()?.bindings;
-    if (bindings === undefined || bindings.length === 0) return false;
-    const drafts = createProviderDraftStore(db);
-    return bindings.some(({ provider, route, approvalRevision, retiredAt }) => {
-      if (retiredAt !== null) return false;
-      try {
-        const snapshot = drafts.inspect(provider, route, scope);
-        return (
-          snapshot?.lifecycle.state === 'enabled' &&
-          snapshot.catalogConflict !== true &&
-          inspectRouteCatalog(db, snapshot.draft, route, directory, now) === undefined &&
-          snapshot.approval?.revision === approvalRevision &&
-          routeState(snapshot.draft, snapshot.approval, now) === 'reviewed'
-        );
-      } catch (cause) {
-        if (cause instanceof ProviderDraftStorageError) return false;
-        throw cause;
-      }
-    });
+    return readConnectionInventory(db, now, {
+      registryScope: scope,
+      directory,
+      env,
+      approvedOnly: true,
+    }).some(hasConnectedRoute);
   } catch (cause) {
-    if (isOwnedStorageFailure(cause)) return false;
+    if (cause instanceof ProviderDraftStorageError || isOwnedStorageFailure(cause)) return false;
     throw cause;
   }
 }

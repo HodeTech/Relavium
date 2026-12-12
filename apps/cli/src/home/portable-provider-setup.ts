@@ -82,6 +82,7 @@ import {
 } from '../providers/local-provider-presence.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import {
+  hasSupportedKeyStorage,
   providerKeyRegistryScope,
   sameRegistry,
   type DraftRegistryState,
@@ -108,6 +109,10 @@ import {
   supportsProviderAccountObservation,
 } from '../providers/provider-account-observations.js';
 import { qualifiesForUsdChatCap } from '../providers/route-spending.js';
+import {
+  hasRouteEnvironmentCredential,
+  routeEnvironmentName,
+} from '../providers/route-credential.js';
 import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
 import {
   NATIVE_PROMPT_BACK,
@@ -255,7 +260,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const accountObservations = createProviderAccountObservations(ports.now);
   const catalogProfile = () => catalogChannelProfile('stable', ports.catalogMirror?.());
   const list = () =>
-    readLocalConnectionInventory(ports.db, ports.now(), directory, catalogProfile());
+    readLocalConnectionInventory(ports.db, ports.now(), directory, catalogProfile(), ports.env);
   let refreshedDirectory:
     | {
         readonly mirror: string | undefined;
@@ -937,7 +942,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     return undefined;
   };
 
-  const browseCatalog = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
+  const browseCatalog = async (
+    ui: PortableProviderPrompt,
+    previous?: { query: string; id: string },
+  ) => {
     ui.flow.busy('Reading the provider directory');
     const savedConnections = new Map(list().map((connection) => [connection.name, connection]));
     const connected = new Set<string>([
@@ -959,12 +967,16 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       );
       return undefined;
     }
+    let filter = '';
+    let restore = previous;
     const choice = await ui.flow.pick({
       message: 'Find a catalog provider',
+      ...(previous === undefined ? {} : { initialQuery: previous.query }),
       purpose: 'choose',
       escape: 'back',
       load: (query, _scope, signal) => {
         signal.throwIfAborted();
+        filter = query;
         const text = query.trim().toLowerCase();
         const options = entries
           .filter(({ id, name }) => `${id} ${name}`.toLowerCase().includes(text))
@@ -990,18 +1002,27 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                           : 'Ready to connect',
             };
           });
-        const page = (offset: number) =>
+        const page = (offset: number, selection?: string) =>
           Promise.resolve({
+            ...(selection === undefined
+              ? {}
+              : { position: { page: 1 + offset / NATIVE_PICKER_PAGE_SIZE, value: selection } }),
             options: options.slice(offset, offset + NATIVE_PICKER_PAGE_SIZE),
             ...(offset > 0 ? { previous: () => page(offset - NATIVE_PICKER_PAGE_SIZE) } : {}),
             ...(offset + NATIVE_PICKER_PAGE_SIZE < options.length
               ? { next: () => page(offset + NATIVE_PICKER_PAGE_SIZE) }
               : {}),
           });
+        const prior = restore;
+        restore = undefined;
+        if (prior !== undefined && query === prior.query) {
+          const index = options.findIndex(({ value }) => value === prior.id);
+          if (index >= 0) return page(index - (index % NATIVE_PICKER_PAGE_SIZE), prior.id);
+        }
         return page(0);
       },
     });
-    return typeof choice === 'string' ? choice : undefined;
+    return typeof choice === 'string' ? { id: choice, query: filter } : undefined;
   };
   const reviewRoute = async (
     provider: string,
@@ -1009,6 +1030,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     ui: PortableProviderPrompt,
     setup = false,
     hasSavedKey = false,
+    onBack?: () => void,
   ): Promise<ReviewedSetupRoute | undefined> => {
     await preparePermissionState();
     ui.assertAdmitting();
@@ -1045,7 +1067,17 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       );
       return undefined;
     }
-    const source = review.authMode === 'none' ? 'none' : 'keychain';
+    if (review.authMode !== 'none' && !review.target.startsWith('https://')) {
+      ui.flow.note('Use HTTPS for connections that send an API key.');
+      return undefined;
+    }
+    const source =
+      review.authMode === 'none'
+        ? 'none'
+        : !hasSupportedKeyStorage(directory) ||
+            approval?.authority.credentialSource === 'environment'
+          ? 'environment'
+          : 'keychain';
     const { cols, rows } = ports.size();
     // Fit the shared 80 × 24 popup even when a larger terminal shrinks during review.
     const pages = routeReviewPages(
@@ -1071,13 +1103,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ...page.trimEnd().split('\n'),
           ...(final
             ? [
-                setup
-                  ? source === 'none'
-                    ? 'This connection does not require an API key.'
-                    : 'Your API key is stored in the OS keychain.'
-                  : source === 'none'
-                    ? 'Credential source: none'
-                    : 'Credential source: OS keychain',
+                source === 'environment'
+                  ? 'This connection uses an environment API key.'
+                  : setup
+                    ? source === 'none'
+                      ? 'This connection does not require an API key.'
+                      : 'Your API key is stored in the OS keychain.'
+                    : source === 'none'
+                      ? 'Credential source: none'
+                      : 'Credential source: OS keychain',
               ]
             : []),
         ],
@@ -1087,11 +1121,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ? {
                 value: 'continue',
                 label:
-                  setup && source === 'keychain'
-                    ? hasSavedKey
-                      ? 'Continue to key options'
-                      : 'Continue to API key'
-                    : 'Approve connection',
+                  source === 'environment'
+                    ? 'Review environment key'
+                    : setup && source === 'keychain'
+                      ? hasSavedKey
+                        ? 'Continue to key options'
+                        : 'Continue to API key'
+                      : 'Approve connection',
                 guarded: true,
               }
             : { value: 'continue', label: 'Next page' },
@@ -1100,8 +1136,38 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         escape: 'back',
       });
       if (choice !== 'continue') {
+        if (choice === NATIVE_PROMPT_BACK) onBack?.();
         if (setup && !ui.signal.aborted)
           ui.flow.note('Setup paused. Select the draft under Needs attention to resume.');
+        return undefined;
+      }
+    }
+    if (source === 'environment') {
+      const name = routeEnvironmentName(provider, route, review.routeKey);
+      const present = hasRouteEnvironmentCredential(ports.env, provider, route, review.routeKey);
+      const choice = await ui.prompt.select({
+        message: present ? 'Use the environment API key?' : 'Environment API key required',
+        details: [
+          ...(!hasSupportedKeyStorage(directory)
+            ? ['OS keychain storage is unavailable for this route.']
+            : []),
+          ...(name.match(/.{1,56}/gu) ?? []),
+          present
+            ? 'Approve this key source for the reviewed destination.'
+            : 'Set this variable before reopening the connection.',
+          'The key value will not be stored by Relavium.',
+        ],
+        options: [
+          { value: 'back', label: 'Back' },
+          ...(present
+            ? [{ value: 'approve', label: 'Approve environment key', guarded: true as const }]
+            : []),
+        ],
+        initialValue: 'back',
+        escape: 'back',
+      });
+      if (!present || choice !== 'approve') {
+        if (choice === NATIVE_PROMPT_BACK || choice === 'back') onBack?.();
         return undefined;
       }
     }
@@ -1134,7 +1200,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       const approved = decided.kind === 'approved' || decided.kind === 'unchanged';
       ui.flow.note(
         approved
-          ? source === 'none'
+          ? source !== 'keychain'
             ? 'Route approved.'
             : 'Route approved. Add its key to connect.'
           : 'The route could not be approved. Review the current definition and try again.',
@@ -1643,26 +1709,27 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui,
       reviewed,
     );
-    if (result?.kind === 'back' || ui.signal.aborted) return result;
-    const details =
-      result?.kind === 'removed'
-        ? [
-            result.message,
-            ...(result.cleanupPending
-              ? ['Keychain cleanup is pending. Unlock the OS keychain and retry removal.']
-              : ['To use a new key, select the provider again and enter it.']),
-          ]
-        : [
-            result?.kind === 'reopen'
-              ? result.message
-              : 'Check local keychain and registry access, then try again.',
-          ];
-    await ui.prompt.select({
-      message: result?.kind === 'removed' ? 'API key removal' : 'API key removal needs attention',
-      details,
-      options: [{ value: 'done', label: 'Done' }],
-      escape: 'back',
-    });
+    if (result?.kind !== 'back' && !ui.signal.aborted) {
+      const details =
+        result?.kind === 'removed'
+          ? [
+              result.message,
+              ...(result.cleanupPending
+                ? ['Keychain cleanup is pending. Unlock the OS keychain and retry removal.']
+                : ['To use a new key, select the provider again and enter it.']),
+            ]
+          : [
+              result?.kind === 'reopen'
+                ? result.message
+                : 'Check local keychain and registry access, then try again.',
+            ];
+      await ui.prompt.select({
+        message: result?.kind === 'removed' ? 'API key removal' : 'API key removal needs attention',
+        details,
+        options: [{ value: 'done', label: 'Done' }],
+        escape: 'back',
+      });
+    }
     return result;
   };
 
@@ -1749,13 +1816,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
               },
             ]),
       ];
-      const credentials = entry.canSaveKey ? [key] : [];
+      const credentials = entry.canSaveKey && hasSupportedKeyStorage(directory) ? [key] : [];
       const setup =
         entry.state === 'removed' || entry.state === 'withdrawn'
           ? []
           : entry.state !== 'reviewed'
             ? [review]
-            : entry.requiresKey && entry.access !== 'saved-key'
+            : entry.requiresKey && entry.access === undefined
               ? entry.canDiscoverWithPolicy && ports.env['RELAVIUM_PROVIDER_BINDING_POLICY']
                 ? [refresh, review]
                 : [...credentials, review]
@@ -1813,6 +1880,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     offered: ProviderDefinitionV1,
     ui: PortableProviderPrompt,
     updateRoute?: string,
+    onBack?: () => void,
   ): Promise<HostedSetupResult | undefined> => {
     const provider = offered.id;
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
@@ -1851,6 +1919,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ],
             escape: 'back',
           }));
+    if (route === NATIVE_PROMPT_BACK) onBack?.();
     if (typeof route !== 'string') return undefined;
     const coordinates = providerRouteCoordinates(definition, route);
     if (coordinates === undefined) return undefined;
@@ -1876,7 +1945,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     let reviewed: ReviewedSetupRoute;
     let keyRevision: number | undefined;
     reviewApproval: for (;;) {
-      const response = await reviewRoute(provider, route, ui, true, existingKey !== undefined);
+      const response = await reviewRoute(
+        provider,
+        route,
+        ui,
+        true,
+        existingKey !== undefined,
+        onBack,
+      );
       if (response === undefined) return undefined;
       if (
         !sameRegistry(registry, response.registry) ||
@@ -1886,7 +1962,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         return undefined;
       }
       reviewed = response;
-      if (!needsKey) break;
+      if (reviewed.approval.authority.credentialSource !== 'keychain') break;
       if (existingKey !== undefined) {
         const usable =
           existingKey.source === 'keychain' &&
@@ -1931,6 +2007,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       keyRevision = saved.revision;
       break;
     }
+    const storedKey = reviewed.approval.authority.credentialSource === 'keychain';
     const finishPrompt = ui.atStep?.(2) ?? ui.prompt;
     let checked: AccountCheck;
     for (;;) {
@@ -1943,18 +2020,24 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       for (;;) {
         const action = await finishPrompt.select({
           message: `${draft.definition.name} setup needs attention`,
-          details: [checked.message],
-          ...(checked.kind === 'retry' && checked.replaceKey === true && needsKey
+          details: [
+            reviewed.approval.authority.credentialSource === 'environment' &&
+            checked.kind === 'retry' &&
+            checked.replaceKey === true
+              ? 'Check the environment key and reopen this connection.'
+              : checked.message,
+          ],
+          ...(checked.kind === 'retry' && checked.replaceKey === true && storedKey
             ? { initialValue: 'key' }
             : {}),
           options:
             checked.kind === 'reopen'
               ? [{ value: 'later', label: 'Done' }]
               : [
-                  ...(checked.replaceKey === true && needsKey
+                  ...(checked.replaceKey === true && storedKey
                     ? []
                     : [{ value: 'retry', label: 'Check account again', guarded: true as const }]),
-                  ...(needsKey
+                  ...(storedKey
                     ? [
                         { value: 'key', label: 'Replace API key' },
                         { value: 'remove', label: 'Remove API key' },
@@ -1974,7 +2057,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             return { kind: 'account-setup', status: 'incomplete' };
           continue;
         }
-        if (action !== 'key') return { kind: 'account-setup', status: 'incomplete' };
+        if (!storedKey || action !== 'key') return { kind: 'account-setup', status: 'incomplete' };
         const saved = await changePortableProviderKey(directory, provider, route, 'key', keyUi, {
           ...reviewed,
           ...(keyRevision === undefined ? {} : { keyBindingRevision: keyRevision }),
@@ -2000,13 +2083,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       message:
         checked.kind === 'complete'
           ? `${definition.name} account checked`
-          : `${definition.name} ${needsKey ? 'API key' : 'connection'} saved`,
+          : `${definition.name} ${storedKey ? 'API key' : 'connection'} saved`,
       details: [
         checked.kind === 'unsupported'
-          ? needsKey
+          ? storedKey
             ? 'This endpoint has no configured account listing. The saved key has not been checked.'
             : 'Account model listing is unavailable for this endpoint.'
-          : `The provider listed ${checked.modelIds.size} ${checked.modelIds.size === 1 ? 'declared model' : 'declared models'} for this ${needsKey ? 'key' : 'connection'}.`,
+          : `The provider listed ${checked.modelIds.size} ${checked.modelIds.size === 1 ? 'declared model' : 'declared models'} for this ${storedKey ? 'key' : 'connection'}.`,
         ...(checked.kind === 'complete'
           ? [
               canChoose
@@ -2089,11 +2172,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                 value: entry.id,
                 label: entry.id === 'default' ? 'Default connection' : entry.id,
                 hint:
-                  entry.access === 'saved-key'
-                    ? 'Saved API key'
-                    : entry.access === 'keyless'
-                      ? 'Local · No API key'
-                      : connectionRouteLabel(entry.state),
+                  entry.access === 'environment'
+                    ? 'Environment API key'
+                    : entry.access === 'saved-key'
+                      ? 'Saved API key'
+                      : entry.access === 'keyless'
+                        ? 'Local · No API key'
+                        : connectionRouteLabel(entry.state),
               })),
           ),
           ...promptSection('Settings', [
@@ -2247,12 +2332,18 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
 
   const openChoice = async (choice: string, ui: PortableProviderPrompt) => {
     if (choice === BROWSE_CATALOG_PROVIDERS) {
-      const id = await browseCatalog(ui);
-      if (id === undefined) return undefined;
-      const provider = await connectFromCatalog(id, ui);
-      return provider === undefined || 'kind' in provider
-        ? provider
-        : connectReviewedAccount(provider, ui);
+      let previous: { query: string; id: string } | undefined;
+      for (;;) {
+        previous = await browseCatalog(ui, previous);
+        if (previous === undefined) return undefined;
+        const provider = await connectFromCatalog(previous.id, ui);
+        if (provider === undefined || 'kind' in provider) return provider;
+        let back = false;
+        const result = await connectReviewedAccount(provider, ui, undefined, () => {
+          back = true;
+        });
+        if (!back || ui.signal.aborted) return result;
+      }
     }
     if (choice === MANAGE_PROVIDER_CONNECTIONS) {
       let previous: string | undefined;

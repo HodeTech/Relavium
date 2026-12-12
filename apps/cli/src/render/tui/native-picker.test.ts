@@ -22,6 +22,7 @@ const page = (id: string): NativePickerPage => ({ options: [{ value: id, label: 
 function fixture(
   load: (query: string, wide: boolean, signal: AbortSignal) => Promise<NativePickerResult>,
   purpose?: 'choose',
+  initialQuery?: string,
 ) {
   const abort = new AbortController(),
     onChoose = vi.fn(),
@@ -29,6 +30,7 @@ function fixture(
   let state: NativePickerSnapshot | undefined;
   const controller = createNativePicker({
     message: 'Resume',
+    ...(initialQuery === undefined ? {} : { initialQuery }),
     ...(purpose === undefined ? {} : { purpose }),
     load,
     signal: abort.signal,
@@ -46,6 +48,29 @@ function fixture(
 }
 
 describe('owned searchable session picker', () => {
+  it('restores a catalog query, page and stable selection without choosing automatically', async () => {
+    const h = fixture(
+      (query) => {
+        expect(query).toBe('provider');
+        return Promise.resolve({
+          options: [
+            { value: 'first', label: 'First' },
+            { value: 'second', label: 'Second' },
+          ],
+          position: { page: 3, value: 'second' },
+        });
+      },
+      'choose',
+      'provider',
+    );
+    h.controller.start();
+    await h.controller.whenSettled();
+    expect(h.snapshot()).toMatchObject({ display: 'provider', page: 3, selected: 1 });
+    expect(h.onChoose).not.toHaveBeenCalled();
+    h.controller.input('', { return: true });
+    expect(h.onChoose).toHaveBeenCalledWith('second');
+  });
+
   it('filters, edits and widens only on input, and chooses only on explicit Enter', async () => {
     const load = vi.fn<(query: string, wide: boolean) => Promise<NativePickerResult>>(() =>
       Promise.resolve({

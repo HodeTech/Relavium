@@ -572,6 +572,8 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       const native = observations.filter(
         ({ id, availability }) =>
           deps.portable === undefined ||
+          id === preferredProvider ||
+          availability.status === 'repair-required' ||
           availability.status === 'usable' ||
           availability.status === 'present-standard-not-allowed' ||
           deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined,
@@ -633,9 +635,11 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             hint:
               activeRoutes.length > 1
                 ? `${activeRoutes.length} connected routes`
-                : access === 'keyless'
-                  ? 'Local server · No API key'
-                  : 'Saved API key',
+                : access === 'environment'
+                  ? 'Environment API key'
+                  : access === 'keyless'
+                    ? 'Local server · No API key'
+                    : 'Saved API key',
           };
         }),
       ];

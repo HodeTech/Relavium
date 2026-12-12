@@ -1,3 +1,4 @@
+import { hasLocalReviewedConnection } from '../providers/connection-inventory.js';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -20,6 +21,7 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import { openSessionStore } from '../history/session-open.js';
 import { admitProviderRoute } from '../providers/approved-route.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
+import * as registrySupport from '../providers/draft-registry.js';
 import { providerKeyRegistryScope } from '../providers/draft-registry.js';
 import * as routeDiscovery from '../providers/route-discovery.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
@@ -272,6 +274,9 @@ it
       choices.splice(3, choices.length, 'back');
       expect(await open()).toBeUndefined();
       expect(notes.at(-1)).toContain('Needs attention');
+      expect(hasLocalReviewedConnection(opened.db, Date.now(), globalConfigDir(home), {})).toBe(
+        false,
+      );
       expect(answers).toEqual([]);
       expect(choices).toEqual([]);
       choices.push(...fixtureChoices);
@@ -286,6 +291,7 @@ it
       return;
     }
     expect(openedProvider).toMatchObject({ kind: 'saved' });
+    expect(hasLocalReviewedConnection(opened.db, Date.now(), globalConfigDir(home), {})).toBe(true);
     expect(setup.list()).toMatchObject([
       { name: 'local-lab', hasCurrentKey: false, routes: [{ id: 'default', access: 'keyless' }] },
     ]);
@@ -372,6 +378,106 @@ it
   }
 });
 
+it.each(['approved', 'missing', 'cancelled'] as const)(
+  'reviews only a generated environment source without portable keychain support (%s)',
+  async (outcome) => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-env-setup-'));
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    const storage = vi.spyOn(registrySupport, 'hasSupportedKeyStorage').mockReturnValue(false);
+    const check = vi.spyOn(routeDiscovery, 'discoverApprovedProviderModels').mockResolvedValue({
+      kind: 'complete',
+      models: [{ id: 'deepseek-v4.1-flash', capabilities: {} }],
+    });
+    const name = 'RELAVIUM_PROVIDER_EVREN_API_KEY';
+    const env: Record<string, string | undefined> = {
+      [name]: outcome === 'missing' ? undefined : 'fixture-transient-key',
+    };
+    const providers = createProviderResolver(env, undefined, {
+      reviewedRoutes: { home, cwd: home },
+    });
+    const setup = createPortableProviderSetup({
+      db: opened.db,
+      home,
+      cwd: home,
+      now: Date.now,
+      env,
+      providers,
+      size: () => ({ cols: 80, rows: 24 }),
+      writeDefault: () => Promise.reject(new Error('Unexpected default')),
+    });
+    const prompts: string[] = [];
+    const flow: NativePromptFlow = {
+      begin: () => signal,
+      end: () => Promise.resolve(),
+      cancel: () => undefined,
+      note: (message) => expect(message).not.toContain('fixture-transient-key'),
+      busy: () => undefined,
+      confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+      password: () => Promise.reject(new Error('Unexpected key prompt')),
+      text: () => Promise.reject(new Error('Unexpected text')),
+      pick: () => Promise.resolve(prompts.length === 0 ? 'evren' : NATIVE_PROMPT_BACK),
+      select: ({ message, options, details, initialValue }) => {
+        prompts.push(message);
+        expect(details?.join(' ')).not.toContain('fixture-transient-key');
+        if (message === 'Connect to EVREN?') {
+          expect(options[0]?.label).toBe('Review environment key');
+          return Promise.resolve('continue');
+        }
+        if (message === 'EVREN account checked') return Promise.resolve('done');
+        expect(details).toContain(name);
+        expect(initialValue).toBe('back');
+        expect(options.some(({ value }) => value === 'approve')).toBe(outcome !== 'missing');
+        return Promise.resolve(outcome === 'approved' ? 'approve' : 'back');
+      },
+    };
+    try {
+      await setup.open(BROWSE_CATALOG_PROVIDERS, {
+        flow,
+        prompt: flow,
+        signal,
+        assertAdmitting: () => signal.throwIfAborted(),
+      });
+      const approval = createProviderDraftStore(opened.db).inspect('evren', 'default')?.approval;
+      if (outcome !== 'approved') {
+        expect(approval).toBeUndefined();
+        expect(check).not.toHaveBeenCalled();
+        return;
+      }
+      expect(approval?.authority).toEqual({ kind: 'interactive', credentialSource: 'environment' });
+      expect(check).toHaveBeenCalledOnce();
+      const directory = globalConfigDir(home);
+      const choices = () =>
+        readReviewedModelChoices(
+          opened.db,
+          providers,
+          Date.now(),
+          true,
+          readPublishedModelRoster(opened.db, directory, Date.now()),
+        );
+      expect(setup.list()[0]?.routes[0]?.access).toBe('environment');
+      expect(hasLocalReviewedConnection(opened.db, Date.now(), directory, env)).toBe(true);
+      expect(providers.inspectReviewedRoute?.('evren', 'default')).toBeDefined();
+      expect(
+        choices().some(
+          (row) => row.provider === 'evren' && row.available && row.deployment !== undefined,
+        ),
+      ).toBe(true);
+      expect(JSON.stringify(choices())).not.toContain('fixture-transient-key');
+      delete env[name];
+      expect(setup.list()[0]?.routes[0]?.access).toBeUndefined();
+      expect(hasLocalReviewedConnection(opened.db, Date.now(), directory, env)).toBe(false);
+      expect(providers.inspectReviewedRoute?.('evren', 'default')).toBeUndefined();
+      expect(choices().some((row) => row.provider === 'evren')).toBe(false);
+    } finally {
+      check.mockRestore();
+      storage.mockRestore();
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
 it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] as const)(
   'opens the masked EVREN key field directly after review, then handles %s',
   async (exit) => {
@@ -395,7 +501,15 @@ it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] 
         confirm: () => Promise.reject(new Error('Unexpected confirmation')),
         text: () =>
           Promise.reject(new Error('The catalog connection must supply the API settings')),
-        pick: async ({ load }) => {
+        pick: async ({ load, initialQuery }) => {
+          if (prompts.length > 0) {
+            expect(initialQuery).toBe('evren');
+            expect(await load('evren', false, signal)).toMatchObject({
+              position: { page: 1, value: 'evren' },
+            });
+            prompts.push('restored');
+            return NATIVE_PROMPT_BACK;
+          }
           const result = await load('evren', false, signal);
           expect(result).toEqual({
             options: [{ value: 'evren', label: 'EVREN', hint: 'Ready to connect' }],
@@ -453,7 +567,12 @@ it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] 
         signal,
         assertAdmitting: () => signal.throwIfAborted(),
       });
-      expect(prompts).toEqual(['Connect to EVREN?', 'EVREN API key', 'Connect to EVREN?']);
+      expect(prompts).toEqual([
+        'Connect to EVREN?',
+        'EVREN API key',
+        'Connect to EVREN?',
+        ...(exit === 'escape' ? ['restored'] : []),
+      ]);
       expect(setKey).toHaveBeenCalledTimes(exit === 'escape' ? 0 : 1);
 
       const drafts = createProviderDraftStore(opened.db);

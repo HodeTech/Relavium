@@ -148,7 +148,7 @@ import {
   type ProviderResolver,
 } from '../engine/providers.js';
 import {
-  hasLocalReviewedProviderKey,
+  hasLocalReviewedConnection,
   prepareReviewedProviderRegistry,
 } from '../providers/connection-inventory.js';
 import { loadSessionSpendSnapshot } from '../providers/route-spend-replay.js';
@@ -835,7 +835,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       if (defaultAvailable) return { keyless: false, modelSetupRequired: false };
       const hasConnection =
         hasNativeConnection ||
-        hasLocalReviewedProviderKey(opened.db, now(), globalConfigDir(homeDir));
+        hasLocalReviewedConnection(opened.db, now(), globalConfigDir(homeDir), deps.io.env);
       return { keyless: !hasConnection, modelSetupRequired: hasConnection };
     };
     let providerState = sampleProviderState();

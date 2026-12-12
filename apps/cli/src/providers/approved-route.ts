@@ -1,3 +1,4 @@
+import { routeEnvironmentName } from './route-credential.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import {
@@ -300,10 +301,7 @@ export function admitProviderRoute(
   if (source === 'keychain' && binding === undefined) fail('credential_missing');
   assertPolicy(input, approval, now);
   const authority = canonicalJson(approval.authority);
-  const environmentName =
-    input.route === 'default'
-      ? `RELAVIUM_PROVIDER_${input.provider.replaceAll('-', '_').toUpperCase()}_API_KEY`
-      : `RELAVIUM_ROUTE_${approval.routeKey.toUpperCase()}_API_KEY`;
+  const environmentName = routeEnvironmentName(input.provider, input.route, approval.routeKey);
   const assertMatch = (current: ReturnType<typeof readSnapshot>, signal: AbortSignal): void => {
     signal.throwIfAborted();
     if (

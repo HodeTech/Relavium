@@ -1,3 +1,4 @@
+import { hasRouteEnvironmentCredential } from './route-credential.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
@@ -404,7 +405,11 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     | undefined => {
     try {
       const connection = openReviewedRoute(options, directory, provider, route);
-      if (connection.credentialSource === 'environment') return undefined;
+      if (
+        connection.credentialSource === 'environment' &&
+        !hasRouteEnvironmentCredential(options.env, provider, route, connection.routeKey)
+      )
+        return undefined;
       return {
         ...projectRouteInspection(connection),
         catalogToolQualification: canUsePublishedToolQualification(connection),
@@ -426,7 +431,11 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
   ): ReviewedRouteInspection | undefined => {
     try {
       const connection = openReviewedRoute(options, directory, provider, route, 'discover');
-      if (connection.credentialSource === 'environment') return undefined;
+      if (
+        connection.credentialSource === 'environment' &&
+        !hasRouteEnvironmentCredential(options.env, provider, route, connection.routeKey)
+      )
+        return undefined;
       return projectRouteInspection(connection);
     } catch (error) {
       if (
@@ -443,7 +452,13 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       const connection = openReviewedRoute(options, directory, selected.provider, selected.route);
       if (
         connection.routeKey !== selected.routeKey ||
-        connection.credentialSource === 'environment'
+        (connection.credentialSource === 'environment' &&
+          !hasRouteEnvironmentCredential(
+            options.env,
+            selected.provider,
+            selected.route,
+            connection.routeKey,
+          ))
       )
         return [];
       const entry = connection.definition.models?.find(
@@ -638,7 +653,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     inspectRoute,
     inspectInventory: (db: Db) =>
       options.bindingPolicy === undefined && catalogChannelProfile('stable') === undefined
-        ? reviewedInventory(db, directory)
+        ? reviewedInventory(db, directory, options.env)
         : undefined,
     inspectDiscovery,
     inspectEffort,

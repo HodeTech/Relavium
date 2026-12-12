@@ -18,6 +18,8 @@ export const PICKER_READ_FAILED = legend(
   exitKey.close(),
 );
 export interface NativePickerPage {
+  /** A restored page supplies its current position after the list is re-read. */
+  readonly position?: { readonly page: number; readonly value: string };
   readonly options: readonly NativePromptOption[];
   readonly next?: () => Promise<NativePickerResult>;
   readonly previous?: () => Promise<NativePickerResult>;
@@ -26,6 +28,7 @@ export type NativePickerResult = NativePickerPage | { readonly unavailable: true
 export interface NativePickerOptions {
   readonly message: string;
   readonly purpose?: 'choose';
+  readonly initialQuery?: string;
   readonly escape?: NativePromptEscape;
   readonly load: (
     query: string,
@@ -130,6 +133,13 @@ export function createNativePicker(
           ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
         })),
       };
+      if (result.position !== undefined) {
+        page = result.position.page;
+        selected = Math.max(
+          0,
+          current.options.findIndex(({ value }) => value === result.position?.value),
+        );
+      }
       if (landAtEnd) selected = Math.max(0, current.options.length - 1);
       loading = false;
       publish();
@@ -178,7 +188,10 @@ export function createNativePicker(
     } else publish();
   };
   return {
-    start: reload,
+    start: () => {
+      if (options.initialQuery) edit(insertAtCursor(editor, options.initialQuery));
+      else reload();
+    },
     input: (input, key) => {
       if (!active()) return;
       if (key.tab && !invalid && options.purpose !== 'choose') {

@@ -1,3 +1,4 @@
+import { hasRouteEnvironmentCredential } from './route-credential.js';
 import type { Db } from '@relavium/db';
 import {
   createProviderDraftStore,
@@ -14,7 +15,11 @@ import type { RoutePricingFacts } from './route-pricing.js';
 /** Display facts for ordinary interactive approvals in a single registry snapshot.
  * No admitted route, key handle, credential, or method of sending is constructed.
  * Policy and discovery-only approvals still require the live inspector. */
-export function reviewedInventory(db: Db, directory: string) {
+export function reviewedInventory(
+  db: Db,
+  directory: string,
+  env: Readonly<Record<string, string | undefined>>,
+) {
   const registry = approvalRegistryState(directory);
   const scope = registry.kind === 'regular' ? providerKeyRegistryScope(registry) : undefined;
   const storage = scope !== undefined && hasSupportedKeyStorage(directory);
@@ -37,7 +42,9 @@ export function reviewedInventory(db: Db, directory: string) {
       providerUuid === undefined ||
       coordinates === undefined ||
       approval.authority.kind !== 'interactive' ||
-      source === 'environment' ||
+      (source === 'environment' &&
+        !hasRouteEnvironmentCredential(env, draft.definition.id, route.route, approval.routeKey)) ||
+      (source !== 'none' && coordinates.scheme !== 'https') ||
       route.destination === 'private' ||
       route.routeKey !== approval.routeKey ||
       (source === 'none'

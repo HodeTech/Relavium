@@ -129,6 +129,22 @@ describe('provider setup coordinator', () => {
     return { deps, policy, resolver, ...scripted };
   }
 
+  it('includes and focuses the missing native provider requested by model repair', async () => {
+    const f = fixture([NATIVE_PROMPT_CANCEL]);
+    const select = vi.fn(f.deps.flow.select);
+    await createProviderSetupCoordinator({
+      ...f.deps,
+      flow: { ...f.deps.flow, select },
+      portable: {
+        list: () => [],
+        open: () => Promise.resolve(undefined),
+        openCatalogUpdate: () => Promise.resolve(undefined),
+      },
+    }).run('explicit', undefined, 'gemini');
+    expect(select.mock.calls[0]?.[0].initialValue).toBe('gemini');
+    expect(select.mock.calls[0]?.[0].options.map(({ value }) => value)).toContain('gemini');
+  });
+
   it('suppresses setup when any env key works even if the keychain is unavailable', async () => {
     const f = fixture([], {
       env: { RELAVIUM_OPENAI_API_KEY: 'never-display-this' },
