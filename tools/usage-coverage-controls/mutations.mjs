@@ -84,7 +84,7 @@ export const mutations = [
     path: engine,
     files: crash,
     nativeChildren: true,
-    before: `const acknowledgement = await this.#emitDurable({\n          type: 'cost:usage_pending',\n          runId: this.runId,\n          nodeId: draft.nodeId,\n          model: draft.model,\n          invocation,\n          ...(draft.providerManaged === true ? { providerManaged: true } : {}),\n        });\n        if (acknowledgement.kind !== 'persisted')\n          throw new DurableAppendNotPersistedError(acknowledgement);`,
+    before: `const acknowledgement = await this.#emitDurable({\n          type: 'cost:usage_pending',\n          runId: this.runId,\n          nodeId: draft.nodeId,\n          model: draft.model,\n          invocation,\n          ...(draft.providerManaged === true ? { providerManaged: true } : {}),\n          ...(draft.mediaSubmission === true ? { mediaSubmission: true } : {}),\n        });\n        if (acknowledgement.kind !== 'persisted')\n          throw new DurableAppendNotPersistedError(acknowledgement);`,
     after: 'void draft;',
   },
   {
