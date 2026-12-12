@@ -354,8 +354,8 @@ function isSettled(status: DelegationStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'stopped';
 }
 
-function isStopped(worker: Worker): boolean {
-  return worker.status === 'stopped';
+function isTerminated(worker: Worker): boolean {
+  return worker.status === 'stopped' || worker.status === 'failed';
 }
 
 function isCompleted(worker: Worker): boolean {
@@ -392,6 +392,7 @@ export class DelegationHost {
   readonly #maxDepth: number;
   readonly #tree: DelegationTree;
   #closed = false;
+  #closing?: Promise<void>;
 
   constructor(options: DelegationHostOptions) {
     this.#options = options;
@@ -476,14 +477,19 @@ export class DelegationHost {
     return this.#stop(worker);
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    // A stop and an ancestor closing the same subtree must join the same cancellation.
+    return (this.#closing ??= this.#close());
+  }
+
+  async #close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
     this.#options.signal?.removeEventListener('abort', this.#onAbort);
     const runs: Promise<void>[] = [];
     for (const worker of this.#workers.values()) {
       if (worker.timeout !== undefined) clearTimeout(worker.timeout);
-      if (!isSettled(worker.status)) this.#stop(worker, false);
+      this.#stop(worker);
       if (worker.nested !== undefined) runs.push(worker.nested.close());
       if (worker.run !== undefined) runs.push(worker.run);
       this.#dispose(worker);
@@ -491,13 +497,18 @@ export class DelegationHost {
     if (runs.length === 0) return;
     // Cancellation is cooperative; a provider stream that ignores its abort must not hold the parent's
     // teardown hostage. The grace bound mirrors the Home's hosted-leg close posture.
-    await Promise.race([
-      Promise.allSettled(runs).then(() => undefined),
-      new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 3_000);
-        timer.unref?.();
-      }),
-    ]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(runs),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 3_000);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 
   async listAgents(): Promise<readonly DelegatedAgentSummary[]> {
@@ -628,6 +639,7 @@ export class DelegationHost {
       this.#stop(worker);
       return this.#read(worker, true);
     }
+    if (this.#closed) return refusal('This chat is closing.');
     if (control.action === 'answer') {
       if (worker.question === undefined)
         return refusal('This worker is not waiting on a question.');
@@ -848,9 +860,8 @@ export class DelegationHost {
         ...(askUser === undefined ? {} : { askUser }),
         ...(childPort === undefined ? {} : { delegation: childPort.delegates }),
       });
-      if (this.#closed || worker.status === 'stopped' || worker.status === 'failed') {
+      if (this.#closed || isTerminated(worker)) {
         await this.#closeChildResources(built);
-        if (this.#closed) throw new CliError('invalid_invocation', 'This chat is closing.');
         return;
       }
       worker.built = built;
@@ -860,15 +871,10 @@ export class DelegationHost {
       built.session.setTurnPolicy({ hostLabel: 'delegated', canAnswer: askUser !== undefined });
       await this.#runTurn(worker, renderDelegatedTask(task, worker.role));
     } catch (cause) {
-      const reason = expectedReason(cause);
-      if (reason !== undefined) {
-        worker.status = 'failed';
-        worker.error = reason;
-      } else {
-        worker.status = 'failed';
-        worker.error = 'The worker could not start.';
-      }
-      this.#settle(worker);
+      if (worker.settledOnce) return;
+      if (!isTerminated(worker))
+        this.#fail(worker, expectedReason(cause) ?? 'The worker could not start.');
+      await this.#settle(worker);
     }
   }
 
@@ -899,59 +905,49 @@ export class DelegationHost {
     const built = worker.built;
     if (built === undefined || worker.status === 'stopped') {
       worker.status = 'stopped';
-      this.#settle(worker);
+      await this.#settle(worker);
       return;
     }
     // A timeout or a failed turn already settled this worker; a queued follow-up must not resurrect it.
     if (worker.status === 'failed' || worker.settledOnce) return;
-    if (this.#enforceTokenCap(worker)) return;
+    if (this.#enforceTokenCap(worker)) {
+      await this.#settle(worker);
+      return;
+    }
     worker.status = 'running';
     worker.turnRunning = true;
     worker.assistantText = '';
     worker.assistantEntry = undefined;
     delete worker.lastTurn;
-    let turnFailed = false;
     try {
       this.#options.assertAdmitting();
       await built.session.sendMessage(text);
     } catch (cause) {
-      if (!isStopped(worker)) {
-        const reason = expectedReason(cause);
-        worker.status = 'failed';
-        worker.error = reason ?? 'The worker’s turn failed.';
-        turnFailed = true;
-      }
+      if (!isTerminated(worker))
+        this.#fail(worker, expectedReason(cause) ?? 'The worker’s turn failed.');
     } finally {
       worker.turnRunning = false;
     }
-    if (!turnFailed && !isStopped(worker)) this.#applyTurn(worker);
-    if (!turnFailed && !isStopped(worker)) {
+    this.#applyTurn(worker);
+    if (isCompleted(worker) && worker.nested !== undefined) {
       // The turn completed, but the worker's own workers may still be running. Until the subtree settles the
       // worker is not a public terminal: it must stay stoppable, its stale result must not be readable, and a
       // follow-up must wait rather than start a second lifecycle.
-      await this.#settleDescendants(worker);
+      worker.settling = true;
+      try {
+        await this.#drainDescendants(worker);
+      } finally {
+        worker.settling = false;
+      }
     }
-    if (!turnFailed && isCompleted(worker) && worker.pending.length > 0) {
+    if (isCompleted(worker) && worker.pending.length > 0) {
       const next = worker.pending.shift();
       if (next !== undefined) {
         await this.#runTurn(worker, next);
         return;
       }
     }
-    this.#settle(worker);
-  }
-
-  async #settleDescendants(worker: Worker): Promise<void> {
-    if (worker.nested === undefined) {
-      await this.#drainDescendants(worker);
-      return;
-    }
-    worker.settling = true;
-    try {
-      await this.#drainDescendants(worker);
-    } finally {
-      worker.settling = false;
-    }
+    await this.#settle(worker);
   }
 
   /** The one turn-admission token check, shared by the first turn and every descendant-delivery turn. */
@@ -959,9 +955,7 @@ export class DelegationHost {
     const tokenCap = this.#options.childMaxTotalTokens ?? 0;
     const usedTokens = worker.tokens.input + worker.tokens.output;
     if (tokenCap <= 0 || usedTokens === 0 || usedTokens < tokenCap) return false;
-    worker.status = 'failed';
-    worker.error = `The worker reached its ${String(tokenCap)}-token budget.`;
-    this.#settle(worker);
+    this.#fail(worker, `The worker reached its ${String(tokenCap)}-token budget.`);
     return true;
   }
 
@@ -975,15 +969,15 @@ export class DelegationHost {
     worker.timeout = setTimeout(() => {
       worker.timeout = undefined;
       if (isSettled(worker.status) && worker.settling !== true) return;
-      worker.status = 'failed';
-      worker.error = 'The worker exceeded its time limit and was stopped.';
+      this.#fail(worker, 'The worker exceeded its time limit and was stopped.');
+      worker.releaseWhenRunEnds = worker.turnRunning;
       try {
         worker.built?.session.cancel();
       } catch {
         // The recorded failure is the outcome; a terminal session has nothing left to cancel.
       }
       worker.endedAt ??= this.#options.now();
-      this.#settle(worker);
+      void this.#settle(worker);
     }, timeoutMs);
     worker.timeout.unref?.();
   }
@@ -1027,7 +1021,7 @@ export class DelegationHost {
     signal?: DelegationAbortSignal,
   ): Promise<AskUserAnswer> {
     return new Promise<AskUserAnswer>((resolve, reject) => {
-      if (this.#closed || worker.status === 'stopped') {
+      if (this.#closed || isTerminated(worker)) {
         resolve({ kind: 'skipped' });
         return;
       }
@@ -1175,7 +1169,7 @@ export class DelegationHost {
   async #drainDescendants(worker: Worker): Promise<void> {
     const nested = worker.nested;
     if (nested === undefined) return;
-    while (!this.#closed && worker.status !== 'stopped' && worker.status !== 'failed') {
+    while (!this.#closed && !isTerminated(worker)) {
       const live = nested
         .list()
         .some((entry) => entry.status === 'starting' || entry.status === 'running');
@@ -1202,8 +1196,7 @@ export class DelegationHost {
 
   async #sendChildTurn(worker: Worker, text: string): Promise<boolean> {
     const built = worker.built;
-    if (built === undefined || worker.status === 'stopped' || worker.status === 'failed')
-      return false;
+    if (built === undefined || isTerminated(worker)) return false;
     if (this.#enforceTokenCap(worker)) return false;
     worker.status = 'running';
     worker.turnRunning = true;
@@ -1213,15 +1206,13 @@ export class DelegationHost {
     try {
       await built.session.sendMessage(text);
     } catch (cause) {
-      if (!isStopped(worker)) {
-        worker.status = 'failed';
-        worker.error = expectedReason(cause) ?? 'The worker’s turn failed.';
-      }
+      if (!isTerminated(worker))
+        this.#fail(worker, expectedReason(cause) ?? 'The worker’s turn failed.');
       return false;
     } finally {
       worker.turnRunning = false;
     }
-    if (!isStopped(worker)) this.#applyTurn(worker);
+    this.#applyTurn(worker);
     return true;
   }
 
@@ -1250,9 +1241,10 @@ export class DelegationHost {
   #observe(worker: Worker, event: SessionStreamHandleEvent): void {
     switch (event.type) {
       case 'agent:token':
+        // The retained prefix is already larger than the result limit. Only the final
+        // message of this turn determines truncation, even after a long previous reply.
         if (worker.assistantText.length < DELEGATION_RESULT_MAX_CHARS * 2)
           worker.assistantText += event.token;
-        else worker.truncated = true;
         this.#appendAssistant(worker, event.token);
         return;
       case 'agent:tool_call':
@@ -1296,7 +1288,7 @@ export class DelegationHost {
         worker.assistantEntry = undefined;
         // A timeout or operator stop already settled the worker; a completion the cancellation raced with must not
         // turn a recorded failure or stop into a success.
-        if (worker.status === 'failed' || worker.status === 'stopped') return;
+        if (isTerminated(worker)) return;
         if (event.error !== undefined) {
           worker.lastTurn = { status: 'failed', error: event.error.message };
           this.#appendTranscript(worker, {
@@ -1314,7 +1306,7 @@ export class DelegationHost {
         worker.lastTurn = {
           status: 'completed',
           result: bounded.result,
-          truncated: bounded.truncated || worker.truncated,
+          truncated: bounded.truncated,
         };
         return;
       }
@@ -1332,12 +1324,20 @@ export class DelegationHost {
     }
   }
 
+  #fail(worker: Worker, error: string): void {
+    worker.status = 'failed';
+    worker.error = error;
+    // A previous answer is retained for an explicit stop only. A failed turn
+    // may return its own partial text, never a queued or provisional answer.
+    delete worker.result;
+    worker.truncated = false;
+  }
+
   #applyTurn(worker: Worker): void {
-    if (worker.status === 'stopped') return;
+    if (isTerminated(worker)) return;
     const turn = worker.lastTurn;
     if (turn === undefined) {
-      worker.status = 'failed';
-      worker.error ??= 'The worker ended without a completion event.';
+      this.#fail(worker, 'The worker ended without a completion event.');
       return;
     }
     if (turn.status === 'completed') {
@@ -1348,8 +1348,7 @@ export class DelegationHost {
       return;
     }
     if (turn.status === 'failed') {
-      worker.status = 'failed';
-      worker.error = turn.error;
+      this.#fail(worker, turn.error);
       if (worker.assistantText.length > 0) {
         const bounded = boundedResult(worker.assistantText);
         worker.result = bounded.result;
@@ -1366,11 +1365,13 @@ export class DelegationHost {
    * (and is readable through `/activity` or `delegation_status`), but it is not auto-delivered. Returns whether a
    * live worker was actually asked to stop.
    */
-  #stop(worker: Worker, deliver = false): boolean {
+  #stop(worker: Worker): boolean {
     // A worker draining its own workers still owns live work even after its last turn completed.
     if (isSettled(worker.status) && worker.settling !== true) return false;
     worker.status = 'stopped';
+    worker.settling = false;
     worker.pending.length = 0;
+    this.#wakeChild(worker);
     void worker.nested?.close();
     if (worker.timeout !== undefined) {
       clearTimeout(worker.timeout);
@@ -1385,16 +1386,12 @@ export class DelegationHost {
     if (worker.run !== undefined) worker.releaseWhenRunEnds = true;
     this.#releaseTree(worker);
     this.#options.onStateChange?.();
-    if (deliver) this.#settle(worker);
-    else {
-      // The operator/model stop is the settlement: a later turn completion must not deliver a result nobody asked
-      // to deliver, and a caught-up `#settle` must not announce a second disposition.
-      worker.settledOnce = true;
-      this.#clearQuestion(worker, 'skipped');
-      worker.resolveSettled();
-      if (this.#depth === 0) this.#options.onSettledActivity?.(this.#outcome(worker));
-      this.#options.onProgress(`${worker.name} stopped.`);
-    }
+    // The operator/model stop is the settlement. A later turn completion must not deliver it again.
+    worker.settledOnce = true;
+    this.#clearQuestion(worker, 'skipped');
+    worker.resolveSettled();
+    if (this.#depth === 0) this.#options.onSettledActivity?.(this.#outcome(worker));
+    this.#options.onProgress(`${worker.name} stopped.`);
     return true;
   }
 
@@ -1419,10 +1416,19 @@ export class DelegationHost {
     this.#tree.release();
   }
 
-  #settle(worker: Worker): void {
+  async #settle(worker: Worker): Promise<void> {
     if (worker.settledOnce) return;
-    worker.settledOnce = true;
     worker.settling = false;
+    if (isTerminated(worker)) {
+      worker.pending.length = 0;
+      this.#wakeChild(worker);
+      // No further turn can drain the subtree. Cancel it and join its bounded
+      // shutdown before publishing the lead, including a timeout during a drain.
+      if (worker.nested !== undefined) await worker.nested.close();
+      // A timeout and the cancelled turn can reach settlement together.
+      if (worker.settledOnce) return;
+    }
+    worker.settledOnce = true;
     this.#releaseTree(worker);
     if (worker.timeout !== undefined) {
       clearTimeout(worker.timeout);

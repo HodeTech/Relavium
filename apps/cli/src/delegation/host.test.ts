@@ -8,6 +8,7 @@ import type {
   SessionStreamHandleEvent,
   SessionTurnPolicy,
 } from '@relavium/core';
+import { DELEGATION_RESULT_MAX_CHARS } from '@relavium/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -58,7 +59,7 @@ class FakeChild implements DelegatedChildSession {
   policy: SessionTurnPolicy | undefined;
   cancelled = false;
   #listener: ((event: SessionStreamHandleEvent) => void) | undefined;
-  #release: (() => void) | undefined;
+  #release: ((error?: string) => void) | undefined;
 
   #sends = 0;
 
@@ -98,8 +99,15 @@ class FakeChild implements DelegatedChildSession {
       };
       if (this.hang || this.#sends === this.hangOnSend) {
         return new Promise<void>((resolve) => {
-          this.#release = () => {
-            complete();
+          this.#release = (error) => {
+            if (error === undefined) complete();
+            else
+              this.emit({
+                ...base('session:turn_completed', this.sessionId),
+                stopReason: 'error',
+                error: { code: 'provider_unavailable', message: error, retryable: false },
+                tokensUsed: { input: 12, output: 0 },
+              });
             resolve();
           };
         });
@@ -132,8 +140,8 @@ class FakeChild implements DelegatedChildSession {
     this.#listener?.(event);
   }
 
-  release(): void {
-    this.#release?.();
+  release(error?: string): void {
+    this.#release?.(error);
   }
 }
 
@@ -404,12 +412,63 @@ describe('the delegation host (2.6.N)', () => {
       expect(children[0]?.sent).toHaveLength(1);
       expect(host.list()[0]).toMatchObject({
         status: 'failed',
+        resultAvailable: false,
         tokens: { input: 112, output: 105 },
       });
     } finally {
       await host.close();
     }
   });
+
+  it.each(['error', 'partial', 'stop'] as const)(
+    'reports only the queued turn on failure and preserves the last result on explicit stop (%s)',
+    async (end) => {
+      const { host, children, outcomes } = rig({ hang: true });
+      try {
+        const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error('launch refused');
+        const id = launch.worker.id;
+        const child = children[0];
+        if (child === undefined) throw new Error('missing worker');
+        await host.control({ action: 'send', id, message: 'second' });
+        child.release();
+        await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+        if (end === 'stop') {
+          expect(host.stop(id)).toBe(true);
+          expect(host.result(id)).toMatchObject({
+            worker: { status: 'stopped' },
+            result: 'found 3 issues',
+          });
+          expect(outcomes).toHaveLength(0);
+          return;
+        }
+        if (end === 'partial')
+          child.emit({
+            ...base('agent:token', 'child-1'),
+            nodeId: 'worker',
+            model: 'claude-test',
+            token: 'new text',
+          });
+        child.release('second turn failed');
+        await host.status([id], 1_000);
+        const result = end === 'partial' ? 'new text' : undefined;
+        expect(outcomes).toMatchObject([
+          {
+            worker: {
+              status: 'failed',
+              error: 'second turn failed',
+              resultAvailable: result !== undefined,
+            },
+            result,
+            truncated: false,
+          },
+        ]);
+        if (result === undefined) expect(host.result(id)).not.toHaveProperty('result');
+      } finally {
+        await host.close();
+      }
+    },
+  );
 
   it('does not consume the next result while a queued follow-up is running', async () => {
     const { host, children, outcomes } = rig({ hang: true });
@@ -418,6 +477,12 @@ describe('the delegation host (2.6.N)', () => {
       if (launch.status !== 'accepted') throw new Error('launch refused');
       const id = launch.worker.id;
       await host.control({ action: 'send', id, message: 'second' });
+      children[0]?.emit({
+        ...base('agent:token', 'child-1'),
+        nodeId: 'worker',
+        model: 'claude-test',
+        token: 'x'.repeat(DELEGATION_RESULT_MAX_CHARS + 1),
+      });
       children[0]?.release();
       await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
       const [during] = await host.status([id], 0);
@@ -428,6 +493,7 @@ describe('the delegation host (2.6.N)', () => {
       const [outcome] = outcomes;
       if (outcome === undefined) throw new Error('worker did not settle');
       expect(host.result(id)).toMatchObject({ result: 'found 3 issues' });
+      expect(outcome.truncated).toBe(false);
       expect(host.isDeliveryPending(outcome)).toBe(true);
       await host.status([id], 0);
       expect(host.isDeliveryPending(outcome)).toBe(false);
@@ -682,6 +748,107 @@ describe('the delegation host (2.6.N)', () => {
       expect(launch.status).toBe('refused');
     }
     await host.close();
+  });
+
+  it.each(['lead error', 'delivery throw', 'token limit', 'drain timeout'] as const)(
+    'closes the whole subtree before publishing a failed lead (%s)',
+    async (end) => {
+      vi.useFakeTimers();
+      const { host, built, children, outcomes } = rig({
+        hang: true,
+        maxDepth: 3,
+        workerTimeoutMs: 100,
+        childMaxTotalTokens: end === 'token limit' ? 17 : 0,
+      });
+      try {
+        const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+        const nested = built[0]?.options.delegation;
+        const owner = children[0];
+        if (lead.status !== 'accepted' || nested === undefined || owner === undefined)
+          throw new Error('lead refused');
+        await vi.advanceTimersByTimeAsync(10);
+        const child = await nested.delegateTask({ name: 'child', task: 'investigate' });
+        const deeper = built[1]?.options.delegation;
+        if (child.status !== 'accepted' || deeper === undefined) throw new Error('child refused');
+        const leaf = await deeper.delegateTask({ name: 'leaf', task: 'inspect' });
+        const pending = children[2];
+        if (leaf.status !== 'accepted' || pending === undefined) throw new Error('leaf refused');
+        // Keep the leaf's send promise pending after cancellation.
+        const cancel = vi.spyOn(pending.session, 'cancel').mockImplementation(() => undefined);
+        if (end === 'delivery throw' || end === 'token limit') {
+          await nested.delegateTask({ name: 'sibling', task: 'reply first' });
+          children[3]?.release();
+          if (end === 'delivery throw')
+            vi.spyOn(owner.session, 'sendMessage').mockRejectedValueOnce(new Error('failed'));
+        }
+        owner.release(end === 'lead error' ? 'lead failed' : undefined);
+        await vi.advanceTimersByTimeAsync(end === 'drain timeout' ? 90 : 0);
+        expect(children[1]?.cancelled).toBe(true);
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(outcomes).toHaveLength(0);
+        expect(host.result(lead.worker.id)).toMatchObject({ worker: { status: 'running' } });
+        expect(await deeper.delegateTask({ name: 'late', task: 'inspect' })).toMatchObject({
+          status: 'refused',
+        });
+        if (end === 'lead error') {
+          // An uncooperative provider cannot block the parent beyond the close grace period.
+          await vi.advanceTimersByTimeAsync(2_999);
+          expect(outcomes).toHaveLength(0);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(outcomes).toHaveLength(1);
+        }
+        pending.release();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(outcomes).toMatchObject([
+          { worker: { status: 'failed', resultAvailable: false }, result: undefined },
+        ]);
+        expect(await nested.delegationStatus([child.worker.id], 0)).toMatchObject([
+          { worker: { status: 'stopped' } },
+        ]);
+        if (end === 'drain timeout') expect(outcomes[0]?.worker.error).toContain('time limit');
+        expect(host.stop(lead.worker.id)).toBe(false);
+      } finally {
+        children[2]?.release();
+        await host.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('holds the tree slot until a timed out provider returns and ignores its late success', async () => {
+    vi.useFakeTimers();
+    const { host, children, outcomes } = rig({ hang: true, maxActive: 1, workerTimeoutMs: 100 });
+    try {
+      const launch = await host.delegateTask({ name: 'slow', task: 'read' });
+      const slow = children[0];
+      if (launch.status !== 'accepted' || slow === undefined) throw new Error('launch refused');
+      vi.spyOn(slow.session, 'cancel').mockImplementation(() => undefined);
+      // The completion event won the race but the send promise is still outstanding.
+      slow.emit({
+        ...base('session:turn_completed', 'child-1'),
+        stopReason: 'stop',
+        tokensUsed: { input: 12, output: 5 },
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(outcomes).toHaveLength(1);
+      expect(await host.delegateTask({ name: 'early', task: 'read' })).toMatchObject({
+        status: 'refused',
+      });
+      slow.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(outcomes).toHaveLength(1);
+      expect(host.result(launch.worker.id)).toMatchObject({
+        worker: { status: 'failed', resultAvailable: false },
+      });
+      expect(host.list()[0]?.error).toContain('time limit');
+      expect(await host.delegateTask({ name: 'next', task: 'read' })).toMatchObject({
+        status: 'accepted',
+      });
+    } finally {
+      children[0]?.release();
+      await host.close();
+      vi.useRealTimers();
+    }
   });
 
   it('delivers a descendant result to the worker that owns it before the root settles', async () => {
