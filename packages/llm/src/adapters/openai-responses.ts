@@ -48,6 +48,8 @@ import {
 const MAX_TOOL_ARGS = 128 * 1024;
 const MAX_FRAME_REASONING_CHARS = 256 * 1024;
 const MAX_STREAM_TEXT = 4 * 1024 * 1024;
+// A terminal event repeats the text, possibly JSON-escaped, with envelope and metadata.
+const MAX_RESPONSES_FRAME = 6 * MAX_STREAM_TEXT + 256 * 1024;
 const MIN_OUTPUT_TOKENS = 16;
 const nativeId = z
   .string()
@@ -520,9 +522,11 @@ function resultFromWire(
     incomplete_details: incomplete,
     usage: nativeUsage,
   } = checked.data;
+  if (model !== binding.model || (statusHint !== undefined && status !== statusHint))
+    throw invalid(binding.id, 'protocol', 'The provider returned an unverified response identity.');
   const usage = responsesUsage(
     nativeUsage,
-    status !== 'failed',
+    true,
     usageApplicability(req, responsesThinking(req, binding)),
   );
   if (status === 'failed')
@@ -539,8 +543,6 @@ function resultFromWire(
   const itemIds = new Set<string>();
   const toolNames = new Set(req.tools?.map(({ name }) => name));
   let refused = false;
-  if (model !== binding.model || (statusHint !== undefined && status !== statusHint))
-    throw invalid(binding.id, 'protocol', 'The provider returned an unverified response identity.');
   for (const item of output) {
     if (item.type === 'message') {
       for (const part of item.content) {
@@ -692,6 +694,8 @@ export function createResponsesPilot(input: ResponsesPilot): LlmProvider | undef
       },
     },
     effortValues: bounds.efforts,
+    fetchChecksBeforeDispatch: true,
+    credentialMode: 'none',
     fetch(url, init, work) {
       if (
         url !== RESPONSES_PILOT_URL + '/responses' ||
@@ -931,7 +935,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             const correlation = new ResponsesCorrelation(binding.id);
             const pending = pendingContinuation(output, interactionOwner(request, req));
             for await (const { event, data } of active.ownIterator(
-              providerServerEvents(response),
+              providerServerEvents(response, () => terminal !== undefined, MAX_RESPONSES_FRAME),
             )) {
               const frame = streamFrame.safeParse(decodeJson(data, binding.id));
               if (terminal !== undefined) {

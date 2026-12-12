@@ -74,6 +74,19 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
 
 ## Streaming and failure
 
+- For a metered Chat route with a positive reservation and no qualified
+  `include_usage` option, the host requests one JSON completion. It checks
+  the receipt before emitting reasoning, text, tool calls and a stop to the
+  stream consumer. An absent receipt never triggers a second send. The
+  [spending rules](provider-and-model-resolution.md#spending-state) govern
+  incomplete evidence. Cache preferences do not establish a cache miss.
+- A Chat `[DONE]` marker or a Responses terminal event ends the wait for
+  network input. Check already buffered frames for conflicts and cancel
+  the reader. The Responses frame limit accommodates escaped terminal
+  text and its envelope within the host's overall byte limit. A failed
+  response may carry final usage for the verified model and response.
+  A mismatched identity cannot establish a charge for the approved model.
+
 - Responses maps text, function-call arguments and item identities from typed
   SSE events. Process one terminal outcome. Use the qualified stateless
   request with encrypted reasoning items where supported. Keep opaque items
@@ -87,6 +100,10 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   response downgrades settlement. An unrelated or malformed trailing event
   preserves independently confirmed counters. A late frame cannot reopen
   an attempt.
+- A profiled adapter marks dispatch before entering a fetcher unless a
+  reviewed transport owns the final start check and acknowledgement.
+  Authenticated transports must bind the attached credential before
+  returning the response. Only explicitly keyless transports omit this step.
 - The profiled transport checks the attached credential against decoded
   response fields before text, reasoning or tool data is published. Text
   screening keeps a partial match across frames and leaves ordinary
@@ -136,7 +153,9 @@ shape. An admitted, authorized account supplies conformance evidence.
 | `GET /requests/{request_id}` and `execution_unknown` | Test mapping a possibly billed outcome using fixtures first. Require authenticated read-only status support over the approved route and an explicit operator request. Record the provider request id under the diagnostic retention policy. Suppress automatic repeat or fallback while settlement remains unknown. |
 | Rate limit, insufficient credit and post-dispatch input reduction | Separate retryable throttling, a quota reset, and an insufficient-credit refusal. Surface a qualified provider signal that input was reduced without logging the input. Where the requested feature or usage cannot be verified, preserve incomplete evidence. |
 
-A terminal Chat Completions payload can establish measured token usage.
+The `evren` profile uses the [OpenAI Chat Completions token
+layout](llm-provider-seam.md#6-usage) for terminal usage. It has no
+independent credit settlement normalizer.
 An account balance, request usage tokens, or a provisional tariff amount alone
 cannot establish what was collected for that request. With no qualified
 settlement source, Relavium records charge evidence as unverified and does

@@ -821,6 +821,7 @@ export class FallbackChain {
         return true;
       });
       if (outcome.status === 'success') {
+        this.#cooldownUntil.delete(bindingScope(entry));
         return outcome.result;
       }
       run.lastError = outcome.error;
@@ -1680,6 +1681,7 @@ export class FallbackChain {
         yield { type: 'error', error: state.committed ? committed(error) : error };
         return undefined;
       }
+      this.#cooldownUntil.delete(bindingScope(entry));
       this.#emit({ ...record, outcome: 'succeeded' }); // no provider usage to fold
       return undefined;
     }
@@ -1724,6 +1726,7 @@ export class FallbackChain {
       yield { type: 'error', error: state.committed ? committed(error) : error };
       return undefined;
     }
+    this.#cooldownUntil.delete(bindingScope(entry));
     this.#emitFolded(record, usage, folded);
     return undefined;
   }
@@ -2329,10 +2332,11 @@ export class FallbackChain {
     if (record.preAttemptInfo?.scopedSpend !== undefined) {
       const receipt = this.#scopedSpending.get(record.preAttemptInfo)?.receipt;
       if (receipt?.kind !== 'settled' || receipt.amount === undefined) return { unpriced: true };
+      if (record.preAttemptInfo.scopedSpend.unit !== 'USD') return { unpriced: true };
       const cost = this.#options.costTracker?.recordScopedUsd?.(
         record.model,
         usage.usage,
-        record.preAttemptInfo.scopedSpend.unit === 'USD' ? receipt.amount : 0,
+        receipt.amount,
       );
       return cost === undefined ? { unpriced: true } : { unpriced: false, cost };
     }

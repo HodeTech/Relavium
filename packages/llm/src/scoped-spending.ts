@@ -14,6 +14,8 @@ import type {
   LlmInvocationOptions,
   LlmProvider,
   LlmRequest,
+  LlmResult,
+  StreamChunk,
   ProviderId,
   UsageEvidence,
 } from './types.js';
@@ -53,6 +55,8 @@ interface ScopedSpendContext {
 }
 
 export interface ScopedSpendQuote {
+  /** A metered Chat profile without stream usage needs one non-streaming response. */
+  readonly requireUsageResponse?: true;
   readonly estimate: ScopedSpendEstimate;
   readonly open: (context: ScopedSpendContext) => {
     readonly beforeDispatch: () => void;
@@ -145,7 +149,11 @@ function scopedQuote(
     (unit === 'USD' && scale !== 8)
   )
     throw scopeRefused(provider);
-  return { estimate: Object.freeze({ ...quote.estimate }), open: quote.open };
+  return {
+    estimate: Object.freeze({ ...quote.estimate }),
+    open: quote.open,
+    ...(quote.requireUsageResponse === true ? { requireUsageResponse: true as const } : {}),
+  };
 }
 
 export function quoteScopedSpend(
@@ -203,6 +211,23 @@ export function scopeUncertain(
   return new LlmProviderError(error);
 }
 
+function* chatResponseChunks(result: LlmResult): Iterable<StreamChunk> {
+  for (const part of result.content) {
+    if (part.type === 'reasoning') {
+      const id = 'reasoning';
+      yield { type: 'reasoning_start', id };
+      yield { type: 'reasoning_delta', id, text: part.text };
+      yield { type: 'reasoning_end', id };
+    } else if (part.type === 'text') yield { type: 'text_delta', text: part.text };
+    else if (part.type === 'tool_call') {
+      yield { type: 'tool_call_start', id: part.id, name: part.name };
+      yield { type: 'tool_call_delta', id: part.id, argsJsonDelta: JSON.stringify(part.args) };
+      yield { type: 'tool_call_end', id: part.id };
+    }
+  }
+  yield { type: 'stop', stopReason: result.stopReason, usage: result.usage };
+}
+
 /** A governed route accepts only the locally admitted single-use call from the chain. */
 export function protectScopedProvider(
   provider: LlmProvider,
@@ -220,6 +245,7 @@ export function protectScopedProvider(
     const upstream = chatDispatchObserver(options);
     let dispatched = false;
     return {
+      requireUsageResponse: attempt.quote.requireUsageResponse,
       providerManaged: attempt.quote.estimate.providerManaged === true,
       options: withChatDispatchObserver(options, () => {
         lease.beforeDispatch();
@@ -258,9 +284,12 @@ export function protectScopedProvider(
         try {
           result = await provider.generate(request, key, scoped.options);
         } catch (error) {
-          const usage = error instanceof LlmProviderError ? error.llmError.usage : undefined;
-          if (scoped.finish(usage).kind === 'uncertain' && !scoped.providerManaged)
-            throw scopeUncertain(provider.id, undefined, usage);
+          const refusal = error instanceof LlmProviderError ? error.llmError : undefined;
+          if (
+            scoped.finish(refusal?.usage, refusal).kind === 'uncertain' &&
+            !scoped.providerManaged
+          )
+            throw scopeUncertain(provider.id, providerRefusalStatus(refusal), refusal?.usage);
           throw error;
         }
         const receipt = scoped.finish(result.usage);
@@ -271,6 +300,20 @@ export function protectScopedProvider(
       async *stream(request, key, options) {
         const scoped = begin(options);
         try {
+          // Decide before dispatch. Never send a second request to retrieve a missing receipt.
+          if (scoped.requireUsageResponse) {
+            const result = await provider.generate(request, key, scoped.options);
+            const receipt = scoped.finish(result.usage);
+            if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced') {
+              yield {
+                type: 'error',
+                error: scopeUncertain(provider.id, undefined, result.usage).llmError,
+              };
+              return;
+            }
+            yield* chatResponseChunks(result);
+            return;
+          }
           for await (const chunk of provider.stream(request, key, scoped.options)) {
             if (chunk.type === 'stop') {
               const receipt = scoped.finish(chunk.usage);

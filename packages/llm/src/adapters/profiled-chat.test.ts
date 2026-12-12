@@ -4,6 +4,7 @@ import {
 } from '@relavium/shared/provider-definition';
 import { describe, expect, it, vi } from 'vitest';
 
+import { LlmProviderError } from '../llm-error.js';
 import { FallbackChain } from '../fallback-chain.js';
 import { protectScopedProvider, scopedChargeUncertainty } from '../scoped-spending.js';
 import type { LlmRequest, StreamChunk } from '../types.js';
@@ -22,7 +23,11 @@ const structuredReply = {
   model,
   choices: [{ index: 0, finish_reason: 'stop', message: { content: 'pong' } }],
 };
-function adapter(fetch: ProviderFetch, named: boolean | 'deepseek' | 'evren' = false) {
+function adapter(
+  fetch: ProviderFetch,
+  named: boolean | 'deepseek' | 'evren' | 'buffered' = false,
+  authenticated = false,
+) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
     id: 'controlled-chat',
@@ -30,14 +35,16 @@ function adapter(fetch: ProviderFetch, named: boolean | 'deepseek' | 'evren' = f
     protocol: 'openai-chat',
     base_url: 'https://chat.example.test/api',
     auth: { mode: 'bearer' },
-    ...(named === 'deepseek' || named === 'evren'
-      ? { compat: { usage_layout: named } }
-      : named
-        ? {
-            preset: 'openai-official-chat-v1',
-            compat: { system_role: 'developer', text_parts: 'parts', tool_strict: false },
-          }
-        : {}),
+    ...(named === 'buffered'
+      ? { compat: { parallel_tools: 'boolean', reasoning_field: 'reasoning_content' } }
+      : named === 'deepseek' || named === 'evren'
+        ? { compat: { usage_layout: named } }
+        : named
+          ? {
+              preset: 'openai-official-chat-v1',
+              compat: { system_role: 'developer', text_parts: 'parts', tool_strict: false },
+            }
+          : {}),
   });
   const profile = resolveProviderProfile(definition, 'default', model);
   if (profile === undefined) throw new Error('Fixture profile unavailable.');
@@ -46,11 +53,12 @@ function adapter(fetch: ProviderFetch, named: boolean | 'deepseek' | 'evren' = f
     model,
     baseUrl: definition.base_url,
     profile,
+    ...(authenticated ? {} : { credentialMode: 'none' as const }),
     fetch,
     support: {
       tools: true,
       streaming: true,
-      parallelToolCalls: false,
+      parallelToolCalls: named === 'buffered',
       vision: false,
       reasoning: false,
       promptCache: false,
@@ -83,7 +91,7 @@ async function collect(iterable: AsyncIterable<StreamChunk>) {
   return chunks;
 }
 
-function heldRoute(fetch: ProviderFetch) {
+function heldRoute(fetch: ProviderFetch, buffered = false) {
   const beforeDispatch = vi.fn();
   const finish = vi.fn(() => ({ kind: 'uncertain' as const }));
   const provider = protectScopedProvider(
@@ -98,6 +106,7 @@ function heldRoute(fetch: ProviderFetch) {
         inputLimit: 150,
         outputLimit: 28,
       },
+      ...(buffered ? { requireUsageResponse: true as const } : {}),
       open: () => ({ beforeDispatch, finish }),
     }),
     () => undefined,
@@ -156,6 +165,156 @@ describe('portable Chat Completions wire', () => {
       expect(fallbackSend).not.toHaveBeenCalled();
     },
   );
+
+  it('rejects an unprotected reply from an authenticated transport before exposing output', async () => {
+    const provider = adapter(
+      () => Promise.resolve(events([event({ content: 'unverified' }, 'stop')])),
+      false,
+      true,
+    );
+    expect(await collect(provider.stream(request, ''))).toMatchObject([
+      { type: 'error', error: { code: 'protocol_invalid' } },
+    ]);
+  });
+
+  it('projects a single metered JSON reply into reasoning, text, parallel tools and the usage stop', async () => {
+    const usage = {
+      prompt_tokens: 8,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens: 4,
+    };
+    const send = vi.fn<ProviderFetch>(() =>
+      Promise.resolve(
+        Response.json({
+          ...structuredReply,
+          usage,
+          choices: [
+            {
+              index: 0,
+              finish_reason: 'tool_calls',
+              message: {
+                content: 'ok',
+                reasoning_content: 'thinking',
+                tool_calls: ['a', 'b'].map((id) => ({
+                  id,
+                  type: 'function',
+                  function: { name: 'echo', arguments: '{}' },
+                })),
+              },
+            },
+          ],
+        }),
+      ),
+    );
+    const finish = vi.fn(() => ({ kind: 'settled' as const, amount: 12 }));
+    const provider = protectScopedProvider(
+      adapter(send, 'buffered'),
+      () => ({
+        estimate: {
+          unit: 'fixture:credit',
+          scale: 3,
+          reserved: 100,
+          routeKey: 'fixture',
+          priceSha256: 'test',
+          inputLimit: 100,
+          outputLimit: 28,
+        },
+        requireUsageResponse: true,
+        open: () => ({ beforeDispatch: () => undefined, finish }),
+      }),
+      () => undefined,
+    );
+    const onAttempt = vi.fn();
+    const recordScopedUsd = vi.fn();
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 2 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      onAttempt,
+      costTracker: { record: vi.fn(), recordScopedUsd },
+    });
+    const chunks = await collect(
+      chain.stream({
+        ...request,
+        tools: [{ name: 'echo', description: 'Echo', parameters: { type: 'object' } }],
+      }),
+    );
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]?.[1]?.body).toContain('"stream":false');
+    expect(finish).toHaveBeenCalledExactlyOnceWith({
+      kind: 'measured',
+      usage: { kind: 'complete', usage: { inputTokens: 8, cacheReadTokens: 0, outputTokens: 4 } },
+    });
+    expect(chunks.map((chunk) => chunk.type)).toEqual([
+      'reasoning_start',
+      'reasoning_delta',
+      'reasoning_end',
+      'text_delta',
+      'tool_call_start',
+      'tool_call_delta',
+      'tool_call_end',
+      'tool_call_start',
+      'tool_call_delta',
+      'tool_call_end',
+      'stop',
+    ]);
+    expect(chunks.at(-1)).toMatchObject({ stopReason: 'tool_use', usage: { kind: 'complete' } });
+    expect(recordScopedUsd).not.toHaveBeenCalled();
+    expect(onAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'succeeded', priced: false }),
+    );
+  });
+
+  it('keeps the actionable refusal status on a held generated charge', async () => {
+    const { provider, finish } = heldRoute(() =>
+      Promise.resolve(new Response(null, { status: 402 })),
+    );
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+    });
+    const diagnostic = await chain.generate(request).catch((cause: unknown) => cause);
+    if (!(diagnostic instanceof LlmProviderError)) throw new Error('Expected a refusal');
+    expect(scopedChargeUncertainty(diagnostic.llmError)).toEqual({ refusalStatus: 402 });
+    expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'uncertain' });
+  });
+
+  it('accepts ordinary CRLF and directional marks while screening displayed text', async () => {
+    for (const text of ['one\r\ntwo\u200e', 'opaque-\u200ekey']) {
+      const provider = adapter((_url, _init, work) => {
+        work?.protectResponseCredential?.('opaque-key');
+        return Promise.resolve(events([event({ content: text }, 'stop')]));
+      });
+      const chunks = await collect(provider.stream(request, ''));
+      if (text.startsWith('one')) {
+        expect(
+          chunks
+            .filter((chunk) => chunk.type === 'text_delta')
+            .map((chunk) => chunk.text)
+            .join(''),
+        ).toBe('one\ntwo');
+        expect(chunks.at(-1)).toMatchObject({ type: 'stop' });
+      } else expect(chunks).toMatchObject([{ type: 'error', error: { code: 'protocol_invalid' } }]);
+    }
+  });
+
+  it('closes a keep-alive stream after the done marker', async () => {
+    const cancel = vi.fn();
+    const wire = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            'data: ' + JSON.stringify(event({ content: 'ok' }, 'stop')) + '\n\ndata: [DONE]\n\n',
+          ),
+        );
+      },
+      cancel,
+    });
+    const provider = adapter(() =>
+      Promise.resolve(new Response(wire, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({ type: 'stop' });
+    expect(cancel).toHaveBeenCalledOnce();
+  }, 1000);
 
   it('retains the governed charge uncertainty when earlier stream content committed the attempt', async () => {
     const send = vi.fn<ProviderFetch>(() =>
@@ -447,6 +606,52 @@ describe('portable Chat Completions wire', () => {
     expect(JSON.stringify(chunks)).not.toContain(nativeKey);
   });
 
+  it.each(['deadline', 'cancel'] as const)(
+    'holds a buffered charge without replay on %s',
+    async (mode) => {
+      const controller = new AbortController();
+      let started = () => {};
+      const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const send = vi.fn<ProviderFetch>((_url, _init, work) => {
+        started();
+        return new Promise<Response>((_resolve, reject) => {
+          work?.signal.addEventListener('abort', () => reject(new Error('controlled close')), {
+            once: true,
+          });
+        });
+      });
+      const { provider, finish } = heldRoute(send, true);
+      const next = vi.fn<ProviderFetch>();
+      let expire = () => {};
+      const chain = new FallbackChain(
+        [
+          { provider, model, maxAttempts: 2 },
+          { provider: adapter(next), model, maxAttempts: 1 },
+        ],
+        {
+          keyFor: () => '',
+          sleep: () => Promise.resolve(),
+          newAbortController: () => new AbortController(),
+          setTimer(_ms, fire) {
+            expire = fire;
+            return () => undefined;
+          },
+        },
+      );
+      const result = collect(chain.stream({ ...request, signal: controller.signal }));
+      await ready;
+      if (mode === 'cancel') controller.abort();
+      else expire();
+      expect((await result).at(-1)).toMatchObject({ type: 'error', error: { retryable: false } });
+      expect(send).toHaveBeenCalledOnce();
+      expect(next).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce());
+      expect(finish).not.toHaveBeenCalledWith({ kind: 'unsent' });
+    },
+  );
+
   it.each(['generate', 'stream'] as const)(
     'does not advance an already dispatched %s after the chain deadline',
     async (mode) => {
@@ -455,7 +660,7 @@ describe('portable Chat Completions wire', () => {
         sent = resolve;
       });
       const primary = adapter((_url, _init, work) => {
-        work?.markChatDispatched?.();
+        // A third-party fetcher may never acknowledge a wire start.
         sent();
         return new Promise<Response>((_resolve, reject) => {
           work?.signal.addEventListener('abort', () => reject(new Error('controlled close')), {

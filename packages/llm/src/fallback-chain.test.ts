@@ -1469,6 +1469,27 @@ describe('FallbackChain — backoff and cooldown', () => {
     expect(sleeps).toEqual([100, 200, 250]); // linear 100/200/300 capped at 250
   });
 
+  it.each(['generate', 'stream'] as const)(
+    'clears cooldown after a successful %s retry on the same binding',
+    async (mode) => {
+      const primary = makeProvider({
+        id: 'openai',
+        generate: (_req, _key, call) =>
+          call === 1 ? rejectsWithRetryAfter('openai', 1000)() : resolves('ok')(),
+        stream: (_req, _key, call) =>
+          streamFrom([call === 1 ? errChunk('openai', 'rate_limit') : STOP_CHUNK]),
+      });
+      const { options } = makeOptions({ now: () => 0, cooldownMs: 30000 });
+      const chain = new FallbackChain([entry(primary, 'gpt-4o', 2)], options);
+      for (let round = 0; round < 2; round++) {
+        if (mode === 'generate')
+          await expect(chain.generate(userReq)).resolves.toMatchObject({ stopReason: 'stop' });
+        else expect((await collect(chain.stream(userReq))).at(-1)).toMatchObject({ type: 'stop' });
+      }
+      expect(primary.calls).toHaveLength(3);
+    },
+  );
+
   it('parks a rate-limited provider in cooldown so the next call skips it', async () => {
     let clock = 0;
     const primary = makeProvider({ id: 'anthropic', generate: rejects('anthropic', 'rate_limit') });

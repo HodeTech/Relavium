@@ -22,6 +22,10 @@ export interface ProfiledRouteBinding {
   readonly profile: EffectiveProviderProfile;
   readonly support: CapabilityFlags;
   readonly fetch: ProviderFetch;
+  /** The reviewed transport asserts and acknowledges actual native starts inside its own fence. */
+  readonly fetchChecksBeforeDispatch?: true;
+  /** Only explicitly keyless transports may deliver a response without binding a credential. */
+  readonly credentialMode?: 'none';
   readonly contextLimit?: number;
   readonly outputLimit?: number;
   readonly accountOutputLimit?: number;
@@ -89,10 +93,17 @@ export class ProviderOutputGuard {
     this.#failure = failure;
   };
 
+  assertProtected(): void {
+    if (this.#credential === '') this.#refuse();
+  }
+
   chunk(lane: 'text' | 'reasoning', value: string): string {
     const secret = this.#credential;
     if (secret === '') return value;
-    if (stripTerminalControls(value) !== value) this.#refuse();
+    // CR and directional marks are safe to strip before matching. Escape sequences
+    // may span chunks, so their introducer cannot pass through a per-chunk sanitizer.
+    if (value.includes('\u001b')) this.#refuse();
+    value = stripTerminalControls(value);
     const previouslyHeld = this.#pending[lane];
     let prefix = previouslyHeld;
     for (let i = 0; i < value.length; i++) {
@@ -177,7 +188,7 @@ export async function postProfiledRoute(
   options?.nativeInvocationStarted?.();
   const response = await work.bindFetch(
     binding.fetch,
-    true,
+    binding.fetchChecksBeforeDispatch === true,
     output.protect,
   )(endpoint, {
     method: 'POST',
@@ -187,6 +198,14 @@ export async function postProfiledRoute(
     redirect: 'error',
   });
   work.markChatDispatched();
+  if (binding.credentialMode === undefined) {
+    try {
+      output.assertProtected();
+    } catch (cause) {
+      await response.body?.cancel();
+      throw cause;
+    }
+  }
   if (!response.ok) {
     await response.body?.cancel();
     const { status } = response;

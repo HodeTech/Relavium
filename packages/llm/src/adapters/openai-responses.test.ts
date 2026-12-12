@@ -60,6 +60,7 @@ function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
     model,
     baseUrl,
     profile,
+    credentialMode: 'none',
     support: supports,
     structuredOutput: true,
     effortValues: { low: 'low' },
@@ -464,6 +465,69 @@ describe('route-bound stateless Responses', () => {
       ),
     ).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('settles a large repeated terminal text without waiting for the connection to close', async () => {
+    const delta = 'x'.repeat(8192);
+    const text = delta.repeat(32);
+    const frames = [
+      ...Array.from({ length: 32 }, () => ({ type: 'response.output_text.delta', delta })),
+      {
+        type: 'response.completed',
+        response: {
+          ...completed,
+          output: [{ type: 'message', content: [{ type: 'output_text', text }] }],
+        },
+      },
+    ];
+    const cancel = vi.fn();
+    const wire = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const [sequence_number, frame] of frames.entries()) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              'data: ' + JSON.stringify({ ...frame, sequence_number }) + '\n\n',
+            ),
+          );
+        }
+      },
+      cancel,
+    });
+    const provider = adapter(() =>
+      Promise.resolve(new Response(wire, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    const chunks = await collect(provider.stream(request, ''));
+    expect(
+      chunks
+        .filter((chunk) => chunk.type === 'text_delta')
+        .map((chunk) => chunk.text)
+        .join(''),
+    ).toBe(text);
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'stop',
+      stopReason: 'stop',
+      usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } },
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('retains the terminal usage of a failed response only for the bound model', async () => {
+    const failure = { ...completed, status: 'failed', output: [] };
+    for (const deliveredModel of [model, 'lab/other']) {
+      const response = { ...failure, model: deliveredModel };
+      const kind = deliveredModel === model ? 'complete' : 'partial';
+      const provider = adapter(() => Promise.resolve(Response.json(response)));
+      await expect(provider.generate(request, '')).rejects.toMatchObject({
+        llmError: { usage: { kind } },
+      });
+      const stream = adapter(() =>
+        Promise.resolve(wireEvents([{ type: 'response.failed', response }])),
+      );
+      expect((await collect(stream.stream(request, ''))).at(-1)).toMatchObject({
+        type: 'error',
+        error: { usage: { kind } },
+      });
+    }
   });
 
   it('retains a complete usage receipt when the trailing wire is malformed', async () => {

@@ -8,6 +8,7 @@ export interface ProviderServerEvent {
 
 /** Decode a bounded SSE message without retaining or printing the original wire buffer. */
 class ServerEventDecoder {
+  constructor(private readonly maxFrameChars: number) {}
   readonly #text = new TextDecoder('utf-8', { fatal: true });
   #fragments: string[] = [];
   #lineLength = 0;
@@ -47,7 +48,7 @@ class ServerEventDecoder {
   #append(fragment: string): void {
     if (fragment.length === 0) return;
     this.#lineLength += fragment.length;
-    if (this.#lineLength > MAX_FRAME_CHARS)
+    if (this.#lineLength > this.maxFrameChars)
       throw new Error('A provider stream line exceeded its limit.');
     this.#fragments.push(fragment);
   }
@@ -72,7 +73,7 @@ class ServerEventDecoder {
     }
     if (field === 'data') {
       this.#frameLength += content.length + 1;
-      if (this.#frameLength > MAX_FRAME_CHARS || this.#data.length === MAX_FRAME_LINES)
+      if (this.#frameLength > this.maxFrameChars || this.#data.length === MAX_FRAME_LINES)
         throw new Error('A provider stream frame exceeded its limit.');
       this.#data.push(content);
     }
@@ -92,6 +93,8 @@ async function closeReader(reader: ReadableStreamDefaultReader<Uint8Array>, read
 
 export async function* providerServerEvents(
   response: Response,
+  terminal: () => boolean,
+  maxFrameChars = MAX_FRAME_CHARS,
 ): AsyncGenerator<ProviderServerEvent, void, unknown> {
   const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
   if (mime !== 'text/event-stream' || response.body === null) {
@@ -99,11 +102,19 @@ export async function* providerServerEvents(
     throw new Error('The provider response is missing its event stream.');
   }
   const reader = response.body.getReader();
-  const decoder = new ServerEventDecoder();
+  const decoder = new ServerEventDecoder(maxFrameChars);
+  let trailingReads = 0;
   let readFailed = false;
   try {
     for (;;) {
-      const next = await reader.read();
+      // Inspect already queued frames for conflicting receipts. A terminal frame
+      // does not require the peer to close its HTTP connection or send another byte.
+      const complete = terminal();
+      if (complete && ++trailingReads > MAX_FRAME_LINES) break;
+      const next = complete
+        ? await Promise.race([reader.read(), Promise.resolve(undefined)])
+        : await reader.read();
+      if (next === undefined) break;
       if (next.done === true) break;
       const bytes: unknown = next.value;
       if (!(bytes instanceof Uint8Array))
