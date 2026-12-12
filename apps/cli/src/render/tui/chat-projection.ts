@@ -2,6 +2,7 @@ import type { ToolDisplay } from './tool-display.js';
 import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
   looksLikeContextOverflow,
+  scopedRefusalNotice,
   type ManagedCommandProgress,
   type Memory,
 } from '@relavium/shared';
@@ -147,7 +148,9 @@ function hasUnconfirmedProviderOutcome(code: string | undefined, message?: strin
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
  */
 export function formatTurnSummary(summary: TurnSummary): string {
-  const unconfirmed = hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
+  const refusal = scopedRefusalNotice(summary.errorMessage);
+  const unconfirmed =
+    refusal !== undefined || hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
   let reason = '';
   if (summary.errorMessage !== undefined) {
     reason =
@@ -161,6 +164,8 @@ export function formatTurnSummary(summary: TurnSummary): string {
   } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
     // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
     head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
+  } else if (refusal !== undefined) {
+    head = refusal;
   } else if (unconfirmed) {
     head =
       summary.errorCode === 'provider_rate_limit'
@@ -261,6 +266,8 @@ export function errorRecoveryHint(
     'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap'
   >,
 ): string | undefined {
+  if (scopedRefusalNotice(message) !== undefined)
+    return 'Review open receipts with /cost --receipts.';
   if (hasUnconfirmedProviderOutcome(code, message))
     return 'The provider may have processed the request. Check its request history if available before sending again.';
   switch (code) {

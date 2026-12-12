@@ -868,6 +868,28 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
       expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'uncertain' });
       expect(result).toMatchObject({ kind: 'failed', reason, chargeUnconfirmed: true });
       expect(JSON.stringify(result)).not.toContain('private refusal detail');
+      if (status === 429) return;
+      const chat = rig(
+        [],
+        { resolveProvider: () => scoped, newAbortController: () => new AbortController() },
+        noToolRegistry,
+        agent,
+      );
+      chat.session.start();
+      await chat.session.sendMessage('test');
+      const terminal = chat.events.find((event) => event.type === 'session:turn_completed');
+      const hints = new Map([
+        [401, 'credential'],
+        [402, 'balance'],
+        [403, 'permissions'],
+        [404, 'model ID'],
+      ]);
+      expect(terminal).toMatchObject({
+        error: { message: expect.stringContaining(hints.get(status) ?? 'missing status') },
+      });
+      expect(JSON.stringify(terminal)).toContain('charge remains unconfirmed');
+      expect(JSON.stringify(terminal)).not.toContain('private refusal detail');
+      expect(send).toHaveBeenCalledTimes(2);
     },
   );
 

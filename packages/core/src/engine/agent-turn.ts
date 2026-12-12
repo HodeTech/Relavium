@@ -85,6 +85,7 @@ import {
   CHAT_LIMITS,
   looksLikeContextOverflow,
   RelaviumError,
+  SCOPED_REFUSAL_NOTICE,
   SessionToolHistoryEntrySchema,
   TOOL_ACTIVITY_UNKNOWN_TOOL_ID,
   tighterTurnLimit,
@@ -1096,14 +1097,7 @@ function throwMappedChainError(
   let message = error.message;
   const declined = scopedChargeUncertainty(error)?.refusalStatus;
   if (declined !== undefined) {
-    const guidance = {
-      401: 'Check the credential for this provider.',
-      402: 'Check the provider balance, account credits and usage limit.',
-      403: 'Check the account permissions for this model.',
-      404: 'Check the model ID and provider endpoint.',
-    };
-    message =
-      guidance[declined] + ' The charge remains unconfirmed. Check the account before retrying.';
+    message = SCOPED_REFUSAL_NOTICE[declined];
   } else if (code === 'provider_rate_limit') {
     if (error.code === 'outcome_unknown')
       message =

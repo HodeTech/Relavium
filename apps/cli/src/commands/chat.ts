@@ -80,6 +80,7 @@ import {
   DELEGATION_DELIVERY_MAX_CHARS,
   REASONING_EFFORTS,
   isBuiltInLlmProviderId,
+  scopedRefusalNotice,
   type AgentSessionRecord,
   type Memory,
   type ReasoningEffort,
@@ -6842,7 +6843,11 @@ export function makePlainPrinter(
         return;
       case 'session:turn_completed': {
         if (event.deliveryUncertain === true) {
-          io.writeErr('The request may have run. Check provider usage before sending it again.\n');
+          const notice = scopedRefusalNotice(event.error?.message);
+          io.writeErr(
+            (notice ?? 'The request may have run. Check provider usage before sending it again.') +
+              '\n',
+          );
           io.writeOut(event.error === undefined ? '\n' : `\n[turn failed: ${event.error.code}]\n`);
           return;
         }
@@ -6864,7 +6869,9 @@ export function makePlainPrinter(
         // Build the optional hint LINE separately (no nested template literal) before composing the output.
         const hintLine = hint === undefined ? '' : `${hint}\n`;
         let fact = '';
-        if (event.error.code === 'context_overflow') {
+        const notice = scopedRefusalNotice(event.error.message);
+        if (notice !== undefined) fact = ` — ${notice}`;
+        else if (event.error.code === 'context_overflow') {
           fact = ` — ${sanitizeInline(event.error.message)}`;
         } else if (event.error.code === 'provider_rate_limit') {
           fact = ` — ${providerLimitNotice(event.error.message)}`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ERROR_CODES } from '@relavium/shared';
+import { ERROR_CODES, SCOPED_REFUSAL_NOTICE } from '@relavium/shared';
 
 import {
   entryLines,
@@ -63,6 +63,28 @@ describe('chat-projection', () => {
       expect(errorRecoveryHint(errorCode, errorMessage)).toContain('request history if available');
     });
 
+    it.each([401, 402, 403, 404] as const)(
+      'keeps HTTP %i guidance and unconfirmed spend together',
+      (status) => {
+        const errorMessage = SCOPED_REFUSAL_NOTICE[status];
+        const errorCode =
+          status === 402
+            ? 'provider_rate_limit'
+            : status === 404
+              ? 'provider_unavailable'
+              : 'provider_auth';
+        const text = formatTurnSummary({
+          errorCode,
+          errorMessage,
+          tokensUsed: { input: 0, output: 0 },
+          stopReason: 'error',
+        });
+        expect(text).toContain(errorMessage);
+        expect(text).toContain('token usage unconfirmed');
+        expect(text).not.toContain('↑0');
+        expect(errorRecoveryHint(errorCode, errorMessage)).toContain('/cost --receipts');
+      },
+    );
     it('renders the stop reason, the token counts, and the duration for a successful turn', () => {
       const line = formatTurnSummary({
         stopReason: 'stop',
