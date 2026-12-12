@@ -1227,7 +1227,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         negated: false,
         required: false,
         placeholder: 'id',
-        description: 'select a route when the draft lists the model on several routes',
+        description: 'select the exact route for a catalog entry or local draft',
         conflicts: [],
       },
     ],

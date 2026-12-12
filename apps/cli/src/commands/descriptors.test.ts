@@ -248,7 +248,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
           {
             name: 'route',
             type: 'string',
-            description: 'select a route when the draft lists the model on several routes',
+            description: 'select the exact route for a catalog entry or local draft',
           },
         ],
         effect: 'read',

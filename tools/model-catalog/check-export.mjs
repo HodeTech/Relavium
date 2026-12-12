@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const pins = new Map([
   ['contract.json', '770673fe3c26791a0ad2ba3c4f257b825b4c26b5840e4c217d7eff21bc98d79d'],
   ['client-review-v1.json', 'c78652c9f45bdff6f560219c9e43b30fb0c2a9bd8de6803c5f7f6d88589b0b9b'],
-  ['native-review-v1.json', 'f767dc2cf5ca88e950a2a868dd06f764f106ab3f28bc82c59b6612dc11e89c20'],
+  ['native-review-v1.json', '3bd9ab701d72fe4d207039c79c742e86349db8b08872f56b529b8091f3d0ab2e'],
 ]);
 const root = mkdtempSync(join(tmpdir(), 'catalog-export-'));
 try {

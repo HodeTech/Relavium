@@ -428,6 +428,9 @@ describe('qualified model inspection', () => {
     expect((await explain('anthropic/Claude-haiku-4-5')).code).toBe(2);
     const mismatch = await explain('openai/gpt-5.5', { route: 'default' });
     expect(mismatch.code).toBe(2);
+    expect((await explain('openai/gpt-5.5', { route: 'default' }, false)).err).toContain(
+      '--route responses',
+    );
     expect(JSON.parse(mismatch.out)).toMatchObject({
       reason: 'model_route_not_found',
       routes: ['responses'],
@@ -475,8 +478,12 @@ describe('qualified model inspection', () => {
   it('labels differing snapshot limits without replacing the published declaration', async () => {
     const id = 'gemini/gemini-4-carbon';
     const human = await explain(id, {}, false);
-    expect(human.out).toContain('Maximum output  65536');
+    expect(human.out).toContain('Published catalog · Maximum output  65536');
     expect(human.out).toContain('Built-in snapshot · Maximum output 32768');
+    expect(human.out).toContain('an explicit output cap is limited to the snapshot maximum');
+    const incomplete = await explain('anthropic/claude-haiku-5-5', {}, false);
+    expect(incomplete.out).toContain('Published catalog · Context window  Unknown');
+    expect(incomplete.out).toContain('Built-in snapshot · Context window 1000000');
     expect(JSON.parse((await explain(id)).out)).toMatchObject({ maxOutputTokens: 65536 });
   });
 

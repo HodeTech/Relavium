@@ -42,6 +42,15 @@ function refuse(
   return code;
 }
 
+function wrongRoute(ctx: DispatchContext, routes: string[]): ExitCode {
+  const only = routes[0];
+  const message =
+    routes.length === 1 && only !== undefined
+      ? 'Use --route ' + only + ' for this model.'
+      : 'Select one route with --route. Available routes: ' + routes.join(', ') + '.';
+  return refuse(ctx, 'model_route_not_found', message, { routes });
+}
+
 interface ModelExplanation {
   readonly reference: QualifiedModelReference;
   readonly route: string;
@@ -96,9 +105,16 @@ function supplementalEntry(reference: QualifiedModelReference): ModelExplanation
   };
 }
 
-function showSnapshotDifferences(ctx: DispatchContext, explanation: ModelExplanation): void {
-  if (explanation.source !== 'builtin-catalog') return;
-  const snapshot = shippedModel(explanation.reference);
+function showLimits(ctx: DispatchContext, explanation: ModelExplanation): void {
+  const { source, contextTokens, maxOutputTokens } = explanation;
+  const snapshot = source === 'builtin-catalog' ? shippedModel(explanation.reference) : undefined;
+  const different =
+    snapshot !== undefined &&
+    (snapshot.contextWindowTokens !== contextTokens ||
+      snapshot.maxOutputTokens !== maxOutputTokens);
+  const label = different ? 'Published catalog · ' : '';
+  ctx.io.writeOut(label + 'Context window  ' + (contextTokens ?? 'Unknown') + '\n');
+  ctx.io.writeOut(label + 'Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
   if (snapshot === undefined) return;
   const differences = [];
   if (snapshot.contextWindowTokens !== explanation.contextTokens)
@@ -107,6 +123,10 @@ function showSnapshotDifferences(ctx: DispatchContext, explanation: ModelExplana
     differences.push('Maximum output ' + snapshot.maxOutputTokens);
   if (differences.length > 0)
     ctx.io.writeOut('Built-in snapshot · ' + differences.join(' · ') + '\n');
+  if (snapshot.maxOutputTokens !== maxOutputTokens)
+    ctx.io.writeOut(
+      'On the official built-in connection, an explicit output cap is limited to the snapshot maximum.\n',
+    );
 }
 
 function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
@@ -117,7 +137,7 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
     return EXIT_CODES.success;
   }
   const { provider } = explanation.reference;
-  const { route, source, contextTokens, maxOutputTokens, lifecycle, replacement } = explanation;
+  const { route, source, lifecycle, replacement } = explanation;
   ctx.io.writeOut(displayReference(explanation.reference) + '\n');
   if (source === 'operator-draft') {
     ctx.io.writeOut('Route ' + route + ' · Local draft · Revision ' + explanation.revision + '\n');
@@ -153,9 +173,7 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
         explanation.toolRoundTrip +
         '\n',
     );
-  ctx.io.writeOut('Context window  ' + (contextTokens ?? 'Unknown') + '\n');
-  ctx.io.writeOut('Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
-  showSnapshotDifferences(ctx, explanation);
+  showLimits(ctx, explanation);
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
   if (replacement !== undefined)
     ctx.io.writeOut('Suggested replacement  ' + displayReference(replacement) + '\n');
@@ -228,10 +246,7 @@ export async function modelExplainCommand(
   ) {
     const extra = supplementalEntry(reference);
     if (extra !== undefined) {
-      if (route !== undefined && route !== extra.route)
-        return refuse(ctx, 'model_route_not_found', 'Available routes: ' + extra.route + '.', {
-          routes: [extra.route],
-        });
+      if (route !== undefined && route !== extra.route) return wrongRoute(ctx, [extra.route]);
       return show(ctx, extra);
     }
   }
@@ -255,10 +270,7 @@ export async function modelExplainCommand(
         { routes },
       );
     const found = variants.get(route ?? routes[0] ?? 'default');
-    if (found === undefined)
-      return refuse(ctx, 'model_route_not_found', 'Available routes: ' + routes.join(', ') + '.', {
-        routes,
-      });
+    if (found === undefined) return wrongRoute(ctx, routes);
     return show(ctx, {
       reference,
       route: found.route ?? 'default',
@@ -326,10 +338,7 @@ export async function modelExplainCommand(
       { routes },
     );
   const model = declared?.get(route ?? routes[0] ?? 'default');
-  if (model === undefined)
-    return refuse(ctx, 'model_route_not_found', 'Available routes: ' + routes.join(', ') + '.', {
-      routes,
-    });
+  if (model === undefined) return wrongRoute(ctx, routes);
   return show(ctx, {
     reference,
     route: model.route ?? 'default',
