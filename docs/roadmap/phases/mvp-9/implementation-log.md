@@ -275,3 +275,47 @@ Focused reruns included 114 lifecycle and accounting cases, 36 discovery
 cases, 15 disposition cases, 27 replay scenarios, 266 model and doctor
 renderings, and 12 offline pilot cases. These overlapping runs cannot be
 added to obtain a unique test count.
+
+### Second independent review
+
+Two new general reviewers and a separate reviewer examined the combined
+step through `c54c27282`. The first broad CLI run caught seven failures
+while fixes were underway. Two assertions had seen different revisions,
+two setup tests depended on the previous configuration read order, two
+custom endpoints expected a definitive refusal and the pilot did not use
+the real deadline host. Repeating cancellation with that host reproduced
+a conflict between provisional and final incomplete evidence.
+
+- `288a624c7` through `2a84af7b3` recheck the active price interval, repair
+  state and connection. An earlier unresolved check is visible even beyond
+  the latest history page. Disclosure and admission refer to the same record.
+  A live owner can refine incomplete evidence once counted. Retirement
+  still rejects conflicting evidence. The 12 pilot cases and four protected
+  store tests passed against the rebuilt store.
+- `8e4058ce3` and `d3b105d2b` preserve the issuing target across cooldown
+  expiry and hold queued input after uncertain compaction. Cancellation
+  and observer failure cannot convert that result into a new send.
+  The focused interaction and queue suites passed 431 tests.
+- `08e769b04` and `087f9e79b` narrow the earlier recovery result. Mixed
+  recovery needs a host reader bound to the original job and account.
+  Unmarked CLI history cannot supply that proof and stays parked. With
+  a proven reader a lookup fault keeps the job. A confirmed terminal
+  result or deadline settles its node at the accepted charge. The focused
+  suites passed 425 core and 26 CLI tests, including offline Gemini calls.
+- `7873d738d` and `f1fd07b38` compare the project owner, revision and
+  defaults in the transaction. Operator publication rechecks current
+  settings before rename. Reconnection, changing the provider in place,
+  discovery refresh and an invalid config retain an explicit remedy.
+  The focused scope and connection run passed 315 CLI and two DB tests.
+
+## Step 4 · Consumer and catalog qualification · 2026-12-12
+
+1. Exercise ordered resolution in the production CLI session and workflow
+   hosts. Preserve the portable grammar, legacy route and original protected
+   writer gates. Compare actual transport and store outcomes independently.
+2. Compare the client contract with the publisher selection and directory.
+   Rehearse trust and withdrawal with disposable offline fixtures. Keep
+   activation separate from verification.
+3. Measure startup and repeated use. Reduce unnecessary SDK work, check
+   import boundaries and document each retained path and its exit condition.
+   Verify both repositories and use two fresh review rounds.

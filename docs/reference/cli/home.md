@@ -80,7 +80,7 @@ history stays mounted while the popup owns input. The popup requires finite inte
 Input and preference publication wait through resize until that step is measured and flushed; a new snapshot or geometry change invalidates old
 evidence, and a resize clears a key being typed (`Resized · key cleared, paste it again`). A key that arrived before the popup's first measured frame
 answers nothing, and nothing selects for about half a second after it appears. `Esc` at the first step skips (the legend says `Esc skip for now`);
-`Esc` at a later step steps back (at the key check it cancels the check); `Ctrl+C` leaves and writes nothing
+`Esc` at a later step goes back; `Ctrl+C` leaves and writes nothing
 (`Setup closed · it opens again next launch`). A skip is **remembered** across launches (`[preferences].first_run_setup_skipped`) only when no global
 config file exists: a skip never rewrites an existing file, so with one it says `Setup skipped · not saved, it opens again next launch`.
 A remembered skip says `Setup skipped · /providers connects a provider anytime`. Either way the keyless status line (`No provider key yet · Enter
@@ -97,19 +97,19 @@ a custom endpoint gets manual-key guidance instead. The `unavailable` state gets
 health remains independent of source status; a usable source still suppresses
 automatic setup, and reminder state never grants credential authority.
 
-Manual setup keeps the existing provider → masked key → validation/retry or
-explicit save-anyway → OS-keychain flow. Native cards contain neither the key nor
-its suffix, and validation copy comes from typed reasons. Before validation, both
-Home and standalone chat show the safe origin (scheme, host and any non-default
-port), without path, query or credentials, captured with the actual provider
-adapter. A registry edit in another process cannot change that card's recipient
-independently of its validation request. Restart Home/chat to use an externally
-changed endpoint; the existing resolver keeps its original destination. An
-invalid stored endpoint refuses validation and shows fixed recovery copy.
-Private input is bounded, oversized paste is
-rejected without truncation, and input after submit/cancel in the same dispatch
-cannot become chat text or answer the next card. Actual validation work remains
-owned until settlement even if its observation is cancelled.
+Manual setup stores the key in the OS keychain through a masked prompt.
+Saving a credential sends no generation. Both Home and standalone chat
+report that access is unchecked. An interrupted key change requires
+reconnection before discovery or generation. An externally changed
+endpoint requires reopening the host. The current resolver keeps its
+original destination.
+
+Private input is bounded. Oversized paste is rejected without truncation,
+and input after submit or cancel in the same dispatch cannot become chat
+text or answer the next card. For a deliberate, potentially paid request,
+see [provider checks](provider-and-model-management.md#connect-a-provider).
+The host retains actual work until settlement even if the person closes
+the progress view.
 
 First usable-source setup selects the provider's starter model (the one starter table, `KNOWN_PROVIDERS[id].starterModel`; Anthropic is
 `claude-haiku-5-5`) through

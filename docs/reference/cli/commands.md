@@ -1101,7 +1101,7 @@ Model discovery preserves the distinction between its bounded public report and
 actual SDK/transport completion. The management refresh and shared Home/chat
 catalog port transfer their original work authority through the
 [provider seam](../shared-core/llm-provider-seam.md#model-discovery--the-listmodels-capability-adr-0064),
-as does the key-validation probe. A completed or timed-out report cannot release
+as does each explicitly authorized model test. A completed or timed-out report cannot release
 the database or signal custody while an admitted descendant remains pending.
 Normal cleanup may still wait after reporting a timeout; no new deadline or
 safe-close acknowledgement is invented.
@@ -1178,8 +1178,9 @@ publication. Every new final write checks the original remaining budget.
 
 Home onboarding binds informational output and each select/password prompt to
 captured streams. The installed spinner's ambient-input path is excluded; a fixed
-verification notice supplies progress. Actual provider validation remains retained
-after its UX timeout or cancellation result. Every continuation rechecks admission,
+notice supplies progress. Onboarding stores the key without sending a generation.
+The host retains any separately authorized model check
+after a visible timeout or cancellation. Every continuation rechecks admission,
 including the provider command's internal post-secret-read boundary before keychain
 and database mutation. Catalog discovery is joined before database cleanup and
 checks admission before publication; unexpected local clock/key/publication faults

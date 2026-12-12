@@ -181,8 +181,17 @@ rows would wave the re-run through.
 executor reaches the same call. It grants no authority to repeat an earlier model request to recreate
 that call. Under [ADR-0211](../../decisions/0211-send-once-and-recover-by-operation-outcome.md), a
 settled charge alone cannot restart an unfinished node. The journal still reports unresolved effects
-before the engine considers generation. An accepted media job can be polled separately while another
-node's possible charge keeps new dispatch paused.
+before the engine considers generation.
+
+When a sibling's possible charge blocks dispatch, only a host that can prove the original
+provider target, account and submission can recover a media job independently.
+`NodeExecutor.bindMediaJobStatus` checks that evidence against the run and each frozen job
+under the lease. It returns a reader for that job alone. Each read must still have status
+access. A rejected lookup leaves the job pending. A confirmed job failure or an elapsed
+deadline settles the node once at the frozen cost, while the sibling stays parked.
+The current CLI has no account proof for these mixed unmarked runs. It keeps them parked
+and directs the operator to check the job and charges with the original provider.
+Ordinary media continuation keeps its existing contract.
 
 ### Where each row of that table is decided
 

@@ -117,14 +117,14 @@ Before the signed profile is provisioned, the build includes setup proposals
 produced from reviewed publisher curation for the published directory. These
 proposals stage operator drafts. The public directory supplies display names
 and counts. The four built-in providers use their native setup and adapters
-after selection from the catalog. Native setup checks the key by making
-one small generation request to the provider's starter model. The official
-OpenAI check uses Chat Completions with a 16-token output cap to accommodate
-models that reject smaller values. The result distinguishes
-authentication failure, project or key permissions, account limits,
-temporary rate limits, a missing test model or endpoint, and a rejected
-request. Setup displays fixed guidance without echoing the provider's
-response. A provisioned signed profile supplies
+after selection from the catalog. A native save leaves access unchecked.
+Choose **Test a model** for a separate, potentially paid generation.
+The official OpenAI check uses Chat Completions with a 16-token output
+cap. A failed check describes the tested model and connection only.
+The host reports a possible charge when it cannot confirm delivery.
+**Diagnostic usage** lists unresolved checks first and offers older
+pages. A matching unresolved check appears before another test, including
+in the shell and the interactive doctor's confirmation. A provisioned signed profile supplies
 current offers and withdrawals. **Review catalog setup** opens the saved
 provider's setup flow. The selected signed publication or the packaged
 publisher roster supplies exact model IDs for catalog provider connections.
@@ -417,7 +417,7 @@ does not qualify. An unqualified model name shared across connections requires
 a choice even when a filter hides one of them.
 
 If the account changes, waiting messages stay local. Use **Reconnect this chat**
-on the same built-in model to deliberately start a fresh binding. Before
+on an exact active model to deliberately start a fresh binding. Before
 confirming a default, check the scope and recipient. A changed operator
 or project default requires another review. A successful listing under one
 account does not establish access for another. Recheck after editing the OS
