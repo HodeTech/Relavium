@@ -1,4 +1,4 @@
-import { RelaviumError } from '@relavium/shared';
+import { RelaviumError } from '@relavium/shared/relavium-error';
 
 import {
   lstatSync,

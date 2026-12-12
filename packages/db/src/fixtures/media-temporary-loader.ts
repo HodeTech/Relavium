@@ -8,6 +8,12 @@ import ts from 'typescript';
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 
 export const resolve: ResolveHook = (specifier, context, nextResolve) => {
+  const leaf = /^@relavium\/shared\/(media-store|relavium-error)$/.exec(specifier)?.[1];
+  if (leaf !== undefined)
+    return {
+      url: pathToFileURL(`${root}packages/shared/src/${leaf}.ts`).href,
+      shortCircuit: true,
+    };
   const workspace = /^@relavium\/(shared|db|core|llm|mcp)$/.exec(specifier)?.[1];
   if (workspace !== undefined)
     return {

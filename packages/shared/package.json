@@ -25,6 +25,11 @@
       "import": "./dist/fs-path-component.js",
       "default": "./dist/fs-path-component.js"
     },
+    "./media-store": {
+      "types": "./dist/media-store.d.ts",
+      "import": "./dist/media-store.js",
+      "default": "./dist/media-store.js"
+    },
     "./provider-definition": {
       "types": "./dist/provider-definition.d.ts",
       "import": "./dist/provider-definition.js",

@@ -12,7 +12,14 @@ import {
   WorkflowEngine,
 } from '../../../packages/core/dist/index.js';
 import { FilesystemMediaStore } from '../../../packages/db/dist/index.js';
-import { registerNativeMediaIterator } from '../../../packages/shared/dist/index.js';
+import * as shared from '../../../packages/shared/dist/index.js';
+import * as media from '../../../packages/shared/dist/media-store.js';
+
+// The narrower worker entry must preserve object identity, especially the
+// iterator ownership registry and error constructors shared with the engine.
+const { registerNativeMediaIterator } = shared;
+for (const [name, value] of Object.entries(media))
+  assert.equal(value, shared[name], 'Divergent media binding ' + name);
 
 const scratch = await mkdtemp(join(tmpdir(), 'relavium-media-workspace-domain-'));
 function latch() {

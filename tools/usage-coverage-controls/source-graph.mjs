@@ -22,6 +22,7 @@ import { systemTool } from '../budget-replay-compat/system-tools.mjs';
 export const aliases = Object.freeze({
   '@relavium/shared': 'packages/shared/src/index.ts',
   '@relavium/shared/relavium-error': 'packages/shared/src/relavium-error.ts',
+  '@relavium/shared/media-store': 'packages/shared/src/media-store.ts',
   '@relavium/shared/fs-root-limits': 'packages/shared/src/fs-root-limits.ts',
   '@relavium/shared/fs-path-component': 'packages/shared/src/fs-path-component.ts',
   '@relavium/shared/provider-definition': 'packages/shared/src/provider-definition.ts',
