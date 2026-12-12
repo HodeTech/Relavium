@@ -175,6 +175,7 @@ export function start(
   exchange: ResponsesPilot['exchange'],
   options: {
     resume?: boolean;
+    suspended?: () => boolean;
     keyFor?: () => Promise<string>;
     effect?: () => Promise<string>;
   } = {},
@@ -182,7 +183,14 @@ export function start(
   const { selection } = createModelSelectionStore(db).read(owner);
   if (selection?.scope !== 'session') throw new Error('Missing pilot selection');
   const { agent } = selection;
-  const pilot = openResponsesPilot({ db, sessionId, agent, now, exchange });
+  const pilot = openResponsesPilot({
+    db,
+    sessionId,
+    agent,
+    now,
+    exchange,
+    ...(options.suspended ? { suspended: options.suspended } : {}),
+  });
   if (!pilot) throw new Error('Expected a matched plan');
   const effect = vi.fn(options.effect ?? (() => Promise.resolve('result')));
   const tool: ToolDef = {

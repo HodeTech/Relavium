@@ -67,6 +67,7 @@ export function responsesPilotChoice(
   toolAccess: Selection['toolAccess'],
   now: number,
   bindingRevision: string,
+  activation: 'activated' | 'suspended' = 'activated',
 ): Selection | undefined {
   const definition = bundledProviderSetup('openai');
   const location = definition?.routes?.find((route) => route.id === 'responses');
@@ -117,7 +118,7 @@ export function responsesPilotChoice(
     installed: {
       consumer: 'chat',
       protocol: 'openai-responses',
-      activation: 'activated',
+      activation,
       qualified: true,
       effortTiers: efforts,
       tools: toolAccess === 'authored',
@@ -173,6 +174,8 @@ export function responsesPilotChoice(
 }
 
 interface PilotOptions extends Pick<ResponsesPilot, 'exchange'> {
+  /** The offline host can withdraw this consumer without changing the saved choice. */
+  readonly suspended?: () => boolean;
   readonly db: Db;
   readonly sessionId: string;
   readonly agent: Agent;
@@ -188,7 +191,15 @@ export function openResponsesPilot(options: PilotOptions) {
   const selections = createModelSelectionStore(db);
   const { revision, selection } = selections.read(owner);
   if (selection?.scope !== 'session') return undefined;
-  const approved = responsesPilotChoice(agent, selection.toolAccess, now(), bindingRevision);
+  const currentChoice = () =>
+    responsesPilotChoice(
+      agent,
+      selection.toolAccess,
+      now(),
+      bindingRevision,
+      options.suspended?.() ? 'suspended' : 'activated',
+    );
+  const approved = currentChoice();
   if (approved === undefined || canonicalJson(approved) !== canonicalJson(selection))
     return undefined;
   const routeKey = approved.entries[0].deployment.routeKey;
@@ -197,8 +208,7 @@ export function openResponsesPilot(options: PilotOptions) {
     return (
       live.revision === revision &&
       canonicalJson(live.selection) === canonicalJson(approved) &&
-      responsesPilotChoice(agent, approved.toolAccess, now(), bindingRevision)?.planRevision ===
-        approved.planRevision &&
+      currentChoice()?.planRevision === approved.planRevision &&
       responsesPilotBinding(db) === bindingRevision
     );
   };
