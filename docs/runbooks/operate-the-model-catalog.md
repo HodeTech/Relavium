@@ -54,6 +54,38 @@ with provisioned signing custody and a compatible client trust profile.
    explainable. Send back a source or compatibility requirement for incomplete
    submissions.
 
+## Compare before changing the client
+
+In the reviewed catalog checkout, use Python 3.11 or newer and Node.js
+22.13 or newer. Use Linux x64 with Node.js 22.23.5 to reproduce the
+[compressed reference](../roadmap/phases/mvp-9/implementation-log.md#publisher-reproduction).
+Keep reports
+outside both working trees. Use the
+[reviewed contract](../roadmap/phases/mvp-9/implementation-log.md#initial-integration)
+and the publisher CLI reference in `docs/reference/publisher-cli.md` there.
+
+```bash
+review="$(mktemp -d)"
+python3 -B scripts/compare_catalog.py curation > "$review/baseline.json"
+python3 -B scripts/compare_catalog.py curation --require-ready \
+  --seed "$exchange" "$trusted_roots" "$client_version" > "$review/readiness.json"
+```
+
+Use an independently authorized offline exchange, public trust roots and
+the target reader version for the second command. Without them, run the
+strict command without `--seed` and expect a hold. Exit 0 on the first
+command means the baseline reproduced. Inspect `connectionChanges` even
+for destinations without a model. Check the exact identities of added
+claims, withdrawn deployments, proof changes, unsupported rates and setup
+drift. Exit 1 requires review. Exit 2 indicates the comparison failed.
+Neither report authorizes signing or automatic client installation.
+
+On reader rollback, check for `upgrade_required` from `catalog status`.
+Record the accepted epoch, manifest sequence, minimum import sequence and
+any retained pin. Follow the [recovery procedure](../reference/shared-core/signed-model-catalog.md#recovering-after-a-reader-upgrade)
+before changing the pin. Do not discard a learned minimum to install an
+older exchange.
+
 ## Regenerate packaged connection proposals
 
 Use Python 3.11 or newer and the normalizer from a clean, reviewed publisher
