@@ -134,6 +134,7 @@ import {
   compactionNotice,
   COMPACTION_UNKNOWN_WINDOW_NOTICE,
   costNotice,
+  receiptReviewLines,
   type CostPresentation,
   modelSwitchNotice,
   trimNotice,
@@ -354,6 +355,7 @@ import {
   createEffectJournalPort,
   createEffectJournalStore,
   createSessionUsageStore,
+  createRouteSpendStore,
 } from '@relavium/db';
 
 /**
@@ -2745,6 +2747,8 @@ export interface ChatLineHandler extends ChatModeControl {
  * tokens are sanitized (non-printable → `?`, truncated) so a crafted arg can't smuggle a control sequence.
  */
 function validateSlashTokens(command: ReplCommand, tokens: readonly string[]): string | undefined {
+  if (command.name === 'cost' && tokens.includes('--release') && tokens.includes('--receipts'))
+    return 'Inspect receipts separately with /cost --receipts. Nothing was released.';
   const flags = new Set((command.args ?? []).map((arg) => arg.flag));
   const positional = command.positional;
   const positionalValues = positional?.values ?? [];
@@ -3325,6 +3329,7 @@ export function createChatLineHandler(
     const notesTokens = built.requestContextState?.lastSentNotesTokens();
     const reviewerLine = reviewerCostLine(modeControl.reviewer.facts());
     return {
+      receipts: createRouteSpendStore(opened.db).reviewSessionUsdReceipts(built.sessionId),
       ...(composition === undefined ? {} : { composition }),
       ...(notesTokens === undefined ? {} : { notesTokens }),
       memoryNone: built.session.memoryPolicy?.type === 'none',
@@ -3517,13 +3522,13 @@ export function createChatLineHandler(
           );
       }
     },
-    showCost: (release = false) => {
+    showCost: (release = false, receipts = false) => {
       // `--release` FIRST, so the panel below renders the post-release state rather than the amount the user
       // just cleared (#W15-3). Both halves, in this order: the durable columns (which is what a resumed
       // session seeds its cap from — clearing only the live governor let a released commitment come straight
       // back on the next `chat-resume`), then the in-memory governor.
       let released: number | undefined;
-      if (release) {
+      if (release && !receipts) {
         try {
           released = releaseHeldCommitments().durable;
         } catch (err) {
@@ -3537,6 +3542,15 @@ export function createChatLineHandler(
         }
       }
       try {
+        if (receipts) {
+          emitOutput(
+            receiptReviewLines({
+              ...costPresentation(),
+              ...built.governor?.conservativeState(),
+            }).join('\n'),
+          );
+          return;
+        }
         // ONE snapshot: the rows and the total they are printed under must come from the same read, or a concurrent
         // process's cost write can land between them and the panel prints rows summing to MORE than its own total.
         const { totalCostMicrocents, rows, coverage, models } =

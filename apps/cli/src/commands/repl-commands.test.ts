@@ -152,6 +152,11 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     expect(HOME_PALETTE_COMMANDS.map((entry) => entry.name)).not.toContain('agent');
   });
 
+  it('routes receipt review to a read-only report', async () => {
+    const { ctx } = spyContext();
+    await REPL_COMMANDS_BY_NAME.get('cost')?.run(ctx, ['--receipts']);
+    expect(ctx.showCost).toHaveBeenCalledWith(false, true);
+  });
   it('/cost --release reaches the capability WITH the flag (#W15-3)', async () => {
     // ADR-0074 §1's escape hatch existed in code and no command called it. The `args.includes` binding is the
     // whole of what makes it reachable, so it needs its own row: presence in the command list proves nothing.

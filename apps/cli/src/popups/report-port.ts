@@ -34,7 +34,13 @@ export type ReportSurface = Extract<Surface, 'home-chat' | 'standalone-chat'>;
 export interface CostReading {
   readonly presentation?: Pick<
     CostPresentation,
-    'composition' | 'memoryNone' | 'longCacheTtlRequested' | 'notesTokens'
+    | 'composition'
+    | 'memoryNone'
+    | 'longCacheTtlRequested'
+    | 'notesTokens'
+    | 'receipts'
+    | 'nativeCredits'
+    | 'reviewerLine'
   >;
   /** The authoritative realized total and its per-model rows, from ONE snapshot of `history.db`. */
   readonly totalCostMicrocents: number;
@@ -186,6 +192,7 @@ export interface ParsedReportLine {
   readonly kind: ReportKind;
   /** `/cost --release`: the popup opens ON its confirmation step (ADR-0148 §6) and still needs the chord. Only a `/cost` line has it. */
   readonly release?: boolean;
+  readonly receipts?: true;
   readonly skill?: SkillInvocation;
 }
 
@@ -199,6 +206,7 @@ export function parseReportLine(line: string): ParsedReportLine | undefined {
   const report = REPORTS.find((candidate) => candidate.command === name);
   if (report === undefined) return undefined;
   if (!report.takesRelease) return tokens.length === 0 ? { kind: report.kind } : undefined;
+  if (tokens.length === 1 && tokens[0] === '--receipts') return { kind: 'cost', receipts: true };
   return tokens.every((token) => token === '--release')
     ? { kind: report.kind, release: tokens.length > 0 }
     : undefined;

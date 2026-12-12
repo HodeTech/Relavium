@@ -3,7 +3,7 @@ import type { CompactionResult, RequestComposition, TrimResult } from '@relavium
 import type { CatalogEntry } from '../workflows/catalog.js';
 import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
-import type { NativeCreditSpending, SessionCostRow } from '@relavium/db';
+import type { createRouteSpendStore, NativeCreditSpending, SessionCostRow } from '@relavium/db';
 import { isUsageCoverageComplete, type UsageCoverage } from '@relavium/shared';
 
 import { formatNativeCreditSpending, formatUsdExact } from '../render/notation.js';
@@ -47,6 +47,9 @@ export interface CostPresentation {
   readonly durabilityBroken?: boolean;
   readonly nativeCredits?: readonly NativeCreditSpending[];
   readonly routeHeldMicrocents?: number;
+  readonly receipts?: ReturnType<
+    ReturnType<typeof createRouteSpendStore>['reviewSessionUsdReceipts']
+  >;
   readonly released?: number;
   readonly coverage?: UsageCoverage;
   readonly models?: readonly { readonly model: string; readonly coverage: UsageCoverage }[];
@@ -56,6 +59,39 @@ export interface CostPresentation {
   readonly longCacheTtlRequested?: boolean;
   /** The reviewer's line (ADR-0158 section 12), built by the host from counts: absent while it is off or has made no call. */
   readonly reviewerLine?: string;
+}
+
+/** An inspection has no write capability. A locally generated reference is
+ * never claimed to be a provider invoice number. */
+export function receiptReviewLines(options: CostPresentation = {}): readonly string[] {
+  const receipts = options.receipts ?? [];
+  if (receipts.length === 0)
+    return [
+      (options.routeHeldMicrocents ?? 0) > 0
+        ? 'A live hold remains. Wait for the session to finish accounting and check /cost again.'
+        : 'No open USD receipts for this conversation.',
+    ];
+  return [
+    'Compare the UTC time, route, model and amount with the original provider account’s billing history.',
+    'An estimate is not a confirmed charge. If the result is unclear, contact the provider before sending again.',
+    'These local references are read-only. /cost --release cannot clear provider receipts.',
+    ...receipts.flatMap((row) => {
+      const status =
+        row.status === 'settled'
+          ? 'Measured, awaiting session accounting'
+          : row.status === 'reserved'
+            ? 'Reserved, dispatch unconfirmed'
+            : row.status === 'pending_dispatch'
+              ? 'Dispatch pending or interrupted'
+              : 'Outcome unknown';
+      const field = (value: string) => sanitizeUntrustedInline(value).slice(0, 256);
+      return [
+        `${new Date(row.at).toISOString()} · ${field(row.provider)} / ${field(row.route)} / ${field(row.model)}`,
+        `${status} · ${row.status === 'settled' ? '' : 'estimate '}${formatUsdExact(row.amount)}`,
+        `Local reference ${field(row.localId)}`,
+      ];
+    }),
+  ];
 }
 
 function percentOf(part: number, whole: number): string {
@@ -136,9 +172,11 @@ export function costParts(
     head: formatNativeCreditSpending(row),
     tail: '',
   }));
-  if ((opts.routeHeldMicrocents ?? 0) > 0) {
+  const receiptTotal = opts.receipts?.reduce((sum, receipt) => sum + receipt.amount, 0) ?? 0;
+  const routeHeld = Math.max(receiptTotal, opts.routeHeldMicrocents ?? 0);
+  if (routeHeld > 0) {
     notes.push({
-      head: `Provider receipts hold ${formatUsdExact(opts.routeHeldMicrocents ?? 0)} of USD capacity pending reconciliation.`,
+      head: `Provider receipts hold ${formatUsdExact(routeHeld)} of USD capacity. Review /cost --receipts against provider billing. /cost --release leaves these holds in place.`,
       tail: '',
     });
   }

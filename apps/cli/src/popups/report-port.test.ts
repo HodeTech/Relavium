@@ -28,6 +28,7 @@ describe('parseReportLine', () => {
   it.each([
     ['/agent', { kind: 'agent' }],
     ['/cost', { kind: 'cost', release: false }],
+    ['/cost --receipts', { kind: 'cost', receipts: true }],
     ['/cost --release', { kind: 'cost', release: true }],
     ['/workflows', { kind: 'workflows' }],
     ['/help', { kind: 'help' }],

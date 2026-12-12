@@ -312,6 +312,18 @@ describe('chatCommand', () => {
     return { d, out, err, store, sessionId: 'id-0' };
   }
 
+  it('inspects receipts in plain chat without dispatch or combined release', async () => {
+    const { d, err, store, sessionId } = deps(
+      ['/cost --receipts', '/cost --receipts --release', '/exit'],
+      [],
+    );
+    const release = vi.spyOn(store, 'releaseSessionConservativeCommitments');
+    await chatCommand({ agent: undefined }, d);
+    expect(err()).toContain('No open USD receipts');
+    expect(err()).toContain('Nothing was released');
+    expect(release).not.toHaveBeenCalled();
+    expect(store.loadMessages(sessionId)).toHaveLength(0);
+  });
   it('runs a one-turn chat, persists the exchange, and exits 4 on /exit', async () => {
     const { d, store, sessionId } = deps(['hello', '/exit'], [textTurn('hi there')]);
     const code = await chatCommand({ agent: undefined }, d);
