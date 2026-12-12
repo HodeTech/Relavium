@@ -821,7 +821,7 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
 
   it('routes a CUSTOM openai-compatible base_url through the injected validated fetch', async () => {
     const { fetch, urls } = recordingFetch();
-    const resolver = createProviderResolver({}, undefined, {
+    const resolver = createProviderResolver({ RELAVIUM_OPENAI_API_KEY: TEST_KEY }, undefined, {
       providerStore: { list: () => [row('openai', 'https://my-proxy.example/v1')] },
       validatedFetch: fetch,
     });
@@ -829,7 +829,13 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     // `typeof` (not a bare `expect(openai?.listModels)`) keeps the specific assertion without an unbound-method ref.
     expect(typeof openai?.listModels).toBe('function'); // the openai-compatible adapter carries the live-list capability
     // The listModels egress hits the CUSTOM endpoint (the dead-base_url bug is fixed) — via the validated fetch.
-    await openai?.listModels?.('sk-test')?.catch(() => undefined); // the ROUTING is the assertion, not the parse result
+    await expect(openai?.listModels?.('obsolete')).rejects.toMatchObject({
+      llmError: { kind: 'auth' },
+    });
+    expect(urls).toHaveLength(0);
+    await expect(openai?.listModels?.(resolver.keyFor('openai'))).resolves.toMatchObject([
+      { id: 'gpt-5.4-mini' },
+    ]);
     expect(urls.some((url) => url.startsWith('https://my-proxy.example/v1'))).toBe(true);
     expect(urls.every((url) => !url.startsWith('https://api.openai.com'))).toBe(true); // NOT the default endpoint
   });
