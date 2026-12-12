@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@relavium/shared';
 import { soleMcpSecretName } from './secret-reference.js';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -101,7 +102,7 @@ function credentialRevisions(
   entry: LocalMcpRegistration,
 ): readonly unknown[] | undefined {
   const result: unknown[] = [];
-  for (const authored of Object.values(entry.registration.env ?? {}).sort()) {
+  for (const authored of Object.values(entry.registration.env ?? {}).sort(compareCodeUnits)) {
     const name = soleMcpSecretName(authored);
     if (name === undefined) continue; // Validated test-only literals have no credential revision.
     const custody = inspectStdioSecret(home, name);

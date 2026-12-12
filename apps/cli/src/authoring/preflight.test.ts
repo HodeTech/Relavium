@@ -148,6 +148,14 @@ workflow:
       const overrideAdvisories = prepareAuthoredWorkflow(overridden, source, home).advisories;
       expect(overrideAdvisories.map(({ field }) => field)).toEqual(['node `summary`.model']);
       expect(overrideAdvisories[0]?.message).toContain('inactive provider draft');
+      expect(
+        prepareAuthoredWorkflow(
+          overridden,
+          source,
+          home,
+          (id, model) => id === provider && model === 'vendor/Other-Model',
+        ).advisories,
+      ).toEqual([]);
       const summary = advisorySummary([...authored.advisories, ...overrideAdvisories]);
       expect(summary).toContain('more than one route');
       expect(summary).toContain('(+1 more)');

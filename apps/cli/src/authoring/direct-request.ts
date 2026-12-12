@@ -19,9 +19,9 @@ const ENGLISH_CREATION =
 const TURKISH_CREATION =
   /(?:^|\s)(workflow|iş akışı|agent|ajan)\s+(?:oluştur(?:un|ur\s+musun(?:uz)?|abilir\s+misin(?:iz)?)?|hazırla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?|tasarla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?)(?:\s+lütfen)?\s*$/iu;
 const TEMPORARY_AGENT =
-  /(?:\b(?:ephemeral|temporary|one-off|sub)\s+agent\b|(?:^|\s)(?:alt|geçici)\s+(?:bir\s+)?(?:agent|ajan)(?=\s|$))/iu;
+  /(?:\b(?:ephemeral|temporary|one-off|sub)\s+(?:[\p{L}\p{N}_'-]+\s+){0,14}(?:agent|assistant)\b|(?:^|\s)(?:alt|geçici)\s+(?:bir\s+)?(?:agent|ajan)(?=\s|$))/iu;
 const IMMEDIATE_TOOL_CALLS =
-  /(?:^|[.!?\n])\s*[1-9][0-9]{0,2}\s+(?:tool calls?|araç çağrısı)\s+(?:yapsın|yapmasını\s+istiyorum)(?=\s|[.!?]|$)/iu;
+  /(?:^|[.!?\n])\s*(?:(?:please\s+)?(?:now\s+)?(?:make|perform|run)\s+(?:[1-9][0-9]{0,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+tool calls?(?:\s+(?:now|immediately))?|(?:hemen\s+)?[1-9][0-9]{0,2}\s+(?:tool calls?|araç çağrısı)\s+(?:yapsın|yapmasını\s+istiyorum))(?=\s|[.!?]|$)/iu;
 
 /**
  * A later hold or confirmation instruction turns a creation sentence into a request to stop and wait.

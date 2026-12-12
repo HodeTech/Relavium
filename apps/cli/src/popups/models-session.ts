@@ -1272,8 +1272,8 @@ export function openModels(
           );
           return;
         }
-        if (models.scope === 'home' && !scopeSnapshot.hasOperator && same) {
-          port.announce(alreadyDefaultAnnouncement(choice.modelId));
+        if (models.scope === 'home' && same && values.radio === picked.form.radio?.initial) {
+          port.announce(alreadyDefaultAnnouncement(inForce?.current ?? choice.modelId));
           return;
         }
         // A chat's `New chats` for what already is the default of new chats changes nothing either: no write, no card, said so (OD-25).

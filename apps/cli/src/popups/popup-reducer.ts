@@ -359,7 +359,10 @@ export function initialStepState(step: PopupStep): PopupStepState {
     content: step.content,
     selected: 0,
     offset: 0,
-    filter: step.filter === true ? (step.initialFilter ?? '').slice(0, 32) : '',
+    filter:
+      step.filter === true
+        ? (step.initialFilter ?? '').slice(0, step.integerEntry === true ? 32 : TEXT_ENTRY_LIMIT)
+        : '',
   };
   if (step.content.kind === 'form') return { ...base, ...formChoices(step.content, undefined) };
   const rows = visibleRows(base);
@@ -394,7 +397,7 @@ export interface PopupNumericEntry {
 }
 
 export function withEntry(frame: PopupFrame, index: number, entry: PopupNumericEntry): PopupFrame {
-  const limit = frame.spec.steps[index]?.textEntry === true ? TEXT_ENTRY_LIMIT : 32;
+  const limit = frame.spec.steps[index]?.integerEntry === true ? 32 : TEXT_ENTRY_LIMIT;
   return {
     ...frame,
     steps: frame.steps.map((state, at) =>
@@ -1039,8 +1042,8 @@ export function foldPopupAction(
           state,
           text.length > 32 || /[^0-9]/u.test(text) ? 'Invalid input' : text,
         );
-      if (spec.textEntry === true && text.length > TEXT_ENTRY_LIMIT)
-        return { kind: 'entry-overflow' };
+      if (text.length > TEXT_ENTRY_LIMIT)
+        return spec.textEntry === true ? { kind: 'entry-overflow' } : { kind: 'unchanged' };
       return edited(frame, state, text);
     }
     case 'backspace':

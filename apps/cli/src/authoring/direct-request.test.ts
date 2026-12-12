@@ -32,6 +32,10 @@ describe('direct authoring request', () => {
     expect(directAuthoringRequest(description)).toEqual({ kind, description });
   });
   it.each([
+    'Create a temporary research agent for this task.',
+    'Create a temporary assistant for this task.',
+    'Create an agent. Make three tool calls now.',
+    'Bir agent oluştur. Hemen 3 araç çağrısı yapsın.',
     'Workflow nasıl oluşturulur?',
     'Explain how to create a workflow.',
     'Do not create an agent.',

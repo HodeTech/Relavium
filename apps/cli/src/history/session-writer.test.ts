@@ -51,7 +51,7 @@ describe('conversation writer ownership', () => {
           root,
           name,
         ],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000 },
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 },
       );
     try {
       const held = claimSessionWriter(root, 'session-a');

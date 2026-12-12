@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@relavium/shared';
 import { McpAuthorityDatabaseError, type McpAuthorityDatabase } from '@relavium/db';
 import { INGRESS_BOUNDS, type McpDiscovery } from '@relavium/mcp';
 import { z } from 'zod';
@@ -59,8 +60,8 @@ export function mcpToolRetirements(
           (store) => {
             const current = checked(store);
             const previous = current?.payload.ids ?? [];
-            const ids = [...new Set([...previous, ...affected])].sort();
-            if (ids.length === previous.length) return true;
+            const ids = [...new Set([...previous, ...affected])].sort(compareCodeUnits);
+            if (ids.length === previous.length) return previous.length;
             const revision = current?.revision ?? 0;
             publishMcpAttachmentAnchor(home, subject.subject, digest(revision + 1, ids), verify);
             store.append(subject, revision, {
@@ -68,11 +69,11 @@ export function mcpToolRetirements(
               payload: { ids },
               recordedAt: Date.now(),
             });
-            return true;
+            return ids.length;
           },
           true,
         );
-        if (result !== true) throw new McpAuthorityDatabaseError('unavailable');
+        if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
       });
     },
   };

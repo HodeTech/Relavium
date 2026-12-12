@@ -28,7 +28,11 @@ import {
   createEffectResumePort,
   createRunLeasePort,
 } from '@relavium/db';
-import { CATALOG_ADMISSION_VERSIONS, type MediaBilledModality } from '@relavium/shared';
+import {
+  CATALOG_ADMISSION_VERSIONS,
+  isBuiltInLlmProviderId,
+  type MediaBilledModality,
+} from '@relavium/shared';
 
 import {
   advisoryLines,
@@ -65,6 +69,7 @@ import {
   assertRequiredProviderConnections,
   createProviderResolver,
   neededProviderIds,
+  providerModelAvailable,
   retainUnavailableProviders,
   unavailableWorkflowProviderConnections,
   unavailableWorkflowAgents,
@@ -608,6 +613,8 @@ export async function prepareRun(
     def,
     homeDir,
     (provider) => resolver.endpointKind?.(provider) === 'custom',
+    (provider, model) =>
+      !isBuiltInLlmProviderId(provider) && providerModelAvailable(resolver, provider, model),
   );
   const unavailable = unavailableWorkflowProviderConnections(def, resolver);
   assertRequiredProviderConnections(

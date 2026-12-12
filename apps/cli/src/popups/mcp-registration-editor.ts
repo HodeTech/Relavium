@@ -307,7 +307,7 @@ export function openMcpRegistrationEditor(
     return timeout;
   };
 
-  const addConnection = (selectedTransport: Transport, back: number | undefined): number => {
+  const addConnection = (selectedTransport: Transport, back: number | undefined): void => {
     const localProgram = selectedTransport === 'stdio';
     const websocket = selectedTransport === 'websocket';
     let target: string | undefined;
@@ -392,6 +392,7 @@ export function openMcpRegistrationEditor(
       },
     );
     const targetFields = (): Fields => (target === undefined ? {} : { target });
+    destinations.set(selectedTransport, destination);
     if (localProgram) {
       let args: readonly string[] | undefined;
       let environment: Readonly<Record<string, string>> | undefined;
@@ -443,7 +444,7 @@ export function openMcpRegistrationEditor(
         ...(args === undefined ? {} : { args }),
         ...(environment === undefined ? {} : { stdioEnvironment: environment }),
       }));
-      return destination;
+      return;
     }
     const local = addStep(
       {
@@ -510,7 +511,6 @@ export function openMcpRegistrationEditor(
           ...(target === undefined ? {} : { allowLocalEndpoint: false }),
           ...(credential === undefined ? {} : { bearerSecret: credential }),
         }));
-    return destination;
   };
 
   let initial: { step: number; request: McpRegistrationDraftRequest } | undefined;
@@ -539,7 +539,7 @@ export function openMcpRegistrationEditor(
         if (next !== undefined) context.goToStep(next);
       },
     );
-    for (const { id } of transports) destinations.set(id, addConnection(id, nameStep));
+    for (const { id } of transports) addConnection(id, nameStep);
   } else if (edit.action === 'edit') addConnection(edit.transport, undefined);
   else if (edit.action === 'copy') {
     const step = addStep(

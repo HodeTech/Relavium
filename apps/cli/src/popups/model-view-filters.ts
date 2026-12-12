@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@relavium/shared';
 import { catalogModel } from '@relavium/llm';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import type { PopupListRow } from './frame-model.js';
@@ -35,8 +36,10 @@ export function createModelViewFilters(
   providerName: (id: string) => string,
   selected: ReadonlyMap<Dimension, ModelFilter>,
 ) {
-  const providers = [...new Set(entries.map(({ provider }) => provider))].sort();
-  const routes = [...new Set(entries.map((entry) => entry.routeId ?? 'default'))].sort();
+  const providers = [...new Set(entries.map(({ provider }) => provider))].sort(compareCodeUnits);
+  const routes = [...new Set(entries.map((entry) => entry.routeId ?? 'default'))].sort(
+    compareCodeUnits,
+  );
   const efforts = [...new Set(entries.flatMap((entry) => entry.effortTiers ?? []))];
   const choices = [
     {

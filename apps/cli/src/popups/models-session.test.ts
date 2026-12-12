@@ -151,6 +151,9 @@ describe('operator and project model scopes', () => {
       rig.press('', ENTER);
       if (race === 'identity' || race === 'project' || race === 'once') rig.press('', DOWN);
       if (race === 'once') rig.press('', DOWN);
+      // A no-op on the effective model must not schedule a save. Exercise
+      // the deferred operator write by explicitly choosing a different tier.
+      if (race === 'operator' || race === 'binding') rig.press('', RIGHT);
       rig.settle();
       rig.press('', ENTER);
       expect(rig.step()).toBeUndefined();
@@ -168,6 +171,34 @@ describe('operator and project model scopes', () => {
     },
   );
 
+  it.each([GRADED, 'claude-sonnet-4-5-20250929'])(
+    'leaves the operator choice and implicit tier untouched on plain Enter for %s',
+    async (current) => {
+      const entry = current === GRADED ? GRADED : 'claude-sonnet-4-5';
+      const fake = fakeModels({ scope: 'home', current, entries: [model(entry, 'anthropic')] });
+      const rig = modelsRig({
+        ...fake.member,
+        readDefaults: () => ({
+          effective: { current, provider: 'anthropic', effort: undefined, deployment: undefined },
+          project: undefined,
+          operator: {
+            modelId: OPENAI,
+            provider: 'openai',
+            reasoningEffort: undefined,
+            deployment: undefined,
+          },
+          notesForNewChats: false,
+        }),
+      });
+      rig.open();
+      rig.settle();
+      rig.press('', ENTER);
+      rig.settle();
+      rig.press('', ENTER);
+      await settleWork();
+      expect(fake.saved).toEqual([]);
+    },
+  );
   it('reviews the latest default and effort even when they changed before opening the form', () => {
     const fake = fakeModels({ scope: 'home' });
     let moved = false;
