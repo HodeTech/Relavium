@@ -2067,9 +2067,16 @@ export class FallbackChain {
     };
   }
 
+  // One private identity per sequential tool loop. The host sees no request data here.
+  readonly #credentialLifetime = Object.freeze({});
+
   #assertBinding(provider: LlmProvider, key: string): void {
     try {
-      if (provider.credentialCurrent === undefined || provider.credentialCurrent(key)) return;
+      if (
+        provider.credentialCurrent === undefined ||
+        provider.credentialCurrent(key, this.#credentialLifetime)
+      )
+        return;
     } catch {
       // A failed recheck is never a reason to send or expose a custody error.
     }
