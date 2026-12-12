@@ -576,7 +576,43 @@ async function readCurrentObject(
     manifest,
     bundle: bundle.data,
     transfer,
+    installedAt: receipt.installedAt,
     canExecute: manifestRetainsAuthority(manifest, catalog.keys),
+  };
+}
+
+function recoveryState(
+  keys: KeyChain,
+  head: SignedCatalogHead,
+  latest: VerifiedCatalogManifest | undefined,
+) {
+  const { epoch, minSequence } = keys.latest;
+  const accepted = latest?.identity;
+  return {
+    trustEpoch: epoch,
+    minSequence,
+    minimumImportSequence:
+      accepted?.epoch === epoch ? Math.max(minSequence, accepted.sequence) : minSequence,
+    downloadPending:
+      latest !== undefined &&
+      latest.identity.epoch === epoch &&
+      latest.identity.sequence >= minSequence &&
+      latest.identity.manifestSha256 !== head.activeSha256 &&
+      manifestRetainsAuthority(latest, keys),
+  };
+}
+
+/** A first download or a repair can fail before there is any readable selected object. */
+export function readCatalogRecovery(ctx: CatalogInstallContext) {
+  const snapshot = ctx.store.snapshot(ctx.policy.channel);
+  if (snapshot.head === undefined) return undefined;
+  const { head, keys, envelopes } = currentState(ctx, snapshot);
+  const latest =
+    snapshot.latest === undefined ? undefined : readStoredManifest(ctx, envelopes, snapshot.latest);
+  return {
+    head,
+    recovery: recoveryState(keys, head, latest),
+    withdrawals: knownWithdrawals(snapshot.withdrawals, latest).length,
   };
 }
 
@@ -601,13 +637,30 @@ export async function readInstalledCatalog(ctx: CatalogInstallContext, selected?
     clockRewound: inconsistentClock(catalog.head, ctx.now(), ctx.uptimeMs?.()),
     anchor: catalog.head,
     admittedAt: receipt.admittedAt,
-    keySets: catalog.envelopes.slice(0, receipt.signedAgainstVersion),
+    recovery: recoveryState(catalog.keys, catalog.head, newest),
+    keySets: catalog.envelopes,
   };
+}
+
+export class CatalogExportWithdrawalError extends CatalogWireError {
+  constructor() {
+    super('The selected manifest omits a known withdrawal');
+  }
 }
 
 export async function exportInstalledCatalog(ctx: CatalogInstallContext): Promise<Buffer> {
   const view = await readInstalledCatalog(ctx);
   wireCheck(view !== undefined && view.canExecute, 'No authorized signed catalog to export');
+  const current = ctx.store.head(ctx.policy.channel);
+  wireCheck(
+    current !== undefined && executionAnchor(current) === executionAnchor(view.anchor),
+    'Catalog authority changed during export',
+  );
+  // A recipient has no copy of our withdrawal history. The original signed
+  // manifest must carry every known scope. Both sets are unique and the
+  // retained union includes the selected manifest's own scopes.
+  if (view.revocations.length !== view.manifest.revocations.length)
+    throw new CatalogExportWithdrawalError();
   // Historical authority can keep a local view readable after its network
   // expiry. A portable exchange must also pass fresh bootstrap admission.
   const now = ctx.now();

@@ -1,4 +1,6 @@
-export class CatalogWireError extends Error {
+import { RelaviumError } from '@relavium/shared/relavium-error';
+
+export class CatalogWireError extends RelaviumError {
   override readonly name = 'CatalogWireError';
 }
 

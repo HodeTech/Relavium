@@ -26,10 +26,12 @@ import {
   writeCatalogExchangeFile,
 } from '../engine/signed-catalog/catalog-files.js';
 import {
+  CatalogExportWithdrawalError,
   catalogUptimeMs,
   exportInstalledCatalog,
   installOfflineCatalog,
   pinInstalledCatalog,
+  readCatalogRecovery,
   readInstalledCatalog,
   type CatalogInstallContext,
 } from '../engine/signed-catalog/catalog-install.js';
@@ -37,6 +39,7 @@ import {
   catalogChannelProfile,
   type CatalogChannelProfile,
 } from '../engine/signed-catalog/catalog-profile.js';
+import { CatalogUpgradeRequiredError } from '../engine/signed-catalog/catalog-version.js';
 import { CatalogWireError } from '../engine/signed-catalog/wire-json.js';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -55,9 +58,13 @@ const repair = {
   invalid_generation: 'Use the full manifest digest shown by catalog status.',
   invalid_file: 'Choose an existing readable input file or a new export path.',
   revoked:
-    'This catalog generation no longer has execution authority. Install a current verified update.',
+    'This generation no longer permits new work. Run catalog status to check the current trust requirements and pin.',
+  upgrade_required:
+    'This manifest requires a newer CLI. Upgrade or use catalog import with a compatible generation and the current key chain. Check catalog status for the minimum sequence.',
+  withdrawals_missing:
+    'The selected manifest omits a known withdrawal. Export a current generation that includes all withdrawals.',
   verification_failed:
-    'The catalog could not be verified. Check for a current package and try again.',
+    'The catalog could not be verified. Run catalog status before retrying. Verified trust changes still apply.',
   storage_unavailable:
     'The catalog store is unavailable. Check the local permissions and try again.',
   concurrent_change: 'Another operation changed the catalog. Read the current status and retry.',
@@ -65,7 +72,7 @@ const repair = {
   clock_changed:
     'The catalog clock readings disagree. Check the system clock and update the catalog.',
   rate_limited:
-    'The catalog service is rate limiting updates. The previous verified view remains available.',
+    'The catalog service is rate limiting updates. Check catalog status for the current local view.',
   cancelled: 'Catalog operation cancelled.',
 } as const;
 type Reason = keyof typeof repair;
@@ -91,6 +98,7 @@ function report(
 }
 
 function refuse(
+  channel: CatalogChannelProfile['channel'],
   reason: Reason,
   statusOnly = false,
   detail?: Readonly<Record<string, unknown>>,
@@ -99,7 +107,7 @@ function refuse(
     record: {
       status: statusOnly ? 'partial' : 'refused',
       reason,
-      channel: 'stable',
+      channel,
       ...(statusOnly ? { seedSha256: CATALOG_SHA256, source: 'shipped_seed' } : {}),
       ...detail,
     },
@@ -118,6 +126,8 @@ function diagnostics(error: unknown, signal: AbortSignal): Reason {
   if (error instanceof SignedCatalogStateError)
     return error.reason === 'unavailable' ? 'storage_unavailable' : error.reason;
   if (error instanceof CatalogRateLimitError) return 'rate_limited';
+  if (error instanceof CatalogUpgradeRequiredError) return 'upgrade_required';
+  if (error instanceof CatalogExportWithdrawalError) return 'withdrawals_missing';
   if (error instanceof CatalogWireError) return 'verification_failed';
   if (isOwnedStorageFailure(error)) return 'storage_unavailable';
   if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
@@ -125,6 +135,31 @@ function diagnostics(error: unknown, signal: AbortSignal): Reason {
       return 'invalid_file';
   }
   return 'verification_failed';
+}
+
+function recoveryLines(
+  { head, recovery, withdrawals }: NonNullable<ReturnType<typeof readCatalogRecovery>>,
+  selectedEligible: boolean,
+): string[] {
+  const { trustEpoch, minSequence, minimumImportSequence, downloadPending } = recovery;
+  const lines = [
+    `Trust epoch ${trustEpoch} · minimum sequence ${minSequence} · key set ${head.keySetVersion}`,
+  ];
+  if (withdrawals > 0) lines.push(`Known withdrawals · ${withdrawals}`);
+  if (downloadPending)
+    lines.push(
+      `Sequence ${minimumImportSequence} is awaiting installation. Retry catalog update or import that exact manifest or a newer correction.`,
+    );
+  else if (!selectedEligible)
+    lines.push(
+      `Run catalog update or import a compatible generation at sequence ${minimumImportSequence} or higher with the current key chain. Upgrade the CLI if none is available.`,
+    );
+  const active = digest(head.activeSha256);
+  if (head.pinnedSha256 !== null && active !== undefined && head.pinnedSha256 !== active)
+    lines.push(
+      `Review the active generation with catalog diff ${active} before using catalog unpin.`,
+    );
+  return lines;
 }
 
 async function useCatalog(
@@ -154,13 +189,20 @@ async function useCatalog(
             local,
             await readCatalogExchangeFile(resolve(cwd, argument ?? ''), local.signal),
           );
+    const pinned = local.store.head(profile.channel)?.pinnedSha256;
+    const differentPin = pinned != null && pinned !== updated.manifestSha256;
     return ok(
-      { generation: updated },
-      'Verified catalog generation ' + String(updated.sequence) + ' is installed.',
+      { generation: updated, ...(differentPin ? { pinnedManifestSha256: pinned } : {}) },
+      'Verified catalog generation ' +
+        String(updated.sequence) +
+        ' is installed.' +
+        (differentPin
+          ? ' A different generation remains pinned. Review catalog status before using catalog unpin.'
+          : ''),
     );
   }
   if (action === 'pin') {
-    if (argument === undefined) return refuse('invalid_generation');
+    if (argument === undefined) return refuse(profile.channel, 'invalid_generation');
     await pinInstalledCatalog(local, argument);
     return ok({ pinned: argument }, 'The verified generation is pinned for local use.');
   }
@@ -174,18 +216,6 @@ async function useCatalog(
     await writeCatalogExchangeFile(resolve(cwd, argument ?? ''), exchange, local.signal);
     return ok({}, 'The portable signed catalog was exported.');
   }
-  const head = action === 'status' ? local.store.head(profile.channel) : undefined;
-  const recorded =
-    head === undefined
-      ? {}
-      : {
-          latestManifestSha256: head.latestSha256,
-          activeManifestSha256: head.activeSha256,
-          pinnedManifestSha256: head.pinnedSha256,
-          keySetVersion: head.keySetVersion,
-          clockRewound: local.now() < head.observedAt,
-        };
-  const selected = head?.pinnedSha256 ?? head?.activeSha256;
   const view = await readInstalledCatalog(local, action === 'diff' ? argument : undefined).catch(
     (error: unknown) => {
       if (
@@ -198,6 +228,27 @@ async function useCatalog(
       return undefined;
     },
   );
+  const status =
+    action !== 'status'
+      ? undefined
+      : view === undefined
+        ? readCatalogRecovery(local)
+        : { head: view.anchor, recovery: view.recovery, withdrawals: view.revocations.length };
+  const head = status?.head;
+  const recorded =
+    head === undefined
+      ? {}
+      : {
+          latestManifestSha256: head.latestSha256,
+          activeManifestSha256: head.activeSha256,
+          pinnedManifestSha256: head.pinnedSha256,
+          keySetVersion: head.keySetVersion,
+          clockRewound: local.now() < head.observedAt,
+          ...status?.recovery,
+          withdrawals: status?.withdrawals,
+        };
+  const selected = head?.pinnedSha256 ?? head?.activeSha256;
+  const recovery = status === undefined ? [] : recoveryLines(status, view?.canExecute === true);
   if (view === undefined) {
     if (action === 'status' && head !== undefined)
       return {
@@ -212,18 +263,14 @@ async function useCatalog(
         message: [
           'The shipped model list is available offline.',
           ...(head.latestSha256 === null ? [] : ['Latest signed manifest ' + head.latestSha256]),
-          ...(selected == null
-            ? []
-            : [
-                'Selected local generation ' + selected,
-                'Use catalog update or import to repair the verified local generation.',
-              ]),
+          ...(selected == null ? [] : ['Selected local generation ' + selected]),
+          ...recovery,
         ].join('\n'),
         exit: EXIT_CODES.success,
       };
-    return refuse('empty', action === 'status');
+    return refuse(profile.channel, 'empty', action === 'status');
   }
-  if (action === 'verify' && !view.canExecute) return refuse('revoked');
+  if (action === 'verify' && !view.canExecute) return refuse(profile.channel, 'revoked');
   const generation = view.manifest.identity;
   const ageDays = Math.max(0, Math.floor((local.now() - view.admittedAt) / 86_400_000));
   const onlineExpired = local.now() >= view.manifest.expiresAt;
@@ -259,7 +306,8 @@ async function useCatalog(
       ...installed,
       verified: view.canExecute,
       clockRewound: view.clockRewound,
-      installedAt: view.admittedAt,
+      installedAt: view.installedAt,
+      admittedAt: view.admittedAt,
       providers: view.bundle.providers.length,
       prices: view.bundle.prices.length,
       withdrawals: view.revocations.length,
@@ -267,12 +315,15 @@ async function useCatalog(
     [
       'Generation ' + String(generation.epoch) + '/' + String(generation.sequence),
       'Digest ' + generation.manifestSha256,
-      'Installed ' +
+      'Manifest accepted ' +
         String(ageDays) +
         (ageDays === 1 ? ' day ago' : ' days ago') +
         (view.pinned ? ' · pinned' : ''),
       'Model catalog seed ' + CATALOG_SHA256,
-      view.canExecute ? 'Signature and local data verified.' : repair.revoked,
+      view.canExecute
+        ? 'Signature and local data verified.'
+        : 'This generation no longer permits new work.',
+      ...recovery,
       ...(onlineExpired
         ? ['The publication window has ended. Use catalog update before sharing this generation.']
         : []),
@@ -301,13 +352,13 @@ export async function runCatalogOperation(
   lifetime?: DispatchContext['commandLifetime'],
 ): Promise<CatalogOperationOutcome> {
   const { profile, signal, directory } = access;
-  if (profile === undefined) return refuse('unconfigured', action === 'status');
+  if (profile === undefined) return refuse('stable', 'unconfigured', action === 'status');
   const isGeneration = action === 'pin' || action === 'diff';
   const argument = isGeneration ? digest(raw) : raw?.trim() === '' ? undefined : raw;
   if (raw !== undefined && argument === undefined)
-    return refuse(isGeneration ? 'invalid_generation' : 'invalid_file');
+    return refuse(profile.channel, isGeneration ? 'invalid_generation' : 'invalid_file');
   if ((action === 'import' || action === 'export') && argument === undefined)
-    return refuse('invalid_file');
+    return refuse(profile.channel, 'invalid_file');
   const run = (db: Db) =>
     useCatalog(
       action,
@@ -329,7 +380,8 @@ export async function runCatalogOperation(
     if (access.db !== undefined) return await run(access.db);
     const history = join(directory, 'history.db');
     const readOnly = readers.has(action);
-    if (readOnly && !existsSync(history)) return refuse('empty', action === 'status');
+    if (readOnly && !existsSync(history))
+      return refuse(profile.channel, 'empty', action === 'status');
     const resource = acquireCommandResource(lifetime, (captureClose) => {
       const opened = readOnly ? openReadOnlyClient(history) : createClient(history, captureClose);
       return { db: opened.db, close: () => opened.sqlite.close() };
@@ -342,6 +394,7 @@ export async function runCatalogOperation(
     }
   } catch (error) {
     return refuse(
+      profile.channel,
       diagnostics(error, signal),
       action === 'status',
       error instanceof CatalogRateLimitError && error.retryAt !== undefined

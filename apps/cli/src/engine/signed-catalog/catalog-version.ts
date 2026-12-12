@@ -1,4 +1,14 @@
-import { wireCheck } from './wire-json.js';
+import { CatalogWireError, wireCheck } from './wire-json.js';
+
+export class CatalogUpgradeRequiredError extends CatalogWireError {
+  constructor() {
+    super('Client upgrade required');
+  }
+}
+
+function compatible(condition: boolean): asserts condition {
+  if (!condition) throw new CatalogUpgradeRequiredError();
+}
 
 interface Version {
   readonly number: readonly string[];
@@ -58,13 +68,13 @@ export function requireCompatibleClient(client: string, minimum: unknown): void 
     wireCheck(limit !== undefined, 'Invalid client version');
     const comparison = compareNumber(part, limit);
     if (comparison !== 0) {
-      wireCheck(comparison > 0, 'Client upgrade required');
+      compatible(comparison > 0);
       return;
     }
   }
 
   if (got.prerelease === undefined) return;
-  wireCheck(required.prerelease !== undefined, 'Client upgrade required');
+  compatible(required.prerelease !== undefined);
   for (const [index, part] of got.prerelease.entries()) {
     const limit = required.prerelease[index];
     if (limit === undefined) return;
@@ -79,9 +89,9 @@ export function requireCompatibleClient(client: string, minimum: unknown): void 
             ? -1
             : 1;
     if (comparison !== 0) {
-      wireCheck(comparison > 0, 'Client upgrade required');
+      compatible(comparison > 0);
       return;
     }
   }
-  wireCheck(got.prerelease.length >= required.prerelease.length, 'Client upgrade required');
+  compatible(got.prerelease.length >= required.prerelease.length);
 }

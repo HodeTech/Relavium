@@ -1,9 +1,9 @@
-import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
 
 import {
   createClient,
@@ -55,189 +55,12 @@ import {
   type CatalogInstallContext,
 } from './catalog-install.js';
 import * as catalogProfile from './catalog-profile.js';
-import { KEY_SET_TYPE, MANIFEST_TYPE } from './catalog-signatures.js';
+import { stagingPublisher } from './fixtures/staging-publisher.js';
 import { openCatalogExchange } from './catalog-verifier.js';
 import { readCatalogConnectionOffers } from './connection-offers.js';
 import { projectCatalogDirectory } from './public-directory.js';
 
 const now = Date.parse('2026-12-07T12:00:00Z');
-const issuedAt = '2026-12-06T00:00:00Z';
-const expiresAt = '2026-12-20T00:00:00Z';
-const publication = {
-  schemaVersion: 1,
-  channel: 'staging',
-  epoch: 1,
-};
-
-function signingKey() {
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  const encoded = publicKey.export({ format: 'jwk' }).x;
-  if (encoded === undefined) throw new Error('Missing fixture public key.');
-  return { id: sha256(Buffer.from(encoded, 'base64url')), encoded, privateKey };
-}
-
-function seal(type: string, payload: object, signers: readonly KeyObject[]) {
-  const body = Buffer.from(JSON.stringify(payload), 'utf8');
-  const preauth = Buffer.concat([
-    Buffer.from(['DSSEv1', Buffer.byteLength(type), type, body.length, ''].join(' '), 'ascii'),
-    body,
-  ]);
-  return {
-    payloadType: type,
-    payload: body.toString('base64url'),
-    signatures: signers.map((key) => ({ sig: sign(null, preauth, key).toString('base64url') })),
-  };
-}
-
-function stagingPublisher(offersChat = false) {
-  const roots = [signingKey(), signingKey(), signingKey()];
-  const publisher = signingKey();
-  const replacement = signingKey();
-  const authority = { ...publication, minSequence: 1, maxSequenceJump: 16, issuedAt, expiresAt };
-  const signer = (key: ReturnType<typeof signingKey>, status: 'active' | 'revoked') => ({
-    id: key.id,
-    publicKey: key.encoded,
-    validFrom: issuedAt,
-    validUntil: expiresAt,
-    status,
-  });
-  const rootSigners = roots.slice(0, 2).map(({ privateKey }) => privateKey);
-  const bootstrap = seal(
-    KEY_SET_TYPE,
-    {
-      ...authority,
-      keySetVersion: 1,
-      previousKeySetSha256: null,
-      publishers: [signer(publisher, 'active')],
-    },
-    rootSigners,
-  );
-  const revoked = seal(
-    KEY_SET_TYPE,
-    {
-      ...authority,
-      keySetVersion: 2,
-      previousKeySetSha256: sha256(Buffer.from(bootstrap.payload, 'base64url')),
-      publishers: [signer(publisher, 'revoked'), signer(replacement, 'active')],
-    },
-    rootSigners,
-  );
-
-  function generation(
-    sequence: number,
-    revocations: readonly object[] = [],
-    outputRate = '1',
-    periods: readonly { amount: string; from: string; until?: string }[] = [
-      { amount: outputRate, from: issuedAt },
-    ],
-    qualification: {
-      streaming?: boolean;
-      contextTokens?: number;
-      outputTokens?: number;
-      alsoSignWithSuccessor?: boolean;
-    } = {},
-  ) {
-    const provider = {
-      schema_version: 1,
-      id: 'catalog-fixture',
-      name: 'Catalog fixture',
-      protocol: 'openai-chat',
-      base_url: 'https://inference.example.test/v1',
-      auth: { mode: 'bearer' },
-      ...(offersChat ? { discovery: { enabled: true } } : {}),
-      models: [
-        {
-          id: 'Lab/Model',
-          limits: {
-            context_tokens: qualification.contextTokens ?? 8192,
-            max_output_tokens: qualification.outputTokens ?? 512,
-          },
-          ...(offersChat
-            ? { kind: 'chat', capabilities: { streaming: qualification.streaming ?? true } }
-            : {}),
-        },
-      ],
-    };
-    const id = 'catalog-fixture/default/Lab/Model';
-    const evidence = {
-      id: 'fixture-source',
-      provider: provider.id,
-      appliesTo: id,
-      sourceUrl: 'https://inference.example.test/prices',
-      retrievedAt: issuedAt,
-      effectiveFrom: issuedAt,
-      method: 'published_documentation',
-    };
-    const decoded = Buffer.from(
-      JSON.stringify({
-        ...publication,
-        sequence,
-        providers: [provider],
-        prices: periods.map(({ amount, from, until }) => ({
-          provider: provider.id,
-          route: 'default',
-          model: 'Lab/Model',
-          unit: 'USD',
-          scale: 8,
-          effectiveFrom: from,
-          ...(until === undefined ? {} : { effectiveUntil: until }),
-          evidenceRef: evidence.id,
-          contextTiers: [],
-          rates: [
-            { meter: 'input_tokens', amount: '1', per: 1_000_000, quantityUnit: 'tokens' },
-            {
-              meter: 'output_tokens',
-              amount,
-              per: 1_000_000,
-              quantityUnit: 'tokens',
-            },
-          ],
-        })),
-        evidence: [evidence],
-        changes: [],
-      }),
-    );
-    const object = gzipSync(decoded);
-    const asset = sha256(object);
-    const manifest = seal(
-      MANIFEST_TYPE,
-      {
-        ...publication,
-        sequence,
-        keySetVersion: 1,
-        issuedAt,
-        expiresAt,
-        minClientVersion: '0.2.0',
-        bundle: {
-          sha256: asset,
-          bytes: object.length,
-          expandedBytes: decoded.length,
-          compression: 'gzip',
-          payloadSchemaVersion: 1,
-        },
-        revocations,
-      },
-      [
-        publisher.privateKey,
-        ...(qualification.alsoSignWithSuccessor ? [replacement.privateKey] : []),
-      ],
-    );
-    const offline = Buffer.from(
-      JSON.stringify({
-        schemaVersion: 1,
-        manifest,
-        keySets: [bootstrap],
-        bundle: object.toString('base64'),
-      }),
-    );
-    return { offline, manifest, asset };
-  }
-  return {
-    generation,
-    rotatedTrust: [bootstrap, revoked],
-    roots: roots.map(({ encoded }) => encoded),
-  };
-}
 
 async function withCatalog<T>(
   exercise: (
@@ -350,7 +173,7 @@ describe('verified catalog install', () => {
   );
 
   it('consumes a stream-qualified publication and rechecks qualification and price before dispatch', async () => {
-    const publisher = stagingPublisher(true);
+    const publisher = stagingPublisher(true, 5);
     const first = publisher.generation(1);
     const exchange = openCatalogExchange(first.offline);
     if (!Array.isArray(exchange.keySets)) throw new Error('Missing fixture key set.');
@@ -656,6 +479,34 @@ describe('verified catalog install', () => {
       );
       await expect(chain.generate(request)).rejects.toThrow();
       expect(calls).toBe(2);
+
+      const restored = await installOfflineCatalog(context, publisher.generation(4).offline);
+      // The operator rate is valid again after repair. A trust floor learned
+      // from an incompatible update must still stop that exact warm adapter.
+      await expect(modelChain(withOperatorTariff).generate(request)).resolves.toBeDefined();
+      expect(calls).toBe(3);
+      await pinInstalledCatalog(context, restored.manifestSha256);
+      const withdrawal = { kind: 'route', id: 'catalog-fixture/default', reason: 'security' };
+      const incompatible = publisher.generation(6, [withdrawal], '1', undefined, {
+        minClientVersion: '0.3.0',
+        raisedFloor: true,
+      });
+      await expect(installOfflineCatalog(context, incompatible.offline)).rejects.toThrow(
+        'Client upgrade required',
+      );
+      await expect(modelChain(withOperatorTariff).generate(request)).rejects.toThrow();
+      expect(calls).toBe(3);
+      await expect(modelChain(standalone).generate(request)).resolves.toBeDefined();
+      expect(calls).toBe(4);
+      const head = context.store.head('staging');
+      if (head === undefined) throw new Error('Missing trust state.');
+      context.store.pin('staging', null, head);
+      await installOfflineCatalog(
+        context,
+        publisher.generation(5, [withdrawal], '1', undefined, { raisedFloor: true }).offline,
+      );
+      await expect(modelChain(withOperatorTariff).generate(request)).rejects.toThrow();
+      expect(calls).toBe(4);
     } finally {
       db.sqlite.close();
       rmSync(directory, { recursive: true, force: true });
