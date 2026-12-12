@@ -285,6 +285,9 @@ export function readManifest(
   keys: ReturnType<typeof readKeyChain>,
   policy: VerificationPolicy,
 ): VerifiedCatalogManifest {
+  // Manifest download can outlive the key set verified at the start of the exchange.
+  // Stored manifests are replayed at their original admission time.
+  wireCheck(keys.latest.expiresAt > policy.now, 'Latest catalog keys expired');
   const envelope = decodeEnvelope(input, MANIFEST_TYPE);
   // Authenticate the original bytes before parsing. Then constrain the signer
   // to the historical authorization named by those authenticated bytes.

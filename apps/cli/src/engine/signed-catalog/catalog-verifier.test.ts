@@ -8,6 +8,7 @@ import {
   openCatalogExchange,
   readExchangeTransfer,
   readKeyChain,
+  readLatestCatalogKeySet,
   readManifest,
   verifyCatalogObject,
   type VerificationPolicy,
@@ -49,6 +50,46 @@ describe('signed catalog publisher compatibility', () => {
     ).rejects.toThrow('transfer integrity');
     expect(() => readKeyChain(exchange.keySets, { ...policy, channel: 'stable' })).toThrow(
       'channel mismatch',
+    );
+  });
+
+  it('requires two distinct trusted roots on the same key set', () => {
+    const fixture = 'publisher-v1';
+    const policy = policyAt(fixture, '2026-12-06T12:00:00Z');
+    const exchange = openCatalogExchange(fixtureByteSource(fixture, 'offline'));
+    const [set] = z
+      .tuple([z.object({ signatures: z.array(z.unknown()) }).passthrough()])
+      .parse(exchange.keySets);
+    expect(readKeyChain([set], policy).latest.version).toBe(1);
+    const first = set.signatures[0];
+    for (const signatures of [[first], [first, first]]) {
+      expect(() => readKeyChain([{ ...set, signatures }], policy)).toThrow(
+        'Signature threshold not met',
+      );
+    }
+  });
+
+  it('ends online admission at each signed expiry instant', () => {
+    const fixture = 'publisher-v1';
+    const exchange = openCatalogExchange(fixtureByteSource(fixture, 'offline'));
+    const prior = policyAt(fixture, '2026-12-31T23:59:59.999Z');
+    const keys = readKeyChain(exchange.keySets, prior);
+    const manifest = readManifest(exchange.manifest, keys, prior);
+    expect(manifest.expiresAt).toBe(prior.now + 1);
+    expect(() =>
+      readManifest(exchange.manifest, keys, { ...prior, now: manifest.expiresAt }),
+    ).toThrow('Manifest outside its validity interval');
+    const expiry = { ...prior, now: keys.latest.expiresAt };
+    expect(() => readKeyChain(exchange.keySets, expiry)).toThrow('expired latest key set');
+    expect(() => readLatestCatalogKeySet(keys.latest.envelope, expiry)).toThrow(
+      'Latest catalog keys expired',
+    );
+    expect(() => readManifest(exchange.manifest, keys, expiry)).toThrow(
+      'Latest catalog keys expired',
+    );
+    const retained = readKeyChain(exchange.keySets, expiry, 'retained');
+    expect(() => readManifest(exchange.manifest, retained, expiry)).toThrow(
+      'Latest catalog keys expired',
     );
   });
 
