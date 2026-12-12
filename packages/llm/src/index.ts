@@ -125,6 +125,13 @@ export {
 } from './errors.js';
 export type { LlmConfigErrorCode } from './errors.js';
 
+export {
+  evaluateModelOperation,
+  compareModelDecisions,
+  registrationScope,
+} from './model-operation.js';
+export type { ModelOperationFacts, ModelOperationDecision } from './model-operation.js';
+
 // Capability gating + the providerOptions escape hatch (1.D).
 export {
   toolProtocolRestriction,

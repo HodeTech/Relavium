@@ -57,13 +57,18 @@ describe('collapseAliasDatedPinPairs — one row per model in the picker (ADR-00
   });
 
   it('drops the dated pin when its rolling alias is ALSO present, keeping the alias', () => {
-    const out = collapseAliasDatedPinPairs([e('claude-opus-4-1'), e('claude-opus-4-1-20250805')]);
-    expect(out.map((x) => x.modelId)).toEqual(['claude-opus-4-1']);
+    const out = collapseAliasDatedPinPairs([e('claude-haiku-4-5'), e('claude-haiku-4-5-20251001')]);
+    expect(out.map((x) => x.modelId)).toEqual(['claude-haiku-4-5']);
+  });
+
+  it('keeps both rows when one is an unshipped model with a similar name', () => {
+    const rows = [e('claude-haiku-4-5'), e('claude-haiku-4-5-20990101')];
+    expect(collapseAliasDatedPinPairs(rows)).toEqual(rows);
   });
 
   it('KEEPS a lone dated pin with no alias sibling — hiding it would leave the model unpickable', () => {
-    const out = collapseAliasDatedPinPairs([e('claude-opus-4-1-20250805')]);
-    expect(out.map((x) => x.modelId)).toEqual(['claude-opus-4-1-20250805']);
+    const out = collapseAliasDatedPinPairs([e('claude-haiku-4-5-20251001')]);
+    expect(out.map((x) => x.modelId)).toEqual(['claude-haiku-4-5-20251001']);
   });
 
   it('KEEPS a non-anthropic dated variant — OpenAI YYYY-MM-DD is a different shape, out of scope', () => {
