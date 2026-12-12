@@ -182,7 +182,9 @@ describe('W8 review: actual persisted usage projections', () => {
         expect(calls).toBe(1);
         const durable = store.loadRunEventLogForReplay(handle.runId);
         expect(durable.some((event) => event.type === 'node:completed')).toBe(true);
-        expect(durable.some((event) => event.type === 'cost:usage_pending')).toBe(false);
+        expect(durable.filter((event) => event.type === 'cost:usage_pending')).toMatchObject([
+          { mediaSubmission: true },
+        ]);
         expect(durable.some((event) => event.type === 'cost:usage_disposition')).toBe(false);
         expect(durable.some((event) => event.type === 'cost:attempt_settled')).toBe(false);
         const usage = readRunUsageCoverage(store, handle.runId);

@@ -60,14 +60,14 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
       );
     const first = run();
     assert.equal(run(), first);
-    const baseline = join(scratch,'baseline.ts');
+    const baseline = join(scratch, 'baseline.ts');
     let result = first;
-    for(const proof of toolQualifications){
-      if(proof.sourceCommit === sourceCommit) continue;
-      writeFileSync(baseline,result);
-      result = run(proof.sourceCommit,baseline,proof.provider,proof.route,proof.model);
+    for (const proof of toolQualifications) {
+      if (proof.sourceCommit === sourceCommit) continue;
+      writeFileSync(baseline, result);
+      result = run(proof.sourceCommit, baseline, proof.provider, proof.route, proof.model);
     }
-    assert.equal(result,module);
+    assert.equal(result, module);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

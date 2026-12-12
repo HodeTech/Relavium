@@ -327,8 +327,8 @@ it.each(['operator', 'legacy', 'legacy-managed'] as const)(
   'keeps the %s registration separate from a public namesake',
   async (origin) => {
     const actual = await exercise(origin);
-    // The public row and alias previously replaced the local ones, then
-    // disappeared on withdrawal. Retain the original row without a grant.
+    // Only a proven separate host preserves private authority. An identical target
+    // or a missing recipient history cannot prove a private origin.
     const unavailable = {
       ...base,
       ...controls,
@@ -342,7 +342,7 @@ it.each(['operator', 'legacy', 'legacy-managed'] as const)(
       // matching origin even an identical public recipient needs review.
       ...(origin === 'legacy-managed' ? { manual: [unavailable] } : {}),
       sameTarget: [unavailable],
-      published: [unavailable],
+      published: origin === 'operator' ? priorLocal.manual : [unavailable],
       withdrawn: [unavailable],
     });
   },

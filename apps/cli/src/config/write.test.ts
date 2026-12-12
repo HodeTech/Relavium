@@ -158,13 +158,13 @@ describe('writeGlobalDefaultModel', () => {
 
   it('refuses to publish a config whose UTF-8 bytes would exceed the loader limit', () => {
     const configPath = join(home, 'operator.toml');
-    const skeleton = '[preferences]\ndefault_model = ""\n';
+    const skeleton = '[preferences]\ntheme = ""\n';
     const remaining = MAX_CONFIG_BYTES - Buffer.byteLength(skeleton);
-    const model = 'é'.repeat(Math.floor(remaining / 2)) + 'a'.repeat(remaining % 2);
-    const original = skeleton.replace('""', `"${model}"`);
+    const theme = 'é'.repeat(Math.floor(remaining / 2)) + 'a'.repeat(remaining % 2);
+    const original = skeleton.replace('""', `"${theme}"`);
     writeFileSync(configPath, original, { mode: 0o600 });
     expect(Buffer.byteLength(original)).toBe(MAX_CONFIG_BYTES);
-    expect(loadConfigFile(configPath, GlobalConfigSchema)?.preferences?.default_model).toBe(model);
+    expect(loadConfigFile(configPath, GlobalConfigSchema)?.preferences?.theme).toBe(theme);
     expect(() =>
       prepareOperatorSetting('preferences.mouse', false, { cwd: home, home, configPath }),
     ).toThrow('would exceed the');
