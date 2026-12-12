@@ -286,19 +286,31 @@ async function useCatalog(
   if (action === 'diff') {
     return ok(
       { generation, ...installed, changes: view.bundle.changes, revocations: view.revocations },
-      view.bundle.changes.length === 0
-        ? 'This generation lists no published changes.'
-        : view.bundle.changes
-            .slice(0, 20)
-            .map(({ provider, action, summary }) => provider + ' ' + action + ' · ' + summary)
-            .concat(
-              view.bundle.changes.length > 20
-                ? [
-                    `Showing 20 of ${view.bundle.changes.length} changes. Use --json for the complete list.`,
-                  ]
-                : [],
-            )
-            .join('\n'),
+      [
+        ...view.revocations
+          .slice(0, 20)
+          .map(({ kind, id, reason }) => 'Withdrawn ' + kind + ' ' + id + ' · ' + reason),
+        ...(view.revocations.length > 20
+          ? [
+              'Showing 20 of ' +
+                String(view.revocations.length) +
+                ' withdrawals. Use --json for the complete list.',
+            ]
+          : []),
+        ...(view.bundle.changes.length === 0 && view.revocations.length === 0
+          ? ['This generation lists no published changes.']
+          : []),
+        ...view.bundle.changes
+          .slice(0, 20)
+          .map(({ provider, action, summary }) => provider + ' ' + action + ' · ' + summary),
+        ...(view.bundle.changes.length > 20
+          ? [
+              'Showing 20 of ' +
+                String(view.bundle.changes.length) +
+                ' changes. Use --json for the complete list.',
+            ]
+          : []),
+      ].join('\n'),
     );
   }
   return ok(
@@ -383,16 +395,56 @@ export async function runCatalogOperation(
       )
         throw error;
       const receipt = readIncompatibleCatalogReceipt(local);
+      let canRetry = false;
+      if (receipt.downloadPending) {
+        try {
+          const latest = readCatalogRecovery(local);
+          canRetry =
+            latest?.head.latestSha256 === receipt.latestManifestSha256 &&
+            latest.recovery.downloadPending;
+        } catch (failure) {
+          if (!(failure instanceof CatalogUpgradeRequiredError)) throw failure;
+        }
+      }
+      const active = receipt.activeManifestSha256;
+      const pin = receipt.pinnedManifestSha256;
+      const requested = isGeneration ? argument : undefined;
+      // An old pinned or explicitly requested manifest can be the only
+      // incompatible one. Give a recovery path only after independently
+      // reading the active object and latest withdrawals with this reader.
+      const other =
+        active !== null && active !== (requested ?? pin ?? active)
+          ? await readInstalledCatalog(local, active).catch(() => undefined)
+          : undefined;
+      signal.throwIfAborted();
+      const compatible =
+        other?.canExecute &&
+        !other.clockRewound &&
+        other.anchor.activeSha256 === active &&
+        other.anchor.pinnedSha256 === pin &&
+        other.anchor.latestSha256 === receipt.latestManifestSha256
+          ? other.manifest.identity.manifestSha256
+          : undefined;
       return {
         ...refuse(profile.channel, 'upgrade_required', action === 'status', {
           ...receipt,
           verified: false,
           incompatibleLocalManifest: true,
+          ...(requested === undefined ? {} : { requestedManifestSha256: requested }),
+          ...(compatible === undefined ? {} : { compatibleActiveManifestSha256: compatible }),
         }),
         message: [
           `This home already accepted ${receipt.acceptedEpoch}/${receipt.acceptedSequence}. A local manifest requires a newer CLI.`,
           `Trust epoch ${receipt.trustEpoch} · minimum import sequence ${receipt.minimumImportSequence}.`,
-          'Upgrade the CLI before using the signed catalog. An older generation cannot lower the accepted sequence.',
+          ...(pin === null ? [] : ['Pinned generation ' + pin]),
+          ...(requested === undefined ? [] : ['Requested generation ' + requested]),
+          canRetry
+            ? 'Complete the compatible pending installation with catalog update or import its exact exchange. Then run catalog verify. Upgrade the CLI if verification still requires it.'
+            : compatible === undefined
+              ? 'Upgrade the CLI before using the signed catalog. An older generation cannot lower the accepted sequence.'
+              : requested !== undefined
+                ? 'Upgrade the CLI to inspect the requested generation. The active generation is compatible.'
+                : `Review the compatible active generation with catalog diff ${compatible} before using catalog unpin. Then run catalog verify.`,
         ].join('\n'),
       };
     }

@@ -278,6 +278,75 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     });
   });
 
+  it('does not attest a compatible pin over an unreadable active generation during repair', async () => {
+    const { bridge, next, reader, publisher, serve } = publication();
+    const old = reader('shared');
+    const newer = reader('shared', '0.3.0');
+    expect((await old.run('import', bridge.asset)).exit).toBe(0);
+    expect((await old.run('pin', digest(bridge))).exit).toBe(0);
+    expect((await newer.run('import', next.asset)).exit).toBe(0);
+    const correction = publisher.generation(4, [withdrawal], '3', undefined, { raisedFloor: true });
+    serve(correction, 'bundle');
+    expect((await newer.run('update')).exit).toBe(2);
+    expect(() => old.inspect()).toThrow('Client upgrade required');
+    const status = await old.run('status');
+    expect(status.record).toMatchObject({
+      status: 'partial',
+      verified: false,
+      downloadPending: true,
+      minimumImportSequence: 4,
+      activeManifestSha256: digest(next),
+      pinnedManifestSha256: digest(bridge),
+    });
+    expect(status.message).toContain('catalog update');
+    expect(status.message).not.toContain('catalog unpin');
+    expect((await old.run('verify')).exit).toBe(2);
+    serve(correction);
+    expect((await old.run('update')).exit).toBe(0);
+    expect((await old.run('verify')).exit).toBe(0);
+    expect(old.inspect().authority?.executionBlocked).toBe(false);
+  });
+
+  it('distinguishes an incompatible pin or requested digest from a compatible latest installation', async () => {
+    const { publisher, next, reader, serve } = publication();
+    const old = reader('shared');
+    const newer = reader('shared', '0.3.0');
+    expect((await newer.run('import', next.asset)).exit).toBe(0);
+    expect((await newer.run('pin', digest(next))).exit).toBe(0);
+    const corrected = publisher.generation(4, [withdrawal], '3', undefined, { raisedFloor: true });
+    serve(corrected);
+    expect((await newer.run('update')).exit).toBe(0);
+    const status = await old.run('status');
+    expect(status.record).toMatchObject({
+      status: 'partial',
+      verified: false,
+      compatibleActiveManifestSha256: digest(corrected),
+      pinnedManifestSha256: digest(next),
+    });
+    expect(status.message).toContain(digest(next));
+    expect(status.message).toContain('catalog diff ' + digest(corrected));
+    expect(status.message).toContain('catalog unpin');
+    expect((await old.run('verify')).exit).toBe(2);
+    const diff = await old.run('diff', digest(corrected));
+    expect(diff.exit).toBe(0);
+    expect(diff.message).toContain('Withdrawn route catalog-fixture/default · security');
+    expect(diff.message).not.toContain('no published changes');
+    expect((await old.run('unpin')).exit).toBe(0);
+    expect((await old.run('verify')).exit).toBe(0);
+    for (const action of ['diff', 'pin'] as const) {
+      const historical = await old.run(action, digest(next));
+      expect(historical.exit).toBe(2);
+      expect(historical.message).toContain(digest(next));
+      expect(historical.message).not.toContain('catalog unpin');
+      expect(historical.message).not.toContain('before using the signed catalog');
+      expect(historical.record).toMatchObject({
+        requestedManifestSha256: digest(next),
+        compatibleActiveManifestSha256: digest(corrected),
+      });
+    }
+    expect((await old.run('verify')).exit).toBe(0);
+  });
+
   it.each(['installed', 'pending', 'first download'] as const)(
     'reports the accepted watermark to a returning older reader after a newer %s manifest',
     async (state) => {

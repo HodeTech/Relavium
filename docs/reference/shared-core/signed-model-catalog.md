@@ -381,10 +381,14 @@ minimum and the manifest watermark for this epoch. All signature, validity,
 digest and compatibility checks still apply. `admittedAt` records manifest
 acceptance and `installedAt` records the first complete installation.
 
-- After a downgrade an older reader can authenticate the local watermark
-  but be unable to use its manifest. Status shows the minimum import sequence
-  and retained pin as a partial report. Verification, execution and export
-  remain unavailable until a compatible generation is usable.
+- After a downgrade the CLI can verify the retained key chain and read a
+  local acceptance receipt even if it cannot revalidate that manifest.
+  Status shows the minimum import sequence and retained pin as a partial
+  report. A pin can be the only incompatible generation. If the current
+  reader independently verifies the active object and latest withdrawals,
+  review `catalog diff <active-digest>` before choosing `catalog unpin`.
+  Then run `catalog verify`. An incompatible digest requested with `diff`
+  or `pin` does not change the selection.
 - On `upgrade_required`, upgrade the CLI or use `catalog import <bundle>`
   with a compatible generation meeting the current minimum. When none
   remains eligible, upgrade before resuming affected work.

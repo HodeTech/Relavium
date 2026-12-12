@@ -661,7 +661,16 @@ export async function readInstalledCatalog(ctx: CatalogInstallContext, selected?
     snapshot.latest === undefined
       ? undefined
       : readStoredManifest(ctx, catalog.envelopes, snapshot.latest);
-  const revocations = knownWithdrawals(snapshot.withdrawals, newest, view.manifest);
+  // Default reads must verify the same active manifest used by dispatch
+  // even when an older pin and a later pending update are both readable.
+  const active =
+    selected === undefined &&
+    snapshot.active &&
+    snapshot.active.sha256 !== receipt.sha256 &&
+    snapshot.active.sha256 !== snapshot.latest?.sha256
+      ? readStoredManifest(ctx, catalog.envelopes, snapshot.active)
+      : undefined;
+  const revocations = knownWithdrawals(snapshot.withdrawals, newest, view.manifest, active);
   return {
     ...view,
     revocations,
