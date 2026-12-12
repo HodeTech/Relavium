@@ -112,7 +112,7 @@ async function verifyProvider(
   const parsed = BuiltInProviderIdSchema.safeParse(record.name);
   if (!parsed.success) return { verified: false, detail: 'unknown provider' };
   const id = parsed.data;
-  const provider = deps.resolver.resolveProvider(id);
+  const provider = deps.resolver.resolveProvider(id, KNOWN_PROVIDERS[id].starterModel);
   if (provider === undefined) return { verified: false, detail: 'no adapter' };
   let key: string;
   try {
@@ -392,12 +392,12 @@ async function providerRemoveKey(
 
 async function providerTest(args: ProviderCommandArgs, deps: ProviderCommandDeps): Promise<void> {
   const id = parseProviderId(requireName(args));
-  const provider = deps.resolver.resolveProvider(id);
+  const model = args.model ?? KNOWN_PROVIDERS[id].starterModel;
+  const provider = deps.resolver.resolveProvider(id, model);
   if (provider === undefined) {
     throw new CliError('invalid_invocation', `no adapter for provider '${id}'.`);
   }
   const key = deps.resolver.keyFor(id); // keychain → env var → error; never logged
-  const model = args.model ?? KNOWN_PROVIDERS[id].starterModel;
   // The live ping + the defensive key-redaction live in `validateProviderKey` (the seam), shared with the
   // `/doctor --deep` probe so the secret-scrubbing has one tested home.
   const result = await validateProviderKey(provider, key, model, undefined, deps.workOwner);

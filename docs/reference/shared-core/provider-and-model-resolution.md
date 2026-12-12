@@ -24,6 +24,35 @@ A stored id can remain visible in history while execution refuses with a reason
 and the next authorized action. A provider id's syntax and its execution
 eligibility are distinct checks.
 
+### Ordered entries and saved choices
+
+Use `modelPlanEntries` on the effective agent after a node override. Entry
+zero is the primary. Each later position retains its own exact provider,
+model and attempt budget even if two pairs compare equal. Sessions and
+nodes without an outer retry share `DEFAULT_PRIMARY_MAX_ATTEMPTS`. A host
+that supplies `resolveModelEntry` owns the complete plan. An unavailable or
+mismatched result stops resolution for that occurrence. Legacy injected
+built-in adapters remain supported. Legacy chat destinations expand in
+their recorded order, skipping providers without configurable endpoints.
+
+Version 1 local selections are separate from portable YAML. Match the
+owner, plan revision, length and every ordered entry before consulting a
+deployment. A native reference fixes the default protocol. A reviewed
+reference includes the route, origin and digest. The official Responses
+reference is readable ahead of activation. A recognized reference does
+not establish credential availability, tool support, a rate or permission
+to send. Keep ordinary product writers on the previous representation
+until their reader and execution gates pass. A protected session or
+project choice that this host cannot execute requires a compatible client.
+See [storage](database-schema.md) and the
+[transition matrix](../../roadmap/phases/mvp-9/provider-model-execution.md#reader-and-writer-transition).
+
+A local definition and a signed item sharing a slug keep separate origins.
+Even byte-identical publication cannot adopt the local approval. An
+unresolved conflict remains subject to retained signed scope and existing
+withdrawal restrictions after restart. An old unmarked local row requires
+origin review. No missing bundle proves a private registration.
+
 ## Definition contract
 
 The public artifact, operator files and the wizard use the same normalized,

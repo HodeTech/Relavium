@@ -309,6 +309,46 @@ describe('verified catalog install', () => {
     });
   });
 
+  it.each(['operator', 'legacy'] as const)(
+    'retains %s origin and recipient when a release claims the same slug',
+    async (origin) => {
+      await withCatalog(async (ctx, publisher, client) => {
+        const drafts = createProviderDraftStore(client.db);
+        const privateDefinition = {
+          schema_version: 1,
+          id: 'catalog-fixture',
+          name: 'Private',
+          protocol: 'openai-chat',
+          base_url: 'https://private.example.test/v1',
+          auth: { mode: 'bearer' },
+        };
+        const staged = drafts.stage(privateDefinition);
+        if (staged.kind !== 'created') throw new Error('Missing private fixture.');
+        if (origin === 'legacy')
+          client.sqlite
+            .prepare('DELETE FROM provider_draft_origins WHERE provider_id = ?')
+            .run(privateDefinition.id);
+        const original = drafts.get(privateDefinition.id);
+        expect(original).toMatchObject({ origin, catalogManaged: false });
+        const installed = await installOfflineCatalog(ctx, publisher.generation(1).offline);
+        expect(drafts.get(privateDefinition.id)).toEqual(original);
+        expect(drafts.catalogManagedIds()).toContain(privateDefinition.id);
+        expect(ctx.store.providerScopeRecorded(ctx.policy.channel, installed.manifestSha256)).toBe(
+          true,
+        );
+        await installOfflineCatalog(
+          ctx,
+          publisher.generation(2, [
+            { kind: 'provider', id: privateDefinition.id, reason: 'security' },
+          ]).offline,
+        );
+        const reopened = createProviderDraftStore(client.db);
+        expect(reopened.get(privateDefinition.id)).toEqual(original);
+        expect(reopened.catalogManagedIds()).toContain(privateDefinition.id);
+      });
+    },
+  );
+
   it('consumes a stream-qualified publication and rechecks qualification and price before dispatch', async () => {
     const publisher = stagingPublisher(true);
     const first = publisher.generation(1);
@@ -395,9 +435,9 @@ describe('verified catalog install', () => {
         .providers[0];
       if (pending === undefined) throw new Error('Missing publisher provider definition.');
       const drafts = createProviderDraftStore(db.db);
-      expect(drafts.stage(pending)).toMatchObject({
+      expect(drafts.stage(pending, { catalogManaged: true })).toMatchObject({
         kind: 'created',
-        draft: { catalogManaged: false },
+        draft: { catalogManaged: true, origin: 'catalog' },
       });
       const context: CatalogInstallContext = {
         directory: join(directory, 'catalog-objects'),

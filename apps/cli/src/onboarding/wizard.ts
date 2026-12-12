@@ -245,7 +245,7 @@ function defaultValidate(
   deps: OnboardingDeps,
 ): (id: BuiltInProviderId, key: string, signal?: AbortSignal) => Promise<ProviderKeyValidation> {
   return async (id, k, signal) => {
-    const adapter = deps.resolver.resolveProvider(id);
+    const adapter = deps.resolver.resolveProvider(id, KNOWN_PROVIDERS[id].starterModel);
     // A NON-PRODUCTION path only: the real `createProviderResolver` returns an adapter for every `BuiltInProviderId`, so
     // this `undefined` branch is reachable ONLY by a test stub (`resolveProvider: () => undefined`). There it
     // can't probe, so it treats the key as ok to avoid blocking the scripted flow; in production every first-run

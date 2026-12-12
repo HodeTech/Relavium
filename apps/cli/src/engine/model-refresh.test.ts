@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CliError } from '../process/cli-error.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
-import { KNOWN_PROVIDERS } from './providers.js';
+import { createProviderResolver, KNOWN_PROVIDERS } from './providers.js';
 import { createModelRefreshService, TTL_MS, type ModelRefreshDeps } from './model-refresh.js';
 
 /**
@@ -256,6 +256,99 @@ describe('createModelRefreshService', () => {
     expect(report.providers).toMatchObject([{ provider: 'openai', status: 'failed' }]);
     expect(report.providers[0]?.error).toContain('Restart Relavium');
     expect(listCalls).toBe(0);
+  });
+
+  it('rejects a late response after same-clock replacement even when key, account and clock match', async () => {
+    const resolver = stubResolver({
+      adapters: { openai: stubProvider('openai', () => Promise.resolve([listing('seen')])) },
+      keys: { openai: SECRET_KEY },
+    });
+    const { svc, providerStore, catalogStore } = service(resolver, ['openai']);
+    providerStore.upsert({
+      name: 'openai',
+      displayName: 'A',
+      baseUrl: KNOWN_PROVIDERS.openai.baseUrl,
+    });
+    providerStore.setKeychainRef('openai', 'openai:default');
+    const old = svc.refresh();
+    providerStore.setKeychainRef('openai', 'openai:default');
+    expect((await old).providers[0]).toMatchObject({
+      status: 'failed',
+      reason: 'registration-changed',
+    });
+    expect(catalogStore.listAll()).toEqual([]);
+    // The retired attempt cannot suppress the replacement for a full day.
+    expect((await svc.refreshIfStale())?.providers[0]?.status).toBe('refreshed');
+    expect(await svc.refreshIfStale()).toBeUndefined();
+    providerStore.clearKeychainRef('openai');
+    expect(catalogStore.listAll()).toEqual([]);
+    expect((await svc.refreshIfStale())?.providers[0]?.status).toBe('refreshed');
+  });
+
+  it.each(['keychain', 'relavium-env', 'standard-env'] as const)(
+    'discards a late response when %s changes without a local registry publication',
+    async (initial) => {
+      const env = {
+        RELAVIUM_OPENAI_API_KEY: initial === 'standard-env' ? '' : SECRET_KEY,
+        OPENAI_API_KEY: SECRET_KEY,
+      };
+      let saved = initial === 'keychain' ? SECRET_KEY : null;
+      const { keyFor } = createProviderResolver(env, {
+        get: () => saved,
+        set: () => {},
+        delete: () => false,
+      });
+      const { svc, providerStore, catalogStore } = service(
+        {
+          keyFor,
+          resolveProvider: () => stubProvider('openai', () => Promise.resolve([listing('old')])),
+        },
+        ['openai'],
+      );
+      providerStore.upsert({
+        name: 'openai',
+        displayName: 'A',
+        baseUrl: KNOWN_PROVIDERS.openai.baseUrl,
+      });
+      const old = svc.refresh();
+      // Preserve identical bytes across a source transition. A new environment
+      // value in the same source must also discard the previous observation.
+      if (initial === 'keychain') saved = null;
+      else if (initial === 'relavium-env') env.RELAVIUM_OPENAI_API_KEY = '';
+      else env.OPENAI_API_KEY = 'synthetic-replacement';
+      const report = await old;
+      expect(report.providers[0]).toMatchObject({
+        status: 'failed',
+        reason: 'connection-changed',
+      });
+      expect(JSON.stringify(report)).not.toContain(SECRET_KEY);
+      expect(catalogStore.listAll()).toEqual([]);
+      expect((await svc.refreshIfStale())?.providers[0]?.status).toBe('refreshed');
+    },
+  );
+
+  it('rechecks a queued provider after the preceding discovery batch finishes', async () => {
+    const env = { RELAVIUM_GEMINI_API_KEY: SECRET_KEY };
+    const native = createProviderResolver(env);
+    const sent: string[] = [];
+    const { svc } = service(
+      {
+        keyFor: (id, observe) => (id === 'gemini' ? native.keyFor(id, observe) : SECRET_KEY),
+        resolveProvider: (id) =>
+          stubProvider(id, () => {
+            sent.push(id);
+            return Promise.resolve([]);
+          }),
+      },
+      ['openai', 'anthropic', 'deepseek', 'gemini'],
+    );
+    const report = svc.refresh();
+    env.RELAVIUM_GEMINI_API_KEY = 'synthetic-replacement';
+    expect((await report).providers.find((result) => result.provider === 'gemini')).toMatchObject({
+      status: 'failed',
+      reason: 'connection-changed',
+    });
+    expect(sent).toEqual(['openai', 'anthropic', 'deepseek']);
   });
 
   it('ignores a key selection if its registration changes before adapter admission', async () => {

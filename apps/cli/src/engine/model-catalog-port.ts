@@ -144,6 +144,7 @@ export function createModelCatalogPort(params: {
         scope === 'connected' && keyedProviders.size === 0
           ? []
           : projectPublishedBuiltInModels({
+              presentation: 'picker',
               roster,
               observations,
               providerSlug,

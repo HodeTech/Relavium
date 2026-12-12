@@ -92,11 +92,10 @@ import {
   manualProviderDefinition,
   readManualLimit,
 } from '../providers/manual-provider-definition.js';
+import { refreshReviewedProviderModels } from '../providers/reviewed-model-refresh.js';
 import {
-  discoverApprovedProviderModels,
   matchPublishedDiscovery,
   discoverRouteModels,
-  recordReviewedProviderModels,
   type RouteDiscovery,
 } from '../providers/route-discovery.js';
 import {
@@ -1292,35 +1291,26 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           connection.keyBindingRevision !== expected.keyBindingRevision)
       )
         throw new ProviderRouteAdmissionError('route_changed');
-      if (connection.credentialSource !== 'environment')
-        createProviderObservationStore(ports.db).assertAvailable();
-      const checkedAt = ports.now();
-      const rosterIds = () =>
-        publishedRouteModelIds(
-          readPublishedModelRoster(ports.db, directory, ports.now()),
-          provider,
-          route,
-          connection.routeKey,
-        );
-      const result = await discoverApprovedProviderModels(
+      const { result, saved, superseded } = await refreshReviewedProviderModels(
+        ports.db,
         connection,
+        ports.now,
         ui.signal,
         ports.egressWork,
-        rosterIds(),
+        ui.assertAdmitting,
       );
-      ui.assertAdmitting();
-      connection.assertCurrent(ui.signal);
-      const matched = matchPublishedDiscovery(result, rosterIds());
-      const saved =
-        connection.credentialSource !== 'environment' &&
-        recordReviewedProviderModels(
-          ports.db,
-          connection,
-          result,
-          checkedAt,
-          ui.signal,
-          Math.max(checkedAt, ports.now()),
-        );
+      if (superseded) {
+        const message = 'A newer account check finished. Reopen the connection to see its models.';
+        if (expected === undefined) ui.flow.note(message);
+        return { kind: 'reopen', message };
+      }
+      const rosterIds = publishedRouteModelIds(
+        readPublishedModelRoster(ports.db, directory, ports.now()),
+        provider,
+        route,
+        connection.routeKey,
+      );
+      const matched = matchPublishedDiscovery(result, connection, rosterIds);
       if (matched.kind === 'complete') {
         ui.flow.note(
           saved

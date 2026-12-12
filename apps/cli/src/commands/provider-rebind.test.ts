@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -172,6 +173,12 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
       db.sqlite.exec('DROP TABLE provider_discovery_refreshes');
       db.sqlite.exec('DROP TABLE operator_provider_identities');
       db.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
+      db.sqlite.exec(
+        readFileSync(
+          new URL('../../../../tools/test-support/rewind-selection-migration.sql', import.meta.url),
+          'utf8',
+        ),
+      );
       db.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796606916883');
     } finally {
       db.sqlite.close();

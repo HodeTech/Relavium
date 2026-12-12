@@ -109,8 +109,15 @@ export function readRouteAccountLimits(
     ),
   );
   const entry = observed?.model;
+  // Legacy discovery retained every locally declared ID on this approved route.
+  // Publication alone does not prove that an old filtered result covered an ID.
+  const covered =
+    observed?.refresh.coverage === 'inventory' ||
+    connection.definition.models?.some(
+      ({ id, route = 'default' }) => id === model && route === connection.route.route,
+    ) === true;
   return {
-    excluded: catalogModel && observed !== undefined && entry === undefined,
+    excluded: catalogModel && covered && observed !== undefined && entry === undefined,
     context: entry?.contextTokens,
     output: entry?.maxOutputTokens,
   };

@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { AgentSessionRecord } from '@relavium/shared';
 import {
   createRouteSpendStore,
+  createModelSelectionStore,
+  ModelSelectionError,
   createRunHistoryReader,
   type createSessionStore,
   spendOwnerSha256,
@@ -102,6 +104,24 @@ export function loadSessionSpendSnapshot(
 ) {
   return db.transaction(() => {
     const loaded = store.loadFull(id);
+    if (loaded !== undefined && loaded.session.agentSnapshot === undefined) {
+      try {
+        if (
+          createModelSelectionStore(db).read({ scope: 'session', ownerId: id }).selection !== null
+        )
+          throw new CliError(
+            'invalid_invocation',
+            'This conversation uses a protected model selection. Use a compatible version to resume it. History is unchanged.',
+          );
+      } catch (error) {
+        if (error instanceof ModelSelectionError)
+          throw new CliError(
+            'invalid_invocation',
+            'This saved model selection cannot be read. Check the client version before resuming.',
+          );
+        throw error;
+      }
+    }
     return loaded === undefined
       ? undefined
       : {

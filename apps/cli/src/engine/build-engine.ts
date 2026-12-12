@@ -196,6 +196,9 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   const mediaStore = host.mediaStore;
   const agent: AgentRunnerDeps = {
     resolveProvider: providers.resolveProvider,
+    ...(providers.resolveModelEntry === undefined
+      ? {}
+      : { resolveModelEntry: providers.resolveModelEntry }),
     keyFor: providers.keyFor,
     // Use the exact reviewed deployment for portable models and provider-qualified metadata for official ones.
     resolveEffortTiers: (model, provider) => {

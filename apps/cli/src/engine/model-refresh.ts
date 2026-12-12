@@ -15,7 +15,7 @@ import {
 
 import { CliError } from '../process/cli-error.js';
 import { MAX_CONCURRENT_ACCOUNT_CHECKS } from '../providers/route-discovery.js';
-import { keyHint } from './providers.js';
+import { keyHint, type ProviderKeySource } from './providers.js';
 
 /**
  * The live model-catalog refresh orchestrator (workstream **2.5.G S5**, [ADR-0064](../../../../docs/decisions/0064-live-model-catalog.md)
@@ -91,7 +91,7 @@ export interface RefreshProviderMeta {
 
 type RefreshRegistration = Pick<
   ProviderRecord,
-  'id' | 'baseUrl' | 'apiKeyKeychainRef' | 'updatedAt'
+  'id' | 'baseUrl' | 'apiKeyKeychainRef' | 'nativeBindingRevision' | 'updatedAt'
 >;
 
 /** The narrow provider-store surface the refresh needs (an existing binding or a new FK target). */
@@ -126,7 +126,10 @@ export interface ModelRefreshDeps {
   /** The keyless `@relavium/llm` adapter for a provider id (from the injected {@link ProviderResolver}). */
   readonly resolveProvider: (id: BuiltInProviderId) => LlmProvider | undefined;
   /** Resolve a provider's key (keychain → env → throw). Thrown ⇒ the provider is skipped (`skipped-no-key`). */
-  readonly keyFor: (id: BuiltInProviderId) => string;
+  readonly keyFor: (
+    id: BuiltInProviderId,
+    observeSource?: (source: ProviderKeySource['kind']) => void,
+  ) => string;
   readonly providerStore: RefreshProviderStore;
   /** Holds the registration check and live-model replacement in one local write transaction. */
   readonly atomically: <T>(write: () => T) => T;
@@ -223,6 +226,7 @@ function sameRegistration(
     before?.id === after?.id &&
     before?.baseUrl === after?.baseUrl &&
     before?.apiKeyKeychainRef === after?.apiKeyKeychainRef &&
+    before?.nativeBindingRevision === after?.nativeBindingRevision &&
     before?.updatedAt === after?.updatedAt
   );
 }
@@ -271,20 +275,71 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
   // attempt caps a failed/empty provider's background re-egress to once per TTL per process while PRESERVING the
   // successful-row freshness signal. Only `refreshIfStale`/`refreshInBackground` is bounded — an explicit
   // `refresh()` always attempts.
-  const lastAttemptAt = new Map<BuiltInProviderId, number>();
+  type Source = ProviderKeySource['kind'];
+  interface Attempt {
+    readonly at: number;
+    readonly revision: number;
+    readonly source: Source;
+    registrationId: string | undefined;
+    changed: boolean;
+  }
+  const lastAttempt = new Map<BuiltInProviderId, Attempt>();
+  const readCredential = (id: BuiltInProviderId): { key: string; source: Source } => {
+    let source: Source = 'injected';
+    const key = deps.keyFor(id, (selected) => {
+      source = selected;
+    });
+    return { key, source };
+  };
+  // A keychain write can succeed before its local registry write fails.
+  // Re-sample precedence too. An environment fallback can have the same value.
+  // Keep OS credential reads outside the SQLite writer transaction.
+  const recheckCredential = (
+    provider: BuiltInProviderId,
+    key: string,
+    attempt: Attempt,
+  ): RefreshProviderResult | undefined => {
+    try {
+      const current = readCredential(provider);
+      if (current.key === key && current.source === attempt.source) return undefined;
+      attempt.changed = true;
+      return {
+        provider,
+        status: 'failed',
+        reason: 'connection-changed',
+        error: CHANGED_CONNECTION,
+      };
+    } catch (cause) {
+      if (cause instanceof CliError && cause.code === 'invalid_invocation') {
+        attempt.changed = true;
+        return { provider, status: 'skipped-no-key' };
+      }
+      deps.onHostFailure?.(cause);
+      return { provider, status: 'failed', error: 'Could not recheck the provider connection.' };
+    }
+  };
 
   /** Refresh one already-selected provider; stopped admission rejects before any new attempt work. */
   const refreshOne = async (
     id: BuiltInProviderId,
-    key: string,
+    { key, source }: ReturnType<typeof readCredential>,
     registration: RefreshRegistration | undefined,
     signal: AbortSignalLike | undefined,
+    waitedForBatch: boolean,
   ): Promise<RefreshProviderResult> => {
     deps.assertAdmitting?.();
     // Stamp the ATTEMPT before anything can throw — `refreshOne` runs only for a connected provider, and every
     // outcome (refreshed / failed / skipped-unsupported / empty) counts as an attempt for the TTL backoff (FIX 3).
+    let attempt: Attempt;
     try {
-      lastAttemptAt.set(id, deps.now());
+      attempt = {
+        at: deps.now(),
+        source,
+        revision: registration?.nativeBindingRevision ?? 0,
+        registrationId: registration?.id,
+        changed: false,
+      };
+      lastAttempt.set(id, attempt);
     } catch (cause) {
       deps.onHostFailure?.(cause);
       throw cause;
@@ -315,6 +370,11 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         throw cause;
       }
       deps.assertAdmitting?.();
+      if (waitedForBatch) {
+        const refusal = recheckCredential(id, key, attempt);
+        if (refusal !== undefined) return refusal;
+        deps.assertAdmitting?.();
+      }
       // The key reaches ONLY this call; the seam bounds + aborts + redacts it.
       let transferFailure: { readonly cause: unknown } | undefined;
       const invocationOptions = deps.invocationOptions;
@@ -345,6 +405,11 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       deps.assertAdmitting?.();
 
       const rows = listings.map(toLiveModel);
+      if (signal?.aborted === true)
+        return { provider: id, status: 'failed', error: 'Model refresh was cancelled.' };
+      const refusal = recheckCredential(id, key, attempt);
+      if (refusal !== undefined) return refusal;
+      deps.assertAdmitting?.();
       try {
         return deps.atomically(() => {
           deps.assertAdmitting?.();
@@ -360,17 +425,6 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
             meta.baseUrl,
           );
           if (conflict !== undefined) return conflict;
-          // The implicit connection may have been removed while listing was in flight.
-          // Do not recreate it using an observation made with a different credential.
-          if (current === undefined) {
-            try {
-              if (deps.keyFor(id) !== key) return { provider: id, status: 'skipped-no-key' };
-            } catch (error) {
-              if (error instanceof CliError && error.code === 'invalid_invocation')
-                return { provider: id, status: 'skipped-no-key' };
-              throw error;
-            }
-          }
           // A registered connection owns its address and credentials. Only bootstrap the implicit
           // built-in row when none was present at discovery or at commit.
           const providerUuid =
@@ -383,6 +437,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
           deps.assertAdmitting?.();
           const checkedAt = deps.now();
           const tally = deps.catalogStore.replaceProviderModels(providerUuid, rows, checkedAt);
+          attempt.registrationId = providerUuid;
           return { provider: id, status: 'refreshed', checkedAt, ...tally };
         });
       } catch (cause) {
@@ -411,7 +466,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     const results: RefreshProviderResult[] = [];
     const connected: {
       readonly id: BuiltInProviderId;
-      readonly key: string;
+      readonly credential: ReturnType<typeof readCredential>;
       readonly registration: RefreshRegistration | undefined;
     }[] = [];
     for (const id of candidates) {
@@ -431,9 +486,9 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         continue;
       }
       deps.assertAdmitting?.();
-      let key: string;
+      let credential: ReturnType<typeof readCredential>;
       try {
-        key = deps.keyFor(id);
+        credential = readCredential(id);
       } catch (cause) {
         deps.onHostFailure?.(cause);
         deps.assertAdmitting?.();
@@ -441,7 +496,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         continue;
       }
       deps.assertAdmitting?.();
-      connected.push({ id, key, registration });
+      connected.push({ id, credential, registration });
     }
 
     for (let offset = 0; offset < connected.length; offset += MAX_CONCURRENT_ACCOUNT_CHECKS) {
@@ -449,7 +504,9 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       deps.assertAdmitting?.();
       const batch = connected.slice(offset, offset + MAX_CONCURRENT_ACCOUNT_CHECKS);
       const settled = await Promise.allSettled(
-        batch.map(({ id, key, registration }) => refreshOne(id, key, registration, signal)),
+        batch.map(({ id, credential, registration }) =>
+          refreshOne(id, credential, registration, signal, offset > 0),
+        ),
       );
       deps.assertAdmitting?.();
       checkSignal();
@@ -484,8 +541,9 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     for (const id of candidates) {
       deps.assertAdmitting?.();
       // Only a CONNECTED provider can be refreshed — an unconnected one is never "stale" (nothing to fetch).
+      let source: Source;
       try {
-        deps.keyFor(id);
+        source = readCredential(id).source;
       } catch (cause) {
         deps.onHostFailure?.(cause);
         deps.assertAdmitting?.();
@@ -499,7 +557,14 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       // or returned `[]` (all live rows deactivated) has no `refreshedAt`, but IS bounded by its attempt stamp
       // (FIX 3 / ADR-0064 §5c) — so it is not re-egressed within the TTL despite `providerRefreshedAt` being
       // undefined. A never-attempted, never-refreshed provider stays stale (both undefined).
-      const newest = maxDefined(refreshedAt, lastAttemptAt.get(id));
+      const attempt = lastAttempt.get(id);
+      const sameBinding =
+        attempt?.source === source &&
+        !attempt.changed &&
+        attempt.revision === (record?.nativeBindingRevision ?? 0) &&
+        attempt.registrationId === record?.id;
+      const newest =
+        attempt === undefined || sameBinding ? maxDefined(refreshedAt, attempt?.at) : undefined;
       if (newest === undefined || now - newest >= TTL_MS) {
         stale.push(id);
       }

@@ -1,0 +1,149 @@
+import { createClient, createProviderObservationStore, runMigrations } from '@relavium/db';
+import { createProviderDraftStore } from '@relavium/db/provider-drafts';
+import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
+import { expect, it, vi } from 'vitest';
+
+import { prepareProviderRouteReview } from '../providers/route-preview.js';
+import { readReviewedModelChoices } from './reviewed-model-catalog-view.js';
+import type { PublishedModelRoster } from './published-model-roster.js';
+
+const model = {
+  id: 'Vendor/Exact',
+  kind: 'chat',
+  capabilities: { streaming: true, tools: false },
+  limits: { context_tokens: 8192, max_output_tokens: 2048 },
+} as const;
+const definition: ProviderDefinitionV1 = {
+  schema_version: 1,
+  id: 'fixture-provider',
+  name: 'Fixture provider',
+  protocol: 'openai-chat',
+  auth: { mode: 'bearer' },
+  base_url: 'https://fixture.example.test/v1',
+  models: [model],
+};
+const roster = (definitions: readonly ProviderDefinitionV1[]): PublishedModelRoster => ({
+  definitions,
+  catalogProviderIds: new Set([definition.id]),
+  hasToolQualification: () => true,
+});
+
+it.each(['operator', 'catalog'] as const)(
+  'projects a stored %s registration without borrowing another recipient’s facts',
+  async (origin) => {
+    const { db, sqlite } = createClient(':memory:');
+    try {
+      runMigrations(db);
+      const drafts = createProviderDraftStore(db, () => 100);
+      const staged = drafts.stage(
+        definition,
+        origin === 'catalog' ? { catalogManaged: true } : undefined,
+      );
+      const route = prepareProviderRouteReview(definition, 'default');
+      if (staged.kind !== 'created' || route === undefined)
+        throw new Error('Missing fixture route.');
+      const facts = {
+        routeKey: route.routeKey,
+        definitionSha256: staged.draft.definitionSha256,
+        draftRevision: staged.draft.revision,
+      };
+      const approval = await drafts.approveRoute({
+        ...facts,
+        provider: definition.id,
+        route: 'default',
+        expectedApprovalRevision: null,
+        authority: { kind: 'interactive', credentialSource: 'keychain' },
+      });
+      const providerUuid = drafts.inspect(definition.id)?.providerUuid;
+      if (approval.kind !== 'approved' || providerUuid === undefined)
+        throw new Error('Missing fixture approval.');
+      const key = {
+        providerUuid,
+        approvalRevision: approval.approval.revision,
+        routeId: 'default',
+        bindingRevision: 1,
+      };
+      const inspectReviewedRoute = vi.fn(() => ({
+        ...key,
+        ...facts,
+        catalogToolQualification: origin === 'catalog',
+        modelPrices: () => () => ({
+          selectable: true,
+          kind: 'metered' as const,
+          unit: 'USD',
+          source: 'operator' as const,
+          label: 'Fixture rate',
+        }),
+      }));
+      const read = (catalog?: PublishedModelRoster) =>
+        readReviewedModelChoices(db, { inspectReviewedRoute }, 110, true, catalog, true);
+      const account = createProviderObservationStore(db);
+      const current = () => undefined;
+      const start = account.start(key, current);
+      account.record(
+        key,
+        {
+          start,
+          status: 'complete',
+          checkedAt: 105,
+          models: [
+            {
+              id: model.id,
+              contextTokens: 2048,
+              maxOutputTokens: 256,
+              capabilities: { tools: true },
+            },
+            { id: 'Unpublished', capabilities: { tools: true } },
+          ],
+        },
+        current,
+      );
+      const matching = origin === 'operator' ? undefined : roster([definition]);
+      expect(read(matching)).toMatchObject([
+        {
+          modelId: model.id,
+          available: true,
+          accountListing: 'listed',
+          contextWindowTokens: 2048,
+          maxOutputTokens: 256,
+          priceKnown: true,
+          routePriceSource: 'operator',
+          connectionCapabilities: { tools: false },
+          deployment: { routeKey: route.routeKey, model: model.id },
+        },
+      ]);
+      const empty = account.start(key, current);
+      account.record(
+        key,
+        { start: empty, status: 'complete', checkedAt: 106, models: [] },
+        current,
+      );
+      expect(read(matching)).toMatchObject([
+        { accountListing: 'not-listed', available: origin === 'operator' },
+      ]);
+
+      inspectReviewedRoute.mockClear();
+      const other = {
+        ...definition,
+        base_url: 'https://elsewhere.example.test/v1',
+        models: [{ ...model, id: 'Other' }],
+      };
+      const conflict = read(roster([other]));
+      expect(conflict).toMatchObject([
+        {
+          available: false,
+          connectionStatus: 'catalog_update',
+          priceKnown: false,
+          modelId: origin === 'operator' ? model.id : 'Other',
+        },
+      ]);
+      expect(conflict[0]?.deployment).toBeUndefined();
+      expect(conflict[0]?.accountListing).toBeUndefined();
+      expect(inspectReviewedRoute).not.toHaveBeenCalled();
+      if (origin === 'catalog') expect(read(roster([]))).toEqual([]);
+      else expect(read(roster([]))).toMatchObject([{ modelId: model.id, available: false }]);
+    } finally {
+      sqlite.close();
+    }
+  },
+);

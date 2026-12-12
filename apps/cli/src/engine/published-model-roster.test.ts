@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '@relavium/shared';
 import type { LlmRequest } from '@relavium/llm';
 import {
   resolveProviderProfile,
@@ -255,4 +257,53 @@ describe('catalog-backed execution qualification', () => {
       });
     }
   });
+});
+
+it('collapses only the shipped Anthropic display pair and keeps inventory and custom routes exact', () => {
+  const alias = 'claude-haiku-4-5';
+  const pin = alias + '-20251001';
+  const lookalike = alias + '-20990101';
+  const anthropic: ProviderDefinitionV1 = {
+    ...provider,
+    id: 'anthropic',
+    protocol: 'anthropic-messages',
+    auth: { mode: 'x-api-key' },
+    base_url: 'https://api.anthropic.com/v1',
+    models: [alias, pin, lookalike].map((id) => ({ ...model, id })),
+  };
+  const names = (presentation: 'picker' | 'inventory', official = true) =>
+    projectPublishedBuiltInModels({
+      presentation,
+      roster: { definitions: [anthropic], catalogProviderIds: new Set(['anthropic']) },
+      now: 123,
+      providerSlug: (id) => id,
+      observations: [],
+      endpointBaseIdentity: () => (official ? 'https://api.anthropic.com' : undefined),
+    }).map((row) => row.modelId);
+  expect(names('picker')).toEqual([alias, lookalike]);
+  expect(names('inventory')).toEqual([alias, pin, lookalike]);
+  expect(names('picker', false)).toEqual([alias, pin, lookalike]);
+});
+
+// Golden evidence from fdb20f406, before evaluator extraction. All 29 rows
+// include the effective protocol, controls, pricing disposition and limits.
+it('preserves the packaged native inventory on official and custom connections', () => {
+  const resolver = createProviderResolver({});
+  const snapshot = {
+    roster: { definitions: bundledProviderDefinitions(), catalogProviderIds: new Set<string>() },
+    observations: [],
+    providerSlug: (id: string) => id,
+    now: Date.parse('2026-12-12T09:00:00Z'),
+  };
+  const digest = (endpointBaseIdentity: typeof resolver.endpointBaseIdentity) => {
+    const entries = projectPublishedBuiltInModels({ ...snapshot, endpointBaseIdentity });
+    expect(entries).toHaveLength(29);
+    return createHash('sha256').update(canonicalJson(entries)).digest('hex');
+  };
+  expect(digest(resolver.endpointBaseIdentity)).toBe(
+    'd51f9e0bdf633086bcea39711e3a381375427768b5ac5ac4d5052e660af39eb6',
+  );
+  expect(digest(() => undefined)).toBe(
+    '01dfe11038264aef6d6946322d4a4a3701ddf9d12a1bdf0316662f64360f6314',
+  );
 });

@@ -348,7 +348,9 @@ it.skipIf(process.platform === 'win32').each([
       throw new Error('Missing provider fixture');
     const drafts = createProviderDraftStore(opened.db);
     const { models: catalogModels, ...providerSetup } = definition;
-    const staged = drafts.stage(modelLess === true ? providerSetup : definition);
+    const staged = drafts.stage(modelLess === true ? providerSetup : definition, {
+      catalogManaged: true,
+    });
     const route = prepareProviderRouteReview(definition, 'default');
     if (staged.kind !== 'created' || route === undefined) throw new Error('Missing provider route');
     const authority = { kind: 'interactive', credentialSource: 'keychain' } as const;
@@ -378,14 +380,17 @@ it.skipIf(process.platform === 'win32').each([
     const { providerUuid } = drafts.inspect(definition.id) ?? {};
     if (published.kind !== 'published' || providerUuid === undefined)
       throw new Error('Missing persisted account fixture');
-    createProviderObservationStore(opened.db).record(
+    const observations = createProviderObservationStore(opened.db);
+    const observationKey = {
+      providerUuid,
+      routeId: 'default',
+      approvalRevision: approved.approval.revision,
+      bindingRevision: published.revision,
+    };
+    observations.record(
+      observationKey,
       {
-        providerUuid,
-        routeId: 'default',
-        approvalRevision: approved.approval.revision,
-        bindingRevision: published.revision,
-      },
-      {
+        start: observations.start(observationKey, () => {}),
         checkedAt: Date.now(),
         status: 'complete',
         models: [

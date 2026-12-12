@@ -259,6 +259,7 @@ export function admitProviderRoute(
     snapshot === undefined ||
     draft === undefined ||
     approval === undefined ||
+    snapshot.catalogConflict === true ||
     approval.draftRevision !== draft.revision ||
     approval.definitionSha256 !== draft.definitionSha256 ||
     containsProviderCredentialText(draft.definition)
@@ -295,6 +296,8 @@ export function admitProviderRoute(
       current.lifecycle.revision !== snapshot.lifecycle.revision ||
       current.providerUuid !== providerUuid ||
       current.draft.revision !== draft.revision ||
+      current.catalogConflict === true ||
+      current.draft.origin !== draft.origin ||
       current.draft.catalogManaged !== draft.catalogManaged ||
       current.draft.definitionSha256 !== draft.definitionSha256 ||
       current.approval?.revision !== approval.revision ||

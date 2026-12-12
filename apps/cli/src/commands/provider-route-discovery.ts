@@ -1,10 +1,5 @@
 import { join } from 'node:path';
-import {
-  createProviderObservationStore,
-  isOwnedStorageFailure,
-  openExistingRegistryWriter,
-  openReadOnlyClient,
-} from '@relavium/db';
+import { isOwnedStorageFailure, openExistingRegistryWriter } from '@relavium/db';
 import { ProviderDraftStorageError } from '@relavium/db/provider-drafts';
 import {
   CustomProviderIdentitySchema,
@@ -25,9 +20,9 @@ import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
   discoverApprovedProviderModels,
   matchPublishedDiscovery,
-  recordReviewedProviderModels,
   type RouteDiscovery,
 } from '../providers/route-discovery.js';
+import { refreshReviewedProviderModels } from '../providers/reviewed-model-refresh.js';
 import { writeRecordLines } from '../render/records.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import type { CommandInput, DispatchContext } from './input.js';
@@ -174,35 +169,43 @@ export async function providerRouteDiscoveryCommand(
     const signal = owner?.signal ?? new AbortController().signal;
     const canPersist =
       action === 'provider refresh' && connection.credentialSource !== 'environment';
-    if (canPersist) {
-      try {
-        const opened = openReadOnlyClient(join(directory, 'history.db'));
-        try {
-          createProviderObservationStore(opened.db).assertAvailable();
-          connection.assertCurrent(signal);
-        } finally {
-          opened.sqlite.close();
-        }
-      } catch (cause) {
-        if (cause instanceof ProviderRouteAdmissionError)
-          return refused(owned, action, cause.reason, EXIT_CODES.invalidInvocation, identity);
-        if (cause instanceof ProviderDraftStorageError || isOwnedStorageFailure(cause))
-          return refused(owned, action, 'cache_unavailable', EXIT_CODES.workflowFailed, identity);
-        throw cause;
+    const discover = async () => {
+      if (!canPersist) {
+        const result = await discoverApprovedProviderModels(connection, signal, owner?.work);
+        return { result, saved: false };
       }
+      const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
+        const opened = openExistingRegistryWriter(join(directory, 'history.db'), captureClose);
+        return { db: opened.db, close: () => opened.sqlite.close() };
+      });
+      try {
+        return await refreshReviewedProviderModels(
+          resource.db,
+          connection,
+          Date.now,
+          signal,
+          owner?.work,
+          () => owner?.assertAdmitting(),
+        );
+      } finally {
+        if (owned.commandLifetime === undefined) resource.close();
+      }
+    };
+    let result: RouteDiscovery;
+    let saved: boolean;
+    try {
+      ({ result, saved } = await (owner === undefined
+        ? discover()
+        : owner.work.retainWork(discover)));
+      owner?.assertAdmitting();
+      connection.assertCurrent(signal);
+    } catch (cause) {
+      if (cause instanceof ProviderRouteAdmissionError)
+        return refused(owned, action, cause.reason, EXIT_CODES.invalidInvocation, identity);
+      if (cause instanceof ProviderDraftStorageError || isOwnedStorageFailure(cause))
+        return refused(owned, action, 'cache_unavailable', EXIT_CODES.workflowFailed, identity);
+      throw cause;
     }
-    const startedAt = Date.now();
-    const rosterIds = () =>
-      publishedRouteModelIds(
-        readInstalledModelRoster(directory, Date.now()),
-        identity.provider,
-        identity.route,
-        connection.routeKey,
-      );
-    const discover = () =>
-      discoverApprovedProviderModels(connection, signal, owner?.work, rosterIds());
-    const result = await (owner === undefined ? discover() : owner.work.retainWork(discover));
-    owner?.assertAdmitting();
     if (
       result.kind === 'failed' &&
       (result.reason === 'route_changed' ||
@@ -210,39 +213,19 @@ export async function providerRouteDiscoveryCommand(
         result.reason === 'unsafe_native_diagnostics')
     )
       return refused(owned, action, result.reason, EXIT_CODES.invalidInvocation, identity);
-    try {
-      connection.assertCurrent(signal);
-    } catch (cause) {
-      if (!(cause instanceof ProviderRouteAdmissionError)) throw cause;
-      return refused(owned, action, cause.reason, EXIT_CODES.invalidInvocation, identity);
-    }
-    let saved = false;
-    if (canPersist) {
-      try {
-        const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
-          const opened = openExistingRegistryWriter(join(directory, 'history.db'), captureClose);
-          return { db: opened.db, close: () => opened.sqlite.close() };
-        });
-        try {
-          saved = recordReviewedProviderModels(resource.db, connection, result, startedAt, signal);
-        } finally {
-          if (owned.commandLifetime === undefined) resource.close();
-        }
-      } catch (cause) {
-        if (cause instanceof ProviderRouteAdmissionError)
-          return refused(owned, action, cause.reason, EXIT_CODES.invalidInvocation, identity);
-        if (cause instanceof ProviderDraftStorageError || isOwnedStorageFailure(cause))
-          return refused(owned, action, 'cache_unavailable', EXIT_CODES.workflowFailed, identity);
-        throw cause;
-      }
-    }
+    const rosterIds = publishedRouteModelIds(
+      readInstalledModelRoster(directory, Date.now()),
+      identity.provider,
+      identity.route,
+      connection.routeKey,
+    );
     if (result.kind === 'unsupported')
       return refused(owned, action, 'unsupported', EXIT_CODES.invalidInvocation, identity);
     return displayDiscovery(
       owned,
       action,
       identity,
-      matchPublishedDiscovery(result, rosterIds()),
+      matchPublishedDiscovery(result, connection, rosterIds),
       saved,
     );
   });

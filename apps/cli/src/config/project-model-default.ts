@@ -4,11 +4,14 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   createModelPickerPreferenceStore,
+  createModelSelectionStore,
+  ModelSelectionError,
   isOwnedStorageFailure,
   openReadOnlyClient,
   type Db,
 } from '@relavium/db';
 
+import { CliError } from '../process/errors.js';
 import type { LoadedConfig } from './load.js';
 import {
   canonicalProjectPath,
@@ -38,6 +41,20 @@ export function applyProjectModelDefault(loaded: LoadedConfig, db: Db): LoadedCo
   if (loaded.cwd === undefined) return loaded;
   const key = projectModelKey(loaded.cwd, loaded.homeDir);
   if (key === undefined) return loaded;
+  try {
+    if (createModelSelectionStore(db).read({ scope: 'project', ownerId: key }).selection !== null)
+      throw new CliError(
+        'invalid_invocation',
+        'This project uses a protected model selection. Use a compatible version to review its default before starting a chat.',
+      );
+  } catch (error) {
+    if (error instanceof ModelSelectionError)
+      throw new CliError(
+        'invalid_invocation',
+        'The saved project model cannot be read. Check the client version before starting a chat.',
+      );
+    throw error;
+  }
   const choice = createModelPickerPreferenceStore(db).readProject(key);
   if (choice === undefined) return loaded;
   return {

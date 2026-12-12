@@ -1,4 +1,9 @@
 import { createProviderObservationStore, type Db } from '@relavium/db';
+import {
+  evaluateModelOperation,
+  registrationScope,
+  type ModelOperationDecision,
+} from '@relavium/llm';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import {
   resolveProviderProfile,
@@ -15,7 +20,6 @@ import {
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import type { ReviewedRouteInspection } from '../providers/reviewed-model-resolver.js';
 import { reviewedModelEffortTiers } from '../providers/route-adapter.js';
-import { qualifiesForUsdChatCap } from '../providers/route-spending.js';
 import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import type { ModelPickerEntry } from './model-catalog-view.js';
@@ -44,12 +48,17 @@ export function readReviewedModelChoices(
     if (connectedOnly && (lifecycle.state !== 'enabled' || approvals.size === 0)) continue;
     const { definition } = draft;
     if (containsCredentialText(definition)) continue;
-    const published = byProvider.get(definition.id);
-    if (
-      published === undefined &&
-      (draft.catalogManaged || catalog?.catalogProviderIds.has(definition.id))
-    )
-      continue;
+    const release = byProvider.get(definition.id);
+    const scope = registrationScope(
+      draft.catalogManaged ? 'catalog' : (draft.origin ?? 'legacy'),
+      catalog?.catalogProviderIds.has(definition.id) === true,
+      release !== undefined,
+    );
+    if (scope === 'withdrawn') continue;
+    // A public slug collision cannot import the public recipient, rates or tool proof.
+    // Retain the current spending gate until independent registrations are qualified.
+    const conflict = scope === 'private-conflict' || scope === 'review-origin';
+    const published = scope === 'catalog' ? release : undefined;
     const localModels = new Map(definition.models?.map((model) => [deploymentKey(model), model]));
     const byRoute = new Map<string, DeclaredModel[]>();
     for (const model of (published === undefined ? definition.models : published.models) ?? []) {
@@ -62,8 +71,9 @@ export function readReviewedModelChoices(
       const publishedKey =
         published === undefined ? undefined : previewProviderRoute(published, routeId)?.routeKey;
       const routeChanged =
-        publishedKey !== undefined &&
-        publishedKey !== previewProviderRoute(definition, routeId)?.routeKey;
+        conflict ||
+        (publishedKey !== undefined &&
+          publishedKey !== previewProviderRoute(definition, routeId)?.routeKey);
       const approval = approvals.get(routeId);
       const reviewed =
         approval?.draftRevision === draft.revision &&
@@ -105,52 +115,12 @@ export function readReviewedModelChoices(
           isProviderModelRetired(model, now) ||
           (declared !== undefined && isProviderModelRetired(declared, now));
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
-        const requiresUsdRate = requiresVerifiedPricing && !qualifiesForUsdChatCap(pricing);
         const needsCatalogUpdate =
           routeChanged ||
           (published !== undefined &&
             (catalogRequiresModelReview(model, declared) ||
               !catalogProfilesMatch(definition, published, routeId, model.id)));
-        const connectionStatus =
-          lifecycle.state === 'disabled'
-            ? 'disabled'
-            : retired
-              ? 'retired'
-              : !qualified
-                ? 'unsupported'
-                : needsCatalogUpdate
-                  ? 'catalog_update'
-                  : !reviewed || declared === undefined
-                    ? 'review'
-                    : key === undefined
-                      ? listingKey === undefined
-                        ? 'connect'
-                        : 'listing_only'
-                      : model.capabilities?.streaming !== true ||
-                          declared.capabilities?.streaming !== true
-                        ? 'streaming_required'
-                        : model.limits?.context_tokens === undefined ||
-                            model.limits.max_output_tokens === undefined ||
-                            declared.limits?.context_tokens === undefined ||
-                            declared.limits.max_output_tokens === undefined
-                          ? 'limits_required'
-                          : requiresUsdRate
-                            ? 'usd_rate_required'
-                            : pricing?.selectable === false
-                              ? 'price_required'
-                              : undefined;
-        const needsCreditReview =
-          connectionStatus === 'price_required' && definition.billing?.class === 'credits';
-        const onAccount =
-          published === undefined ||
-          declared === undefined ||
-          account?.refresh.lastCompleteAt == null ||
-          observed !== undefined;
-        const context = restrictiveLimit(
-          restrictiveLimit(model.limits?.context_tokens, declared?.limits?.context_tokens),
-          observed?.contextTokens,
-        );
-        const tools =
+        const toolEvidence =
           key?.catalogToolQualification === true
             ? catalogModelTools(
                 definition,
@@ -164,39 +134,67 @@ export function readReviewedModelChoices(
                 ) === true,
               )
             : declared?.capabilities?.tools;
-        const streaming = capability(
-          model.capabilities?.streaming,
-          declared?.capabilities?.streaming,
-        );
-        const reasoning = capability(
-          model.capabilities?.reasoning,
-          declared?.capabilities?.reasoning,
-        );
-        const vision = false; // Governed portable routes currently admit text requests.
-        const features = (['reasoning', 'tools', 'vision'] as const).filter(
-          (id) => ({ reasoning, tools, vision })[id] === true,
-        );
-        const output = restrictiveLimit(
-          restrictiveLimit(model.limits?.max_output_tokens, declared?.limits?.max_output_tokens),
-          observed?.maxOutputTokens,
-        );
         const approvedTiers =
           profile === undefined || declared === undefined
             ? []
             : reviewedModelEffortTiers(declared, profile);
-        const effortTiers =
-          publishedProfile === undefined
-            ? []
-            : reviewedModelEffortTiers(model, publishedProfile).filter((tier) =>
-                approvedTiers.includes(tier),
-              );
+        const decision = evaluateModelOperation({
+          provider: definition.id,
+          route: routeId,
+          model,
+          now,
+          consumer: 'chat',
+          installed: {
+            consumer: 'chat',
+            activation: 'existing',
+            protocol: profile?.protocol,
+            qualified,
+            effortTiers: approvedTiers,
+            tools: toolEvidence,
+            vision: false, // Governed portable routes currently admit text requests.
+          },
+          target: {
+            kind: 'reviewed',
+            declared,
+            profile,
+            requiresUpdate: needsCatalogUpdate,
+            approved: reviewed,
+            enabled: lifecycle.state === 'enabled',
+            effortTiers:
+              publishedProfile === undefined
+                ? []
+                : reviewedModelEffortTiers(model, publishedProfile),
+          },
+          connection:
+            key !== undefined ? 'connected' : listingKey === undefined ? 'missing' : 'listing-only',
+          ...(account?.refresh.lastCompleteAt == null
+            ? {}
+            : {
+                account: {
+                  coverage: account.refresh.coverage,
+                  observed,
+                  manual: published === undefined,
+                },
+              }),
+          prices: pricing === undefined ? [] : [pricing],
+          requiresUsdRate: requiresVerifiedPricing,
+          requiresStreaming: true,
+        });
+        const connectionStatus = pickerStatus(decision.reason);
+        const needsCreditReview =
+          connectionStatus === 'price_required' && definition.billing?.class === 'credits';
+        const { streaming, tools, reasoning, promptCache } = decision.capabilities;
+        const features = (['reasoning', 'tools', 'vision'] as const).filter(
+          (id) => decision.capabilities[id] === true,
+        );
+        const { context, output } = decision.limits;
         entries.push({
           modelId: model.id,
           provider: definition.id,
           routeId,
           ...(published === undefined ? {} : { metadataSource: 'published-catalog' as const }),
           ...(destination === undefined ? {} : { destination }),
-          ...(connectionStatus === undefined && onAccount && key !== undefined
+          ...(decision.reason === undefined && key !== undefined
             ? {
                 deployment: {
                   provider: definition.id,
@@ -212,7 +210,7 @@ export function readReviewedModelChoices(
           ...(output === undefined ? {} : { maxOutputTokens: output }),
           ...(connectionStatus === undefined ? {} : { connectionStatus }),
           pricingSource: 'none',
-          priceKnown: pricing !== undefined && pricing.kind !== 'unpriced',
+          priceKnown: decision.price.known,
           ...(needsCreditReview ? { creditVerificationRequired: true as const } : {}),
           ...(pricing === undefined
             ? {}
@@ -226,24 +224,19 @@ export function readReviewedModelChoices(
             ? { toolsQualified: true }
             : {}),
           connectionCapabilities: { streaming, tools, reasoning },
-          ...(model.capabilities?.prompt_cache === undefined
-            ? {}
-            : { promptCacheSupported: model.capabilities.prompt_cache }),
-          effortTiers,
-          lifecycle: retired ? 'retired' : model.status === 'deprecated' ? 'deprecated' : 'active',
+          ...(promptCache === undefined ? {} : { promptCacheSupported: promptCache }),
+          effortTiers: decision.controls.effortTiers,
+          lifecycle: decision.lifecycle,
           ...(account?.refresh.lastCompleteAt == null
             ? {}
             : {
                 observedAt:
                   account.refresh.lastCompleteFinishedAt ?? account.refresh.lastCompleteAt,
-                accountListing:
-                  observed === undefined ? ('not-listed' as const) : ('listed' as const),
+                ...(decision.account === 'unknown' ? {} : { accountListing: decision.account }),
               }),
-          available: connectionStatus === undefined && onAccount,
-          ...(!onAccount && connectionStatus === undefined
-            ? { unavailableReason: 'not-on-key' as const }
-            : {}),
-          deprecated: model.status === 'deprecated',
+          available: decision.reason === undefined,
+          ...(decision.reason === 'excluded' ? { unavailableReason: 'not-on-key' as const } : {}),
+          deprecated: decision.lifecycle === 'deprecated',
         });
       }
     }
@@ -255,12 +248,22 @@ function deploymentKey(model: DeclaredModel): string {
   return JSON.stringify([model.route ?? 'default', model.id]);
 }
 
-function restrictiveLimit(declared: number | undefined, observed: number | undefined) {
-  if (declared === undefined) return undefined;
-  return observed === undefined ? declared : Math.min(declared, observed);
-}
-
-function capability(published: boolean | undefined, declared: boolean | undefined) {
-  if (published === false || declared === false) return false;
-  return published === true && declared === true ? true : undefined;
+function pickerStatus(
+  reason: ModelOperationDecision['reason'],
+): ModelPickerEntry['connectionStatus'] {
+  switch (reason) {
+    case 'excluded':
+      return undefined; // The picker has a separate account reason.
+    case 'ambiguous':
+    case 'unique_required':
+    case 'permission_required':
+      return 'review';
+    case 'tools_required':
+    case 'effort_required':
+    case 'measurement_required':
+    case 'request_limit':
+      return 'unsupported';
+    default:
+      return reason;
+  }
 }

@@ -271,7 +271,18 @@ it.each([
     const client = createClient(join(cwd, '.relavium', 'history.db'));
     try {
       client.sqlite.exec('DROP TABLE provider_definition_drafts');
-      if (!recorded) client.sqlite.exec('DELETE FROM __drizzle_migrations');
+      if (!recorded) {
+        client.sqlite.exec(
+          readFileSync(
+            new URL(
+              '../../../../tools/test-support/rewind-selection-migration.sql',
+              import.meta.url,
+            ),
+            'utf8',
+          ),
+        );
+        client.sqlite.exec('DELETE FROM __drizzle_migrations');
+      }
     } finally {
       client.sqlite.close();
     }

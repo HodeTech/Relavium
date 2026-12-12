@@ -3,12 +3,7 @@ import {
   type ProviderDefinitionV1,
   type ProviderModelObservation,
 } from '@relavium/shared/provider-definition';
-import {
-  createProviderObservationStore,
-  SafeEgressError,
-  type Db,
-  type EgressDeps,
-} from '@relavium/db';
+import { SafeEgressError, type EgressDeps } from '@relavium/db';
 import { containsResolvedCredential } from '@relavium/llm/scrub-secrets';
 
 import { containsCredentialText } from './definition-text-safety.js';
@@ -87,15 +82,14 @@ interface DiscoveryInput {
   readonly work?: FetchWorkOptions;
 }
 
-/** A checked account can confirm published or explicitly reviewed model IDs for this route. */
+/** Capture the complete account evidence before any declaration or publication filter. */
 export async function discoverApprovedProviderModels(
   connection: AdmittedProviderRoute,
   signal: AbortSignal,
   work?: FetchWorkOptions,
-  publishedIds?: ReadonlySet<string>,
 ) {
   const limits = connection.limits;
-  const result = await discoverRouteModels({
+  return discoverRouteModels({
     ...connection,
     limits: {
       ...(limits?.max_concurrency === undefined ? {} : { maxConcurrency: limits.max_concurrency }),
@@ -108,26 +102,22 @@ export async function discoverApprovedProviderModels(
     signal,
     ...(work === undefined ? {} : { work }),
   });
-  if (result.kind === 'unsupported') return result;
-  const declared = declaredRouteModelIds(connection.definition, connection.route.route);
-  // Keep evidence for locally reviewed IDs across publication changes. The public
-  // result is intersected with the current catalog after the request.
-  return {
-    ...result,
-    models: result.models.filter(({ id }) => declared.has(id) || publishedIds?.has(id) === true),
-  };
 }
 
+/** Only the current public roster or reviewed local declarations enter the existing UI. */
 export function matchPublishedDiscovery<T extends RouteDiscovery>(
   result: T,
+  connection: AdmittedProviderRoute,
   publishedIds?: ReadonlySet<string>,
 ): T {
-  if (result.kind === 'unsupported' || publishedIds === undefined) return result;
+  if (result.kind === 'unsupported') return result;
+  const eligible =
+    publishedIds ?? declaredRouteModelIds(connection.definition, connection.route.route);
+  const matched = result.models.filter(({ id }) => eligible.has(id));
   return {
     ...result,
-    models: result.models
-      .filter(({ id }) => publishedIds.has(id))
-      .map(({ id }) => ({ id, capabilities: {} })),
+    models:
+      publishedIds === undefined ? matched : matched.map(({ id }) => ({ id, capabilities: {} })),
   };
 }
 
@@ -136,34 +126,6 @@ function declaredRouteModelIds(definition: ProviderDefinitionV1, route: string) 
     (definition.models ?? [])
       .filter((model) => (model.route ?? 'default') === route)
       .map(({ id }) => id),
-  );
-}
-
-export function recordReviewedProviderModels(
-  db: Db,
-  connection: AdmittedProviderRoute,
-  result: RouteDiscovery,
-  checkedAt: number,
-  signal: AbortSignal,
-  finishedAt = checkedAt,
-): boolean {
-  return (
-    createProviderObservationStore(db).record(
-      {
-        providerUuid: connection.providerUuid,
-        routeId: connection.route.route,
-        approvalRevision: connection.approvalRevision,
-        bindingRevision: connection.keyBindingRevision ?? 0,
-      },
-      {
-        checkedAt,
-        finishedAt,
-        status: result.kind,
-        ...('reason' in result ? { reason: result.reason } : {}),
-        models: result.kind === 'unsupported' ? [] : result.models,
-      },
-      (tx) => connection.assertSnapshot(tx, signal),
-    ) === 'stored'
   );
 }
 

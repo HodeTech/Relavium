@@ -306,6 +306,15 @@ allow_operations = ["bind", "discover"]
         previous.sqlite.exec('DROP TABLE provider_model_observations');
         previous.sqlite.exec('DROP TABLE provider_discovery_refreshes');
         previous.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
+        previous.sqlite.exec(
+          readFileSync(
+            new URL(
+              '../../../../tools/test-support/rewind-selection-migration.sql',
+              import.meta.url,
+            ),
+            'utf8',
+          ),
+        );
         previous.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796612496976');
       } finally {
         previous.sqlite.close();
@@ -740,8 +749,11 @@ workflow:
           bindingRevision: 0,
         });
         expect(stored).toMatchObject({
-          refresh: { status: 'partial' },
-          models: [{ id: model, contextTokens: 4096 }],
+          refresh: { status: 'partial', coverage: 'inventory' },
+          models: [
+            { id: model, contextTokens: 4096 },
+            { id: observedModel, contextTokens: 512 },
+          ],
         });
         expect(typeof stored?.refresh.lastCompleteAt).toBe('number');
       } finally {

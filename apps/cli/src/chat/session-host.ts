@@ -96,13 +96,13 @@ import {
   missingKeyMessage,
   providerHasKey,
   providerModelAvailable,
-  bindSessionModelDeployment,
   reviewedModelSatisfiesChatCap,
   retainUnavailableProviders,
   unavailableProviderConnection,
   unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { bindSessionDestinations } from './session-model-plan.js';
 import { assembleToolEnv, clampChatTier, wiredToolIds } from '../engine/tool-host/assemble.js';
 import {
   createSessionConfinement,
@@ -1591,6 +1591,9 @@ function buildSessionRuntime(
       return effectTurnAllocator(id);
     },
     resolveProvider: providers.resolveProvider,
+    ...(providers.resolveModelEntry === undefined
+      ? {}
+      : { resolveModelEntry: providers.resolveModelEntry }),
     keyFor: providers.keyFor,
     // The durable effect journal (ADR-0080), FORWARDED rather than captured: it is attached later by the
     // persister, which owns `history.db`, so resolving at call time is what lets the session be built first.
@@ -2276,42 +2279,6 @@ function captureFallbackDestinations(
   return bindings;
 }
 
-function bindFallbackDestinations(
-  resolver: ProviderResolver,
-  agent: AgentDefinition,
-  bindings: readonly FallbackDestination[],
-): ProviderResolver {
-  const resolveProvider: ProviderResolver['resolveProvider'] = (provider, model, selected) => {
-    if (
-      (provider === agent.provider && model === agent.model) ||
-      !agent.fallback_chain?.some((entry) => entry.provider === provider && entry.model === model)
-    )
-      return resolver.resolveProvider(provider, model, selected);
-    if (provider === 'openai' || provider === 'deepseek') {
-      const expected = bindings.find(
-        (binding) => binding.kind === 'native' && binding.provider === provider,
-      );
-      const current = resolver.endpointSha256?.(provider);
-      if (
-        resolver.endpointSha256 !== undefined &&
-        (expected?.kind !== 'native' || current !== expected.endpointSha256)
-      )
-        return undefined;
-    } else if (!isBuiltInLlmProviderId(provider)) {
-      const expected = bindings.find(
-        (binding) =>
-          binding.kind === 'reviewed' &&
-          binding.deployment.provider === provider &&
-          binding.deployment.model === model,
-      );
-      if (expected?.kind !== 'reviewed') return undefined;
-      return resolver.resolveProvider(provider, model, expected.deployment);
-    }
-    return resolver.resolveProvider(provider, model, selected);
-  };
-  return { ...resolver, resolveProvider };
-}
-
 export async function buildChatSession(input: BuildChatSessionOptions): Promise<BuiltChatSession> {
   // Runtime/MCP callbacks retain host options. Never include the transient inputs in those options.
   const opts = { ...input };
@@ -2340,10 +2307,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   )
     throw new CliError('invalid_invocation', 'The selected model and reviewed route disagree.');
   const fallbacks = captureFallbackDestinations(agent, resolver);
-  const providers = bindSessionModelDeployment(
-    bindFallbackDestinations(resolver, agent, fallbacks),
-    deployment,
-  );
+  const providers = bindSessionDestinations(resolver, agent, fallbacks, deployment);
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
   assertPrintAgentMcpAdmission(opts, agent);
@@ -3005,8 +2969,10 @@ export async function buildResumedChatSession(
   )
     throw new CliError('invalid_invocation', 'The saved model and reviewed route disagree.');
   const workflowProviders = opts.providers ?? createProviderResolver();
-  const resolver = bindSessionModelDeployment(
-    bindFallbackDestinations(workflowProviders, agent, record.context.fallbackDestinations ?? []),
+  const resolver = bindSessionDestinations(
+    workflowProviders,
+    agent,
+    record.context.fallbackDestinations ?? [],
     deployment,
   );
   const unavailable =
@@ -3606,9 +3572,7 @@ function officialEndpointOf(deps: SessionDeps): (provider: ProviderId) => boolea
 function sessionContextWindow(agent: AgentDefinition, deps: SessionDeps): number | undefined {
   try {
     const native = isBuiltInLlmProviderId(agent.provider);
-    const provider = native
-      ? deps.resolveProvider(agent.provider)
-      : deps.resolveProvider(agent.provider, agent.model);
+    const provider = deps.resolveProvider(agent.provider, agent.model);
     if (provider === undefined || (native && provider.customEndpoint === true)) return undefined;
     const window = provider.contextLimit?.(agent.model);
     return window !== undefined && Number.isSafeInteger(window) && window > 0 ? window : undefined;

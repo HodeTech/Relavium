@@ -72,7 +72,7 @@ async function probeProvider(
   key: string,
   deps: ProviderProbeDeps,
 ): Promise<DoctorCheck> {
-  const provider = deps.resolver.resolveProvider(id);
+  const provider = deps.resolver.resolveProvider(id, KNOWN_PROVIDERS[id].starterModel);
   if (provider === undefined) {
     return failCheck(`provider:${id}`, providerDisplayName(id), 'no adapter');
   }
@@ -130,7 +130,7 @@ export async function runConsentedProviderChecks(
   const checks = targets.map((target): Promise<DoctorCheck> => {
     const id = target.providerId;
     const label = providerDisplayName(id);
-    const provider = deps.resolver.resolveProvider(id);
+    const provider = deps.resolver.resolveProvider(id, KNOWN_PROVIDERS[id].starterModel);
     // Read in the same synchronous step as the adapter above and the request below: what is checked is what the request is built from.
     if (providerEndpointOrigin(deps.resolver, id) !== target.origin)
       return Promise.resolve(failCheck(`provider:${id}`, label, ENDPOINT_CHANGED_DETAIL));

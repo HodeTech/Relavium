@@ -26,7 +26,6 @@ import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
 import {
   permitsPublishedRouteModel,
-  publishedRouteModelIds,
   readPublishedModelRoster,
   type PublishedModelRoster,
 } from '../engine/published-model-roster.js';
@@ -47,11 +46,8 @@ import {
   prepareReviewedProviderRegistry,
   readLocalConnectionInventory,
 } from './connection-inventory.js';
-import {
-  discoverApprovedProviderModels,
-  MAX_CONCURRENT_ACCOUNT_CHECKS,
-  recordReviewedProviderModels,
-} from './route-discovery.js';
+import { MAX_CONCURRENT_ACCOUNT_CHECKS } from './route-discovery.js';
+import { refreshReviewedProviderModels } from './reviewed-model-refresh.js';
 import { reviewedModelEffortTiers } from './route-adapter.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
@@ -577,32 +573,28 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         const connection = openReviewedRoute(options, directory, provider, route, 'discover', now);
         if (connection.credentialSource === 'environment')
           return { ...target, status: 'skipped-no-key' };
-        const checkedAt = now();
         if (staleOnly) {
-          const prior = createProviderObservationStore(db).load(projectRouteInspection(connection));
-          if (prior !== undefined && checkedAt - prior.refresh.checkedAt < 24 * 60 * 60 * 1000)
+          const checkedAt = now();
+          const prior = createProviderObservationStore(db).header(
+            projectRouteInspection(connection),
+          );
+          if (
+            prior !== undefined &&
+            checkedAt >= prior.checkedAt &&
+            checkedAt - prior.checkedAt < 24 * 60 * 60 * 1000
+          )
             return undefined;
         }
-        const ids = publishedRouteModelIds(
-          readPublishedModelRoster(db, directory, checkedAt),
-          provider,
-          route,
-          connection.routeKey,
+        const { result, superseded } = await refreshReviewedProviderModels(
+          db,
+          connection,
+          now,
+          signal,
+          work,
         );
-        const result = await discoverApprovedProviderModels(connection, signal, work, ids);
         signal.throwIfAborted();
+        if (superseded) return { ...target, status: 'superseded' };
         if (result.kind === 'unsupported') return { ...target, status: 'skipped-unsupported' };
-        if (
-          !recordReviewedProviderModels(
-            db,
-            connection,
-            result,
-            checkedAt,
-            signal,
-            Math.max(checkedAt, now()),
-          )
-        )
-          return { ...target, status: 'superseded' };
         if (result.kind === 'complete') return { ...target, status: 'refreshed' };
         return {
           ...target,

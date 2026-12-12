@@ -4,6 +4,7 @@ import { qualifiesForUsdChatCap, type ReviewedModelPrice } from '../providers/ro
 import {
   buildRunPlan,
   type RunPlan,
+  type ModelPlanResolver,
   type WorkflowDefinition,
   type WorkflowIssue,
 } from '@relavium/core';
@@ -66,6 +67,7 @@ export function reviewedModelSatisfiesChatCap(
 }
 
 export interface ProviderResolver {
+  readonly resolveModelEntry?: ModelPlanResolver;
   readonly resolveProvider: (
     id: ProviderId,
     model?: string,
@@ -101,7 +103,11 @@ export interface ProviderResolver {
   ) => ReviewedModelDeployment | undefined;
   readonly endpointCurrent?: (id: BuiltInProviderId) => boolean;
   readonly endpointSha256?: (id: BuiltInProviderId) => string | undefined;
-  readonly keyFor: (id: ProviderId) => string;
+  /** Discovery may sample the selected source in the very same lookup as the credential. */
+  readonly keyFor: (
+    id: ProviderId,
+    observeSource?: (source: ProviderKeySource['kind']) => void,
+  ) => string;
   /** Boolean-only per-lookup resolution; unexpected native faults propagate. */
   readonly hasKey?: (id: ProviderId) => boolean;
   /** Value-free observation. Sample on opening/key changes, never during rendering. */
@@ -803,6 +809,14 @@ export function retainUnavailableProviders(
   if (unavailable.size === 0) return resolver;
   return {
     ...resolver,
+    ...(resolver.resolveModelEntry === undefined
+      ? {}
+      : {
+          resolveModelEntry: (request: Parameters<ModelPlanResolver>[0]) =>
+            unavailable.has(JSON.stringify([request.entry.provider, request.entry.model]))
+              ? undefined
+              : resolver.resolveModelEntry?.(request),
+        }),
     resolveProvider: (provider, model, selected) =>
       unavailable.has(JSON.stringify([provider, model]))
         ? undefined
@@ -815,9 +829,7 @@ function eligiblePrimaryForKeyProbe(
   node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,
   resolver: ProviderResolver,
 ): boolean {
-  const provider = isBuiltInLlmProviderId(agent.provider)
-    ? resolver.resolveProvider(agent.provider)
-    : resolver.resolveProvider(agent.provider, node.model ?? agent.model);
+  const provider = resolver.resolveProvider(agent.provider, node.model ?? agent.model);
   if (provider === undefined) return false;
   // The shared capability gate always admits text-only output. An unknown model
   // or custom endpoint can still dispatch it and needs its primary credential.
@@ -1039,7 +1051,7 @@ export function createProviderResolver(
       isBuiltInLlmProviderId(id) ? endpointContexts[id] : 'Endpoint unavailable.',
     endpointBaseIdentity: (id) => (isBuiltInLlmProviderId(id) ? endpointBases[id] : undefined),
     discoveryBaseUrl: (id) => discoveryBases[id] ?? KNOWN_PROVIDERS[id].baseUrl,
-    keyFor: (id) => {
+    keyFor: (id, observeSource) => {
       if (isBuiltInLlmProviderId(id) && !endpointCurrent(id))
         throw new CliError(
           'invalid_invocation',
@@ -1053,6 +1065,7 @@ export function createProviderResolver(
           providerKeyAvailabilityMessage(id, result.observation, options.credentialSurface),
         );
       }
+      if (result.observation.status === 'usable') observeSource?.(result.observation.source.kind);
       return result.key;
     },
     hasKey: (id) => resolveKey(id).key !== undefined,

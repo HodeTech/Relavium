@@ -12,11 +12,17 @@ import { createProviderDraftStore, ProviderDraftStorageError } from '@relavium/d
 import {
   acceptedTiers,
   catalogModel,
+  collapseAliasDatedPinPairs,
+  evaluateModelOperation,
   toolProtocolRestriction,
   type ModelPricing,
   type ProviderId,
 } from '@relavium/llm';
-import { isBuiltInLlmProviderId, type BuiltInLlmProviderId } from '@relavium/shared';
+import {
+  isBuiltInLlmProviderId,
+  nativeProtocols,
+  type BuiltInLlmProviderId,
+} from '@relavium/shared';
 import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
@@ -40,7 +46,11 @@ import {
 import { CatalogWireError } from './signed-catalog/wire-json.js';
 
 type PublishedModel = NonNullable<ProviderDefinitionV1['models']>[number];
-type PublishedTariff = { readonly label: string; readonly effectiveFrom: string };
+type PublishedTariff = {
+  readonly label: string;
+  readonly unit: string;
+  readonly effectiveFrom: string;
+};
 
 export interface PublishedModelRoster {
   readonly hasToolQualification?: (deployment: string) => boolean;
@@ -166,6 +176,7 @@ export function readPublishedModelRoster(
             input?.per === 1_000_000 && output?.per === 1_000_000
               ? `${input.amount} / ${output.amount} ${rate.unit} per 1M · signed catalog`
               : `${rate.unit} schedule · signed catalog`,
+          unit: rate.unit,
           effectiveFrom: rate.effectiveFrom,
         };
       },
@@ -233,6 +244,7 @@ export function permitsPublishedRouteModel(
 }
 
 interface PublishedBuiltInInput {
+  readonly presentation?: 'picker' | 'inventory';
   readonly roster: PublishedModelRoster;
   readonly observations: readonly ModelCatalogListing[];
   readonly providerSlug: (id: string) => string;
@@ -243,10 +255,10 @@ interface PublishedBuiltInInput {
 }
 
 const NATIVE_WIRE = {
-  anthropic: { protocol: 'anthropic-messages', path: '/v1', auth: 'x-api-key' },
-  deepseek: { protocol: 'openai-chat', path: '', auth: 'bearer' },
-  gemini: { protocol: 'gemini', path: '/v1beta', auth: 'x-goog-api-key' },
-  openai: { protocol: 'openai-chat', path: '', auth: 'bearer' },
+  anthropic: { path: '/v1', auth: 'x-api-key' },
+  deepseek: { path: '', auth: 'bearer' },
+  gemini: { path: '/v1beta', auth: 'x-goog-api-key' },
+  openai: { path: '', auth: 'bearer' },
 } as const;
 
 export function nativeApiFacts(
@@ -254,7 +266,7 @@ export function nativeApiFacts(
   model: string,
   destination: 'official' | 'other' | 'unchecked',
 ) {
-  const { protocol } = NATIVE_WIRE[provider];
+  const protocol = nativeProtocols[provider];
   const nativeApi = {
     'openai-chat': 'Chat Completions',
     'anthropic-messages': 'Messages',
@@ -283,7 +295,11 @@ function nativePriceMatches(
   if (endpoint === undefined || (model.route ?? 'default') !== 'default') return false;
   const route = prepareProviderRouteReview(definition, 'default');
   const wire = NATIVE_WIRE[provider];
-  if (route === undefined || route.protocol !== wire.protocol || route.authMode !== wire.auth)
+  if (
+    route === undefined ||
+    route.protocol !== nativeProtocols[provider] ||
+    route.authMode !== wire.auth
+  )
     return false;
   const base = new URL(endpoint);
   const published = new URL(route.target);
@@ -307,11 +323,14 @@ export function projectPublishedBuiltInModels(
   }
 
   const entries: ModelPickerEntry[] = [];
+  let collapsePins = false;
   for (const definition of input.roster.definitions) {
     const provider = definition.id;
     if (!isBuiltInLlmProviderId(provider)) continue;
     const keyed = input.keyedProviders?.has(provider) ?? true;
     const endpoint = input.endpointBaseIdentity?.(provider);
+    if (provider === 'anthropic' && input.presentation === 'picker' && endpoint !== undefined)
+      collapsePins = true;
     const seen = new Set<string>();
     const models = definition.models ?? [];
     const nativeDefaults = new Set(
@@ -322,8 +341,7 @@ export function projectPublishedBuiltInModels(
       const identity = modelIdentity(provider, id);
       if (model.route !== undefined && model.route !== 'default' && nativeDefaults.has(id))
         continue;
-      if (seen.has(id) || hidden.has(identity) || isProviderModelRetired(model, input.now))
-        continue;
+      if (seen.has(id) || isProviderModelRetired(model, input.now)) continue;
       seen.add(id);
       const price = input.prices?.get(id);
       const override = price?.provider === provider ? price : undefined;
@@ -337,38 +355,68 @@ export function projectPublishedBuiltInModels(
       // named-only deployment cannot make an unrecognized model native-callable.
       const nativeSupported =
         model.kind === 'chat' && (nativeModel !== undefined || exactNativeRoute);
-      const output = model.limits?.max_output_tokens;
-      const nativeOutput = nativeModel?.maxOutputTokens;
-      const effectiveOutput =
-        output !== undefined && nativeOutput !== undefined && nativeOutput > 0
-          ? Math.min(output, nativeOutput)
-          : output;
-      const nativeTiers = acceptedTiers(provider, nativeModel?.reasoning);
       const observedAt = keyed ? seenAt.get(identity) : undefined;
-      const native = nativeApiFacts(
-        provider,
-        id,
+      const destination =
         input.endpointBaseIdentity === undefined
           ? 'unchecked'
           : endpoint === undefined
             ? 'other'
-            : 'official',
-      );
+            : 'official';
+      const native = nativeApiFacts(provider, id, destination);
+      const decision = evaluateModelOperation({
+        provider,
+        model,
+        route: 'default',
+        now: input.now,
+        consumer: 'chat',
+        installed: {
+          consumer: 'chat',
+          activation: 'existing',
+          protocol: nativeProtocols[provider],
+          qualified: nativeSupported,
+          effortTiers: [...acceptedTiers(provider, nativeModel?.reasoning)],
+          tools:
+            endpoint !== undefined && nativeModel?.requestCapabilities?.toolCall === false
+              ? false
+              : model.capabilities?.tools,
+          vision:
+            endpoint !== undefined && nativeModel?.requestCapabilities?.attachment === false
+              ? false
+              : model.capabilities?.vision,
+        },
+        target: {
+          kind: 'native',
+          destination,
+          context: nativeModel?.contextWindowTokens,
+          output: nativeModel?.maxOutputTokens,
+        },
+        connection: keyed ? 'connected' : 'missing',
+        prices:
+          override !== undefined
+            ? [{ kind: 'metered', selectable: true, unit: 'USD', source: 'operator' }]
+            : tariff === undefined
+              ? []
+              : [{ kind: 'metered', selectable: true, unit: tariff.unit, source: 'catalog' }],
+        requiresUsdRate: false,
+        requiresStreaming: false,
+      });
       const features = (['reasoning', 'tools', 'vision'] as const).filter(
-        (feature) =>
-          model.capabilities?.[feature] === true &&
-          !(feature === 'tools' && native.toolRestriction !== undefined),
+        (feature) => decision.capabilities[feature] === true,
       );
+      // This surface reports published bounds. An adapter ceiling alone must not
+      // manufacture a missing publication field, particularly for custom URLs.
+      const context =
+        model.limits?.context_tokens === undefined ? undefined : decision.limits.context;
+      const output =
+        model.limits?.max_output_tokens === undefined ? undefined : decision.limits.output;
       entries.push({
         modelId: id,
         provider,
         ...native,
         catalogRouteId: model.route ?? 'default',
         displayName: sanitizeUntrustedInline(model.name ?? id),
-        ...(model.limits?.context_tokens === undefined
-          ? {}
-          : { contextWindowTokens: model.limits.context_tokens }),
-        ...(effectiveOutput === undefined ? {} : { maxOutputTokens: effectiveOutput }),
+        ...(context === undefined ? {} : { contextWindowTokens: context }),
+        ...(output === undefined ? {} : { maxOutputTokens: output }),
         ...(override === undefined
           ? {
               effectiveRateLabel: tariff?.label ?? 'No verified catalog tariff for this connection',
@@ -376,33 +424,23 @@ export function projectPublishedBuiltInModels(
           : { pricing: override }),
         ...(tariff === undefined ? {} : { rateEffectiveFrom: tariff.effectiveFrom }),
         pricingSource: override !== undefined ? 'user' : tariff === undefined ? 'none' : 'catalog',
-        priceKnown: override !== undefined || tariff !== undefined,
+        priceKnown: decision.price.known,
         ...(model.capabilities?.prompt_cache === undefined
           ? {}
           : { promptCacheSupported: model.capabilities.prompt_cache }),
         ...(observedAt === undefined ? {} : { observedAt }),
-        available: keyed && nativeSupported,
+        available: decision.reason === undefined,
         ...(keyed ? {} : { unavailableReason: 'no-key' }),
         ...(nativeSupported ? {} : { connectionStatus: 'unsupported' }),
-        deprecated: model.status === 'deprecated',
+        deprecated: decision.lifecycle === 'deprecated',
         features,
-        effortTiers:
-          model.capabilities?.reasoning === true && model.reasoning !== undefined
-            ? [
-                ...acceptedTiers(provider, {
-                  ...(model.reasoning.effortValues === undefined
-                    ? {}
-                    : { effortValues: model.reasoning.effortValues }),
-                  ...(model.reasoning.toggle === undefined
-                    ? {}
-                    : { toggle: model.reasoning.toggle }),
-                }),
-              ].filter((tier) => nativeTiers.has(tier))
-            : [],
+        effortTiers: decision.controls.effortTiers,
       });
     }
   }
-  return entries;
+  // Removing a hidden rolling alias must not reveal its dated pin.
+  const rows = collapsePins ? collapseAliasDatedPinPairs(entries) : entries;
+  return rows.filter(({ provider, modelId }) => !hidden.has(modelIdentity(provider, modelId)));
 }
 
 function modelIdentity(provider: string, model: string): string {
