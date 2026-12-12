@@ -204,7 +204,7 @@ for (const separateEndpoint of [false, true])
       expect(beforeReceipt?.usageCoverage?.coverage).toEqual({
         unverified: false,
         pendingInvocations: 0,
-        unknownCalls: separateEndpoint ? 0 : 1,
+        unknownCalls: 1,
       });
       if (separateEndpoint) mediaRaw.resolve({ media: image, raw: {} });
       else raw.resolve(generated);
@@ -218,7 +218,8 @@ for (const separateEndpoint of [false, true])
       expect(afterReceipt?.usageCoverage?.coverage).toEqual({
         unverified: false,
         pendingInvocations: 0,
-        unknownCalls: 0,
+        // Only the inline response carries a usage receipt. Late media bytes prove no amount.
+        unknownCalls: separateEndpoint ? 1 : 0,
       });
       if (!separateEndpoint) expect(afterReceipt?.cumulativeCostMicrocents).toBeGreaterThan(0);
     } finally {
@@ -373,8 +374,10 @@ it('generative entry refusal releases proven pre-egress admission and escapes th
   expect(initialEvents.at(-1)?.type).toBe('run:completed');
   if (context === undefined) throw new Error('missing actual context');
   const events: NodeStreamEvent[] = [];
+  // Only the budget and continuation ports below are live after the capture run.
+  const { money: _ended, ...freshContext } = context;
   const fresh = {
-    ...context,
+    ...freshContext,
     signal: new AbortController().signal,
     emit: (event: NodeStreamEvent) => events.push(event),
     preEgress: () => admission,

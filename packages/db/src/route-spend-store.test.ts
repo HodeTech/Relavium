@@ -101,7 +101,12 @@ describe('route spending receipts', () => {
     withFile((left, right) => {
       const sessionId = 'this-chat';
       const scope = spendOwnerSha256({ kind: 'session', id: sessionId });
-      const input = { ownerScopeSha256: scope, now, basis: exampleBasis(), dispatchIntent: true };
+      const input = {
+        ownerScopeSha256: scope,
+        now,
+        basis: exampleBasis(),
+        dispatchIntent: true as const,
+      };
       left.reserve({ ...input, invocationId: id(1) });
       left.settle(id(1), now + 1, { kind: 'uncertain' });
       left.reserve({ ...input, invocationId: id(2) });
