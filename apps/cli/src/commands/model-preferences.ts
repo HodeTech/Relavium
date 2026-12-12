@@ -11,12 +11,13 @@ import {
   ProviderRouteIdSchema,
 } from '@relavium/shared/provider-definition';
 
+import { requiresVerifiedChatPricing } from '../config/resolve.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { projectModelKey } from '../config/project-model-default.js';
 import { prepareGlobalPreferences } from '../config/write.js';
 import { openLocalDb } from '../db/open.js';
 import { nativeToolRestriction, MODEL_WITHOUT_TOOLS } from '../engine/native-tool-availability.js';
-import { createProviderResolver } from '../engine/providers.js';
+import { createProviderResolver, reviewedModelSatisfiesChatCap } from '../engine/providers.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
@@ -175,6 +176,14 @@ async function changePreference(
           throw new CliError(
             'invalid_invocation',
             'Connect the model before setting it as the default.',
+          );
+        if (
+          requiresVerifiedChatPricing(config.config.chat) &&
+          !reviewedModelSatisfiesChatCap(providers, choice.deployment)
+        )
+          throw new ModelPreferenceRefusal(
+            'verified_price_required',
+            'The chat budget requires verified USD pricing. Review this route price or choose another model.',
           );
         if (isBuiltInLlmProviderId(choice.provider)) {
           const adapter = providers.resolveProvider(choice.provider, choice.modelId);

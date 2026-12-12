@@ -9,6 +9,7 @@ export class ModelPreferenceRefusal extends CliError {
     | 'invalid_preference'
     | 'route_not_declared'
     | 'provider_not_found'
+    | 'verified_price_required'
     | 'tools_unsupported';
   constructor(reason: ModelPreferenceRefusal['reason'], message: string) {
     super('invalid_invocation', message);

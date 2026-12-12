@@ -257,7 +257,7 @@ allow_operations = ["bind", "discover"]
         { mode: 0o600 },
       );
       const options = { bindingPolicy: policyFile };
-      async function enter(id: string, input: CommandInput) {
+      async function enter(id: string, input: CommandInput, configPath?: string) {
         const captured = captureIo({
           RELAVIUM_PROVIDER_BINDING_POLICY: policyFile,
           RELAVIUM_PROVIDER_MANAGED_FIXTURE_API_KEY: ambient,
@@ -268,7 +268,7 @@ allow_operations = ["bind", "discover"]
             cwd: workspace,
             json: true,
             color: false,
-            configPath: undefined,
+            configPath,
             verbosity: 'normal',
           },
         });
@@ -504,6 +504,8 @@ allow_operations = ["bind", "discover"]
       expect(requests).toHaveLength(2);
       expect(lease.finish).toHaveBeenLastCalledWith({ kind: 'unsent' });
 
+      const cappedConfig = join(workspace, 'capped.toml');
+      writeFileSync(cappedConfig, '[preferences]\nchat_max_cost_microcents = 1\n');
       const rateFile = join(workspace, 'route-price.json');
       writeFileSync(
         rateFile,
@@ -578,8 +580,6 @@ allow_operations = ["bind", "discover"]
         preferencesReader.sqlite.close();
       }
 
-      const cappedConfig = join(workspace, 'capped.toml');
-      writeFileSync(cappedConfig, '[preferences]\nchat_max_cost_microcents = 1\n');
       expect(
         await run('provider.probe', provider, { ...options, model }, cappedConfig),
       ).toMatchObject({
@@ -1079,6 +1079,18 @@ credit_cap = { provider = "${provider}", unit = "${creditUnit}", scale = 3, max_
         result: { status: 'ok', source: 'operator', unit: creditUnit },
       });
       const approvalWorkflow = readFileSync(workflowFile, 'utf8');
+      for (const scope of ['user', 'project']) {
+        const refused = await enter(
+          'models.default',
+          { positionals: [qualified], options: { route: 'default', scope } },
+          cappedConfig,
+        );
+        expect(refused.code).toBe(2);
+        expect(JSON.parse(refused.diagnostic)).toMatchObject({
+          status: 'refused',
+          reason: 'verified_price_required',
+        });
+      }
       for (const maximum of [4000, 4500]) {
         writeFileSync(
           workflowFile,
