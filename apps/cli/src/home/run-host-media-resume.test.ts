@@ -268,7 +268,21 @@ function jobProvider(
     },
   };
   return {
-    providers: { resolveProvider: () => provider, keyFor: () => 'sk-test' },
+    providers: {
+      resolveProvider: () => provider,
+      keyFor: () => 'sk-test',
+      bindMediaJobStatus: (_, job) => {
+        if (
+          job.provider !== provider.id ||
+          job.model !== 'gen-model' ||
+          !Array.from({ length: generated }, (_, i) => 'job-' + String(i + 1)).includes(job.jobId)
+        )
+          return undefined;
+        return (signal) =>
+          provider.pollMediaJob?.(job.jobId, 'sk-test', signal) ??
+          Promise.reject(new Error('no original status reader'));
+      },
+    },
     generated: () => generated,
     polled: () => polled,
   };
@@ -406,7 +420,7 @@ describe('a run parked on a media job alone is continued with no decision', () =
         model: 'gen-model',
         invocation: {
           producerId: 'leg',
-          ordinal: 1,
+          ordinal: 2,
           dispatchId: 'attempt',
           round: 0,
           chainAttempt: 1,
@@ -435,6 +449,28 @@ describe('a run parked on a media job alone is continued with no decision', () =
     },
     RESUMED_LEG_MS,
   );
+
+  it('parks an ordinary job before a replacement provider can resolve its key or poll', async () => {
+    const original = jobProvider([DONE]);
+    const runId = await park(rig(original), MEDIA_ONLY, 'original.relavium.yaml');
+    const history = eventsOf(runId);
+    const replacement = jobProvider([DONE]);
+    const key = vi.spyOn(replacement.providers, 'keyFor');
+    const resolve = vi.spyOn(replacement.providers, 'resolveProvider');
+    const next = rig(replacement);
+    const result = await next.host.resume({ kind: 'media', runId });
+    expect(result).toMatchObject({
+      kind: 'refused',
+      message:
+        'This run remains parked. Verify the original provider account and job status before starting a new run.',
+    });
+    expect(next.builds).not.toHaveBeenCalled();
+    expect(key).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(replacement.polled()).toEqual([]);
+    expect(runStatus(runId)).toBe('paused');
+    expect(eventsOf(runId)).toEqual(history);
+  });
 
   it(
     're-attaches the parked job by its recorded id, never submits it again, and ends completed under an owner that retires',

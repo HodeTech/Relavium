@@ -37,6 +37,8 @@ export function createUsageAccumulator(): UsageAccumulator {
       if (
         'nodeId' in event &&
         (event.type === 'node:started' ||
+          event.type === 'node:completed' ||
+          event.type === 'media_job:submitted' ||
           event.type === 'cost:usage_pending' ||
           event.type === 'cost:usage_disposition' ||
           event.type === 'cost:attempt_settled')

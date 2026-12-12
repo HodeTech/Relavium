@@ -376,6 +376,30 @@ export async function resumeRun(
   const disposition = decideResume(parked, request, ctx);
   if (disposition.kind === 'settled') return disposition;
 
+  // Unmarked CLI history identifies the job, but cannot prove the account.
+  // Check before secret prompts, provider setup and opening any tool server.
+  // Core repeats the binding against the actual checkpoint under the lease.
+  for (const job of parked.checkpoint.pendingMediaJobs) {
+    const { units, acceptedCostMicrocents } = job;
+    try {
+      if (
+        units !== undefined &&
+        acceptedCostMicrocents !== undefined &&
+        typeof deps.providers?.bindMediaJobStatus?.(
+          runId,
+          Object.freeze({ ...job, units, acceptedCostMicrocents }),
+        ) === 'function'
+      )
+        continue;
+    } catch {
+      // A host proof failure has the same safe remedy as an absent reader.
+    }
+    throw new CliError(
+      'invalid_invocation',
+      'This run remains parked. Verify the original provider account and job status before starting a new run.',
+    );
+  }
+
   // From here on a request either decides one gate (`answer` is set) or continues the media park (it is not): everything below that is
   // about a gate, a decision or a budget approval is asked of `answer` alone, so a media continue passes none of it and adds none of it.
   const { answer } = disposition;

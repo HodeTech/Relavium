@@ -73,6 +73,10 @@ export function reviewedModelSatisfiesChatCap(
 }
 
 export interface ProviderResolver {
+  /** Only an owner with immutable submission and account evidence may supply this. */
+  readonly bindMediaJobStatus?: NonNullable<
+    import('@relavium/core').AgentRunnerDeps['bindMediaJobStatus']
+  >;
   /** A reviewed selection is supplied only by the local host for this occurrence. */
   readonly resolveModelEntry?: (
     request: Parameters<ModelPlanResolver>[0] & { readonly selected?: ReviewedModelDeployment },

@@ -196,6 +196,9 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   const mediaStore = host.mediaStore;
   const agent: AgentRunnerDeps = {
     resolveProvider: providers.resolveProvider,
+    ...(providers.bindMediaJobStatus === undefined
+      ? {}
+      : { bindMediaJobStatus: providers.bindMediaJobStatus }),
     ...(providers.resolveModelEntry === undefined
       ? {}
       : { resolveModelEntry: providers.resolveModelEntry }),

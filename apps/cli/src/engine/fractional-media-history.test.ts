@@ -265,7 +265,7 @@ async function runMedia(finish: Finish) {
           event.type,
         ),
       ),
-    ).toEqual([]);
+    ).toMatchObject([{ type: 'cost:usage_pending', mediaSubmission: true }]);
     projection.flush();
     expect(projection.getSnapshot().state).toMatchObject({
       cumulativeCostMicrocents: CHARGE,
@@ -296,7 +296,8 @@ async function runMedia(finish: Finish) {
         outputTokens: 0,
         costMicrocents: CHARGE,
         cumulativeCostMicrocents: CHARGE,
-        usageCoverage: completeCoverage,
+        // A synchronous cost update precedes acknowledgement of the durable node completion.
+        usageCoverage: { ...completeCoverage, pendingInvocations: finish === 'sync-sdk' ? 1 : 0 },
         cumulativeUnpricedCalls: 0,
       },
     ]);
