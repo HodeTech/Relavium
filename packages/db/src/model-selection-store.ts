@@ -125,9 +125,21 @@ function legacySession(db: Db | TxDb, ownerId: string) {
     .from(agentSessions)
     .where(and(eq(agentSessions.id, ownerId), isNull(agentSessions.deletedAt)))
     .get();
-  if (row === undefined || row.agentSnapshot === null || row.status === 'active')
+  if (
+    row === undefined ||
+    row.agentSnapshot === null ||
+    !['idle', 'ended', 'exported'].includes(row.status)
+  )
     throw new ModelSelectionError('unavailable');
   return row;
+}
+
+function sameSnapshot(stored: string, agent: unknown): boolean {
+  try {
+    return canonicalJson(JSON.parse(stored)) === canonicalJson(agent);
+  } catch {
+    throw new ModelSelectionError('invalid');
+  }
 }
 
 /** Storage mechanism only. Product writers remain off until each consumer is qualified. */
@@ -148,8 +160,7 @@ export function createModelSelectionStore(db: Db) {
         if (
           snapshotToken(tx, original) !== token ||
           original.agentSnapshot === null ||
-          canonicalJson(JSON.parse(original.agentSnapshot) as unknown) !==
-            canonicalJson(selection.agent)
+          !sameSnapshot(original.agentSnapshot, selection.agent)
         )
           throw new ModelSelectionError('stale');
         const owner = { scope: 'session', ownerId: sessionId } as const;

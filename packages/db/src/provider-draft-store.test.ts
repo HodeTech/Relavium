@@ -86,6 +86,33 @@ describe('provider draft registry', () => {
     });
   });
 
+  it('keeps the older ownership bit restrictive until a fresh reviewed revision', async () => {
+    await withRegistry(async (left, right) => {
+      const first = createProviderDraftStore(left.db, now);
+      const reopened = createProviderDraftStore(right.db, now);
+      first.stage(proposal);
+      left.sqlite.exec(
+        'DELETE FROM provider_draft_origins; UPDATE provider_definition_drafts SET catalog_managed=1',
+      );
+      const snapshot = reopened.inspect(proposal.id);
+      expect(snapshot).toMatchObject({
+        catalogConflict: true,
+        draft: { origin: 'legacy', catalogManaged: true },
+      });
+      if (!snapshot) throw new Error('Missing draft');
+      expect(first.stage(proposal, { catalogManaged: true })).toEqual({ kind: 'conflict' });
+      expect(first.stage(proposal)).toEqual({ kind: 'conflict' });
+      expect(
+        await first.replace(proposal, snapshot.draft, {
+          catalogManaged: true,
+          verifyRegistry: () => true,
+        }),
+      ).toMatchObject({ kind: 'updated', draft: { revision: 2, origin: 'catalog' } });
+      expect(reopened.inspect(proposal.id)?.catalogConflict).toBeUndefined();
+      expect(reopened.get(proposal.id)?.origin).toBe('catalog');
+    });
+  });
+
   it('can inspect a registry before the catalog provenance migration runs', async () => {
     await withRegistry((left, right) => {
       const writer = createProviderDraftStore(left.db, now);

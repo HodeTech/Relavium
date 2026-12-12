@@ -153,12 +153,7 @@ function readDraft(row: DraftRow): ProviderDraft {
     // An older catalog installer can set the legacy bit when a name collides.
     // An exact, revision-bound origin always wins over that bit.
     catalogManaged: row.origin === 'catalog' || (row.origin !== 'operator' && row.catalogManaged),
-    origin:
-      row.origin === 'operator'
-        ? 'operator'
-        : row.origin === 'catalog' || row.catalogManaged
-          ? 'catalog'
-          : 'legacy',
+    origin: row.origin === 'operator' || row.origin === 'catalog' ? row.origin : 'legacy',
   };
 }
 
@@ -461,7 +456,8 @@ export function inspectProviderDraftSnapshot(
     : undefined;
   return {
     draft,
-    ...(!draft.catalogManaged && hasCatalogProviderScope(db, provider)
+    ...(draft.origin !== 'catalog' &&
+    (draft.catalogManaged || hasCatalogProviderScope(db, provider))
       ? { catalogConflict: true as const }
       : {}),
     lifecycle: providerLifecycle(db, provider),
@@ -582,7 +578,11 @@ function prepareDraftWrite(
         if (legacy !== undefined) return { kind: 'legacy_provider' };
         if (existing !== undefined) {
           const draft = readDraft(existing);
-          if (draft.catalogManaged !== catalogManaged) return { kind: 'conflict' };
+          // Before 0052 a signed name match alone could set the management bit.
+          // Re-review through an explicit revision change, even for identical bytes.
+          const reviewLegacy = catalogManaged && draft.origin === 'legacy';
+          if (draft.catalogManaged !== catalogManaged || (reviewLegacy && expected === undefined))
+            return { kind: 'conflict' };
           const lifecycle = providerLifecycle(tx, providerId);
           if (
             reconnect === undefined
@@ -596,7 +596,11 @@ function prepareDraftWrite(
               expected.definitionSha256 !== draft.definitionSha256)
           )
             return { kind: 'conflict' };
-          if (reconnect === undefined && existing.definitionJson === definitionJson) {
+          if (
+            !reviewLegacy &&
+            reconnect === undefined &&
+            existing.definitionJson === definitionJson
+          ) {
             return { kind: 'unchanged', draft };
           }
           if (expected === undefined) return { kind: 'conflict' };

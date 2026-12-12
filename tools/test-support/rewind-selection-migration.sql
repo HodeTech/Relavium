@@ -1,4 +1,8 @@
--- Test-only reset for historical schema fixtures before replaying migrations 0052 and 0053.
+-- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0054.
+DROP TRIGGER IF EXISTS native_keychain_inventory_insert;
+DROP TRIGGER IF EXISTS native_keychain_inventory_update;
+DROP TRIGGER IF EXISTS native_keychain_inventory_retire;
+DROP TABLE IF EXISTS native_keychain_discovery;
 DROP TRIGGER IF EXISTS llm_providers_native_binding_revision;
 ALTER TABLE llm_providers DROP COLUMN native_binding_revision;
 DROP TRIGGER IF EXISTS provider_discovery_refreshes_admission_insert;

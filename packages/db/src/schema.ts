@@ -122,6 +122,27 @@ export const llmProviders = sqliteTable(
   ],
 );
 
+/** Positive native inventory is durable only for the registered OS keychain binding. */
+export const nativeKeychainDiscovery = sqliteTable(
+  'native_keychain_discovery',
+  {
+    providerId: text('provider_id')
+      .primaryKey()
+      .notNull()
+      .references(() => llmProviders.id),
+    bindingRevision: integer('binding_revision').notNull(),
+    lastStarted: integer('last_started').notNull(),
+    lastComplete: integer('last_complete').notNull(),
+    checkedAt: epochMs('checked_at'),
+  },
+  (t) => [
+    check(
+      'native_keychain_discovery_order',
+      sql`${t.bindingRevision} BETWEEN 1 AND 9007199254740991 AND ${t.lastStarted} BETWEEN 1 AND 9007199254740991 AND ${t.lastComplete} BETWEEN 0 AND ${t.lastStarted} AND (${t.checkedAt} IS NULL OR ${t.lastComplete} > 0)`,
+    ),
+  ],
+);
+
 /** Imported proposals have their own namespace and carry no connection authority. */
 export const providerDefinitionDrafts = sqliteTable(
   'provider_definition_drafts',

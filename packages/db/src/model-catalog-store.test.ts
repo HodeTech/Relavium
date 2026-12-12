@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +16,49 @@ import { createProviderStore, type ProviderStore } from './provider-store.js';
 import { modelCatalog } from './schema.js';
 
 const TS_MS = new Date('2026-06-25T12:00:00.000Z').getTime();
+
+it('orders independent connections across restart and permits an earlier success after a later failed check', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'relavium-discovery-'));
+  const path = join(directory, 'history.db');
+  const deps = { now: () => TS_MS, uuid: randomUUID };
+  const first = createClient(path);
+  try {
+    runMigrations(first.db);
+    const providers = createProviderStore(first.db, deps);
+    const { id } = providers.upsert({
+      name: 'openai',
+      displayName: 'OpenAI',
+      baseUrl: 'https://api.openai.com/v1',
+    });
+    providers.setKeychainRef('openai', 'openai:default');
+    const a = createModelCatalogStore(first.db, deps);
+    expect(a.startKeychainDiscovery(id, 1)).toBe(1);
+    const second = createClient(path);
+    try {
+      const b = createModelCatalogStore(second.db, deps);
+      expect(b.startKeychainDiscovery(id, 1)).toBe(2);
+      expect(b.publishKeychainDiscovery(id, 1, 2, [], TS_MS)).toBeDefined();
+      expect(a.publishKeychainDiscovery(id, 1, 1, [], TS_MS + 1)).toBeUndefined();
+    } finally {
+      second.sqlite.close();
+    }
+    first.sqlite.close();
+    const reopened = createClient(path);
+    try {
+      const next = createModelCatalogStore(reopened.db, deps);
+      expect(next.keychainCheckedAt(id, 1)).toBe(TS_MS);
+      expect(next.startKeychainDiscovery(id, 1)).toBe(3);
+      expect(next.startKeychainDiscovery(id, 1)).toBe(4);
+      expect(next.publishKeychainDiscovery(id, 1, 3, [], TS_MS - 1)).toBeDefined();
+      expect(next.keychainCheckedAt(id, 1)).toBe(TS_MS - 1);
+    } finally {
+      reopened.sqlite.close();
+    }
+  } finally {
+    if (first.sqlite.open) first.sqlite.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 describe('createModelCatalogStore (2.S — media routing + load-check reader)', () => {
   let client: DbClient;
@@ -42,6 +89,51 @@ describe('createModelCatalogStore (2.S — media routing + load-check reader)', 
   afterEach(() => {
     vi.restoreAllMocks();
     client.sqlite.close();
+  });
+
+  it('binds ordered publication to the saved key and rejects replay after replacement or a legacy write', () => {
+    expect(store.startKeychainDiscovery(providerId, 1)).toBeUndefined();
+    providerStore.setKeychainRef('openai', 'openai:default');
+    const rows = [{ modelId: 'newer', displayName: 'Newer' }];
+    const bindings = new Map([[providerId, 1]]);
+    expect(store.startKeychainDiscovery(providerId, 1)).toBe(1);
+    expect(store.startKeychainDiscovery(providerId, 1)).toBe(2);
+    expect(store.publishKeychainDiscovery(providerId, 1, 2, rows, TS_MS)?.added).toBe(1);
+    expect(store.publishKeychainDiscovery(providerId, 1, 1, [], TS_MS)).toBeUndefined();
+    expect(store.listForBindings(bindings)).toMatchObject([{ modelId: 'newer' }]);
+    expect(store.listForBindings(new Map())).toEqual([]);
+    expect(store.keychainCheckedAt(providerId, 1)).toBe(TS_MS);
+    store.replaceProviderModels(providerId, [{ modelId: 'legacy', displayName: 'Legacy' }], TS_MS);
+    expect(store.listForBindings(bindings)).toEqual([]);
+    expect(store.keychainCheckedAt(providerId, 1)).toBeUndefined();
+    expect(store.startKeychainDiscovery(providerId, 1)).toBe(3);
+    providerStore.setKeychainRef('openai', 'openai:default');
+    expect(store.publishKeychainDiscovery(providerId, 1, 3, rows, TS_MS)).toBeUndefined();
+    expect(store.startKeychainDiscovery(providerId, 2)).toBe(4);
+    expect(store.publishKeychainDiscovery(providerId, 2, 4, rows, TS_MS)?.updated).toBe(1);
+    expect(store.listForBindings(bindings)).toEqual([]);
+    expect(store.listForBindings(new Map([[providerId, 2]]))).toMatchObject([{ modelId: 'newer' }]);
+  });
+
+  it('keeps the previous inventory, price and history identity through a failed ordered publication', () => {
+    providerStore.setKeychainRef('openai', 'openai:default');
+    const rows = [{ modelId: 'current', displayName: 'Current' }];
+    store.upsert({ providerId, modelId: 'priced', source: 'user', inputCostPerMtokMicrocents: 5 });
+    store.startKeychainDiscovery(providerId, 1);
+    store.publishKeychainDiscovery(providerId, 1, 1, rows, TS_MS);
+    const id = store.catalogIdByModelId('current');
+    expect(id).toBeDefined();
+    store.startKeychainDiscovery(providerId, 1);
+    client.sqlite.exec(
+      "CREATE TRIGGER refuse_marker BEFORE UPDATE OF last_complete ON native_keychain_discovery BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    expect(() => store.publishKeychainDiscovery(providerId, 1, 2, [], TS_MS + 1)).toThrow();
+    expect(store.keychainCheckedAt(providerId, 1)).toBe(TS_MS);
+    expect(store.listForBindings(new Map([[providerId, 1]]))).toMatchObject([
+      { modelId: 'current' },
+      { modelId: 'priced', inputCostPerMtokMicrocents: 5 },
+    ]);
+    expect(store.catalogIdByModelId('current')).toBe(id);
   });
 
   it('derives tokenRatesStated from the presence of both rates, so no caller can forget it', () => {
