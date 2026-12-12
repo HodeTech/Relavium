@@ -954,6 +954,7 @@ export const CostCoverageStartedEventSchema = UsageCoverageStartedPayloadSchema.
 }).strict();
 export const CostUsagePendingEventSchema = UsagePendingPayloadSchema.extend({
   type: z.literal('cost:usage_pending'),
+  mediaSubmission: z.literal(true).optional(),
   ...dualBase,
   nodeId: nonEmptyString,
 }).strict();

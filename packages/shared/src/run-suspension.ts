@@ -512,7 +512,9 @@ export class RunSuspensionReducer {
     const { runId } = event;
     if (runId === undefined) return;
     if (
-      event.type === 'node:completed' &&
+      (event.type === 'node:completed' ||
+        event.type === 'node:failed' ||
+        event.type === 'node:skipped') &&
       this.#media.get(runId)?.has(event.nodeId) &&
       (this.#unfinished.get(runId)?.size ?? 0) > 0
     )
