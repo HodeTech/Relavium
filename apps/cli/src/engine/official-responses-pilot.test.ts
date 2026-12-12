@@ -1,130 +1,46 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { it, expect, vi } from 'vitest';
 import {
-  AgentSession,
-  createAbortController,
-  createToolRegistry,
-  noRequestContext,
-  reconstructSessionState,
-  createSessionEventSink,
-  RunEventBus,
-  type ToolDef,
-} from '@relavium/core';
-import {
-  createClient,
-  runMigrations,
   createModelSelectionStore,
   createSessionStore,
-  createSessionUsageStore,
-  createEffectJournalStore,
-  createEffectJournalPort,
-  type Db,
+  createModelDiagnosticStore,
 } from '@relavium/db';
-import {
-  AgentSchema,
-  SessionContextSchema,
-  modelPlanEntries,
-  type RunOrSessionEvent,
-} from '@relavium/shared';
 import { defaultProviders } from '@relavium/llm';
+import type { ResponsesPilot } from '@relavium/llm/adapters';
+import { modelPlanEntries } from '@relavium/shared';
+import {
+  choose,
+  refreshBeforeEnter,
+  checkStarter,
+} from './official-responses-pilot-selection.test-support.js';
+import { deferred } from '../popups/models.test-support.js';
 import { bundledProviderSetup } from './signed-catalog/setup-proposals.js';
 import { openResponsesPilot, responsesPilotChoice } from './official-responses-pilot.js';
+import {
+  agentFor,
+  attempts,
+  events,
+  history,
+  now,
+  opaque,
+  owner,
+  save,
+  sessionId,
+  setup,
+  start,
+  starter,
+  terra,
+} from './official-responses-pilot.test-support.js';
 
-const sessionId = 'wire-pilot';
-const context = SessionContextSchema.parse({ workingDir: '/offline', fsScopeTier: 'sandboxed' });
-const stamp = '2026-12-12T00:00:00.000Z';
-const now = () => Date.parse(stamp);
 const bindingRevision = 'e'.repeat(64);
-const agentFor = (model: string) =>
-  AgentSchema.parse({
-    id: 'test',
-    provider: 'openai',
-    system_prompt: 'Test',
-    tools: ['echo'],
-    model,
-    max_tokens: 64,
-  });
-const starter = 'gpt-5.4-mini';
-const terra = 'gpt-6.1-terra';
-const opaque = 'pilot-encrypted-content';
-const item = {
-  type: 'function_call',
-  id: 'fc_1',
-  call_id: 'call_1',
-  name: 'echo',
-  arguments: '{}',
-};
-const message = (text: string) => ({ type: 'message', content: [{ type: 'output_text', text }] });
-function events(model: string, call = false) {
-  const response = {
-    id: 'resp_1',
-    model,
-    status: 'completed',
-    usage: {
-      input_tokens: 16,
-      input_tokens_details: { cached_tokens: 0 },
-      output_tokens: 4,
-      output_tokens_details: { reasoning_tokens: 1 },
-      total_tokens: 20,
-    },
-    output: call
-      ? [
-          message('first'),
-          { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: opaque },
-          item,
-        ]
-      : [message('done')],
-  };
-  const frames = [
-    { type: 'response.created', response: { id: response.id } },
-    ...(call
-      ? [
-          { type: 'response.output_item.added', output_index: 2, item: { ...item, arguments: '' } },
-          {
-            type: 'response.function_call_arguments.done',
-            output_index: 2,
-            item_id: item.id,
-            arguments: item.arguments,
-          },
-          { type: 'response.output_item.done', output_index: 2, item },
-        ]
-      : []),
-    { type: 'response.completed', response },
-  ];
-  return new Response(
-    frames
-      .map(
-        (frame, sequence_number) =>
-          'data: ' + JSON.stringify({ ...frame, sequence_number }) + '\r\n\r\n',
-      )
-      .join(''),
-    { headers: { 'content-type': 'text/event-stream' } },
-  );
-}
-function persist(db: Db, model: string, mode: 'authored' | 'text-only') {
-  const agent = agentFor(model);
-  const selection = responsesPilotChoice(agent, mode, now());
-  if (!selection) throw new Error('Expected a reviewed pilot row');
-  createSessionUsageStore(db).createFreshSession(
-    {
-      id: sessionId,
-      agentSlug: agent.id,
-      agentSnapshot: agent,
-      createdAt: stamp,
-      context,
-    },
-    selection,
-  );
-  return { agent, selection };
-}
 
 it('qualifies each exact packaged occurrence independently and keeps the live default on chat', () => {
   expect(defaultProviders().openai.officialProtocol).toBe('openai-chat');
   const rows = bundledProviderSetup('openai')?.models ?? [];
   expect(
-    rows.map((row) => [row.id, !!responsesPilotChoice(agentFor(row.id), 'authored', now())]),
+    rows.map((row) => [
+      row.id,
+      !!responsesPilotChoice(agentFor(row.id), 'authored', now(), bindingRevision),
+    ]),
   ).toEqual([
     [starter, true],
     ['gpt-5.5', false],
@@ -140,205 +56,304 @@ it('qualifies each exact packaged occurrence independently and keeps the live de
     ['gpt-6.2-sol', false],
   ]);
   expect(
-    responsesPilotChoice({ ...agentFor(starter), max_tokens: 1 }, 'authored', now()),
+    responsesPilotChoice(
+      { ...agentFor(starter), max_tokens: 1 },
+      'authored',
+      now(),
+      bindingRevision,
+    ),
   ).toBeUndefined();
   expect(
-    responsesPilotChoice({ ...agentFor(starter), provider: 'deepseek' }, 'authored', now()),
+    responsesPilotChoice(
+      { ...agentFor(starter), provider: 'deepseek' },
+      'authored',
+      now(),
+      bindingRevision,
+    ),
   ).toBeUndefined();
 });
 
-it.each([starter, terra])(
-  'binds %s once, streams a real tool loop and reopens exact receipts',
-  async (model) => {
-    const dir = mkdtempSync(join(tmpdir(), 'responses-'));
-    const path = join(dir, 'history.db');
-    let client = createClient(path);
-    try {
-      runMigrations(client.db);
-      const { agent, selection } = persist(client.db, model, 'authored');
-      const bodies: string[] = [];
-      const signals: AbortSignal[] = [];
-      const effect = vi.fn(() => Promise.resolve('result'));
-      const tool: ToolDef = {
-        id: 'echo',
-        source: 'builtin',
-        description: 'Test the tool loop',
-        llmVisibleParams: { type: 'object' },
-        parseArgs: (v) => v,
-        policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
-        effect: () => 1,
-        dispatch: effect,
-      };
-      const rows: RunOrSessionEvent[] = [];
-      const bus = new RunEventBus({ now: () => stamp });
-      bus.subscribe((event) => rows.push(event));
-      const make = () => {
-        const db = client.db;
-        const pilot = openResponsesPilot({
-          db,
-          sessionId,
-          agent,
-          now,
-          current: () => true,
-          bindingRevision,
-          exchange: (url, body, signal) => {
-            expect(url).toBe('https://api.openai.com/v1/responses');
-            bodies.push(body);
-            signals.push(signal);
-            return Promise.resolve(events(model, bodies.length === 1));
-          },
+it.each([
+  [starter, 'picker'],
+  [starter, 'shell'],
+  [terra, 'picker'],
+  [terra, 'shell'],
+] as const)(
+  'streams %s via %s through a tool loop, cancels in flight and resumes from disk',
+  async (model, surface) => {
+    const home = setup();
+    const { db } = home;
+    const selection = choose(home, model, surface, 'authored');
+    const bodies: string[] = [];
+    const requests: string[] = [];
+    const entered = deferred<AbortSignal>();
+    const exchange = vi.fn((url: string, body: string, signal: AbortSignal) => {
+      requests.push(url);
+      bodies.push(body);
+      if (bodies.length === 4) {
+        entered.resolve(signal);
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('Pilot cancelled')), {
+            once: true,
+          });
         });
-        if (!pilot) throw new Error('Expected a matched plan');
-        const store = createEffectJournalStore(db, {
-          uuid: () => globalThis.crypto.randomUUID(),
-          now,
-        });
-        return {
-          sessionId,
-          agentRef: agent.id,
-          agent: pilot.agent,
-          context,
-          deps: {
-            resolveProvider: () => {
-              throw new Error('A named choice must not use legacy resolution');
-            },
-            resolveModelEntry: pilot.resolveModelEntry,
-            keyFor: () => Promise.resolve(''),
-            sleep: () => Promise.resolve(),
-            newAbortController: createAbortController,
-            tools: [tool],
-            registry: createToolRegistry({ tools: [tool], host: {} }),
-            requestContext: noRequestContext,
-            money: pilot.money,
-            reserveEffectTurnKey: pilot.reserveEffectTurnKey,
-            effects: (correlation: Parameters<typeof createEffectJournalPort>[1]) =>
-              createEffectJournalPort(store, correlation, {
-                providerAttempt: 1,
-                toolCallId: 'fallback',
-              }),
-            emit: createSessionEventSink(bus, sessionId),
-            autoCompact: false,
-          },
-        };
-      };
-      const session = new AgentSession(make());
-      session.start();
-      await session.sendMessage('ping');
-      session.cancel();
-      expect(bodies, JSON.stringify(rows.slice(-4))).toHaveLength(2);
-      expect(signals[0]).not.toBe(signals[1]);
-      expect(effect).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(bodies[0] ?? '')).toMatchObject({
-        model,
-        stream: true,
-        store: false,
-        max_output_tokens: 64,
-        include: ['reasoning.encrypted_content'],
-      });
-      expect(JSON.parse(bodies[1] ?? '')).toMatchObject({
-        input: [
-          { role: 'user', content: 'ping' },
-          { role: 'assistant', content: 'first' },
-          { type: 'reasoning', id: 'rs_1', encrypted_content: opaque },
-          { type: 'function_call', call_id: 'call_1' },
-          { type: 'function_call_output', call_id: 'call_1' },
-        ],
-      });
-      expect(JSON.stringify(rows)).not.toContain(opaque);
-      expect(client.sqlite.serialize().includes(Buffer.from(opaque))).toBe(false);
-      const sessions = createSessionStore(client.db);
-      sessions.writeTurn({
-        selectionRevision: 1,
-        messages: (['user', 'assistant'] as const).map((role, sequenceNumber) => ({
-          message: {
-            id: String(sequenceNumber),
-            role,
-            sessionId,
-            sequenceNumber,
-            timestamp: stamp,
-            content: [{ type: 'text', text: role === 'user' ? 'ping' : 'done' }],
-          },
-        })),
-      });
-      client.sqlite.close();
-      client = createClient(path);
-      const history = createSessionStore(client.db).loadFull(sessionId);
-      if (!history) throw new Error('Missing saved history');
-      const attempts = createModelSelectionStore(client.db).recentAttempts(sessionId);
-      expect(attempts).toHaveLength(2);
-      for (const attempt of attempts) {
-        expect(attempt).toMatchObject({
-          state: 'complete',
-          model,
-          slot: 0,
-          selectionRevision: 1,
-          priced: true,
+      }
+      return Promise.resolve(
+        events(model, bodies.length === 2, bodies.length === 1 ? 'hello' : 'done'),
+      );
+    });
+    const chat = start(db, exchange);
+    await chat.send('ping');
+    await chat.send('use echo');
+    expect(bodies, JSON.stringify(chat.rows.slice(-4))).toHaveLength(3);
+    expect(chat.effect).toHaveBeenCalledTimes(1);
+    expect(exchange.mock.calls[1]?.[2]).not.toBe(exchange.mock.calls[2]?.[2]);
+    const task = chat.send('cancel this');
+    const signal = await entered.promise;
+    expect(attempts(db)[0]).toMatchObject({ state: 'pending', model, ordinal: 4 });
+    expect(signal.aborted).toBe(false);
+    chat.session.cancel();
+    await task;
+    expect(signal.aborted).toBe(true);
+    chat.close();
+    expect(JSON.stringify(chat.rows)).not.toContain(opaque);
+    expect(home.contains(opaque)).toBe(false);
+    const reopened = home.reopen();
+    const stored = history(reopened);
+    expect(stored.session).toMatchObject({
+      status: 'ended',
+      totalCostMicrocents: model === starter ? 9000 : 10800,
+    });
+    expect(stored.messages.map((m) => [m.role, m.content])).toEqual([
+      ['user', [{ type: 'text', text: 'ping' }]],
+      ['assistant', [{ type: 'text', text: 'hello' }]],
+      ['user', [{ type: 'text', text: 'use echo' }]],
+      ['assistant', [{ type: 'tool_call', id: 'session-tool:2:0', name: 'echo', argsBytes: 2 }]],
+      [
+        'tool',
+        [{ type: 'tool_result', toolCallId: 'session-tool:2:0', outcome: 'ok', resultBytes: 8 }],
+      ],
+      ['assistant', [{ type: 'text', text: 'done' }]],
+    ]);
+    const receipts = attempts(reopened);
+    expect(receipts.map((r) => r.state)).toEqual([
+      'incomplete',
+      'complete',
+      'complete',
+      'complete',
+    ]);
+    for (const receipt of receipts) {
+      expect(receipt).toMatchObject({ model, slot: 0, selectionRevision: 1 });
+      expect(JSON.parse(receipt.deployment)).toEqual(selection.entries[0].deployment);
+      if (receipt.state === 'complete')
+        expect(receipt).toMatchObject({
           inputTokens: 16,
           outputTokens: 4,
+          priced: true,
+          costMicrocents: model === starter ? 3000 : 3600,
         });
-        expect(JSON.parse(attempt.deployment)).toEqual(selection.entries[0].deployment);
-      }
-      expect(history.session.totalCostMicrocents).toBe(model === starter ? 6000 : 7200);
-      const resumed = AgentSession.resume(
-        make(),
-        reconstructSessionState(history.session, history.messages),
-      );
-      await resumed.sendMessage('again');
-      resumed.cancel();
-      expect(bodies).toHaveLength(3);
-      expect(bodies[2]).not.toContain(opaque);
-      expect(bodies[2]).not.toContain('call_1');
-      expect(effect).toHaveBeenCalledTimes(1);
-    } finally {
-      if (client.sqlite.open) client.sqlite.close();
-      rmSync(dir, { recursive: true, force: true });
     }
+    expect(createModelSelectionStore(reopened).read(owner)).toEqual({ revision: 1, selection });
+    const resumed = start(reopened, exchange, { resume: true });
+    expect(exchange).toHaveBeenCalledTimes(4);
+    await resumed.send('again');
+    resumed.close();
+    expect(exchange).toHaveBeenCalledTimes(5);
+    expect(resumed.effect).not.toHaveBeenCalled();
+    expect(requests).toEqual(Array(5).fill('https://api.openai.com/v1/responses'));
+    const request = {
+      model,
+      stream: true,
+      store: false,
+      max_output_tokens: 64,
+      instructions: 'Test',
+      reasoning: { effort: model === starter ? 'xhigh' : 'max' },
+      include: ['reasoning.encrypted_content'],
+      parallel_tool_calls: false,
+      tools: [
+        {
+          type: 'function',
+          name: 'echo',
+          description: 'Test the tool loop',
+          parameters: { type: 'object' },
+        },
+      ],
+    };
+    const user = (content: unknown) => ({ role: 'user', content });
+    const assistant = (content: string) => ({ role: 'assistant', content });
+    const turn = [user('ping'), assistant('hello'), user('use echo')];
+    const prior = [
+      user(expect.stringContaining('Earlier turns of this conversation')),
+      ...turn,
+      user(expect.stringContaining('1. other_tool — ok')),
+      assistant('done'),
+    ];
+    expect(bodies.map((body): unknown => JSON.parse(body))).toEqual([
+      { ...request, input: [user('ping')] },
+      { ...request, input: turn },
+      {
+        ...request,
+        input: [
+          ...turn,
+          assistant('first'),
+          { type: 'reasoning', id: 'rs_1', encrypted_content: opaque, summary: [] },
+          { type: 'function_call', call_id: 'call_1', name: 'echo', arguments: '{}' },
+          { type: 'function_call_output', call_id: 'call_1', output: 'result' },
+        ],
+      },
+      { ...request, input: [...prior, user('cancel this')] },
+      { ...request, input: [...prior, user('again')] },
+    ]);
+    expect(bodies[4]).not.toContain(opaque);
+    expect(bodies[4]).not.toContain('call_1');
+    expect(createSessionStore(reopened).loadSessionCostBreakdown(sessionId)).toMatchObject({
+      totalCostMicrocents: model === starter ? 12000 : 14400,
+    });
   },
 );
 
-it('retains the text-only restriction and rechecks identity immediately before transport', async () => {
-  const client = createClient(':memory:');
-  try {
-    runMigrations(client.db);
-    const { agent } = persist(client.db, starter, 'text-only');
-    const exchange = vi.fn(() => Promise.resolve(events(starter)));
-    let current = true;
-    const options = {
-      db: client.db,
-      sessionId,
-      agent,
-      now,
-      current: () => current,
-      bindingRevision,
-      exchange,
-    };
-    const pilot = openResponsesPilot(options);
-    expect(pilot?.agent.tools).toEqual([]);
-    expect(openResponsesPilot({ ...options, agent: agentFor(terra) })).toBeUndefined();
-    const entries = modelPlanEntries(agent, 2);
-    const intent = { owner: sessionId, entry: entries[0], entries };
-    expect(pilot?.resolveModelEntry({ ...intent, owner: 'other' })).toBeUndefined();
-    expect(pilot?.resolveModelEntry({ ...intent, operation: 'auxiliary' })).toBeUndefined();
-    const provider = pilot?.resolveModelEntry(intent);
-    if (!provider) throw new Error('Missing bound adapter');
-    const request = {
-      model: starter,
-      maxTokens: 32,
-      messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'ping' }] }],
-    };
-    await expect(
-      provider.generate(
-        {
-          ...request,
-          tools: [{ name: 'echo', description: 'Echo', parameters: { type: 'object' } }],
-        },
-        '',
-      ),
-    ).rejects.toThrow();
-    current = false;
-    await expect(provider.generate(request, '')).rejects.toThrow();
-    expect(exchange).not.toHaveBeenCalled();
-  } finally {
-    client.sqlite.close();
-  }
+it('rechecks a saved binding after a durable attempt and before transport', async () => {
+  const { db, providers, binding } = setup();
+  const agent = agentFor(starter);
+  save(db, agent, 'authored', binding);
+  const exchange = vi.fn(() => Promise.resolve(events(starter)));
+  const pending = deferred<void>();
+  const release = deferred<string>();
+  const chat = start(db, exchange, {
+    keyFor: () => {
+      pending.resolve();
+      return release.promise;
+    },
+  });
+  const task = chat.send('ping');
+  await pending.promise;
+  expect(attempts(db)).toMatchObject([{ state: 'pending' }]);
+  providers.beginNativeKeyChange('openai');
+  providers.setKeychainRef('openai', 'openai:default');
+  release.resolve('');
+  await task;
+  chat.close();
+  expect(exchange).not.toHaveBeenCalled();
+  expect(attempts(db)).toMatchObject([{ state: 'not_invoked' }]);
+  expect(openResponsesPilot({ db, agent, now, sessionId, exchange })).toBeUndefined();
 });
+
+it('retains a text-only choice through resume', async () => {
+  const home = setup();
+  await checkStarter(home);
+  await refreshBeforeEnter(home, terra);
+  const { agent } = choose(home, terra, 'picker', 'text-only');
+  const exchange = vi.fn<ResponsesPilot['exchange']>(() => Promise.resolve(events(terra)));
+  const chat = start(home.db, exchange);
+  expect(chat.pilot.agent.tools).toEqual([]);
+  expect(
+    openResponsesPilot({ db: home.db, agent: agentFor(starter), sessionId, now, exchange }),
+  ).toBeUndefined();
+  const entries = modelPlanEntries(agent, 2);
+  const intent = { owner: sessionId, entry: entries[0], entries };
+  expect(chat.pilot.resolveModelEntry({ ...intent, owner: 'other' })).toBeUndefined();
+  expect(chat.pilot.resolveModelEntry({ ...intent, operation: 'auxiliary' })).toBeUndefined();
+  await chat.send('hello');
+  chat.close();
+  const reopened = home.reopen();
+  expect(createModelDiagnosticStore(reopened).recent()).toMatchObject([
+    { status: 'refused', model: starter },
+  ]);
+  expect(createModelSelectionStore(reopened).read(owner)).toMatchObject({
+    revision: 1,
+    selection: { toolAccess: 'text-only', agent: { model: terra, tools: ['echo'] } },
+  });
+  const resumed = start(reopened, exchange, { resume: true });
+  await resumed.send('still restricted');
+  resumed.close();
+  expect(exchange).toHaveBeenCalledTimes(2);
+  for (const [, body] of exchange.mock.calls) expect(JSON.parse(body)).not.toHaveProperty('tools');
+  expect(chat.effect).not.toHaveBeenCalled();
+  expect(resumed.effect).not.toHaveBeenCalled();
+});
+
+it.each([
+  [starter, 400_000],
+  [terra, 1_050_000],
+] as const)(
+  'checks the output reservation against the %s window before I/O',
+  async (model, window) => {
+    const { db, binding } = setup();
+    const agent = { ...agentFor(model), max_tokens: 128_000 };
+    expect(
+      responsesPilotChoice({ ...agent, max_tokens: 128_001 }, 'authored', now(), binding),
+    ).toBeUndefined();
+    expect(
+      responsesPilotChoice({ ...agent, temperature: 0 }, 'authored', now(), binding),
+    ).toBeUndefined();
+    save(db, agent, 'authored', binding);
+    const exchange = vi.fn(() => Promise.resolve(events(model)));
+    const keyFor = vi.fn(() => Promise.resolve(''));
+    const chat = start(db, exchange, { keyFor });
+    const entries = modelPlanEntries(agent, 2);
+    const provider = chat.pilot.resolveModelEntry({ owner: sessionId, entry: entries[0], entries });
+    expect(provider?.contextLimit?.(model)).toBe(window);
+    expect(provider?.contextLimit?.('other')).toBeUndefined();
+    await chat.send('x'.repeat(4 * (window - 128_000)));
+    expect(chat.rows.at(-1)).toMatchObject({
+      type: 'session:turn_completed',
+      error: { code: 'context_overflow' },
+    });
+    expect(attempts(db)).toHaveLength(0);
+    expect(exchange).not.toHaveBeenCalled();
+    expect(keyFor).not.toHaveBeenCalled();
+    chat.close();
+  },
+);
+
+it('refuses a saved Chat Completions deployment with the very same OpenAI model', () => {
+  const { db, binding } = setup();
+  const agent = agentFor(starter);
+  const selection = save(db, agent, 'authored', binding);
+  const entry = selection.entries[0];
+  createModelSelectionStore(db).compareAndSet(owner, 1, {
+    ...selection,
+    entries: [
+      {
+        ...entry,
+        deployment: {
+          kind: 'native',
+          provider: 'openai',
+          protocol: 'openai-chat',
+          route: 'default',
+          routeKey: entry.deployment.routeKey,
+        },
+      },
+    ],
+  });
+  const exchange = vi.fn(() => Promise.resolve(events(starter)));
+  expect(openResponsesPilot({ db, agent, sessionId, exchange, now })).toBeUndefined();
+  expect(exchange).not.toHaveBeenCalled();
+  expect(attempts(db)).toEqual([]);
+});
+
+it.each(['revoked', 'oversized'] as const)(
+  'rejects a %s tool continuation before a second send',
+  async (reason) => {
+    const { db, binding, providers } = setup();
+    const agent = { ...agentFor(starter), max_tokens: 128_000 };
+    save(db, agent, 'authored', binding);
+    const exchange = vi.fn(() => Promise.resolve(events(starter, true)));
+    const keyFor = vi.fn(() => Promise.resolve(''));
+    const chat = start(db, exchange, {
+      keyFor,
+      effect: () => {
+        if (reason === 'revoked') providers.beginNativeKeyChange('openai');
+        return Promise.resolve('r'.repeat(4096));
+      },
+    });
+    const nearLimit = 'x'.repeat(4 * (400_000 - 128_000 - 512));
+    await chat.send(reason === 'revoked' ? 'echo' : nearLimit);
+    expect(chat.effect).toHaveBeenCalledTimes(1);
+    expect(exchange).toHaveBeenCalledTimes(1);
+    expect(keyFor).toHaveBeenCalledTimes(1);
+    expect(attempts(db)).toMatchObject([{ state: 'complete', costMicrocents: 3000 }]);
+    expect(chat.rows.at(-1)).toMatchObject({ type: 'session:turn_completed', stopReason: 'error' });
+    chat.close();
+  },
+);

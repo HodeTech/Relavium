@@ -8,10 +8,16 @@ import {
   createModelSelectionStore,
   createSessionStore,
   createSessionUsageStore,
+  createProviderStore,
+  ModelSelectionError,
   type Db,
-  type SessionUsageReceipt,
 } from '@relavium/db';
-import { catalogModel, evaluateModelOperation } from '@relavium/llm';
+import {
+  catalogModel,
+  evaluateModelOperation,
+  LlmProviderError,
+  outputTokensReservation,
+} from '@relavium/llm';
 import {
   createResponsesPilot,
   RESPONSES_PILOT_URL,
@@ -27,19 +33,40 @@ import {
   REASONING_EFFORTS,
   type Agent,
   type LocalModelSelection,
+  type UsageInvocation,
 } from '@relavium/shared';
 import { resolveProviderProfile } from '@relavium/shared/provider-definition';
 
+import type { SessionPersisterDeps } from '../chat/persister.js';
+import type { SessionUsageWriter } from '../chat/session-host.js';
 import { bundledProviderSetup } from './signed-catalog/setup-proposals.js';
 
 type Selection = Extract<LocalModelSelection, { scope: 'session' }>;
 const digest = (input: unknown) => createHash('sha256').update(canonicalJson(input)).digest('hex');
+
+// The offline host records only a public account reference. A replacement,
+// including one at the same address, must be selected again.
+export function responsesPilotBinding(db: Db) {
+  const provider = createProviderStore(db, {
+    uuid: () => globalThis.crypto.randomUUID(),
+    now: Date.now,
+  }).get('openai');
+  if (
+    !provider?.isActive ||
+    provider.baseUrl !== RESPONSES_PILOT_URL ||
+    provider.apiKeyKeychainRef !== 'openai:default' ||
+    !provider.nativeBindingRevision
+  )
+    return undefined;
+  return digest([provider.id, provider.nativeBindingRevision]);
+}
 
 /** Listing data may narrow the code qualification. It can never add another model. */
 export function responsesPilotChoice(
   agent: Agent,
   toolAccess: Selection['toolAccess'],
   now: number,
+  bindingRevision: string,
 ): Selection | undefined {
   const definition = bundledProviderSetup('openai');
   const location = definition?.routes?.find((route) => route.id === 'responses');
@@ -49,6 +76,7 @@ export function responsesPilotChoice(
   const bounds = responsesPilotBounds(agent.model);
   const price = catalogModel(agent.model, 'openai');
   if (
+    !/^[0-9a-f]{64}$/u.test(bindingRevision) ||
     agent.provider !== 'openai' ||
     agent.fallback_chain?.length ||
     definition === undefined ||
@@ -115,7 +143,13 @@ export function responsesPilotChoice(
   });
   if (decision.reason !== undefined) return undefined;
   const entries = modelPlanEntries(agent, DEFAULT_PRIMARY_MAX_ATTEMPTS);
-  const routeKey = digest({ provider: 'openai', location, profile, implementation: 1 });
+  const routeKey = digest({
+    provider: 'openai',
+    location,
+    profile,
+    implementation: 1,
+    bindingRevision,
+  });
   const choice = LocalModelSelectionSchema.parse({
     version: 1,
     scope: 'session',
@@ -138,7 +172,7 @@ export function responsesPilotChoice(
   return choice.scope === 'session' ? choice : undefined;
 }
 
-interface PilotOptions extends Pick<ResponsesPilot, 'exchange' | 'bindingRevision' | 'current'> {
+interface PilotOptions extends Pick<ResponsesPilot, 'exchange'> {
   readonly db: Db;
   readonly sessionId: string;
   readonly agent: Agent;
@@ -147,12 +181,14 @@ interface PilotOptions extends Pick<ResponsesPilot, 'exchange' | 'bindingRevisio
 
 /** Open only an explicit saved occurrence. The in-flight receipt outlives its selection. */
 export function openResponsesPilot(options: PilotOptions) {
-  const { db, sessionId, agent, exchange, bindingRevision, current, now } = options;
+  const { db, sessionId, agent, exchange, now } = options;
+  const bindingRevision = responsesPilotBinding(db);
+  if (!bindingRevision) return undefined;
   const owner = { scope: 'session', ownerId: sessionId } as const;
   const selections = createModelSelectionStore(db);
   const { revision, selection } = selections.read(owner);
   if (selection?.scope !== 'session') return undefined;
-  const approved = responsesPilotChoice(agent, selection.toolAccess, now());
+  const approved = responsesPilotChoice(agent, selection.toolAccess, now(), bindingRevision);
   if (approved === undefined || canonicalJson(approved) !== canonicalJson(selection))
     return undefined;
   const routeKey = approved.entries[0].deployment.routeKey;
@@ -161,21 +197,21 @@ export function openResponsesPilot(options: PilotOptions) {
     return (
       live.revision === revision &&
       canonicalJson(live.selection) === canonicalJson(approved) &&
-      responsesPilotChoice(agent, approved.toolAccess, now())?.planRevision ===
+      responsesPilotChoice(agent, approved.toolAccess, now(), bindingRevision)?.planRevision ===
         approved.planRevision &&
-      current()
+      responsesPilotBinding(db) === bindingRevision
     );
   };
-  let admitted: SessionUsageReceipt | undefined;
+  let admitted: UsageInvocation | undefined;
   const adapter = createResponsesPilot({
     model: agent.model,
     toolAccess: approved.toolAccess,
     routeKey,
     bindingRevision,
     current: () => {
-      if (!admitted || !valid()) return false;
+      const held = admitted;
       admitted = undefined;
-      return true;
+      return held !== undefined && valid();
     },
     exchange,
   });
@@ -192,53 +228,83 @@ export function openResponsesPilot(options: PilotOptions) {
     const matched = matchModelSelection(selection, approved.planRevision, request.entries);
     return matched?.[0]?.routeKey === routeKey ? adapter : undefined;
   };
+  // Even with automatic compaction disabled, remeasure every tool round
+  // including the retained continuation and the actual selected output cap.
+  const preEgress: NonNullable<SessionDeps['preEgress']> = (info) => {
+    const window = adapter.contextLimit?.(info.model);
+    if (
+      !valid() ||
+      info.route !== 'text' ||
+      info.endpoint !== 'official' ||
+      info.provider !== agent.provider ||
+      info.model !== agent.model ||
+      window === undefined ||
+      info.outputCapPlan.effectiveCap !== agent.max_tokens
+    )
+      throw new LlmProviderError({
+        provider: 'openai',
+        kind: 'bad_request',
+        retryable: false,
+        message: 'Review the selected Responses model and output limit.',
+      });
+    const output = outputTokensReservation(info.outputCapPlan, info.maxTokensEstimate);
+    if (
+      !Number.isSafeInteger(info.inputTokensEstimate) ||
+      info.inputTokensEstimate < 0 ||
+      info.inputTokensEstimate > window - output
+    )
+      throw new LlmProviderError({
+        provider: 'openai',
+        kind: 'context_overflow',
+        retryable: false,
+        message: 'The request and reserved output exceed the selected context window.',
+      });
+  };
   const sessions = createSessionStore(db);
   const usage = createSessionUsageStore(db);
-  const pending = new Map<number, SessionUsageReceipt>();
-  const receipt = (ordinal?: number) => {
-    const held = ordinal === undefined ? undefined : pending.get(ordinal);
-    if (held === undefined) throw new Error('No matching Responses attempt.');
-    return held;
+  // Use the ordinary persister for both transcript and usage. Bind every
+  // write to this revision, including the status-only flush on cancellation.
+  let writer: SessionUsageWriter | undefined;
+  const requiredWriter = () => {
+    if (!writer) throw new ModelSelectionError('unavailable');
+    return writer;
+  };
+  const persistence: Pick<SessionPersisterDeps, 'store' | 'usageStore' | 'attachUsageWriter'> = {
+    store: {
+      ...sessions,
+      writeTurn: (turn) => sessions.writeTurn({ ...turn, selectionRevision: revision }),
+      updateSession: (session) =>
+        sessions.writeTurn({ session, messages: [], selectionRevision: revision }),
+      reserveEffectTurnKey: (id) => sessions.reserveEffectTurnKey(id, revision),
+    },
+    usageStore: {
+      ...usage,
+      beginInvocation: (input) =>
+        usage.beginInvocation({ ...input, selection: { revision, slot: 0 } }),
+    },
+    attachUsageWriter: (attached) => {
+      if (writer) throw new ModelSelectionError('invalid');
+      writer = attached;
+    },
   };
   const money = new MoneyDurability({
-    beginUsageInvocation: (draft) => {
-      if (!valid()) throw new Error('Review the Responses selection.');
-      const held = usage.beginInvocation({
-        sessionId,
-        producerId: 'responses-pilot',
-        dispatchId: draft.nodeId,
-        round: draft.round,
-        chainAttempt: draft.chainAttempt,
-        model: draft.model,
-        selection: { revision, slot: 0 },
-      });
-      pending.set(held.invocation.ordinal, held);
-      admitted = held;
-      return Promise.resolve(held.invocation);
+    beginUsageInvocation: async (draft) => {
+      if (admitted || !valid()) throw new ModelSelectionError('stale');
+      admitted = await requiredWriter().begin(draft);
+      return admitted;
     },
     emitUsageDisposition: (draft) => {
-      const held = receipt(draft.invocation.ordinal);
-      if (held === admitted) admitted = undefined;
-      usage.disposition(held, draft.disposition);
-      if (!draft.receiptPending) pending.delete(held.invocation.ordinal);
+      if (admitted === draft.invocation) admitted = undefined;
+      return requiredWriter().disposition(draft);
     },
-    emit: (draft) => {
-      const held = receipt(draft.invocation?.ordinal);
-      sessions.recordSessionCost({
-        ...draft,
-        ts: now(),
-        sessionId,
-        id: globalThis.crypto.randomUUID(),
-        usageReceipt: held,
-      });
-      pending.delete(held.invocation.ordinal);
-    },
+    emit: (draft, cumulative) => requiredWriter().record(draft, cumulative),
   });
   return {
     agent: selection.toolAccess === 'text-only' ? { ...agent, tools: [] } : agent,
     resolveModelEntry,
+    preEgress,
     money: money.turnPort(() => sessions.loadSession(sessionId)?.totalCostMicrocents ?? 0),
-    reserveEffectTurnKey: () => sessions.reserveEffectTurnKey(sessionId, revision),
+    persistence,
     revision,
   };
 }
