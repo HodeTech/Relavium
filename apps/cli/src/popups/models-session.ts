@@ -145,7 +145,16 @@ function readCatalog(
   scope: Parameters<ModelCatalogPort['load']>[0] = 'connected',
 ): CatalogView | undefined {
   try {
-    return models.load(scope);
+    const view = models.load(scope);
+    // Both the Home default and a reseated built-in chat advertise tools. Keep
+    // genuinely tool-free authored sessions on their existing text transport.
+    if (!view.entries.some((row) => row.toolRestriction !== undefined)) return view;
+    return {
+      ...view,
+      entries: view.entries.map((row) =>
+        row.toolRestriction === undefined ? row : { ...row, available: false },
+      ),
+    };
   } catch {
     return undefined;
   }
@@ -510,6 +519,7 @@ export function openModels(
       : 'Return to the Home and open /providers.';
   const canRepair = (entry: ModelPickerEntry): boolean =>
     !entry.available &&
+    entry.toolRestriction === undefined &&
     entry.connectionStatus !== 'retired' &&
     entry.connectionStatus !== 'unsupported' &&
     entry.connectionStatus !== 'usd_rate_required' &&
@@ -523,13 +533,36 @@ export function openModels(
     'This provider bills in credits. Chat needs a verified tariff, credit limit and usage reporting.';
   const detailsLines = (entry: ModelPickerEntry): readonly string[] => {
     const capabilities = modelViewFeatures(entry);
+    const alternative =
+      entry.toolRestriction === undefined
+        ? undefined
+        : view.entries.find(
+            (candidate) =>
+              candidate.available &&
+              !candidate.hidden &&
+              candidate.toolRestriction === undefined &&
+              candidate.connectionCapabilities?.tools === true &&
+              candidate.connectionCapabilities.streaming === true,
+          );
     const exact = entry.connectionCapabilities;
     const fact = (value: boolean | undefined) =>
       value === true ? 'verified' : value === false ? 'unsupported' : 'unverified';
     return [
       `${entry.provider}/${entry.modelId}`,
       ...(entry.nativeApi === undefined ? [] : [`Native API ${entry.nativeApi}`]),
-      ...(entry.toolRestriction === undefined ? [] : [entry.toolRestriction]),
+      ...(entry.toolRestriction === undefined
+        ? []
+        : [
+            entry.toolRestriction,
+            'This chat includes tools even for a plain message.',
+            alternative === undefined
+              ? 'No connected model has verified tool support. Check /providers.'
+              : 'Tool-capable connection · ' +
+                scrubPopupText(alternative.provider + '/' + alternative.modelId) +
+                (alternative.routeId === undefined
+                  ? ''
+                  : ' · ' + scrubPopupText(alternative.routeId)),
+          ]),
       entry.catalogRouteId === undefined
         ? `Route ${entry.routeId ?? 'default'}`
         : `Catalog route ${entry.catalogRouteId}`,

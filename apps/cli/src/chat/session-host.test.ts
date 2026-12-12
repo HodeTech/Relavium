@@ -58,7 +58,7 @@ import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { createChatModeControl } from '../commands/chat.js';
-import type { ProviderResolver } from '../engine/providers.js';
+import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { wrapTranscript } from '../render/tui/chat-projection.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
@@ -99,6 +99,7 @@ import { AUTO_NEEDS_ACCEPTANCE_NOTICE, AUTO_WITHDRAWN_NOTICE } from './auto-risk
 // Unit hosts use an explicit reference allocator. Persistence integration tests use the real SQLite port.
 async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
   const built = await buildFreshSession(opts);
+  const receipts: unknown[] = [];
   let key = 0;
   built.attachEffectTurnAllocator(() => ++key);
   let invocationOrdinal = 0;
@@ -120,9 +121,11 @@ async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
         }),
       ),
     disposition: () => undefined,
-    record: () => undefined,
+    record: (draft) => {
+      receipts.push(draft);
+    },
   });
-  return { ...built, recordedEvents: collectSubscribedSessionEvents(built.handle) };
+  return { ...built, receipts, recordedEvents: collectSubscribedSessionEvents(built.handle) };
 }
 async function buildResumedChatSession(opts: Parameters<typeof buildRestoredSession>[0]) {
   const built = await buildRestoredSession(opts);
@@ -4261,6 +4264,118 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     expect(caught.code).toBe('invalid_invocation');
     return caught.message;
   };
+
+  it('skips a tool-ineligible primary before key preflight on startup and resume but retains text checks', async () => {
+    const agent: Agent = {
+      id: 'fixture-agent',
+      model: 'gpt-6.1-terra',
+      provider: 'openai',
+      system_prompt: 'Fixture',
+      tools: ['read_file'],
+      fallback_chain: [{ provider: 'anthropic', model: 'claude-haiku-4-5', max_attempts: 1 }],
+    };
+    const hasKey = vi.fn((id: string) => id === 'anthropic');
+    const providers = { ...createProviderResolver({}), hasKey };
+    const fresh = await build({ providers, agent });
+    fresh.session.cancel();
+    await fresh.whenHostSafeToClose();
+    const iso = '2026-12-12T09:00:00.000Z';
+    const resumed = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      providers,
+      record: {
+        id: 'fixture',
+        agentSlug: agent.id,
+        agentSnapshot: agent,
+        context: { workingDir: '/workspace', fsScopeTier: 'project' },
+        status: 'ended',
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCostMicrocents: 0,
+        totalConservativeMicrocents: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      },
+      messages: [],
+      now: () => Date.parse(iso),
+    });
+    resumed.session.cancel();
+    await resumed.whenHostSafeToClose();
+    expect(hasKey).not.toHaveBeenCalledWith('openai');
+    expect(await refusalOf(build({ providers, agent: { ...agent, tools: [] } }))).toContain(
+      'set-key openai',
+    );
+  });
+
+  it.each(['gpt-6.1-terra', 'gpt-5.4-mini'])(
+    'records a successful legacy text stream for %s on the selected transport',
+    async (model) => {
+      const paths: string[] = [];
+      vi.stubGlobal('fetch', (input: Request | string | URL) => {
+        paths.push(new URL(input instanceof Request ? input.url : input).pathname);
+        const data = {
+          id: 'fixture',
+          object: 'chat.completion.chunk',
+          model,
+          choices: [
+            { index: 0, delta: { role: 'assistant', content: 'Hello' }, finish_reason: 'stop' },
+          ],
+        };
+        const usage = {
+          ...data,
+          choices: [],
+          usage: {
+            prompt_tokens: 11,
+            completion_tokens: 3,
+            total_tokens: 14,
+            prompt_tokens_details: { cached_tokens: 0 },
+            completion_tokens_details: { reasoning_tokens: 0 },
+          },
+        };
+        return Promise.resolve(
+          new Response(
+            'data: ' +
+              JSON.stringify(data) +
+              '\n\ndata: ' +
+              JSON.stringify(usage) +
+              '\n\ndata: [DONE]\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          ),
+        );
+      });
+      try {
+        const resolver = createProviderResolver({});
+        const providers = { ...resolver, hasKey: () => true, keyFor: () => 'fixture' };
+        const agent: Agent = {
+          id: 'fixture-text',
+          provider: 'openai',
+          model,
+          system_prompt: 'Hello',
+          tools: [],
+        };
+        const built = await build({ providers, agent });
+        try {
+          built.session.start();
+          await built.session.sendMessage('hello');
+          expect(paths).toEqual(['/v1/chat/completions']);
+          expect(built.receipts).toHaveLength(1);
+          expect(built.receipts[0]).toMatchObject({
+            model,
+            inputTokens: 11,
+            outputTokens: 3,
+            attemptNumber: 1,
+          });
+        } finally {
+          built.session.cancel();
+          await built.whenHostSafeToClose();
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it('binds a keyed provider’s model when nothing is configured', async () => {
     const built = await build({ providers: keyedOnly(['openai']) });

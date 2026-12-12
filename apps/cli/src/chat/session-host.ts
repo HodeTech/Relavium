@@ -42,6 +42,8 @@ import {
   catalogModel,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   effortTiersFor,
+  supportsRequest,
+  toolProtocolRestriction,
   type EndpointKind,
   type PricingOverlay,
   type ProviderId,
@@ -1906,19 +1908,53 @@ function bindChatAgent(
   });
 }
 
+/** A known-incompatible primary will not be sent a tool grant. Only the first
+ * eligible fallback can then require a key. Never probe other candidates. */
+function chatKeyTarget(
+  agent: AgentDefinition,
+  providers: ProviderResolver,
+): Pick<AgentDefinition, 'provider' | 'model'> {
+  if (agent.provider !== 'openai' || !agent.tools?.length || !agent.fallback_chain?.length)
+    return agent;
+  const primary = providers.resolveProvider(agent.provider, agent.model);
+  if (toolProtocolRestriction(agent.provider, agent.model, primary?.officialProtocol) === undefined)
+    return agent;
+  for (const entry of agent.fallback_chain) {
+    const candidate = providers.resolveProvider(entry.provider, entry.model);
+    if (
+      candidate?.supports.streaming &&
+      supportsRequest(
+        candidate.supports,
+        {
+          model: entry.model,
+          messages: [],
+          tools: [{ name: 'check', parameters: { type: 'object' } }],
+        },
+        {
+          provider: candidate.id,
+          officialProtocol: candidate.officialProtocol,
+          catalogAuthoritative: candidate.customEndpoint !== true,
+        },
+      )
+    )
+      return entry;
+  }
+  return agent;
+}
+
 /**
  * Refuse a session whose model provider has no key, before anything is spawned or sent (MVP-A4).
  *
  * Without this the first turn fails inside the chain, which replaces the resolver's message with a fixed
  * "credential resolution failed" — deliberately, since a host error could carry a secret — so the user saw an
  * opaque failure instead of the remedy. This asks the boolean `hasKey`, never for the key, and throws the same
- * actionable message `keyFor` would. Only the PRIMARY provider is checked: an `auth` failure is fatal to the whole
+ * actionable message `keyFor` would. Only the first eligible provider is checked: an `auth` failure is fatal to the whole
  * chain, so a keyless primary cannot answer until a key is stored or the model changes, while a keyless fallback
  * entry fails only if it is reached. An interactive resume defers this refusal to each send
  * ({@link BuildResumedChatSessionOptions.deferMissingKey}), because there `/models` can still change the model.
  */
 function assertProviderKey(
-  agent: AgentDefinition,
+  agent: Pick<AgentDefinition, 'provider'>,
   hasKey: (id: ProviderId) => boolean,
   surface?: Surface,
 ): void {
@@ -2285,7 +2321,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         providers.credentialSurface ?? (opts.noticeSurface === 'tui' ? 'standalone-chat' : 'shell'),
       ),
     );
-  assertProviderKey(agent, hasKey, providers.credentialSurface);
+  assertProviderKey(chatKeyTarget(agent, providers), hasKey, providers.credentialSurface);
   if (
     requiresVerifiedChatPricing(opts.chat) &&
     !reviewedModelSatisfiesChatCap(providers, deployment)
@@ -2962,10 +2998,12 @@ export async function buildResumedChatSession(
     resolver,
     unavailable === undefined ? [] : [unavailable],
   );
+  const keyTarget = chatKeyTarget(agent, providers);
   const missingKeyProvider =
-    unavailable !== undefined || providerModelAvailable(providers, agent.provider, agent.model)
+    unavailable !== undefined ||
+    providerModelAvailable(providers, keyTarget.provider, keyTarget.model)
       ? undefined
-      : agent.provider;
+      : keyTarget.provider;
   if (missingKeyProvider !== undefined && opts.deferMissingKey !== true) {
     throw new CliError(
       'invalid_invocation',

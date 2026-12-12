@@ -10,6 +10,7 @@ The accepted ADRs and the implementation gates remain separate.
 
 | Start here | Question |
 |---|---|
+| [Implementation log](implementation-log.md) | What has landed locally and what did the checks establish? |
 | [Provider and model redesign](provider-model-redesign.md) | What should change across the packages, in which order, and how do we retire the duplicate paths? |
 | [Selection, execution and recovery](provider-model-execution.md) | Which state survives a route change, a tool round, an update or a restart? |
 | [Baseline and reproductions](provider-model-evidence.md) | What happens in the checked-out clients, where do decisions diverge, and what did we measure? |

@@ -69,7 +69,7 @@ describe('operator and project model scopes', () => {
       ...model(OPENAI, 'openai'),
       nativeApi: 'Chat Completions',
       catalogRouteId: 'responses',
-      toolRestriction: 'This model requires the Responses API for tool calls.',
+      features: ['reasoning'] as const,
     };
     const fake = fakeModels({ scope: 'home', current: OPENAI, entries: [entry] });
     const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
@@ -78,7 +78,7 @@ describe('operator and project model scopes', () => {
     highlight(rig, modelRowId(entry));
     rig.press('', ENTER);
     rig.settle();
-    expect(JSON.stringify(rig.step()?.content)).toContain('Tools need Responses');
+    expect(formOf(rig).summary).toContain(OPENAI);
     rig.press('m', {});
     expect(rig.step()?.rows).toEqual(['i', 'f', 'h', 'a']);
     rig.settle();
@@ -87,10 +87,38 @@ describe('operator and project model scopes', () => {
     const details = JSON.stringify(rig.step()?.content);
     expect(details).toContain('Native API Chat Completions');
     expect(details).toContain('Catalog route responses');
-    expect(details).toContain(entry.toolRestriction);
+    expect(details).not.toContain('requires the Responses API');
     rig.press('', ESC);
     expect(rig.step()?.index).toBe(1);
   });
+
+  it.each([true, false])(
+    'explains a tool-incompatible chat before selection with a verified alternative %s',
+    (hasAlternative) => {
+      const entry = {
+        ...model('gpt-6.1-terra', 'openai'),
+        nativeApi: 'Chat Completions',
+        catalogRouteId: 'responses',
+        toolRestriction: 'This model requires the Responses API for tool calls.',
+      };
+      const other = {
+        ...model('fixture', 'evren'),
+        connectionCapabilities: { tools: hasAlternative, streaming: true, reasoning: undefined },
+      };
+      const fake = fakeModels({ scope: 'home', entries: [entry, other] });
+      const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
+      expect(rig.open().opened).toBe(true);
+      rig.settle();
+      highlight(rig, modelRowId(entry));
+      rig.press('', ENTER);
+      const details = JSON.stringify(rig.step()?.content);
+      expect(details).toContain('This chat includes tools');
+      expect(details).toContain(
+        hasAlternative ? 'evren/fixture' : 'No connected model has verified tool support',
+      );
+      expect(fake.saved).toEqual([]);
+    },
+  );
 
   it('shows the reason an unavailable catalog model cannot be selected and returns to its row', () => {
     const entry = {

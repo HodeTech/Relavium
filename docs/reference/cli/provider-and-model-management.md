@@ -355,7 +355,10 @@ offline and labels the destination unchecked. Its official-endpoint guidance
 is conditional. The version 1 JSON record keeps its existing fields.
 
 On the official OpenAI Chat Completions connection, `gpt-6.1-terra` remains
-selectable for text. Tool calls [require Responses](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
+usable for text-only authored requests. The built-in chat advertises tools
+even on a greeting. Its picker shows the restriction before applying a choice,
+suggests a connected tool-capable alternative when verified and explains an
+empty result otherwise. Tool calls [require Responses](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
 A tool request skips that candidate locally. If there is no usable authorized
 fallback, choose a tool-capable model in `/models`. A custom endpoint has its
 own capabilities. Changing reasoning effort cannot change the API.

@@ -232,6 +232,8 @@ export function unavailableModelReason(
   providerName: (id: string) => string,
 ): string {
   const provider = scrubPopupText(providerName(entry.provider));
+  if (entry.toolRestriction !== undefined)
+    return 'Tools need Responses · text-only requests still work';
   if (entry.creditVerificationRequired === true)
     return `${provider} · credit tariff and usage verification required`;
   switch (entry.connectionStatus) {
