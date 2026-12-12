@@ -48,6 +48,24 @@ regardless of tariff source. Previously verified withdrawals still apply.
 A generation installed before the provider scope was recorded must be
 reverified before requests can rely on knowing which providers it covers.
 
+A later reservation cannot take over an operator registration. An exact
+operator origin and a loopback recipient or a host distinct from every
+known public recipient preserve the original local binding. Compare the
+bundled, active and selected definitions before filtering withdrawn rows.
+A shared host, missing recipient evidence or unknown origin suspends the
+affected collision for review. The public model list, prices and tool
+evidence do not cross into the private registration. An unrelated private
+name needs no catalog trust read. An explicit replacement under a reserved
+name may retain existing destinations but cannot add or change recipients.
+
+With an embedded channel profile, native resolution checks verified
+provider, default-route and model withdrawals. Retained plan checks repeat
+that decision. Account refresh checks the route before listing and filters
+withdrawn models before publication. An unverifiable selected generation
+stops native execution until verified again. Reviewed connections also
+check current qualification inside the registry transaction immediately
+before starting a new generation request.
+
 ## Publisher source and validation
 
 Catalog source lives in a separate publication repository. Use

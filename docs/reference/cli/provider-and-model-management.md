@@ -322,8 +322,12 @@ Use **Remove API key** to clear one portable route's binding while keeping
 the connection. **Keep key** returns to the action that opened confirmation.
 Choose the removed provider again from **Add from catalog** to review and
 approve a fresh revision of the same catalog identity. Enter a new API key.
-A plain import of a removed provider still conflicts with its archived
-record.
+To reconnect a removed **operator import**, read its replacement version with
+`relavium provider explain <id>`, then run
+`relavium provider import <file> --replace <revision:sha256>`.
+This creates a fresh revision of the same local identity. Review the route
+again with `provider rebind` and supply any required key. An import without
+the exact version leaves the removed record unchanged.
 
 ### Terminal sketches
 
