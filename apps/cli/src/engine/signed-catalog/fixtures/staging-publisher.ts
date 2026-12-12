@@ -1,5 +1,6 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import type { CatalogBundleV1 } from '@relavium/shared/signed-catalog';
 
 import { sha256 } from '../catalog-bundle.js';
 import { KEY_SET_TYPE, MANIFEST_TYPE } from '../catalog-signatures.js';
@@ -154,6 +155,25 @@ export function stagingPublisher(offersChat = false, raisedMinSequence = 2) {
         changes: [],
       }),
     );
+    return exchange(sequence, decoded, revocations, qualification);
+  }
+
+  function rehearsal(bundle: CatalogBundleV1) {
+    if (bundle.channel !== 'staging' || bundle.epoch !== 1 || bundle.sequence !== 1)
+      throw new Error('Expected the first staging generation.');
+    return exchange(1, Buffer.from(JSON.stringify(bundle)), [], {});
+  }
+
+  function exchange(
+    sequence: number,
+    decoded: Buffer,
+    revocations: readonly object[],
+    qualification: {
+      alsoSignWithSuccessor?: boolean;
+      minClientVersion?: string;
+      raisedFloor?: boolean;
+    },
+  ) {
     const object = gzipSync(decoded);
     const asset = sha256(object);
     const manifest = seal(
@@ -191,6 +211,7 @@ export function stagingPublisher(offersChat = false, raisedMinSequence = 2) {
   }
   return {
     generation,
+    rehearsal,
     raisedTrust: [bootstrap, raised],
     rotatedTrust: [bootstrap, revoked],
     roots: roots.map(({ encoded }) => encoded),

@@ -65,6 +65,7 @@ import { stagingPublisher } from './fixtures/staging-publisher.js';
 import { openCatalogExchange } from './catalog-verifier.js';
 import { readCatalogConnectionOffers } from './connection-offers.js';
 import { projectCatalogDirectory } from './public-directory.js';
+import { bundledProviderDefinitions } from './setup-proposals.js';
 
 const now = Date.parse('2026-12-07T12:00:00Z');
 
@@ -127,6 +128,45 @@ describe('verified catalog install', () => {
       expect(snapshot.active).toBeUndefined();
     });
   });
+  it('round trips the complete setup or a normalized publisher rehearsal through two stores', async () => {
+    const path = process.env['RELAVIUM_CATALOG_REHEARSAL'];
+    const candidate: unknown =
+      path === undefined
+        ? {
+            schemaVersion: 1,
+            channel: 'staging',
+            epoch: 1,
+            sequence: 1,
+            providers: bundledProviderDefinitions(),
+            prices: [],
+            evidence: [],
+            changes: [],
+          }
+        : JSON.parse(readFileSync(path, 'utf8'));
+    const bundle = CatalogBundleV1Schema.parse(candidate);
+    const deployed = (rows: typeof bundle.providers) =>
+      rows.flatMap(({ id, models }) =>
+        (models ?? []).map((model) => [id, model.route ?? 'default', model.id].join('/')),
+      );
+    const ids = new Set(deployed(bundle.providers));
+    const packaged = deployed([...bundledProviderDefinitions()]);
+    expect(packaged).toHaveLength(107);
+    expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
+    await withCatalog(async (ctx, publisher) => {
+      const transfer = publisher.rehearsal(bundle);
+      const receipt = await installOfflineCatalog(ctx, transfer.offline);
+      const copy = await exportInstalledCatalog(ctx);
+      await withCatalog(async (other) => {
+        const recipient = { ...other, policy: ctx.policy };
+        expect(await installOfflineCatalog(recipient, copy)).toEqual(receipt);
+        const reopened = await readInstalledCatalog(recipient);
+        expect(reopened?.bundle).toEqual(bundle);
+        expect(reopened?.canExecute).toBe(true);
+        expect(recipient.store.snapshot('stable').active).toBeUndefined();
+      });
+    });
+  });
+
   it('installs the schema-qualified independent publisher exchange with fixture root pins', async () => {
     await withCatalog(async (context) => {
       const assets = new URL('./fixtures/qualified-publisher-v1/', import.meta.url);

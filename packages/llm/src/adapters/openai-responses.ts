@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import type { ContentPart } from '@relavium/shared';
+import type { ContentPart, ReasoningEffort } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
-import { bindReviewedEfforts } from '../reasoning-wire.js';
+import { acceptedTiers, bindReviewedEfforts, openAiWireValue } from '../reasoning-wire.js';
 import { requestInteraction, type InteractionEpoch } from '../interaction.js';
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
 import { LlmProviderError, makeLlmError } from '../llm-error.js';
@@ -620,21 +620,39 @@ function resultFromWire(
   };
 }
 
-/** These are independent offline wire fixtures. Nothing in defaultProviders activates them. */
+function pilotBounds(context: number, effortValues: readonly string[]) {
+  const controls = { effortValues };
+  const efforts: Partial<Record<ReasoningEffort, string>> = {};
+  for (const tier of acceptedTiers('openai', controls)) {
+    efforts[tier] = openAiWireValue(tier, controls);
+  }
+  return { context, output: 128_000, efforts };
+}
+
+/** Independent offline wire fixtures. A new catalog ID cannot opt itself in. */
 export function responsesPilotBounds(model: string) {
   switch (model) {
     case 'gpt-5.4-mini':
-      return {
-        context: 400_000,
-        output: 128_000,
-        efforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', max: 'xhigh' },
-      };
+    case 'gpt-5.5':
+      return pilotBounds(model === 'gpt-5.4-mini' ? 400_000 : 1_050_000, [
+        'none',
+        'low',
+        'medium',
+        'high',
+        'xhigh',
+      ]);
+    case 'gpt-5.6-luna':
+    case 'gpt-5.6-sol':
+    case 'gpt-5.6-terra':
+    case 'gpt-6-luna':
+    case 'gpt-6-sol':
     case 'gpt-6.1-terra':
-      return {
-        context: 1_050_000,
-        output: 128_000,
-        efforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', max: 'max' },
-      };
+      return pilotBounds(1_050_000, ['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+    case 'gpt-6-astra':
+    case 'gpt-6.1-sol':
+    case 'gpt-6.2-astra':
+    case 'gpt-6.2-sol':
+      return pilotBounds(1_050_000, ['low', 'medium', 'high', 'xhigh', 'max']);
     default:
       return undefined;
   }

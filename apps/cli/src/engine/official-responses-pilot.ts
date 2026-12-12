@@ -106,9 +106,16 @@ export function responsesPilotChoice(
   )
     return undefined;
   const model = { ...row, capabilities: { ...row.capabilities, streaming: true } };
-  const efforts = REASONING_EFFORTS.filter((tier) =>
-    row.reasoning?.effortValues?.includes(bounds.efforts[tier]),
-  );
+  const efforts = REASONING_EFFORTS.filter((tier) => {
+    const value = bounds.efforts[tier];
+    return (
+      value !== undefined &&
+      row.reasoning?.effortValues?.includes(value) &&
+      price.reasoning?.effortValues?.includes(value)
+    );
+  });
+  // The saved selection binds the entire control ladder the adapter can send.
+  if (efforts.length !== Object.keys(bounds.efforts).length) return undefined;
   const decision = evaluateModelOperation({
     provider: 'openai',
     route: 'responses',

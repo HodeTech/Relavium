@@ -33,28 +33,39 @@ import {
 
 const bindingRevision = 'e'.repeat(64);
 
+// Synthetic receipts for 16 new input and four output tokens, in microcents.
+// Pin exact models independently from the adapter and packaged setup.
+const fixtures = [
+  [starter, 3_000, 'xhigh', true],
+  ['gpt-5.5', 20_000, 'xhigh', true],
+  ['gpt-5.6-luna', 800, 'max', true],
+  ['gpt-5.6-sol', 14_400, 'max', true],
+  ['gpt-5.6-terra', 8_000, 'max', true],
+  ['gpt-6-astra', 36_000, 'max', false],
+  ['gpt-6-luna', 360, 'max', true],
+  ['gpt-6-sol', 7_200, 'max', true],
+  ['gpt-6.1-sol', 7_200, 'max', false],
+  [terra, 3_600, 'max', true],
+  ['gpt-6.2-astra', 28_800, 'max', false],
+  ['gpt-6.2-sol', 7_200, 'max', false],
+] as const;
+
 it('qualifies each exact packaged occurrence independently and keeps the live default on chat', () => {
   expect(defaultProviders().openai.officialProtocol).toBe('openai-chat');
   const rows = bundledProviderSetup('openai')?.models ?? [];
-  expect(
-    rows.map((row) => [
-      row.id,
-      !!responsesPilotChoice(agentFor(row.id), 'authored', now(), bindingRevision),
-    ]),
-  ).toEqual([
-    [starter, true],
-    ['gpt-5.5', false],
-    ['gpt-5.6-luna', false],
-    ['gpt-5.6-sol', false],
-    ['gpt-5.6-terra', false],
-    ['gpt-6-astra', false],
-    ['gpt-6-luna', false],
-    ['gpt-6-sol', false],
-    ['gpt-6.1-sol', false],
-    [terra, true],
-    ['gpt-6.2-astra', false],
-    ['gpt-6.2-sol', false],
-  ]);
+  expect(rows.map((row) => row.id)).toEqual(fixtures.map(([model]) => model));
+  for (const [model, , , canDisable] of fixtures) {
+    const choice = responsesPilotChoice(
+      { ...agentFor(model), reasoning_effort: 'off' },
+      'authored',
+      now(),
+      bindingRevision,
+    );
+    expect(!!choice, model).toBe(canDisable);
+  }
+  for (const id of ['gpt-6.3-astra', 'GPT-5.5', 'gpt-6.2-astra-healthcare', 'gpt-5.4-mini-extra']) {
+    expect(responsesPilotChoice(agentFor(id), 'authored', now(), bindingRevision)).toBeUndefined();
+  }
   expect(
     responsesPilotChoice(
       { ...agentFor(starter), max_tokens: 1 },
@@ -73,14 +84,13 @@ it('qualifies each exact packaged occurrence independently and keeps the live de
   ).toBeUndefined();
 });
 
-it.each([
-  [starter, 'picker'],
-  [starter, 'shell'],
-  [terra, 'picker'],
-  [terra, 'shell'],
-] as const)(
-  'streams %s via %s through a tool loop, cancels in flight and resumes from disk',
-  async (model, surface) => {
+it.each(
+  fixtures.flatMap(([model, cost, top]) =>
+    (['picker', 'shell'] as const).map((surface) => ({ model, surface, cost, top })),
+  ),
+)(
+  'streams $model via $surface through a tool loop, cancels in flight and resumes from disk',
+  async ({ model, surface, cost, top }) => {
     const home = setup();
     const { db } = home;
     const selection = choose(home, model, surface, 'authored');
@@ -122,7 +132,7 @@ it.each([
     const stored = history(reopened);
     expect(stored.session).toMatchObject({
       status: 'ended',
-      totalCostMicrocents: model === starter ? 9000 : 10800,
+      totalCostMicrocents: cost * 3,
     });
     expect(stored.messages.map((m) => [m.role, m.content])).toEqual([
       ['user', [{ type: 'text', text: 'ping' }]],
@@ -150,7 +160,7 @@ it.each([
           inputTokens: 16,
           outputTokens: 4,
           priced: true,
-          costMicrocents: model === starter ? 3000 : 3600,
+          costMicrocents: cost,
         });
     }
     expect(createModelSelectionStore(reopened).read(owner)).toEqual({ revision: 1, selection });
@@ -167,7 +177,7 @@ it.each([
       store: false,
       max_output_tokens: 64,
       instructions: 'Test',
-      reasoning: { effort: model === starter ? 'xhigh' : 'max' },
+      reasoning: { effort: top },
       include: ['reasoning.encrypted_content'],
       parallel_tool_calls: false,
       tools: [
@@ -207,7 +217,7 @@ it.each([
     expect(bodies[4]).not.toContain(opaque);
     expect(bodies[4]).not.toContain('call_1');
     expect(createSessionStore(reopened).loadSessionCostBreakdown(sessionId)).toMatchObject({
-      totalCostMicrocents: model === starter ? 12000 : 14400,
+      totalCostMicrocents: cost * 4,
     });
   },
 );
