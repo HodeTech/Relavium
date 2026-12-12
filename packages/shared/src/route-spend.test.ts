@@ -172,6 +172,79 @@ describe('route-scoped price calculations', () => {
     }
   });
 
+  it('settles successive days of the same tariff until an excluded midnight', () => {
+    const price = RoutePriceRecordSchema.parse({
+      ...fixture,
+      timeRules: [
+        {
+          weekdaysUtc: [1, 2, 3, 4, 5, 6, 7],
+          startUtc: '00:00',
+          endUtc: '24:00',
+          multiplier: '0.5',
+          meters: ['output_tokens', 'reasoning_tokens'],
+          evidenceRef: 'fixture-price',
+          calendar: {
+            id: 'fixture-calendar',
+            version: 1,
+            validFrom: '2026-12-07',
+            validUntil: '2026-12-11',
+            excludedDates: ['2026-12-09'],
+          },
+        },
+      ],
+    });
+    const from = utc('23:59');
+    const excluded = Date.parse('2026-12-09T00:00:00Z');
+    const covered = { from, to: excluded - 1 };
+    expect(settleRouteSpend(price, metering, receipt, covered)).toBe(200_000);
+    expect(reserveRouteSpend(price, metering, volume, covered)).toBe(300_000);
+    const mixed = { from, to: excluded };
+    expect(settleRouteSpend(price, metering, receipt, mixed)).toBeUndefined();
+    expect(reserveRouteSpend(price, metering, volume, mixed)).toBe(450_000);
+  });
+
+  it.each([
+    ['00:00', '0.500', 200_000, 300_000],
+    ['00:00', '0.75', undefined, 375_000],
+    ['00:01', '0.5', undefined, 450_000],
+  ] as const)(
+    'prices an overnight discount followed by %s at factor %s',
+    (startUtc, multiplier, settled, reserved) => {
+      const rule = { meters: ['output_tokens', 'reasoning_tokens'], evidenceRef: 'fixture-price' };
+      const price = RoutePriceRecordSchema.parse({
+        ...fixture,
+        timeRules: [
+          { ...rule, weekdaysUtc: [2], startUtc, endUtc: '06:00', multiplier },
+          { ...rule, weekdaysUtc: [1], startUtc: '22:00', endUtc: '24:00', multiplier: '0.5' },
+        ],
+      });
+      const window = { from: utc('23:59'), to: Date.parse('2026-12-08T00:01:00Z') };
+      expect(settleRouteSpend(price, metering, receipt, window)).toBe(settled);
+      expect(reserveRouteSpend(price, metering, volume, window)).toBe(reserved);
+    },
+  );
+
+  it('joins touching rules per meter and keeps the exact end instant at base price', () => {
+    const rule = {
+      weekdaysUtc: [1],
+      meters: ['output_tokens', 'reasoning_tokens'],
+      multiplier: '0.5',
+      evidenceRef: 'fixture-price',
+    };
+    const price = RoutePriceRecordSchema.parse({
+      ...fixture,
+      timeRules: [
+        { ...rule, startUtc: '09:00', endUtc: '12:00' },
+        { ...rule, startUtc: '12:00', endUtc: '13:00' },
+      ],
+    });
+    const from = utc('09:00');
+    const to = utc('13:00');
+    expect(settleRouteSpend(price, metering, receipt, { from, to: to - 1 })).toBe(200_000);
+    expect(settleRouteSpend(price, metering, receipt, { from, to })).toBeUndefined();
+    expect(settleRouteSpend(price, metering, receipt, { from: to, to })).toBe(310_000);
+  });
+
   it('keeps native credit integer units separate from USD', () => {
     const credit = RoutePriceRecordSchema.parse({
       ...fixture,

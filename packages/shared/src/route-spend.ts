@@ -15,6 +15,7 @@ type Units = Readonly<Partial<Record<PriceMeter, number>>>;
 type Rule = NonNullable<RoutePriceRecord['timeRules']>[number];
 type Window = Readonly<{ from: number; to: number }>;
 type EffectiveRate = Readonly<{ rate: RoutePriceRate; multiplier: string }>;
+type MeterFactors = ReadonlyMap<PriceMeter, ReadonlySet<string>>;
 
 /** Account-specific metering qualification comes from the reviewed adapter and deployment. */
 export interface RouteMeterPolicy {
@@ -74,54 +75,75 @@ export function routePriceCoversWindow(price: RoutePriceRecord, { from, to }: Wi
   );
 }
 
-function coverage(rule: Rule, { from, to }: Window): 'none' | 'entire' | 'partial' {
-  let partial = false;
+function coveredMilliseconds(rule: Rule, { from, to }: Window): number {
+  let covered = 0;
+  const start = clockMinute(rule.startUtc) * MINUTE;
+  const end = clockMinute(rule.endUtc) * MINUTE;
   for (let day = Math.floor(from / DAY) * DAY; day <= to; day += DAY) {
-    const mondayBased = ((new Date(day).getUTCDay() + 6) % 7) + 1;
-    const start = day + clockMinute(rule.startUtc) * MINUTE;
-    const end = day + clockMinute(rule.endUtc) * MINUTE;
-    if (!rule.weekdaysUtc.includes(mondayBased) || to < start || from >= end) continue;
-    const date = new Date(day).toISOString().slice(0, 10);
+    // The billing window includes both endpoints. Tariffs exclude their end.
+    const overlap = Math.min(to, day + end - 1) - Math.max(from, day + start) + 1;
+    if (overlap <= 0) continue;
+    const utc = new Date(day);
+    if (!rule.weekdaysUtc.includes(((utc.getUTCDay() + 6) % 7) + 1)) continue;
     const calendar = rule.calendar;
     if (calendar !== undefined) {
+      const date = utc.toISOString().slice(0, 10);
       if (date < calendar.validFrom || date >= calendar.validUntil) continue;
       if (calendar.excludedDates.includes(date)) continue;
     }
-    if (from >= start && to < end) return 'entire';
-    partial = true;
+    covered += overlap;
   }
-  return partial ? 'partial' : 'none';
+  return covered;
+}
+
+/** Rules cannot overlap for one meter. Sum their coverage once for all context tiers. */
+function meterFactors(price: RoutePriceRecord, window: Window): MeterFactors {
+  const factors = new Map<PriceMeter, Set<string>>();
+  const covered = new Map<PriceMeter, number>();
+  for (const rule of price.timeRules ?? []) {
+    const duration = coveredMilliseconds(rule, window);
+    if (duration === 0) continue;
+    for (const meter of rule.meters) {
+      const active = factors.get(meter) ?? new Set<string>();
+      active.add(rule.multiplier);
+      factors.set(meter, active);
+      covered.set(meter, (covered.get(meter) ?? 0) + duration);
+    }
+  }
+  for (const [meter, active] of factors) {
+    if (covered.get(meter) !== window.to - window.from + 1) active.add('1');
+  }
+  return factors;
 }
 
 function multiplier(
-  price: RoutePriceRecord,
+  factors: MeterFactors,
   rate: RoutePriceRate,
-  window: Window,
   reservation: boolean,
 ): string | undefined {
-  let max = '1';
-  for (const rule of price.timeRules ?? []) {
-    if (!rule.meters.includes(rate.meter)) continue;
-    const match = coverage(rule, window);
-    if (match === 'none' || Number(rule.multiplier) === 1) continue;
-    if (match === 'entire') return rule.multiplier;
-    if (!reservation) return undefined;
-    const order = compareEffectiveRouteRates(rate, rule.multiplier, rate, max);
-    if (order === undefined) return undefined;
-    if (order > 0) max = rule.multiplier;
+  const active = factors.get(rate.meter);
+  if (active === undefined) return '1';
+  let max: string | undefined;
+  for (const factor of active) {
+    if (max === undefined) {
+      max = factor;
+      continue;
+    }
+    const order = compareEffectiveRouteRates(rate, factor, rate, max);
+    if (order === undefined || (!reservation && order !== 0)) return undefined;
+    if (order > 0) max = factor;
   }
   return max;
 }
 
 function selectedRates(
-  price: RoutePriceRecord,
+  factors: MeterFactors,
   vector: readonly RoutePriceRate[],
-  window: Window,
   reservation: boolean,
 ): ReadonlyMap<PriceMeter, EffectiveRate> | undefined {
   const selected = new Map<PriceMeter, EffectiveRate>();
   for (const rate of vector) {
-    const active = multiplier(price, rate, window, reservation);
+    const active = multiplier(factors, rate, reservation);
     if (active === undefined) return undefined;
     selected.set(rate.meter, { rate, multiplier: active });
   }
@@ -184,9 +206,10 @@ export function reserveRouteSpend(
       .filter(({ minInputTokens }) => minInputTokens <= limits.inputTokens)
       .map(({ rates }) => rates),
   ];
+  const factors = meterFactors(price, window);
   let ceiling = 0;
   for (const vector of vectors) {
-    const selected = selectedRates(price, vector, window, true);
+    const selected = selectedRates(factors, vector, true);
     if (selected === undefined) return undefined;
     const inputMeters: PriceMeter[] = ['input_tokens'];
     if (
@@ -279,7 +302,7 @@ export function settleRouteSpend(
   const billable = vector.filter(
     ({ meter, amount }) => (quantity[meter] ?? 0) !== 0 && /[1-9]/u.test(amount),
   );
-  const rates = selectedRates(price, billable, window, false);
+  const rates = selectedRates(meterFactors(price, window), billable, false);
   return rates === undefined
     ? undefined
     : amountFor(price, [...rates.values()], quantity, 'half-up');
