@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -44,9 +44,9 @@ const zodLicense = readFileSync(join(repo, 'packages/shared/node_modules/zod/LIC
 const bundledCode = readFileSync(validatorPath, 'utf8');
 writeFileSync(validatorPath, '/* Bundled dependency: Zod\n' + zodLicense + '\n*/\n' + bundledCode);
 // eslint-disable-next-line no-restricted-syntax -- Load the standalone artifact built above in the newly created directory.
-const { describeCatalogV1, validateCatalogV1, validateCatalogRevocations } = await import(
-  pathToFileURL(validatorPath).href
-);
+const validatorModule = await import(pathToFileURL(validatorPath).href);
+const { describeCatalogV1, validateCatalogV1, validateCatalogRevocations, reviewCatalogV1 } =
+  validatorModule;
 const exchange = JSON.parse(
   readFileSync(
     join(repo, 'apps/cli/src/engine/signed-catalog/fixtures/publisher-v1/offline.json'),
@@ -101,7 +101,94 @@ const reviewed = {
   ],
   evidence: [source],
 };
+const model = provider.models[0];
+const responses = {
+  id: 'responses',
+  protocol: 'openai-responses',
+  base_url: 'https://responses.example.test/v1',
+  auth: { mode: 'bearer' },
+};
+const mixed = {
+  ...reviewed,
+  providers: [
+    {
+      ...provider,
+      routes: [responses],
+      models: [
+        { ...model, capabilities: { tools: true, streaming: true } },
+        { ...model, route: responses.id },
+      ],
+    },
+  ],
+};
+const proof = {
+  ...source,
+  id: 'tool-round-trip-' + createHash('sha256').update(source.appliesTo).digest('hex'),
+  method: 'contract',
+};
 const cases = [
+  {
+    name: 'same exact model on Chat and Responses',
+    subject: 'bundle',
+    valid: true,
+    payload: mixed,
+  },
+  {
+    name: 'duplicate deployment on one route',
+    subject: 'bundle',
+    valid: false,
+    payload: {
+      ...reviewed,
+      providers: [{ ...provider, models: [model, { ...model, route: 'default' }] }],
+    },
+  },
+  {
+    name: 'incompatible cross-protocol model patch',
+    subject: 'bundle',
+    valid: false,
+    payload: {
+      ...mixed,
+      providers: [
+        {
+          ...mixed.providers[0],
+          model_overrides: [{ model: model.id, compat: { output_field: 'max_tokens' } }],
+        },
+      ],
+    },
+  },
+  {
+    name: 'unknown required behavior',
+    subject: 'bundle',
+    valid: false,
+    payload: { ...reviewed, requiredFeatures: ['unsupported'] },
+  },
+  {
+    name: 'proof on the exact qualified deployment',
+    subject: 'review',
+    valid: true,
+    payload: { ...mixed, evidence: [source, proof] },
+  },
+  {
+    name: 'stale tool proof moved to a different route',
+    subject: 'review',
+    valid: false,
+    payload: {
+      ...mixed,
+      evidence: [source, { ...proof, appliesTo: 'catalog-fixture/responses/Lab/Model' }],
+    },
+  },
+  {
+    name: 'price moved across routes with unchanged evidence',
+    subject: 'bundle',
+    valid: false,
+    payload: { ...mixed, prices: [{ ...reviewed.prices[0], route: responses.id }] },
+  },
+  {
+    name: 'route withdrawal cannot include a model',
+    subject: 'revocations',
+    valid: false,
+    payload: [{ kind: 'route', id: source.appliesTo, reason: 'security' }],
+  },
   { name: 'reviewed deployment and rate', subject: 'bundle', valid: true, payload: reviewed },
   { name: 'wire-only publisher fixture', subject: 'bundle', valid: false, payload: bundle },
   {
@@ -132,14 +219,15 @@ const cases = [
     payload: [{ kind: 'model', id: 'catalog-fixture/Lab', reason: 'integrity' }],
   },
 ];
-if (
-  cases.some(
-    ({ subject, valid, payload }) =>
-      (subject === 'bundle' ? validateCatalogV1(payload) : validateCatalogRevocations(payload)) !==
-      valid,
-  )
-)
-  throw new Error('The catalog contract fixture results have changed.');
+const validators = {
+  bundle: validateCatalogV1,
+  revocations: validateCatalogRevocations,
+  review: (payload) => reviewCatalogV1(payload) !== null,
+};
+for (const { name, subject, valid, payload } of cases) {
+  if (validators[subject](payload) !== valid)
+    throw new Error('Unexpected catalog contract result for ' + name);
+}
 
 function writeJson(path, value) {
   writeFileSync(join(outputDirectory, path), JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
@@ -162,4 +250,17 @@ writeJson(manifest, {
   schema: artifact(schema),
   examples: artifact(examples),
 });
-process.stdout.write(JSON.stringify(artifact(manifest)) + '\n');
+// The setup and directory are review inputs only. Keep them outside the executable contract.
+const directoryPath = join(outputDirectory, 'directory-seed.mjs');
+// eslint-disable-next-line no-restricted-syntax -- Import the bundled directory in this export's fresh directory.
+const { CATALOG_DIRECTORY_SEED } = await import(pathToFileURL(directoryPath).href);
+unlinkSync(directoryPath);
+const client = 'client-review-v1.json';
+const setup = JSON.parse(
+  readFileSync(
+    join(repo, 'apps/cli/src/engine/signed-catalog/setup-proposals.generated.json'),
+    'utf8',
+  ),
+);
+writeJson(client, { version: 1, setup, directory: CATALOG_DIRECTORY_SEED });
+process.stdout.write(JSON.stringify({ ...artifact(manifest), client: artifact(client) }) + '\n');
