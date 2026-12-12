@@ -399,6 +399,11 @@ export function createGovernedRouteAdapter(
     const reserved = reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window);
     if (reserved === undefined) return providerManagedQuote();
     return {
+      ...(reserved > 0 &&
+      profile.protocol === 'openai-chat' &&
+      profile.compat.stream_usage !== 'include_usage'
+        ? { requireUsageResponse: true as const }
+        : {}),
       estimate: {
         unit: basis.price.unit,
         scale: basis.price.scale,

@@ -54,7 +54,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
     const requests: unknown[] = [];
     let invalidList = false;
     let outputTokens = 3;
-    let refusal: 402 | 429 | undefined;
+    let refusal: 401 | 402 | 403 | 404 | 429 | undefined;
     const server = createServer((request, response) => {
       seen.push({ method: request.method, path: request.url, auth: request.headers.authorization });
       if (request.url === '/v1/models') {
@@ -653,7 +653,7 @@ workflow:
       const workflow = await enter('run', { positionals: [workflowFile], options: {} });
       expect(workflow.code, workflow.diagnostic).toBe(0);
       expect(requests).toHaveLength(5);
-      expect(requests.at(-1)).toMatchObject({ model, stream: true, max_tokens: 256 });
+      expect(requests.at(-1)).toMatchObject({ model, stream: false, max_tokens: 256 });
 
       const project = projectModelKey(workspace, home);
       if (project === undefined) throw new Error('Expected a project identity.');
@@ -690,7 +690,7 @@ workflow:
       expect(requests).toHaveLength(6);
       expect(requests.at(-1)).toMatchObject({
         model,
-        stream: true,
+        stream: false,
         max_tokens: 256,
         reasoning_effort: 'high',
       });
@@ -1026,6 +1026,38 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       const reused = await enter('run', { positionals: [workflowFile], options: {} });
       expect(reused.code, reused.diagnostic).toBe(1);
       expect(requests).toHaveLength(10);
+      const refusalProbe = admitProviderRoute({
+        provider,
+        route: 'default',
+        home,
+        directory,
+        cwd: workspace,
+        operation: 'probe',
+        policyFile,
+        env: {},
+      });
+      for (const [status, reason] of [
+        [401, 'invalid_key'],
+        [402, 'quota_exhausted'],
+        [403, 'permission_denied'],
+        [404, 'model_unavailable'],
+        [429, 'outcome_unknown'],
+      ] as const) {
+        refusal = status;
+        const finish = vi.fn(() => 'uncertain' as const);
+        await expect(
+          runProviderTextProbe(refusalProbe, model, {
+            authorize: () =>
+              Promise.resolve({
+                markDispatch: () => undefined,
+                assertCurrent: () => undefined,
+                finish,
+              }),
+          }),
+        ).resolves.toMatchObject({ status: 'fail', reason });
+        expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'uncertain' });
+      }
+      refusal = undefined;
       // A reviewed BYOK route can run with neither a one-use grant nor an approved price.
       const managedFile = join(workspace, 'managed.toml');
       writeFileSync(

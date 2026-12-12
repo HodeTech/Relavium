@@ -212,6 +212,8 @@ function buildRouteAdapter(
     model,
     baseUrl: review.target,
     profile,
+    fetchChecksBeforeDispatch: true,
+    ...(route.authMode === 'none' ? { credentialMode: 'none' as const } : {}),
     support: qualifiedCapabilities(entry, profile, maxRequestBytes !== undefined),
     structuredOutput: entry.capabilities?.structured_output === true,
     effortValues: qualifiedEfforts(entry, profile.compat),
@@ -471,7 +473,10 @@ export async function runProviderTextProbe(
     if (error instanceof LlmProviderError) {
       return {
         status: 'fail',
-        reason: dispatched ? 'outcome_unknown' : (error.llmError.code ?? 'provider_refused'),
+        reason:
+          !dispatched || [401, 402, 403, 404].includes(error.llmError.status ?? 0)
+            ? (error.llmError.code ?? 'provider_refused')
+            : 'outcome_unknown',
       };
     }
     return { status: 'fail', reason: dispatched ? 'outcome_unknown' : 'spend_admission_failed' };

@@ -132,6 +132,7 @@ describe('buildEngine reviewed workflow effort', () => {
         model,
         baseUrl: definition.base_url,
         profile,
+        credentialMode: 'none',
         support: { ...CHAT_TEXT_CAPABILITY_FLAGS, reasoning: true },
         effortValues: { high: 'high' },
         outputLimit: 128,
