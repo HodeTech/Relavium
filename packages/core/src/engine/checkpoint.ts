@@ -561,10 +561,12 @@ export function createCheckpointReconstructor(): {
         if (attempts?.size === 0) pending.delete(event.nodeId);
       }
     } else if (
+      event.type === 'media_job:submitted' ||
       event.type === 'node:completed' ||
       event.type === 'node:failed' ||
       event.type === 'node:skipped'
     ) {
+      // A durable accepted job now owns this node. Only its status may be read.
       providerManagedByNode.delete(event.nodeId);
       unresolvedByNode.delete(event.nodeId);
     }

@@ -261,6 +261,7 @@ it('a partially installed restored node deadline is disarmed when the next arm t
       new WorkflowEngine({
         host,
         executor: {
+          bindMediaJobStatus: () => () => Promise.reject(new Error('unexpected lookup')),
           execute: () => {
             calls++;
             return Promise.resolve({ kind: 'completed', output: 'unused' });

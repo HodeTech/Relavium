@@ -1656,15 +1656,20 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     expect(captured?.count).toBeUndefined();
   });
 
-  it('fails internal on a neither-media-nor-jobId result (the unreachable-in-practice guard)', async () => {
+  it('reports unknown billing on a neither-media-nor-jobId result (the unreachable-in-practice guard)', async () => {
     const exec = createAgentNodeExecutor(genDeps(generativeProvider({ result: { raw: {} } })));
     expect(await exec.execute(ctxFor(genVertex()).ctx)).toMatchObject({
       kind: 'failed',
-      error: { code: 'internal' },
+      error: {
+        code: 'provider_unavailable',
+        retryable: false,
+        message:
+          'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+      },
     });
   });
 
-  it('fails internal on a BOTH-media-and-jobId result — the XOR is enforced, media is never silently discarded', async () => {
+  it('reports unknown billing on a BOTH-media-and-jobId result — the XOR is enforced, media is never silently discarded', async () => {
     // The seam refine (MediaGenResultSchema) forbids both, and capture at the
     // executor boundary enforces it; a hand-built result with both must fail loud (the async jobId branch would otherwise
     // win and silently DROP the media), not produce a handle-less media_job nor a discarded image.
@@ -1673,7 +1678,12 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     );
     expect(await exec.execute(ctxFor(genVertex()).ctx)).toMatchObject({
       kind: 'failed',
-      error: { code: 'internal' },
+      error: {
+        code: 'provider_unavailable',
+        retryable: false,
+        message:
+          'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+      },
     });
   });
 
@@ -1784,7 +1794,7 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     }
   });
 
-  it('fails validation when the produced media modality does not match the request (defense-in-depth)', async () => {
+  it('reports unknown billing when the produced media modality does not match the request (defense-in-depth)', async () => {
     const audio: Extract<ContentPart, { type: 'media' }> = {
       type: 'media',
       mimeType: 'audio/wav',
@@ -1793,10 +1803,15 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     const exec = createAgentNodeExecutor(
       genDeps(generativeProvider({ result: { media: audio, raw: {} } })),
     );
-    // node requests image, provider returns audio → validation
+    // node requests image, provider returns audio → unusable result
     expect(await exec.execute(ctxFor(genVertex()).ctx)).toMatchObject({
       kind: 'failed',
-      error: { code: 'validation' },
+      error: {
+        code: 'provider_unavailable',
+        retryable: false,
+        message:
+          'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+      },
     });
   });
 

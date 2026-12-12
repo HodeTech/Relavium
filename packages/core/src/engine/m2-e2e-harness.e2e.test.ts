@@ -736,6 +736,14 @@ function buildEngine(
       sandbox,
       agent: {
         resolveProvider,
+        // The synthetic account owns only the job issued by asyncMediaProvider.
+        bindMediaJobStatus: (_runId, job) => {
+          if (job.jobId !== 'job-1' || job.provider !== 'openai') return undefined;
+          const original = resolveProvider(job.provider);
+          return (signal) =>
+            original?.pollMediaJob?.(job.jobId, 'k', signal) ??
+            Promise.reject(new Error('missing synthetic poll'));
+        },
         ...(resolveMediaSurface === undefined ? {} : { resolveMediaSurface }),
         ...(resolvePrice === undefined ? {} : { resolvePrice }),
         registry,
@@ -1395,6 +1403,84 @@ workflow:
     expect(costsOf(events2).filter((c) => c.nodeId === 'work')).toHaveLength(1);
   });
 
+  it('never repeats a second paid video when interrupted after transport but before the job handoff', async () => {
+    const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: two-videos
+  max_parallel: 1
+  agents:
+    - { id: creator, model: veo, provider: gemini, system_prompt: Create }
+  nodes:
+    - { id: movie, type: agent, agent_ref: creator, prompt_template: waves, output_modalities: [video] }
+    - { id: interrupted, type: agent, agent_ref: creator, prompt_template: beach, output_modalities: [video] }
+  edges: []
+`);
+    const original = new InMemoryRunStore(JSON.stringify(workflow));
+    const crash = new InMemoryRunStore(JSON.stringify(workflow));
+    const host = createInMemoryHost({ store: original });
+    const starts: string[] = [];
+    const provider: LlmProvider = {
+      ...asyncMediaProvider([], 'gemini').provider,
+      generateMedia: (request) => {
+        starts.push(request.prompt);
+        return Promise.resolve({ jobId: 'job-' + String(starts.length) });
+      },
+    };
+    const handle = buildEngine(
+      host,
+      () => provider,
+      () => 'generative',
+    ).start({ workflow });
+    await drive(handle, host, { breakOnPause: true });
+    expect(starts).toEqual(['waves', 'beach']);
+    const runId = handle.runId;
+    for (const event of original.eventsFor(runId)) {
+      if (event.type === 'media_job:submitted' && event.nodeId === 'interrupted') break;
+      await crash.persistEvent(event);
+    }
+    const prefix = crash.eventsFor(runId);
+    expect(prefix.at(-1)).toMatchObject({
+      type: 'cost:usage_pending',
+      nodeId: 'interrupted',
+      mediaSubmission: true,
+    });
+    expect(reconstructCheckpointState(prefix)).toMatchObject({
+      pendingMediaJobs: [{ jobId: 'job-1' }],
+      unresolvedDispatches: ['interrupted'],
+      usageCoverage: { coverage: { pendingInvocations: 1 } },
+    });
+    const restarted = createInMemoryHost({ store: crash });
+    const execute = vi.fn(() => Promise.reject(new Error('must never repeat')));
+    const pollMediaJob = vi.fn(() => Promise.reject(new Error('no current account')));
+    const engine = new WorkflowEngine({ host: restarted, executor: { execute, pollMediaJob } });
+    await expect(engine.resumeFromCheckpoint({ runId, workflow })).rejects.toMatchObject({
+      code: 'admission_record_unreadable',
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(pollMediaJob).not.toHaveBeenCalled();
+    expect(starts).toHaveLength(2);
+  });
+
+  it('does not call a media provider when the pending marker cannot be acknowledged', async () => {
+    const store = new InMemoryRunStore();
+    const host = createInMemoryHost({ store });
+    const persist = store.persistEvent.bind(store);
+    vi.spyOn(store, 'persistEvent').mockImplementation((event, context) =>
+      event.type === 'cost:usage_pending'
+        ? Promise.reject(new Error('write refused'))
+        : persist(event, context),
+    );
+    const job = asyncMediaProvider([]);
+    const handle = buildEngine(
+      host,
+      () => job.provider,
+      () => 'generative',
+    ).start({ workflow: GENERATIVE_OUT, inputs: INPUTS });
+    const { events } = await drive(handle, host);
+    expect(events.at(-1)?.type).toBe('run:failed');
+    expect(job.generateCalls()).toBe(0);
+  });
+
   it.each([false, true])(
     're-attaches accepted media once while a sibling remains unresolved (managed=%s)',
     async (managed) => {
@@ -1482,11 +1568,10 @@ workflow:
             },
           }),
         }).resumeFromCheckpoint({ runId, workflow });
-      const absent = buildEngine(
+      const absent = new WorkflowEngine({
         host,
-        () => second.provider,
-        () => 'generative',
-      );
+        executor: { execute: () => Promise.reject(new Error('unexpected execution')) },
+      });
       await expect(absent.resumeFromCheckpoint({ runId, workflow })).rejects.toMatchObject({
         code: 'admission_record_unreadable',
       });
@@ -2299,7 +2384,7 @@ workflow:
     expect(costsOf(events2).filter((c) => c.nodeId === 'work')).toHaveLength(1);
   });
 
-  it('async media job: an orphaned-vertex resume (content drift) still emits the paid job cost addend (H1, ADR-0045 §5)', async () => {
+  it('async media job: content drift leaves an orphaned paid job and its frozen cost intact', async () => {
     const store = new InMemoryRunStore();
     // Process 1: park the 'work' media job (then "crash" at run:paused).
     const job1 = asyncMediaProvider([{ state: 'pending' }]);
@@ -2316,10 +2401,7 @@ workflow:
     );
     const runId = events1[0]?.runId ?? '';
 
-    // Process 2: resume against the DRIFTED workflow (same id, no 'work' node). #seedFromCheckpoint re-attaches
-    // the parked 'work' job, but the poll finds no vertex → the orphaned-vertex branch must emit the paid job's
-    // lone cost addend before clearing it (not silently drop it, the H1 bug). generateMedia/pollMediaJob are
-    // never (re-)invoked for 'work' — the branch short-circuits before the executor poll.
+    const before = reconstructCheckpointState(store.eventsFor(runId));
     const job2 = asyncMediaProvider([{ state: 'done', media: IMAGE_PART }]);
     const host2 = createInMemoryHost({ store, mediaStore: stubMediaStore() });
     const engine2 = buildEngine(
@@ -2327,16 +2409,14 @@ workflow:
       () => job2.provider,
       () => 'generative',
     );
-    const events2 = await driveMediaRun(
-      await engine2.resumeFromCheckpoint({
+    await expect(
+      engine2.resumeFromCheckpoint({
         runId,
         workflow: GENERATIVE_OUT_DRIFTED,
         inputs: INPUTS,
       }),
-      host2,
-    );
-    expect(events2.at(-1)?.type).toBe('run:completed'); // the drifted plan (in→out) finishes; 'work' is orphaned
-    expect(costsOf(events2).filter((c) => c.nodeId === 'work')).toHaveLength(1); // the paid orphan is still billed
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    expect(reconstructCheckpointState(store.eventsFor(runId))).toEqual(before);
     expect(job2.generateCalls()).toBe(0); // never re-submitted
     expect(job2.pollCalls()).toBe(0); // the orphaned-vertex branch short-circuits before the executor poll
   });
