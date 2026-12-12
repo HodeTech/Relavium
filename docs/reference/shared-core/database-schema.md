@@ -2113,6 +2113,13 @@ model picker's cached display.
 | `project_chat_model_defaults` | An operator-local identity derived from the canonical directory path, device and inode. Stores the provider, model, optional reviewed route fingerprint and effort. A copied project obtains its own identity. |
 | `operator_provider_lifecycle` | Imported provider ID, monotonic revision, `enabled`, `disabled` or `removed` and publication time. The dispatch fence compares the current lifecycle revision with the route approval and key binding before new calls. A removed ID remains available for history and credential cleanup. |
 
+A legacy project default and its protected revision are read in one
+transaction. A cleared protected selection leaves no default to apply
+and still fences legacy writes. Conversion of a saved session requires
+`ended` status and zero pending session usage invocations both at review
+and under the conversion lock. These storage checks cannot drain an
+older process with an in-memory plan. Production conversion remains off.
+
 ## MCP authority store — MVP-9
 
 The store at `~/.relavium/mcp-authority.db` belongs to the local operator

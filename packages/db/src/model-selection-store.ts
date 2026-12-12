@@ -11,6 +11,7 @@ import {
   agentSessions,
   sessionMessages,
   sessionModelAttempts,
+  sessionUsageInvocations,
   localModelSelections as selections,
   projectChatModelDefaults,
 } from './schema.js';
@@ -143,7 +144,17 @@ function legacySession(db: Db | TxDb, ownerId: string) {
   if (
     row === undefined ||
     row.agentSnapshot === null ||
-    !['idle', 'ended', 'exported'].includes(row.status)
+    row.status !== 'ended' ||
+    db
+      .select({ ordinal: sessionUsageInvocations.ordinal })
+      .from(sessionUsageInvocations)
+      .where(
+        and(
+          eq(sessionUsageInvocations.sessionId, ownerId),
+          eq(sessionUsageInvocations.coverageState, 'pending'),
+        ),
+      )
+      .get() !== undefined
   )
     throw new ModelSelectionError('unavailable');
   return row;

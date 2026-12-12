@@ -66,6 +66,7 @@ import { openCatalogExchange } from './catalog-verifier.js';
 import { readCatalogConnectionOffers } from './connection-offers.js';
 import { projectCatalogDirectory } from './public-directory.js';
 import { bundledProviderDefinitions } from './setup-proposals.js';
+import { browserListings } from './browser-listings.js';
 
 const now = Date.parse('2026-12-07T12:00:00Z');
 
@@ -173,6 +174,19 @@ describe('verified catalog install', () => {
       const packaged = deployed([...bundledProviderDefinitions()]);
       expect(packaged).toHaveLength(107);
       expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
+      for (const listing of browserListings) {
+        const id = [listing.provider, listing.route, listing.model].join('/');
+        expect(packaged).not.toContain(id);
+        if (path === undefined) continue;
+        const provider = bundle.providers.find((row) => row.id === listing.provider);
+        const deployment = provider?.models?.find(
+          (row) => (row.route ?? 'default') === listing.route && row.id === listing.model,
+        );
+        expect(deployment?.limits).toMatchObject({
+          context_tokens: listing.contextTokens,
+          max_output_tokens: listing.maxOutputTokens,
+        });
+      }
       const receipt = await installOfflineCatalog(ctx, transfer.offline);
       const copy = await exportInstalledCatalog(ctx);
       await withCatalog(async (other) => {

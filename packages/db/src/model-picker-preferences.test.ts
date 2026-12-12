@@ -62,6 +62,12 @@ it('compares the project, every prior choice field and the protected revision in
     const selections = createModelSelectionStore(client.db);
     selections.compareAndSet(owner, 0, null);
     expect(store.setProject(owner.ownerId, before, { ...empty, key: owner.ownerId })).toBe(false);
+    expect(
+      store.setProject(owner.ownerId, before, { ...empty, key: owner.ownerId, revision: 1 }),
+    ).toBe(false);
+    expect(store.setProject(owner.ownerId, before)).toBe(false);
+    expect(store.clearProject(owner.ownerId)).toBe(false);
+    expect(selections.read(owner)).toEqual({ revision: 1, selection: null });
     expect(store.readProject(owner.ownerId)).toBeUndefined();
   } finally {
     client.sqlite.close();

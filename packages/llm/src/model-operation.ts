@@ -12,6 +12,7 @@ import type {
 } from '@relavium/shared/provider-definition';
 
 import { toolProtocolRestriction } from './capabilities.js';
+import { accountModelListing } from '@relavium/shared/provider-definition';
 import { acceptedTiers } from './reasoning-wire.js';
 
 type Model = NonNullable<ProviderDefinitionV1['models']>[number];
@@ -153,16 +154,13 @@ function lifecycleAt(model: Model, local: Model | undefined, now: number) {
 
 function accountEvidence(facts: ModelOperationFacts) {
   const { account, model, target } = facts;
-  if (account?.observed?.id === model.id) return 'listed';
-  if (account === undefined || target.kind === 'native' || account.observed !== undefined)
-    return 'unknown';
-  return account.coverage === 'inventory' ||
-    (account.coverage === 'legacy-filtered' &&
-      target.approved &&
-      target.declared?.id === model.id &&
-      (target.declared.route ?? 'default') === facts.route)
-    ? 'not-listed'
-    : 'unknown';
+  return accountModelListing(
+    model.id,
+    facts.route,
+    target.kind === 'native' ? 'positive-only' : account?.coverage,
+    account?.observed,
+    target.kind !== 'native' && target.approved ? target.declared : undefined,
+  );
 }
 
 function nativeTiers(provider: string, model: Model) {

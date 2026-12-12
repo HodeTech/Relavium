@@ -2296,7 +2296,17 @@ or cleanup faults follow the existing infrastructure exit family.
 Successful `provider rebind` adds `approvalRevision` and `credentialSource`.
 A replacement includes `removedRoutes`. If a prior identifier is unsafe to
 display, the result omits it and adds `removedRouteIdentifiersOmitted: true`.
-`models explain` reads exact local model metadata. Logical registry contents
+`models explain` reads exact local model metadata. For catalog entries,
+`textStreaming` reports `recorded` or `unverified` and `toolRoundTrip`
+reports `verified` or `unverified` for the displayed route. These fields
+describe catalog evidence. They do not determine account access or the
+native adapter's protocol. A `browser-only` source identifies an exact
+reviewed listing outside the setup package. It supplies published token
+limits and grants no connection, pricing or execution authority. For
+example, `relavium models explain openrouter/openai/gpt-6.3-astra` preserves
+the slash in the upstream ID. Private declarations retain precedence.
+
+Logical registry contents
 stay read-only. SQLite can open WAL sidecars when reading an existing database.
 Known storage failures report status `failed` and exit 1.
 Draft inspection includes `routeApproval` for the current definition with

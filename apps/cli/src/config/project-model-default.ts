@@ -42,16 +42,20 @@ function projectSelection(loaded: LoadedConfig, db: Db) {
   const key = projectModelKey(loaded.cwd, loaded.homeDir);
   if (key === undefined) return undefined;
   try {
-    const { revision, selection } = createModelSelectionStore(db).read({
-      scope: 'project',
-      ownerId: key,
+    // Read the protected revision and the legacy value in one SQLite snapshot.
+    return db.transaction(() => {
+      const { revision, selection } = createModelSelectionStore(db).read({
+        scope: 'project',
+        ownerId: key,
+      });
+      if (selection !== null)
+        throw new CliError(
+          'invalid_invocation',
+          'This project uses a protected model selection. Use a compatible version to review its default before starting a chat.',
+        );
+      if (revision !== 0) return undefined;
+      return { key, revision, choice: createModelPickerPreferenceStore(db).readProject(key) };
     });
-    if (selection !== null)
-      throw new CliError(
-        'invalid_invocation',
-        'This project uses a protected model selection. Use a compatible version to review its default before starting a chat.',
-      );
-    return { key, revision, choice: createModelPickerPreferenceStore(db).readProject(key) };
   } catch (error) {
     if (error instanceof ModelSelectionError)
       throw new CliError(

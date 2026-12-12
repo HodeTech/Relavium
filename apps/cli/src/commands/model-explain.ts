@@ -1,6 +1,9 @@
 import { compareCodeUnits } from '@relavium/shared';
 import { BuiltInProviderIdSchema } from '@relavium/llm';
 import { deploymentIndex } from '../engine/deployment-index.js';
+import { browserListings } from '../engine/signed-catalog/browser-listings.js';
+import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
+import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import { nativeApiFacts, readInstalledModelRoster } from '../engine/published-model-roster.js';
 import {
   parseQualifiedModelReference,
@@ -38,7 +41,9 @@ function refuse(
 interface ModelExplanation {
   readonly reference: QualifiedModelReference;
   readonly route: string;
-  readonly source: 'operator-draft' | 'builtin-catalog' | 'published-catalog';
+  readonly source: 'operator-draft' | 'builtin-catalog' | 'published-catalog' | 'browser-only';
+  readonly toolRoundTrip?: 'verified' | 'unverified';
+  readonly textStreaming?: 'recorded' | 'unverified';
   readonly revision?: number;
   readonly contextTokens?: number;
   readonly maxOutputTokens?: number;
@@ -65,15 +70,30 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
   if (source === 'operator-draft') {
     ctx.io.writeOut('Route ' + route + ' · Local draft · Revision ' + explanation.revision + '\n');
     ctx.io.writeOut('Model limits shown here are declared by the operator.\n');
+  } else if (source === 'browser-only') {
+    ctx.io.writeOut('Route ' + route + ' · Public listing only\n');
+    ctx.io.writeOut(
+      'No setup or verified rate is bundled for this model.\nRun relavium models to inspect installed choices.\n',
+    );
   } else {
     ctx.io.writeOut('Route ' + route + ' · Published catalog · Account availability unchecked\n');
     const builtin = BuiltInProviderIdSchema.safeParse(provider);
     if (builtin.success) {
       const facts = nativeApiFacts(builtin.data, explanation.reference.model, 'unchecked');
       ctx.io.writeOut('Native API ' + facts.nativeApi + ' · Destination unchecked\n');
+      if (provider === 'openai' && route === 'responses')
+        ctx.io.writeOut('Selecting this model does not switch APIs.\n');
       if (facts.toolRestriction !== undefined) ctx.io.writeOut(facts.toolRestriction + '\n');
     }
   }
+  if (explanation.toolRoundTrip !== undefined && explanation.textStreaming !== undefined)
+    ctx.io.writeOut(
+      'Catalog route evidence · Text streaming ' +
+        explanation.textStreaming +
+        ' · Tool round trip ' +
+        explanation.toolRoundTrip +
+        '\n',
+    );
   ctx.io.writeOut('Context window  ' + (contextTokens ?? 'Unknown') + '\n');
   ctx.io.writeOut('Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
@@ -127,6 +147,33 @@ export async function modelExplainCommand(
     return EXIT_CODES.success;
   const roster = readInstalledModelRoster(directory, Date.now());
   const publication = roster.definitions.find(({ id }) => id === reference.provider);
+  // A current signed channel (including a failed read) or an operator draft
+  // owns its namespace. Never fill a withdrawn or private row from the browser.
+  if (
+    catalogChannelProfile('stable') === undefined &&
+    (inspected.kind === 'draft_not_found' ||
+      (inspected.kind === 'found' && inspected.draft.origin === 'catalog')) &&
+    !publication?.models?.some((model) => model.id === reference.model)
+  ) {
+    const listing = browserListings.find(
+      (item) => item.provider === reference.provider && item.model === reference.model,
+    );
+    if (listing !== undefined) {
+      if (route !== undefined && route !== listing.route)
+        return refuse(ctx, 'model_route_not_found', 'Available routes: ' + listing.route + '.', {
+          routes: [listing.route],
+        });
+      return show(ctx, {
+        reference,
+        route: listing.route,
+        source: 'browser-only',
+        contextTokens: listing.contextTokens,
+        maxOutputTokens: listing.maxOutputTokens,
+        toolRoundTrip: 'unverified',
+        textStreaming: 'unverified',
+      });
+    }
+  }
   if (
     roster.catalogProviderIds.has(reference.provider) &&
     (inspected.kind === 'draft_not_found' ||
@@ -158,6 +205,12 @@ export async function modelExplainCommand(
     return show(ctx, {
       reference,
       route: found.route ?? 'default',
+      toolRoundTrip: roster.hasToolQualification?.(
+        catalogDeploymentId(reference.provider, found.route ?? 'default', found.id),
+      )
+        ? 'verified'
+        : 'unverified',
+      textStreaming: found.capabilities?.streaming === true ? 'recorded' : 'unverified',
       source: BuiltInProviderIdSchema.safeParse(reference.provider).success
         ? 'builtin-catalog'
         : 'published-catalog',

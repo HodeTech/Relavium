@@ -52,6 +52,18 @@ it('distinguishes a missing setting from an unreadable store or a protected choi
         ],
       });
       expect(() => readProjectModelDefault(loaded)).toThrow(/protected model selection/);
+      createModelSelectionStore(client.db).compareAndSet({ scope: 'project', ownerId }, 1, null);
+      expect(readProjectModelDefault(loaded)).toBe(loaded);
+      expect(modelScopeDefaults(loaded, client.db).project).toBeUndefined();
+      expect(
+        saveProjectModelDefault(
+          client.db,
+          cwd,
+          home,
+          { provider: 'openai', modelId: 'gpt-5' },
+          undefined,
+        ),
+      ).toBe(false);
     } finally {
       client.sqlite.close();
     }

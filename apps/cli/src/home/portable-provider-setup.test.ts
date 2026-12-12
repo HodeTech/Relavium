@@ -1089,13 +1089,24 @@ it.skipIf(process.platform === 'win32')(
           expect(
             listed
               .slice(ready.length)
-              .every(({ hint }) => hint === 'Account setup · chat verification pending'),
+              .every(
+                ({ hint, value }) =>
+                  hint ===
+                  (value === 'openrouter'
+                    ? 'Setup pending'
+                    : 'Account setup · chat verification pending'),
+              ),
           ).toBe(true);
           for (const { id, name } of entries) {
             const definition = bundledProviderSetup(id);
+            if (id === 'openrouter') {
+              expect(definition).toBeUndefined();
+              continue;
+            }
             expect(definition?.name).toBe(name);
             expect(definition?.models?.length).toBe(
-              entries.find((row) => row.id === id)?.publishedModels,
+              (entries.find((row) => row.id === id)?.publishedModels ?? 0) -
+                (id === 'amazon-bedrock' ? 2 : id === 'openai' ? 1 : 0),
             );
             expect(definition?.base_url).toMatch(/^https:\/\//u);
           }

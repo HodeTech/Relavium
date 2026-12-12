@@ -381,10 +381,62 @@ describe('qualified model inspection', () => {
     expect(result.code).toBe(0);
     expect(result.out).toContain('Route responses · Published catalog');
     expect(result.out).toContain('Native API Chat Completions · Destination unchecked');
+    expect(result.out).toContain('Selecting this model does not switch APIs.');
     expect(result.out).toContain(
       'Official endpoint only · This model requires the Responses API for tool calls.',
     );
     expect(JSON.parse((await explain('openai/gpt-6.1-terra')).out)).not.toHaveProperty('nativeApi');
+  });
+
+  it.each([
+    ['openai', 'responses', 'gpt-6.3-astra', 128000],
+    ['openrouter', 'default', 'openai/gpt-6.3-astra', 128000],
+    ['amazon-bedrock', 'responses', 'us.openai.gpt-6.3-astra', 130000],
+    ['amazon-bedrock', 'responses', 'global.openai.gpt-6.3-astra', 130000],
+  ] as const)(
+    'explains %s/%s/%s as a browser-only listing without opening setup',
+    async (provider, route, model, maxOutputTokens) => {
+      const id = provider + '/' + model;
+      const result = await explain(id);
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.out)).toMatchObject({
+        provider,
+        model,
+        route,
+        source: 'browser-only',
+        contextTokens: 1050000,
+        maxOutputTokens,
+        textStreaming: 'unverified',
+        toolRoundTrip: 'unverified',
+      });
+      expect(await explain(model, { provider, route })).toEqual(result);
+      const human = await explain(id, {}, false);
+      expect(human.out).toContain('Public listing only');
+      expect(human.out).not.toContain('Native API');
+      expect((await explain(id, { route: 'other' })).code).toBe(2);
+      expect((await explain(provider + '/' + model.toUpperCase())).code).toBe(2);
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+    },
+  );
+
+  it('keeps a private registration separate from matching browser listings', async () => {
+    writeFileSync(join(cwd, 'private.yaml'), yaml.replace('example-ai', 'openrouter'));
+    expect((await invoke('import', 'private.yaml')).code).toBe(0);
+    expect((await explain('openrouter/openai/gpt-6.3-astra')).code).toBe(2);
+    expect(JSON.parse((await explain('openrouter/Team/Model-1')).out)).toMatchObject({
+      source: 'operator-draft',
+    });
+  });
+
+  it('reports streaming and tool round trips independently for each exact published model', async () => {
+    expect(JSON.parse((await explain('evren/deepseek-v4.1-flash')).out)).toMatchObject({
+      textStreaming: 'recorded',
+      toolRoundTrip: 'verified',
+    });
+    expect(JSON.parse((await explain('evren/glm-5.3')).out)).toMatchObject({
+      textStreaming: 'recorded',
+      toolRoundTrip: 'unverified',
+    });
   });
 
   it('explains a previously registered operator model when a public provider later claims the name', async () => {

@@ -25,7 +25,8 @@ import {
   admitCatalogRoutePrice,
   routePriceEconomicFacts,
 } from '@relavium/shared/route-price-admission';
-import { resolveProviderProfile } from '@relavium/shared/provider-definition';
+import { accountModelListing, resolveProviderProfile } from '@relavium/shared/provider-definition';
+import { deploymentIndex } from '../engine/deployment-index.js';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import {
   NON_METERED_ROUTE_EVIDENCE,
@@ -118,15 +119,16 @@ export function readRouteAccountLimits(
     ),
   );
   const entry = observed?.model;
-  // Legacy discovery retained every locally declared ID on this approved route.
-  // Publication alone does not prove that an old filtered result covered an ID.
-  const covered =
-    observed?.refresh.coverage === 'inventory' ||
-    connection.definition.models?.some(
-      ({ id, route = 'default' }) => id === model && route === connection.route.route,
-    ) === true;
+  const route = connection.route.route;
+  const coverage = observed?.refresh.coverage;
+  const declaration =
+    coverage === 'legacy-filtered' && entry === undefined
+      ? deploymentIndex(connection.definition).byRoute.get(route)?.get(model)
+      : undefined;
   return {
-    excluded: catalogModel && covered && observed !== undefined && entry === undefined,
+    excluded:
+      catalogModel &&
+      accountModelListing(model, route, coverage, entry, declaration) === 'not-listed',
     capabilities: entry?.capabilities,
     context: entry?.contextTokens,
     output: entry?.maxOutputTokens,

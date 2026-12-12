@@ -202,6 +202,25 @@ export const ProviderModelObservationSchema = z
     'Maximum output must fit the observed context window.',
   );
 export type ProviderModelObservation = z.infer<typeof ProviderModelObservationSchema>;
+
+/** A complete inventory can prove absence. Older filtered refreshes covered
+ * only exact declarations on the approved route at the time of the read. */
+export function accountModelListing(
+  model: string,
+  route: string,
+  coverage: 'inventory' | 'legacy-filtered' | 'positive-only' | undefined,
+  observed: ProviderModelObservation | undefined,
+  approved: { readonly id: string; readonly route?: string | undefined } | undefined,
+): 'listed' | 'not-listed' | 'unknown' {
+  if (observed !== undefined) return observed.id === model ? 'listed' : 'unknown';
+  if (coverage === 'inventory') return 'not-listed';
+  return coverage === 'legacy-filtered' &&
+    approved?.id === model &&
+    (approved.route ?? 'default') === route
+    ? 'not-listed'
+    : 'unknown';
+}
+
 const discovery = z.strictObject({
   enabled: z.boolean().optional(),
   path: utf8String(512)

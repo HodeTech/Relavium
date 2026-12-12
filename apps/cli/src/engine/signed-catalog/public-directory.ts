@@ -11,7 +11,7 @@ import { z } from 'zod/v4';
 import { ProviderIdentitySchema } from '@relavium/shared/provider-definition';
 import { containsCredentialText } from '../../providers/definition-text-safety.js';
 import type { CatalogConnectionOffers } from './connection-offers.js';
-import { CATALOG_DIRECTORY_SEED } from './directory-seed.js';
+import { browserDirectory } from './browser-listings.js';
 import { catalogPublicBase } from './catalog-profile.js';
 
 const DIR_LIMIT = 32 * 1024;
@@ -43,7 +43,7 @@ const directory = z
 export type CatalogDirectoryEntry = z.infer<typeof entry>;
 
 export function localCatalogDirectory(): readonly CatalogDirectoryEntry[] {
-  return CATALOG_DIRECTORY_SEED;
+  return browserDirectory;
 }
 
 export interface CatalogProviderRow extends CatalogDirectoryEntry {

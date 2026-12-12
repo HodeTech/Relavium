@@ -143,7 +143,7 @@ export function createModelPickerPreferenceStore(db: Db) {
       return db.transaction(
         (tx) => {
           const owner = { scope: 'project' as const, ownerId: projectKey };
-          if (createModelSelectionStore(db).read(owner).selection !== null) return false;
+          if (createModelSelectionStore(db).read(owner).revision !== 0) return false;
           tx.delete(projectChatModelDefaults)
             .where(eq(projectChatModelDefaults.projectKey, projectKey))
             .run();
@@ -193,7 +193,9 @@ export function createModelPickerPreferenceStore(db: Db) {
             scope: 'project',
             ownerId: projectKey,
           });
-          if (current.selection !== null) return false;
+          // A cleared protected choice still owns its revision. The SQLite
+          // writer barrier deliberately covers that tombstone as well.
+          if (current.revision !== 0) return false;
           if (expected !== undefined) {
             if (expected.key !== projectKey) return false;
             if (

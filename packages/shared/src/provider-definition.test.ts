@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  accountModelListing,
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
   ProviderIdentitySchema,
@@ -20,6 +21,30 @@ const definition = {
 };
 
 describe('portable provider definitions v1 (ADR-0186)', () => {
+  it('shares exact account coverage across presentation and spending decisions', () => {
+    const model = 'Team/Model';
+    const row = { id: model, capabilities: {} };
+    expect(accountModelListing(model, 'default', 'inventory', undefined, undefined)).toBe(
+      'not-listed',
+    );
+    expect(accountModelListing(model, 'default', 'positive-only', undefined, row)).toBe('unknown');
+    expect(accountModelListing(model, 'default', 'legacy-filtered', undefined, row)).toBe(
+      'not-listed',
+    );
+    expect(accountModelListing(model, 'responses', 'legacy-filtered', undefined, row)).toBe(
+      'unknown',
+    );
+    expect(
+      accountModelListing(model, 'responses', 'legacy-filtered', undefined, {
+        ...row,
+        route: 'responses',
+      }),
+    ).toBe('not-listed');
+    expect(
+      accountModelListing(model, 'default', 'inventory', { ...row, id: model.toLowerCase() }, row),
+    ).toBe('unknown');
+    expect(accountModelListing(model, 'responses', 'positive-only', row, undefined)).toBe('listed');
+  });
   it('preserves the model spelling and separates built-in identity from custom registration', () => {
     expect(ProviderDefinitionV1Schema.parse(definition)).toEqual(definition);
     expect(

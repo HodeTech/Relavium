@@ -110,6 +110,37 @@ it('keeps the legacy barrier, selection, grant and totals atomic across interrup
   }
 });
 
+it.each(['active', 'idle', 'exported', 'pending'] as const)(
+  'keeps legacy ownership when a session becomes %s before conversion',
+  (state) => {
+    const client = createClient(':memory:');
+    try {
+      runMigrations(client.db);
+      const sessions = createSessionStore(client.db);
+      sessions.createSession(legacy);
+      const store = createModelSelectionStore(client.db);
+      if (selection.scope !== 'session') throw new Error('Expected a session fixture');
+      const reviewed = store.legacyToken(legacy.id);
+      if (state === 'pending') {
+        createSessionUsageStore(client.db).beginInvocation({
+          sessionId: legacy.id,
+          producerId: 'chat',
+          dispatchId: 'turn-1',
+          model: agent.model,
+          round: 0,
+          chainAttempt: 1,
+        });
+      } else sessions.updateSession({ ...legacy, status: state });
+      expect(() => store.legacyToken(legacy.id)).toThrow(ModelSelectionError);
+      expect(() => store.adoptSession(legacy.id, reviewed, selection)).toThrow(ModelSelectionError);
+      expect(store.read(session)).toEqual({ revision: 0, selection: null });
+      expect(sessions.loadSession(legacy.id)?.agentSnapshot).toEqual(agent);
+    } finally {
+      client.sqlite.close();
+    }
+  },
+);
+
 it('distinguishes an old store from the loss of protected choices after migration', () => {
   const client = createClient(':memory:');
   try {

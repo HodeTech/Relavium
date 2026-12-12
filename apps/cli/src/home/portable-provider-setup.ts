@@ -40,6 +40,7 @@ import {
   type ProviderResolver,
 } from '../engine/providers.js';
 import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
+import { CATALOG_DIRECTORY_SEED } from '../engine/signed-catalog/directory-seed.js';
 import {
   localCatalogDirectory,
   projectCatalogDirectory,
@@ -275,10 +276,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   };
   const readOffers = (signal: AbortSignal) =>
     readCatalogConnectionOffers(ports.db, directory, signal, catalogProfile());
-  const publishedSetupIds = new Set(
-    localCatalogDirectory()
-      .filter(({ publishedModels }) => publishedModels > 0)
-      .map(({ id }) => id),
+  // Browser-only additions cannot grant setup, including a previously unlisted provider.
+  const publishedSetupIds = new Set<string>(
+    CATALOG_DIRECTORY_SEED.filter(({ publishedModels }) => publishedModels > 0).map(({ id }) => id),
   );
   const bundledOffer = (id: string) =>
     publishedSetupIds.has(id) ? bundledProviderSetup(id) : undefined;
@@ -931,7 +931,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       details: [
         row.publishedModels === 0
           ? row.modelCount + ' records awaiting public review.'
-          : row.publishedModels + ' models in the public directory.',
+          : row.publishedModels +
+            (row.publishedModels === 1 ? ' model' : ' models') +
+            ' in the public directory.',
         'Setup details are awaiting an approved catalog release.',
         'If you have a reviewed definition, import it from Other connection options.',
       ],
