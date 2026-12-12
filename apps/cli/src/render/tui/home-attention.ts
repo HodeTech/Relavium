@@ -57,8 +57,8 @@ import { clipLine } from './sheet-frame.js';
 export const PARKED_RUNS_MAX = DEFAULT_HOME_LIMIT;
 
 /**
- * What a parked run waits on: one gate's type, a budget gate, several gates, media jobs and nothing else (`Enter` asks whether to continue
- * it here), or nothing a card can show or a continue can answer (`none`: the log names no gate and no job in flight).
+ * A media job requires a verified account before the Home can offer a continuation or answer a
+ * gate alongside it. Keep that state distinct from a log that names no gate or job in flight.
  */
 export type ParkedRunKind =
   | 'approval'
@@ -67,6 +67,7 @@ export type ParkedRunKind =
   | 'budget'
   | 'several'
   | 'media'
+  | 'media-unverified'
   | 'admission'
   | 'none';
 
@@ -86,8 +87,13 @@ export interface ParkedRunRow {
   readonly parkedSince?: string | undefined;
 }
 
-function kindOf(run: ProjectRunGates['runs'][number]): ParkedRunKind {
+function kindOf(
+  run: ProjectRunGates['runs'][number],
+  canReadParkedMedia?: (runId: string) => boolean,
+): ParkedRunKind {
   if (run.dispatchHold !== undefined) return 'admission';
+  if ((run.pendingMediaJobNodeIds?.length ?? 0) > 0 && canReadParkedMedia?.(run.runId) !== true)
+    return 'media-unverified';
   const open = run.gates.length + run.budgetGates.length;
   if (open === 0) return isMediaOnlyPark(run) ? 'media' : 'none';
   if (open > 1) return 'several';
@@ -113,6 +119,7 @@ function earliestDeadline(run: ProjectRunGates['runs'][number]): string | undefi
 export function parkedRunRows(
   project: ProjectRunGates,
   slugs: ReadonlyMap<string, string> = new Map(),
+  canReadParkedMedia?: (runId: string) => boolean,
 ): readonly ParkedRunRow[] {
   return project.runs
     .filter((run) => !run.degraded)
@@ -122,7 +129,7 @@ export function parkedRunRows(
       const expiresAt = earliestDeadline(run);
       return {
         runId: run.runId,
-        kind: kindOf(run),
+        kind: kindOf(run, canReadParkedMedia),
         gates: run.gates.length + run.budgetGates.length,
         ...(workflow === undefined ? {} : { workflow }),
         ...(expiresAt === undefined ? {} : { expiresAt }),
@@ -139,10 +146,11 @@ export type ParkedRunsReader = RunGatesReader &
 export function readParkedRuns(
   reader: ParkedRunsReader,
   projectRoot: string,
+  canReadParkedMedia?: (runId: string) => boolean,
 ): readonly ParkedRunRow[] {
   const project = readProjectRunGates(reader, projectRoot, { maxRuns: PARKED_RUNS_MAX });
   const ids = [...new Set(project.runs.map((run) => run.workflowId))];
-  return parkedRunRows(project, reader.loadWorkflowSlugs?.(ids));
+  return parkedRunRows(project, reader.loadWorkflowSlugs?.(ids), canReadParkedMedia);
 }
 
 // ---- The Attention order (MVP-11 unit 7: Attention by urgency) -------------------------------------------------------------------
@@ -279,6 +287,8 @@ function parkedKindWords(row: Pick<ParkedRunRow, 'kind' | 'gates'>): string {
       return 'model admission needs review';
     case 'media':
       return 'waiting for media';
+    case 'media-unverified':
+      return 'media account unverified';
     case 'none':
       return 'parked, no gate';
   }
@@ -429,6 +439,8 @@ function parkedHeadWords(row: ParkedRunRow): string {
       return 'needs model admission review';
     case 'media':
       return 'is waiting for media';
+    case 'media-unverified':
+      return 'needs a media status check';
     case 'none':
       return 'is parked';
   }
@@ -599,6 +611,8 @@ function pausedWords(kind: ParkedRunKind | undefined): string {
       return 'is waiting for model admission. Leave this chat to review it';
     case 'media':
       return 'is waiting for media jobs. Leave this chat to continue it';
+    case 'media-unverified':
+      return 'has an unverified media account. Leave this chat to review it';
     case 'none':
       return 'paused. Leave this chat to see it';
     case 'approval':

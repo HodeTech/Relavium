@@ -100,9 +100,14 @@ async function until(predicate: () => boolean, what: string): Promise<void> {
 }
 
 /** The Home over an injected mount (no TTY), with a run parked on a media job and the run host's `resume` spied. */
-async function mountHome() {
+async function mountHome(proof: 'bound' | 'absent' | 'wrong' | 'fault' | 'legacy' = 'bound') {
   // A run parked on an async media job and on nothing else: `seedRun` leaves a `media_job:submitted` and a `run:paused` that names it.
-  await seedRun(client.db, { slug: 'wf', runId: RUN, state: 'paused' });
+  await seedRun(client.db, {
+    slug: 'wf',
+    runId: RUN,
+    state: 'paused',
+    ...(proof === 'legacy' ? {} : { mediaCost: { units: 1, acceptedCostMicrocents: 1200 } }),
+  });
   // A run records the canonical spelling of its directory (MVP-11 unit 7, round 2): a temp directory and its realpath differ on macOS.
   client.sqlite
     .prepare('UPDATE runs SET project_root = ? WHERE id = ?')
@@ -114,6 +119,18 @@ async function mountHome() {
     global: { json: false, color: false, cwd: root, configPath: undefined, verbosity: 'normal' },
     db: client.db,
     homeDir: operatorHome,
+    providers: {
+      ...scriptedResolver([]),
+      ...(proof === 'absent'
+        ? {}
+        : {
+            bindMediaJobStatus: (runId, job) => {
+              if (proof === 'fault') throw new Error('private account detail');
+              if (proof === 'wrong' || runId !== RUN || job.jobId !== 'job-1') return undefined;
+              return () => Promise.resolve({ state: 'pending' as const });
+            },
+          }),
+    },
   });
   const resume = vi.spyOn(run, 'resume').mockResolvedValue(STARTED);
 
@@ -207,6 +224,29 @@ async function mountHome() {
 }
 
 describe('driveHome asks about a media park, and a Yes is the run host`s media resume', () => {
+  it.each(['absent', 'wrong', 'fault', 'legacy'] as const)(
+    'keeps media history read-only without an original account binding (%s)',
+    async (proof) => {
+      const h = await mountHome(proof);
+      try {
+        expect(h.props.controller.getSnapshot().parkedRuns[0]?.kind).toBe('media-unverified');
+        h.ask();
+        await until(
+          () => h.props.controller.getSnapshot().notice !== undefined,
+          'the account notice',
+        );
+        const notice = h.props.controller.getSnapshot().notice;
+        expect(notice).toMatch(/verify the original account/i);
+        expect(notice).toMatch(/check.*provider/i);
+        expect(notice).not.toContain('private account detail');
+        expect(h.props.nativePrompt?.getSnapshot().active).toBe(false);
+        expect(h.resume).not.toHaveBeenCalled();
+      } finally {
+        await h.leave();
+      }
+    },
+  );
+
   it('the row says it waits for media, `Enter` opens the question on the prompt channel, and a Yes sends the media form for that run', async () => {
     const h = await mountHome();
     // the row also carries when the run parked (the run record's own time, `parkedSince`: round 2)

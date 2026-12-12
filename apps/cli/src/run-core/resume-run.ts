@@ -87,6 +87,7 @@ import type { NoticeSurface } from '../render/notice-surface.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import type { RunLifetime } from './run-lifetime.js';
+import { canBindMediaJobs } from './media-status.js';
 import type { RunResources } from './run-resources.js';
 import { verifyResumeCatalogContract } from './resume-catalog-contract.js';
 
@@ -379,21 +380,7 @@ export async function resumeRun(
   // Unmarked CLI history identifies the job, but cannot prove the account.
   // Check before secret prompts, provider setup and opening any tool server.
   // Core repeats the binding against the actual checkpoint under the lease.
-  for (const job of parked.checkpoint.pendingMediaJobs) {
-    const { units, acceptedCostMicrocents } = job;
-    try {
-      if (
-        units !== undefined &&
-        acceptedCostMicrocents !== undefined &&
-        typeof deps.providers?.bindMediaJobStatus?.(
-          runId,
-          Object.freeze({ ...job, units, acceptedCostMicrocents }),
-        ) === 'function'
-      )
-        continue;
-    } catch {
-      // A host proof failure has the same safe remedy as an absent reader.
-    }
+  if (!canBindMediaJobs(runId, parked.checkpoint.pendingMediaJobs, deps.providers)) {
     throw new CliError(
       'invalid_invocation',
       'This run remains parked. Verify the original provider account and job status before starting a new run.',

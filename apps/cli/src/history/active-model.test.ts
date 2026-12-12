@@ -166,6 +166,7 @@ describe('the active classes', () => {
       classify([run('r9a', { status: 'paused' })], {
         pendingGateCounts: new Map([['r9a', 0]]),
         pendingMediaJobCounts: new Map([['r9a', 2]]),
+        verifiedMediaRunIds: new Set(['r9a']),
       }),
     );
     expect(row).toMatchObject({
@@ -200,6 +201,7 @@ describe('the active classes', () => {
 
   it('a run with a gate is never a media continue, whatever its media count says; the hosted run and another project`s run never are either', () => {
     const counts = {
+      verifiedMediaRunIds: new Set(['gate']),
       pendingGateCounts: new Map([
         ['gate', 1],
         ['mine', 0],

@@ -2905,6 +2905,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           token: changeToken,
           read: createActiveReader({
             reader: runReader,
+            canReadParkedMedia: (runId) => hostedRuns.canReadParkedMedia(runId),
             projectRoot: here,
             hostedRunId: () => hostedRuns.snapshot().active?.runId,
             listHeld: () => createFileTerminalOutbox(terminalOutboxPath(homeDir)).list(),
@@ -2981,12 +2982,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // run's gates when it opens, and an answer is the run host's `resume` with the native flow around it, so a masked slot and the
         // MCP consent card of a resumed leg open on the same prompt channel. A run recorded for another directory is never read or answered.
         gateCards: {
-          list: () => readParkedRuns(runReader, here),
+          list: () =>
+            readParkedRuns(runReader, here, (runId) => hostedRuns.canReadParkedMedia(runId)),
           read: (runId) => readRunGates(runReader, here, runId),
           resume: createGateResumer({ host: hostedRuns, flow: promptFlow }),
         },
-        // A run parked on media jobs alone has no gate to answer: `Enter` on it asks whether to continue it here (default No), and a Yes is the
-        // run host's media resume, on the same prompt channel and the same single flight as a gate answer (ADR-0139 §3, the 2026-11-23 note).
         abandonDispatch: (runId, hold) =>
           reviewDispatchAbandon(
             opened.db,
@@ -2999,6 +2999,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             assertHomeAdmitting,
             changeProbe.bump,
           ),
+        // The native question is available only after the host verifies every original media account.
         continueMedia: (runId) =>
           runMediaContinue(
             { host: hostedRuns, flow: promptFlow, assertAdmitting: assertHomeAdmitting },

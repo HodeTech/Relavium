@@ -17,7 +17,8 @@ import { MAX_PROJECT_ROOT_CHARS, scrubbedBounded, shortRunId } from './run-detai
  * | `other-running` | another process's `pending` or `running` run | no: read-only, no cross-process cancel |
  * | `other-paused-here` | a run paused at a gate, started in THIS project | yes: open the gate card |
  * | `other-paused-admission` | a protected admission pause, regardless of original project | yes: review no-dispatch closure |
- * | `other-paused-media` | a run paused only on a media job, in this project | yes when its jobs are known to be in flight: `Enter` asks whether to continue it here; else no |
+ * | `other-paused-media` | a run paused only on a media job, in this project | yes with a verified reader for every job |
+ * | `media-unverified` | a run with an unverified original media account | no, inspect job status with the provider |
  * | `paused-gate-unknown` | paused in this project, and the caller did not say whether it holds a gate | no |
  * | `other-paused-elsewhere` | a paused run started in another project | no: ADR-0139 §7 |
  * | `held` | a run whose terminal event sits in the outbox | no |
@@ -31,7 +32,7 @@ import { MAX_PROJECT_ROOT_CHARS, scrubbedBounded, shortRunId } from './run-detai
  * has to read the pending gates of every paused run in THIS project (per-run isolated, as `readPerRunOrDegrade`
  * does) and fill that map; until it does, no paused row is actionable. A media park CAN be continued with no decision
  * (ADR-0139 §3, the 2026-11-23 amendment note): the caller also passes `pendingMediaJobCounts` (run id to the number of media
- * jobs its log has in flight), and a gate-less paused run with a count above zero is actionable. A run absent from that map,
+ * jobs its log has in flight). A positive count also requires a verified status reader (ADR-0211). A run absent from that map,
  * or counted zero, stays read-only: the tab never offers a continue it cannot tell the engine will accept.
  *
  * Precedence, so a run is in exactly one class: `held`/`hosted` are decided by the run's id; then the status
@@ -46,6 +47,7 @@ export type ActiveClass =
   | 'other-paused-here'
   | 'other-paused-admission'
   | 'other-paused-media'
+  | 'media-unverified'
   | 'paused-gate-unknown'
   | 'other-paused-elsewhere'
   | 'held';
@@ -109,6 +111,8 @@ export interface ClassifyActiveInput {
   readonly pendingGateCounts?: ReadonlyMap<string, number>;
   /** Run id to the number of media jobs its log has in flight (see the module note). Absent entries are unknown, and unknown is read-only. */
   readonly pendingMediaJobCounts?: ReadonlyMap<string, number>;
+  /** The host could bind every pending job to its original account at the time of this read. */
+  readonly verifiedMediaRunIds?: ReadonlySet<string>;
   readonly dispatchHeldRunIds?: ReadonlySet<string>;
   /** Workflow id to slug (`loadWorkflowSlugs`). */
   readonly workflowLabels?: ReadonlyMap<string, string>;
@@ -166,8 +170,10 @@ function verdictFor(run: RunSummaryRecord, input: ClassifyActiveInput): Verdict 
   }
   const gates = input.pendingGateCounts?.get(run.id);
   if (gates === undefined) return READ_ONLY('paused-gate-unknown', 'gate state not read');
+  const media = input.pendingMediaJobCounts?.get(run.id) ?? 0;
+  if (media > 0 && input.verifiedMediaRunIds?.has(run.id) !== true)
+    return READ_ONLY('media-unverified', 'media account unverified');
   if (gates === 0) {
-    const media = input.pendingMediaJobCounts?.get(run.id) ?? 0;
     if (media > 0) {
       return {
         class: 'other-paused-media',
@@ -189,6 +195,7 @@ function groupRank(cls: ActiveClass): number {
     case 'other-paused-here':
     case 'other-paused-admission':
     case 'other-paused-media':
+    case 'media-unverified':
     case 'paused-gate-unknown':
       return 1;
     case 'other-running':

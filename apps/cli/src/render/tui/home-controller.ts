@@ -111,6 +111,7 @@ import type {
   RunHostSnapshot,
 } from '../../home/run-host.js';
 import { cardGatesOf, isMediaOnlyPark, type RunGates } from '../../home/run-gates.js';
+import { MEDIA_ACCOUNT_REVIEW } from '../../run-core/media-status.js';
 import type { RunNotices } from '../../home/run-notices.js';
 import type { InvocationWorkOwner } from '../../process/invocation-work-owner.js';
 import {
@@ -910,6 +911,7 @@ export interface HomeControllerDeps {
    * for at most {@link HomeControllerDeps.exitGraceMs}. Absent ⇒ no run can exist and the Home leaves at once, as it always did.
    */
   readonly hostedRuns?: Pick<RunHost, 'snapshot' | 'cancel' | 'close'> & {
+    readonly canReadParkedMedia?: RunHost['canReadParkedMedia'];
     /** The host's notice ring ([ADR-0139] §3): the run view shows its newest rows. Absent ⇒ the view has none. */
     readonly notices?: Pick<RunNotices, 'snapshot'> | undefined;
   };
@@ -2289,6 +2291,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return false;
     }
     const gates = cardGatesOf(run);
+    // Answering a gate resumes the same jobs. A mixed park needs the same account proof
+    // before offering a decision as a media-only park needs before asking for confirmation.
+    if (
+      gates.length > 0 &&
+      (run.pendingMediaJobNodeIds?.length ?? 0) > 0 &&
+      deps.hostedRuns?.canReadParkedMedia?.(runId) !== true
+    ) {
+      notParked(runId, MEDIA_ACCOUNT_REVIEW, back, from);
+      return false;
+    }
     if (gates.length === 0) {
       // A run parked on media jobs alone has nothing to decide, and something to continue: it is asked about, never opened as a card.
       if (isMediaOnlyPark(run)) askToContinueMedia(run.runId, back, from);

@@ -689,6 +689,7 @@ const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
   budget: 'open',
   several: 'open',
   media: 'ask to continue',
+  'media-unverified': 'why',
   admission: 'review closure',
   none: 'say why',
 };
@@ -696,7 +697,7 @@ const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
 /**
  * What `Enter` does on the focused row (MVP-11 unit 7: the rows carry no key any more; the hint row names the focused row's): a parked run
  * opens its gate or budget card (`open`), or, for an input gate whose card takes no typed value, shows how to answer it; a run parked on media
- * jobs asks to continue it; a run with nothing to answer says why; a failed or recent run opens its details; a session is resumed; a run whose
+ * jobs asks to continue only after account verification. An unverified run explains why. A failed or recent run opens its details, a session is resumed, and a run whose
  * log cannot be read says why (a read-only card). The hint must not promise a gate where there is none.
  */
 function rowEnterItem(cue: WorkRowCue): LegendKey {

@@ -83,6 +83,7 @@ export type GateCountCache = Map<string, GateCountEntry>;
 
 export interface ActiveSourceInput {
   readonly reader: ActiveSourceReader;
+  readonly canReadParkedMedia?: ((runId: string) => boolean) | undefined;
   /** The gate counts kept between reads; a caller that reads once passes none. */
   readonly gateCache?: GateCountCache | undefined;
   /** The directory the Home is in: a paused run is actionable only here (ADR-0139 §7). */
@@ -267,7 +268,15 @@ export function readActive(input: ActiveSourceInput): ActiveRead {
     nowMs: input.nowMs,
     maxAgeMs: input.leaseTtlMs,
   });
+  // The gate cache knows the job count, never whether the original account is still available.
+  const verifiedMediaRunIds = new Set<string>();
+  if (parkCounts !== undefined && input.canReadParkedMedia !== undefined) {
+    for (const [runId, count] of parkCounts.media)
+      if (count > 0 && !parkCounts.admission.has(runId) && input.canReadParkedMedia(runId))
+        verifiedMediaRunIds.add(runId);
+  }
   const rows = classifyActiveRuns({
+    verifiedMediaRunIds,
     runs,
     leases: readLeases(
       reader,
@@ -293,6 +302,7 @@ export function readActive(input: ActiveSourceInput): ActiveRead {
 
 export interface ActiveReaderDeps {
   readonly reader: ActiveSourceReader;
+  readonly canReadParkedMedia?: ActiveSourceInput['canReadParkedMedia'];
   readonly projectRoot: string;
   /** The run this Home's executing leg hosts now. */
   readonly hostedRunId: () => string | undefined;
@@ -374,6 +384,7 @@ export function createActiveReader(deps: ActiveReaderDeps): () => Promise<Active
     return snapshot(() =>
       readActive({
         reader: deps.reader,
+        canReadParkedMedia: deps.canReadParkedMedia,
         projectRoot: deps.projectRoot,
         hostedRunId: deps.hostedRunId(),
         heldRunIds,
