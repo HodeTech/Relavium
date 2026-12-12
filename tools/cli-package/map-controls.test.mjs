@@ -106,6 +106,8 @@ test('rotated sources leave no source at its index', () => {
     assert.deepEqual([...rotated].sort(), [...sources].sort());
     assert.ok(rotated.every((source, index) => source !== sources[index]));
   }
+  assert.deepEqual(rotateSources(['a.ts'], 'b.ts'), ['b.ts', 'a.ts']);
+  assert.throws(() => rotateSources(['a.ts'], 'a.ts'), refuses('PACKED_CLI_MAP_CONTROL_SOURCES'));
   for (const sources of [[], ['a.ts'], ['a.ts', 'a.ts']]) {
     assert.throws(() => rotateSources(sources), refuses('PACKED_CLI_MAP_CONTROL_SOURCES'));
   }
