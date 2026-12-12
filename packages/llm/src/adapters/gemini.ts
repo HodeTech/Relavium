@@ -57,11 +57,11 @@ import type {
 } from '../types.js';
 import {
   chatDispatchObserver,
-  ProviderInvocationWork,
   trackNativeInvocation,
   trackNativeMediaInvocation,
 } from './invocation-work.js';
 
+import { inventoryCursor, readInventoryPage } from './inventory-page.js';
 import {
   CONTEXT_SEAM_DEFAULTS,
   REASONING_ID,
@@ -262,9 +262,9 @@ export interface GeminiTransport {
   generate(request: GeminiRequest, key: string): Promise<GeminiResponse>;
   stream(request: GeminiRequest, key: string): Promise<AsyncIterable<GeminiResponse>>;
   /**
-   * Live model discovery (ADR-0064 §1). The default wraps `ai.models.list()` and normalizes each row to
+   * Live model discovery (ADR-0213). The default checks the REST envelope and normalizes each row to
    * the vendor-type-free {@link GeminiModelInfo}; the conformance harness injects a replay. `signal` aborts
-   * the in-flight list request (a client-only cancel — see the SDK's `abortSignal` note).
+   * the in-flight list request.
    */
   listModels(
     key: string,
@@ -778,6 +778,78 @@ function lowerGeminiRequest(req: LlmRequest, capPlan: PreparedOutputCapPlan): Ge
   return { model: req.model, contents: toGeminiContents(req.messages), config: merged };
 }
 
+/** ADR-0213. Inspect the collection before defaults can erase a missing page.
+ * The bounded outer collect owns every body read, including late completion. */
+const listGeminiModels: GeminiTransport['listModels'] = async (
+  key,
+  signal,
+  _options,
+  beforePage,
+) => {
+  const url = new URL('https://generativelanguage.googleapis.com/v1beta/models');
+  url.searchParams.set('pageSize', '500');
+  const rows: GeminiModelInfo[] = [];
+  const seen = new Set<string>();
+  // Hand the collection to its owner before transport. Allow an immediate abort.
+  await Promise.resolve();
+  for (;;) {
+    beforePage?.();
+    requireLiveTransport(signal);
+    let response: Response;
+    try {
+      response = await globalThis.fetch(url.href, {
+        method: 'GET',
+        redirect: 'error',
+        headers: { 'x-goog-api-key': key },
+        ...(isAbortSignal(signal) ? { signal } : {}),
+      });
+    } catch {
+      throw new LlmProviderError(
+        makeLlmError({
+          provider: PROVIDER,
+          kind: 'transport',
+          message: 'Model inventory request failed.',
+        }),
+      );
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new LlmProviderError(
+        makeLlmError({
+          provider: PROVIDER,
+          kind: kindFromHttpStatus(response.status),
+          status: response.status,
+          message: 'Model inventory request was refused.',
+        }),
+      );
+    }
+    const { body } = await readInventoryPage(response, signal);
+    if (!Array.isArray(body['models']) || rows.length + body['models'].length > 5000)
+      throw new Error('Incomplete Gemini inventory.');
+    for (const item of body['models']) {
+      const value: unknown = item;
+      if (!isRecord(value)) throw new Error('Invalid model inventory row.');
+      rows.push({
+        name: typeof value['name'] === 'string' ? value['name'] : undefined,
+        displayName: typeof value['displayName'] === 'string' ? value['displayName'] : undefined,
+        inputTokenLimit:
+          typeof value['inputTokenLimit'] === 'number' ? value['inputTokenLimit'] : undefined,
+        outputTokenLimit:
+          typeof value['outputTokenLimit'] === 'number' ? value['outputTokenLimit'] : undefined,
+        supportedActions: Array.isArray(value['supportedGenerationMethods'])
+          ? value['supportedGenerationMethods'].filter(
+              (m: unknown): m is string => typeof m === 'string',
+            )
+          : undefined,
+      });
+    }
+    if (body['nextPageToken'] === undefined) return rows;
+    if (rows.length >= 5000 || body['models'].length === 0)
+      throw new Error('Incomplete Gemini inventory.');
+    url.searchParams.set('pageToken', inventoryCursor(body['nextPageToken'], seen));
+  }
+};
+
 // --- The default transport (the only place the SDK is used) -----------------------------------
 
 // Loading a vendor client is local work. Merely opening Home or inspecting a model
@@ -792,7 +864,7 @@ async function loadTransport(): Promise<GeminiTransport> {
    * **Gemini needs no `maxRetries: 0` (#276) — verified, not assumed.** `@google/genai`'s `ApiClient.apiCall`
    * issues a bare `fetch` unless `clientOptions.httpOptions.retryOptions` is supplied at construction, and this
    * adapter supplies only a pinned base URL, without retry options. So `FallbackChain` is the sole retry authority on every path
-   * used here (`generateContent`, `generateContentStream`, `models.list`, `generateImages`, `generateVideos`,
+   * used here (`generateContent`, `generateContentStream`, `generateImages`, `generateVideos`,
    * `operations.getVideosOperation`).
    *
    * Two traps for whoever edits this next. **Never pass `httpOptions.retryOptions`** — the SDK's defaults behind
@@ -817,62 +889,7 @@ async function loadTransport(): Promise<GeminiTransport> {
       const client = createSdkClient(key);
       return await client.models.generateContentStream(request);
     },
-    async listModels(
-      key: string,
-      signal?: AbortSignalLike,
-      options?: LlmInvocationOptions,
-      beforePage?: () => void,
-    ): Promise<GeminiModelInfo[]> {
-      const work = options === undefined ? undefined : new ProviderInvocationWork(options, signal);
-      try {
-        const client = createSdkClient(key);
-        // Drive the SDK pager explicitly. Its automatic iterator cannot
-        // revalidate the account or stop a repeating token before the next I/O.
-        const page = <T>(fetch: () => Promise<T>) => {
-          const invoke = () => {
-            work?.assertActive();
-            beforePage?.();
-            return fetch();
-          };
-          return work === undefined ? invoke() : work.retainWork(invoke);
-        };
-        const pager = await page(() =>
-          client.models.list({
-            config: isAbortSignal(signal) ? { abortSignal: signal } : {},
-          }),
-        );
-        const rows: GeminiModelInfo[] = [];
-        const seen = new Set<string>();
-        for (;;) {
-          if (!Array.isArray(pager.page) || rows.length + pager.pageLength > 5_000)
-            throw new Error('Incomplete Gemini inventory.');
-          for (const model of pager.page) {
-            rows.push({
-              name: model.name,
-              displayName: model.displayName,
-              inputTokenLimit: model.inputTokenLimit,
-              outputTokenLimit: model.outputTokenLimit,
-              supportedActions: model.supportedActions,
-            });
-          }
-          if (!pager.hasNextPage()) return rows;
-          const next = pager.params.config?.pageToken;
-          if (
-            typeof next !== 'string' ||
-            !next.trim() ||
-            next.length > 4096 ||
-            seen.has(next) ||
-            seen.size >= 9 ||
-            rows.length >= 5_000
-          )
-            throw new Error('Incomplete Gemini inventory. Check the model list before retrying.');
-          seen.add(next);
-          await page(() => pager.nextPage());
-        }
-      } finally {
-        work?.retire();
-      }
-    },
+    listModels: listGeminiModels,
     async generateImages(request: GeminiImageRequest, key: string): Promise<GeminiImageResponse> {
       const client = createSdkClient(key);
       return await client.models.generateImages(request);
@@ -928,16 +945,19 @@ async function loadTransport(): Promise<GeminiTransport> {
 }
 
 function requireLiveTransport(signal: AbortSignalLike | undefined, current?: () => boolean): void {
+  let valid = current === undefined;
+  if (!signal?.aborted && current !== undefined) {
+    try {
+      valid = current();
+    } catch {
+      /* Never expose a host diagnostic. */
+    }
+  }
   if (signal?.aborted)
     throw new LlmProviderError(
       makeLlmError({ provider: PROVIDER, kind: 'cancelled', message: 'request aborted' }),
     );
-  if (current !== undefined) {
-    try {
-      if (current()) return;
-    } catch {
-      // A host failure must not surface its message or fall back to another account.
-    }
+  if (!valid) {
     throw new LlmProviderError(
       makeLlmError({
         provider: PROVIDER,
@@ -1491,8 +1511,8 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       );
     },
     /**
-     * Live model discovery (ADR-0064 §1) over the injected transport's `listModels` (default wraps
-     * `ai.models.list()`). Each vendor-type-free `GeminiModelInfo` is mapped + filtered to a chat-capable
+     * Live model discovery (ADR-0213) over the bounded GET or injected transport.
+     * Each vendor-type-free `GeminiModelInfo` is mapped + filtered to a chat-capable
      * `ModelListing` (`supportedActions` must include `generateContent`, `models/` prefix stripped); a
      * per-row parse failure drops only that row. Bounded + abortable + secret-free via `boundedListModels`.
      */
@@ -1508,13 +1528,16 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         options,
         current: () => this?.credentialCurrent?.(key) !== false,
         classify: geminiErrorToLlmError,
-        timeoutMs: 10_000,
         collect: async (innerSignal, work) => {
-          const active = transport ?? (await loadTransport());
           const beforePage = () =>
             requireLiveTransport(innerSignal, () => this?.credentialCurrent?.(key) !== false);
           if (transport !== undefined) beforePage();
-          const rows = await active.listModels(key, innerSignal, work, beforePage);
+          const rows =
+            transport === undefined
+              ? await listGeminiModels(key, innerSignal, work, beforePage)
+              : await transport.listModels(key, innerSignal, work, beforePage);
+          if (!Array.isArray(rows) || rows.length > 5000)
+            throw new Error('Invalid model inventory.');
           const listings: ModelListing[] = [];
           const seen = new Set<string>();
           let rawCount = 0;

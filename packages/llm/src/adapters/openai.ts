@@ -1,3 +1,4 @@
+import { discoveryFetch } from './inventory-page.js';
 import {
   openAiUsage,
   missingUsage,
@@ -80,7 +81,6 @@ import {
   assertMediaCapabilities,
   assertNoStreamingMediaOutput,
   boundedListModels,
-  discoveryFetch,
   decodeMediaJobId,
   encodeMediaJobId,
   isAbortSignal,
@@ -1516,10 +1516,16 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     work?: ProviderInvocationWork,
     discovery?: { current: () => boolean; signal: AbortSignal },
   ): OpenAI => {
-    let sdkFetch =
-      work?.bindFetch(deps.fetch ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? deps.fetch;
-    if (discovery)
-      sdkFetch = discoveryFetch(sdkFetch ?? globalThis.fetch, discovery.current, discovery.signal);
+    const send = discovery
+      ? discoveryFetch(
+          deps.fetch ?? globalThis.fetch,
+          discovery.current,
+          discovery.signal,
+          'openai',
+        )
+      : deps.fetch;
+    const sdkFetch =
+      work?.bindFetch(send ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? send;
     return new OpenAI({
       apiKey: key,
       baseURL,

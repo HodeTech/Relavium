@@ -20,11 +20,7 @@ import type {
   ModelListing,
   ProviderId,
 } from '../types.js';
-import {
-  captureInvocationOptions,
-  ProviderInvocationWork,
-  type ProviderFetch,
-} from './invocation-work.js';
+import { captureInvocationOptions, ProviderInvocationWork } from './invocation-work.js';
 
 /**
  * Shared helpers for the provider adapters — the platform-coupled zone (`src/adapters/*`) that may
@@ -183,7 +179,7 @@ export function decodeMediaJobId(jobId: string): string | undefined {
  * list, short enough that a stalled provider can never hang a refresh. Mirrors the `validateProviderKey`
  * bounded discipline ([providers.ts](../../../../apps/cli/src/engine/providers.ts)).
  */
-export const LIST_MODELS_TIMEOUT_MS = 15_000;
+export const LIST_MODELS_TIMEOUT_MS = 10_000;
 
 /** Redact every occurrence of `key` from a string — defense-in-depth on the error path (ADR-0064 §3;
  *  mirrors `validateProviderKey`). An empty key is a no-op (splitting on `''` would garble the text). */
@@ -288,22 +284,6 @@ function stillCurrent(current: () => boolean): boolean {
   }
 }
 
-/** SDK iterators may request more pages after the active connection changes. */
-export function discoveryFetch(
-  send: ProviderFetch,
-  current: () => boolean,
-  signal: AbortSignalLike | undefined,
-): ProviderFetch {
-  let requests = 0;
-  return (input, init, options) => {
-    if (signal?.aborted || !stillCurrent(current))
-      return Promise.reject(new Error('Discovery stopped.'));
-    if (++requests > 10)
-      return Promise.reject(new Error('Model discovery exceeded the request limit.'));
-    return send(input, init, options);
-  };
-}
-
 /**
  * Run a `listModels` collect bounded + abortable + secret-free (ADR-0064 §3). An internal
  * `AbortController` is threaded to the SDK (so a caller `signal` OR the hard timeout actually cancels the
@@ -363,9 +343,21 @@ export async function boundedListModels(params: {
       // The public race observes a late rejection; the separate work scope
       // retains the exact collect and its admitted transport descendants.
       result = await Promise.race([collecting, timeout]);
-      if (params.current && !stillCurrent(params.current)) throw new Error('Discovery stopped.');
+      if (
+        (params.current && !stillCurrent(params.current)) ||
+        cancelled ||
+        signal?.aborted ||
+        controller.signal.aborted
+      )
+        throw new Error('Discovery stopped.');
     } catch (err) {
-      if (!cancelled && !timedOut && params.current && !stillCurrent(params.current))
+      if (
+        !cancelled &&
+        !timedOut &&
+        params.current &&
+        !stillCurrent(params.current) &&
+        !controller.signal.aborted
+      )
         throw new LlmProviderError(
           makeLlmError({
             provider,

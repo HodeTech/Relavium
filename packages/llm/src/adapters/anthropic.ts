@@ -1,4 +1,5 @@
 import { anthropicUsage, AnthropicUsageAccumulator, missingUsage } from './native-usage.js';
+import { discoveryFetch } from './inventory-page.js';
 import type Anthropic from '@anthropic-ai/sdk';
 import {
   APIConnectionError,
@@ -51,7 +52,6 @@ import {
   assertListModelsShape,
   assertMediaCapabilities,
   boundedListModels,
-  discoveryFetch,
   isAbortSignal,
   isRecord,
   positiveModelInt,
@@ -988,8 +988,10 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         makeLlmError({ provider: PROVIDER, kind: 'cancelled', message: 'request aborted' }),
       );
     const nativeFetch = deps.fetch ?? globalThis.fetch;
-    let sdkFetch = work?.bindFetch(nativeFetch) ?? deps.fetch;
-    if (discovery) sdkFetch = discoveryFetch(sdkFetch ?? nativeFetch, discovery, signal);
+    const transport = discovery
+      ? discoveryFetch(nativeFetch, discovery, signal, 'anthropic')
+      : deps.fetch;
+    let sdkFetch = work?.bindFetch(transport ?? nativeFetch) ?? transport;
     if (chatDispatched !== undefined) {
       let report: (() => void) | undefined = chatDispatched;
       sdkFetch = (input, init) => {

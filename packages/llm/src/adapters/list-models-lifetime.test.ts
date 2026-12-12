@@ -119,7 +119,7 @@ describe('discovery result versus original invocation retirement', () => {
   );
 
   it.each(dialects)(
-    '$name retains the real installed SDK collect past the unchanged public timeout',
+    '$name retains the native collect past the public timeout',
     async ({ create, body }) => {
       vi.useFakeTimers();
       const parent = owner();
@@ -139,7 +139,7 @@ describe('discovery result versus original invocation retirement', () => {
         void Promise.all(parent.raw).then(() => {
           retired = true;
         });
-        await vi.advanceTimersByTimeAsync(15_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         const result = await outcome;
         expect(result).toMatchObject({ cause: { llmError: { kind: 'timeout' } } });
         if ('cause' in result && result.cause instanceof LlmProviderError) {
