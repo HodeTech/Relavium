@@ -1275,6 +1275,8 @@ export const SessionTurnCompletedEventSchema = z.object({
   // turn ends but the session stays alive, ADR-0057). `aborted` carries NO `error` (it is user-initiated,
   // not a failure); a failed turn uses `stopReason: 'error'` + the `error` field.
   stopReason: SessionStopReasonSchema,
+  // ADR-0211: a composer stop still pauses automatic follow-ups if a send may have run.
+  deliveryUncertain: z.literal(true).optional(),
   tokensUsed: TokensUsedSchema,
   toolHistory: SessionToolHistorySchema.optional(),
   // ADR-0119: present exactly when the engine RETAINED this aborted/failed/denied/turn_limit turn in the session. The
