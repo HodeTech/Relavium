@@ -23,7 +23,12 @@ import {
   type BuiltInProviderId,
   type ProviderId,
 } from '@relavium/llm';
-import { isBuiltInLlmProviderId, type Agent } from '@relavium/shared';
+import {
+  isBuiltInLlmProviderId,
+  modelPlanEntries,
+  workflowPrimaryAttempts,
+  type Agent,
+} from '@relavium/shared';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
 import { CliError } from '../process/errors.js';
@@ -640,6 +645,7 @@ export function neededProviderIds(
 }
 
 interface UnavailableProviderConnection {
+  readonly owner?: string;
   readonly provider: ProviderId;
   readonly model: string;
   readonly fallbackIndex?: number;
@@ -675,6 +681,34 @@ export function unavailableProviderMessage(
   return advisory === undefined ? `${state} ${repair}` : `${state} ${advisory} ${repair}`;
 }
 
+function inspectWorkflowPlan(
+  agent: Agent,
+  node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,
+  resolve: ModelPlanResolver,
+) {
+  const entries = modelPlanEntries(
+    agent,
+    workflowPrimaryAttempts(agent, node),
+    node.model ?? agent.model,
+  );
+  let primary: LlmProvider | undefined;
+  for (const entry of entries) {
+    const adapter = resolve(Object.freeze({ owner: node.id, entries, entry }));
+    if (adapter?.id !== entry.provider)
+      return {
+        unavailable: {
+          owner: node.id,
+          provider: entry.provider,
+          model: entry.model,
+          ...(entry.index === 0 ? {} : { fallbackIndex: entry.index - 1 }),
+        },
+        primary: undefined,
+      };
+    if (entry.index === 0) primary = adapter;
+  }
+  return { unavailable: undefined, primary };
+}
+
 /** Keep one keyless eligibility view for startup and for selective MCP acquisition. */
 export function unavailableWorkflowProviderConnections(
   definition: WorkflowDefinition,
@@ -690,10 +724,10 @@ export function unavailableWorkflowProviderConnections(
     if (node.type !== 'agent') continue;
     const agent = bound.get(node.agent_ref);
     if (agent === undefined) continue;
-    const connection = unavailableProviderConnection(
-      { ...agent, model: node.model ?? agent.model },
-      resolver,
-    );
+    const connection =
+      resolver.resolveModelEntry === undefined
+        ? unavailableProviderConnection({ ...agent, model: node.model ?? agent.model }, resolver)
+        : inspectWorkflowPlan(agent, node, resolver.resolveModelEntry).unavailable;
     if (connection !== undefined) unavailable.set(node.id, connection);
   }
   return unavailable;
@@ -803,17 +837,37 @@ export function retainUnavailableProviders(
   resolver: ProviderResolver,
   connections: Iterable<UnavailableProviderConnection>,
 ): ProviderResolver {
-  const unavailable = new Set(
-    Array.from(connections, ({ provider, model }) => JSON.stringify([provider, model])),
-  );
-  if (unavailable.size === 0) return resolver;
+  const unavailable = new Set<string>();
+  const ordered = new Set<string>();
+  for (const { owner, provider, model, fallbackIndex } of connections) {
+    if (owner === undefined) unavailable.add(JSON.stringify([provider, model]));
+    else
+      ordered.add(
+        JSON.stringify([
+          owner,
+          fallbackIndex === undefined ? 0 : fallbackIndex + 1,
+          provider,
+          model,
+        ]),
+      );
+  }
+  if (unavailable.size === 0 && ordered.size === 0) return resolver;
   return {
     ...resolver,
     ...(resolver.resolveModelEntry === undefined
       ? {}
       : {
           resolveModelEntry: (request: Parameters<ModelPlanResolver>[0]) =>
-            unavailable.has(JSON.stringify([request.entry.provider, request.entry.model]))
+            unavailable.has(JSON.stringify([request.entry.provider, request.entry.model])) ||
+            (request.operation === undefined &&
+              ordered.has(
+                JSON.stringify([
+                  request.owner,
+                  request.entry.index,
+                  request.entry.provider,
+                  request.entry.model,
+                ]),
+              ))
               ? undefined
               : resolver.resolveModelEntry?.(request),
         }),
@@ -829,7 +883,10 @@ function eligiblePrimaryForKeyProbe(
   node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,
   resolver: ProviderResolver,
 ): boolean {
-  const provider = resolver.resolveProvider(agent.provider, node.model ?? agent.model);
+  const provider =
+    resolver.resolveModelEntry === undefined
+      ? resolver.resolveProvider(agent.provider, node.model ?? agent.model)
+      : inspectWorkflowPlan(agent, node, resolver.resolveModelEntry).primary;
   if (provider === undefined) return false;
   // The shared capability gate always admits text-only output. An unknown model
   // or custom endpoint can still dispatch it and needs its primary credential.

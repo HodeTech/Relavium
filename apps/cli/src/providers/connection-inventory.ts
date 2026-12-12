@@ -8,12 +8,16 @@ import { isOwnedStorageFailure, type Db } from '@relavium/db';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { providerRouteCoordinates } from '@relavium/shared/provider-definition';
 
+import { registrationScope } from '@relavium/llm';
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { containsCredentialText } from './definition-text-safety.js';
 import { draftRegistryState, providerKeyRegistryScope } from './draft-registry.js';
 
 type RouteState =
+  | 'origin_conflict'
+  | 'review_origin'
   | 'draft'
   | 'review_required'
   | 'reviewed'
@@ -60,78 +64,86 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
       .filter(({ retiredAt }) => retiredAt !== null)
       .map(({ provider }) => provider) ?? []),
   ]);
-  return createProviderDraftStore(db)
-    .list()
-    .flatMap(({ draft, approvals, lifecycle }) => {
-      const { definition } = draft;
-      if (containsCredentialText(definition.id)) return [];
-      const counts = new Map<string, number>();
-      for (const model of definition.models ?? []) {
-        const route = model.route ?? 'default';
-        counts.set(route, (counts.get(route) ?? 0) + 1);
-      }
-      const routes = [
-        { id: 'default', protocol: definition.protocol },
-        ...(definition.routes ?? []),
-      ]
-        .filter(({ id }) => !containsCredentialText(id))
-        .map(({ id, protocol }) => {
-          const approval = approvals.get(id);
-          const state =
-            lifecycle.state === 'enabled' ? routeState(draft, approval, now) : lifecycle.state;
-          const coordinates = providerRouteCoordinates(definition, id);
-          const requiresKey = coordinates !== undefined && coordinates.authMode !== 'none';
-          const access =
-            state !== 'reviewed' || approval === undefined
-              ? undefined
-              : approval.authority.kind === 'interactive' &&
-                  approval.authority.credentialSource === 'none' &&
-                  coordinates?.loopback === true &&
-                  !requiresKey
-                ? ('keyless' as const)
-                : saved.get(definition.id)?.get(id) === approval.revision
-                  ? ('saved-key' as const)
-                  : undefined;
-          return {
-            id,
-            protocol,
-            state,
-            requiresKey,
-            canSaveKey:
-              requiresKey &&
-              state === 'reviewed' &&
-              approval?.authority.kind === 'interactive' &&
-              approval.authority.credentialSource === 'keychain',
-            canDiscoverWithPolicy:
-              state === 'reviewed' &&
-              approval?.authority.kind === 'policy' &&
-              approval.authority.operations.includes('discover'),
-            hasRetainedKey: retained.get(definition.id)?.has(id) === true,
-            modelCount: counts.get(id) ?? 0,
-            access,
-          };
-        });
-      const currentRoutes = new Set(routes.map(({ id }) => id));
-      const formerRoutes = [
-        ...new Set([...approvals.keys(), ...(retained.get(definition.id) ?? [])]),
-      ]
-        .filter((id) => !currentRoutes.has(id) && !containsCredentialText(id))
-        .sort();
-      return [
-        {
-          name: definition.id,
-          displayName: sanitizeUntrustedInline(definition.name),
-          revision: draft.revision,
-          state: lifecycle.state,
-          custodyChecked: keys !== undefined,
-          hasKey: saved.has(definition.id),
-          hasCurrentKey: routes.some(({ access }) => access === 'saved-key'),
-          cleanupPending: cleanup.has(definition.id),
-          routes,
-          formerRoutes,
-        },
-      ];
-    });
+  const drafts = createProviderDraftStore(db);
+  const known = new Set(drafts.catalogManagedIds());
+  return drafts.list().flatMap(({ draft, approvals, lifecycle }) => {
+    const { definition } = draft;
+    if (containsCredentialText(definition.id)) return [];
+    const scope = registrationScope(
+      draft.origin ?? 'legacy',
+      draft.catalogManaged || known.has(definition.id),
+      bundledProviderSetup(definition.id) !== undefined,
+    );
+    const conflict =
+      scope === 'private-conflict'
+        ? 'origin_conflict'
+        : scope === 'review-origin'
+          ? 'review_origin'
+          : undefined;
+    const counts = new Map<string, number>();
+    for (const model of definition.models ?? []) {
+      const route = model.route ?? 'default';
+      counts.set(route, (counts.get(route) ?? 0) + 1);
+    }
+    const routes = [{ id: 'default', protocol: definition.protocol }, ...(definition.routes ?? [])]
+      .filter(({ id }) => !containsCredentialText(id))
+      .map(({ id, protocol }) => {
+        const approval = approvals.get(id);
+        const state: RouteState =
+          lifecycle.state === 'enabled'
+            ? (conflict ?? routeState(draft, approval, now))
+            : lifecycle.state;
+        const coordinates = providerRouteCoordinates(definition, id);
+        const requiresKey = coordinates !== undefined && coordinates.authMode !== 'none';
+        const access =
+          state !== 'reviewed' || approval === undefined
+            ? undefined
+            : approval.authority.kind === 'interactive' &&
+                approval.authority.credentialSource === 'none' &&
+                coordinates?.loopback === true &&
+                !requiresKey
+              ? ('keyless' as const)
+              : saved.get(definition.id)?.get(id) === approval.revision
+                ? ('saved-key' as const)
+                : undefined;
+        return {
+          id,
+          protocol,
+          state,
+          requiresKey,
+          canSaveKey:
+            requiresKey &&
+            state === 'reviewed' &&
+            approval?.authority.kind === 'interactive' &&
+            approval.authority.credentialSource === 'keychain',
+          canDiscoverWithPolicy:
+            state === 'reviewed' &&
+            approval?.authority.kind === 'policy' &&
+            approval.authority.operations.includes('discover'),
+          hasRetainedKey: retained.get(definition.id)?.has(id) === true,
+          modelCount: counts.get(id) ?? 0,
+          access,
+        };
+      });
+    const currentRoutes = new Set(routes.map(({ id }) => id));
+    const formerRoutes = [...new Set([...approvals.keys(), ...(retained.get(definition.id) ?? [])])]
+      .filter((id) => !currentRoutes.has(id) && !containsCredentialText(id))
+      .sort();
+    return [
+      {
+        name: definition.id,
+        displayName: sanitizeUntrustedInline(definition.name),
+        revision: draft.revision,
+        state: lifecycle.state,
+        custodyChecked: keys !== undefined,
+        hasKey: saved.has(definition.id),
+        hasCurrentKey: routes.some(({ access }) => access === 'saved-key'),
+        cleanupPending: cleanup.has(definition.id),
+        routes,
+        formerRoutes,
+      },
+    ];
+  });
 }
 
 /** Prepare host-side route inspection when the operator has registered portable providers. */
@@ -169,6 +181,8 @@ export function hasLocalReviewedProviderKey(db: Db, now: number, directory: stri
         const snapshot = drafts.inspect(provider, route, scope);
         return (
           snapshot?.lifecycle.state === 'enabled' &&
+          snapshot.catalogConflict !== true &&
+          (snapshot.draft.origin === 'catalog' || bundledProviderSetup(provider) === undefined) &&
           snapshot.approval?.revision === approvalRevision &&
           routeState(snapshot.draft, snapshot.approval, now) === 'reviewed'
         );
@@ -197,6 +211,10 @@ export function isSavedConnection(connection: ProviderConnectionInventory): bool
 
 export function connectionRouteLabel(state: RouteState): string {
   switch (state) {
+    case 'origin_conflict':
+      return 'Local and catalog IDs conflict';
+    case 'review_origin':
+      return 'Review provider origin';
     case 'disabled':
       return 'Disabled';
     case 'withdrawn':

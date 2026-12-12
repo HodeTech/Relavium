@@ -2098,12 +2098,28 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         published === undefined
           ? undefined
           : createProviderDraftStore(ports.db, ports.now).get(provider);
+      const privateConflict = connection.routes.some((entry) => entry.state === 'origin_conflict');
+      const reviewOrigin = connection.routes.some((entry) => entry.state === 'review_origin');
       const catalogUpdate =
+        !privateConflict &&
         currentDraft !== undefined &&
         published !== undefined &&
         !sameCatalogSetup(currentDraft.definition, published);
       const route = await ui.prompt.select({
         message: connection.displayName,
+        ...(privateConflict
+          ? {
+              details: [
+                'This local provider shares a catalog ID. Export its definition and import it with a new ID. Review the new route before use.',
+              ],
+            }
+          : reviewOrigin
+            ? {
+                details: [
+                  'The original registration predates ownership tracking. Review catalog setup before reconnecting.',
+                ],
+              }
+            : {}),
         options: [
           ...promptSection(
             'Account and models',
@@ -2121,7 +2137,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
               })),
           ),
           ...promptSection('Settings', [
-            ...(managedByCatalog
+            ...(managedByCatalog && !privateConflict
               ? [
                   {
                     value: '\u0000reconnect',
@@ -2175,9 +2191,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ? '\u0000enable'
             : connection.state === 'removed'
               ? '\u0000remove'
-              : catalogUpdate
-                ? '\u0000reconnect'
-                : (connection.routes[0]?.id ?? '')),
+              : privateConflict
+                ? '\u0000export'
+                : catalogUpdate || reviewOrigin
+                  ? '\u0000reconnect'
+                  : (connection.routes[0]?.id ?? '')),
         escape: 'back',
       });
       if (typeof route !== 'string' || ui.signal.aborted) return NATIVE_PROMPT_BACK;
@@ -2190,6 +2208,17 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const result = await removeKey(provider, removalRoute, ui);
         if (result?.kind === 'back' && !ui.signal.aborted) continue;
         return undefined;
+      }
+      if (
+        (privateConflict || reviewOrigin) &&
+        connection.routes.some((entry) => entry.id === route)
+      ) {
+        ui.flow.note(
+          privateConflict
+            ? 'Use Export definition and import it with a new provider ID.'
+            : 'Open Review catalog setup to confirm the origin before use.',
+        );
+        continue;
       }
       if (route === '\u0000reconnect') {
         const selected = await connectFromCatalog(provider, ui);

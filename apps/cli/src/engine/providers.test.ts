@@ -10,6 +10,8 @@ import {
   KNOWN_PROVIDER_IDS,
   KNOWN_PROVIDERS,
   neededProviderIds,
+  unavailableWorkflowProviderConnections,
+  retainUnavailableProviders,
   providerDisplayName,
   providerHasKey,
   providerKeyEnvVar,
@@ -53,6 +55,57 @@ const INPUT = '    - { id: start, type: input }';
 const OUTPUT = '    - { id: out, type: output }';
 
 describe('neededProviderIds', () => {
+  it('checks an ordered override and its repeated fallback before any primary credential probe', () => {
+    const def = parse(
+      `  agents:
+    - id: scanner
+      model: original
+      provider: anthropic
+      system_prompt: inspect
+      fallback_chain: [{provider: anthropic, model: repeated, max_attempts: 3}]`,
+      `${INPUT}
+    - { id: a, type: agent, agent_ref: scanner, model: repeated, prompt_template: 'go' }
+${OUTPUT}`,
+      `    - { from: start, to: a }
+    - { from: a, to: out }`,
+    );
+    const legacy = vi.fn(() => undefined);
+    const keyFor = vi.fn(() => 'stub');
+    const adapter = fakeProvider(() => {
+      throw new Error('unexpected send');
+    });
+    const seen: number[] = [];
+    const resolver: import('./providers.js').ProviderResolver = {
+      resolveProvider: legacy,
+      keyFor,
+      resolveModelEntry: ({ entry, owner }) => {
+        expect(entry.model).toBe('repeated');
+        seen.push(entry.maxAttempts);
+        return owner === 'a' && entry.index === 1 ? undefined : adapter;
+      },
+    };
+    const unavailable = unavailableWorkflowProviderConnections(def, resolver);
+    expect(unavailable.get('a')).toMatchObject({ owner: 'a', fallbackIndex: 0, model: 'repeated' });
+    expect(seen).toEqual([2, 3]);
+    expect(neededProviderIds(def, def, resolver)).toEqual([]);
+    const retained = retainUnavailableProviders(
+      { ...resolver, resolveModelEntry: () => adapter },
+      unavailable.values(),
+    );
+    expect(neededProviderIds(def, def, retained)).toEqual([]);
+    const entry = { provider: 'anthropic', model: 'repeated', maxAttempts: 3, index: 1 } as const;
+    expect(retained.resolveModelEntry?.({ entry, owner: 'b', entries: [entry] })).toBe(adapter);
+    expect(
+      retained.resolveModelEntry?.({
+        entry,
+        owner: 'a',
+        operation: 'job-status',
+        entries: [entry],
+      }),
+    ).toBe(adapter);
+    expect(legacy).not.toHaveBeenCalled();
+    expect(keyFor).not.toHaveBeenCalled();
+  });
   it('returns the provider of an inline agent referenced by an agent node', () => {
     const def = parse(
       `  agents:

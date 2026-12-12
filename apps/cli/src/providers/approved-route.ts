@@ -24,6 +24,7 @@ import {
   type ProviderRouteCoordinates,
 } from '@relavium/shared/provider-definition';
 
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { readCatalogWithdrawals } from '../engine/signed-catalog/catalog-install.js';
 import {
   catalogChannelProfile,
@@ -260,6 +261,7 @@ export function admitProviderRoute(
     draft === undefined ||
     approval === undefined ||
     snapshot.catalogConflict === true ||
+    (draft.origin !== 'catalog' && bundledProviderSetup(input.provider) !== undefined) ||
     approval.draftRevision !== draft.revision ||
     approval.definitionSha256 !== draft.definitionSha256 ||
     containsProviderCredentialText(draft.definition)
