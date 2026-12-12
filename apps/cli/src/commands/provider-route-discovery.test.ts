@@ -8,6 +8,7 @@ import {
   createModelPickerPreferenceStore,
   createProviderObservationStore,
   createRunHistoryReader,
+  nodeEgressDeps,
   openExistingRegistryWriter,
   openReadOnlyClient,
 } from '@relavium/db';
@@ -511,9 +512,30 @@ allow_operations = ["bind", "discover"]
         }),
         { mode: 0o600 },
       );
-      expect(await run('models.pricing', model, { ...options, provider, rateFile })).toMatchObject({
+      const preview = await run('models.pricing', model, {
+        ...options,
+        provider,
+        rateFile,
+        dryRun: true,
+      });
+      expect(preview).toMatchObject({
         code: 0,
-        result: { status: 'ok', source: 'operator', unit: 'USD' },
+        result: {
+          preview: true,
+          revision: 0,
+          previous: null,
+          proposed: { unit: 'USD' },
+          effective: { after: { unit: 'USD' } },
+        },
+      });
+      expect(
+        await run('models.pricing', model, { ...options, provider, rateFile, ifRevision: '1' }),
+      ).toMatchObject({ code: 2, result: { reason: 'override_changed' } });
+      expect(
+        await run('models.pricing', model, { ...options, provider, rateFile, ifRevision: '0' }),
+      ).toMatchObject({
+        code: 0,
+        result: { status: 'ok', source: 'operator', unit: 'USD', revision: 1 },
       });
       expect(
         await enter('models.default', {
@@ -1064,6 +1086,7 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
         managedFile,
         readFileSync(file, 'utf8')
           .replace(`id = "${provider}"`, `id = "${managedProvider}"`)
+          .replace('http://127.0.0.1:', 'https://127.0.0.1:')
           .replace('mode = "none"', 'mode = "bearer"'),
         { mode: 0o600 },
       );
@@ -1089,6 +1112,51 @@ allow_operations = ["bind", "generate"]
       );
       expect(await run('provider.import', managedFile)).toMatchObject({ code: 0 });
       expect(await run('provider.rebind', managedProvider, options)).toMatchObject({ code: 0 });
+      // Keep the anonymous server plaintext. Intercept the separately reviewed
+      // HTTPS hop at the socket boundary so no credential reaches that server.
+      const mockTls = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation((request) => {
+        expect(request.scheme).toBe('https');
+        expect(request.pinnedIp).toBe('127.0.0.1');
+        expect(request.headers?.['authorization']).toBe('Bearer ' + ambient);
+        requests.push(request.body);
+        const usage = {
+          prompt_tokens: 8,
+          prompt_tokens_details: { cached_tokens: 0 },
+          completion_tokens: 3,
+          completion_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 11,
+        };
+        const stream = request.body?.includes('"stream":true') === true && refusal === undefined;
+        const choice = {
+          index: 0,
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: 'ready' },
+        };
+        const reply = stream
+          ? [
+              { choices: [{ index: 0, delta: choice.message, finish_reason: 'stop' }] },
+              { choices: [], usage },
+            ]
+              .map(
+                (chunk) =>
+                  'data: ' + JSON.stringify({ id: 'fixture-stream', model, ...chunk }) + '\n\n',
+              )
+              .join('') + 'data: [DONE]\n\n'
+          : JSON.stringify(
+              refusal === undefined ? { id: 'fixture-reply', model, choices: [choice], usage } : {},
+            );
+        return Promise.resolve({
+          status: refusal ?? 200,
+          headers: { 'content-type': stream ? 'text/event-stream' : 'application/json' },
+          location: undefined,
+          body: {
+            async *[Symbol.asyncIterator]() {
+              yield await Promise.resolve(Buffer.from(reply));
+            },
+          },
+          dispose: () => {},
+        });
+      });
       const managedWorkflow = approvalWorkflow.replace(
         `provider: ${provider}`,
         `provider: ${managedProvider}`,
@@ -1096,6 +1164,7 @@ allow_operations = ["bind", "generate"]
       writeFileSync(workflowFile, managedWorkflow.replace(/^ {2}budget:.*\n/mu, ''));
       const sends = requests.length;
       const uncapped = await enter('run', { positionals: [workflowFile], options: {} });
+      expect(mockTls).toHaveBeenCalledTimes(1);
       expect(uncapped.code, uncapped.diagnostic).toBe(0);
       expect(requests).toHaveLength(sends + 1);
       const unpricedHistory = openReadOnlyClient(join(directory, 'history.db'));
@@ -1157,6 +1226,7 @@ allow_operations = ["bind", "generate"]
       refusal = undefined;
       expect(nextRoute).not.toHaveBeenCalled();
       expect(requests).toHaveLength(sends + 3);
+      mockTls.mockRestore();
       writeFileSync(policyFile, legacyPolicy, { mode: 0o600 });
       // The popup's shared refresh action reaches this reviewed account and updates its freshness.
       const catalogDb = openExistingRegistryWriter(join(directory, 'history.db'));
@@ -1226,6 +1296,7 @@ allow_operations = ["bind", "generate"]
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
       });
+      vi.restoreAllMocks();
       vi.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
     }
