@@ -75,6 +75,7 @@ function memKeychain(throwOnSet = false): KeychainStore & { readonly stored: Map
   const stored = new Map<string, string>();
   return {
     stored,
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => stored.get(account) ?? null,
     set: (account, secret) => {
       if (throwOnSet) throw new KeychainUnavailableError('keychain is locked');
@@ -256,7 +257,7 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
     expect(writeDefaultModel).not.toHaveBeenCalled();
   });
 
-  it('a keychain write that fails names the variable, stores nothing (no row, no default), never echoes the key, and ends cleanly', async () => {
+  it('a keychain write that fails names the variable, leaves only pending intent (no default), never echoes the key, and ends cleanly', async () => {
     const keychain = memKeychain(true);
     const s = store();
     const writeDefaultModel = vi.fn();
@@ -268,7 +269,8 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
     });
     expect(result).toEqual({ kind: 'finished', stored: false });
     expect(keychain.stored.size).toBe(0);
-    expect(s.get('gemini')).toBeUndefined();
+    expect(s.get('gemini')?.nativeBindingPending).toBe(true);
+    expect(s.get('gemini')?.apiKeyKeychainRef).toBeUndefined();
     expect(writeDefaultModel).not.toHaveBeenCalled();
     expect(lastNote).toContain(providerKeyEnvVar('gemini'));
     expect(lastNote.toLowerCase()).toContain('keychain');
@@ -526,7 +528,7 @@ describe('the check and the choices after it failed (ported)', () => {
 });
 
 describe('the setup admits every write against its own flow (M1)', () => {
-  it('a flow cancelled inside the keychain write registers no provider row, even where the host’s own admission does not read the flow', async () => {
+  it('a flow cancelled inside the keychain write leaves only pending intent, even where the host’s own admission does not read the flow', async () => {
     const channel = createNativePromptChannel();
     const signal = channel.flow.begin();
     const s = store();
@@ -537,6 +539,7 @@ describe('the setup admits every write against its own flow (M1)', () => {
         io,
         store: s,
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: () => null,
           set: (_account, value) => {
             stored.push(value);
@@ -562,7 +565,8 @@ describe('the setup admits every write against its own flow (M1)', () => {
     await channel.flow.end();
     expect(stored, 'the keychain write had happened').toEqual(['credential-6203']);
     expect(result).toEqual({ kind: 'finished', stored: true });
-    expect(s.get('openai'), 'no row was registered after the cancel').toBeUndefined();
+    expect(s.get('openai')?.nativeBindingPending).toBe(true);
+    expect(s.get('openai')?.apiKeyKeychainRef).toBeUndefined();
   });
 });
 

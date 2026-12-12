@@ -68,7 +68,12 @@ describe('production setup with a work owner', () => {
           workOwner: owner,
           io,
           store: createProviderStore(client.db, { uuid: () => 'id', now: () => 1 }),
-          keychain: { get: () => null, set, delete: () => false },
+          keychain: {
+            claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+            get: () => null,
+            set,
+            delete: () => false,
+          },
           resolver: { resolveProvider, keyFor: () => '' },
           writeDefaultModel: vi.fn(),
         },

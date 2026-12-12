@@ -48,6 +48,7 @@ describe('retained catalog credential changes', () => {
     const catalogStore = createModelCatalogStore(client.db, storeDeps);
     const get = vi.fn((account: string) => (account === 'openai:default' ? stored : null));
     const keychain: KeychainStore = {
+      claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
       get,
       set: (account, value) => {
         if (account === 'openai:default') stored = value;

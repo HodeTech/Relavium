@@ -36,6 +36,7 @@ function memKeychain(
   const map = new Map(Object.entries(seed));
   return {
     map,
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => map.get(account) ?? null,
     set: (account, secret) => {
       map.set(account, secret);
@@ -647,6 +648,69 @@ describe('relavium provider commands (2.C)', () => {
     expect(d.store.get('openai')?.baseUrl).toBe('https://my-proxy.example/v1'); // preserved, not reset to the SDK default
   });
 
+  it.each([false, true])(
+    'prevents first key use before publication, registered=%s',
+    async (registered) => {
+      const keychain = memKeychain();
+      const d = deps({ keychain });
+      if (registered) await runProviderCommand({ action: 'add', name: 'openai' }, d);
+      const resolver = createProviderResolver(
+        { RELAVIUM_OPENAI_API_KEY: 'synthetic-env' },
+        keychain,
+        { providerStore: d.store },
+      );
+      const write = keychain.set;
+      keychain.set = (account, value) => {
+        write(account, value);
+        expect(d.store.get('openai')?.nativeBindingPending).toBe(true);
+        expect(resolver.availability?.('openai').status).toBe('repair-required');
+        expect(() => resolver.keyFor('openai')).toThrow();
+      };
+      client.sqlite
+        .exec(`CREATE TRIGGER interrupt_first BEFORE UPDATE OF api_key_keychain_ref ON llm_providers
+      BEGIN SELECT RAISE(ABORT,'publication interrupted'); END`);
+      const args = { action: 'set-key', name: 'openai' } as const;
+      await expect(runProviderCommand(args, d)).rejects.toThrow();
+      expect(keychain.map.has('openai:default')).toBe(true);
+      expect(d.store.get('openai')?.apiKeyKeychainRef).toBeUndefined();
+      expect(resolver.availability?.('openai').status).toBe('repair-required');
+      client.sqlite.exec('DROP TRIGGER interrupt_first');
+      await runProviderCommand(args, d);
+      expect(resolver.keyFor('openai')).toBe(RAW_KEY);
+      expect(d.store.get('openai')?.nativeBindingPending).toBeUndefined();
+    },
+  );
+
+  it.each(['set-key', 'remove-key'] as const)(
+    'refuses %s without a claim or after losing it during intent',
+    async (action) => {
+      const keychain = memKeychain();
+      const d = deps({ keychain });
+      await runProviderCommand({ action: 'add', name: 'openai' }, d);
+      const set = vi.spyOn(keychain, 'set');
+      const remove = vi.spyOn(keychain, 'delete');
+      const close = vi.fn();
+      delete keychain.claimBuiltIn;
+      const args = { action, name: 'openai' };
+      await expect(runProviderCommand(args, d)).rejects.toMatchObject({
+        code: 'invalid_invocation',
+      });
+      expect(d.store.get('openai')?.nativeBindingPending).toBeUndefined();
+      keychain.claimBuiltIn = () =>
+        Promise.resolve({
+          verify: () => d.store.get('openai')?.nativeBindingPending !== true,
+          close,
+        });
+      await expect(runProviderCommand(args, d)).rejects.toMatchObject({
+        code: 'invalid_invocation',
+      });
+      expect(d.store.get('openai')?.nativeBindingPending).toBe(true);
+      expect(close).toHaveBeenCalledOnce();
+      expect(set).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
+
   it('set-key preserves a base URL set by a prior `add` (never clobbers it)', async () => {
     const d = deps({});
     await runProviderCommand(
@@ -713,6 +777,7 @@ describe('relavium provider commands (2.C)', () => {
 
   it('maps a keychain-unavailable backend to a clean exit-2 message', async () => {
     const keychain: KeychainStore = {
+      claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
       get: () => null,
       set: () => {
         throw new KeychainUnavailableError('no Secret Service');
@@ -745,6 +810,7 @@ describe('createProviderResolver keyFor — keychain → env var → error (2.C)
 
   it('falls through to the env var when the keychain backend is unavailable', () => {
     const keychain: KeychainStore = {
+      claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
       get: () => {
         throw new KeychainUnavailableError('locked');
       },

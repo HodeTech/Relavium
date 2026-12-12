@@ -1059,7 +1059,10 @@ export function createProviderResolver(
       : options.providerStore.get(id);
   const interrupted = (id: BuiltInProviderId) => {
     const row = registration(id);
-    return row?.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision === 0;
+    return (
+      row?.nativeBindingPending === true ||
+      (row?.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision === 0)
+    );
   };
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
@@ -1143,9 +1146,16 @@ export function createProviderResolver(
   const binding = (id: BuiltInProviderId) => {
     const row = registration(id);
     return {
-      identity: JSON.stringify([id, row?.id, row?.nativeBindingRevision, row?.isActive]),
+      identity: JSON.stringify([
+        id,
+        row?.id,
+        row?.nativeBindingRevision,
+        row?.nativeBindingPending,
+        row?.isActive,
+      ]),
       active:
         row?.isActive !== false &&
+        row?.nativeBindingPending !== true &&
         (row?.apiKeyKeychainRef === undefined ||
           (row.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision !== 0)),
     };

@@ -121,6 +121,7 @@ function memoryKeychain(down = false): KeychainStore & { readonly stored: Map<st
   const stored = new Map<string, string>();
   return {
     stored,
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => {
       if (down) throw new KeychainUnavailableError('synthetic locked keychain');
       return stored.get(account) ?? null;

@@ -60,6 +60,7 @@ function fixture(env: Record<string, string | undefined>, answers: readonly stri
   runMigrations(client.db);
   const keys = new Map<string, string>();
   const keychain: KeychainStore = {
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => keys.get(account) ?? null,
     set: (account, value) => {
       keys.set(account, value);

@@ -13,15 +13,17 @@ export async function removeNativeProviderKey(
   begin: () => void,
 ) {
   const claim = await keychain.claimBuiltIn?.(provider);
-  if (keychain.claimBuiltIn !== undefined && claim === undefined) return 'busy' as const;
+  if (claim === undefined) return 'busy' as const;
   try {
     assertAdmitting();
     if (!(await confirm())) return 'cancelled' as const;
     assertAdmitting();
-    if (claim?.verify() === false) return 'busy' as const;
+    if (!claim.verify()) return 'busy' as const;
     begin();
     assertAdmitting();
+    if (!claim.verify()) return 'busy' as const;
     const removed = keychain.delete(keychainAccount(provider));
+    if (!claim.verify()) return 'archive_pending' as const;
     try {
       forget();
     } catch (error) {
@@ -30,6 +32,6 @@ export async function removeNativeProviderKey(
     }
     return removed ? ('removed' as const) : ('absent' as const);
   } finally {
-    claim?.close();
+    claim.close();
   }
 }

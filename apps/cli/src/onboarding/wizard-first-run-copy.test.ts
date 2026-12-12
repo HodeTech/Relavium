@@ -113,6 +113,7 @@ async function run(options: {
         io,
         store: createProviderStore(client.db, { uuid: () => 'id', now: () => 1 }),
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: () => null,
           set: options.keychainSet ?? (() => {}),
           delete: () => false,

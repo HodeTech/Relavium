@@ -42,7 +42,7 @@ export interface NativeProviderKeyClaim {
 }
 
 export interface KeychainStore {
-  /** First-party native credential mutations serialize across homes sharing this backend account. */
+  /** Required for native credential mutations. Read-only and other service backends can omit this. */
   claimBuiltIn?: (provider: BuiltInProviderId) => Promise<NativeProviderKeyClaim | undefined>;
   /** The secret for `account`, or `null` when no entry exists. Throws {@link KeychainUnavailableError} on a backend failure. */
   get: (account: string) => string | null;

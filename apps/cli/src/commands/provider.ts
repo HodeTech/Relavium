@@ -385,6 +385,7 @@ async function providerSetKey(args: ProviderCommandArgs, deps: ProviderCommandDe
       original?.id !== current?.id ||
       original?.baseUrl !== current?.baseUrl ||
       original?.apiKeyKeychainRef !== current?.apiKeyKeychainRef ||
+      original?.nativeBindingPending !== current?.nativeBindingPending ||
       original?.nativeBindingRevision !== current?.nativeBindingRevision
     )
       throw new CliError('invalid_invocation', 'The provider changed. Review it and retry.');
@@ -393,31 +394,34 @@ async function providerSetKey(args: ProviderCommandArgs, deps: ProviderCommandDe
     deps.assertAdmitting?.();
     if (!ownsClaim())
       throw new CliError('invalid_invocation', 'The provider changed. Review it and retry.');
+    if (current === undefined) {
+      deps.store.upsert({
+        name: id,
+        displayName: meta.displayName,
+        baseUrl: meta.baseUrl,
+        kind: providerKind(id),
+        pricingReferenceUrl: meta.pricingUrl,
+      });
+    }
     deps.store.beginNativeKeyChange(id);
     try {
       deps.assertAdmitting?.();
+      if (deps.store.get(id)?.nativeBindingPending !== true || !ownsClaim())
+        throw new CliError('invalid_invocation', 'The provider changed. Review it and retry.');
       deps.keychain.set(account, key);
       if (!ownsClaim())
         throw new CliError(
           'invalid_invocation',
           'Provider ownership changed. Review the saved key.',
         );
-      if (current === undefined) {
-        deps.store.upsert({
-          name: id,
-          displayName: meta.displayName,
-          baseUrl: meta.baseUrl,
-          kind: providerKind(id),
-          pricingReferenceUrl: meta.pricingUrl,
-        });
-      }
       deps.store.setKeychainRef(id, account);
     } catch (error) {
       // Do not overwrite a concurrent change. Only a confirmed rollback can publish
       // a fresh revision, and the retired model observations stay retired.
       if (previous !== null && original !== undefined && ownsClaim()) {
         try {
-          if (deps.keychain.get(account) === key) deps.keychain.set(account, previous);
+          if (deps.keychain.get(account) === key && ownsClaim())
+            deps.keychain.set(account, previous);
           if (deps.keychain.get(account) === previous && ownsClaim())
             deps.store.restoreNativeBinding?.(original);
         } catch {
@@ -441,12 +445,12 @@ async function withNativeMutation(
   const claim = await deps.keychain.claimBuiltIn?.(id);
   try {
     deps.assertAdmitting?.();
-    if (deps.keychain.claimBuiltIn !== undefined && (claim === undefined || !claim.verify()))
+    if (claim === undefined || !claim.verify())
       throw new CliError(
         'invalid_invocation',
         'Provider key custody is busy or unavailable. Try again.',
       );
-    write(() => claim?.verify() ?? deps.keychain.claimBuiltIn === undefined);
+    write(() => claim.verify());
   } finally {
     claim?.close();
   }

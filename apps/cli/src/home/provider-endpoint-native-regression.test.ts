@@ -85,7 +85,12 @@ function fixture() {
     );
   };
   const env = { OPENAI_API_KEY: secret };
-  const keychain = { get: () => null, set: vi.fn(), delete: () => false };
+  const keychain = {
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+    get: () => null,
+    set: vi.fn(),
+    delete: () => false,
+  };
   const resolver = createProviderResolver(env, keychain, {
     providerStore: store,
     validatedFetch: fetch,

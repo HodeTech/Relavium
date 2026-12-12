@@ -73,6 +73,7 @@ function memKeychain(): KeychainStore & { readonly stored: Map<string, string> }
   const stored = new Map<string, string>();
   return {
     stored,
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => stored.get(account) ?? null,
     set: (account, secret) => {
       stored.set(account, secret);
@@ -356,6 +357,7 @@ describe('what a store fault says', () => {
 
   it('the keychain’s own refusal names the variable and says the key was not saved', async () => {
     const keychain: KeychainStore = {
+      claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
       get: () => null,
       set: () => {
         throw new KeychainUnavailableError('locked');
@@ -416,6 +418,7 @@ describe('a flow stopped around the key itself', () => {
     const { result, dones } = await run({
       around: ({ flow, signal }) => ({
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: () => null,
           set: () => {
             flow.cancel();
@@ -451,6 +454,7 @@ describe('a flow stopped around the key itself', () => {
     const { result, dones } = await run({
       around: ({ flow }) => ({
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: (account) => stored.get(account) ?? null,
           set: (account, secret) => {
             stored.set(account, secret);
@@ -497,6 +501,7 @@ describe('a flow stopped around the key itself', () => {
       run({
         around: ({ flow }) => ({
           keychain: {
+            claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
             get: () => null,
             set: () => {
               flow.cancel();
@@ -615,6 +620,7 @@ describe('on a card (no popup steps) the setup’s last word is its note, commit
       wrapFlow: r.wrapFlow,
       around: ({ flow }) => ({
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: (account) => stored.get(account) ?? null,
           set: (account, secret) => {
             stored.set(account, secret);
