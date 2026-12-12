@@ -7,6 +7,14 @@ import type { ProviderProtocol } from './provider-definition.js';
 /** ADR-0040 allows one retry when no above-chain budget exists. Persisted plans use this same default. */
 export const DEFAULT_PRIMARY_MAX_ATTEMPTS = 2;
 
+/** An authored node or agent retry belongs to the engine above the fallback chain. */
+export function workflowPrimaryAttempts(
+  agent: Pick<Agent, 'retry'>,
+  node: { readonly retry?: unknown },
+): number {
+  return (node.retry ?? agent.retry) === undefined ? DEFAULT_PRIMARY_MAX_ATTEMPTS : 1;
+}
+
 /** Index zero is the effective primary. Later indices preserve even legacy repeats. */
 const ModelPlanEntrySchema = z
   .object({
