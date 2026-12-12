@@ -582,6 +582,8 @@ export interface LlmProvider {
   readonly attemptBinding?: string;
   /** Native host recheck at the last synchronous dispatch boundary. No key is retained by the chain. */
   readonly credentialCurrent?: (key: string, lifetime?: object) => boolean;
+  /** Check an already observed recipient before accepting queued input. Cannot establish a new binding. */
+  readonly recipientCurrent?: (lifetime: object) => boolean;
   generate(req: LlmRequest, key: string, options?: LlmInvocationOptions): Promise<LlmResult>;
   stream(req: LlmRequest, key: string, options?: LlmInvocationOptions): AsyncIterable<StreamChunk>;
   readonly supports: CapabilityFlags;

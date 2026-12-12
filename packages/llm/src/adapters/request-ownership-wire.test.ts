@@ -13,7 +13,7 @@ import type { LlmProvider, LlmRequest, StreamChunk } from '../types.js';
 import { createAnthropicAdapter } from './anthropic.js';
 import { createGeminiAdapter } from './gemini.js';
 import { withChatDispatchObserver } from './invocation-work.js';
-import { clearLearnedParamRejections, createOpenAiAdapter } from './openai.js';
+import { createOpenAiAdapter } from './openai.js';
 
 const routes = ['openai', 'deepseek', 'anthropic', 'gemini'] as const;
 type Route = (typeof routes)[number];
@@ -525,7 +525,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   clearCatalogRefresh();
-  clearLearnedParamRejections();
 });
 
 it.each(['openai', 'anthropic'] as const)(

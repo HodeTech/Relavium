@@ -20,7 +20,6 @@ import {
 } from '../types.js';
 import { encodeMediaJobId } from './shared.js';
 import {
-  clearLearnedParamRejections,
   createOpenAiAdapter,
   deepseekAdapter,
   mapContent,
@@ -30,10 +29,6 @@ import {
   openaiErrorToLlmError,
   outputAudioMime,
 } from './openai.js';
-
-// The learned param-rejections are module state on the OpenAI adapter — reset after EVERY test so a rejection
-// one test teaches (e.g. via `createOpenAiAdapter`) never leaks into another that reuses the same (endpoint, model).
-afterEach(clearLearnedParamRejections);
 
 /** Call the adapter's optional `generateMedia` via `?.()` — a call (binds `this`), never an extraction, so the
  *  unbound-method lint stays happy; the `??` branch asserts the method is implemented. */
@@ -171,7 +166,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('STRIPS reasoning_effort and retries on a 400 naming it, then LEARNS it so later turns skip it up front', async () => {
+  it('STRIPS reasoning_effort and retries on a 400 naming it, keeps authored controls on later turns', async () => {
     // The catalog CLAIMS `luna` accepts `high` (models.dev), but the live API 400s on it — the exact gpt-5.6-luna case.
     installCatalogRefresh({
       luna: catModel({ modelId: 'luna', reasoning: { effortValues: ['low', 'high'] } }),
@@ -181,7 +176,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
       fetch: (_input, init) => {
         const body = parseJsonBody(init);
         bodies.push(body);
-        // A request carrying reasoning_effort 400s; the stripped retry (and every learned later turn) succeeds.
+        // A request carrying reasoning_effort 400s; the stripped retry succeeds.
         return Promise.resolve(
           body['reasoning_effort'] === undefined
             ? okResponse()
@@ -196,17 +191,17 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     expect(bodies[0]?.['reasoning_effort']).toBe('high'); // first attempt carried it
     expect(bodies[1]).not.toHaveProperty('reasoning_effort'); // the retry dropped it
 
-    // Turn 2 on the SAME model: reasoning_effort is withheld UP FRONT (learned) — one call, no 400, no retry.
-    await oai.generate({ model: 'luna', messages, reasoningEffort: 'high' }, 'k');
-    expect(bodies).toHaveLength(3); // exactly one more fetch, not two
-    expect(bodies[2]).not.toHaveProperty('reasoning_effort');
+    await oai.generate({ model: 'luna', messages, reasoningEffort: 'high' }, 'another-key');
+    expect(bodies).toHaveLength(4);
+    expect(bodies[2]?.['reasoning_effort']).toBe('high');
+    expect(bodies[3]).not.toHaveProperty('reasoning_effort');
 
     // A fixed auxiliary call keeps its authored control and makes only one native attempt.
     await expect(
       oai.generate({ model: 'luna', messages, reasoningEffort: 'high', exactOneShot: true }, 'k'),
     ).rejects.toBeInstanceOf(LlmProviderError);
-    expect(bodies).toHaveLength(4);
-    expect(bodies[3]?.['reasoning_effort']).toBe('high');
+    expect(bodies).toHaveLength(5);
+    expect(bodies[4]?.['reasoning_effort']).toBe('high');
   });
 
   it('a 400 blaming a NON-droppable param (e.g. model) is NOT retried — it surfaces as a real error', async () => {
@@ -440,7 +435,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     // A REGRESSION found by review. The retry guard used to consult the MODULE-WIDE learned set, which is also
     // written by the in-flight sibling: two turns fired together both send the param, both 400, the first learns
     // it — and the second then reads "already learned" and THROWS the very validation error the self-heal exists
-    // to prevent. Bounding the loop is per-INVOCATION work; learning stays global.
+    // to prevent. Bounding the loop is per-INVOCATION work.
     installCatalogRefresh({
       racer: catModel({ modelId: 'racer', reasoning: { effortValues: ['high'] } }),
     });
@@ -463,17 +458,16 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     expect(a).toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
     expect(b).toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
 
-    // …and the per-invocation bound did NOT cost us the global learning: a later turn skips the param up front.
-    // Without this, gutting `learnParamRejection` entirely would still pass the two assertions above.
     const before = bodies.length;
     await turn();
-    expect(bodies.length - before).toBe(1); // one call, no 400, no retry
+    expect(bodies.length - before).toBe(2);
+    expect(bodies[before]?.['reasoning_effort']).toBe('high');
     expect(bodies.at(-1)).not.toHaveProperty('reasoning_effort');
   });
 
-  it('a rejection learned on ONE custom gateway does not mute the param on ANOTHER — the key carries the host', async () => {
+  it('a rejection learned on ONE custom gateway does not mute the param on ANOTHER', async () => {
     // `EndpointKind` collapses every custom `base_url` to `'custom'`, so keying on it alone let one gateway's 400
-    // silently strip the param on an unrelated gateway serving the same model id. The scope carries the host.
+    // silently strip the param on an unrelated gateway serving the same model id.
     installCatalogRefresh({
       shared: catModel({ modelId: 'shared', reasoning: { effortValues: ['high'] } }),
     });
@@ -529,14 +523,15 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
       },
       'k',
     );
-    expect(bodies).toHaveLength(3); // one call, no 400, no retry
-    expect(bodies[2]).not.toHaveProperty('reasoning_effort');
+    expect(bodies).toHaveLength(4);
+    expect(bodies[2]?.['reasoning_effort']).toBe('high');
+    expect(bodies[3]).not.toHaveProperty('reasoning_effort');
 
     // …and an override of a DROPPABLE param that was never rejected ON THIS MODEL still wins, so this is a filter
     // and not a mute button. `temperature` is deliberate: a non-droppable key (`top_p`) would pass this assertion
     // even if the `hasLearnedRejection` guard were deleted outright, pinning nothing.
     await oai.generate({ model: 'picky', messages, providerOptions: { temperature: 0.9 } }, 'k');
-    expect(bodies[3]?.['temperature']).toBe(0.9);
+    expect(bodies[4]?.['temperature']).toBe(0.9);
   });
 });
 

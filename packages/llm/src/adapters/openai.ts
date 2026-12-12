@@ -511,44 +511,12 @@ export function openaiErrorToLlmError(err: unknown, provider: ProviderId, key?: 
 const DROPPABLE_PARAMS = ['reasoning_effort', 'temperature'] as const;
 type DroppableParam = (typeof DROPPABLE_PARAMS)[number];
 
-/**
- * The endpoint identity a learned rejection is scoped to. `EndpointKind` alone collapses EVERY custom `base_url` to
- * `'custom'`, so two different gateways (LM Studio and a corporate proxy, say) serving the same familiar model id
- * would share rejection state and poison each other. A custom endpoint is therefore distinguished by its
- * **normalized host**.
- *
- * SECURITY: only the hostname and port are used — never the raw base URL. A base URL may embed credentials
- * (`https://user:pass@gateway/v1`), and this key lives in memory beside error text; taking the parsed `hostname`
- * excludes userinfo, path, and query by construction, so no secret can reach the key. (Belt AND braces: a
- * credentialed URL never gets this far — `assertHttpsBaseUrl` rejects it at construction time.)
- *
- * The trailing dot is stripped and the host lowercased, exactly as {@link endpointKindFor} does it, so a verbatim
- * `--base-url` typed as `https://gw.example./v1` shares one bucket with `https://gw.example/v1`. The PORT is kept —
- * two gateways on one host at different ports are genuinely different endpoints. An unparseable URL degrades to one
- * shared bucket rather than throwing — unreachable in practice (`assertHttpsBaseUrl` has already parsed it by the
- * time we get here), and a wrong-but-safe grouping rather than a failed request. Belt only.
- */
-function endpointScope(endpoint: EndpointKind, baseURL: string | undefined): string {
-  if (endpoint !== 'custom' || baseURL === undefined) return endpoint;
-  try {
-    const url = new URL(baseURL);
-    const host = url.hostname.toLowerCase().replace(/\.$/, '');
-    return `custom ${host}${url.port === '' ? '' : `:${url.port}`}`;
-  } catch {
-    return 'custom <unparseable>';
-  }
+/** Rejections belong only to the current invocation. Even identical URLs and
+ * model names can represent different credentials, profiles or entitlements. */
+interface RejectionScope {
+  readonly endpoint: EndpointKind;
+  readonly learned: Set<string>;
 }
-
-/**
- * `(provider, endpointScope, model, param)` tuples the live API has rejected this process. The key is scoped to the
- * ENDPOINT — provider plus the host-qualified {@link endpointScope} — NOT the bare model id: this store is
- * module-wide across every adapter instance, and a custom gateway can serve a familiar id (`gpt-4o`) that 400s on a
- * param the real OpenAI `gpt-4o` accepts, so keying loosely would let one endpoint poison another's same-id model.
- *
- * Reasoning rejections are specific to the sent value. In particular, a
- * provider may require an explicit `none` even though a higher tier failed.
- */
-const learnedParamRejections = new Set<string>();
 const knownReasoningValues: ReadonlySet<unknown> = new Set([
   'none',
   'minimal',
@@ -561,12 +529,12 @@ const knownReasoningValues: ReadonlySet<unknown> = new Set([
 
 function rejectionKey(
   provider: ProviderId,
-  scope: string,
+  scope: RejectionScope,
   model: string,
   param: DroppableParam,
   value: unknown,
 ): string | undefined {
-  const prefix = JSON.stringify([provider, scope, model, param]);
+  const prefix = JSON.stringify([provider, scope.endpoint, model, param]);
   if (param === 'temperature')
     return typeof value === 'number' && Number.isFinite(value) ? prefix : undefined;
   // Only store recognized wire values, never an arbitrary providerOptions string.
@@ -577,18 +545,13 @@ function rejectionKey(
 
 function hasLearnedRejection(
   provider: ProviderId,
-  scope: string,
+  scope: RejectionScope,
   model: string,
   param: DroppableParam,
   value: unknown,
 ): boolean {
   const key = rejectionKey(provider, scope, model, param, value);
-  return key !== undefined && learnedParamRejections.has(key);
-}
-
-/** Reset the learned rejections — for tests only (module state, like `clearCatalogRefresh`). */
-export function clearLearnedParamRejections(): void {
-  learnedParamRejections.clear();
+  return key !== undefined && scope.learned.has(key);
 }
 
 /**
@@ -624,16 +587,13 @@ function rejectedDroppableParam(err: unknown): DroppableParam | undefined {
 async function createWithParamFallback<T>(
   createOnce: (captureTuning: (body: OpenAiCompatibleBody) => void) => Promise<T>,
   provider: ProviderId,
-  scope: string,
+  scope: RejectionScope,
   model: string,
   assertActive?: () => void,
   beforeNativeRetry?: (error: unknown) => Promise<void>,
   work?: ProviderInvocationWork,
 ): Promise<T> {
-  // Params THIS invocation has already stripped — deliberately SEPARATE from the module-wide learned set. Gating the
-  // retry on the global set would hard-fail a CONCURRENT request that merely lost the race: another in-flight call
-  // learns the param first, so this one sees it "already learned" and throws instead of rebuilding without it. The
-  // per-invocation set is also the honest loop bound — one retry per droppable param, per request.
+  // Bound retries by parameter even when the exact wire value changes.
   const strippedHere = new Set<DroppableParam>();
   for (;;) {
     assertActive?.();
@@ -649,7 +609,7 @@ async function createWithParamFallback<T>(
       assertActive?.();
       if (
         provider === 'openai' &&
-        scope === 'official' &&
+        scope.endpoint === 'official' &&
         err instanceof APIError &&
         err.status === 400 &&
         /^400 Function tools with reasoning_effort are not supported for [\w.-]+ in \/v1\/chat\/completions\./u.test(
@@ -684,7 +644,7 @@ async function createWithParamFallback<T>(
       work?.prepareRepair();
       assertActive?.();
       strippedHere.add(param);
-      learnedParamRejections.add(key);
+      scope.learned.add(key);
     }
   }
 }
@@ -966,7 +926,7 @@ function buildCommonBody(
   req: LlmRequest,
   provider: ProviderId,
   capPlan: PreparedOutputCapPlan,
-  scope: string,
+  scope: RejectionScope,
   preserveEffort = false,
 ): OpenAiCompatibleBody {
   const messages: OpenAI.ChatCompletionMessageParam[] = [];
@@ -1075,7 +1035,7 @@ function applyReasoningControl(
   body: OpenAiCompatibleBody,
   req: LlmRequest,
   provider: ProviderId,
-  scope: string,
+  scope: RejectionScope,
   preserveEffort: boolean,
 ): void {
   const reasoningControls = catalogModel(req.model)?.reasoning;
@@ -1355,7 +1315,7 @@ async function* streamChunks(
   req: LlmRequest,
   provider: ProviderId,
   capPlan: PreparedOutputCapPlan,
-  scope: string,
+  scope: RejectionScope,
   key: string,
   work?: ProviderInvocationWork,
   options?: LlmInvocationOptions,
@@ -1549,8 +1509,6 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     provider: providerId,
     ...official,
   };
-  // Host-qualified so two custom gateways never share learned param rejections (see `endpointScope`).
-  const rejectionScope = endpointScope(endpoint, deps.baseURL);
   const createClient = (
     key: string,
     maxRetries = deps.maxRetries ?? 0,
@@ -1593,6 +1551,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
       let usage: UsageEvidence | undefined;
       let applicable = usageApplicability(req);
+      const rejectionScope: RejectionScope = { endpoint, learned: new Set() };
       let audioMime = 'audio/wav';
       let result: LlmResult;
       let cleanupFailure: { readonly cause: unknown } | undefined;
@@ -1718,6 +1677,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       assertMediaCapabilities(providerId, supports, req, catalogAuthority); // per-modality input/output gate (ADR-0031, 1.AE)
       assertToolResultMediaSupported(providerId, req);
       assertNoStreamingMediaOutput(providerId, req); // media-out is generate()-only; streaming triad deferred (ADR-0046 §4)
+      const rejectionScope: RejectionScope = { endpoint, learned: new Set() };
       if (options === undefined) {
         return streamChunks(createClient(key), req, providerId, owned.plan, rejectionScope, key);
       }

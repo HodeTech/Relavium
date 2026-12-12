@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearLearnedParamRejections, createOpenAiAdapter } from './adapters/openai.js';
+import { describe, expect, it, vi } from 'vitest';
+import { createOpenAiAdapter } from './adapters/openai.js';
 import { chatDispatchObserver, trackNativeInvocation } from './adapters/invocation-work.js';
 import { FallbackChain, type AttemptRecord } from './fallback-chain.js';
 import { makeLlmError } from './llm-error.js';
@@ -36,7 +36,6 @@ function target(attemptBinding: string, status: number, code?: string) {
 }
 
 describe('outcome before retry (ADR-0211)', () => {
-  afterEach(() => clearLearnedParamRejections());
   it.each(['empty', 'duplicate'] as const)(
     'holds %s after a physical start, without advancing or retrying',
     async (terminal) => {
@@ -157,6 +156,36 @@ describe('outcome before retry (ADR-0211)', () => {
     });
     expect(a.fetch).toHaveBeenCalledOnce();
   });
+  it('limits tuning rejection to one request across distinct bindings on the same adapter', async () => {
+    const temperatures: unknown[] = [];
+    const provider = createOpenAiAdapter({
+      fetch: (_url, init) => {
+        if (typeof init?.body !== 'string') throw new Error('Missing request body');
+        const body: unknown = JSON.parse(init.body);
+        temperatures.push(
+          typeof body === 'object' && body !== null && 'temperature' in body
+            ? body.temperature
+            : undefined,
+        );
+        if (temperatures.length === 1)
+          return Promise.resolve(
+            Response.json(
+              { error: { message: 'unsupported', param: 'temperature' } },
+              { status: 400 },
+            ),
+          );
+        return Promise.resolve(
+          Response.json({
+            choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          }),
+        );
+      },
+    });
+    for (const attemptBinding of ['one', 'two'])
+      await new FallbackChain([entry({ ...provider, attemptBinding }, 2)], options).generate(req);
+    expect(temperatures).toEqual([0.7, undefined, 0.7]);
+  });
+
   it('counts a compatibility start against the authored budget', async () => {
     const a = target('a', 400);
     await expect(

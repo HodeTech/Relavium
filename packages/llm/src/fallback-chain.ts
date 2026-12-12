@@ -268,6 +268,8 @@ export type PreAttemptHook = (info: PreAttemptInfo, request: LlmRequest) => void
 export interface FallbackChainOptions {
   /** A core-owned lifetime spanning every tool round of this turn. */
   readonly interaction?: ModelInteraction;
+  /** Session identity across sequential chains. It carries no account or request data. */
+  readonly credentialLifetime?: object;
   /**
    * Resolve the credential for a provider at attempt time. Host-aware in value (a resolved key on
    * Node hosts, a keychain reference on the desktop, a managed token in managed mode), `string` in
@@ -2074,7 +2076,10 @@ export class FallbackChain {
     try {
       if (
         provider.credentialCurrent === undefined ||
-        provider.credentialCurrent(key, this.#credentialLifetime)
+        provider.credentialCurrent(
+          key,
+          this.#options.credentialLifetime ?? this.#credentialLifetime,
+        )
       )
         return;
     } catch {
@@ -2495,7 +2500,8 @@ export class FallbackChain {
         const owned = snapshotLlmError(error);
         if (
           tracksDispatch &&
-          (!previous.providerInvoked ||
+          (previous.customEndpoint ||
+            !previous.providerInvoked ||
             owned.kind !== 'bad_request' ||
             owned.status !== 400 ||
             (owned.usage !== undefined && owned.usage.kind !== 'missing') ||
@@ -2593,7 +2599,10 @@ export class FallbackChain {
         record.outcome === 'failed' &&
         record.preAttemptInfo !== undefined &&
         this.#dispatches.has(record.preAttemptInfo) &&
-        (record.error?.kind === 'cancelled' ||
+        ((record.customEndpoint &&
+          record.preAttemptInfo.scopedSpend === undefined &&
+          (record.usage === undefined || record.usage.kind !== 'complete')) ||
+          record.error?.kind === 'cancelled' ||
           record.error?.kind === 'unknown' ||
           record.error?.code === 'route_spend_uncertain');
       this.#options.onAttempt?.({

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { UsageEvidence, UsageInvocation } from '@relavium/shared';
-import { clearLearnedParamRejections, createOpenAiAdapter } from './adapters/openai.js';
+import { createOpenAiAdapter } from './adapters/openai.js';
 import { CostTracker } from './cost-tracker.js';
 import type { ModelPricing } from './pricing.js';
 import { FallbackChain, type AttemptRecord, type FallbackChainOptions } from './fallback-chain.js';
@@ -71,7 +71,6 @@ function externalProvider(usage: UsageEvidence, started: () => void): LlmProvide
 }
 
 describe('native predecessor settlement', () => {
-  afterEach(() => clearLearnedParamRejections());
   for (const streaming of [false, true]) {
     for (const typed of [false, true]) {
       it(`actual SDK observer preserves identity and settles once (${streaming}/${typed})`, async () => {
@@ -95,7 +94,6 @@ describe('native predecessor settlement', () => {
           ),
         );
         const provider = createOpenAiAdapter({
-          baseURL: 'https://native-predecessor.test/v1',
           fetch,
           maxRetries: 0,
         });

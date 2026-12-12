@@ -323,7 +323,7 @@ function identity(call: number): UsageInvocation {
 describe('native parameter repair joins fresh coverage before another SDK egress', () => {
   for (const streaming of [false, true])
     for (const custom of [false, true]) {
-      it(`${streaming}/${custom}: prior unknown/refused call and final complete zero have distinct identities`, async () => {
+      it(`${streaming}/${custom}: custom uncertainty stops repair, official refusal and final zero have distinct identities`, async () => {
         const order: string[] = [];
         let calls = 0;
         const records: AttemptRecord[] = [];
@@ -371,6 +371,22 @@ describe('native parameter repair joins fresh coverage before another SDK egress
           },
         );
         const req = { ...request('openai'), temperature: 0.7 };
+        if (custom) {
+          if (streaming) {
+            const types = [];
+            for await (const chunk of chain.stream(req)) types.push(chunk.type);
+            expect(types).toEqual(['error']);
+          } else await expect(chain.generate(req)).rejects.toBeDefined();
+          expect(order).toEqual(['pending-1', 'fetch-1', 'final']);
+          expect(records).toHaveLength(1);
+          expect(records[0]).toMatchObject({
+            providerInvoked: true,
+            customEndpoint: true,
+            deliveryUncertain: true,
+            invocation: ids[0],
+          });
+          return;
+        }
         if (streaming) {
           for await (const chunk of chain.stream(req)) {
             expect(chunk.type).not.toBe('error');
@@ -699,7 +715,6 @@ describe('repair coverage failure and cancellation', () => {
         const records: AttemptRecord[] = [];
         const ids: UsageInvocation[] = [];
         const provider = createOpenAiAdapter({
-          baseURL: 'https://repair-coverage.test/v1',
           fetch: () => {
             calls++;
             return Promise.resolve(
