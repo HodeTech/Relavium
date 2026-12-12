@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -48,7 +48,7 @@ import { readLocalConnectionInventory } from '../../providers/connection-invento
 import { prepareProviderRouteReview } from '../../providers/route-preview.js';
 import { approvedPriceScope } from '../../providers/route-pricing.js';
 import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
-import { sha256 } from './catalog-bundle.js';
+import { MAX_EXPANDED_BYTES, sha256 } from './catalog-bundle.js';
 import { updateSignedCatalog } from './catalog-download.js';
 import {
   catalogUptimeMs,
@@ -128,32 +128,51 @@ describe('verified catalog install', () => {
       expect(snapshot.active).toBeUndefined();
     });
   });
-  it('round trips the complete setup or a normalized publisher rehearsal through two stores', async () => {
-    const path = process.env['RELAVIUM_CATALOG_REHEARSAL'];
-    const candidate: unknown =
+  const rehearsalPath = process.env['RELAVIUM_CATALOG_REHEARSAL'];
+  const samples = [
+    { name: 'packaged setup', path: undefined },
+    ...(rehearsalPath === undefined ? [] : [{ name: 'publisher file', path: rehearsalPath }]),
+  ];
+
+  it.each(samples)('round trips the complete $name through two stores', async ({ path }) => {
+    if (path !== undefined) {
+      const file = statSync(path);
+      expect(file.isFile()).toBe(true);
+      expect(file.size).toBeLessThanOrEqual(MAX_EXPANDED_BYTES);
+    }
+    const bytes =
       path === undefined
-        ? {
-            schemaVersion: 1,
-            channel: 'staging',
-            epoch: 1,
-            sequence: 1,
-            providers: bundledProviderDefinitions(),
-            prices: [],
-            evidence: [],
-            changes: [],
-          }
-        : JSON.parse(readFileSync(path, 'utf8'));
-    const bundle = CatalogBundleV1Schema.parse(candidate);
-    const deployed = (rows: typeof bundle.providers) =>
-      rows.flatMap(({ id, models }) =>
-        (models ?? []).map((model) => [id, model.route ?? 'default', model.id].join('/')),
-      );
-    const ids = new Set(deployed(bundle.providers));
-    const packaged = deployed([...bundledProviderDefinitions()]);
-    expect(packaged).toHaveLength(107);
-    expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
+        ? Buffer.from(
+            JSON.stringify({
+              schemaVersion: 1,
+              channel: 'staging',
+              epoch: 1,
+              sequence: 1,
+              providers: bundledProviderDefinitions(),
+              prices: [],
+              evidence: [],
+              changes: [],
+            }),
+          )
+        : readFileSync(path);
     await withCatalog(async (ctx, publisher) => {
-      const transfer = publisher.rehearsal(bundle);
+      const { value, ...transfer } = publisher.rehearsal(bytes);
+      // Check the independent publisher review digest after strict wire validation.
+      // Only the comparison normalizes whitespace. Both stores receive the original bytes.
+      if (path !== undefined) {
+        expect(sha256(Buffer.from(JSON.stringify(value)))).toBe(
+          '3be1a920761bc80cf39f7cde6976e160f49b6b4609cc6b839698f065e8bb380a',
+        );
+      }
+      const bundle = CatalogBundleV1Schema.parse(value);
+      const deployed = (rows: typeof bundle.providers) =>
+        rows.flatMap(({ id, models }) =>
+          (models ?? []).map((model) => [id, model.route ?? 'default', model.id].join('/')),
+        );
+      const ids = new Set(deployed(bundle.providers));
+      const packaged = deployed([...bundledProviderDefinitions()]);
+      expect(packaged).toHaveLength(107);
+      expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
       const receipt = await installOfflineCatalog(ctx, transfer.offline);
       const copy = await exportInstalledCatalog(ctx);
       await withCatalog(async (other) => {
@@ -165,6 +184,13 @@ describe('verified catalog install', () => {
         expect(recipient.store.snapshot('stable').active).toBeUndefined();
       });
     });
+  });
+
+  it('checks original wire integers before signing a rehearsal', () => {
+    const bytes = Buffer.from(
+      '{"schemaVersion":1,"channel":"staging","epoch":1,"sequence":1.0,"providers":[],"prices":[],"evidence":[],"changes":[]}',
+    );
+    expect(() => stagingPublisher().rehearsal(bytes)).toThrow('Invalid wire integer');
   });
 
   it('installs the schema-qualified independent publisher exchange with fixture root pins', async () => {

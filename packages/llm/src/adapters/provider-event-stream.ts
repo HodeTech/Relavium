@@ -84,9 +84,13 @@ class ServerEventDecoder {
   }
 }
 
-async function closeReader(reader: ReadableStreamDefaultReader<Uint8Array>, readFailed: boolean) {
+async function closeReader(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  cancel: () => Promise<void>,
+  readFailed: boolean,
+) {
   try {
-    await reader.cancel();
+    await cancel();
   } catch (error) {
     if (!readFailed) throw error;
   } finally {
@@ -97,6 +101,7 @@ async function closeReader(reader: ReadableStreamDefaultReader<Uint8Array>, read
 export async function* providerServerEvents(
   response: Response,
   terminal: () => boolean,
+  signal: AbortSignal,
   maxFrameChars = MAX_FRAME_CHARS,
 ): AsyncGenerator<ProviderServerEvent, void, unknown> {
   const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
@@ -106,9 +111,18 @@ export async function* providerServerEvents(
   }
   const reader = response.body.getReader();
   const decoder = new ServerEventDecoder(maxFrameChars);
+  // A transport can hand back a stream whose pending read does not observe
+  // fetch cancellation. Unblock it and join the same close before releasing.
+  let cancellation: Promise<void> | undefined;
+  const cancel = () => (cancellation ??= reader.cancel());
+  const interrupt = () => {
+    void cancel().catch(() => undefined); // The finally block joins and classifies this promise.
+  };
   let trailingReads = 0;
   let readFailed = false;
   try {
+    signal.addEventListener('abort', interrupt, { once: true });
+    signal.throwIfAborted();
     for (;;) {
       // Inspect already queued frames for conflicting receipts. A terminal frame
       // does not require the peer to close its HTTP connection or send another byte.
@@ -117,6 +131,7 @@ export async function* providerServerEvents(
       const next = complete
         ? await Promise.race([reader.read(), Promise.resolve(undefined)])
         : await reader.read();
+      signal.throwIfAborted();
       if (next === undefined) break;
       if (next.done === true) break;
       const bytes: unknown = next.value;
@@ -129,6 +144,7 @@ export async function* providerServerEvents(
     readFailed = true;
     throw error;
   } finally {
-    await closeReader(reader, readFailed);
+    signal.removeEventListener('abort', interrupt);
+    await closeReader(reader, cancel, readFailed);
   }
 }

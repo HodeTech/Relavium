@@ -1,8 +1,7 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import type { CatalogBundleV1 } from '@relavium/shared/signed-catalog';
 
-import { sha256 } from '../catalog-bundle.js';
+import { MAX_EXPANDED_BYTES, readBundle, sha256 } from '../catalog-bundle.js';
 import { KEY_SET_TYPE, MANIFEST_TYPE } from '../catalog-signatures.js';
 
 const issuedAt = '2026-12-06T00:00:00Z';
@@ -158,10 +157,11 @@ export function stagingPublisher(offersChat = false, raisedMinSequence = 2) {
     return exchange(sequence, decoded, revocations, qualification);
   }
 
-  function rehearsal(bundle: CatalogBundleV1) {
-    if (bundle.channel !== 'staging' || bundle.epoch !== 1 || bundle.sequence !== 1)
+  function rehearsal(bytes: Buffer) {
+    const { identity, value } = readBundle(bytes, MAX_EXPANDED_BYTES);
+    if (identity.channel !== 'staging' || identity.epoch !== 1 || identity.sequence !== 1)
       throw new Error('Expected the first staging generation.');
-    return exchange(1, Buffer.from(JSON.stringify(bundle)), [], {});
+    return { value, ...exchange(1, bytes, [], {}) };
   }
 
   function exchange(

@@ -528,7 +528,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             let reasoningOpen = false;
             let textStarted = false;
             for await (const { data } of active.ownIterator(
-              providerServerEvents(response, () => sawDone),
+              providerServerEvents(response, () => sawDone, active.signal),
             )) {
               if (data === '[DONE]') {
                 if (sawDone || fold.stop === undefined)

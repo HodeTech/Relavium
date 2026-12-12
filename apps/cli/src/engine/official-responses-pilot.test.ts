@@ -4,8 +4,8 @@ import {
   createSessionStore,
   createModelDiagnosticStore,
 } from '@relavium/db';
-import { defaultProviders } from '@relavium/llm';
-import type { ResponsesPilot } from '@relavium/llm/adapters';
+import * as llm from '@relavium/llm';
+import { createResponsesPilot, type ResponsesPilot } from '@relavium/llm/adapters';
 import { modelPlanEntries } from '@relavium/shared';
 import {
   choose,
@@ -13,7 +13,7 @@ import {
   checkStarter,
 } from './official-responses-pilot-selection.test-support.js';
 import { deferred } from '../popups/models.test-support.js';
-import { bundledProviderSetup } from './signed-catalog/setup-proposals.js';
+import * as setupProposals from './signed-catalog/setup-proposals.js';
 import { openResponsesPilot, responsesPilotChoice } from './official-responses-pilot.js';
 import {
   agentFor,
@@ -51,8 +51,8 @@ const fixtures = [
 ] as const;
 
 it('qualifies each exact packaged occurrence independently and keeps the live default on chat', () => {
-  expect(defaultProviders().openai.officialProtocol).toBe('openai-chat');
-  const rows = bundledProviderSetup('openai')?.models ?? [];
+  expect(llm.defaultProviders().openai.officialProtocol).toBe('openai-chat');
+  const rows = setupProposals.bundledProviderSetup('openai')?.models ?? [];
   expect(rows.map((row) => row.id)).toEqual(fixtures.map(([model]) => model));
   for (const [model, , , canDisable] of fixtures) {
     const choice = responsesPilotChoice(
@@ -82,6 +82,90 @@ it('qualifies each exact packaged occurrence independently and keeps the live de
       bindingRevision,
     ),
   ).toBeUndefined();
+});
+
+it.each(fixtures)(
+  'keeps each allowed wire effort distinct from omission for %s',
+  async (model, _cost, top, canDisable) => {
+    const exchange = vi.fn<ResponsesPilot['exchange']>(() =>
+      Promise.resolve(
+        Response.json({
+          id: 'resp_control',
+          model,
+          status: 'completed',
+          output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+          usage: {
+            input_tokens: 16,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: 4,
+            output_tokens_details: { reasoning_tokens: 1 },
+            total_tokens: 20,
+          },
+        }),
+      ),
+    );
+    const adapter = createResponsesPilot({
+      model,
+      toolAccess: 'text-only',
+      routeKey: 'a'.repeat(64),
+      bindingRevision,
+      current: () => true,
+      exchange,
+    });
+    if (!adapter) throw new Error('Missing offline fixture');
+    for (const effort of [undefined, 'off', 'low', 'medium', 'high', 'max'] as const) {
+      exchange.mockClear();
+      const result = adapter.generate(
+        {
+          model,
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+          maxTokens: 64,
+          ...(effort === undefined ? {} : { reasoningEffort: effort }),
+        },
+        '',
+      );
+      if (effort === 'off' && !canDisable) {
+        await expect(result).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
+        expect(exchange).not.toHaveBeenCalled();
+        continue;
+      }
+      await result;
+      expect(exchange).toHaveBeenCalledTimes(1);
+      const body: unknown = JSON.parse(exchange.mock.calls[0]?.[1] ?? '');
+      if (effort === undefined) expect(body).not.toHaveProperty('reasoning');
+      else
+        expect(body).toMatchObject({
+          reasoning: { effort: effort === 'max' ? top : effort === 'off' ? 'none' : effort },
+        });
+    }
+  },
+);
+
+it('holds a pilot if either publication drops an intermediate effort', () => {
+  const definition = setupProposals.bundledProviderSetup('openai');
+  const price = llm.catalogModel(starter, 'openai');
+  if (!definition?.models || !price) throw new Error('Missing fixture');
+  const missing = ['none', 'low', 'high', 'xhigh'];
+  const check = () => responsesPilotChoice(agentFor(starter), 'authored', now(), bindingRevision);
+  try {
+    vi.spyOn(setupProposals, 'bundledProviderSetup').mockReturnValueOnce({
+      ...definition,
+      models: definition.models.map((row) =>
+        row.id === starter
+          ? { ...row, reasoning: { ...row.reasoning, effortValues: missing } }
+          : row,
+      ),
+    });
+    expect(check()).toBeUndefined();
+    vi.spyOn(llm, 'catalogModel').mockReturnValueOnce({
+      ...price,
+      reasoning: { effortValues: missing },
+    });
+    expect(check()).toBeUndefined();
+    expect(check()).toBeDefined();
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 it.each(
@@ -221,6 +305,57 @@ it.each(
     });
   },
 );
+
+it('shows live text before completion and never replays a cancelled partial response', async () => {
+  const home = setup();
+  save(home.db, agentFor(starter), 'text-only', home.binding);
+  const partial = 'partial response ';
+  const stop = vi.fn();
+  const exchange = vi.fn<ResponsesPilot['exchange']>(() => Promise.resolve(events(starter)));
+  exchange.mockImplementationOnce(() =>
+    Promise.resolve(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            const frames = [
+              { type: 'response.created', sequence_number: 0, response: { id: 'partial' } },
+              { type: 'response.output_text.delta', sequence_number: 1, delta: partial.repeat(12) },
+            ];
+            for (const frame of frames)
+              controller.enqueue(
+                new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n'),
+              );
+          },
+          cancel: stop,
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+    ),
+  );
+  const chat = start(home.db, exchange);
+  const running = chat.send('begin');
+  try {
+    await vi.waitFor(() =>
+      expect(
+        chat.rows.some((event) => event.type === 'agent:token' && event.token.includes(partial)),
+      ).toBe(true),
+    );
+    expect(attempts(home.db)[0]?.state).toBe('pending');
+  } finally {
+    chat.session.cancel();
+    await running;
+    chat.close();
+  }
+  expect(stop).toHaveBeenCalledTimes(1);
+  const db = home.reopen();
+  expect(attempts(db)[0]?.state).toBe('incomplete');
+  const resumed = start(db, exchange, { resume: true });
+  await resumed.send('next');
+  resumed.close();
+  expect(exchange).toHaveBeenCalledTimes(2);
+  expect(exchange.mock.calls[1]?.[1]).not.toContain(partial);
+  expect(attempts(db).map((r) => r.state)).toEqual(['complete', 'incomplete']);
+});
 
 it('rechecks a saved binding after a durable attempt and before transport', async () => {
   const { db, providers, binding } = setup();

@@ -1629,8 +1629,10 @@ failed preparation. A handle does not authorize an upload.
 
 The [Responses pilot](../../roadmap/phases/mvp-9/provider-model-redesign.md#6-prove-one-official-named-route-end-to-end--v1v6)
 uses a closed exchange port. There is no ambient transport, key, configurable
-endpoint or production activation. Only two exact offline occurrences have
-wire fixtures. A missing occurrence stays unsupported even if its family,
+endpoint or production activation. The [session fixtures](../../../apps/cli/src/engine/official-responses-pilot.test.ts)
+exercise all twelve packaged OpenAI Responses IDs offline. Admission checks
+the code-owned effort ladder against both the route and the local pricing
+snapshot. Four fixtures omit the off control. A missing occurrence stays unsupported even if its family,
 base URL or model spelling matches. Production built-ins retain their existing
 protocol and consumer gates.
 

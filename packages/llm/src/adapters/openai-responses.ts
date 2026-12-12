@@ -953,7 +953,12 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             const correlation = new ResponsesCorrelation(binding.id);
             const pending = pendingContinuation(output, interactionOwner(request, req));
             for await (const { event, data } of active.ownIterator(
-              providerServerEvents(response, () => terminal !== undefined, MAX_RESPONSES_FRAME),
+              providerServerEvents(
+                response,
+                () => terminal !== undefined,
+                active.signal,
+                MAX_RESPONSES_FRAME,
+              ),
             )) {
               const frame = streamFrame.safeParse(decodeJson(data, binding.id));
               if (terminal !== undefined) {
