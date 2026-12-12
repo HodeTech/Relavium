@@ -64,6 +64,8 @@ export interface ProviderStore {
   upsert: (input: ProviderUpsert) => ProviderRecord;
   /** Retire previous evidence before changing the OS account. */
   beginNativeKeyChange: (name: string) => void;
+  /** Publish the restored OS account after a failed replacement, under the same custody claim. */
+  restoreNativeBinding?: (original: ProviderRecord) => void;
   /** Record that a key is stored (the keychain `account` ref) — never the key value. */
   setKeychainRef: (name: string, ref: string) => void;
   /** Clear the keychain ref (the key was removed); the provider row stays registered. */
@@ -279,6 +281,27 @@ export function createProviderStore(
               eq(llmProviders.name, name),
               isNull(llmProviders.deletedAt),
               eq(llmProviders.apiKeyKeychainRef, name + ':default'),
+            ),
+          )
+          .run(),
+      );
+    },
+
+    restoreNativeBinding: (original) => {
+      const revision = original.nativeBindingRevision;
+      if (revision === undefined || revision < 1 || !Number.isSafeInteger(revision + 1)) return;
+      writeOwned(() =>
+        db
+          .update(llmProviders)
+          .set({ nativeBindingRevision: revision + 1, updatedAt: deps.now() })
+          .where(
+            and(
+              eq(llmProviders.id, original.id),
+              eq(llmProviders.name, original.name),
+              isNull(llmProviders.deletedAt),
+              eq(llmProviders.apiKeyKeychainRef, original.name + ':default'),
+              eq(llmProviders.nativeBindingRevision, revision),
+              eq(llmProviders.nativeBindingPending, true),
             ),
           )
           .run(),

@@ -107,6 +107,10 @@ function observationKey(key: ProviderObservationKey) {
 
 function readOrder(tx: TxDb, key: ProviderObservationKey) {
   const order = tx.select().from(providerDiscoveryOrder).where(orderKey(key)).get();
+  return checkedOrder(order);
+}
+
+function checkedOrder(order: typeof providerDiscoveryOrder.$inferSelect | undefined) {
   if (
     order !== undefined &&
     (order.formatVersion !== 1 ||
@@ -129,6 +133,13 @@ function readRefresh(tx: TxDb, key: ProviderObservationKey) {
     sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${getTableName(providerDiscoveryOrder)}`,
   );
   const order = migrated === undefined ? undefined : readOrder(tx, key);
+  return projectHeader(refresh, order);
+}
+
+function projectHeader(
+  refresh: typeof providerDiscoveryRefreshes.$inferSelect,
+  order: ReturnType<typeof readOrder>,
+) {
   return {
     ...refresh,
     formatVersion: order?.formatVersion ?? 0,
@@ -189,6 +200,55 @@ export function createProviderObservationStore(db: Db) {
     },
     header(key: ProviderObservationKey) {
       return owned(() => db.transaction((tx) => readRefresh(tx, key)));
+    },
+    /** Current headers for a bounded set of active connections. Old rows for
+     * retired bindings and other providers never reach the caller. */
+    headers(keys: readonly ProviderObservationKey[]) {
+      return owned(() =>
+        db.transaction((tx) => {
+          const result = new Map<ProviderObservationKey, ReturnType<typeof projectHeader>>();
+          if (keys.length === 0) return result;
+          const migrated = tx.get(
+            sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${getTableName(providerDiscoveryOrder)}`,
+          );
+          const id = (key: ProviderObservationKey) =>
+            JSON.stringify([
+              key.providerUuid,
+              key.routeId,
+              key.approvalRevision,
+              key.bindingRevision,
+            ]);
+          for (let i = 0; i < keys.length; i += 200) {
+            const chunk = keys.slice(i, i + 200);
+            const wanted = new Map(chunk.map((key) => [id(key), key]));
+            const filter = sql`(provider_uuid,route_id,approval_revision,binding_revision) in (values ${sql.join(
+              chunk.map(
+                (key) =>
+                  sql`(${key.providerUuid},${key.routeId},${key.approvalRevision},${key.bindingRevision})`,
+              ),
+              sql`,`,
+            )})`;
+            const rows = tx.select().from(providerDiscoveryRefreshes).where(filter).all();
+            if (rows.length === 0) continue;
+            const orders = new Map(
+              migrated === undefined
+                ? []
+                : tx
+                    .select()
+                    .from(providerDiscoveryOrder)
+                    .where(filter)
+                    .all()
+                    .map((order) => [id(order), order]),
+            );
+            for (const row of rows) {
+              const key = wanted.get(id(row));
+              if (key !== undefined)
+                result.set(key, projectHeader(row, checkedOrder(orders.get(id(row)))));
+            }
+          }
+          return result;
+        }),
+      );
     },
     load(key: ProviderObservationKey) {
       return owned(() =>

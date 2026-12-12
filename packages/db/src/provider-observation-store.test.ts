@@ -236,3 +236,25 @@ it('reads a pre-order inventory conservatively and refuses writes with incomplet
     sqlite.close();
   }
 });
+
+it('batches current header evidence across chunk boundaries and never borrows another binding', () => {
+  const { sqlite, store } = fixture();
+  try {
+    const other = { ...key, bindingRevision: 999 };
+    store.record(key, complete(store.start(key, active), 100, 'A'), active);
+    store.record(other, complete(store.start(other, active), 90, 'B'), active);
+    const keys = [
+      key,
+      ...Array.from({ length: 200 }, (_, i) => ({ ...key, bindingRevision: 20 + i })),
+      other,
+    ];
+    const headers = store.headers(keys);
+    expect(headers.size).toBe(2);
+    expect(headers.get(key)).toEqual(store.header(key));
+    expect(headers.get(other)).toEqual(store.header(other));
+    expect(headers.get(key)?.checkedAt).toBe(100);
+    expect(headers.get(other)?.checkedAt).toBe(90);
+  } finally {
+    sqlite.close();
+  }
+});

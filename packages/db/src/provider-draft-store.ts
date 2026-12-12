@@ -703,6 +703,42 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     hasOwnedClient(db) ? withOwnedSqlite(operation) : operation();
 
   return {
+    /** A connection-local invalidation token, never durable identity. data_version
+     * observes other connections, total_changes covers writes on this handle. */
+    projectionRevision(): string {
+      const revision = owned(() =>
+        db.get<{ version: number; local: number }>(
+          sql`select data_version as version, total_changes() as local from pragma_data_version`,
+        ),
+      );
+      if (revision === undefined) throw new ProviderDraftStorageError();
+      return revision.version + '/' + revision.local;
+    },
+
+    /** Collect only active key revisions for the display projection. No handle leaves the store. */
+    projectionBindings(registryScope: string) {
+      return owned(() =>
+        db.transaction((tx) => {
+          if (!custodySchemaReady(tx)) return [];
+          return tx
+            .select()
+            .from(providerRouteBindings)
+            .where(
+              and(
+                eq(providerRouteBindings.source, 'keychain'),
+                eq(providerRouteBindings.registryScope, registryScope),
+                isNull(providerRouteBindings.retiredAt),
+              ),
+            )
+            .all()
+            .map(({ providerId, routeId, approvalRevision, revision, keyId }) => {
+              verifyKeyId(keyId);
+              return { providerId, routeId, approvalRevision, revision: safeKeyRevision(revision) };
+            });
+        }),
+      );
+    },
+
     /** Detect reviewed provider registrations without decoding their model definitions. */
     hasReviewedProviders(): boolean {
       return owned(
@@ -784,7 +820,18 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
                     .map((row) => [row.providerId, readLifecycle(row)]),
                 )
               : new Map<string, ProviderLifecycle>();
+          const identities =
+            drafts.length > 0 && hasOperatorIdentityTable(tx)
+              ? new Map(
+                  tx
+                    .select()
+                    .from(operatorProviderIdentities)
+                    .all()
+                    .map(({ id, providerSlug }) => [providerSlug, verifyRegistryUuid(id)]),
+                )
+              : new Map<string, string>();
           return drafts.map((draft) => ({
+            providerUuid: identities.get(draft.definition.id),
             draft,
             lifecycle: states.get(draft.definition.id) ?? INITIAL_LIFECYCLE,
             approvals:

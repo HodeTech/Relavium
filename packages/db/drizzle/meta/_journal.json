@@ -400,6 +400,13 @@
       "when": 1797076971589,
       "tag": "0056_model_attempt_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797077848628,
+      "tag": "0057_native_reference_upgrade",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
@@ -188,6 +188,26 @@ describe('createProviderStore', () => {
     store.clearKeychainRef('anthropic');
     expect(store.get('anthropic')?.apiKeyKeychainRef).toBeUndefined(); // ref cleared, row stays registered
     expect(store.get('anthropic')).toBeDefined();
+  });
+
+  it('upgrades only a saved canonical reference without inventing inventory, including on rerun', () => {
+    for (const name of ['openai', 'anthropic', 'deepseek', 'gemini']) {
+      store.upsert({ name, displayName: name, baseUrl: 'https://provider.invalid' });
+      store.setKeychainRef(name, name === 'gemini' ? 'gemini:other' : name + ':default');
+    }
+    client.sqlite.exec("UPDATE llm_providers SET native_binding_revision=0 WHERE name<>'deepseek'");
+    client.sqlite.exec("UPDATE llm_providers SET native_binding_pending=1 WHERE name='anthropic'");
+    const upgrade = readFileSync(
+      new URL('../drizzle/0057_native_reference_upgrade.sql', import.meta.url),
+      'utf8',
+    );
+    client.sqlite.exec(upgrade);
+    client.sqlite.exec(upgrade);
+    expect(store.get('openai')?.nativeBindingRevision).toBe(1);
+    expect(store.get('anthropic')?.nativeBindingRevision).toBe(0);
+    expect(store.get('gemini')?.nativeBindingRevision).toBe(0);
+    expect(store.get('deepseek')?.nativeBindingRevision).toBe(1);
+    expect(client.sqlite.prepare('SELECT * FROM native_keychain_discovery').all()).toEqual([]);
   });
 
   it('lists active providers by name', () => {

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '@relavium/shared';
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import { RoutePriceRecordSchema, type RoutePriceRecord } from '@relavium/shared/route-price';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { withProviderDispatchAdmission } from './provider-draft-store.js';
@@ -58,26 +58,58 @@ function hash(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
+function projectLatest(scope: RoutePriceScope, row: ReturnType<typeof readLatest>) {
+  if (row === undefined) return undefined;
+  const matches =
+    row.routeKey === scope.routeKey &&
+    row.approvalRevision === scope.approvalRevision &&
+    row.bindingRevision === scope.bindingRevision;
+  if (!matches || row.priceJson === null)
+    return { revision: row.revision, status: matches ? 'cleared' : 'review_required' } as const;
+  if (hash(row.priceJson) !== row.sha256) throw new RoutePriceOverrideError('invalid_price');
+  const raw: unknown = JSON.parse(row.priceJson);
+  return {
+    status: 'present' as const,
+    revision: row.revision,
+    sha256: row.sha256,
+    createdAt: row.createdAt,
+    value: checkedPrice(scope, raw),
+  };
+}
+
 export function createRoutePriceOverrideStore(db: Db) {
   return {
     latest(scope: RoutePriceScope) {
       const row = withOwnedSqlite(() => readLatest(db, scope));
-      if (row === undefined) return undefined;
-      const matches =
-        row.routeKey === scope.routeKey &&
-        row.approvalRevision === scope.approvalRevision &&
-        row.bindingRevision === scope.bindingRevision;
-      if (!matches || row.priceJson === null)
-        return { revision: row.revision, status: matches ? 'cleared' : 'review_required' } as const;
-      if (hash(row.priceJson) !== row.sha256) throw new RoutePriceOverrideError('invalid_price');
-      const raw: unknown = JSON.parse(row.priceJson);
-      return {
-        status: 'present' as const,
-        revision: row.revision,
-        sha256: row.sha256,
-        createdAt: row.createdAt,
-        value: checkedPrice(scope, raw),
-      };
+      return projectLatest(scope, row);
+    },
+
+    /** One query for a route inventory. Keep the newest revision even when
+     * cleared or superseded by a different binding. Decode only requested models. */
+    routeReader(target: Omit<RoutePriceScope, 'model'>) {
+      const table = routePriceOverrides;
+      const newest = db
+        .select({
+          model: table.model,
+          revision: sql<number>`max(${table.revision})`.as('latest_revision'),
+        })
+        .from(table)
+        .where(and(eq(table.providerUuid, target.providerUuid), eq(table.routeId, target.route)))
+        .groupBy(table.model)
+        .as('newest');
+      const rows = withOwnedSqlite(() =>
+        db
+          .select({ price: table })
+          .from(table)
+          .innerJoin(
+            newest,
+            and(eq(table.model, newest.model), eq(table.revision, newest.revision)),
+          )
+          .where(and(eq(table.providerUuid, target.providerUuid), eq(table.routeId, target.route)))
+          .all(),
+      );
+      const byId = new Map(rows.map(({ price }) => [price.model, price]));
+      return (model: string) => projectLatest({ ...target, model }, byId.get(model));
     },
 
     replace(

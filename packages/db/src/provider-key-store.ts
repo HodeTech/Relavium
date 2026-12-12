@@ -252,12 +252,15 @@ export function createProviderKeyStore(
           if (!custodySchemaReady(tx)) return undefined;
           const { bindings, intents } = outstandingProviderKeys(tx, registryScope);
           return {
-            bindings: bindings.map(({ provider, route, approvalRevision, retiredAt }) => ({
-              provider,
-              route,
-              approvalRevision,
-              retiredAt,
-            })),
+            bindings: bindings.map(
+              ({ provider, route, revision, approvalRevision, retiredAt }) => ({
+                revision,
+                provider,
+                route,
+                approvalRevision,
+                retiredAt,
+              }),
+            ),
             pendingRoutes: intents.map(({ provider, route }) => ({ provider, route })),
           };
         }),

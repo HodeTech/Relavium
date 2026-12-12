@@ -276,8 +276,13 @@ describe('provider draft registry', () => {
         authority: { credentialSource: 'environment' },
       });
       const [listed] = second.list();
+      const local = first.projectionRevision();
+      const peer = second.projectionRevision();
+      expect(listed?.providerUuid).toBe(providerUuid);
       expect(second.list('approved')).toEqual([listed]);
       expect(first.stage({ ...proposal, id: 'unapproved-provider' }).kind).toBe('created');
+      expect(first.projectionRevision()).not.toBe(local);
+      expect(second.projectionRevision()).not.toBe(peer);
       expect(second.list()).toHaveLength(2);
       expect(second.list('approved')).toEqual([listed]);
       expect(listed?.draft).toEqual(staged.draft);

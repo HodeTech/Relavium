@@ -4,7 +4,7 @@ import {
   QualifiedModelReferenceSchema,
 } from '@relavium/shared/provider-definition';
 import type { RouteSpendBasis } from '@relavium/shared/route-spend-basis';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -194,6 +194,20 @@ export function createModelDiagnosticStore(db: Db) {
 
     get(id: string) {
       return withOwnedSqlite(() => get(db, id));
+    },
+
+    /** Insertion order is independent of clock corrections and simultaneous starts.
+     * Diagnostic rows are retained through connection removal. */
+    lastStartedId() {
+      return withOwnedSqlite(
+        () =>
+          db
+            .select({ id: modelDiagnostics.id })
+            .from(modelDiagnostics)
+            .orderBy(desc(sql`rowid`))
+            .limit(1)
+            .get()?.id,
+      );
     },
 
     recent() {
