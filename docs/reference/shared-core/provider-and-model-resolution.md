@@ -38,11 +38,14 @@ their recorded order, skipping providers without configurable endpoints.
 Version 1 local selections are separate from portable YAML. Match the
 owner, plan revision, length and every ordered entry before consulting a
 deployment. A native reference fixes the default protocol. A reviewed
-reference includes the route, origin and digest. The official Responses
+reference includes the registration UUID, route, origin and digest. The official Responses
 reference is readable ahead of activation. A recognized reference does
 not establish credential availability, tool support, a rate or permission
 to send. Keep ordinary product writers on the previous representation
-until their reader and execution gates pass. A protected session or
+until their reader and execution gates pass. Reviewer calls and accepted
+job status reads resolve one operation-specific entry with the exact
+requested model. A disconnected plan leaves the transcript readable
+without starting an MCP client or probing the chat credential. A protected session or
 project choice that this host cannot execute requires a compatible client.
 See [storage](database-schema.md) and the
 [transition matrix](../../roadmap/phases/mvp-9/provider-model-execution.md#reader-and-writer-transition).

@@ -86,3 +86,48 @@ passed 264 tests with one skip. The LLM and core runs after the first
 review passed 2,771 and 6,477 tests respectively. Tests use synthetic
 keys and transports. The legacy receipt confirms the model and token
 counts but carries no independent deployment proof.
+
+## Step 2 · Resolution and persistence · 2026-12-12
+
+The first implementation ends at `784c7b30c`. Shared references retain
+the effective pair, ordered occurrence and retry budget. Core exposes
+one occurrence resolver for sessions and workflow nodes. Native and
+reviewed catalog projections consume pure operation decisions. Migrations
+0052 and 0053 introduce protected choices, registration provenance,
+ordered reviewed inventories, a local native publication revision and
+durable diagnostic ownership. Protected product writers and named
+protocols remain inactive. See [the storage contract](../../../reference/shared-core/database-schema.md)
+and [predecessor results](provider-model-evidence.md#protected-conversion-exercise).
+
+### First independent review
+
+Two fresh reviews and a separate D64 sitting requested changes.
+The following cases were reproduced locally.
+
+- A repeated pair could pass preflight by borrowing the primary route.
+  An injected refusal could be lost in the legacy wrapper or auxiliary
+  calls. Recheck every position before key or MCP setup. Resolve the
+  actual auxiliary model and each job status read independently.
+- An earlier installer set the ownership bit on a name collision.
+  Require matching provenance for positive catalog authority. A prior
+  managed bit alone keeps restrictions and requires explicit revision
+  review. Separate conflicts from actionable catalog changes and refuse
+  unreadable project choices before using any other default.
+- Native environment evidence could survive restart and older network
+  completions could overwrite newer listings. Keep environment results
+  in the invocation. Migration 0054 orders keychain refreshes. A
+  superseded reviewed refresh is no longer reported as a saved result.
+- Preserve unknown account coverage. Apply explicit negative capabilities
+  to projected and governed behavior. Keep the review action when a
+  supported publication adds a previously unknown local route.
+
+The [native fixtures](../../../../apps/cli/src/engine/published-model-roster.test.ts)
+compare 29 packaged rows on each of two endpoint classes. The
+[reviewed fixtures](../../../../apps/cli/src/engine/reviewed-model-differential.test.ts)
+compare 19 projections with the predecessor on the same database and
+classify intentional changes. These cover the named consumers only.
+The first workspace attempt passed all 1,423 database tests. CLI failures
+included two archived-connection fixtures, a mixed-revision test and
+a synthetic media producer's five-second startup deadline. A clean
+targeted run passed the 16 media checks, 213 CLI cases with one skip and
+169 package cases after corrections. No external credentials were used.

@@ -73,6 +73,54 @@ const global = {
 } as const;
 
 describe('actual SDK discovery original-owner integration', () => {
+  it('reports an environment inventory in the shell without persisting it or its freshness', async () => {
+    const f = invocationFixture();
+    const client = createClient(':memory:');
+    runMigrations(client.db);
+    const capture = captureIo();
+    registerProvider(client.db);
+    const catalog = createModelCatalogStore(client.db, storeDeps);
+    catalog.upsert({
+      providerId: 'synthetic-discovery',
+      modelId: 'priced',
+      source: 'user',
+      inputCostPerMtokMicrocents: 12,
+      outputCostPerMtokMicrocents: 34,
+    });
+    try {
+      const result = await withModelsDeps(
+        { io: capture.io, global, invocation: f.invocation },
+        { refresh: true, axis: 'providers' },
+        {
+          openDb: () => ({ db: client.db, close: () => {} }),
+          makeResolver: (_io, store) =>
+            providers(
+              () =>
+                Promise.resolve(
+                  new Response(
+                    JSON.stringify({
+                      object: 'list',
+                      data: [{ id: 'gpt-5.4-mini', object: 'model' }],
+                    }),
+                    { headers: { 'content-type': 'application/json' } },
+                  ),
+                ),
+              store,
+            ),
+          refreshCatalog: () => Promise.reject(new Error('unused catalog axis')),
+        },
+      );
+      expect(result).toBe(0);
+      expect(capture.out()).toContain('"added":1');
+      expect(catalog.listAll()).toMatchObject([
+        { modelId: 'priced', inputCostPerMtokMicrocents: 12 },
+      ]);
+      expect(catalog.providerRefreshedAt('synthetic-discovery')).toBeUndefined();
+      expect(client.sqlite.prepare('SELECT * FROM native_keychain_discovery').all()).toEqual([]);
+    } finally {
+      client.sqlite.close();
+    }
+  });
   it('observes an opaque host transfer refusal before per-provider normalization without SDK entry', async () => {
     const client = createClient(':memory:');
     runMigrations(client.db);

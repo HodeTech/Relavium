@@ -57,6 +57,7 @@ const REMEDY = {
   limit_reached: 'The listing exceeded the refresh bounds. Narrow the discovery profile.',
   deadline: 'The provider did not finish listing models in time. Try again.',
   cancelled: 'Model discovery cancelled.',
+  superseded: 'A newer refresh took precedence. Reopen the model list to see the latest result.',
 } as const;
 
 type Reason = keyof typeof REMEDY;
@@ -172,7 +173,7 @@ export async function providerRouteDiscoveryCommand(
     const discover = async () => {
       if (!canPersist) {
         const result = await discoverApprovedProviderModels(connection, signal, owner?.work);
-        return { result, saved: false };
+        return { result, saved: false, superseded: false };
       }
       const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
         const opened = openExistingRegistryWriter(join(directory, 'history.db'), captureClose);
@@ -194,11 +195,12 @@ export async function providerRouteDiscoveryCommand(
     let result: RouteDiscovery;
     let saved: boolean;
     try {
-      ({ result, saved } = await (owner === undefined
-        ? discover()
-        : owner.work.retainWork(discover)));
+      const refreshed = await (owner === undefined ? discover() : owner.work.retainWork(discover));
+      ({ result, saved } = refreshed);
       owner?.assertAdmitting();
       connection.assertCurrent(signal);
+      if (refreshed.superseded)
+        return refused(owned, action, 'superseded', EXIT_CODES.workflowFailed, identity);
     } catch (cause) {
       if (cause instanceof ProviderRouteAdmissionError)
         return refused(owned, action, cause.reason, EXIT_CODES.invalidInvocation, identity);

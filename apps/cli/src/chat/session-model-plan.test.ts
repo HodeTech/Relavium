@@ -3,8 +3,8 @@ import {
   modelPlanEntries,
   DEFAULT_PRIMARY_MAX_ATTEMPTS,
 } from '@relavium/shared';
-import { expect, it } from 'vitest';
-import { bindSessionDestinations } from './session-model-plan.js';
+import { expect, it, vi } from 'vitest';
+import { bindSessionDestinations, unavailableSessionEntry } from './session-model-plan.js';
 import { retainUnavailableProviders } from '../engine/providers.js';
 
 const pair = { provider: 'example-ai', model: 'shared' };
@@ -43,6 +43,21 @@ it('resolves repeated legacy pairs by occurrence, including a repeat of the prim
   blocked.resolveModelEntry?.({ owner: 'test', entry: entries[0], entries });
   expect(observed).toHaveLength(3);
 });
+it('preserves installed occurrence refusals through the legacy destination wrapper', () => {
+  const legacy = vi.fn(() => undefined);
+  const ordered = vi.fn(() => undefined);
+  const bound = bindSessionDestinations(
+    { keyFor: () => '', resolveModelEntry: ordered, resolveProvider: legacy },
+    agent,
+    backups,
+    deployment('a'),
+  );
+  expect(unavailableSessionEntry(agent, bound, 'session')).toMatchObject(pair);
+  for (const entry of entries) bound.resolveModelEntry?.({ owner: 'session', entry, entries });
+  expect(ordered).toHaveBeenCalledTimes(4);
+  expect(legacy).not.toHaveBeenCalled();
+});
+
 it('does not shift a legacy binding past a missing destination', () => {
   const bound = bindSessionDestinations(
     {
@@ -57,6 +72,6 @@ it('does not shift a legacy binding past a missing destination', () => {
     backups.slice(1),
     deployment('a'),
   );
-  for (const entry of entries)
+  for (const entry of entries.slice(1))
     expect(bound.resolveModelEntry?.({ owner: 'test', entry, entries })).toBeUndefined();
 });

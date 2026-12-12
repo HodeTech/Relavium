@@ -1123,7 +1123,7 @@ it.skipIf(process.platform === 'win32').each([false, true])(
       const definition = bundledProviderSetup('amazon-bedrock');
       if (definition === undefined) throw new Error('Missing alternate route fixture');
       const drafts = createProviderDraftStore(opened.db);
-      const staged = drafts.stage(definition);
+      const staged = drafts.stage(definition, { catalogManaged: true });
       if (staged.kind !== 'created') throw new Error('Missing catalog fixture draft');
       const before = drafts.inspect('amazon-bedrock');
       if (before === undefined) throw new Error('Missing catalog fixture state');

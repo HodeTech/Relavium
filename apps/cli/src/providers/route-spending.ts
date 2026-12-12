@@ -118,6 +118,7 @@ export function readRouteAccountLimits(
     ) === true;
   return {
     excluded: catalogModel && covered && observed !== undefined && entry === undefined,
+    capabilities: entry?.capabilities,
     context: entry?.contextTokens,
     output: entry?.maxOutputTokens,
   };
@@ -215,6 +216,7 @@ export function createGovernedRouteAdapter(
     Math.min(inputLimit, account.context ?? inputLimit),
     account.output,
     account.context,
+    account.capabilities,
   );
   if (raw === undefined) return undefined;
   const declaredOutputLimit = limits?.max_output_tokens;

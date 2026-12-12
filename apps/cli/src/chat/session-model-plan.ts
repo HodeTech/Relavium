@@ -7,7 +7,11 @@ import {
   type ModelPlanEntry,
 } from '@relavium/shared';
 import type { ModelPlanResolver } from '@relavium/core';
-import { bindSessionModelDeployment, type ProviderResolver } from '../engine/providers.js';
+import {
+  bindSessionModelDeployment,
+  unavailableProviderConnection,
+  type ProviderResolver,
+} from '../engine/providers.js';
 
 /** Expand the compact legacy representation exactly once. Only configurable native
  * endpoints and reviewed deployments occupy slots in its ordered side list. */
@@ -32,7 +36,14 @@ export function bindSessionDestinations(
       return undefined;
     return destinations[next++];
   });
-  function resolve(entry: ModelPlanEntry) {
+  function resolve(entry: ModelPlanEntry, request?: Parameters<ModelPlanResolver>[0]) {
+    const resolveTarget = (target?: SessionContext['modelDeployment']) => {
+      if (resolver.resolveModelEntry !== undefined && request !== undefined)
+        return resolver.resolveModelEntry(request);
+      return target === undefined
+        ? resolver.resolveProvider(entry.provider, entry.model)
+        : resolver.resolveProvider(entry.provider, entry.model, target);
+    };
     const { provider, model, index } = entry;
     const requested = entries[index];
     if (
@@ -40,10 +51,10 @@ export function bindSessionDestinations(
       requested.provider !== provider ||
       requested.model !== model ||
       requested.maxAttempts !== entry.maxAttempts ||
-      next !== destinations.length
+      (index > 0 && next !== destinations.length)
     )
       return undefined;
-    if (index === 0) return bound.resolveProvider(provider, model);
+    if (index === 0) return resolveTarget(primary);
     const target = slots[index];
     if (!isBuiltInLlmProviderId(provider)) {
       if (
@@ -52,11 +63,10 @@ export function bindSessionDestinations(
         target.deployment.model !== model
       )
         return undefined;
-      return resolver.resolveProvider(provider, model, target.deployment);
+      return resolveTarget(target.deployment);
     }
     if (provider === 'openai' || provider === 'deepseek') {
-      if (target === undefined && resolver.endpointSha256 === undefined)
-        return resolver.resolveProvider(provider, model);
+      if (target === undefined && resolver.endpointSha256 === undefined) return resolveTarget();
       if (
         target?.kind !== 'native' ||
         target.provider !== provider ||
@@ -64,10 +74,17 @@ export function bindSessionDestinations(
       )
         return undefined;
     }
-    return resolver.resolveProvider(provider, model);
+    return resolveTarget();
   }
-  const resolveModelEntry: ModelPlanResolver = ({ entry, entries: plan }) =>
-    plan.length === entries.length ? resolve(entry) : undefined;
+  const resolveModelEntry: ModelPlanResolver = (request) => {
+    if (request.operation !== undefined) {
+      if (resolver.resolveModelEntry !== undefined) return resolver.resolveModelEntry(request);
+      const { provider, model } = request.entry;
+      if (request.operation !== 'auxiliary' || provider !== agent.provider) return undefined;
+      return bound.resolveProvider(provider, model);
+    }
+    return request.entries.length === entries.length ? resolve(request.entry, request) : undefined;
+  };
   return {
     ...bound,
     resolveModelEntry,
@@ -80,4 +97,23 @@ export function bindSessionDestinations(
         : resolve(entry);
     },
   };
+}
+
+export function unavailableSessionEntry(
+  agent: Agent,
+  resolver: ProviderResolver,
+  owner: string,
+): ReturnType<typeof unavailableProviderConnection> {
+  if (!resolver.resolveModelEntry) return unavailableProviderConnection(agent, resolver);
+  const entries = modelPlanEntries(agent, DEFAULT_PRIMARY_MAX_ATTEMPTS);
+  for (const entry of entries) {
+    if (resolver.resolveModelEntry({ owner, entries, entry })?.id !== entry.provider) {
+      return {
+        provider: entry.provider,
+        model: entry.model,
+        ...(entry.index === 0 ? {} : { fallbackIndex: entry.index - 1 }),
+      };
+    }
+  }
+  return undefined;
 }

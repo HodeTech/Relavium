@@ -98,11 +98,11 @@ import {
   providerModelAvailable,
   reviewedModelSatisfiesChatCap,
   retainUnavailableProviders,
-  unavailableProviderConnection,
   unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
-import { bindSessionDestinations } from './session-model-plan.js';
+import { modelPlanEntries, DEFAULT_PRIMARY_MAX_ATTEMPTS } from '@relavium/shared';
+import { bindSessionDestinations, unavailableSessionEntry } from './session-model-plan.js';
 import { assembleToolEnv, clampChatTier, wiredToolIds } from '../engine/tool-host/assemble.js';
 import {
   createSessionConfinement,
@@ -1935,6 +1935,7 @@ function chatKeyTarget(
   agent: AgentDefinition,
   providers: ProviderResolver,
   definitions: readonly ToolDef[],
+  owner: string,
 ): Pick<AgentDefinition, 'provider' | 'model'> | undefined {
   if (!agent.tools?.length || !deferChatKeyProbe(agent.provider, agent.model, providers))
     return agent;
@@ -1950,8 +1951,12 @@ function chatKeyTarget(
     )
   )
     return undefined;
-  for (const entry of agent.fallback_chain ?? []) {
-    const candidate = providers.resolveProvider(entry.provider, entry.model);
+  const entries = modelPlanEntries(agent, DEFAULT_PRIMARY_MAX_ATTEMPTS);
+  for (const entry of entries.slice(1)) {
+    const candidate =
+      providers.resolveModelEntry === undefined
+        ? providers.resolveProvider(entry.provider, entry.model)
+        : providers.resolveModelEntry({ owner, entries, entry });
     if (
       candidate?.supports.streaming &&
       supportsRequest(
@@ -2311,7 +2316,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
   assertPrintAgentMcpAdmission(opts, agent);
-  const unavailable = unavailableProviderConnection(agent, providers);
+  const unavailable = unavailableSessionEntry(agent, providers, sessionId);
   if (unavailable !== undefined)
     throw new CliError(
       'invalid_invocation',
@@ -2496,7 +2501,9 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? wired
         : withChatOutputDefault(wired, chatOutputSettings(opts.chat), officialEndpointOf(deps));
     parentOfferedTools = visibleToolGrants(sessionAgent.tools ?? [], skills);
-    const keyTarget = deferredKey ? chatKeyTarget(sessionAgent, providers, deps.tools) : agent;
+    const keyTarget = deferredKey
+      ? chatKeyTarget(sessionAgent, providers, deps.tools, sessionId)
+      : agent;
     if (deferredKey && keyTarget !== undefined)
       assertProviderKey(keyTarget, hasKey, providers.credentialSurface);
     const contextWindowTokens = sessionContextWindow(agent, deps);
@@ -2975,34 +2982,39 @@ export async function buildResumedChatSession(
     record.context.fallbackDestinations ?? [],
     deployment,
   );
-  const unavailable =
+  const missing =
     deployment === undefined && !isBuiltInLlmProviderId(agent.provider)
       ? { provider: agent.provider, model: agent.model }
-      : unavailableProviderConnection(agent, resolver);
-  const changedFallback = (agent.fallback_chain ?? []).some(
-    ({ provider, model }) =>
-      (provider === 'openai' || provider === 'deepseek') &&
-      resolver.resolveProvider(provider, model) === undefined,
-  );
-  const connectionNotice =
-    unavailable === undefined
-      ? changedFallback
-        ? 'A fallback destination cannot be verified for this conversation. Choose This chat in /models to continue with a reviewed connection.'
-        : requiresVerifiedChatPricing(opts.chat) &&
-            !reviewedModelSatisfiesChatCap(resolver, deployment)
-          ? 'This chat’s spending policy requires a verified USD tariff. Choose a compatible model with /models.'
-          : undefined
-      : unavailableProviderMessage(
-          unavailable,
-          opts.deferMissingKey === true ? 'resumed-chat' : 'shell',
-        );
+      : unavailableSessionEntry(agent, resolver, record.id);
+  const changedFallback =
+    missing !== undefined &&
+    'fallbackIndex' in missing &&
+    missing.fallbackIndex !== undefined &&
+    isBuiltInLlmProviderId(missing.provider);
+  const unpriced =
+    missing === undefined &&
+    requiresVerifiedChatPricing(opts.chat) &&
+    !reviewedModelSatisfiesChatCap(resolver, deployment);
+  const unavailable = unpriced ? { provider: agent.provider, model: agent.model } : missing;
+  const connectionNotice = changedFallback
+    ? 'A fallback destination cannot be verified for this conversation. Choose This chat in /models to continue with a reviewed connection.'
+    : unpriced
+      ? 'This chat’s spending policy requires a verified USD tariff. Choose a compatible model with /models.'
+      : missing === undefined
+        ? undefined
+        : unavailableProviderMessage(
+            missing,
+            opts.deferMissingKey === true ? 'resumed-chat' : 'shell',
+          );
   if (connectionNotice !== undefined && opts.deferMissingKey !== true)
     throw new CliError('invalid_invocation', connectionNotice);
   // A disconnected interactive resume can open the transcript and reseat through /models.
   // Retain the refusal on this host so a later connection still needs a fresh tool/route build.
   const providers = retainUnavailableProviders(
     resolver,
-    unavailable === undefined ? [] : [unavailable],
+    unavailable === undefined
+      ? []
+      : [unavailable, { provider: agent.provider, model: agent.model }],
   );
   const deferredKey = deferChatKeyProbe(agent.provider, agent.model, providers);
   function checkKey(target: ReturnType<typeof chatKeyTarget>): ProviderId | undefined {
@@ -3198,7 +3210,9 @@ export async function buildResumedChatSession(
       officialEndpointOf(deps),
     );
     parentOfferedTools = visibleToolGrants(sessionAgent.tools ?? [], skills);
-    const keyTarget = deferredKey ? chatKeyTarget(sessionAgent, providers, deps.tools) : agent;
+    const keyTarget = deferredKey
+      ? chatKeyTarget(sessionAgent, providers, deps.tools, record.id)
+      : agent;
     if (deferredKey) missingKeyProvider = checkKey(keyTarget);
     const contextWindowTokens = sessionContextWindow(agent, deps);
     instructions?.bindWindow(contextWindowTokens);

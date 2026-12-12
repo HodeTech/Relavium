@@ -381,7 +381,7 @@ export function admitProviderRoute(
     operation: input.operation,
     route,
     definition: draft.definition,
-    catalogManaged: draft.catalogManaged,
+    catalogManaged: draft.origin === 'catalog',
     discovery: providerRouteDiscovery(draft.definition, route.route),
     limits: declared?.limits,
     providerUuid,

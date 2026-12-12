@@ -247,6 +247,7 @@ interface PublishedBuiltInInput {
   readonly presentation?: 'picker' | 'inventory';
   readonly roster: PublishedModelRoster;
   readonly observations: readonly ModelCatalogListing[];
+  readonly invocation?: ReadonlyMap<string, { checkedAt: number; ids: ReadonlySet<string> }>;
   readonly providerSlug: (id: string) => string;
   readonly keyedProviders?: ReadonlySet<ProviderId>;
   readonly prices?: ReadonlyMap<string, ModelPricing>;
@@ -314,6 +315,10 @@ export function projectPublishedBuiltInModels(
   input: PublishedBuiltInInput,
 ): readonly ModelPickerEntry[] {
   const seenAt = new Map<string, number>();
+  for (const [provider, snapshot] of input.invocation ?? []) {
+    for (const model of snapshot.ids)
+      seenAt.set(modelIdentity(provider, model), snapshot.checkedAt);
+  }
   const hidden = new Set<string>();
   for (const row of input.observations) {
     const identity = modelIdentity(input.providerSlug(row.providerId), row.modelId);

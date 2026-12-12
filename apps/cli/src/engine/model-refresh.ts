@@ -1,5 +1,7 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import type {
   ModelCatalogLiveModel,
+  ModelCatalogStore,
   ProviderRecord,
   ReplaceProviderModelsResult,
 } from '@relavium/db';
@@ -22,8 +24,8 @@ import { keyHint, type ProviderKeySource } from './providers.js';
  * §5). A **host service with injected deps** so desktop / VS Code reuse it later and `@relavium/llm` /
  * `@relavium/core` stay platform-free ([ADR-0038](../../../../docs/decisions/0038-agentrunner-llm-call-boundary.md)).
  * For each CONNECTED provider (a key resolves) it fetches the live model list over the S2 `listModels?` seam
- * (already bounded + abortable + secret-free), ensures the `llm_providers` row (FK target) exists, and bulk-
- * upserts the discovered ids into the `model_catalog` live cache (S4 `replaceProviderModels`).
+ * (already bounded + abortable + secret-free). Registered native keychain checks publish in durable
+ * start order. Environment and unversioned keychain results stay in this invocation.
  *
  * SECURITY (this is a key-reading, egressing surface):
  *  - A provider key is read ONLY via {@link ModelRefreshDeps.keyFor} per provider per call and handed straight
@@ -38,7 +40,7 @@ import { keyHint, type ProviderKeySource } from './providers.js';
  *    is never unhandled and never surfaces a stack; it sets no timer of its own (the seam owns the fetch bound).
  */
 
-/** A provider's discovery/refresh outcome. `refreshed` wrote live rows; `skipped-no-key` had no resolvable key
+/** A provider's discovery/refresh outcome. `refreshed` updated its scoped list. `skipped-no-key` had no resolvable key
  *  (not an error); `skipped-unsupported` has no `listModels` (degrade to static); `failed` threw (isolated). */
 export type RefreshProviderStatus =
   | 'refreshed'
@@ -107,7 +109,12 @@ export interface RefreshProviderStore {
 /** The narrow catalog-store surface the refresh needs (the S4 live-refresh write + the freshness read). The
  *  live-refresh returns its own atomic {@link ReplaceProviderModelsResult} tallies, so the orchestrator no longer
  *  needs a `listByProvider` before/after diff (which would double-count under a concurrent same-provider refresh). */
-export interface RefreshCatalogStore {
+export interface RefreshCatalogStore extends Partial<
+  Pick<
+    ModelCatalogStore,
+    'startKeychainDiscovery' | 'publishKeychainDiscovery' | 'keychainCheckedAt'
+  >
+> {
   readonly replaceProviderModels: (
     providerId: string,
     rows: ReadonlyArray<ModelCatalogLiveModel>,
@@ -266,7 +273,17 @@ function registrationConflict(
 }
 
 /** Create the refresh orchestrator over its injected deps. Pure of platform I/O beyond the injected ports. */
-export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshService {
+export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshService & {
+  readNative: (
+    id: BuiltInProviderId,
+    registration: RefreshRegistration | undefined,
+  ) =>
+    | {
+        readonly revision?: number;
+        readonly local?: { readonly checkedAt: number; readonly ids: ReadonlySet<string> };
+      }
+    | undefined;
+} {
   // In-service (NEVER persisted — FIX 3 / ADR-0064 §5c) last-ATTEMPT stamp per provider `refreshOne` actually
   // ran (ANY outcome: refreshed / failed / skipped-unsupported / empty). `catalogStore.providerRefreshedAt` is
   // `undefined` for a provider whose refresh FAILED (threw before any live row was written) or returned `[]`
@@ -276,10 +293,46 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
   // successful-row freshness signal. Only `refreshIfStale`/`refreshInBackground` is bounded — an explicit
   // `refresh()` always attempts.
   type Source = ProviderKeySource['kind'];
+  // Per-service comparison only. Keep neither credentials nor a reusable digest
+  // in the cache. No comparison material reaches SQLite, a report or a view.
+  const salt = randomBytes(32);
+  const tag = (key: string, source: Source, registration: RefreshRegistration | undefined) =>
+    createHmac('sha256', salt)
+      .update(
+        JSON.stringify([
+          source,
+          registration?.id,
+          registration?.nativeBindingRevision,
+          registration?.baseUrl,
+        ]),
+      )
+      .update(key, 'utf16le')
+      .digest('hex');
+  const publishedRevision = (
+    source: Source,
+    id: BuiltInProviderId,
+    registration: RefreshRegistration | undefined,
+  ) =>
+    source === 'keychain' &&
+    registration?.apiKeyKeychainRef === id + ':default' &&
+    (registration.nativeBindingRevision ?? 0) > 0
+      ? registration.nativeBindingRevision
+      : undefined;
+  let localSequence = 0;
+  const localLists = new Map<
+    BuiltInProviderId,
+    {
+      readonly tag: string;
+      readonly start: number;
+      readonly checkedAt: number;
+      readonly ids: ReadonlySet<string>;
+    }
+  >();
   interface Attempt {
     readonly at: number;
     readonly revision: number;
     readonly source: Source;
+    readonly tag: string;
     registrationId: string | undefined;
     changed: boolean;
   }
@@ -290,6 +343,19 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       source = selected;
     });
     return { key, source };
+  };
+  const readNative = (id: BuiltInProviderId, registration: RefreshRegistration | undefined) => {
+    try {
+      const { key, source } = readCredential(id);
+      const revision = publishedRevision(source, id, registration);
+      if (revision !== undefined) return { revision };
+      const local = localLists.get(id);
+      if (local?.tag !== tag(key, source, registration)) return {};
+      return { local: { checkedAt: local.checkedAt, ids: local.ids } };
+    } catch (cause) {
+      if (cause instanceof CliError && cause.code === 'invalid_invocation') return undefined;
+      throw cause;
+    }
   };
   // A keychain write can succeed before its local registry write fails.
   // Re-sample precedence too. An environment fallback can have the same value.
@@ -335,6 +401,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       attempt = {
         at: deps.now(),
         source,
+        tag: tag(key, source, registration),
         revision: registration?.nativeBindingRevision ?? 0,
         registrationId: registration?.id,
         changed: false,
@@ -375,6 +442,25 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         if (refusal !== undefined) return refusal;
         deps.assertAdmitting?.();
       }
+      const revision = publishedRevision(source, id, registration);
+      let start = ++localSequence;
+      if (revision !== undefined && registration !== undefined) {
+        try {
+          const allocated = deps.catalogStore.startKeychainDiscovery?.(registration.id, revision);
+          if (allocated === undefined)
+            return {
+              provider: id,
+              status: 'failed',
+              reason: 'registration-changed',
+              error: CHANGED_REGISTRATION,
+            };
+          start = allocated;
+          deps.assertAdmitting?.();
+        } catch (cause) {
+          deps.onHostFailure?.(cause);
+          throw cause;
+        }
+      }
       // The key reaches ONLY this call; the seam bounds + aborts + redacts it.
       let transferFailure: { readonly cause: unknown } | undefined;
       const invocationOptions = deps.invocationOptions;
@@ -411,6 +497,36 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       if (refusal !== undefined) return refusal;
       deps.assertAdmitting?.();
       try {
+        // No registry bootstrap and no durable TTL for environment credentials
+        // or legacy OS accounts lacking a locally published key revision.
+        if (source !== 'injected' && revision === undefined) {
+          const conflict = registrationConflict(
+            id,
+            registration,
+            deps.providerStore.get(id),
+            pinnedBase,
+            meta.baseUrl,
+          );
+          if (conflict !== undefined) return conflict;
+          const previous = localLists.get(id);
+          if (previous !== undefined && previous.start > start)
+            return { provider: id, status: 'superseded' };
+          const oldIds = previous?.tag === attempt.tag ? previous.ids : undefined;
+          const ids = new Set(rows.map((row) => row.modelId));
+          let updated = 0;
+          for (const model of ids) if (oldIds?.has(model)) updated++;
+          const checkedAt = deps.now();
+          deps.assertAdmitting?.();
+          localLists.set(id, { tag: attempt.tag, start, checkedAt, ids });
+          return {
+            provider: id,
+            status: 'refreshed',
+            checkedAt,
+            added: ids.size - updated,
+            updated,
+            deactivated: (oldIds?.size ?? 0) - updated,
+          };
+        }
         return deps.atomically(() => {
           deps.assertAdmitting?.();
           if (signal?.aborted === true) {
@@ -436,7 +552,17 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
             }).id;
           deps.assertAdmitting?.();
           const checkedAt = deps.now();
-          const tally = deps.catalogStore.replaceProviderModels(providerUuid, rows, checkedAt);
+          const tally =
+            revision === undefined
+              ? deps.catalogStore.replaceProviderModels(providerUuid, rows, checkedAt)
+              : deps.catalogStore.publishKeychainDiscovery?.(
+                  providerUuid,
+                  revision,
+                  start,
+                  rows,
+                  checkedAt,
+                );
+          if (tally === undefined) return { provider: id, status: 'superseded' };
           attempt.registrationId = providerUuid;
           return { provider: id, status: 'refreshed', checkedAt, ...tally };
         });
@@ -541,9 +667,9 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     for (const id of candidates) {
       deps.assertAdmitting?.();
       // Only a CONNECTED provider can be refreshed — an unconnected one is never "stale" (nothing to fetch).
-      let source: Source;
+      let credential: ReturnType<typeof readCredential>;
       try {
-        source = readCredential(id).source;
+        credential = readCredential(id);
       } catch (cause) {
         deps.onHostFailure?.(cause);
         deps.assertAdmitting?.();
@@ -551,8 +677,16 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       }
       deps.assertAdmitting?.();
       const record = deps.providerStore.get(id);
+      const { source, key } = credential;
+      const revision = publishedRevision(source, id, record);
       const refreshedAt =
-        record === undefined ? undefined : deps.catalogStore.providerRefreshedAt(record.id);
+        record === undefined
+          ? undefined
+          : revision !== undefined
+            ? deps.catalogStore.keychainCheckedAt?.(record.id, revision)
+            : source === 'injected'
+              ? deps.catalogStore.providerRefreshedAt(record.id)
+              : undefined;
       // Freshest of the successful-row stamp AND the last-attempt stamp: a provider that FAILED (no row written)
       // or returned `[]` (all live rows deactivated) has no `refreshedAt`, but IS bounded by its attempt stamp
       // (FIX 3 / ADR-0064 §5c) — so it is not re-egressed within the TTL despite `providerRefreshedAt` being
@@ -560,6 +694,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       const attempt = lastAttempt.get(id);
       const sameBinding =
         attempt?.source === source &&
+        (source === 'injected' || attempt.tag === tag(key, source, record)) &&
         !attempt.changed &&
         attempt.revision === (record?.nativeBindingRevision ?? 0) &&
         attempt.registrationId === record?.id;
@@ -587,5 +722,5 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     });
   };
 
-  return { refresh, refreshIfStale, refreshInBackground };
+  return { refresh, refreshIfStale, refreshInBackground, readNative };
 }

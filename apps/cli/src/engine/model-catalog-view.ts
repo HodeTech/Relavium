@@ -48,6 +48,8 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly connectionStatus?:
     | 'review'
     | 'catalog_update'
+    | 'origin_conflict'
+    | 'review_origin'
     | 'connect'
     | 'retired'
     | 'disabled'

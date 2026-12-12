@@ -178,6 +178,19 @@ direct downgrade users to a compatible reader. Do not treat the old SQL
 failure as a selection guard. This exercise used source readers, not the
 published distribution, and did not qualify a protected writer.
 
+### Protected conversion exercise
+
+Repeated the source-reader exercise through 0053 and 0054 on 2026-12-12.
+An ended session with one message was explicitly converted with
+`createModelSelectionStore().adoptSession` using a version 1 text-only
+Responses fixture. For each predecessor, the already-open and reopened
+handles both read a missing legacy snapshot, the untouched control
+model and the same 24 microcents. Updating the session or appending
+from either old client failed. The current client still read exactly one
+message. The published source retained the same pre-existing `loadFull`
+limitation. The exercise does not authorize automatic conversion, enable
+the pilot, or qualify a distribution binary.
+
 ## Checks run for this proposal
 
 - **Relavium** ran targeted Vitest with `--dir apps/cli/src` and `--dir packages`

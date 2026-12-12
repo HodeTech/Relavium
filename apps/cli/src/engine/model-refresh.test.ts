@@ -285,6 +285,54 @@ describe('createModelRefreshService', () => {
     expect((await svc.refreshIfStale())?.providers[0]?.status).toBe('refreshed');
   });
 
+  it.each([false, true])(
+    'orders distinct native services by start even on rollback (newer empty %s)',
+    async (empty) => {
+      const native = createProviderResolver(
+        {},
+        {
+          get: () => SECRET_KEY,
+          set: () => {},
+          delete: () => false,
+        },
+      );
+      const make = (listModels: LlmProvider['listModels']) =>
+        service(
+          {
+            keyFor: native.keyFor,
+            resolveProvider: () => stubProvider('openai', listModels),
+          },
+          ['openai'],
+        );
+      let finish: (models: ModelListing[]) => void = () => {};
+      const older = make(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const provider = older.providerStore.upsert({
+        name: 'openai',
+        displayName: 'A',
+        baseUrl: KNOWN_PROVIDERS.openai.baseUrl,
+      });
+      older.providerStore.setKeychainRef('openai', 'openai:default');
+      const pending = older.svc.refresh();
+      nowRef.value -= 1000;
+      const newer = make(() => Promise.resolve(empty ? [] : [listing('winner')]));
+      expect((await newer.svc.refresh()).providers[0]?.status).toBe('refreshed');
+      nowRef.value += 5000;
+      finish([listing('late')]);
+      expect((await pending).providers[0]?.status).toBe('superseded');
+      expect(older.catalogStore.listByProvider(provider.id).map((row) => row.modelId)).toEqual(
+        empty ? [] : ['winner'],
+      );
+      expect(
+        await make(() => Promise.resolve([listing('unexpected')])).svc.refreshIfStale(),
+      ).toBeUndefined();
+    },
+  );
+
   it.each(['keychain', 'relavium-env', 'standard-env'] as const)(
     'discards a late response when %s changes without a local registry publication',
     async (initial) => {

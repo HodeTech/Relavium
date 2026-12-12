@@ -1,5 +1,6 @@
 import {
   acceptedTiers,
+  restrictModelByAccount,
   LlmProviderError,
   makeLlmError,
   createProfiledProvider,
@@ -107,6 +108,7 @@ export function buildProviderRouteAdapter(
   maxInputTokens?: number,
   accountOutputLimit?: number,
   accountContextLimit?: number,
+  accountCapabilities?: DeclaredModel['capabilities'],
 ): LlmProvider | undefined {
   return connection.operation === 'generate'
     ? buildRouteAdapter(
@@ -120,6 +122,7 @@ export function buildProviderRouteAdapter(
               reportedInputLimit: maxInputTokens,
               ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
               ...(accountContextLimit === undefined ? {} : { accountContextLimit }),
+              ...(accountCapabilities === undefined ? {} : { accountCapabilities }),
             },
       )
     : undefined;
@@ -134,18 +137,22 @@ function buildRouteAdapter(
     reportedInputLimit,
     accountOutputLimit,
     accountContextLimit,
+    accountCapabilities,
   }: {
     readonly maxRequestBytes?: number;
     readonly reportedInputLimit?: number;
     readonly accountOutputLimit?: number;
     readonly accountContextLimit?: number;
+    readonly accountCapabilities?: DeclaredModel['capabilities'];
   } = {},
 ): LlmProvider | undefined {
   const { route, definition, limits } = connection;
   const profile = resolveProviderProfile(definition, route.route, model);
-  const entry = definition.models?.find(
+  const declared = definition.models?.find(
     (item) => item.id === model && (item.route ?? 'default') === route.route,
   );
+  const entry =
+    declared === undefined ? undefined : restrictModelByAccount(declared, accountCapabilities);
   const review = prepareProviderRouteReview(definition, route.route);
   if (
     profile === undefined ||

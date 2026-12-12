@@ -92,17 +92,19 @@ describe('retained catalog credential changes', () => {
       expect(entries.length).toBeGreaterThan(0);
       expect(entries.some((entry) => entry.available)).toBe(available);
       expect(entries.every((entry) => entry.unavailableReason === 'no-key')).toBe(!available);
-      // A new port is an independent oracle over the same current resolver and durable rows.
-      expect(entries).toEqual(
+      // The fresh port sees durable rows only. An invocation may add its own observation.
+      expect(entries.map((entry) => ({ ...entry, observedAt: undefined }))).toEqual(
         makePort()
           .load()
-          .entries.filter((entry) => entry.provider === 'openai'),
+          .entries.filter((entry) => entry.provider === 'openai')
+          .map((entry) => ({ ...entry, observedAt: undefined })),
       );
       return entries;
     };
     return {
       port,
       provider,
+      providerStore,
       catalogStore,
       policy,
       resolver,
@@ -118,6 +120,56 @@ describe('retained catalog credential changes', () => {
       },
     };
   }
+
+  it('keeps environment listings and TTL in the invocation while retaining user pricing', async () => {
+    const f = fixture();
+    f.policy.allowForInvocation('openai');
+    f.catalogStore.upsert({
+      providerId: f.provider.id,
+      modelId: 'gpt-5.4-mini',
+      source: 'user',
+      inputCostPerMtokMicrocents: 42,
+      outputCostPerMtokMicrocents: 85,
+    });
+    const seen = (port: ReturnType<typeof f.makePort>) =>
+      port.load().entries.find((entry) => entry.modelId === 'gpt-5.4-mini');
+    await f.port.refresh();
+    expect(seen(f.port)).toMatchObject({ observedAt: 1000, pricingSource: 'user' });
+    expect(await f.port.refreshIfStale()).toBeUndefined();
+    expect(f.catalogStore.listAll()).toMatchObject([
+      { source: 'user', inputCostPerMtokMicrocents: 42 },
+    ]);
+    expect(f.catalogStore.providerRefreshedAt(f.provider.id)).toBeUndefined();
+    const reopened = f.makePort();
+    expect(seen(reopened)?.observedAt).toBeUndefined();
+    await reopened.refreshIfStale();
+    f.env['OPENAI_API_KEY'] = second;
+    expect(seen(f.port)?.observedAt).toBeUndefined();
+    await f.port.refreshIfStale();
+    expect(f.authorizations).toEqual([`Bearer ${first}`, `Bearer ${first}`, `Bearer ${second}`]);
+    expect(client.sqlite.prepare('SELECT * FROM native_keychain_discovery').all()).toEqual([]);
+  });
+
+  it('separates keychain history from a fallback with identical bytes in both directions', async () => {
+    const f = fixture();
+    f.policy.allowForInvocation('openai');
+    f.keychain.set('openai:default', first);
+    f.providerStore.setKeychainRef('openai', 'openai:default');
+    await f.port.refresh();
+    const reopened = f.makePort();
+    expect(reopened.load().refreshedAt).toBe(1000);
+    expect(await reopened.refreshIfStale()).toBeUndefined();
+    f.keychain.delete('openai:default');
+    expect(reopened.load().refreshedAt).toBeUndefined();
+    f.advance();
+    await reopened.refreshIfStale();
+    expect(reopened.load().refreshedAt).toBe(2000);
+    expect(f.makePort().load().refreshedAt).toBeUndefined();
+    f.keychain.set('openai:default', first);
+    expect(reopened.load().refreshedAt).toBe(1000);
+    expect(f.catalogStore.providerRefreshedAt(f.provider.id)).toBe(1000);
+    expect(f.authorizations).toHaveLength(2);
+  });
 
   it('updates a retained static/live catalog after named-source grant, manual key changes, and removal', async () => {
     const f = fixture();

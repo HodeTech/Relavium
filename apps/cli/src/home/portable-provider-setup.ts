@@ -891,6 +891,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ui.flow.note('The catalog connection could not be saved. Reopen it and try again.');
         return undefined;
       }
+      if (saved.draft.origin === 'operator' || !saved.draft.catalogManaged) {
+        ui.flow.note(
+          'A local provider already uses this name. Keep its connection separate and review the provider ID before adding the catalog entry.',
+        );
+        return undefined;
+      }
       const { state, revision } = saved.lifecycle;
       if (state === 'removed') {
         const archived = list().find(({ name }) => name === id);
@@ -926,11 +932,18 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           return undefined;
         return definition;
       }
-      if (!saved.draft.catalogManaged) {
-        ui.assertAdmitting();
-        const staged = drafts.stage(saved.draft.definition, { catalogManaged: true });
-        if (staged.kind !== 'unchanged') return undefined;
-      }
+      if (saved.draft.origin !== 'catalog')
+        return (await replaceDefinition(
+          saved.draft,
+          definition,
+          ui,
+          'Review the origin and adopt this catalog connection?',
+          undefined,
+          true,
+          revision,
+        ))
+          ? definition
+          : undefined;
       return saved.draft.definition;
     }
     if (
@@ -1060,7 +1073,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       draft.definition,
       route,
       true,
-      draft.catalogManaged ? 'Published catalog' : 'Operator definition',
+      draft.origin === 'catalog'
+        ? 'Published catalog'
+        : draft.origin === 'operator'
+          ? 'Operator definition'
+          : 'Earlier registration · review origin',
     );
     if (review === undefined || review.destination === 'private') {
       ui.flow.note(

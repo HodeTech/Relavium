@@ -77,7 +77,12 @@ export function applyProjectModelDefault(loaded: LoadedConfig, db: Db): LoadedCo
 export function readProjectModelDefault(loaded: LoadedConfig): LoadedConfig {
   const path = join(globalConfigDir(loaded.homeDir), 'history.db');
   const entry = lstatSync(path, { throwIfNoEntry: false });
-  if (entry?.isFile() !== true) return loaded;
+  if (entry === undefined) return loaded;
+  if (!entry.isFile())
+    throw new CliError(
+      'invalid_invocation',
+      'Cannot verify this project’s saved model. Check the local history database path before starting a chat.',
+    );
   try {
     const client = openReadOnlyClient(path);
     try {
@@ -86,7 +91,11 @@ export function readProjectModelDefault(loaded: LoadedConfig): LoadedConfig {
       client.sqlite.close();
     }
   } catch (error) {
-    if (isOwnedStorageFailure(error)) return loaded;
+    if (isOwnedStorageFailure(error))
+      throw new CliError(
+        'invalid_invocation',
+        'Cannot verify this project’s saved model. Check access to the local history database before starting a chat.',
+      );
     throw error;
   }
 }

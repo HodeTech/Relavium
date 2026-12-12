@@ -1709,6 +1709,51 @@ describe('buildResumedChatSession (2.N)', () => {
     await readable.recordedEvents;
   });
 
+  it('refuses an unavailable repeated occurrence before credentials and MCP on resume', async () => {
+    const pair = { provider: 'same-relay', model: 'same-model' };
+    const primary = { ...pair, route: 'primary', routeKey: 'a'.repeat(64) };
+    const fallback = { ...pair, route: 'backup', routeKey: 'b'.repeat(64) };
+    const keyFor = vi.fn(() => 'fixture');
+    const startMcpClient = vi.fn(() => {
+      throw new Error('unexpected attachment');
+    });
+    const resolveProvider = vi.fn<ProviderResolver['resolveProvider']>(
+      (provider, _model, selected) =>
+        selected?.route === 'primary' ? scriptedProvider([textTurn('ready')], provider) : undefined,
+    );
+    const agent: Agent = {
+      ...RESUME_AGENT,
+      ...pair,
+      mcp_servers: [{ id: 'fixture', transport: 'stdio', command: 'fixture' }],
+      fallback_chain: [{ ...pair, max_attempts: 1 }],
+    };
+    const saved = record({ agentSnapshot: agent });
+    const opened = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: {
+        ...saved,
+        context: {
+          ...saved.context,
+          modelDeployment: primary,
+          fallbackDestinations: [{ kind: 'reviewed', deployment: fallback }],
+        },
+      },
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers: { resolveProvider, keyFor },
+      startMcpClient,
+      deferMissingKey: true,
+    });
+    expect(opened.connectionNotice).toContain('Fallback provider');
+    expect(resolveProvider).toHaveBeenCalledWith(pair.provider, pair.model, fallback);
+    expect(keyFor).not.toHaveBeenCalled();
+    expect(startMcpClient).not.toHaveBeenCalled();
+    opened.session.cancel();
+    await opened.recordedEvents;
+  });
+
   it('keeps the reviewed fallback binding when the primary deployment is also pinned', async () => {
     const primary = {
       provider: 'primary-relay',

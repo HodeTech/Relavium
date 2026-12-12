@@ -447,6 +447,10 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       const profile = resolveProviderProfile(connection.definition, selected.route, selected.model);
       if (entry === undefined || profile === undefined || isProviderModelRetired(entry, Date.now()))
         return [];
+      const account = readRegistry(directory, (db) =>
+        readRouteAccountLimits(db, connection, selected.model, connection.catalogManaged === true),
+      );
+      if (account.excluded || account.capabilities?.reasoning === false) return [];
       const accepted = reviewedModelEffortTiers(entry, profile);
       if (!connection.catalogManaged || accepted.length === 0) return accepted;
       const { routes, published } = declaredRoutes(selected.provider, selected.model);
@@ -473,6 +477,10 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       const connection = openReviewedRoute(options, directory, selected.provider, selected.route);
       if (connection.routeKey === selected.routeKey) {
         const { published, toolQualification } = declaredRoutes(selected.provider, selected.model);
+        const account = readRegistry(directory, (db) =>
+          readRouteAccountLimits(db, connection, selected.model, published !== undefined),
+        );
+        if (account.excluded || account.capabilities?.tools === false) return false;
         return modelTools(
           connection,
           selected.model,

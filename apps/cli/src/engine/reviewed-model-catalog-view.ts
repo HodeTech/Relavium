@@ -50,8 +50,8 @@ export function readReviewedModelChoices(
     if (containsCredentialText(definition)) continue;
     const release = byProvider.get(definition.id);
     const scope = registrationScope(
-      draft.catalogManaged ? 'catalog' : (draft.origin ?? 'legacy'),
-      catalog?.catalogProviderIds.has(definition.id) === true,
+      draft.origin ?? 'legacy',
+      draft.catalogManaged || catalog?.catalogProviderIds.has(definition.id) === true,
       release !== undefined,
     );
     if (scope === 'withdrawn') continue;
@@ -147,7 +147,7 @@ export function readReviewedModelChoices(
           installed: {
             consumer: 'chat',
             activation: 'existing',
-            protocol: profile?.protocol,
+            protocol: profile?.protocol ?? publishedProfile?.protocol,
             qualified,
             effortTiers: approvedTiers,
             tools: toolEvidence,
@@ -158,6 +158,14 @@ export function readReviewedModelChoices(
             declared,
             profile,
             requiresUpdate: needsCatalogUpdate,
+            ...(conflict
+              ? {
+                  registrationIssue:
+                    scope === 'private-conflict'
+                      ? ('origin_conflict' as const)
+                      : ('review_origin' as const),
+                }
+              : {}),
             approved: reviewed,
             enabled: lifecycle.state === 'enabled',
             effortTiers:
@@ -227,12 +235,12 @@ export function readReviewedModelChoices(
           ...(promptCache === undefined ? {} : { promptCacheSupported: promptCache }),
           effortTiers: decision.controls.effortTiers,
           lifecycle: decision.lifecycle,
-          ...(account?.refresh.lastCompleteAt == null
+          ...(account?.refresh.lastCompleteAt == null || decision.account === 'unknown'
             ? {}
             : {
                 observedAt:
                   account.refresh.lastCompleteFinishedAt ?? account.refresh.lastCompleteAt,
-                ...(decision.account === 'unknown' ? {} : { accountListing: decision.account }),
+                accountListing: decision.account,
               }),
           available: decision.reason === undefined,
           ...(decision.reason === 'excluded' ? { unavailableReason: 'not-on-key' as const } : {}),

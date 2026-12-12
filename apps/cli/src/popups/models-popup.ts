@@ -241,6 +241,10 @@ export function unavailableModelReason(
   switch (entry.connectionStatus) {
     case 'review':
       return `${provider} · review the route`;
+    case 'origin_conflict':
+      return 'A private provider uses this catalog ID. Keep the private connection and register under a different ID.';
+    case 'review_origin':
+      return 'Review the previous registration in Providers before adopting the catalog connection.';
     case 'catalog_update':
       return 'Review the catalog update for this connection';
     case 'connect':

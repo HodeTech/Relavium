@@ -132,7 +132,7 @@ it.each(['operator', 'catalog'] as const)(
       expect(conflict).toMatchObject([
         {
           available: false,
-          connectionStatus: 'catalog_update',
+          connectionStatus: origin === 'operator' ? 'origin_conflict' : 'catalog_update',
           priceKnown: false,
           modelId: origin === 'operator' ? model.id : 'Other',
         },

@@ -115,20 +115,35 @@ export function createModelCatalogPort(params: {
       params.workOwner?.assertAdmitting();
       // Rebuild the UUID→slug map on every load (NOT memoized): a refresh may register a provider's FK row, and the
       // next load must resolve its live rows' provider — not drop them (mirrors the Home's load).
-      const slugByUuid = new Map(providerStore.list().map((p) => [p.id, p.name] as const));
+      const records = providerStore.list();
+      const slugByUuid = new Map(records.map((p) => [p.id, p.name] as const));
       // `load` is an explicit picker-open/refresh-completion event in Home and chat, never a render
       // callback. Sample once per load so in-process consent/key changes update retained ports; the
       // published catalog snapshot is then reused for rendering without native keychain probes.
-      const keyedProviders = new Set<string>(
-        KNOWN_PROVIDER_IDS.filter((id) => providerHasKey(params.providers, id)),
-      );
+      const keyedProviders = new Set<string>();
+      const bindings = new Map<string, number>();
+      const invocation = new Map<string, { checkedAt: number; ids: ReadonlySet<string> }>();
+      for (const id of KNOWN_PROVIDER_IDS) {
+        if (params.providers.availability === undefined) {
+          // Legacy hosts expose a Boolean only. It carries no account proof.
+          if (providerHasKey(params.providers, id)) keyedProviders.add(id);
+          continue;
+        }
+        const registration = records.find((row) => row.name === id);
+        const evidence = refreshService.readNative(id, registration);
+        if (evidence === undefined) continue;
+        keyedProviders.add(id);
+        if (registration && evidence.revision !== undefined)
+          bindings.set(registration.id, evidence.revision);
+        if (evidence.local !== undefined) invocation.set(id, evidence.local);
+      }
       const now = params.now();
       const roster = readPublishedModelRoster(params.db, params.directory, now);
       const observations =
         scope === 'connected' && keyedProviders.size === 0
           ? []
           : catalogStore
-              .listAll()
+              .listForBindings(bindings)
               .filter(
                 (row) =>
                   scope === 'all' ||
@@ -136,6 +151,8 @@ export function createModelCatalogPort(params: {
               );
       const providerSlug = (uuid: string) => slugByUuid.get(uuid) ?? uuid;
       let refreshedAt: number | undefined;
+      for (const local of invocation.values())
+        refreshedAt = Math.max(refreshedAt ?? local.checkedAt, local.checkedAt);
       for (const row of observations) {
         if (row.source === 'live' && row.lastRefreshedAt !== undefined)
           refreshedAt = Math.max(refreshedAt ?? row.lastRefreshedAt, row.lastRefreshedAt);
@@ -147,6 +164,7 @@ export function createModelCatalogPort(params: {
               presentation: 'picker',
               roster,
               observations,
+              invocation,
               providerSlug,
               keyedProviders,
               prices: buildUserPricing({ rows: observations, providerSlug }),
