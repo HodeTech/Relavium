@@ -4,7 +4,7 @@ import {
   QualifiedModelReferenceSchema,
 } from '@relavium/shared/provider-definition';
 import type { RouteSpendBasis } from '@relavium/shared/route-spend-basis';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -15,7 +15,7 @@ import {
   withDiagnosticSpend,
   type RouteSpendAttempt,
 } from './route-spend-store.js';
-import { modelDiagnostics, routeSpendAttempts } from './schema.js';
+import { modelDiagnostics, routeSpendAttempts, unresolvedDiagnostic } from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
 type Row = typeof modelDiagnostics.$inferSelect;
@@ -83,11 +83,13 @@ function readRecord({ row, attempt }: { row: Row; attempt: RouteSpendAttempt | n
     !checkAttempt(row, attempt)
   )
     throw new RouteSpendStateError('conflicting_receipt');
-  return {
-    ...row,
-    usage: row.usage === null ? null : ownUsageEvidence(JSON.parse(row.usage)),
-    attempt,
-  };
+  try {
+    const usage = row.usage === null ? null : ownUsageEvidence(JSON.parse(row.usage));
+    return { ...row, usage, attempt };
+  } catch {
+    // Never include parser output or the stored usage document in diagnostics.
+    throw new RouteSpendStateError('conflicting_receipt');
+  }
 }
 
 function get(db: Db | TxDb, id: string) {
@@ -96,7 +98,7 @@ function get(db: Db | TxDb, id: string) {
 }
 
 type Target = Pick<Receipt, 'provider' | 'model' | 'routeKey' | 'bindingRevision'>;
-const unresolved = inArray(modelDiagnostics.status, ['unknown', 'pending']);
+const unresolved = unresolvedDiagnostic(modelDiagnostics.status);
 
 function latestUnresolved(db: Db | TxDb, target: Target) {
   return (

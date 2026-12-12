@@ -1,3 +1,4 @@
+import { SessionUsageError } from './session-usage-write.js';
 import { createSessionUsageStore } from './session-usage-store.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -171,6 +172,8 @@ it('keeps immutable attempt attribution when a protected session changes before 
       chainAttempt: 1,
       selection: { revision: 1, slot: 0 },
     };
+    expect(() => usage.beginInvocation({ ...pending, model: '' })).toThrow(SessionUsageError);
+    expect(() => usage.beginInvocation({ ...pending, round: -1 })).toThrow(SessionUsageError);
     expect(() => usage.beginInvocation({ ...pending, model: 'wrong' })).toThrow(
       ModelSelectionError,
     );

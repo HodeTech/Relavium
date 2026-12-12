@@ -1,6 +1,5 @@
-import { RelaviumError } from '@relavium/shared/relavium-error';
 import type { CatalogRevocation, SignedCatalogChannel } from '@relavium/shared/signed-catalog';
-import { and, asc, desc, eq, isNotNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, isNotNull, lt, lte, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -17,27 +16,34 @@ import {
   signedCatalogReceipts,
   signedCatalogWithdrawals,
 } from './schema.js';
+import { SignedCatalogStateError } from './signed-catalog-state-error.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
 export type SignedCatalogHead = typeof signedCatalogHeads.$inferSelect;
 export type SignedCatalogReceipt = typeof signedCatalogReceipts.$inferSelect;
 export type SignedCatalogKeySet = typeof signedCatalogKeySets.$inferSelect;
 
-export class SignedCatalogStateError extends RelaviumError {
-  constructor(
-    readonly reason: 'concurrent_change' | 'stale_candidate' | 'clock_changed' | 'unavailable',
-  ) {
-    super('The signed catalog could not change its local state.');
-  }
-}
+export { SignedCatalogStateError } from './signed-catalog-state-error.js';
+
+const digestPattern = /^[a-f0-9]{64}$/u;
 
 function head(db: Db | TxDb, channel: SignedCatalogChannel): SignedCatalogHead | undefined {
   return db.select().from(signedCatalogHeads).where(eq(signedCatalogHeads.channel, channel)).get();
 }
 
+const receiptColumns = {
+  ...getTableColumns(signedCatalogReceipts),
+  providerScopeRecorded: sql`${signedCatalogReceipts.providerScopeRecorded}`.mapWith(
+    (value: unknown) => {
+      if (value !== 0 && value !== 1) throw new SignedCatalogStateError('unavailable');
+      return value === 1;
+    },
+  ),
+};
+
 function receipt(db: Db | TxDb, channel: SignedCatalogChannel, sha256: string) {
   return db
-    .select()
+    .select(receiptColumns)
     .from(signedCatalogReceipts)
     .where(
       and(eq(signedCatalogReceipts.channel, channel), eq(signedCatalogReceipts.sha256, sha256)),
@@ -164,9 +170,10 @@ export function createSignedCatalogStore(db: Db) {
     ): void {
       if (
         !Number.isSafeInteger(now) ||
+        now < 0 ||
         !Number.isSafeInteger(retryAt) ||
         retryAt <= now ||
-        !/^[a-f0-9]{64}$/u.test(originSha256)
+        !digestPattern.test(originSha256)
       )
         throw new SignedCatalogStateError('stale_candidate');
       write((tx) => {
@@ -205,7 +212,7 @@ export function createSignedCatalogStore(db: Db) {
     installed(channel: SignedCatalogChannel) {
       return withOwnedSqlite(() =>
         db
-          .select()
+          .select(receiptColumns)
           .from(signedCatalogReceipts)
           .where(
             and(
@@ -234,7 +241,13 @@ export function createSignedCatalogStore(db: Db) {
         if (
           latest === undefined ||
           keys.length > 32 ||
-          keys.some((key, index) => key.channel !== channel || key.version !== index + 1) ||
+          keys.some(
+            (key, index) =>
+              key.channel !== channel ||
+              key.version !== index + 1 ||
+              !digestPattern.test(key.sha256) ||
+              Buffer.byteLength(key.envelope) > 65536,
+          ) ||
           (prior !== undefined && keys[prior.keySetVersion - 1]?.sha256 !== prior.keySetSha256)
         )
           throw new SignedCatalogStateError('stale_candidate');
@@ -268,12 +281,24 @@ export function createSignedCatalogStore(db: Db) {
       return write((tx) => {
         const { channel, sha256 } = candidate;
         const prior = head(tx, channel);
+        if (prior === undefined) throw new SignedCatalogStateError('concurrent_change');
         assertAnchor(prior, expected);
         validateClock(prior, candidate.admittedAt);
-        if (candidate.signedAgainstVersion !== expected.keySetVersion)
+        if (
+          candidate.signedAgainstVersion !== prior.keySetVersion ||
+          !Number.isSafeInteger(candidate.epoch) ||
+          candidate.epoch < 1 ||
+          !Number.isSafeInteger(candidate.sequence) ||
+          candidate.sequence < 1 ||
+          !digestPattern.test(sha256) ||
+          !digestPattern.test(candidate.bundleSha256) ||
+          Buffer.byteLength(candidate.envelope) > 65536
+        )
           throw new SignedCatalogStateError('stale_candidate');
         const newest =
-          prior?.latestSha256 == null ? undefined : receipt(tx, channel, prior.latestSha256);
+          prior.latestSha256 === null ? undefined : receipt(tx, channel, prior.latestSha256);
+        if (prior.latestSha256 !== null && newest === undefined)
+          throw new SignedCatalogStateError('unavailable');
         if (
           newest !== undefined &&
           (candidate.epoch < newest.epoch ||
@@ -282,13 +307,30 @@ export function createSignedCatalogStore(db: Db) {
                 (candidate.sequence === newest.sequence && sha256 !== newest.sha256))))
         )
           throw new SignedCatalogStateError('stale_candidate');
-        tx.insert(signedCatalogReceipts).values(candidate).onConflictDoNothing().run();
+        const inserted = tx
+          .insert(signedCatalogReceipts)
+          .values(candidate)
+          .onConflictDoNothing()
+          .run();
+        if (inserted.changes !== 1) {
+          // Re-verification under rotated keys may keep the original receipt.
+          // A generation or digest collision must never point the head elsewhere.
+          const existing = receipt(tx, channel, sha256);
+          if (
+            existing === undefined ||
+            existing.epoch !== candidate.epoch ||
+            existing.sequence !== candidate.sequence ||
+            existing.bundleSha256 !== candidate.bundleSha256
+          )
+            throw new SignedCatalogStateError('stale_candidate');
+        }
         for (const { kind, id, reason } of revocations)
           tx.insert(signedCatalogWithdrawals)
             .values({ channel, epoch: candidate.epoch, kind, identity: id, reason })
             .onConflictDoNothing()
             .run();
-        tx.update(signedCatalogHeads)
+        const changed = tx
+          .update(signedCatalogHeads)
           .set({
             latestSha256: sha256,
             latestVerifiedAgainstVersion: expected.keySetVersion,
@@ -298,6 +340,7 @@ export function createSignedCatalogStore(db: Db) {
           })
           .where(eq(signedCatalogHeads.channel, channel))
           .run();
+        if (changed.changes !== 1) throw new SignedCatalogStateError('concurrent_change');
         return { ...expected, latestSha256: sha256 };
       });
     },

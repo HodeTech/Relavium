@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { createModelSelectionStore } from './model-selection-store.js';
+import { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
 import { createClient, runMigrations } from './client.js';
 import { createModelPickerPreferenceStore } from './model-picker-preferences.js';
 
@@ -63,6 +63,26 @@ it('compares the project, every prior choice field and the protected revision in
     selections.compareAndSet(owner, 0, null);
     expect(store.setProject(owner.ownerId, before, { ...empty, key: owner.ownerId })).toBe(false);
     expect(store.readProject(owner.ownerId)).toBeUndefined();
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('rejects malformed saved choices as typed model selection failures', () => {
+  const client = createClient();
+  try {
+    runMigrations(client.db);
+    const db = client.sqlite;
+    const store = createModelPickerPreferenceStore(client.db);
+    const project = 'a'.repeat(64);
+    db.prepare(
+      "INSERT INTO project_chat_model_defaults(project_key,provider,model) VALUES (?,'','x')",
+    ).run(project);
+    expect(() => store.readProject(project)).toThrow(ModelSelectionError);
+    db.exec(
+      "UPDATE project_chat_model_defaults SET provider='custom',route='work',route_key='invalid'",
+    );
+    expect(() => store.readProject(project)).toThrow(ModelSelectionError);
   } finally {
     client.sqlite.close();
   }

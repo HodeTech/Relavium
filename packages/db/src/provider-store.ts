@@ -1,5 +1,5 @@
 import { RelaviumError, PROVIDER_KINDS, type ProviderKind } from '@relavium/shared';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
@@ -168,9 +168,31 @@ function coerceProviderKind(value: string | null): ProviderKind | undefined {
   return PROVIDER_KINDS.find((kind) => kind === value);
 }
 
+const nativeStateMessages = {
+  invalid_binding: 'Stored native binding revision is invalid.',
+  nested_write: 'Key custody requires its own commit.',
+  durability_unknown: 'Unknown SQLite durability setting.',
+  publication_missing: 'The saved provider was unavailable after publication.',
+};
+
+export class NativeProviderStateError extends RelaviumError {
+  constructor(readonly reason: keyof typeof nativeStateMessages) {
+    super(nativeStateMessages[reason]);
+    this.name = 'NativeProviderStateError';
+  }
+}
+
+const providerColumns = {
+  ...getTableColumns(llmProviders),
+  nativeBindingPending: sql`${llmProviders.nativeBindingPending}`.mapWith((value: unknown) => {
+    if (value !== 0 && value !== 1) throw new NativeProviderStateError('invalid_binding');
+    return value === 1;
+  }),
+};
+
 function fromRow(row: LlmProviderRow): ProviderRecord {
   if (!Number.isSafeInteger(row.nativeBindingRevision) || row.nativeBindingRevision < 0)
-    throw new TypeError('Stored native binding revision is invalid.');
+    throw new NativeProviderStateError('invalid_binding');
   const kind = coerceProviderKind(row.kind);
   return {
     id: row.id,
@@ -196,7 +218,7 @@ export function createProviderStore(
 ): ProviderStore & { readonly archive: (name: string) => void } {
   const activeRow = (name: string): LlmProviderRow | undefined =>
     db
-      .select()
+      .select(providerColumns)
       .from(llmProviders)
       .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
       .get();
@@ -206,10 +228,10 @@ export function createProviderStore(
   const writeOwned = <T>(operation: () => T): T => {
     const durable = () => {
       const sqlite = db.$client;
-      if (sqlite.inTransaction) throw new Error('Key custody requires its own commit.');
+      if (sqlite.inTransaction) throw new NativeProviderStateError('nested_write');
       const previous: unknown = sqlite.pragma('synchronous', { simple: true });
       const fullSync: unknown = sqlite.pragma('fullfsync', { simple: true });
-      if (typeof previous !== 'number') throw new Error('Unknown SQLite durability setting.');
+      if (typeof previous !== 'number') throw new NativeProviderStateError('durability_unknown');
       const useFullSync = process.platform === 'darwin' && fullSync === 0;
       try {
         if (previous < 2) sqlite.pragma('synchronous = FULL');
@@ -226,7 +248,7 @@ export function createProviderStore(
   return {
     list: () =>
       db
-        .select()
+        .select(providerColumns)
         .from(llmProviders)
         .where(isNull(llmProviders.deletedAt))
         .orderBy(asc(llmProviders.name))
@@ -284,7 +306,7 @@ export function createProviderStore(
             }
             const row = activeRow(input.name);
             if (row === undefined) {
-              throw new Error(`provider '${input.name}' not found after upsert`); // unreachable — just inserted/updated
+              throw new NativeProviderStateError('publication_missing');
             }
             return fromRow(row);
           },

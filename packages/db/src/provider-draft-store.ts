@@ -101,6 +101,11 @@ type DraftReplacementGuards = Pick<ApproveRouteGuards, 'assertAdmitting' | 'slee
 const MAX_DRAFT_JSON_BYTES = 1024 * 1024;
 const draftColumns = {
   ...getTableColumns(providerDefinitionDrafts),
+  // Drizzle's boolean decoder would silently turn an invalid legacy flag into false.
+  catalogManaged: sql`${providerDefinitionDrafts.catalogManaged}`.mapWith((value: unknown) => {
+    if (value !== 0 && value !== 1) throw new ProviderDraftStorageError();
+    return value === 1;
+  }),
   definitionJson: sql<string | null>`
     CASE WHEN length(CAST(${providerDefinitionDrafts.definitionJson} AS BLOB)) <= ${MAX_DRAFT_JSON_BYTES}
     THEN ${providerDefinitionDrafts.definitionJson} ELSE NULL END
@@ -985,9 +990,12 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
         const local =
           draftTableState(db) === 'current'
             ? db
-                .select({ id: providerDefinitionDrafts.providerId })
+                .select({
+                  id: providerDefinitionDrafts.providerId,
+                  managed: draftColumns.catalogManaged,
+                })
                 .from(providerDefinitionDrafts)
-                .where(eq(providerDefinitionDrafts.catalogManaged, true))
+                .where(sql`${providerDefinitionDrafts.catalogManaged} != 0`)
                 .all()
             : [];
         const signed = hasSignedProviderScope(db)

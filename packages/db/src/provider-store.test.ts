@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createModelCatalogStore } from './model-catalog-store.js';
 import { llmProviders } from './schema.js';
-import { createProviderStore, type ProviderStore } from './provider-store.js';
+import {
+  createProviderStore,
+  NativeProviderStateError,
+  type ProviderStore,
+} from './provider-store.js';
 
 const TS_MS = new Date('2026-06-23T12:00:00.000Z').getTime();
 
@@ -296,8 +300,23 @@ describe('createProviderStore', () => {
 
   it('refuses corrupt or exhausted publication counters instead of reusing a prior revision', () => {
     store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
-    client.sqlite.exec('UPDATE llm_providers SET native_binding_revision = -1');
-    expect(() => store.get('openai')).toThrow('Stored native binding revision is invalid.');
+    for (const corrupt of [
+      'native_binding_revision = -1',
+      'native_binding_revision = 1.5',
+      'native_binding_revision = 9007199254740992',
+      'native_binding_pending = 2',
+    ])
+      expect(() => client.sqlite.exec(`UPDATE llm_providers SET ${corrupt}`)).toThrow(
+        'Invalid native binding state',
+      );
+    // Simulate data from a pre-0059 database. Reads still validate the raw flag and revision.
+    client.sqlite.exec('DROP TRIGGER native_binding_integrity_update');
+    client.sqlite.exec('UPDATE llm_providers SET native_binding_pending = 2');
+    expect(() => store.list()).toThrow(NativeProviderStateError);
+    client.sqlite.exec(
+      'UPDATE llm_providers SET native_binding_pending = 0, native_binding_revision = -1',
+    );
+    expect(() => store.get('openai')).toThrow(NativeProviderStateError);
     expect(() => store.setKeychainRef('openai', 'openai:default')).toThrow();
     client.sqlite.exec('UPDATE llm_providers SET native_binding_revision = 9007199254740991');
     expect(() => store.setKeychainRef('openai', 'openai:default')).toThrow();

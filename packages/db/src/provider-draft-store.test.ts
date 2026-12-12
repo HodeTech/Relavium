@@ -137,6 +137,18 @@ describe('provider draft registry', () => {
     });
   });
 
+  it('refuses an invalid legacy ownership bit instead of decoding it as operator control', async () => {
+    await withRegistry((left) => {
+      const store = createProviderDraftStore(left.db, now);
+      store.stage(proposal);
+      left.sqlite.exec(
+        'DELETE FROM provider_draft_origins; UPDATE provider_definition_drafts SET catalog_managed=2',
+      );
+      expect(() => store.inspect(proposal.id)).toThrow(ProviderDraftStorageError);
+      expect(() => store.catalogManagedIds()).toThrow(ProviderDraftStorageError);
+    });
+  });
+
   it('can inspect a registry before the catalog provenance migration runs', async () => {
     await withRegistry((left, right) => {
       const writer = createProviderDraftStore(left.db, now);

@@ -1,4 +1,6 @@
--- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0057.
+-- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0059.
+DROP TRIGGER IF EXISTS native_binding_integrity_insert;
+DROP TRIGGER IF EXISTS native_binding_integrity_update;
 DROP TABLE IF EXISTS session_model_attempts;
 DROP INDEX IF EXISTS idx_model_diagnostic_recent;
 DROP TRIGGER IF EXISTS native_binding_begin;

@@ -10,7 +10,7 @@ import {
 } from '@relavium/shared/provider-definition';
 import { eq, sql } from 'drizzle-orm';
 
-import { createModelSelectionStore } from './model-selection-store.js';
+import { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
 import type { Db } from './client.js';
 import { modelPickerPreferences, projectChatModelDefaults } from './schema.js';
 
@@ -64,7 +64,7 @@ export function createModelPickerPreferenceStore(db: Db) {
       !validProviderModel(provider, model) ||
       (reasoningEffort !== null && !REASONING_EFFORTS.includes(reasoningEffort))
     )
-      throw new Error('Invalid saved project model.');
+      throw new ModelSelectionError('invalid');
     const selection = {
       provider,
       model,
@@ -78,7 +78,7 @@ export function createModelPickerPreferenceStore(db: Db) {
       !checkedKey.success ||
       !CustomProviderIdentitySchema.safeParse(provider).success
     )
-      throw new Error('Invalid saved project model route.');
+      throw new ModelSelectionError('invalid');
     return {
       ...selection,
       deployment: { provider, model, route: checkedRoute.data, routeKey: checkedKey.data },

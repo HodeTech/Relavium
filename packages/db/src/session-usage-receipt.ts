@@ -163,14 +163,18 @@ export function beginSessionUsageInvocation(
     (ownerAuthority !== undefined || typeof revision !== 'number' || typeof slot !== 'number')
   )
     throw new SessionUsageError('receipt_invalid');
-  const model = UsageModelSchema.parse(input.model);
-  const context = UsageInvocationSchema.parse({
+  const parsedModel = UsageModelSchema.safeParse(input.model);
+  const parsedContext = UsageInvocationSchema.safeParse({
     producerId: input.producerId,
     ordinal: 1,
     dispatchId: input.dispatchId,
     round: input.round,
     chainAttempt: input.chainAttempt,
   });
+  if (!parsedModel.success || !parsedContext.success)
+    throw new SessionUsageError('receipt_invalid');
+  const model = parsedModel.data;
+  const context = parsedContext.data;
   const receipt = withSessionUsageWrite(
     db,
     [input.sessionId],
@@ -229,7 +233,9 @@ export function disposeSessionUsageInvocation(
   receipt: SessionUsageReceipt,
   value: UsageDisposition,
 ): boolean {
-  const disposition = UsageDispositionSchema.parse(value);
+  const parsed = UsageDispositionSchema.safeParse(value);
+  if (!parsed.success) throw new SessionUsageError('receipt_invalid');
+  const disposition = parsed.data;
   const held = authority(db, receipt);
   const summary = held.selected ? canonicalJson(disposition) : undefined;
   if (held.selected && (held.retired || held.disposition !== undefined)) {

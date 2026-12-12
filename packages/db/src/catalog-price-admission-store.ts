@@ -11,6 +11,7 @@ import { catalogDeploymentId, type SignedCatalogChannel } from '@relavium/shared
 import { and, asc, desc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
+import { SignedCatalogStateError } from './signed-catalog-state-error.js';
 import { catalogPriceAdmissions, catalogPriceHistory } from './schema.js';
 
 type AdmissionRow = typeof catalogPriceAdmissions.$inferSelect;
@@ -34,8 +35,12 @@ function economicDigest(price: RoutePriceRecord): string {
 }
 
 function readStoredPrice(json: string): RoutePriceRecord {
-  const raw: unknown = JSON.parse(json);
-  return RoutePriceRecordSchema.parse(raw);
+  try {
+    const raw: unknown = JSON.parse(json);
+    return RoutePriceRecordSchema.parse(raw);
+  } catch {
+    throw new SignedCatalogStateError('unavailable');
+  }
 }
 
 function classify(db: Db | TxDb, row: AdmissionRow, now: number) {

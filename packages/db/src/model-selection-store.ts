@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   canonicalJson,
   LocalModelSelectionSchema,
+  RelaviumError,
   type LocalModelSelection,
 } from '@relavium/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
@@ -20,7 +21,7 @@ type Owner = Readonly<{ scope: Scope; ownerId: string }>;
 type Choice = Readonly<{ revision: number; selection: LocalModelSelection | null }>;
 const maxBytes = 1024 * 1024;
 
-export class ModelSelectionError extends Error {
+export class ModelSelectionError extends RelaviumError {
   constructor(readonly reason: 'invalid' | 'stale' | 'unavailable') {
     super('The saved model selection needs review.');
     this.name = 'ModelSelectionError';
@@ -43,6 +44,16 @@ function validate(scope: Scope, data: unknown): LocalModelSelection {
   return parsed.data;
 }
 
+function savedSelection(scope: Scope, value: string) {
+  try {
+    const selection = validate(scope, JSON.parse(value));
+    if (canonicalJson(selection) !== value) throw new ModelSelectionError('invalid');
+    return selection;
+  } catch {
+    throw new ModelSelectionError('invalid');
+  }
+}
+
 function read(db: Db | TxDb, owner: Owner): Choice {
   if (
     db.get(
@@ -62,7 +73,7 @@ function read(db: Db | TxDb, owner: Owner): Choice {
   const row = db
     .select({
       revision: selections.revision,
-      writing: selections.writing,
+      writing: sql<number>`${selections.writing}`,
       size: sql<number | null>`length(CAST(${selections.value} as BLOB))`,
       value: sql<
         string | null
@@ -72,18 +83,12 @@ function read(db: Db | TxDb, owner: Owner): Choice {
     .where(key(owner))
     .get();
   if (row === undefined) return { revision: 0, selection: null };
-  if (row.writing || !Number.isSafeInteger(row.revision) || row.revision < 1)
+  if (row.writing !== 0 || !Number.isSafeInteger(row.revision) || row.revision < 1)
     throw new ModelSelectionError('invalid');
   if (row.size === null && owner.scope !== 'session')
     return { revision: row.revision, selection: null };
   if (row.value === null) throw new ModelSelectionError('invalid');
-  try {
-    const selection = validate(owner.scope, JSON.parse(row.value));
-    if (canonicalJson(selection) !== row.value) throw new ModelSelectionError('invalid');
-    return { revision: row.revision, selection };
-  } catch {
-    throw new ModelSelectionError('invalid');
-  }
+  return { revision: row.revision, selection: savedSelection(owner.scope, row.value) };
 }
 
 function persist(
@@ -236,7 +241,7 @@ export function captureSessionAttempt(
     .get();
   if (!row?.value || !Number.isSafeInteger(slot) || slot < 0)
     throw new ModelSelectionError('invalid');
-  const selection = validate('session', JSON.parse(row.value));
+  const selection = savedSelection('session', row.value);
   const entry = selection.entries[slot];
   if (entry === undefined || entry.model !== model) throw new ModelSelectionError('stale');
   tx.insert(sessionModelAttempts)

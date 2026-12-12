@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RouteSpendBasisSchema } from '@relavium/shared/route-spend-basis';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createModelDiagnosticStore } from './model-diagnostic-store.js';
@@ -128,6 +128,43 @@ describe('diagnostic operations (ADR-0211)', () => {
       expect(writer.latestUnresolved(check)).toBe(secondId);
     });
   });
+  it('seeks unresolved checks by the exact target in rowid order without sorting', () => {
+    withFile(({ db, sqlite }) => {
+      const store = createModelDiagnosticStore(db);
+      store.begin(check);
+      const spy = vi.spyOn(sqlite, 'prepare');
+      let query: string | undefined;
+      try {
+        expect(store.latestUnresolved(check)).toBe(check.id);
+        query = spy.mock.calls[0]?.[0];
+      } finally {
+        spy.mockRestore();
+      }
+      if (!query) throw new Error('Missing latestUnresolved statement');
+      const plan = sqlite
+        .prepare<unknown[], { detail: string }>(`EXPLAIN QUERY PLAN ${query}`)
+        .all(check.provider, check.model, check.routeKey, check.bindingRevision, 1);
+      expect(plan).toHaveLength(1);
+      expect(plan[0]?.detail).toContain(
+        'SEARCH model_diagnostics USING INDEX idx_model_diagnostic_unresolved',
+      );
+    });
+  });
+
+  it('classifies corrupt stored usage and billing evidence without exposing parser errors', () => {
+    withFile(({ db, sqlite }) => {
+      const store = createModelDiagnosticStore(db);
+      store.finish(store.begin(priced), now + 1, completed);
+      for (const malformed of ['private input', '{"invalid":"private input"}']) {
+        sqlite.prepare('UPDATE model_diagnostics SET usage = ?').run(malformed);
+        expectRefusal(() => store.history(0), 'conflicting_receipt');
+      }
+      sqlite.prepare('UPDATE model_diagnostics SET usage = ?').run(JSON.stringify(completed.usage));
+      sqlite.exec("UPDATE route_spend_attempts SET basis_json = 'private input'");
+      expectRefusal(() => store.get(priced.id), 'invalid_basis');
+    });
+  });
+
   it('survives a lost acknowledgement without another start or a second charge', () => {
     withFile((first, second) => {
       const left = createModelDiagnosticStore(first.db);

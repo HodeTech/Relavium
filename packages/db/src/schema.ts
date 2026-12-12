@@ -28,7 +28,7 @@ import {
   type RunStatus,
   type SessionStatus,
 } from '@relavium/shared';
-import { desc, sql } from 'drizzle-orm';
+import { desc, sql, type SQLWrapper } from 'drizzle-orm';
 import {
   check,
   foreignKey,
@@ -269,6 +269,13 @@ export const providerDraftOrigins = sqliteTable('provider_draft_origins', {
   origin: text('origin', { enum: ['operator', 'catalog'] }).notNull(),
 });
 
+// The partial index and its readers must use the same literal predicate. A bound
+// status list cannot prove membership in a SQLite partial index at prepare time.
+export const unresolvedDiagnostic = (status: SQLWrapper) => sql`${status} IN ('unknown','pending')`;
+
+const safeCount = (column: SQLWrapper) =>
+  sql`typeof(${column}) = 'integer' AND ${column} BETWEEN 0 AND 9007199254740991`;
+
 /** A diagnostic owns exactly one chargeable operation, independent of a run or session. */
 export const modelDiagnostics = sqliteTable(
   'model_diagnostics',
@@ -287,6 +294,20 @@ export const modelDiagnostics = sqliteTable(
   },
   (t) => [
     index('idx_model_diagnostic_recent').on(t.startedAt, t.id),
+    index('idx_model_diagnostic_unresolved')
+      .on(t.provider, t.model, t.routeKey, t.bindingRevision)
+      .where(unresolvedDiagnostic(t.status)),
+    check(
+      'model_diagnostic_identity',
+      sql`${t.billing} IN ('priced','provider-managed')
+        AND ${t.operation} IN ('test','probe','verify','doctor')
+        AND ${t.status} IN ('pending','complete','refused','unknown')`,
+    ),
+    check(
+      'model_diagnostic_bounds',
+      sql`${safeCount(t.bindingRevision)} AND ${safeCount(t.startedAt)}
+        AND (${t.finishedAt} IS NULL OR (${safeCount(t.finishedAt)} AND ${t.finishedAt} >= ${t.startedAt}))`,
+    ),
     check(
       'model_diagnostic_completion',
       sql`(${t.status} = 'pending') = (${t.finishedAt} IS NULL)`,
@@ -526,6 +547,10 @@ export const catalogPriceAdmissions = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.channel, t.deployment, t.effectiveFrom] }),
+    check(
+      'catalog_price_admission_flags',
+      sql`${t.meteredBuiltIn} IN (0,1) AND ${t.bootstrapQualified} IN (0,1)`,
+    ),
     foreignKey({
       columns: [t.channel, t.manifestSha256],
       foreignColumns: [signedCatalogReceipts.channel, signedCatalogReceipts.sha256],
@@ -1596,9 +1621,17 @@ export const sessionModelAttempts = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.sessionId, t.ordinal] }),
     check(
+      'session_model_attempt_identity',
+      sql`${safeCount(t.ordinal)} AND ${t.ordinal} > 0
+        AND ${safeCount(t.selectionRevision)} AND ${t.selectionRevision} > 0
+        AND ${safeCount(t.slot)}`,
+    ),
+    check(
       'session_model_attempt_outcome',
-      sql`${t.state} in ('pending','not_invoked','official_refusal','incomplete','complete')
-      AND (${t.state} = 'complete') = (${t.inputTokens} IS NOT NULL AND ${t.outputTokens} IS NOT NULL AND ${t.priced} IS NOT NULL AND ${t.costMicrocents} IS NOT NULL)`,
+      sql`(${t.state} IN ('pending','not_invoked','official_refusal','incomplete')
+        AND ${t.inputTokens} IS NULL AND ${t.outputTokens} IS NULL AND ${t.priced} IS NULL AND ${t.costMicrocents} IS NULL)
+        OR (${t.state} = 'complete' AND ${safeCount(t.inputTokens)} AND ${safeCount(t.outputTokens)}
+          AND ${t.priced} IS NOT NULL AND ${t.priced} IN (0,1) AND ${safeCount(t.costMicrocents)})`,
     ),
   ],
 );

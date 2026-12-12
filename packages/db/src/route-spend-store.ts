@@ -131,7 +131,12 @@ function lookup(db: Db | TxDb, id: string): RouteSpendAttempt | undefined {
 }
 
 export function basisOf(row: RouteSpendAttempt): RouteSpendBasis {
-  const candidate: unknown = JSON.parse(row.basisJson);
+  let candidate: unknown;
+  try {
+    candidate = JSON.parse(row.basisJson);
+  } catch {
+    throw new RouteSpendStateError('invalid_basis');
+  }
   const basis = RouteSpendBasisSchema.safeParse(candidate);
   if (
     !basis.success ||

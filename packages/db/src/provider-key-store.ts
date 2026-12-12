@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { canonicalJson } from '@relavium/shared';
+import { canonicalJson, RelaviumError } from '@relavium/shared';
 import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
@@ -57,7 +57,8 @@ interface KeyGuards {
 type KeyRefusal = 'conflict' | 'write_in_progress' | 'binding_policy_expired';
 type KeyChange<T> = T | { readonly kind: KeyRefusal };
 
-export class ProviderKeyStorageUpgradeRequired extends Error {
+export class ProviderKeyStorageUpgradeRequired extends RelaviumError {
+  readonly code = 'provider_key_storage_upgrade_required';
   constructor() {
     super('The key custody schema has not been initialized.');
     this.name = 'ProviderKeyStorageUpgradeRequired';

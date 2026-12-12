@@ -230,6 +230,7 @@ export {
 export {
   createProviderStore,
   ProviderHeaderPolicyError,
+  NativeProviderStateError,
   isProviderHeaderPolicyError,
   type ProviderStore,
   type ProviderStoreDeps,
