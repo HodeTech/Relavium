@@ -1913,7 +1913,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             uuid,
             providers,
             mcpSecretResolver,
-            mcpRegistrations: config.mcpServers,
+            mcpRegistrations: start.loaded.config.mcpServers,
             ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
             // Into the chat's TRANSCRIPT, never raw stderr. `relavium chat` routes this through `emitLiveNotice` for
             // exactly this reason (Step-4b-3 Sonnet fix): a raw write lands on the alt buffer, where ink's next frame
@@ -2121,7 +2121,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 ? providers
                 : retainConnection(providers, target.provider, target.connectionCurrent),
             mcpSecretResolver,
-            mcpRegistrations: config.mcpServers,
+            mcpRegistrations: start.loaded.config.mcpServers,
             ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
             onBudgetWarning: noteBudget,
             onCompactionStart: async ({ windowUnknown, signal }) => {

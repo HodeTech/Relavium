@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -140,6 +148,7 @@ async function fixture(
   let tick = 0;
   const fresh: BuildRecord[] = [];
   const restored: BuildRecord[] = [];
+  const resumedOptions: Parameters<typeof buildResumedChatSession>[0][] = [];
   const freshOptions: Parameters<typeof buildChatSession>[0][] = [];
   const publications: {
     session: HomeChatSession;
@@ -216,6 +225,7 @@ async function fixture(
       return built;
     },
     buildResumedSession: async (buildOptions) => {
+      resumedOptions.push(buildOptions);
       const built = await buildResumedChatSession(buildOptions);
       restored.push(observe(built));
       return built;
@@ -335,6 +345,7 @@ async function fixture(
     fresh,
     restored,
     freshOptions,
+    resumedOptions,
     publications,
     firstFrames,
     hintFrames,
@@ -401,6 +412,28 @@ describe('Home configured starting modes and frozen clear binding', () => {
       }
     },
   );
+  it('reads MCP registrations added or disabled after Home opened on start and resume', async () => {
+    const f = await fixture({ mode: 'ask' });
+    try {
+      appendFileSync(
+        f.configPath,
+        '\n[[mcp_servers]]\nname="fixture"\ntransport="stdio"\ncommand="fixture"\n',
+      );
+      f.command('first');
+      await f.ready();
+      expect(f.freshOptions[0]?.mcpRegistrations).toMatchObject([{ name: 'fixture' }]);
+      f.command('/exit');
+      await vi.waitFor(() => expect(f.props.controller.getSnapshot().mode).toBe('home'));
+      appendFileSync(f.configPath, 'disabled=true\n');
+      await f.resume();
+      expect(f.resumedOptions[0]?.mcpRegistrations).toMatchObject([
+        { name: 'fixture', disabled: true },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('binds first publication/frame and policy together for fresh, clear, resume and reseat', async () => {
     const f = await fixture({ mode: 'auto' });
     try {

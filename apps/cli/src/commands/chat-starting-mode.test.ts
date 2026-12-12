@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClient, createSessionStore, runMigrations, type DbClient } from '@relavium/db';
@@ -74,6 +81,7 @@ describe('standalone starting mode construction', () => {
     let id = 0;
     const store = createSessionStore(client.db);
     const freshModes: string[] = [];
+    const registrations: Parameters<typeof buildChatSession>[0]['mcpRegistrations'][] = [];
     const resumedModes: string[] = [];
     const selections: ChatModeSelection[] = [];
     const agentGrants: string[][] = [];
@@ -89,6 +97,7 @@ describe('standalone starting mode construction', () => {
       drive,
       buildSession: async (options) => {
         freshModes.push(options.startingMode?.mode ?? 'missing');
+        registrations.push(options.mcpRegistrations);
         if (options.startingMode !== undefined) selections.push(options.startingMode);
         const built = await buildChatSession(options);
         agentGrants.push([...(built.agent.tools ?? [])]);
@@ -99,6 +108,7 @@ describe('standalone starting mode construction', () => {
       },
       buildResumedSession: async (options) => {
         resumedModes.push(options.startingMode?.mode ?? 'missing');
+        registrations.push(options.mcpRegistrations);
         if (options.startingMode !== undefined) selections.push(options.startingMode);
         const built = await buildResumedChatSession(options);
         agentGrants.push([...(built.agent.tools ?? [])]);
@@ -108,7 +118,17 @@ describe('standalone starting mode construction', () => {
         return built;
       },
     };
-    return { d, err, freshModes, resumedModes, policies, selections, agentGrants, modelOrigins };
+    return {
+      d,
+      err,
+      freshModes,
+      resumedModes,
+      policies,
+      selections,
+      agentGrants,
+      modelOrigins,
+      registrations,
+    };
   }
 
   it.each(
@@ -302,6 +322,25 @@ describe('standalone starting mode construction', () => {
       expect(freshModes).toEqual([]);
     },
   );
+
+  it.each(['clear', 'reseat'])('uses current registrations on %s', async (operation) => {
+    writeGlobal('ask');
+    let turn = 0;
+    const { d, registrations } = dependencies(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      if (++turn > 1) return { kind: 'exit' };
+      appendFileSync(
+        join(home, '.relavium', 'config.toml'),
+        '\n[[mcp_servers]]\nname="fixture"\ntransport="stdio"\ncommand="fixture"\ndisabled=true\n',
+      );
+      if (operation === 'clear') return { kind: 'clear' };
+      ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+      return { kind: ctx.stopReason() };
+    });
+    await chatCommand({ agent: undefined }, d);
+    expect(registrations[1]).toMatchObject([{ name: 'fixture', disabled: true }]);
+  });
 
   it('re-reads a narrower mode on clear and refuses a later file-only auto re-admission', async () => {
     writeGlobal('auto');

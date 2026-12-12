@@ -1322,7 +1322,7 @@ async function chatCommandBody(
           uuid: startupSessionId === undefined ? uuid : () => startupSessionId,
           providers,
           mcpSecretResolver,
-          mcpRegistrations: config.mcpServers,
+          mcpRegistrations: start.loaded.config.mcpServers,
           ...(resolvePrice === undefined ? {} : { resolvePrice }),
           onBudgetWarning: (warning) => emitLiveNotice(deps.io, budgetWarningText(warning)),
           onCompactionStart: compactionStartNotice(deps.io),
@@ -1464,7 +1464,6 @@ async function chatCommandBody(
         uuid,
         providers,
         mcpSecretResolver,
-        mcpRegistrations: config.mcpServers,
         opened,
         buildSession: deps.buildSession ?? buildChatSession,
         io: deps.io,
@@ -1494,7 +1493,6 @@ async function chatCommandBody(
         uuid,
         providers,
         mcpSecretResolver,
-        mcpRegistrations: config.mcpServers,
         opened,
         buildResumedSession: deps.buildResumedSession ?? buildResumedChatSession,
         buildSession: deps.buildSession ?? buildChatSession,
@@ -1948,7 +1946,7 @@ async function chatResumeCommandBody(
           now,
           providers,
           mcpSecretResolver,
-          mcpRegistrations: config.mcpServers,
+          mcpRegistrations: start.loaded.config.mcpServers,
           ...(resolvePrice === undefined ? {} : { resolvePrice }),
           onBudgetWarning: (warning) => emitLiveNotice(deps.io, budgetWarningText(warning)),
           onCompactionStart: compactionStartNotice(deps.io),
@@ -2070,7 +2068,6 @@ async function chatResumeCommandBody(
       uuid,
       providers,
       mcpSecretResolver,
-      mcpRegistrations: config.mcpServers,
       opened,
       buildSession: deps.buildSession ?? buildChatSession,
       io: deps.io,
@@ -2099,7 +2096,6 @@ async function chatResumeCommandBody(
       uuid,
       providers,
       mcpSecretResolver,
-      mcpRegistrations: config.mcpServers,
       opened,
       buildResumedSession: deps.buildResumedSession ?? buildResumedChatSession,
       buildSession: deps.buildSession ?? buildChatSession,
@@ -4669,7 +4665,6 @@ interface FreshChatWiringDeps {
   readonly uuid: () => string;
   readonly providers: ProviderResolver;
   readonly mcpSecretResolver: McpSecretResolver;
-  readonly mcpRegistrations: BuildChatSessionOptions['mcpRegistrations'];
   readonly configPath: string | undefined;
   readonly io: CliIo;
   readonly global: GlobalOptions;
@@ -4760,7 +4755,7 @@ async function buildFreshChatWiring(
       uuid: deps.uuid,
       providers: deps.providers,
       mcpSecretResolver: deps.mcpSecretResolver,
-      ...(deps.mcpRegistrations === undefined ? {} : { mcpRegistrations: deps.mcpRegistrations }),
+      mcpRegistrations: start.loaded.config.mcpServers,
       ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
       onBudgetWarning: deps.onBudgetWarning,
       ...(deps.onCompactionStart === undefined
@@ -4945,7 +4940,6 @@ function createClearRebuild(params: {
   readonly uuid: () => string;
   readonly providers: ProviderResolver;
   readonly mcpSecretResolver: McpSecretResolver;
-  readonly mcpRegistrations: BuildChatSessionOptions['mcpRegistrations'];
   readonly opened: OpenedSessionStore;
   readonly buildSession: typeof buildChatSession;
   readonly io: CliIo;
@@ -4971,7 +4965,6 @@ function createClearRebuild(params: {
     uuid: params.uuid,
     providers: params.providers,
     mcpSecretResolver: params.mcpSecretResolver,
-    mcpRegistrations: params.mcpRegistrations,
     configPath: params.global.configPath,
     io: params.io,
     global: params.global,
@@ -5090,7 +5083,6 @@ interface ReseatWiringDeps {
   readonly uuid: () => string;
   readonly providers: ProviderResolver;
   readonly mcpSecretResolver: McpSecretResolver;
-  readonly mcpRegistrations: BuildChatSessionOptions['mcpRegistrations'];
   readonly configPath: string | undefined;
   readonly io: CliIo;
   readonly global: GlobalOptions;
@@ -5234,7 +5226,7 @@ async function buildReseatWiring(
           ? deps.providers
           : retainConnection(deps.providers, target.provider, target.connectionCurrent),
       mcpSecretResolver: deps.mcpSecretResolver,
-      ...(deps.mcpRegistrations === undefined ? {} : { mcpRegistrations: deps.mcpRegistrations }),
+      mcpRegistrations: start.loaded.config.mcpServers,
       ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
       onBudgetWarning: deps.onBudgetWarning,
       ...(deps.onCompactionStart === undefined
@@ -5412,7 +5404,6 @@ function createReseatRebuild(params: {
   readonly uuid: () => string;
   readonly providers: ProviderResolver;
   readonly mcpSecretResolver: McpSecretResolver;
-  readonly mcpRegistrations: BuildChatSessionOptions['mcpRegistrations'];
   readonly opened: OpenedSessionStore;
   readonly buildResumedSession: typeof buildResumedChatSession;
   /** The FRESH builder a delegated child uses. */
@@ -5446,7 +5437,6 @@ function createReseatRebuild(params: {
     uuid: params.uuid,
     providers: params.providers,
     mcpSecretResolver: params.mcpSecretResolver,
-    mcpRegistrations: params.mcpRegistrations,
     configPath: params.global.configPath,
     io: params.io,
     global: params.global,
