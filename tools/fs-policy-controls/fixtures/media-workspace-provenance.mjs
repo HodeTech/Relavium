@@ -1,5 +1,6 @@
 /** Actual built-entry ownership domain and deliberately unsupported separate-copy witness. */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +15,25 @@ import {
 import { FilesystemMediaStore } from '../../../packages/db/dist/index.js';
 import * as shared from '../../../packages/shared/dist/index.js';
 import * as media from '../../../packages/shared/dist/media-store.js';
+
+// Keep the source workers isolated from each other and from the built-entry checks.
+for (const entry of [
+  '../../../packages/db/src/fixtures/media-temporary-register.ts',
+  '../../../apps/cli/src/engine/fixtures/media-prune-register.ts',
+]) {
+  const env = { ...process.env };
+  delete env.RELAVIUM_USAGE_RUNTIME;
+  execFileSync(
+    process.execPath,
+    [
+      '--experimental-strip-types',
+      '--import',
+      new URL(entry, import.meta.url).href,
+      fileURLToPath(new URL('./media-source-witness.mjs', import.meta.url)),
+    ],
+    { env, timeout: 30_000 },
+  );
+}
 
 // The narrower worker entry must preserve object identity, especially the
 // iterator ownership registry and error constructors shared with the engine.

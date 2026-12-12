@@ -82,6 +82,7 @@ export function auditRequiredEvaluations(owned, processes) {
       required.push(
         'packages/shared/src/relavium-error.ts',
         'packages/shared/src/fs-root-limits.ts',
+        'packages/shared/src/media-store.ts',
         'packages/shared/src/provider-definition.ts',
         'packages/shared/src/route-price.ts',
         'packages/shared/src/route-price-admission.ts',

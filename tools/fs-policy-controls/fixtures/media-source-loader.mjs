@@ -1,19 +1,18 @@
 import { existsSync, readFileSync } from 'node:fs';
-import type { LoadHook, ResolveHook } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
+import { aliases, rejectUnknownAlias } from '../../usage-coverage-controls/source-graph.mjs';
 
 // Native regression children execute this checkout's sources, never stale workspace dist.
-const root = fileURLToPath(new URL('../../../../../', import.meta.url));
+const rootUrl = new URL('../../../', import.meta.url);
+const root = fileURLToPath(rootUrl);
 
-export const resolve: ResolveHook = (specifier, context, nextResolve) => {
-  const workspace = /^@relavium\/(shared|db|core|llm|mcp)$/.exec(specifier)?.[1];
-  if (workspace !== undefined)
-    return {
-      url: pathToFileURL(`${root}packages/${workspace}/src/index.ts`).href,
-      shortCircuit: true,
-    };
+/** @type {import('node:module').ResolveHook} */
+export const resolve = (specifier, context, nextResolve) => {
+  rejectUnknownAlias(specifier);
+  if (Object.hasOwn(aliases, specifier))
+    return { url: new URL(aliases[specifier], rootUrl).href, shortCircuit: true };
   if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL !== undefined) {
     const source = new URL(specifier.replace(/\.js$/, '.ts'), context.parentURL);
     if (existsSync(source)) return { url: source.href, shortCircuit: true };
@@ -21,7 +20,8 @@ export const resolve: ResolveHook = (specifier, context, nextResolve) => {
   return nextResolve(specifier, context);
 };
 
-export const load: LoadHook = (url, context, nextLoad) => {
+/** @type {import('node:module').LoadHook} */
+export const load = (url, context, nextLoad) => {
   if (
     url.startsWith('file:') &&
     url.endsWith('.ts') &&

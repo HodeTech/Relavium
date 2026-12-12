@@ -30,6 +30,7 @@ await assert.rejects(import('@relavium/shared/not-exported'), {
   message: 'Unowned Relavium subpath forbidden: @relavium/shared/not-exported',
 });
 for (const [specifier, load] of [
+  ['@relavium/shared/media-store', () => import('@relavium/shared/media-store')],
   ['@relavium/shared/provider-definition', () => import('@relavium/shared/provider-definition')],
   ['@relavium/shared/route-price', () => import('@relavium/shared/route-price')],
   [

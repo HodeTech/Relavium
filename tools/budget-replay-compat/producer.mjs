@@ -3,7 +3,12 @@ import { produceUsagePrefixes } from './usage-producer.mjs';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fixture, workflow, root, record } from './producer-common.mjs';
-import { RunEventSchema, RelaviumError as RootRelaviumError } from '@relavium/shared';
+import {
+  RunEventSchema,
+  RelaviumError as RootRelaviumError,
+  closeMediaIterator as rootCloseMediaIterator,
+} from '@relavium/shared';
+import { closeMediaIterator } from '@relavium/shared/media-store';
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import { FS_ROOT_LIMITS } from '@relavium/shared/fs-root-limits';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
@@ -23,6 +28,7 @@ import { ToolDispatchError } from '@relavium/core/tool-dispatch-error';
 import { createClient, runMigrations, createRunHistoryStore } from '@relavium/db';
 // Exercise every supported leaf through the actual captured loader, not workspace dist.
 assert.equal(RelaviumError, RootRelaviumError);
+assert.equal(closeMediaIterator, rootCloseMediaIterator);
 assert.equal(ToolDispatchError, RootToolDispatchError);
 assert.equal(scrubSecrets, rootScrubSecrets);
 assert.equal(typeof UpstreamModelIdSchema.parse, 'function');
