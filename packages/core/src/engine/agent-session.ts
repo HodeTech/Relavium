@@ -2220,8 +2220,7 @@ export class AgentSession {
     const settleObserver = (original: unknown): CompactionResult => {
       if (active) {
         this.#failedTurnAccounting = {
-          engaged: this.#failedTurnAccounting?.engaged ?? false,
-          usage: this.#failedTurnAccounting?.usage ?? { input: 0, output: 0 },
+          ...(this.#failedTurnAccounting ?? { engaged: false, usage: { input: 0, output: 0 } }),
           observerFailure: { error: original },
         };
         throw original;
@@ -2333,6 +2332,13 @@ export class AgentSession {
           },
         });
         if (outcome.kind === 'failed') {
+          // A summary has its own spend and never counts as the user's turn. Its delivery
+          // uncertainty still holds the queue, even if closing the compaction moment throws.
+          if (active && outcome.deliveryUncertain === true)
+            this.#failedTurnAccounting = {
+              ...(this.#failedTurnAccounting ?? { engaged: false, usage: { input: 0, output: 0 } }),
+              deliveryUncertain: true,
+            };
           if (outcome.failureOrigin === 'observer')
             observerFailure = { error: outcome.error, original: outcome.error };
           throw outcome.error;
@@ -2462,6 +2468,9 @@ export class AgentSession {
         }
       }
       if (observer) return settleObserver(observerFailure?.original);
+      // Ordinary summary failures can fall back to the original context. An unresolved
+      // dispatch must stop the turn before the main request or an overflow retry (ADR-0211).
+      if (active && this.#failedTurnAccounting?.deliveryUncertain === true) throw error;
       if (
         cancelled ||
         classified instanceof ToolCancelledError ||
@@ -2846,6 +2855,7 @@ export class AgentSession {
     if (
       !suppressRecovery &&
       this.automaticCompactionAllowed &&
+      outcome.deliveryUncertain !== true &&
       outcome.failureOrigin !== 'observer' &&
       outcome.overflowEntry !== undefined &&
       authoritativeContextWindow(outcome.overflowEntry) !== undefined &&
