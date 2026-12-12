@@ -74,7 +74,7 @@ export function routePriceCoversWindow(price: RoutePriceRecord, { from, to }: Wi
   );
 }
 
-function coverage(rule: Rule, { from, to }: Window): 'none' | 'entire' | 'partial' | 'unknown' {
+function coverage(rule: Rule, { from, to }: Window): 'none' | 'entire' | 'partial' {
   let partial = false;
   for (let day = Math.floor(from / DAY) * DAY; day <= to; day += DAY) {
     const mondayBased = ((new Date(day).getUTCDay() + 6) % 7) + 1;
@@ -84,7 +84,7 @@ function coverage(rule: Rule, { from, to }: Window): 'none' | 'entire' | 'partia
     const date = new Date(day).toISOString().slice(0, 10);
     const calendar = rule.calendar;
     if (calendar !== undefined) {
-      if (date < calendar.validFrom || date >= calendar.validUntil) return 'unknown';
+      if (date < calendar.validFrom || date >= calendar.validUntil) continue;
       if (calendar.excludedDates.includes(date)) continue;
     }
     if (from >= start && to < end) return 'entire';
@@ -242,9 +242,9 @@ export function settleRouteSpend(
   const total = usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
   if (!Number.isSafeInteger(total)) return undefined;
   const tier = price.contextTiers.findLast(({ minInputTokens }) => minInputTokens <= total);
-  const selected = selectedRates(price, tier?.rates ?? price.rates, window, false);
-  if (selected === undefined || !selected.has('input_tokens') || !selected.has('output_tokens'))
-    return undefined;
+  const vector = tier?.rates ?? price.rates;
+  const selected = new Set(vector.map(({ meter }) => meter));
+  if (!selected.has('input_tokens') || !selected.has('output_tokens')) return undefined;
   const explicitCache = selected.has('cache_read_tokens');
   const explicitReasoning = selected.has('reasoning_tokens');
   if (
@@ -267,10 +267,18 @@ export function settleRouteSpend(
   for (const item of usage.mediaUnits ?? []) {
     if (item.direction === 'input') continue;
     const meter = outputMediaMeter(item);
-    if (meter === undefined || !selected.has(meter)) return undefined;
+    if (meter === undefined || !selected.has(meter)) {
+      if (item.units === 0) continue;
+      return undefined;
+    }
     quantity[meter] = item.units;
   }
   if (policy.mediaOutput.some((meter) => quantity[meter] === undefined)) return undefined;
-  const rates = [...selected.values()].filter(({ rate }) => quantity[rate.meter] !== undefined);
-  return amountFor(price, rates, quantity, 'half-up');
+  // Only nonzero charges require a unique time multiplier. Keep the full vector for
+  // all presence checks above, including separate reasoning and cache counters.
+  const billable = vector.filter(({ meter }) => (quantity[meter] ?? 0) !== 0);
+  const rates = selectedRates(price, billable, window, false);
+  return rates === undefined
+    ? undefined
+    : amountFor(price, [...rates.values()], quantity, 'half-up');
 }

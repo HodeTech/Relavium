@@ -63,6 +63,101 @@ describe('route-scoped price calculations', () => {
     ).toBeUndefined();
   });
 
+  it('ignores a zero audio count and unused meters at a tariff boundary', () => {
+    const price = RoutePriceRecordSchema.parse({
+      ...fixture,
+      timeRules: [
+        {
+          weekdaysUtc: [1],
+          startUtc: '09:00',
+          endUtc: '14:00',
+          multiplier: '0.5',
+          meters: ['cache_read_tokens'],
+          evidenceRef: 'fixture-price',
+        },
+      ],
+    });
+    const window = { from: utc('08:59'), to: utc('09:01') };
+    const usage = {
+      inputTokens: 7,
+      outputTokens: 3,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      mediaUnits: [
+        {
+          modality: 'audio' as const,
+          direction: 'output' as const,
+          unit: 'count' as const,
+          units: 0,
+        },
+      ],
+    };
+    expect(settleRouteSpend(price, metering, { kind: 'complete', usage }, window)).toBe(1300);
+    expect(
+      settleRouteSpend(
+        price,
+        metering,
+        { kind: 'complete', usage: { ...usage, cacheReadTokens: 1 } },
+        window,
+      ),
+    ).toBeUndefined();
+    expect(
+      settleRouteSpend(
+        price,
+        metering,
+        {
+          kind: 'complete',
+          usage: {
+            ...usage,
+            mediaUnits: [{ modality: 'audio', direction: 'output', unit: 'count', units: 1 }],
+          },
+        },
+        window,
+      ),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ['2026-12-06', 310_000],
+    ['2026-12-07', 420_000],
+    ['2026-12-08', 310_000],
+    ['2026-12-09', 420_000],
+    ['2026-12-10', 310_000],
+    ['2026-12-11', 310_000],
+  ] as const)('applies calendar validity and exclusions on %s', (date, expected) => {
+    const price = RoutePriceRecordSchema.parse({
+      ...fixture,
+      timeRules: [
+        {
+          weekdaysUtc: [1, 2, 3, 4, 5, 6, 7],
+          startUtc: '00:00',
+          endUtc: '24:00',
+          multiplier: '1.5',
+          meters: ['output_tokens', 'reasoning_tokens'],
+          evidenceRef: 'fixture-price',
+          calendar: {
+            id: 'fixture-calendar',
+            version: 1,
+            validFrom: '2026-12-07',
+            validUntil: '2026-12-10',
+            excludedDates: ['2026-12-08'],
+          },
+        },
+      ],
+    });
+    const from = Date.parse(date + 'T00:00:00Z');
+    expect(settleRouteSpend(price, metering, receipt, { from, to: from + 1000 })).toBe(expected);
+    if (date === '2026-12-10') {
+      expect(
+        settleRouteSpend(price, metering, receipt, { from: from - 1, to: from }),
+      ).toBeUndefined();
+      expect(reserveRouteSpend(price, metering, volume, { from: from - 1, to: from })).toBe(
+        600_000,
+      );
+    }
+  });
+
   it('keeps native credit integer units separate from USD', () => {
     const credit = RoutePriceRecordSchema.parse({
       ...fixture,
