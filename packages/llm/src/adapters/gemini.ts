@@ -780,20 +780,15 @@ function lowerGeminiRequest(req: LlmRequest, capPlan: PreparedOutputCapPlan): Ge
 
 /** ADR-0213. Inspect the collection before defaults can erase a missing page.
  * The bounded outer collect owns every body read, including late completion. */
-const listGeminiModels: GeminiTransport['listModels'] = async (
-  key,
-  signal,
-  _options,
-  beforePage,
-) => {
+async function listGeminiModels(key: string, signal: AbortSignal, beforePage: () => void) {
   const url = new URL('https://generativelanguage.googleapis.com/v1beta/models');
   url.searchParams.set('pageSize', '500');
-  const rows: GeminiModelInfo[] = [];
+  const rows: (GeminiModelInfo | null)[] = [];
   const seen = new Set<string>();
   // Hand the collection to its owner before transport. Allow an immediate abort.
   await Promise.resolve();
   for (;;) {
-    beforePage?.();
+    beforePage();
     requireLiveTransport(signal);
     let response: Response;
     try {
@@ -824,11 +819,18 @@ const listGeminiModels: GeminiTransport['listModels'] = async (
       );
     }
     const { body } = await readInventoryPage(response, signal);
-    if (!Array.isArray(body['models']) || rows.length + body['models'].length > 5000)
+    if (
+      body['has_more'] === true ||
+      !Array.isArray(body['models']) ||
+      rows.length + body['models'].length > 5000
+    )
       throw new Error('Incomplete Gemini inventory.');
     for (const item of body['models']) {
       const value: unknown = item;
-      if (!isRecord(value)) throw new Error('Invalid model inventory row.');
+      if (!isRecord(value)) {
+        rows.push(null); // Count the malformed row in the shared shape check below.
+        continue;
+      }
       rows.push({
         name: typeof value['name'] === 'string' ? value['name'] : undefined,
         displayName: typeof value['displayName'] === 'string' ? value['displayName'] : undefined,
@@ -848,14 +850,15 @@ const listGeminiModels: GeminiTransport['listModels'] = async (
       throw new Error('Incomplete Gemini inventory.');
     url.searchParams.set('pageToken', inventoryCursor(body['nextPageToken'], seen));
   }
-};
+}
 
 // --- The default transport (the only place the SDK is used) -----------------------------------
 
 // Loading a vendor client is local work. Merely opening Home or inspecting a model
 // must not evaluate the SDK. Only a keyless transport is shared across accounts.
-let loadedTransport: GeminiTransport | undefined;
-async function loadTransport(): Promise<GeminiTransport> {
+type GenerationTransport = Omit<GeminiTransport, 'listModels'>;
+let loadedTransport: GenerationTransport | undefined;
+async function loadTransport(): Promise<GenerationTransport> {
   if (loadedTransport !== undefined) return loadedTransport;
   const { GoogleGenAI, GenerateVideosOperation } = await import('@google/genai');
   /* v8 ignore start -- the live-only real-SDK transport; the fold it feeds is fully covered offline via an injected GeminiTransport */
@@ -889,7 +892,6 @@ async function loadTransport(): Promise<GeminiTransport> {
       const client = createSdkClient(key);
       return await client.models.generateContentStream(request);
     },
-    listModels: listGeminiModels,
     async generateImages(request: GeminiImageRequest, key: string): Promise<GeminiImageResponse> {
       const client = createSdkClient(key);
       return await client.models.generateImages(request);
@@ -1192,7 +1194,7 @@ function admittedGenerationMime(value: unknown, allowed: readonly string[]): str
 }
 
 async function geminiGenerateImage(
-  transport: GeminiTransport,
+  transport: GenerationTransport,
   req: MediaGenRequest,
   key: string,
   beforeDispatch: () => void,
@@ -1274,7 +1276,7 @@ async function geminiGenerateImage(
  * `durationSeconds` rides the typed config. `raw` carries only the non-byte operation name.
  */
 async function geminiGenerateVideo(
-  transport: GeminiTransport,
+  transport: GenerationTransport,
   req: MediaGenRequest,
   key: string,
   beforeDispatch: () => void,
@@ -1322,7 +1324,7 @@ async function geminiGenerateVideo(
  * retryable and would loop on a structurally-dead token).
  */
 async function geminiPollVideo(
-  transport: GeminiTransport,
+  transport: GenerationTransport,
   jobId: string,
   key: string,
   signal: AbortSignalLike | undefined,
@@ -1534,7 +1536,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
           if (transport !== undefined) beforePage();
           const rows =
             transport === undefined
-              ? await listGeminiModels(key, innerSignal, work, beforePage)
+              ? await listGeminiModels(key, innerSignal, beforePage)
               : await transport.listModels(key, innerSignal, work, beforePage);
           if (!Array.isArray(rows) || rows.length > 5000)
             throw new Error('Invalid model inventory.');

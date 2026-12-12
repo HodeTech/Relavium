@@ -75,6 +75,23 @@ describe.each(['gemini', 'anthropic', 'openai'] as const)('%s native listing', (
     await expect(result).rejects.toMatchObject({ llmError: { kind: 'auth' } });
     await expect(result).rejects.not.toThrow('private-server-detail');
   });
+  it('discards partial HTTP responses and unknown continuation schemes', async () => {
+    for (const status of [200, 206]) {
+      await expect(
+        listing(() =>
+          Response.json(body, { status, headers: { 'content-range': 'items 0-0/2' } }),
+        ).read(),
+      ).rejects.toHaveProperty('llmError');
+    }
+    for (const field of ['next_cursor', 'next_page', 'next_page_token', 'nextCursor']) {
+      await expect(
+        listing(() => Response.json({ ...body, [field]: 'continue' })).read(),
+      ).rejects.toHaveProperty('llmError');
+    }
+    await expect(
+      listing(() => Response.json({ ...body, has_more: true })).read(),
+    ).rejects.toHaveProperty('llmError');
+  });
   it('rejects an incomplete listing before returning any rows', async () => {
     const host = listing((n) =>
       Response.json(
@@ -93,6 +110,16 @@ describe.each(['gemini', 'anthropic', 'openai'] as const)('%s native listing', (
   });
 });
 
+it('applies the same row drift rule to REST and injected Gemini lists', async () => {
+  const good = { name: 'models/text', supportedGenerationMethods: ['generateContent'] };
+  const adapter = createGeminiAdapter();
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ models: [null, good] })));
+  await expect(adapter.listModels?.('synthetic')).resolves.toEqual([{ id: 'text' }]);
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ models: [null] })));
+  await expect(adapter.listModels?.('synthetic')).rejects.toMatchObject({
+    llmError: { kind: 'bad_request' },
+  });
+});
 it('sends Gemini discovery only to the fixed origin with a header and an opaque cursor', async () => {
   const urls: string[] = [];
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
@@ -111,6 +138,39 @@ it('sends Gemini discovery only to the fixed origin with a header and an opaque 
   const base = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=500';
   expect(urls).toEqual([base, base + '&pageToken=a%2Bb%26more%3Dx']);
 });
+
+it.each(['OpenAI', 'Anthropic'] as const)(
+  'keeps validated %s data across misleading transport headers',
+  async (kind) => {
+    let starts = 0;
+    const fetch = () => {
+      const id = ++starts === 1 ? 'gpt-4o' : 'gpt-4o-mini';
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: [{ id }],
+            last_id: id,
+            has_more: kind === 'Anthropic' && starts === 1,
+          }),
+          {
+            headers: {
+              'content-type': 'text/plain',
+              'content-length': '0',
+              'content-encoding': 'gzip',
+            },
+          },
+        ),
+      );
+    };
+    const adapter =
+      kind === 'Anthropic' ? createAnthropicAdapter({ fetch }) : createOpenAiAdapter({ fetch });
+    const rows = await adapter.listModels?.('synthetic');
+    expect(rows?.map((row) => row.id)).toEqual(
+      kind === 'Anthropic' ? ['gpt-4o', 'gpt-4o-mini'] : ['gpt-4o'],
+    );
+    expect(starts).toBe(kind === 'Anthropic' ? 2 : 1);
+  },
+);
 
 it('stops Anthropic at a repeated pagination cursor', async () => {
   let starts = 0;

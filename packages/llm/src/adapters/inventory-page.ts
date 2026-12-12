@@ -63,6 +63,14 @@ export function inventoryCursor(value: unknown, seen: Set<string>): string {
 }
 
 export async function readInventoryPage(response: Response, signal: AbortSignalLike | undefined) {
+  if (
+    response.status !== 200 ||
+    response.headers.has('content-range') ||
+    /\brel\s*=\s*"?next\b/iu.test(response.headers.get('link') ?? '')
+  ) {
+    await response.body?.cancel().catch(() => undefined);
+    return invalid();
+  }
   const bytes = await bodyBytes(response, signal).catch(invalid);
   let body: unknown;
   try {
@@ -71,6 +79,14 @@ export async function readInventoryPage(response: Response, signal: AbortSignalL
     return invalid();
   }
   if (!isRecord(body) || body['error'] !== undefined) return invalid();
+  // None of these pagination schemes is supported by the native listing clients.
+  if (
+    ['next_page', 'next_page_token', 'next_cursor', 'nextPage', 'nextCursor'].some(
+      (name) => body[name] != null,
+    ) ||
+    body['hasMore'] === true
+  )
+    return invalid();
   return { bytes, body };
 }
 
@@ -101,7 +117,7 @@ export function discoveryFetch(
     }
     const { bytes, body } = await readInventoryPage(response, signal);
     if (!Array.isArray(body['data']) || (rows += body['data'].length) > 5000) return invalid();
-    if (body['nextPageToken'] != null || body['next_page_token'] != null) return invalid();
+    if (body['nextPageToken'] != null) return invalid();
     if (dialect === 'anthropic') {
       if (typeof body['has_more'] !== 'boolean') return invalid();
       if (body['has_more']) {
@@ -109,6 +125,8 @@ export function discoveryFetch(
         inventoryCursor(body['last_id'], seen);
       }
     } else if (body['has_more'] !== undefined && body['has_more'] !== false) return invalid();
-    return new Response(bytes, { status: response.status, headers: response.headers });
+    // The replay is decoded, validated JSON. An inherited media type or zero
+    // length can make the SDK erase rows and silently stop pagination.
+    return new Response(bytes, { status: 200, headers: { 'content-type': 'application/json' } });
   };
 }
