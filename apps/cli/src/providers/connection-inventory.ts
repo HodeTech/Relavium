@@ -1,10 +1,11 @@
+import { deploymentIndex } from '../engine/deployment-index.js';
 import {
   createProviderDraftStore,
   ProviderDraftStorageError,
   type ProviderDraft,
   type ProviderRouteApproval,
 } from '@relavium/db/provider-drafts';
-import { isOwnedStorageFailure, type Db } from '@relavium/db';
+import { isOwnedStorageFailure, type Db, type ProviderObservationKey } from '@relavium/db';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { providerRouteCoordinates } from '@relavium/shared/provider-definition';
 
@@ -39,18 +40,24 @@ function routeState(
 }
 
 /** View the local registry without resolving any credential. */
-export function readConnectionInventory(db: Db, now: number, registryScope?: string) {
+export function readConnectionInventory(
+  db: Db,
+  now: number,
+  registryScope?: string,
+  forRefresh?: (provider: string, route: string, key: ProviderObservationKey | undefined) => void,
+) {
   const keys =
     registryScope === undefined ? undefined : createProviderKeyStore(db, registryScope).inventory();
-  const saved = new Map<string, Map<string, number>>();
+  type Binding = { approvalRevision: number; revision: number };
+  const saved = new Map<string, Map<string, Binding>>();
   const retained = new Map<string, Set<string>>();
-  for (const { provider, route, approvalRevision, retiredAt } of keys?.bindings ?? []) {
+  for (const { provider, route, approvalRevision, revision, retiredAt } of keys?.bindings ?? []) {
     const retainedRoutes = retained.get(provider) ?? new Set<string>();
     retainedRoutes.add(route);
     retained.set(provider, retainedRoutes);
     if (retiredAt !== null) continue;
-    const routes = saved.get(provider) ?? new Map<string, number>();
-    routes.set(route, approvalRevision);
+    const routes = saved.get(provider) ?? new Map<string, Binding>();
+    routes.set(route, { approvalRevision, revision });
     saved.set(provider, routes);
   }
   for (const { provider, route } of keys?.pendingRoutes ?? []) {
@@ -66,84 +73,107 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
   ]);
   const drafts = createProviderDraftStore(db);
   const known = new Set(drafts.catalogManagedIds());
-  return drafts.list().flatMap(({ draft, approvals, lifecycle }) => {
-    const { definition } = draft;
-    if (containsCredentialText(definition.id)) return [];
-    const scope = registrationScope(
-      draft.origin ?? 'legacy',
-      draft.catalogManaged || known.has(definition.id),
-      bundledProviderSetup(definition.id) !== undefined,
-    );
-    const conflict =
-      scope === 'private-conflict'
-        ? 'origin_conflict'
-        : scope === 'review-origin'
-          ? 'review_origin'
-          : undefined;
-    const counts = new Map<string, number>();
-    for (const model of definition.models ?? []) {
-      const route = model.route ?? 'default';
-      counts.set(route, (counts.get(route) ?? 0) + 1);
-    }
-    const routes = [{ id: 'default', protocol: definition.protocol }, ...(definition.routes ?? [])]
-      .filter(({ id }) => !containsCredentialText(id))
-      .map(({ id, protocol }) => {
-        const approval = approvals.get(id);
-        const state: RouteState =
-          lifecycle.state === 'enabled'
-            ? (conflict ?? routeState(draft, approval, now))
-            : lifecycle.state;
-        const coordinates = providerRouteCoordinates(definition, id);
-        const requiresKey = coordinates !== undefined && coordinates.authMode !== 'none';
-        const access =
-          state !== 'reviewed' || approval === undefined
-            ? undefined
-            : approval.authority.kind === 'interactive' &&
-                approval.authority.credentialSource === 'none' &&
-                coordinates?.loopback === true &&
-                !requiresKey
-              ? ('keyless' as const)
-              : saved.get(definition.id)?.get(id) === approval.revision
-                ? ('saved-key' as const)
-                : undefined;
-        return {
-          id,
-          protocol,
-          state,
-          requiresKey,
-          canSaveKey:
-            requiresKey &&
-            state === 'reviewed' &&
-            approval?.authority.kind === 'interactive' &&
-            approval.authority.credentialSource === 'keychain',
-          canDiscoverWithPolicy:
+  return drafts
+    .list(forRefresh === undefined ? 'all' : 'approved')
+    .flatMap(({ draft, approvals, lifecycle, providerUuid }) => {
+      const { definition } = draft;
+      if (containsCredentialText(definition.id)) return [];
+      const scope = registrationScope(
+        draft.origin ?? 'legacy',
+        draft.catalogManaged || known.has(definition.id),
+        bundledProviderSetup(definition.id) !== undefined,
+      );
+      const conflict =
+        scope === 'private-conflict'
+          ? 'origin_conflict'
+          : scope === 'review-origin'
+            ? 'review_origin'
+            : undefined;
+      const { byRoute } = deploymentIndex(definition);
+      const routes = [
+        { id: 'default', protocol: definition.protocol },
+        ...(definition.routes ?? []),
+      ]
+        .filter(({ id }) => !containsCredentialText(id))
+        .map(({ id, protocol }) => {
+          const approval = approvals.get(id);
+          const state: RouteState =
+            lifecycle.state === 'enabled'
+              ? (conflict ?? routeState(draft, approval, now))
+              : lifecycle.state;
+          const coordinates = providerRouteCoordinates(definition, id);
+          const requiresKey = coordinates !== undefined && coordinates.authMode !== 'none';
+          const binding = saved.get(definition.id)?.get(id);
+          const access =
+            state !== 'reviewed' || approval === undefined
+              ? undefined
+              : approval.authority.kind === 'interactive' &&
+                  approval.authority.credentialSource === 'none' &&
+                  coordinates?.loopback === true &&
+                  !requiresKey
+                ? ('keyless' as const)
+                : binding?.approvalRevision === approval.revision
+                  ? ('saved-key' as const)
+                  : undefined;
+          const canDiscoverWithPolicy =
             state === 'reviewed' &&
             approval?.authority.kind === 'policy' &&
-            approval.authority.operations.includes('discover'),
-          hasRetainedKey: retained.get(definition.id)?.has(id) === true,
-          modelCount: counts.get(id) ?? 0,
-          access,
-        };
-      });
-    const currentRoutes = new Set(routes.map(({ id }) => id));
-    const formerRoutes = [...new Set([...approvals.keys(), ...(retained.get(definition.id) ?? [])])]
-      .filter((id) => !currentRoutes.has(id) && !containsCredentialText(id))
-      .sort();
-    return [
-      {
-        name: definition.id,
-        displayName: sanitizeUntrustedInline(definition.name),
-        revision: draft.revision,
-        state: lifecycle.state,
-        custodyChecked: keys !== undefined,
-        hasKey: saved.has(definition.id),
-        hasCurrentKey: routes.some(({ access }) => access === 'saved-key'),
-        cleanupPending: cleanup.has(definition.id),
-        routes,
-        formerRoutes,
-      },
-    ];
-  });
+            approval.authority.operations.includes('discover');
+          if (
+            forRefresh !== undefined &&
+            approval !== undefined &&
+            (access !== undefined || (!requiresKey && canDiscoverWithPolicy))
+          ) {
+            forRefresh(
+              definition.id,
+              id,
+              providerUuid === undefined
+                ? undefined
+                : {
+                    providerUuid,
+                    routeId: id,
+                    approvalRevision: approval.revision,
+                    bindingRevision: access === 'saved-key' ? (binding?.revision ?? 0) : 0,
+                  },
+            );
+          }
+          return {
+            id,
+            protocol,
+            state,
+            requiresKey,
+            canSaveKey:
+              requiresKey &&
+              state === 'reviewed' &&
+              approval?.authority.kind === 'interactive' &&
+              approval.authority.credentialSource === 'keychain',
+            canDiscoverWithPolicy,
+            hasRetainedKey: retained.get(definition.id)?.has(id) === true,
+            modelCount: byRoute.get(id)?.size ?? 0,
+            access,
+          };
+        });
+      const currentRoutes = new Set(routes.map(({ id }) => id));
+      const formerRoutes = [
+        ...new Set([...approvals.keys(), ...(retained.get(definition.id) ?? [])]),
+      ]
+        .filter((id) => !currentRoutes.has(id) && !containsCredentialText(id))
+        .sort();
+      return [
+        {
+          name: definition.id,
+          displayName: sanitizeUntrustedInline(definition.name),
+          revision: draft.revision,
+          state: lifecycle.state,
+          custodyChecked: keys !== undefined,
+          hasKey: saved.has(definition.id),
+          hasCurrentKey: routes.some(({ access }) => access === 'saved-key'),
+          cleanupPending: cleanup.has(definition.id),
+          routes,
+          formerRoutes,
+        },
+      ];
+    });
 }
 
 /** Prepare host-side route inspection when the operator has registered portable providers. */
@@ -165,6 +195,16 @@ function localRegistryScope(directory: string): string | undefined {
 /** Scope custody metadata to the operator's current physical registry. */
 export function readLocalConnectionInventory(db: Db, now: number, directory: string) {
   return readConnectionInventory(db, now, localRegistryScope(directory));
+}
+
+// Keep registry identifiers out of the visible connection inventory.
+export function reviewedAccountTargets(db: Db, now: number, directory: string) {
+  const targets: { provider: string; route: string; key: ProviderObservationKey | undefined }[] =
+    [];
+  readConnectionInventory(db, now, localRegistryScope(directory), (provider, route, key) => {
+    targets.push({ provider, route, key });
+  });
+  return targets;
 }
 
 /** Check only stored bindings and their current routes. Home need not read unrelated drafts. */

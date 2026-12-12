@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Db } from '@relavium/db';
 import { qualifiesForUsdChatCap, type ReviewedModelPrice } from '../providers/route-spending.js';
 import {
@@ -79,6 +79,9 @@ export interface ProviderResolver {
     selected?: ReviewedModelDeployment,
   ) => LlmProvider | undefined;
   /** Local route and binding evidence only. The model browser never reads the credential. */
+  readonly inspectReviewedInventory?: ReturnType<
+    typeof createReviewedModelResolver
+  >['inspectInventory'];
   readonly inspectReviewedRoute?: (
     id: ProviderId,
     route: string,
@@ -1080,6 +1083,52 @@ export function createProviderResolver(
       },
     };
   };
+  // Capture one binding per resolved plan. A reseat can acquire a fresh revision, while
+  // an existing tool interaction must never silently acquire the replacement account.
+  const bound = new Map<BuiltInProviderId, LlmProvider>();
+  const salt = randomBytes(32);
+  const binding = (id: BuiltInProviderId) => {
+    const store = options.providerStore;
+    const row = store?.get === undefined ? configuredRows.get(id) : store.get(id);
+    return {
+      identity: JSON.stringify([id, row?.id, row?.nativeBindingRevision, row?.isActive]),
+      active:
+        row?.isActive !== false &&
+        (row?.apiKeyKeychainRef === undefined ||
+          (row.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision !== 0)),
+    };
+  };
+  const resolveNative = (id: BuiltInProviderId): LlmProvider => {
+    const { identity: attemptBinding, active } = binding(id);
+    const previous = bound.get(id);
+    if (previous?.attemptBinding === attemptBinding) return previous;
+    const observed = new WeakMap<object, string>();
+    const adapter: LlmProvider = {
+      ...adapters[id],
+      attemptBinding,
+      credentialCurrent: (key, lifetime) => {
+        const live = resolveKey(id);
+        if (!active || live.key !== key || live.observation.status !== 'usable') return false;
+        const current = binding(id);
+        if (!current.active || current.identity !== attemptBinding) return false;
+        if (lifetime !== undefined) {
+          // Unpublished environment changes and external OS edits do not advance the DB revision.
+          // A weak, process-private comparison never enters adapter metadata or diagnostics.
+          const identity = createHmac('sha256', salt)
+            .update(live.observation.source.kind)
+            .update('\0')
+            .update(key)
+            .digest('hex');
+          const before = observed.get(lifetime);
+          if (before !== undefined && before !== identity) return false;
+          observed.set(lifetime, identity);
+        }
+        return true;
+      },
+    };
+    bound.set(id, adapter);
+    return adapter;
+  };
   return {
     endpointCurrent,
     endpointSha256: (id) => {
@@ -1090,11 +1139,12 @@ export function createProviderResolver(
         : createHash('sha256').update(new URL(base).href).digest('hex');
     },
     resolveProvider: (id, model, selected) =>
-      isBuiltInLlmProviderId(id) ? adapters[id] : reviewed?.(id, model, selected),
+      isBuiltInLlmProviderId(id) ? resolveNative(id) : reviewed?.(id, model, selected),
     ...(reviewed === undefined
       ? {}
       : {
           inspectReviewedRoute: reviewed.inspectRoute,
+          inspectReviewedInventory: reviewed.inspectInventory,
           inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
           refreshReviewedModels: reviewed.refreshReviewedModels,
           inspectModelPrice: reviewed.inspectPrice,

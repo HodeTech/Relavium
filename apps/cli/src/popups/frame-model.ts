@@ -107,6 +107,8 @@ export interface PopupRowControl {
 /** One row of a list the body draws. */
 export interface PopupListRow {
   readonly exactMatch?: string;
+  /** Inert replacement for a focused row that disappeared during a refresh. */
+  readonly withdrawn?: true;
   /** This row's Enter can publish and requires a fresh press. */
   readonly deliberateEnter?: true | undefined;
   /** What the row stands for: what an `Enter` on it is answered with. */
@@ -237,6 +239,8 @@ export type PopupContent =
   | { readonly kind: 'error'; readonly what: string; readonly next: string }
   | {
       readonly kind: 'list';
+      /** A refresh may reorder choices but cannot select a different one. */
+      readonly preserveChoice?: true;
       readonly rows: readonly PopupListRow[];
       /** One line above the rows that says what they add up to (`⚠ doctor: 1 warning`), its glyph by role and its word beside it. */
       readonly heading?: PopupHeading | undefined;
@@ -351,14 +355,13 @@ export interface PopupBodyState {
 }
 
 interface ListSearchIndex {
-  readonly matches: readonly {
-    readonly row: PopupListRow;
-    readonly fields: readonly string[];
-  }[];
   lastQuery?: string;
   lastRows?: readonly PopupListRow[];
 }
 
+// A row can survive sorting, filtering and reopening. Retain its normalized
+// words once for as long as that row lives, independent of the viewport.
+const searchFields = new WeakMap<PopupListRow, readonly string[]>();
 const listSearch = new WeakMap<readonly PopupListRow[], ListSearchIndex>();
 
 /**
@@ -375,22 +378,22 @@ export function filterListRows(
   if (query.length === 0) return rows;
   let index = listSearch.get(rows);
   if (index === undefined) {
-    index = {
-      matches: rows.map((row) => ({
-        row,
-        fields: [
-          row.label.toLowerCase(),
-          row.detail?.toLowerCase() ?? '',
-          row.match?.toLowerCase() ?? '',
-        ],
-      })),
-    };
+    index = {};
     listSearch.set(rows, index);
   }
   if (index.lastQuery === exactQuery && index.lastRows !== undefined) return index.lastRows;
   const exact: PopupListRow[] = [];
   const matches: PopupListRow[] = [];
-  for (const { row, fields } of index.matches) {
+  for (const row of rows) {
+    let fields = searchFields.get(row);
+    if (fields === undefined) {
+      fields = [
+        row.label.toLowerCase(),
+        row.detail?.toLowerCase() ?? '',
+        row.match?.toLowerCase() ?? '',
+      ];
+      searchFields.set(row, fields);
+    }
     if (row.exactMatch === exactQuery) exact.push(row);
     else if (row.pinned === true || fields.some((text) => text.includes(query))) matches.push(row);
   }

@@ -56,6 +56,10 @@ export interface ModelsCommandDeps {
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly catalog: ModelsCatalogReader;
+  readonly inventory?: () => {
+    readonly published: readonly ModelPickerEntry[];
+    readonly reviewed: readonly ModelPickerEntry[];
+  };
   readonly publishedModels?: () => readonly ModelPickerEntry[];
   readonly reviewedModels?: () => readonly ModelPickerEntry[];
   readonly refreshService: ModelRefreshService;
@@ -191,9 +195,10 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
   // point 4). Visibility is a PICKER-display preference — it scopes what the interactive `/models` chooser shows
   // (applied in `buildMergedCatalog`), not what this scripting/inventory surface reports; a hidden model is still a
   // real, callable model that a `--json` consumer must see.
-  const published = deps.publishedModels?.();
+  const inventory = deps.inventory?.();
+  const published = inventory?.published ?? deps.publishedModels?.();
   let listings = published === undefined ? deps.catalog.listAll() : [];
-  const reviewed = deps.reviewedModels?.() ?? [];
+  const reviewed = inventory?.reviewed ?? deps.reviewedModels?.() ?? [];
   let firstRunReport: RefreshReport | undefined;
   if (published === undefined && listings.length === 0 && reviewed.length === 0) {
     // First-run: a minimal blocking refresh so the very first `models` shows a real catalog, then re-read. A

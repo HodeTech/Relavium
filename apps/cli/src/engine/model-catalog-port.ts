@@ -64,6 +64,7 @@ export function createModelCatalogPort(params: {
   readonly requiresVerifiedPricing?: () => boolean;
 }): ModelCatalogPort {
   const workOwner = params.workOwner;
+  const reviewedCache = {};
   const storeDeps = { uuid: params.uuid, now: params.now };
   const providerStore = createProviderStore(params.db, storeDeps);
   const catalogStore = createModelCatalogStore(params.db, storeDeps);
@@ -74,6 +75,7 @@ export function createModelCatalogPort(params: {
     model: entry.modelId,
   });
   const refreshService = createModelRefreshService({
+    accountOwner: params.db,
     resolveProvider: params.providers.resolveProvider,
     keyFor: params.providers.keyFor,
     ...(params.providers.discoveryBaseUrl === undefined
@@ -122,6 +124,7 @@ export function createModelCatalogPort(params: {
       // published catalog snapshot is then reused for rendering without native keychain probes.
       const keyedProviders = new Set<string>();
       const bindings = new Map<string, number>();
+      const generations = new Map<string, number>();
       const invocation = new Map<string, { checkedAt: number; ids: ReadonlySet<string> }>();
       for (const id of KNOWN_PROVIDER_IDS) {
         if (params.providers.availability === undefined) {
@@ -133,6 +136,7 @@ export function createModelCatalogPort(params: {
         const evidence = refreshService.readNative(id, registration);
         if (evidence === undefined) continue;
         keyedProviders.add(id);
+        generations.set(id, evidence.generation);
         if (registration && evidence.revision !== undefined)
           bindings.set(registration.id, evidence.revision);
         if (evidence.local !== undefined) invocation.set(id, evidence.local);
@@ -184,6 +188,7 @@ export function createModelCatalogPort(params: {
         scope === 'connected',
         roster,
         params.requiresVerifiedPricing?.() === true,
+        reviewedCache,
       );
       for (const entry of reviewed) {
         if (entry.observedAt !== undefined)
@@ -193,6 +198,7 @@ export function createModelCatalogPort(params: {
         preferences.list().map((row) => [modelPickerPreferenceIdentity(row), row]),
       );
       const entries = [...builtInEntries, ...reviewed].map((entry): ModelPickerEntry => {
+        if (preferenceByKey.size === 0) return entry;
         const saved = preferenceByKey.get(modelPickerPreferenceIdentity(keyOf(entry)));
         if (saved === undefined) return entry;
         return {
@@ -205,6 +211,13 @@ export function createModelCatalogPort(params: {
           ...(saved.lastSelectedAt === null ? {} : { lastSelectedAt: saved.lastSelectedAt }),
         };
       });
+      // Session-local ordinals must not enter inventory output or comparison
+      // across processes. Attach them only to the in-memory confirmation.
+      for (const entry of entries) {
+        const generation = generations.get(entry.provider);
+        if (generation !== undefined)
+          Object.defineProperty(entry, 'connectionRevision', { value: String(generation) });
+      }
       return { entries, refreshedAt };
     },
     changePreference: (entry, patch) => {

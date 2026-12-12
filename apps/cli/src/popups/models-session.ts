@@ -44,6 +44,8 @@ import {
   modelRowId,
   MODELS_READ_FAILED,
   MODELS_FILTER_ROW,
+  MODELS_TOOLS_ROW,
+  modelRows,
   MODELS_REFRESH_ROW,
   MODELS_SETTINGS_FAILED,
   MODELS_STEP,
@@ -59,7 +61,8 @@ import {
   type CatalogView,
 } from './models-popup.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
-import type { PopupFormValues } from './popup-reducer.js';
+import { visibleRows, type PopupFormValues } from './popup-reducer.js';
+import { modelChange } from './model-confirmation.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import { scrubPopupText } from './popup-text.js';
 import {
@@ -83,6 +86,8 @@ interface InForce {
 
 /** What the person chose on the first step: the model, the form the second step drew for it, and whether it is the model in force. */
 interface Chosen {
+  readonly original: ModelPickerEntry;
+  readonly scopeRevision: string;
   readonly entry: ModelPickerEntry;
   readonly form: PopupForm;
   readonly sameModel: boolean;
@@ -153,6 +158,7 @@ function readCatalog(
     return {
       ...view,
       entries: view.entries.map((row) =>
+        !row.available ||
         selectableForChat(row, models.scope === 'chat' && models.toolFreeReseat === true)
           ? row
           : { ...row, available: false },
@@ -286,6 +292,17 @@ function handOffDefault(port: SettingsPort, models: ModelsSettingsPort, choice: 
 }
 
 /** `/models`: see the module header. A refused open is said by the host in one notification. */
+function verifiedTools(entry: ModelPickerEntry): boolean {
+  return (
+    entry.available &&
+    !entry.hidden &&
+    entry.toolRestriction === undefined &&
+    entry.toolsQualified === true &&
+    entry.connectionCapabilities?.tools === true &&
+    entry.connectionCapabilities.streaming === true
+  );
+}
+
 export function openModels(
   request: SettingsOpenRequest,
   position?: {
@@ -328,6 +345,9 @@ export function openModels(
   };
   const first = inForce === undefined ? undefined : readView();
   let view: CatalogView = first ?? { entries: [], refreshedAt: undefined };
+  const index = (current: CatalogView) =>
+    new Map(current.entries.map((entry) => [modelRowId(entry), entry]));
+  let byId = index(view);
   let lastNativeCheck: number | undefined;
   let refreshStatus: CatalogStatus = { kind: 'refreshing' };
   let refreshing = false;
@@ -370,11 +390,19 @@ export function openModels(
   };
 
   /** The first step drawn again from the catalog as it is read now, the line above it saying `status`; a read that fails is the error state. */
-  const reload = (context: PopupContext, status: CatalogStatus): void => {
+  const reload = (
+    context: PopupContext,
+    status: CatalogStatus,
+    preserve = false,
+    snapshot?: CatalogView,
+    announce = true,
+  ): void => {
     if (context.signal.aborted) return;
     refreshStatus = status;
-    const read = readView();
+    const read = snapshot ?? readView();
     if (read === undefined) {
+      chosen = undefined;
+      context.goToStep(MODELS_STEP.model);
       context.setContent(MODELS_STEP.model, MODELS_READ_FAILED);
       return;
     }
@@ -382,8 +410,28 @@ export function openModels(
       lastNativeCheck === undefined
         ? read.refreshedAt
         : Math.max(read.refreshedAt ?? lastNativeCheck, lastNativeCheck);
+    const step = host.getSnapshot().frame?.steps[MODELS_STEP.model];
+    const selected = step === undefined ? undefined : visibleRows(step)[step.selected];
+    const previous = selected === undefined ? undefined : byId.get(selected.id);
     view = { ...read, refreshedAt };
-    context.setContent(MODELS_STEP.model, listed(status));
+    byId = index(view);
+    const content = listed(status);
+    if (!preserve) {
+      context.setContent(MODELS_STEP.model, content);
+      return;
+    }
+    const pending = context.stepIndex() !== MODELS_STEP.model ? chosen?.original : previous;
+    const reason =
+      pending === undefined ? undefined : modelChange(pending, byId.get(modelRowId(pending)));
+    context.setContent(
+      MODELS_STEP.model,
+      content.kind === 'list' ? { ...content, preserveChoice: true } : content,
+    );
+    if (reason !== undefined) {
+      chosen = undefined;
+      context.goToStep(MODELS_STEP.model);
+      if (announce) context.notify(reason + '. Review the current list.');
+    }
   };
 
   const savePreference = (
@@ -393,6 +441,7 @@ export function openModels(
   ): void => {
     const change = models.changePreference;
     if (change === undefined || savingPreference) return;
+    const original = chosen?.entry === entry ? chosen.original : entry;
     savingPreference = true;
     startPopupWork(
       port.workOwner,
@@ -402,7 +451,24 @@ export function openModels(
           savingPreference = false;
           return;
         }
-        const result = change(entry, patch);
+        const read = readView();
+        const current = read?.entries.find(
+          (candidate) => modelRowId(candidate) === modelRowId(original),
+        );
+        if (
+          current === undefined ||
+          modelChange(original, current) !== undefined ||
+          (patch.alias !== undefined && original.alias !== current.alias) ||
+          (patch.favorite !== undefined && original.favorite !== current.favorite)
+        ) {
+          savingPreference = false;
+          chosen = undefined;
+          reload(context, refreshStatus, true, read, false);
+          context.goToStep(MODELS_STEP.model);
+          context.notify('Model or preferences changed. Review the current list.');
+          return;
+        }
+        const result = change(current, patch);
         savingPreference = false;
         if (result === 'saved') {
           reload(context, refreshStatus);
@@ -419,6 +485,14 @@ export function openModels(
         savingPreference = false;
         context.notify('Could not save this model preference.');
       },
+    );
+  };
+
+  const updateStatus = (context: PopupContext) => {
+    const content = listed();
+    context.setContent(
+      MODELS_STEP.model,
+      content.kind === 'list' ? { ...content, preserveChoice: true } : content,
     );
   };
 
@@ -440,7 +514,7 @@ export function openModels(
       runRefresh(context, models.refresh, false);
     };
     refreshStatus = { kind: 'refreshing' };
-    if (!shown) context.setContent(MODELS_STEP.model, listed());
+    if (!shown) updateStatus(context);
     startPopupWork(
       port.workOwner,
       async () => {
@@ -463,10 +537,10 @@ export function openModels(
             if (checkedAt !== undefined)
               lastNativeCheck = Math.max(lastNativeCheck ?? checkedAt, checkedAt);
           }
-          reload(context, statusAfter(report));
+          reload(context, statusAfter(report), true);
         } else if (!context.signal.aborted) {
           refreshStatus = { kind: 'idle' };
-          context.setContent(MODELS_STEP.model, listed());
+          updateStatus(context);
         }
         beginRequestedCheck();
       },
@@ -476,7 +550,7 @@ export function openModels(
         refreshing = false;
         if (!context.signal.aborted) {
           refreshStatus = { kind: 'idle' };
-          context.setContent(MODELS_STEP.model, listed());
+          updateStatus(context);
           if (!shown) context.notify('The account check could not finish.');
         }
         beginRequestedCheck();
@@ -537,23 +611,15 @@ export function openModels(
   const detailsLines = (entry: ModelPickerEntry): readonly string[] => {
     const capabilities = modelViewFeatures(entry);
     const alternative =
-      entry.toolRestriction === undefined
-        ? undefined
-        : view.entries.find(
-            (candidate) =>
-              candidate.available &&
-              !candidate.hidden &&
-              candidate.toolRestriction === undefined &&
-              candidate.toolsQualified === true &&
-              candidate.connectionCapabilities?.tools === true &&
-              candidate.connectionCapabilities.streaming === true,
-          );
+      entry.toolRestriction === undefined ? undefined : view.entries.find(verifiedTools);
     const exact = entry.connectionCapabilities;
     const fact = (value: boolean | undefined) =>
       value === true ? 'verified' : value === false ? 'unsupported' : 'unverified';
     return [
       `${entry.provider}/${entry.modelId}`,
       ...(entry.nativeApi === undefined ? [] : [`Native API ${entry.nativeApi}`]),
+      ...(entry.destination === undefined ? [] : [`Sends to ${entry.destination}`]),
+      ...(entry.protocol === undefined ? [] : [`Protocol ${entry.protocol}`]),
       ...(entry.toolRestriction === undefined
         ? []
         : [
@@ -610,8 +676,9 @@ export function openModels(
       return undefined;
     }
     view = read;
+    byId = index(view);
     context.setContent(MODELS_STEP.model, listed());
-    const current = view.entries.find((candidate) => modelRowId(candidate) === row);
+    const current = byId.get(row);
     if (current === undefined) context.notify('This model’s connection is no longer available.');
     return current;
   };
@@ -780,8 +847,17 @@ export function openModels(
     }
   };
 
-  const selectEntry = (context: PopupContext, rowEntry: ModelPickerEntry): void => {
-    if (inForce === undefined) return;
+  const scopeRevision = () =>
+    JSON.stringify([
+      readInForce(models),
+      models.scope,
+      models.toolFreeReseat,
+      defaultDeploymentOf(models),
+      defaultProviderOf(models, view, inForce?.provider),
+      models.notesForThisChat?.(),
+      notesForNewChatsOf(models),
+    ]);
+  const checkPrice = (rowEntry: ModelPickerEntry): ModelPickerEntry => {
     const checked =
       rowEntry.deployment === undefined || models.inspectPrice === undefined
         ? undefined
@@ -789,15 +865,21 @@ export function openModels(
             selectable: false,
             label: 'Route unavailable',
           });
-    const entry: ModelPickerEntry =
-      checked === undefined
-        ? rowEntry
-        : {
-            ...rowEntry,
-            available: rowEntry.available && checked.selectable,
-            effectiveRateLabel: checked.label,
-            ...(checked.selectable ? {} : { connectionStatus: 'price_required' }),
-          };
+    return checked === undefined
+      ? rowEntry
+      : {
+          ...rowEntry,
+          available: rowEntry.available && checked.selectable,
+          effectiveRateLabel: checked.label,
+          ...('rateRevision' in checked && checked.rateRevision !== undefined
+            ? { rateRevision: checked.rateRevision }
+            : {}),
+          ...(checked.selectable ? {} : { connectionStatus: 'price_required' }),
+        };
+  };
+  const selectEntry = (context: PopupContext, rowEntry: ModelPickerEntry): void => {
+    if (inForce === undefined) return;
+    const entry = checkPrice(rowEntry);
     if (!entry.available || entry.hidden === true) {
       chosen = undefined;
       inspectUnavailable(context, entry);
@@ -841,6 +923,8 @@ export function openModels(
     });
     chosen = {
       entry,
+      original: rowEntry,
+      scopeRevision: scopeRevision(),
       form,
       sameModel,
       reapplyConnection,
@@ -864,6 +948,67 @@ export function openModels(
       )
     )
       context.goToStep(MODELS_STEP.scope);
+  };
+
+  // A child leaves the parent query, optional filters and highlighted row
+  // intact on Escape. Dropping a filter never broadens proof or visibility.
+  const showTools = (context: PopupContext) => {
+    const alternatives = view.entries.filter(verifiedTools);
+    const options = index({ ...view, entries: alternatives });
+    const filter = host.getSnapshot().frame?.steps[MODELS_STEP.model]?.filter ?? '';
+    const relaxed = [...(filter.length > 0 ? ['search'] : []), ...filters.dimensions];
+    const rows = modelRows(
+      alternatives,
+      inForce?.current,
+      models.providerName,
+      inForce?.provider,
+      inForce?.deployment,
+    ).filter((row) => row.id !== MODELS_REFRESH_ROW);
+    const content: PopupContent =
+      rows.length === 0
+        ? {
+            kind: 'empty',
+            what: 'No connected model has verified tool support.',
+            next: repairHint(),
+          }
+        : {
+            kind: 'list',
+            rows,
+            lead:
+              relaxed.length === 0
+                ? 'Connected models with verified tools'
+                : 'Temporarily cleared ' + relaxed.join(', '),
+          };
+    context.openChild(
+      {
+        id: 'models-with-tools',
+        title: 'Models with tools',
+        origin,
+        steps: [
+          {
+            name: 'Models',
+            content,
+            enter: 'review',
+            deliberateEnter: true,
+          },
+        ],
+      },
+      {
+        enter: (child, row) => {
+          if (!row) return;
+          const previous = options.get(row.id);
+          if (previous === undefined) return;
+          child.close();
+          const current = byId.get(row.id);
+          const changed = modelChange(previous, current);
+          if (changed || current === undefined || !verifiedTools(current)) {
+            context.notify((changed ?? 'Tool support changed') + '. Review the current list.');
+            return;
+          }
+          selectEntry(context, current);
+        },
+      },
+    );
   };
 
   const opened = host.openForUser(
@@ -908,6 +1053,10 @@ export function openModels(
           runRefresh(context, models.refresh, false);
           return;
         }
+        if (row?.id === MODELS_TOOLS_ROW) {
+          showTools(context);
+          return;
+        }
         if (row?.id === MODELS_FILTER_ROW) {
           context.setContent(MODELS_STEP.filters, {
             kind: 'list',
@@ -923,7 +1072,7 @@ export function openModels(
           else context.setContent(MODELS_STEP.model, listed());
           return;
         }
-        const rowEntry = view.entries.find((candidate) => modelRowId(candidate) === row?.id);
+        const rowEntry = row === undefined ? undefined : byId.get(row.id);
         if (
           rowEntry === undefined ||
           (!rowEntry.available && models.changePreference === undefined)
@@ -943,13 +1092,19 @@ export function openModels(
       apply: (context, values) => {
         const picked = chosen;
         if (picked === undefined || !picked.entry.available || picked.entry.hidden === true) return;
-        const current = readCatalog(models)?.entries.find(
+        const snapshot = readCatalog(models);
+        const current = snapshot?.entries.find(
           (entry) =>
             entry.provider === picked.entry.provider &&
             modelRowId(entry) === modelRowId(picked.entry),
         );
         const choice = current === undefined ? undefined : choiceOf(current, values);
+        const changed =
+          modelChange(picked.original, current) ??
+          (current === undefined ? undefined : modelChange(picked.entry, checkPrice(current))) ??
+          (picked.scopeRevision === scopeRevision() ? undefined : 'Selection scope changed');
         if (
+          changed !== undefined ||
           current?.available !== true ||
           (current.toolRestriction !== undefined &&
             scopeOfValues(models.scope, values) !== 'this-chat') ||
@@ -959,9 +1114,11 @@ export function openModels(
           choice.reasoningEffort !== choiceOf(picked.entry, values).reasoningEffort
         ) {
           chosen = undefined;
-          reload(context, refreshStatus);
+          reload(context, refreshStatus, true, viewIndex === 0 ? snapshot : undefined, false);
           context.goToStep(MODELS_STEP.model);
-          context.notify('Model availability changed. Choose a current model and effort.');
+          context.notify(
+            (changed ?? 'Model availability changed') + '. Choose a current model and effort.',
+          );
           return;
         }
         // With no tier in force (the provider's own default) the form opens on a stand-in tier; for ANOTHER model the tier the form shows is
@@ -1027,7 +1184,7 @@ export function openModels(
   );
   if (opened.opened && inForce !== undefined && first !== undefined) {
     if (position?.resumeSelection === true) {
-      const target = view.entries.find((entry) => modelRowId(entry) === position.row);
+      const target = byId.get(position.row);
       if (target?.available === true && target.hidden !== true) selectEntry(opened.context, target);
     }
     runRefresh(opened.context, models.refreshIfStale, true);

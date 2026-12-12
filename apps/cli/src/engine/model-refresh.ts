@@ -16,6 +16,7 @@ import {
 } from '@relavium/llm';
 
 import { CliError } from '../process/cli-error.js';
+import { joinAccountChecks } from '../providers/account-checks.js';
 import { MAX_CONCURRENT_ACCOUNT_CHECKS } from '../providers/route-discovery.js';
 import { keyHint, type ProviderKeySource } from './providers.js';
 
@@ -126,6 +127,7 @@ export interface RefreshCatalogStore extends Partial<
 }
 
 export interface ModelRefreshDeps {
+  readonly accountOwner?: object;
   /** Original invocation's transitive SDK/transport work; never part of catalog data. */
   readonly invocationOptions?: LlmInvocationOptions;
   /** Original long-lived session admission; recheck after discovery before any shared-database write. */
@@ -282,6 +284,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
   ) =>
     | {
         readonly revision?: number;
+        readonly generation: number;
         readonly local?: { readonly checkedAt: number; readonly ids: ReadonlySet<string> };
       }
     | undefined;
@@ -346,14 +349,22 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     });
     return { key, source };
   };
+  // Expose only an opaque, per-invocation ordinal to a rendered confirmation.
+  // Key bytes and comparison material stay inside this service.
+  const generations = new Map<BuiltInProviderId, { identity: string; generation: number }>();
   const readNative = (id: BuiltInProviderId, registration: RefreshRegistration | undefined) => {
     try {
       const { key, source } = readCredential(id);
       const revision = publishedRevision(source, id, registration);
-      if (revision !== undefined) return { revision };
+      const identity = tag(key, source, registration);
+      const previous = generations.get(id);
+      const generation =
+        previous?.identity === identity ? previous.generation : (previous?.generation ?? 0) + 1;
+      generations.set(id, { identity, generation });
+      if (revision !== undefined) return { revision, generation };
       const local = localLists.get(id);
-      if (local?.tag !== tag(key, source, registration)) return {};
-      return { local: { checkedAt: local.checkedAt, ids: local.ids } };
+      if (local?.tag !== identity) return { generation };
+      return { generation, local: { checkedAt: local.checkedAt, ids: local.ids } };
     } catch (cause) {
       if (cause instanceof CliError && cause.code === 'invalid_invocation') return undefined;
       throw cause;
@@ -574,6 +585,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     }
   };
 
+  const join = joinAccountChecks<RefreshProviderResult>(deps.accountOwner ?? deps);
   const refresh = async (opts?: RefreshOptions): Promise<RefreshReport> => {
     deps.assertAdmitting?.();
     const candidates = [...new Set(opts?.providers ?? deps.knownProviderIds)];
@@ -628,7 +640,17 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       const batch = connected.slice(offset, offset + MAX_CONCURRENT_ACCOUNT_CHECKS);
       const settled = await Promise.allSettled(
         batch.map(({ id, credential, registration }) =>
-          refreshOne(id, credential, registration, signal, offset > 0),
+          join(
+            JSON.stringify([
+              id,
+              registration?.updatedAt,
+              tag(credential.key, credential.source, registration),
+            ]),
+            signal,
+            candidates.length === 1,
+            (active, waited) =>
+              refreshOne(id, credential, registration, active, waited || offset > 0),
+          ),
         ),
       );
       deps.assertAdmitting?.();

@@ -14,7 +14,7 @@ export function modelViewFeatures(entry: ModelPickerEntry): readonly string[] {
   ];
 }
 
-type Dimension = 'provider' | 'availability' | 'features' | 'price';
+type Dimension = 'provider' | 'route' | 'effort' | 'availability' | 'features' | 'price';
 type ModelFilter = {
   readonly dimension: Dimension;
   readonly row: PopupListRow;
@@ -36,6 +36,8 @@ export function createModelViewFilters(
   selected: ReadonlyMap<Dimension, ModelFilter>,
 ) {
   const providers = [...new Set(entries.map(({ provider }) => provider))].sort();
+  const routes = [...new Set(entries.map((entry) => entry.routeId ?? 'default'))].sort();
+  const efforts = [...new Set(entries.flatMap((entry) => entry.effortTiers ?? []))];
   const choices = [
     {
       label: 'Provider',
@@ -43,6 +45,36 @@ export function createModelViewFilters(
         filter('provider', id, scrubPopupText(providerName(id)), (entry) => entry.provider === id),
       ),
     },
+    ...(routes.length < 2
+      ? []
+      : [
+          {
+            label: 'Route',
+            items: routes.map((route) =>
+              filter(
+                'route',
+                route,
+                scrubPopupText(route),
+                (entry) => (entry.routeId ?? 'default') === route,
+              ),
+            ),
+          },
+        ]),
+    ...(efforts.length === 0
+      ? []
+      : [
+          {
+            label: 'Effort',
+            items: efforts.map((tier) =>
+              filter(
+                'effort',
+                tier,
+                scrubPopupText(tier),
+                (entry) => entry.effortTiers?.includes(tier) === true,
+              ),
+            ),
+          },
+        ]),
     {
       label: 'Availability',
       items: [
@@ -99,6 +131,9 @@ export function createModelViewFilters(
 
 export class ModelViewFilters {
   readonly #selected = new Map<Dimension, ModelFilter>();
+  get dimensions(): string[] {
+    return [...this.#selected.keys()];
+  }
   get count(): number {
     return this.#selected.size;
   }

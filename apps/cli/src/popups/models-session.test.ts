@@ -35,6 +35,7 @@ import {
   MODELS_REFRESH_ROW,
   MODELS_SETTINGS_FAILED,
   MODELS_VIEW_ROW,
+  MODELS_TOOLS_ROW,
   modelRowId,
 } from './models-popup.js';
 
@@ -1018,4 +1019,101 @@ describe('applying on the bare Home (the default of new chats)', () => {
       { modelId: GRADED, provider: 'anthropic', reasoningEffort: 'high' },
     ]);
   });
+});
+
+describe('rendered model identity during refresh (ADR-0212)', () => {
+  it('keeps a disappearing exact result inert through repeated Enter, then allows deliberate movement', async () => {
+    const first = { ...model('Same', 'north'), routeId: 'east' };
+    const next = { ...first, routeId: 'west' };
+    const fake = fakeModels({ entries: [first, next], current: undefined });
+    const rig = opened(fake);
+    rig.host.paste('north/Same');
+    expect(rig.step()?.highlighted).toBe(modelRowId(first));
+    await settleWork();
+    fake.setEntries([next]);
+    fake.stale[0]?.resolve({ providers: [{ provider: 'north', status: 'refreshed' }] });
+    await settleWork();
+    rig.settle();
+    expect(rig.step()?.highlighted).toBe(modelRowId(first));
+    expect(JSON.stringify(rig.step()?.content)).toContain('No longer available');
+    rig.press('', ENTER);
+    rig.press('', { ...ENTER, eventType: 'repeat' });
+    rig.settle();
+    rig.press('', ENTER);
+    expect(rig.step()?.index).toBe(0);
+    expect(fake.switched).toEqual([]);
+    expect(fake.saved).toEqual([]);
+    rig.press('', DOWN);
+    expect(rig.step()?.highlighted).toBe(modelRowId(next));
+  });
+
+  it.each([
+    { effectiveRateLabel: 'New usage rate' },
+    { connectionRevision: 'new account' },
+    { maxOutputTokens: 128 },
+    { protocol: 'openai-responses' },
+    { toolsQualified: true },
+  ])('cancels a pending form after a material change %o', async (change) => {
+    const row = { ...model('Model', 'north'), routeId: 'east' };
+    const fake = fakeModels({ entries: [row], current: undefined });
+    const rig = opened(fake);
+    rig.press('', ENTER);
+    expect(rig.step()?.index).toBe(1);
+    await settleWork();
+    fake.setEntries([{ ...row, ...change }]);
+    fake.stale[0]?.resolve({ providers: [{ provider: 'north', status: 'refreshed' }] });
+    await settleWork();
+    expect(rig.step()?.index).toBe(0);
+    expect(fake.saved).toEqual([]);
+    expect(fake.switched).toEqual([]);
+  });
+
+  it('revalidates the selected price at apply even without a refresh notification', () => {
+    const row = {
+      ...model('Model', 'north'),
+      routeId: 'east',
+      deployment: { provider: 'north', model: 'Model', route: 'east', routeKey: 'a'.repeat(64) },
+    };
+    const fake = fakeModels({ entries: [row], current: undefined });
+    let label = 'Earlier price';
+    const rig = modelsRig({
+      ...fake.member,
+      inspectPrice: () => ({ kind: 'metered', selectable: true, label }),
+    });
+    rig.open();
+    rig.settle();
+    rig.press('', ENTER);
+    rig.settle();
+    label = 'Changed price';
+    rig.press('', ENTER);
+    expect(rig.step()?.index).toBe(0);
+    expect(fake.switched).toEqual([]);
+    expect(fake.saved).toEqual([]);
+  });
+});
+
+it('relaxes search only for a tool-qualified child and restores the exact search on Escape', () => {
+  const ready = {
+    ...model('Tool', 'east'),
+    routeId: 'approved',
+    toolsQualified: true,
+    connectionCapabilities: { tools: true, streaming: true, reasoning: undefined },
+  };
+  const blocked = { ...model('Text', 'west'), toolRestriction: 'Text only' };
+  const hidden = { ...ready, hidden: true, routeId: 'hidden' };
+  const fake = fakeModels({ entries: [ready, blocked, hidden], current: undefined });
+  const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
+  rig.open();
+  rig.settle();
+  rig.host.paste('Text');
+  highlight(rig, MODELS_TOOLS_ROW);
+  const original = rig.step()?.state;
+  rig.press('', ENTER);
+  rig.settle();
+  expect(rig.step()?.rows).toEqual([modelRowId(ready)]);
+  expect(rig.step()?.content).toMatchObject({ lead: 'Temporarily cleared search' });
+  rig.press('', ESC);
+  expect(rig.step()?.state).toEqual(original);
+  expect(fake.switched).toEqual([]);
+  expect(fake.saved).toEqual([]);
 });

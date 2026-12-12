@@ -63,9 +63,11 @@ it.each(['operator', 'catalog'] as const)(
         routeId: 'default',
         bindingRevision: 1,
       };
+      let bindingRevision = 1;
       const inspectReviewedRoute = vi.fn(() => ({
         ...key,
         ...facts,
+        bindingRevision,
         catalogToolQualification: origin === 'catalog',
         modelPrices: () => () => ({
           selectable: true,
@@ -112,6 +114,33 @@ it.each(['operator', 'catalog'] as const)(
           deployment: { routeKey: route.routeKey, model: model.id },
         },
       ]);
+      const cache = {};
+      const cached = (catalog = matching, at = 110) =>
+        readReviewedModelChoices(
+          db,
+          {
+            inspectReviewedRoute,
+            inspectReviewedInventory: () => inspectReviewedRoute,
+          },
+          at,
+          true,
+          catalog,
+          true,
+          cache,
+        )[0];
+      const first = cached();
+      expect(first?.accountListing).toBe('listed');
+      expect(cached()).toBe(first);
+      expect(cached(matching, 109)).not.toBe(first);
+      bindingRevision++;
+      expect(cached()?.accountListing).toBeUndefined();
+      bindingRevision--;
+      expect(cached()?.accountListing).toBe('listed');
+      if (origin === 'catalog') {
+        const changed = roster([{ ...definition, models: [{ ...model, id: 'Added' }] }]);
+        expect(cached(changed)?.modelId).toBe('Added');
+        expect(cached()?.modelId).toBe(model.id);
+      }
       const empty = account.start(key, current);
       account.record(
         key,
@@ -122,6 +151,7 @@ it.each(['operator', 'catalog'] as const)(
         { accountListing: 'not-listed', available: origin === 'operator' },
       ]);
 
+      expect(cached()?.accountListing).toBe('not-listed');
       inspectReviewedRoute.mockClear();
       const other = {
         ...definition,

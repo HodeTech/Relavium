@@ -716,6 +716,30 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     };
   }
 
+  it('rechecks native binding revision and source before every tool round', () => {
+    const original = { ...row('openai', 'https://api.openai.com/v1'), nativeBindingRevision: 1 };
+    let current = original;
+    const env = { RELAVIUM_OPENAI_API_KEY: 'synthetic' };
+    const resolver = createProviderResolver(env, undefined, {
+      providerStore: { list: () => [original], get: () => current },
+    });
+    const provider = resolver.resolveProvider('openai', 'primary');
+    const loop = {};
+    expect(provider?.credentialCurrent?.('synthetic', loop)).toBe(true);
+    env.RELAVIUM_OPENAI_API_KEY = 'new';
+    expect(provider?.credentialCurrent?.('synthetic', loop)).toBe(false);
+    expect(provider?.credentialCurrent?.('new', loop)).toBe(false);
+    expect(provider?.credentialCurrent?.('new', {})).toBe(true);
+    current = { ...current, nativeBindingRevision: 2 };
+    expect(provider?.credentialCurrent?.('new')).toBe(false);
+    const replacement = resolver.resolveProvider('openai', 'primary');
+    expect(replacement?.attemptBinding).not.toBe(provider?.attemptBinding);
+    expect(replacement?.credentialCurrent?.('new')).toBe(true);
+    current = { ...current, isActive: false };
+    expect(replacement?.credentialCurrent?.('new')).toBe(false);
+    expect(resolver.resolveProvider('openai')?.credentialCurrent?.('new')).toBe(false);
+  });
+
   it.each(['openai', 'deepseek'] as const)(
     'fences key reads when the %s API path changes within the same registry row',
     (id) => {

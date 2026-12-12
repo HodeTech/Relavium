@@ -1,5 +1,6 @@
 import { createProviderObservationStore, type Db, type EgressWorkOptions } from '@relavium/db';
 
+import { accountCheck } from './account-checks.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import { discoverApprovedProviderModels, type RouteDiscovery } from './route-discovery.js';
 
@@ -49,12 +50,15 @@ export async function refreshReviewedProviderModels(
   signal: AbortSignal,
   work?: EgressWorkOptions,
   assertAdmitting?: () => void,
+  foreground = true,
 ) {
   signal.throwIfAborted();
   if (connection.operation !== 'discover')
     throw new ProviderRouteAdmissionError('operation_refused');
   if (connection.credentialSource === 'environment') {
-    const result = await discoverApprovedProviderModels(connection, signal, work);
+    const result = await accountCheck(db, signal, foreground, () =>
+      discoverApprovedProviderModels(connection, signal, work),
+    );
     assertAdmitting?.();
     connection.assertCurrent(signal);
     return { result, saved: false, superseded: false };
@@ -86,7 +90,9 @@ export async function refreshReviewedProviderModels(
       checkedAt: now(),
       start,
       waiters: 0,
-      result: discoverApprovedProviderModels(connection, controller.signal, work),
+      result: accountCheck(db, controller.signal, foreground, () =>
+        discoverApprovedProviderModels(connection, controller.signal, work),
+      ),
     };
     jobs.set(id, job);
   } else {

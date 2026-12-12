@@ -1349,6 +1349,37 @@ function legendPriority(items: readonly LegendItem[], keep: readonly string[]): 
   });
 }
 
+function keepRenderedChoice(state: PopupStepState, content: PopupContent): PopupContent {
+  if (content.kind !== 'list' || !content.preserveChoice || state.content.kind !== 'list')
+    return content;
+  const held = visibleRows(state)[state.selected];
+  if (!held || held.section || (held.pinned && !held.withdrawn && held.exactMatch === undefined))
+    return content;
+  const replacement = content.rows.find((row) => row.id === held.id);
+  // A renamed alias may no longer match the search. Keep the same choice visible.
+  if (replacement !== undefined && replacement.enabled !== false) {
+    if (state.filter === '' || filterListRows(content.rows, state.filter).includes(replacement))
+      return content;
+    return {
+      ...content,
+      rows: content.rows.map((row) => (row === replacement ? { ...row, pinned: true } : row)),
+    };
+  }
+  const rows = content.rows.filter((row) => row.id !== held.id);
+  // Search indexes immutable arrays. Never mutate an already indexed list.
+  const next = filterListRows([...rows], state.filter)[state.selected];
+  rows.splice(next === undefined ? rows.length : rows.indexOf(next), 0, {
+    id: held.id,
+    label: 'No longer available',
+    ...(held.exactMatch === undefined ? {} : { exactMatch: held.exactMatch }),
+    reason: held.withdrawn ? held.reason : held.label,
+    enabled: false,
+    withdrawn: true,
+    pinned: true,
+  });
+  return { ...content, rows };
+}
+
 /**
  * The frame with one step's content replaced (an asynchronous result landing): its selection is kept inside the new rows. `controls`, when
  * given, replaces the letters the step answers to from now on (`[]` takes them away); when absent the step keeps the ones it has. `enter`,
@@ -1365,6 +1396,7 @@ export function withContent(
     ...frame,
     steps: frame.steps.map((state, index) => {
       if (index !== stepIndex) return state;
+      content = keepRenderedChoice(state, content);
       const next = {
         ...state,
         content,
@@ -1411,7 +1443,7 @@ function selectionAfter(
     (state.content.kind !== 'list' && content.kind === 'list' ? content.initialRow : undefined);
   const rows = visibleRows(next);
   const sameRow = heldId === undefined ? -1 : rows.findIndex((row) => row.id === heldId);
-  if (sameRow >= 0 && can(rows[sameRow])) return sameRow;
+  if (sameRow >= 0 && (can(rows[sameRow]) || rows[sameRow]?.withdrawn === true)) return sameRow;
   if (switchedTab) return firstEnabled(rows, can);
   if (content.kind === 'list' && content.page === true && state.content.kind !== 'list') return 0;
   // The row it was on is gone (a withdrawn command): the nearest row that can act at or after its place, else the one before it, never the top.

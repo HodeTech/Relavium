@@ -47,6 +47,7 @@ export const MODELS_STEP = {
   details: 4,
   actions: 5,
 } as const;
+export const MODELS_TOOLS_ROW = '\u0000verified-tools';
 export const MODELS_FILTER_ROW = '\u0000model-filters';
 
 /**
@@ -68,9 +69,9 @@ const UNAVAILABLE_SECTION_ID = 'unavailable-section';
  * A model's price: `$in / $out per M` (the one per-million notation of `render/notation.ts`, every digit the price has) from the effective
  * (user or catalog) pricing, or ADR-0064 §6's honest `no price — cost cap will not apply` when it is unknown: a session cap cannot bound it.
  */
-export function formatModelPrice(entry: ModelPickerEntry): string {
+export function formatModelPrice(entry: ModelPickerEntry, scrub = scrubPopupText): string {
   if (entry.creditVerificationRequired === true) return 'credit billing unverified';
-  if (entry.effectiveRateLabel !== undefined) return scrubPopupText(entry.effectiveRateLabel);
+  if (entry.effectiveRateLabel !== undefined) return scrub(entry.effectiveRateLabel);
   if (entry.routeId !== undefined && !entry.priceKnown) return 'price unverified';
   if (!entry.priceKnown || entry.pricing === undefined) return 'no price — cost cap will not apply';
   const { inputPerMtokMicrocents, outputPerMtokMicrocents } = entry.pricing;
@@ -161,7 +162,9 @@ export interface CatalogView {
 }
 
 export function modelRowId(entry: ModelPickerEntry): string {
-  const route = entry.routeId ?? entry.catalogRouteId;
+  // Publication describes a named deployment. Legacy native preferences and
+  // actions still target the default route, even when catalog wording changes.
+  const route = entry.routeId ?? (entry.catalogRouteId === undefined ? undefined : 'default');
   if (route === undefined) return entry.modelId;
   return '\u0000' + JSON.stringify([entry.provider, route, entry.modelId]);
 }
@@ -177,7 +180,14 @@ export function currentModelEntry(
     (provider === undefined || entry.provider === provider) &&
     (deployment === undefined || entry.deployment?.routeKey === deployment.routeKey);
   const exact = entries.filter((entry) => entry.modelId === current && belongs(entry));
-  if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined;
+  if (exact.length > 1 && provider !== undefined && deployment === undefined) {
+    // A native setting has no named deployment, even if its publication does.
+    const native = exact.filter(
+      (entry) => entry.nativeApi !== undefined && entry.routeId === undefined,
+    );
+    return native.length === 1 ? native[0] : undefined;
+  }
+  if (exact.length > 0) return exact[0];
   const alias = datedPinBase(current);
   if (alias === undefined) return undefined;
   const pins = entries.filter(
@@ -212,6 +222,7 @@ function rowFacts(
   entry: ModelPickerEntry,
   isCurrent: boolean,
   providerName: (id: string) => string,
+  scrub: typeof scrubPopupText,
 ): string[] {
   const ctx = formatContextWindow(entry.contextWindowTokens);
   return [
@@ -219,9 +230,11 @@ function rowFacts(
     ...(entry.favorite === true ? ['favorite'] : []),
     ...(entry.toolRestriction === undefined ? [] : ['Tools need Responses']),
     ...(ctx.length > 0 ? [ctx] : []),
-    formatModelPrice(entry),
-    scrubPopupText(providerName(entry.provider)),
-    ...(entry.routeId === undefined ? [] : [scrubPopupText(entry.routeId)]),
+    ...(entry.routeId === undefined
+      ? []
+      : [scrub(providerName(entry.provider)), scrub(entry.routeId)]),
+    formatModelPrice(entry, scrub),
+    ...(entry.routeId === undefined ? [scrub(providerName(entry.provider))] : []),
     ...(entry.deprecated ? ['deprecated'] : []),
   ];
 }
@@ -230,8 +243,9 @@ function rowFacts(
 export function unavailableModelReason(
   entry: ModelPickerEntry,
   providerName: (id: string) => string,
+  scrub = scrubPopupText,
 ): string {
-  const provider = scrubPopupText(providerName(entry.provider));
+  const provider = scrub(providerName(entry.provider));
   if (entry.toolRestriction !== undefined)
     return entry.unavailableReason === 'no-key'
       ? `no key for ${provider} · tools need Responses`
@@ -279,6 +293,11 @@ export function unavailableModelReason(
  * cannot be used come after a heading that says how to get one, each dim with why. The model in force is marked `current` wherever it is. A
  * row's `id` is the model's own id, never drawn.
  */
+const preparedRows = new WeakMap<
+  ModelPickerEntry,
+  { name: string; current: boolean; inspection: boolean; row: PopupListRow }
+>();
+
 export function modelRows(
   entries: readonly ModelPickerEntry[],
   current: string | undefined,
@@ -288,22 +307,58 @@ export function modelRows(
   inspection = false,
 ): PopupListRow[] {
   const marked = currentModelEntry(entries, current, currentProvider, currentDeployment);
-  const search = (entry: ModelPickerEntry): string =>
-    scrubPopupText(
-      [entry.displayName, entry.alias, entry.provider + '/' + entry.modelId]
-        .filter((part) => part !== undefined)
-        .join(' '),
-    );
-  const usable = entries.filter((entry) => entry.available);
-  const unusable = entries.filter((entry) => !entry.available);
-  const rows: PopupListRow[] = usable.map((entry) => ({
-    id: modelRowId(entry),
-    label: scrubPopupText(entry.alias ?? entry.modelId),
-    detail: rowFacts(entry, entry === marked, providerName).join(' · '),
-    // A model is also found by the name its provider gives it (`Sonnet 4.6`), which the row does not draw.
-    match: search(entry),
-    exactMatch: scrubPopupText(entry.provider + '/' + entry.modelId),
-  }));
+  // Scrub each distinct input leaf once. Different providers often serve
+  // the same upstream IDs and expose identical controls and rates.
+  const labels = new Map<string, string>();
+  const scrub = (value: string) => {
+    let label = labels.get(value);
+    if (label === undefined) {
+      label = scrubPopupText(value);
+      labels.set(value, label);
+    }
+    return label;
+  };
+  const names = new Map<string, string>();
+  const nameOf = (provider: string) => {
+    let name = names.get(provider);
+    if (name === undefined) {
+      name = providerName(provider);
+      names.set(provider, name);
+    }
+    return name;
+  };
+  const prepare = (entry: ModelPickerEntry): PopupListRow => {
+    const name = nameOf(entry.provider);
+    const isCurrent = entry === marked;
+    const cached = preparedRows.get(entry);
+    if (cached?.name === name && cached.current === isCurrent && cached.inspection === inspection)
+      return cached.row;
+    const reason = entry.available ? undefined : unavailableModelReason(entry, nameOf, scrub);
+    const reference = scrub(entry.provider) + '/' + scrub(entry.modelId);
+    const row: PopupListRow = {
+      id: modelRowId(entry),
+      label: scrub(entry.alias ?? entry.modelId),
+      detail:
+        inspection && reason !== undefined
+          ? reason
+          : rowFacts(entry, isCurrent, nameOf, scrub).join(' · '),
+      match: [
+        scrub(entry.displayName),
+        reference,
+        scrub(name),
+        entry.routeId === undefined ? '' : scrub(entry.routeId),
+      ].join(' '),
+      exactMatch: reference,
+      ...(reason === undefined
+        ? {}
+        : { enabled: inspection, reason: (isCurrent ? 'current · ' : '') + reason }),
+    };
+    preparedRows.set(entry, { name, current: isCurrent, inspection, row });
+    return row;
+  };
+  const rows: PopupListRow[] = [];
+  const unusable: PopupListRow[] = [];
+  for (const entry of entries) (entry.available ? rows : unusable).push(prepare(entry));
   // Pinned: the row that refreshes the list stays reachable while a filter is typed (it was `Ctrl+R` on the picker this popup replaced).
   rows.push({
     id: MODELS_REFRESH_ROW,
@@ -318,21 +373,7 @@ export function modelRows(
       section: true,
       enabled: false,
     });
-  for (const entry of unusable) {
-    const isCurrent = entry === marked;
-    rows.push({
-      id: modelRowId(entry),
-      label: scrubPopupText(entry.alias ?? entry.modelId),
-      // The facts stay on the row for the filter (a provider's name finds its models), and the reason is what is drawn.
-      detail: inspection
-        ? unavailableModelReason(entry, providerName)
-        : rowFacts(entry, isCurrent, providerName).join(' · '),
-      match: search(entry),
-      exactMatch: scrubPopupText(entry.provider + '/' + entry.modelId),
-      enabled: inspection,
-      reason: `${isCurrent ? 'current · ' : ''}${unavailableModelReason(entry, providerName)}`,
-    });
-  }
+  for (const row of unusable) rows.push(row);
   return rows;
 }
 
@@ -448,6 +489,12 @@ export function modelsListContent(
   if (preferenceView !== undefined) {
     const refresh = rows.findIndex(({ id }) => id === MODELS_REFRESH_ROW);
     if (refresh >= 0) rows.push(...rows.splice(refresh, 1));
+    if (preferenceView === 'Models')
+      rows.push({
+        id: MODELS_TOOLS_ROW,
+        label: 'Show all models with tools',
+        pinned: true,
+      });
     rows.push(
       {
         id: MODELS_VIEW_ROW,

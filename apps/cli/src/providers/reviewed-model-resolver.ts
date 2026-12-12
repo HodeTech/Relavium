@@ -42,10 +42,8 @@ import { CatalogWireError } from '../engine/signed-catalog/wire-json.js';
 import { CLI_VERSION } from '../version.js';
 import { globalConfigDir } from '../config/paths.js';
 import type { RefreshProviderResult } from '../engine/model-refresh.js';
-import {
-  prepareReviewedProviderRegistry,
-  readLocalConnectionInventory,
-} from './connection-inventory.js';
+import { prepareReviewedProviderRegistry, reviewedAccountTargets } from './connection-inventory.js';
+import { reviewedInventory } from './reviewed-inventory.js';
 import { MAX_CONCURRENT_ACCOUNT_CHECKS } from './route-discovery.js';
 import { refreshReviewedProviderModels } from './reviewed-model-refresh.js';
 import { reviewedModelEffortTiers } from './route-adapter.js';
@@ -555,22 +553,28 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     const preparation = prepareReviewedProviderRegistry(db);
     if (preparation !== undefined) await preparation;
     signal.throwIfAborted();
-    const routes = readLocalConnectionInventory(db, now(), directory).flatMap((connection) =>
-      connection.routes
-        .filter(
-          ({ state, access, requiresKey, canDiscoverWithPolicy }) =>
-            state === 'reviewed' &&
-            (access !== undefined || (!requiresKey && canDiscoverWithPolicy)),
-        )
-        .map(({ id }) => ({ provider: connection.name, route: id })),
-    );
-    if (routes.length === 0) return [];
+    const checkedAt = now();
+    const targets = reviewedAccountTargets(db, checkedAt, directory);
+    if (targets.length === 0) return [];
     const cacheFailure = { status: 'failed', error: 'Could not save the account check.' } as const;
+    let routes: { provider: string; route: string }[];
     try {
-      createProviderObservationStore(db).assertAvailable();
+      const observations = createProviderObservationStore(db);
+      observations.assertAvailable();
+      const headers = observations.headers(
+        staleOnly ? targets.flatMap(({ key }) => (key === undefined ? [] : [key])) : [],
+      );
+      routes = targets.flatMap(({ provider, route, key }) => {
+        const prior = key === undefined ? undefined : headers.get(key);
+        return prior !== undefined &&
+          checkedAt >= prior.checkedAt &&
+          checkedAt - prior.checkedAt < 24 * 60 * 60 * 1000
+          ? []
+          : [{ provider, route }];
+      });
     } catch (error) {
       if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
-        return routes.map((target) => ({ ...target, ...cacheFailure }));
+        return targets.map(({ provider, route }) => ({ provider, route, ...cacheFailure }));
       throw error;
     }
     const refresh = async (
@@ -581,24 +585,14 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         const connection = openReviewedRoute(options, directory, provider, route, 'discover', now);
         if (connection.credentialSource === 'environment')
           return { ...target, status: 'skipped-no-key' };
-        if (staleOnly) {
-          const checkedAt = now();
-          const prior = createProviderObservationStore(db).header(
-            projectRouteInspection(connection),
-          );
-          if (
-            prior !== undefined &&
-            checkedAt >= prior.checkedAt &&
-            checkedAt - prior.checkedAt < 24 * 60 * 60 * 1000
-          )
-            return undefined;
-        }
         const { result, superseded } = await refreshReviewedProviderModels(
           db,
           connection,
           now,
           signal,
           work,
+          undefined,
+          false,
         );
         signal.throwIfAborted();
         if (superseded) return { ...target, status: 'superseded' };
@@ -635,6 +629,10 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
   };
   return Object.assign(resolve, {
     inspectRoute,
+    inspectInventory: (db: Db) =>
+      options.bindingPolicy === undefined && catalogChannelProfile('stable') === undefined
+        ? reviewedInventory(db, directory)
+        : undefined,
     inspectDiscovery,
     inspectEffort,
     inspectTools,

@@ -16,6 +16,10 @@ import type { ReviewedModelDeployment } from '@relavium/shared/provider-definiti
 
 export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly routeId?: string;
+  /** Host-only recipient revision. Not a dispatch capability or credential reference. */
+  readonly connectionRevision?: string;
+  readonly protocol?: string;
+  readonly rateRevision?: string;
   readonly catalogRouteId?: string;
   /** Current built-in transport, independent of the published deployment. */
   readonly nativeApi?: string;

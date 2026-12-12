@@ -194,24 +194,32 @@ describe('retained catalog credential changes', () => {
         resolver: f.resolver,
       };
       await expect(runProviderCommand({ action, name: 'openai' }, deps)).rejects.toThrow();
-      expect(beforeWrite).toHaveBeenCalledOnce();
+      expect(beforeWrite).toHaveBeenCalledTimes(action === 'set-key' ? 2 : 1);
       expect(
         f.catalogStore.publishKeychainDiscovery(f.provider.id, 1, pending, [], 1000),
       ).toBeUndefined();
       expect(f.catalogStore.startKeychainDiscovery(f.provider.id, 1)).toBeUndefined();
-      expect(f.keychain.get('openai:default')).toBe(action === 'set-key' ? second : null);
-      // Simulate an OS account present after an interrupted removal.
-      f.keychain.set('openai:default', second);
+      expect(f.keychain.get('openai:default')).toBe(action === 'set-key' ? first : null);
+      if (action === 'set-key') {
+        expect(f.providerStore.get('openai')?.nativeBindingRevision).toBe(2);
+        expect(f.makePort().load().refreshedAt).toBeUndefined();
+      } else {
+        // Simulate an OS account present after an interrupted removal.
+        f.keychain.set('openai:default', second);
+        const reopened = f.makePort();
+        expect(reopened.load().refreshedAt).toBeUndefined();
+        expect((await reopened.refreshIfStale())?.providers).toContainEqual(
+          expect.objectContaining({ provider: 'openai', invocationCount: 2 }),
+        );
+        expect(reopened.load().refreshedAt).toBe(1000);
+        expect(f.makePort().load().refreshedAt).toBeUndefined();
+      }
       const reopened = f.makePort();
-      expect(reopened.load().refreshedAt).toBeUndefined();
-      expect((await reopened.refreshIfStale())?.providers).toContainEqual(
-        expect.objectContaining({ provider: 'openai', invocationCount: 2 }),
-      );
-      expect(reopened.load().refreshedAt).toBe(1000);
-      expect(f.makePort().load().refreshedAt).toBeUndefined();
       client.sqlite.exec('DROP TRIGGER fail_registry');
       await runProviderCommand({ action: 'set-key', name: 'openai' }, deps);
-      expect(f.providerStore.get('openai')?.nativeBindingRevision).toBe(2);
+      expect(f.providerStore.get('openai')?.nativeBindingRevision).toBe(
+        action === 'set-key' ? 3 : 2,
+      );
       await reopened.refreshIfStale();
       expect(f.makePort().load().refreshedAt).toBe(1000);
     },

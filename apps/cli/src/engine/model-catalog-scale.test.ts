@@ -1,8 +1,11 @@
 import { createClient, runMigrations } from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import type { ReviewedRouteInspection } from '../providers/reviewed-model-resolver.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
+import { fakeModels, modelsRig, settleWork } from '../popups/models.test-support.js';
+import { popupBody } from '../popups/frame-model.js';
+import { currentStep, visibleRows } from '../popups/popup-reducer.js';
 import { createModelCatalogPort } from './model-catalog-port.js';
 
 // Keep the workload identical on each revision. The local benchmark expands the
@@ -17,17 +20,25 @@ it(
       const now = () => Date.UTC(2026, 11, 12, 9);
       const drafts = createProviderDraftStore(client.db, now);
       const approved = new Map<string, ReviewedRouteInspection>();
+      let keyChecks = 0;
+      let inspections = 0;
       const port = createModelCatalogPort({
         db: client.db,
         now,
         uuid: () => 'unused',
         providers: {
-          hasKey: () => false,
+          hasKey: () => {
+            keyChecks++;
+            return false;
+          },
           keyFor: () => {
             throw new Error('Unexpected credential lookup');
           },
           resolveProvider: () => undefined,
-          inspectReviewedRoute: (id) => approved.get(id),
+          inspectReviewedRoute: (id) => {
+            inspections++;
+            return approved.get(id);
+          },
         },
       });
       const expected = new Set<string>();
@@ -68,6 +79,105 @@ it(
         );
         return read();
       }
+      async function measurePicker(label: string, provider: string) {
+        if (dense) globalThis.gc?.();
+        const baseline = process.memoryUsage();
+        const reference = provider + '/Model/32';
+        const times = {
+          open: new Array<number>(),
+          paste: new Array<number>(),
+          type: new Array<number>(),
+          rss: new Array<number>(),
+          heap: new Array<number>(),
+        };
+        for (let trial = dense ? -3 : 0; trial < (dense ? 30 : 1); trial++) {
+          const fake = fakeModels({ current: 'Model/0', provider });
+          const rig = modelsRig({
+            ...fake.member,
+            load: port.load,
+            changePreference: port.changePreference,
+            now,
+          });
+          const paint = () => {
+            const frame = rig.host.getSnapshot().frame;
+            if (frame === undefined) throw new Error('Picker did not open');
+            const { state } = currentStep(frame);
+            const body = popupBody(state.content, state, {
+              innerWidth: 66,
+              listRows: 10,
+              bodyRows: 16,
+            });
+            const row = visibleRows(state)[state.selected];
+            if (row === undefined || !body.lines.some((line) => line.text.includes(row.label)))
+              throw new Error('Missing highlighted result');
+            return row;
+          };
+          const statements = dense && trial !== -3 ? undefined : vi.spyOn(client.sqlite, 'prepare');
+          const begin = performance.now();
+          rig.open();
+          const initial = paint();
+          const opened = performance.now();
+          rig.settle();
+          const reads = statements?.mock.calls.length;
+          const checked = keyChecks;
+          const inspected = inspections;
+          const start = performance.now();
+          rig.host.paste(reference.slice(0, -1));
+          paint();
+          const pasted = performance.now();
+          rig.press('2');
+          const chosen = paint();
+          const finished = performance.now();
+          expect(statements?.mock.calls.length).toBe(reads);
+          statements?.mockRestore();
+          expect(keyChecks).toBe(checked);
+          expect(inspections).toBe(inspected);
+          expect(initial?.exactMatch).toBe(provider + '/Model/0');
+          expect(chosen?.exactMatch).toBe(reference);
+          rig.host.dispose();
+          await settleWork();
+          if (dense && trial === -3)
+            process.stdout.write(
+              JSON.stringify({
+                name: label + '-first-render',
+                ms: opened - begin,
+                statements: reads,
+              }) + '\n',
+            );
+          if (trial >= 0) {
+            times.open.push(opened - begin);
+            times.paste.push(pasted - start);
+            times.type.push(finished - pasted);
+            const usage = process.memoryUsage();
+            times.rss.push(usage.rss / 1048576);
+            times.heap.push(usage.heapUsed / 1048576);
+          }
+        }
+        if (dense && globalThis.gc) {
+          globalThis.gc();
+          const usage = process.memoryUsage();
+          process.stdout.write(
+            JSON.stringify({
+              name: label + '-retained',
+              heapMiB: (usage.heapUsed - baseline.heapUsed) / 1048576,
+              rssMiB: (usage.rss - baseline.rss) / 1048576,
+            }) + '\n',
+          );
+        }
+        if (dense)
+          for (const [operation, timings] of Object.entries(times)) {
+            timings.sort((a, b) => a - b);
+            process.stdout.write(
+              JSON.stringify({
+                name: label + '-' + operation,
+                unit: ['heap', 'rss'].includes(operation) ? 'MiB' : 'ms',
+                p50: timings[14],
+                p95: timings[28],
+                max: timings.at(-1),
+              }) + '\n',
+            );
+          }
+      }
       expect(sample('draft-connected', () => port.load('connected').entries)).toHaveLength(0);
       const all = sample('draft-all', () => port.load().entries);
       expect(all.filter((entry) => entry.provider.startsWith('fixture-'))).toHaveLength(
@@ -99,8 +209,10 @@ it(
           routeId: 'default',
           bindingRevision: 1,
         });
+        if (approved.size === 1) await measurePicker('sparse', provider);
       }
       expect(sample('approved-list', () => drafts.list('approved'))).toHaveLength(count);
+      await measurePicker('approved', 'fixture-' + (count - 1));
       const rows = sample('approved-connected', () => port.load('connected').entries);
       expect(rows).toHaveLength(expected.size);
       expect(new Set(rows.map((entry) => entry.provider + '/' + entry.modelId))).toEqual(expected);

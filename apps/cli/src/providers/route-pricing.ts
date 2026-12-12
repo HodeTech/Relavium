@@ -3,15 +3,31 @@ import type { RoutePriceRecord } from '@relavium/shared/route-price';
 
 import type { AdmittedProviderRoute } from './approved-route.js';
 
-export function approvedPriceScope(
-  connection: AdmittedProviderRoute,
-  model: string,
-): RoutePriceScope {
+/** Read-only pricing needs facts, never the credential, sender or dispatch authority. */
+export type RoutePricingFacts = Pick<
+  AdmittedProviderRoute,
+  | 'providerUuid'
+  | 'route'
+  | 'routeKey'
+  | 'approvalRevision'
+  | 'keyBindingRevision'
+  | 'operation'
+  | 'catalogManaged'
+  | 'credentialSource'
+  | 'definition'
+  | 'definitionSha256'
+  | 'policyAuthority'
+>;
+
+export function approvedPriceScope(connection: RoutePricingFacts, model: string): RoutePriceScope {
+  return { ...routePriceScope(connection), model };
+}
+
+export function routePriceScope(connection: RoutePricingFacts): Omit<RoutePriceScope, 'model'> {
   return {
     providerUuid: connection.providerUuid,
     provider: connection.route.provider,
     route: connection.route.route,
-    model,
     routeKey: connection.routeKey,
     approvalRevision: connection.approvalRevision,
     bindingRevision: connection.keyBindingRevision ?? 0,
@@ -20,7 +36,7 @@ export function approvedPriceScope(
 
 /** The reviewed billing class and native account policy bound the otherwise valid rate file. */
 export function routeRateUnitMatches(
-  connection: AdmittedProviderRoute,
+  connection: RoutePricingFacts,
   price: RoutePriceRecord,
 ): boolean {
   const billing = connection.definition.billing;

@@ -1,4 +1,5 @@
 import { BuiltInProviderIdSchema } from '@relavium/llm';
+import { deploymentIndex } from '../engine/deployment-index.js';
 import { nativeApiFacts, readInstalledModelRoster } from '../engine/published-model-roster.js';
 import {
   parseQualifiedModelReference,
@@ -116,12 +117,13 @@ export async function modelExplainCommand(
   const roster = readInstalledModelRoster(directory, Date.now());
   const publication = roster.definitions.find(({ id }) => id === reference.provider);
   if (roster.catalogProviderIds.has(reference.provider)) {
-    const matches =
-      publication?.models?.filter(
-        (model) =>
-          model.id === reference.model &&
-          (route === undefined || (model.route ?? 'default') === route),
-      ) ?? [];
+    const variants =
+      publication === undefined
+        ? undefined
+        : deploymentIndex(publication).byModel.get(reference.model);
+    const matches = [...(variants?.values() ?? [])].filter(
+      (model) => route === undefined || (model.route ?? 'default') === route,
+    );
     if (matches.length > 1) {
       const routes = matches.map((model) => model.route ?? 'default').sort();
       return refuse(
@@ -193,9 +195,8 @@ export async function modelExplainCommand(
       'model_not_found',
       'No current published model has this exact provider and ID.',
     );
-  const models = (draft.definition.models ?? []).filter(({ id }) => id === reference.model);
-  const declared = new Map(models.map((model) => [model.route ?? 'default', model]));
-  const routes = [...declared.keys()].sort();
+  const declared = deploymentIndex(draft.definition).byModel.get(reference.model);
+  const routes = [...(declared?.keys() ?? [])].sort();
   if (routes.length === 0)
     return refuse(
       ctx,
@@ -209,7 +210,7 @@ export async function modelExplainCommand(
       'Select one model route with --route. Available routes: ' + routes.join(', ') + '.',
       { routes },
     );
-  const model = declared.get(route ?? routes[0] ?? 'default');
+  const model = declared?.get(route ?? routes[0] ?? 'default');
   if (model === undefined)
     return refuse(ctx, 'model_route_not_found', 'Available routes: ' + routes.join(', ') + '.', {
       routes,

@@ -501,7 +501,9 @@ describe('createModelRefreshService', () => {
     });
     const { svc, providerStore } = service(resolver, ['openai']);
     const first = svc.refresh();
-    const second = svc.refresh();
+    // Different service owners cannot share the invocation. Same-service
+    // requests for the same binding are tested separately below.
+    const second = service(resolver, ['openai']).svc.refresh();
     complete([listing('model-a')]);
 
     expect((await first).providers).toMatchObject([{ provider: 'openai', status: 'refreshed' }]);
@@ -512,6 +514,36 @@ describe('createModelRefreshService', () => {
     expect((await svc.refresh()).providers).toMatchObject([
       { provider: 'openai', status: 'refreshed', updated: 1 },
     ]);
+  });
+
+  it('joins one model listing and lets one caller leave without cancelling another', async () => {
+    let finish: (rows: ModelListing[]) => void = () => undefined;
+    let calls = 0;
+    const { svc } = service(
+      stubResolver({
+        adapters: {
+          openai: stubProvider('openai', (_key, signal) => {
+            calls++;
+            return new Promise((resolve) => {
+              finish = (rows) => {
+                expect(signal?.aborted).toBe(false);
+                resolve(rows);
+              };
+            });
+          }),
+        },
+        keys: { openai: SECRET_KEY },
+      }),
+      ['openai'],
+    );
+    const caller = new AbortController();
+    const first = svc.refresh({ signal: caller.signal });
+    const second = svc.refresh();
+    caller.abort();
+    await expect(first).rejects.toBe(caller.signal.reason);
+    expect(calls).toBe(1);
+    finish([listing('model-a')]);
+    await expect(second).resolves.toMatchObject({ providers: [{ status: 'refreshed', added: 1 }] });
   });
 
   it('reports added / updated / deactivated across two refreshes', async () => {

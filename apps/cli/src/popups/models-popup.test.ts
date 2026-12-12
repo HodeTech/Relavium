@@ -27,6 +27,8 @@ import {
   catalogHeading,
   choiceOf,
   currentProviderOf,
+  currentModelEntry,
+  modelRowId,
   dataLeavesWarning,
   defaultModelAnnouncement,
   formatContextWindow,
@@ -748,4 +750,28 @@ describe('the one scrub holds every sink of the popup (a catalog, a provider and
     ).lines)
       expect(line.text).not.toContain('\u001b');
   });
+});
+
+it('keeps a native favorite, alias and visibility on its real default beside a namesake route', () => {
+  const base = model('same', 'openai');
+  const native = {
+    ...base,
+    catalogRouteId: 'published',
+    nativeApi: 'responses',
+    favorite: true,
+    hidden: true,
+    alias: 'mine',
+  };
+  const named = {
+    ...base,
+    routeId: 'published',
+    deployment: { route: 'published', provider: 'openai', model: 'same', routeKey: 'another' },
+  };
+  expect(modelRowId(native)).toEqual(modelRowId({ ...base, routeId: 'default' }));
+  expect(modelRowId(named)).not.toEqual(modelRowId(native));
+  expect(currentModelEntry([named, native], 'same', 'openai')).toBe(native);
+  expect(currentModelEntry([named, native], 'same', 'openai', named.deployment)).toBe(named);
+  expect(
+    modelRows([named, native], 'same', NAME, 'openai').filter((row) => row.label === 'mine'),
+  ).toHaveLength(1);
 });

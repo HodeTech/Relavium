@@ -66,15 +66,22 @@ export function restoreRunRouteExposure(db: Db, runId: string, sequence: number)
 export function assertNoRunRouteRedispatch(
   db: Db,
   runId: string,
-  checkpoint: Pick<CheckpointState, 'nodeStates' | 'providerManagedDispatches'>,
+  checkpoint: Pick<
+    CheckpointState,
+    'nodeStates' | 'providerManagedDispatches' | 'unresolvedDispatches'
+  > &
+    Partial<Pick<CheckpointState, 'pendingMediaJobs'>>,
 ): void {
   const store = createRouteSpendStore(db);
   const nodes = [
     ...store.readPossiblyDispatchedRunNodes(spendOwnerSha256({ kind: 'run', id: runId })),
     ...(checkpoint.providerManagedDispatches ?? []),
+    ...(checkpoint.unresolvedDispatches ?? []),
   ];
   if (
     nodes.some((id) => {
+      // A durable job permits a status read. The engine will restore its original handle.
+      if (checkpoint.pendingMediaJobs?.some((job) => job.nodeId === id)) return false;
       const status = id === null ? undefined : checkpoint.nodeStates.get(id)?.status;
       return status === undefined || status === 'paused';
     })
