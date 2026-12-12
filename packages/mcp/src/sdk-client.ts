@@ -16,15 +16,17 @@ import type { SdkTransportOwner } from './sdk-work.js';
 export class OwnedSdkClient extends Client {
   readonly #owner: SdkTransportOwner;
   #toolListRevision = 0;
+  #transportClosed = false;
   toolListInvalidation: (() => void) | undefined;
 
   constructor(info: Implementation, owner: SdkTransportOwner) {
     super(info, { capabilities: {} });
     this.#owner = owner;
-    this.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-      this.#toolListRevision += 1;
-      this.toolListInvalidation?.();
-    });
+    this.setNotificationHandler(ToolListChangedNotificationSchema, () => this.#invalidateTools());
+    this.onclose = () => {
+      this.#transportClosed = true;
+      if (!this.#owner.retired) this.#invalidateTools();
+    };
     // The same SDK MethodNotFound response, through its public fallback handler, gives
     // unsupported requests an observable handler lifetime instead of an unowned callback.
     this.fallbackRequestHandler = (_request, extra) =>
@@ -35,6 +37,20 @@ export class OwnedSdkClient extends Client {
 
   get toolListRevision(): number {
     return this.#toolListRevision;
+  }
+
+  get transportClosed(): boolean {
+    return this.#transportClosed;
+  }
+
+  observeToolCallFailure(error: unknown): void {
+    if (error instanceof McpError && error.code === Number(ErrorCode.InvalidParams))
+      this.#invalidateTools();
+  }
+
+  #invalidateTools(): void {
+    this.#toolListRevision += 1;
+    this.toolListInvalidation?.();
   }
 
   override setRequestHandler<T extends AnyObjectSchema>(

@@ -293,6 +293,7 @@ export function modelRows(
     detail: rowFacts(entry, entry === marked, providerName).join(' · '),
     // A model is also found by the name its provider gives it (`Sonnet 4.6`), which the row does not draw.
     match: search(entry),
+    exactMatch: scrubPopupText(entry.provider + '/' + entry.modelId),
   }));
   // Pinned: the row that refreshes the list stays reachable while a filter is typed (it was `Ctrl+R` on the picker this popup replaced).
   rows.push({
@@ -314,8 +315,11 @@ export function modelRows(
       id: modelRowId(entry),
       label: scrubPopupText(entry.alias ?? entry.modelId),
       // The facts stay on the row for the filter (a provider's name finds its models), and the reason is what is drawn.
-      detail: rowFacts(entry, isCurrent, providerName).join(' · '),
+      detail: inspection
+        ? unavailableModelReason(entry, providerName)
+        : rowFacts(entry, isCurrent, providerName).join(' · '),
       match: search(entry),
+      exactMatch: scrubPopupText(entry.provider + '/' + entry.modelId),
       enabled: inspection,
       reason: `${isCurrent ? 'current · ' : ''}${unavailableModelReason(entry, providerName)}`,
     });

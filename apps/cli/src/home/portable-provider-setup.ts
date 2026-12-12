@@ -1057,7 +1057,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       return undefined;
     }
     const { draft, approval } = snapshot;
-    const review = prepareProviderRouteReview(draft.definition, route, true);
+    const review = prepareProviderRouteReview(
+      draft.definition,
+      route,
+      true,
+      draft.catalogManaged ? 'Published catalog' : 'Operator definition',
+    );
     if (review === undefined || review.destination === 'private') {
       ui.flow.note(
         'Choose a public HTTPS or loopback route. Private routes require an operator policy.',
@@ -1120,7 +1125,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       });
       if (choice !== 'continue') {
         if (setup && !ui.signal.aborted)
-          ui.flow.note('Setup paused. Resume it from Manage saved connections.');
+          ui.flow.note('Setup paused. Select the draft under Needs attention to resume.');
         return undefined;
       }
     }
@@ -2284,7 +2289,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       if (provider === undefined) return undefined;
       if ((await reviewRoute(provider, 'default', ui)) === undefined) {
         if (!ui.signal.aborted)
-          ui.flow.note('Local setup saved as a draft. Continue from Manage saved connections.');
+          ui.flow.note(
+            'Local setup saved as a draft. Select it under Needs attention to continue.',
+          );
         return undefined;
       }
       return chooseDefault(provider, 'default', ui);

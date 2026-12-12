@@ -172,7 +172,7 @@ export function readReviewedModelChoices(
           model.capabilities?.reasoning,
           declared?.capabilities?.reasoning,
         );
-        const vision = capability(model.capabilities?.vision, declared?.capabilities?.vision);
+        const vision = false; // Governed portable routes currently admit text requests.
         const features = (['reasoning', 'tools', 'vision'] as const).filter(
           (id) => ({ reasoning, tools, vision })[id] === true,
         );

@@ -1962,6 +1962,7 @@ async function chatResumeCommandBody(
         uuid,
         transcriptBoundFor(chatAltActive(deps, config.altScreen)),
         restored,
+        loaded.session,
         true,
       ));
       askPort.bind(store);
@@ -4996,6 +4997,7 @@ function seedResumedWiring(
    *  full-screen viewport (F1). Both callers pass the resolved one. */
   transcriptBound: TranscriptBound,
   carriedTranscript: readonly TranscriptEntry[],
+  observed: AgentSessionRecord,
   initialRestore = false,
 ): { store: ChatStoreController; persister: SessionPersister } {
   const costs = opened.store.loadSessionCostBreakdown(resumed.sessionId);
@@ -5024,6 +5026,7 @@ function seedResumedWiring(
       ...sessionWriterFor(opened, resumed.sessionId, {
         spend: resumed.resumeState,
         nextSequence: resumed.nextSequenceNumber,
+        observed,
       }),
       attachUsageWriter: resumed.attachUsageWriter,
       governor: resumed.governor,
@@ -5140,7 +5143,11 @@ async function buildReseatWiring(
   const record: AgentSessionRecord = {
     ...loaded.session,
     agentSnapshot: newAgent,
-    context: { ...loaded.session.context, modelDeployment: target.deployment },
+    context: {
+      ...loaded.session.context,
+      modelDeployment: target.deployment,
+      fallbackDestinations: undefined,
+    },
   };
   if (record.context.workingDir !== deps.global.cwd)
     start = deps.startingModes.resolve(record.context.workingDir);
@@ -5225,6 +5232,7 @@ async function buildReseatWiring(
       deps.uuid,
       transcriptBoundFor(chatAltActive(deps, deps.altScreen)),
       carriedTranscript,
+      loaded.session,
     );
   } catch (err) {
     // Acquire-then-guard: the resumed session's MCP children are already spawned — reclaim them before the failure

@@ -412,12 +412,12 @@ Shows the currently active/paused runs (from `runs` + `step_executions`) and eac
 The live model catalog (2.5.G, [ADR-0064](../../decisions/0064-live-model-catalog.md)). The catalog is a **local cache** in `history.db` (`model_catalog`) that records which model ids each connected provider key can currently reach; the static registry ([pricing.ts](../../../packages/llm/src/pricing.ts)) stays the pricing authority, so the cache holds **no price** and **no API key**.
 
 ```bash
-relavium models              # list the cached catalog
+relavium models              # list published and reviewed models
 relavium models refresh      # force a live re-fetch of every connected provider
 relavium models pricing my-custom-model --provider openai --input 3 --output 9   # hand-enter a price
 ```
 
-- **`relavium models`** (no subcommand) lists the cached catalog (read-only). On the **very first run** — when the cache is empty — it does one minimal **blocking** refresh, then lists; an empty result stays a clean exit `0` (an empty catalog is not a fault, like `relavium list`). Human output is one line per model (`<modelId>  <provider>  ctx=<n>  [<source>]`).
+- **`relavium models`** (no subcommand) lists the published roster and locally reviewed models. Account observations qualify availability for reviewed routes. Listing does not trigger an account refresh, including on first use. Human output shows one line per model.
 - **`relavium models refresh`** re-fetches **two axes**, because *"refresh what I know about models"* is one intent, not two ([ADR-0071](../../decisions/0071-models-dev-as-the-model-metadata-source.md) §4a): the **provider lists** say which models a key can reach, and the **catalog** says what they cost and which reasoning tiers they take. `--providers` and `--catalog` address one axis each; neither flag (or both) means both.
 
   The provider half is **per-provider isolated**: one provider's failure (bad key, network, endpoint drift) or a provider without a list endpoint **never** fails the whole command — that provider is reported `failed` / `skipped` and the others still refresh. A per-provider failure is therefore **not** a command failure (exit `0` with the report). An explicit `--providers` refresh with **zero** providers connected (no key at all) is a clean exit `2` naming how to add a key, because nothing could be fetched.
@@ -429,7 +429,7 @@ relavium models pricing my-custom-model --provider openai --input 3 --output 9  
 - **In the Home.** The Home's `/pricing` ([home.md](home.md#import-and-pricing-the-homes-forms-for-two-shell-commands-mvp-8-step-5-2026-11-23)) is a form over the same core: it offers **set a price** and **clear the override**, asks the model (the catalog `/models` lists, or an id you type and a registered provider) and one prompt per price flag above (an empty answer leaves that price unset), shows exactly what will be recorded and that it is the operator's own override, and records it only on `Ctrl+Y`. The pairing rule and every ceiling above are the core's, so the form and the shell refuse the same invocations. `models pricing` on the shell is unchanged: the same flags, output and exit codes.
 - **Security.** A provider key is read only to make the live request (over the bounded, abortable, secret-free `listModels` seam) and is **never** logged, persisted (the cache holds no key), or placed in the report / `--json` payload / any error message. A failing provider surfaces only the seam's already-redacted message (or a generic `refresh failed`), never a raw cause. `models pricing` writes only a model id + provider + integer prices — no key, ever.
 - **`--json`** ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)) emits **one NDJSON record per line**, stdout-pure, key-free:
-  - `relavium models --json` — one record per model: `{ provider, modelId, displayName, contextWindowTokens, maxOutputTokens, source, lastRefreshedAt, deprecationDate }` (`null` for an absent optional; `source` ∈ `static | live | user`; `lastRefreshedAt` is epoch-ms).
+  - `relavium models --json` — one record per model: `{ provider, modelId, displayName, contextWindowTokens, maxOutputTokens, source, lastRefreshedAt, deprecationDate }` (`null` for absent limits and dates, and epoch milliseconds for an observed `lastRefreshedAt`). The published built-in roster uses `source: 'static'`. Reviewed routes use `source: 'published-catalog'` or `'operator-definition'` and add `route`, availability `status` and `accountListing` when known.
   - `relavium models refresh --json` — the **two axes** each emit their own record (§4a). A per-**provider** record: `{ provider, status, added, updated, deactivated, error }`, where `status` ∈ `refreshed | skipped-no-key | skipped-unsupported | failed`, the three counts are the model ids added / refreshed-in-place / soft-deactivated (`null` unless `status` is `refreshed`), and `error` is a short, secret-free reason (`null` unless `failed`). And, when the catalog axis ran, exactly one **catalog** record: `{ source, status, models, added, reason? }` — `source` is always the literal `'catalog'`; `status` ∈ `refreshed | failed`; `models` is the total the refreshed catalog describes and `added` the count the shipped snapshot did **not** carry (both `0` on a failure — the snapshot still answers); `reason` is present **only** on `failed` and is a short, secret-free sentence (never a raw fetch error, which can carry a URL).
   - `relavium models pricing --json` — one record: `{ model, provider, source, inputCostPerMtokMicrocents, outputCostPerMtokMicrocents, cachedInputCostPerMtokMicrocents, mediaImageCostMicrocents, mediaAudioCostMicrocents, mediaVideoCostMicrocents, overriddenCatalogPrice }` (the stored integer micro-cents; `source` is always `user`). A field is **omitted** when that flag was not given — the columns were preserved, not written, and reporting a `0` would claim a price nobody set. `overriddenCatalogPrice` is `null` when the catalog does not price the model.
 
@@ -2114,7 +2114,9 @@ Account checks and runtime qualification follow in connection activation.
 Legacy invocations keep field keys, nullability and record order. In
 particular `provider list --json` retains one record per provider with
 `name`, `baseUrl`, `keySet`, `verified` and `verifyDetail`. A local list
-leaves both verification fields null. `models refresh --json` emits
+leaves both verification fields null. Reviewed connections add custody
+metadata from the current physical registry. Key and cleanup facts are null
+when that registry could not be checked. `models refresh --json` emits
 `{ provider, status, added, updated, deactivated, error }` per native provider,
 and includes `route` for each reviewed connection. A reviewed account check
 reports its status with null change counts. Provider records come

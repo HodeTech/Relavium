@@ -75,8 +75,8 @@ function observationKey(key: ProviderObservationKey) {
   );
 }
 
-/** Lookup one exact model in the same snapshot as route and credential authority. */
-export function readProviderModelObservation(
+/** Check a complete listing and one exact model in the same snapshot. */
+export function readCompleteProviderModelObservation(
   tx: TxDb,
   key: ProviderObservationKey,
   modelId: string,
@@ -88,9 +88,22 @@ export function readProviderModelObservation(
     .from(providerModelObservations)
     .where(and(observationKey(key), eq(providerModelObservations.modelId, modelId)))
     .get();
-  return row === undefined
+  return {
+    refresh,
+    model: row === undefined ? undefined : decodeObservation(row.modelId, row.observationJson),
+  };
+}
+
+/** Lookup one exact listed model in the same snapshot as route and credential authority. */
+export function readProviderModelObservation(
+  tx: TxDb,
+  key: ProviderObservationKey,
+  modelId: string,
+) {
+  const observation = readCompleteProviderModelObservation(tx, key, modelId);
+  return observation?.model === undefined
     ? undefined
-    : { refresh, model: decodeObservation(row.modelId, row.observationJson) };
+    : { refresh: observation.refresh, model: observation.model };
 }
 
 export function createProviderObservationStore(db: Db) {

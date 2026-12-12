@@ -188,7 +188,20 @@ export function createModelCatalogPort(params: {
       return preferences.change(keyOf(entry), patch);
     },
     refreshIfStale: (popupSignal) =>
-      retain(() => refreshService.refreshIfStale({ signal: refreshSignal(popupSignal) })),
+      retain(async () => {
+        const signal = refreshSignal(popupSignal);
+        const native = await refreshService.refreshIfStale({ signal });
+        if (signal.aborted) return native;
+        const reviewed = await params.providers.refreshReviewedModels?.(
+          params.db,
+          params.now,
+          signal,
+          workOwner?.work,
+          true,
+        );
+        if (reviewed === undefined || reviewed.length === 0) return native;
+        return { providers: [...(native?.providers ?? []), ...reviewed] };
+      }),
     refreshNative: (provider, signal) =>
       retain(() =>
         refreshService.refresh({ providers: [provider], signal: refreshSignal(signal) }),

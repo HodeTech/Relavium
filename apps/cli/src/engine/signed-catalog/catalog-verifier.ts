@@ -91,6 +91,7 @@ export interface VerificationPolicy {
 
 export interface VerifiedCatalogManifest {
   readonly envelope: JsonRecord;
+  readonly admittedSigners: ReadonlySet<string>;
   readonly identity: Watermark;
   readonly bundle: BundleDescriptor;
   readonly issuedAt: number;
@@ -319,7 +320,7 @@ export function readManifest(
       policy.now < current.validUntil
     );
   });
-  verifyThreshold(envelope, active, 1);
+  const admittedSigners = verifyThreshold(envelope, active, 1);
   wireCheck(
     row.schemaVersion === 1 && row.channel === policy.channel,
     'Manifest schema or channel mismatch',
@@ -363,6 +364,7 @@ export function readManifest(
 
   return {
     envelope: shape(input, ['payloadType', 'payload', 'signatures']),
+    admittedSigners,
     identity: {
       channel: policy.channel,
       epoch,
@@ -397,6 +399,7 @@ export function manifestRetainsAuthority(
     return false;
   const signers = [...trust.latest.publishers.values()].filter(
     (key) =>
+      manifest.admittedSigners.has(key.id) &&
       key.status === 'active' &&
       !trust.revoked.has(key.id) &&
       manifest.issuedAt >= key.validFrom &&

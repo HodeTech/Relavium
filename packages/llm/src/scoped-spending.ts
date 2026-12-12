@@ -176,7 +176,17 @@ function scopeRefused(provider: LlmProvider) {
   );
 }
 
-export function scopeUncertain(provider: ProviderId, refusalStatus?: ScopedRefusalStatus) {
+export function scopeUncertain(
+  provider: ProviderId,
+  refusalStatus?: ScopedRefusalStatus,
+  evidence?: UsageEvidence,
+) {
+  let usage: UsageEvidence = evidence ?? { kind: 'missing', reason: 'not_reported' };
+  if (evidence?.kind === 'complete') {
+    const known = { ...evidence.usage };
+    delete known.costMicrocents;
+    usage = { kind: 'partial', known, reason: 'missing_fields' };
+  }
   const error: LlmError = {
     ...makeLlmError({
       provider,
@@ -184,7 +194,7 @@ export function scopeUncertain(provider: ProviderId, refusalStatus?: ScopedRefus
       code: 'route_spend_uncertain',
       message: 'The provider charge could not be confirmed. The reservation remains held.',
     }),
-    usage: { kind: 'missing', reason: 'invalid_fields' },
+    usage,
   };
   unconfirmedCharges.set(
     error,
@@ -248,12 +258,12 @@ export function protectScopedProvider(
         } catch (error) {
           const usage = error instanceof LlmProviderError ? error.llmError.usage : undefined;
           if (scoped.finish(usage).kind === 'uncertain' && !scoped.providerManaged)
-            throw scopeUncertain(provider.id);
+            throw scopeUncertain(provider.id, undefined, usage);
           throw error;
         }
         const receipt = scoped.finish(result.usage);
         if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced')
-          throw scopeUncertain(provider.id);
+          throw scopeUncertain(provider.id, undefined, result.usage);
         return result;
       },
       async *stream(request, key, options) {
@@ -263,7 +273,10 @@ export function protectScopedProvider(
             if (chunk.type === 'stop') {
               const receipt = scoped.finish(chunk.usage);
               if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced') {
-                yield { type: 'error', error: scopeUncertain(provider.id).llmError };
+                yield {
+                  type: 'error',
+                  error: scopeUncertain(provider.id, undefined, chunk.usage).llmError,
+                };
                 return;
               }
             }
@@ -272,7 +285,14 @@ export function protectScopedProvider(
               scoped.finish(chunk.error.usage, chunk.error).kind === 'uncertain' &&
               !scoped.providerManaged
             ) {
-              yield { type: 'error', error: scopeUncertain(provider.id).llmError };
+              yield {
+                type: 'error',
+                error: scopeUncertain(
+                  provider.id,
+                  providerRefusalStatus(chunk.error),
+                  chunk.error.usage,
+                ).llmError,
+              };
               return;
             }
             yield chunk;
@@ -283,7 +303,7 @@ export function protectScopedProvider(
             scoped.finish(refusal?.usage, refusal).kind === 'uncertain' &&
             !scoped.providerManaged
           )
-            throw scopeUncertain(provider.id);
+            throw scopeUncertain(provider.id, providerRefusalStatus(refusal), refusal?.usage);
           throw error;
         } finally {
           scoped.finish();

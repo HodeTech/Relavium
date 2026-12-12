@@ -384,7 +384,10 @@ export function readMcpNetworkManagement(
   const home = resolveHomeDir(context);
   const read = createNetworkTargetReader(context);
   const authenticated = rows.filter(({ registration }) => registration.auth !== undefined);
-  const decisions = new Map<LocalMcpRegistration, { phase: string; revision?: string }>();
+  const decisions = new Map<
+    LocalMcpRegistration,
+    { phase: string; revision?: string; cleanupPending?: true }
+  >();
   if (authenticated.length === 0) return decisions;
   const project = projectModelKey(context.cwd, home);
   const projectEnabled = context.configPath === undefined;
@@ -408,6 +411,7 @@ export function readMcpNetworkManagement(
               : binding.ready
                 ? 'provisioned'
                 : 'secret_required',
+          ...(binding?.cleanupPending === true ? { cleanupPending: true as const } : {}),
           ...(binding === undefined || (binding.revision === 0 && !binding.cleanupPending)
             ? {}
             : { revision: binding.mutationVersion }),

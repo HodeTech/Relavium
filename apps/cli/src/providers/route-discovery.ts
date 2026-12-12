@@ -245,29 +245,31 @@ function modelFromWire(
   });
 }
 
+function isTerminalCursor(value: unknown): boolean {
+  return value === undefined || value === null || value === '';
+}
+
 function nextCursor(
   value: unknown,
   shape: NonNullable<ProviderDefinitionV1['discovery']>['shape'],
 ): string | undefined {
+  const hasMore = own(value, 'has_more');
+  const token = own(value, 'nextPageToken');
+  if (
+    !isTerminalCursor(own(value, 'next_cursor')) ||
+    (shape !== 'gemini-models' && !isTerminalCursor(token))
+  )
+    throw new DiscoveryFailure('invalid_response');
   if (shape === 'anthropic-data') {
-    const hasMore = own(value, 'has_more');
     if (hasMore === false) return undefined;
     if (hasMore !== true) throw new DiscoveryFailure('invalid_response');
     const cursor = publicLabel(own(value, 'last_id'), MAX_CURSOR_LENGTH);
     if (cursor === undefined) throw new DiscoveryFailure('invalid_response');
     return cursor;
   }
-  if (shape !== 'gemini-models') {
-    if (
-      own(value, 'has_more') === true ||
-      typeof own(value, 'nextPageToken') === 'string' ||
-      typeof own(value, 'next_cursor') === 'string'
-    )
-      throw new DiscoveryFailure('invalid_response');
-    return undefined;
-  }
-  const token = own(value, 'nextPageToken');
-  if (token === undefined || token === null || token === '') return undefined;
+  if (hasMore !== undefined && hasMore !== false) throw new DiscoveryFailure('invalid_response');
+  if (shape !== 'gemini-models') return undefined;
+  if (isTerminalCursor(token)) return undefined;
   const cursor = publicLabel(token, MAX_CURSOR_LENGTH);
   if (cursor === undefined) throw new DiscoveryFailure('invalid_response');
   return cursor;

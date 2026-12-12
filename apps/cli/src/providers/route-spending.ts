@@ -8,12 +8,15 @@ import {
   createSignedCatalogStore,
   openExistingRegistryWriter,
   openReadOnlyClient,
+  readCompleteProviderModelObservation,
   RouteSpendStateError,
   spendOwnerSha256,
   spendUsageSha256,
   type Db,
   type EgressDeps,
+  type TxDb,
 } from '@relavium/db';
+import { isDeepStrictEqual } from 'node:util';
 import { canonicalJson } from '@relavium/shared';
 import {
   admitCatalogRoutePrice,
@@ -47,6 +50,7 @@ import {
   catalogChannelProfile,
   type CatalogChannelProfile,
 } from '../engine/signed-catalog/catalog-profile.js';
+import { readPublishedModelRoster } from '../engine/published-model-roster.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { CLI_VERSION } from '../version.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
@@ -84,6 +88,32 @@ function registryWork<T>(directory: string, run: (db: Db) => T): T {
   } finally {
     opened.sqlite.close();
   }
+}
+
+export function readRouteAccountLimits(
+  db: Db | TxDb,
+  connection: AdmittedProviderRoute,
+  model: string,
+  catalogModel: boolean,
+) {
+  const observed = db.transaction((tx) =>
+    readCompleteProviderModelObservation(
+      tx,
+      {
+        providerUuid: connection.providerUuid,
+        routeId: connection.route.route,
+        approvalRevision: connection.approvalRevision,
+        bindingRevision: connection.keyBindingRevision ?? 0,
+      },
+      model,
+    ),
+  );
+  const entry = observed?.model;
+  return {
+    excluded: catalogModel && observed !== undefined && entry === undefined,
+    context: entry?.contextTokens,
+    output: entry?.maxOutputTokens,
+  };
 }
 
 /** Bind this normal engine adapter to an exact model and one reviewed price revision. */
@@ -154,7 +184,31 @@ export function createGovernedRouteAdapter(
   // the reviewed charged-context bound before DNS, credential custody or native I/O.
   const inputLimit =
     unpriced && grant !== undefined ? Math.min(contextLimit, grant.max_input_tokens) : contextLimit;
-  const raw = buildProviderRouteAdapter(connection, model, runtime.transport, inputLimit);
+  const catalogModel = readRegistry((db) =>
+    readPublishedModelRoster(db, runtime.directory, clock()).definitions.some(
+      ({ id }) => id === provider,
+    ),
+  );
+  const account = readRegistry((db) => readRouteAccountLimits(db, connection, model, catalogModel));
+  if (account.excluded) return undefined;
+  const accountCurrent = (db: Db | TxDb) =>
+    isDeepStrictEqual(readRouteAccountLimits(db, connection, model, catalogModel), account);
+  const guarded: AdmittedProviderRoute = {
+    ...connection,
+    startConnection: (signal, start, assertDeployment) =>
+      connection.startConnection(signal, start, (tx) => {
+        if (!accountCurrent(tx)) throw new ProviderRouteAdmissionError('route_changed');
+        assertDeployment?.(tx);
+      }),
+  };
+  const raw = buildProviderRouteAdapter(
+    guarded,
+    model,
+    runtime.transport,
+    Math.min(inputLimit, account.context ?? inputLimit),
+    account.output,
+    account.context,
+  );
   if (raw === undefined) return undefined;
   const declaredOutputLimit = limits?.max_output_tokens;
   const deadline = Math.min(
@@ -162,13 +216,19 @@ export function createGovernedRouteAdapter(
     PROVIDER_ROUTE_DEADLINE_MS,
   );
   const prepare: Parameters<typeof protectScopedProvider>[1] = (request, plan, preparingOwner) => {
+    if (!readRegistry(accountCurrent)) return refuse();
     const now = clock();
     const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
     if (
       outputLimit === undefined ||
       request.model !== model ||
       request.outputModalities?.some((modality) => modality !== 'text') === true ||
-      request.messages.some((message) => message.content.some((part) => part.type === 'media'))
+      request.messages.some((message) =>
+        message.content.some(
+          (part) =>
+            part.type === 'media' || (part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
+        ),
+      )
     )
       return refuse();
     const current = readPrice(now);

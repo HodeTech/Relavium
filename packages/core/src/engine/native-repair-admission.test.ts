@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { UsageCoverageFold, unwiredEffectJournal } from '@relavium/shared';
 import { createOpenAiAdapter } from '@relavium/llm/adapters';
 import type { ModelPricing, PreparedOutputCapPlan } from '@relavium/llm';
@@ -14,7 +14,13 @@ import {
 } from './agent-turn.js';
 import { MoneyDurability, type SettledAttemptDraft } from './money-durability.js';
 
-const model = 'native-repair-admission';
+let model = 'native-repair-admission';
+let cases = 0;
+beforeEach(() => {
+  cases += 1;
+  model = 'native-repair-admission-' + String(cases);
+  prices.set(model, { ...price, nativeId: model, displayName: model });
+});
 const price: ModelPricing = {
   provider: 'openai',
   nativeId: model,
@@ -100,7 +106,9 @@ function fixture({
       calls++;
       if (typeof init?.body !== 'string') throw new Error('expected native JSON request');
       bodies.push(init.body);
-      if (calls === 1)
+      const sent: unknown = JSON.parse(init.body);
+      if (calls === 1) {
+        expect(sent).toMatchObject({ temperature: 0.7 });
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -113,6 +121,8 @@ function fixture({
             { status: 400, headers: { 'content-type': 'application/json' } },
           ),
         );
+      }
+      if (!fallback) expect(sent).not.toHaveProperty('temperature');
       if (final === 'failure')
         return Promise.resolve(
           new Response(JSON.stringify({ error: { message: 'invalid authorization' } }), {

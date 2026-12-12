@@ -317,7 +317,10 @@ MCP connections idle. Resumed workflows preserve the frozen grants and skip
 MCP startup for disconnected agents. Interactive chat can restore their
 transcripts. In the resumed chat, use `/models` and **This chat** to choose
 an available model before sending. Scripted resume requires an available
-connection.
+connection. Saved chats also retain the reviewed deployment of each portable
+fallback and the endpoint digest of each OpenAI or DeepSeek fallback. A
+missing or changed binding requires a fresh selection for that chat. A
+legacy chat without one of these bindings opens the same repair flow.
 
 The host admits egress in this order: resolve provider/model/route, check
 caller scope and current grant/registration state, prove output and budget
@@ -576,7 +579,7 @@ new generation's bundle is unavailable.
 For native credits, set `credit_cap` in the exact operator binding entry.
 Use the provider id, qualified native unit, decimal scale and
 `max_minor_units`. A workflow supplies the matching
-[`credit_caps` entry](../contracts/workflow-yaml-spec.md#resource-governance)
+[`credit_caps` entry](../contracts/workflow-yaml-spec.md#resource-governance-specbudget)
 to narrow this authorization. The transaction enforces both the durable
 account exposure and that run's subset. A provider's credit balance remains
 separate from USD. An operator may set `local_execution = true` in the exact

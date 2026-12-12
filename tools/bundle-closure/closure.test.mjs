@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -49,9 +50,9 @@ writeFileSync(
   'export const sdk = () => import("@modelcontextprotocol/sdk/client/stdio.js");\n',
 );
 
-async function fixture(splitting = true) {
+async function fixture(splitting = true, source = scratch) {
   const built = await build({
-    absWorkingDir: scratch,
+    absWorkingDir: source,
     entryPoints: { index: 'src/index.ts' },
     outdir: 'dist',
     format: 'esm',
@@ -66,7 +67,7 @@ async function fixture(splitting = true) {
   });
   const files = {};
   for (const output of built.outputFiles) {
-    const path = relative(scratch, output.path).split(sep).join('/');
+    const path = relative(source, output.path).split(sep).join('/');
     files[path] = {
       contents: output.text,
       mode: path === 'dist/index.js' ? 0o755 : 0o644,
@@ -120,6 +121,19 @@ async function stagedFixture() {
   };
 }
 const stagedOriginal = await stagedFixture();
+const adapterSource = mkdtempSync(join(scratch, 'adapter-source-'));
+cpSync(join(scratch, 'src'), join(adapterSource, 'src'), { recursive: true });
+mkdirSync(join(adapterSource, 'src/commands'));
+for (const command of ['provider-definition', 'provider-definition-files']) {
+  writeFileSync(join(adapterSource, `src/commands/${command}.ts`), 'export const run = () => 0;\n');
+}
+writeFileSync(
+  join(adapterSource, 'src/index.ts'),
+  '\nexport const define = () => import("./commands/provider-definition.js");\n' +
+    'export const defineFiles = () => import("./commands/provider-definition-files.js");\n',
+  { flag: 'a' },
+);
+const adapterFixture = await fixture(true, adapterSource);
 const staged = () => JSON.parse(JSON.stringify(stagedOriginal));
 function candidate() {
   return JSON.parse(JSON.stringify(original));
@@ -539,9 +553,9 @@ test('thin CLI inventories actual files from its package root and refuses missin
     mkdirSync(dirname(join(root, 'tools', path)), { recursive: true });
     copyFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(root, 'tools', path));
   }
-  writeFileSync(join(pkg, 'package.json'), JSON.stringify(original.manifest));
-  writeFileSync(join(pkg, 'dist/metafile-esm.json'), JSON.stringify(original.metafile));
-  for (const [path, file] of Object.entries(original.files)) {
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify(adapterFixture.manifest));
+  writeFileSync(join(pkg, 'dist/metafile-esm.json'), JSON.stringify(adapterFixture.metafile));
+  for (const [path, file] of Object.entries(adapterFixture.files)) {
     writeFileSync(join(pkg, path), file.contents);
     chmodSync(join(pkg, path), file.mode);
   }
@@ -554,7 +568,8 @@ test('thin CLI inventories actual files from its package root and refuses missin
     assert.equal(result.error, undefined);
     return result;
   }
-  assert.equal(run().status, 0);
+  const initial = run();
+  assert.equal(initial.status, 0, initial.stderr);
   // An ordinary build is map-free: a planted map or unreviewed file in dist refuses.
   writeFileSync(join(pkg, 'dist/index.js.map'), '{}');
   assert.match(run().stderr, /MAP_OUTPUT/u);
@@ -566,13 +581,14 @@ test('thin CLI inventories actual files from its package root and refuses missin
   writeFileSync(join(pkg, 'dist/extra.js'), 'export {};');
   assert.match(run().stderr, /EXTRA_OUTPUT/u);
   rmSync(join(pkg, 'dist/extra.js'));
-  const lazy = join(pkg, lazyFile(original));
+  const lazyOutput = lazyFile(adapterFixture);
+  const lazy = join(pkg, lazyOutput);
   rmSync(lazy);
   assert.match(run().stderr, /MISSING_OUTPUT/u);
   symlinkSync(join(pkg, 'dist/index.js'), lazy);
   assert.match(run().stderr, /OUTPUT_KIND/u);
   rmSync(lazy);
-  writeFileSync(lazy, original.files[lazyFile(original)].contents);
+  writeFileSync(lazy, adapterFixture.files[lazyOutput].contents);
   chmodSync(lazy, 0o644);
   const linkedDirectory = join(pkg, 'dist/linked');
   symlinkSync(dirname(lazy), linkedDirectory, process.platform === 'win32' ? 'junction' : 'dir');

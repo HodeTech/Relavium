@@ -129,19 +129,26 @@ function reasoningSetting(
 function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stream: boolean) {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
   const compat = binding.profile.compat;
-  const cap = plan.mappedValue ?? binding.outputLimit;
+  const requestedCap = plan.mappedValue ?? binding.outputLimit;
   if (
     req.model !== binding.model ||
-    cap === undefined ||
-    !Number.isSafeInteger(cap) ||
-    cap < 1 ||
-    (binding.outputLimit !== undefined && cap > binding.outputLimit) ||
+    requestedCap === undefined ||
+    !Number.isSafeInteger(requestedCap) ||
+    requestedCap < 1 ||
+    (binding.outputLimit !== undefined && requestedCap > binding.outputLimit) ||
     Object.keys(req.providerOptions ?? {}).length > 0
   )
     throw routeCallError(
       binding.id,
       'bad_request',
       'Use the bound model and a qualified output limit.',
+    );
+  const cap = Math.min(requestedCap, binding.accountOutputLimit ?? requestedCap);
+  if (cap < 1)
+    throw routeCallError(
+      binding.id,
+      'bad_request',
+      'The approved account output limit is below the protocol minimum.',
     );
   assertSupported(binding.id, binding.support, req, { catalogAuthoritative: false });
   if (mediaSupportReason(binding.support, req) !== null)
@@ -392,7 +399,12 @@ function chatUsage(
 ): UsageEvidence {
   guard.assertClean(raw);
   assertReportedUsageLimits(binding, raw, 'chat', outputLimit);
-  const applicable = usageApplicability(req, req.reasoningEffort !== undefined);
+  const effort =
+    req.reasoningEffort === undefined ? undefined : binding.effortValues?.[req.reasoningEffort];
+  const applicable = usageApplicability(
+    req,
+    effort !== undefined && effort !== 'none' && effort !== 'disabled',
+  );
   const usage = openAiUsage(
     raw,
     binding.profile.compat.usage_layout === 'deepseek',

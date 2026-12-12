@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { isPrivateOrLocalHost } from '@relavium/shared';
 import {
   providerRouteCoordinates,
@@ -22,6 +23,7 @@ export interface ProviderRouteReview extends ProviderRoutePreview {
   readonly authMode: ProviderRouteCoordinates['authMode'];
   readonly destination: 'public' | 'loopback' | 'private';
   readonly localExecutionModels?: readonly string[];
+  readonly metadata?: readonly string[];
 }
 
 /** A portable proposal has no account scope or approved connection. */
@@ -38,6 +40,7 @@ export function prepareProviderRouteReview(
   definition: ProviderDefinitionV1,
   route: string,
   includeModelFacts = false,
+  provenance = 'Operator definition',
 ): ProviderRouteReview | undefined {
   const coordinates = providerRouteCoordinates(definition, route);
   if (coordinates === undefined) return undefined;
@@ -50,8 +53,22 @@ export function prepareProviderRouteReview(
         model.local_execution === true && (model.route ?? 'default') === route ? [model.id] : [],
       )
     : undefined;
+  const metadata = includeModelFacts
+    ? [
+        `Definition source ${provenance}`,
+        `Billing class ${definition.billing?.class ?? 'unknown'}`,
+        ...(definition.operator?.name === undefined
+          ? []
+          : [`Operator ${sanitizeUntrustedInline(definition.operator.name)}`]),
+        `Terms ${definition.links?.terms === undefined ? 'unavailable' : sanitizeUntrustedInline(definition.links.terms)}`,
+        ...(definition.links?.pricing === undefined
+          ? []
+          : [`Pricing ${sanitizeUntrustedInline(definition.links.pricing)}`]),
+      ]
+    : undefined;
   return {
     route,
+    ...(metadata === undefined ? {} : { metadata }),
     routeKey: createHash('sha256')
       .update(JSON.stringify(providerRouteIdentity(coordinates)), 'utf8')
       .digest('hex'),
@@ -117,7 +134,8 @@ export function routeReviewPages(
     );
     return wrapReviewLine(`On-device model without upstream charges ${exact}`, width);
   });
-  const single = [...header, ...target, ...protocol, ...discovery, ...local, ...notice];
+  const facts = (review.metadata ?? []).flatMap((line) => wrapReviewLine(line, width));
+  const single = [...header, ...target, ...protocol, ...discovery, ...local, ...facts, ...notice];
   if (single.length <= available) return [single.join('\n') + '\n'];
 
   const origin = wrapReviewLine(`Origin ${review.origin}`, width);
@@ -125,6 +143,7 @@ export function routeReviewPages(
     ...wrapReviewLine(`API path ${review.apiPath || '/'}`, width),
     ...discovery,
     ...local,
+    ...facts,
   ];
   const perPage = available - header.length - origin.length - protocol.length - 1;
   if (perPage < 1) return undefined;

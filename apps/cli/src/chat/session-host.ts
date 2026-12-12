@@ -2186,6 +2186,61 @@ function addInlineRunCost(total: number, result: RunWorkflowResult): number {
   return total;
 }
 
+type FallbackDestination = NonNullable<SessionContext['fallbackDestinations']>[number];
+
+function captureFallbackDestinations(
+  agent: AgentDefinition,
+  resolver: ProviderResolver,
+): FallbackDestination[] {
+  const bindings: FallbackDestination[] = [];
+  for (const { provider, model } of agent.fallback_chain ?? []) {
+    if (provider === 'openai' || provider === 'deepseek') {
+      const endpointSha256 = resolver.endpointSha256?.(provider);
+      if (endpointSha256 !== undefined) bindings.push({ kind: 'native', provider, endpointSha256 });
+    } else if (!isBuiltInLlmProviderId(provider)) {
+      const deployment = resolver.inspectModelDeployment?.(provider, model);
+      if (deployment !== undefined) bindings.push({ kind: 'reviewed', deployment });
+    }
+  }
+  return bindings;
+}
+
+function bindFallbackDestinations(
+  resolver: ProviderResolver,
+  agent: AgentDefinition,
+  bindings: readonly FallbackDestination[],
+): ProviderResolver {
+  const resolveProvider: ProviderResolver['resolveProvider'] = (provider, model, selected) => {
+    if (
+      (provider === agent.provider && model === agent.model) ||
+      !agent.fallback_chain?.some((entry) => entry.provider === provider && entry.model === model)
+    )
+      return resolver.resolveProvider(provider, model, selected);
+    if (provider === 'openai' || provider === 'deepseek') {
+      const expected = bindings.find(
+        (binding) => binding.kind === 'native' && binding.provider === provider,
+      );
+      const current = resolver.endpointSha256?.(provider);
+      if (
+        resolver.endpointSha256 !== undefined &&
+        (expected?.kind !== 'native' || current !== expected.endpointSha256)
+      )
+        return undefined;
+    } else if (!isBuiltInLlmProviderId(provider)) {
+      const expected = bindings.find(
+        (binding) =>
+          binding.kind === 'reviewed' &&
+          binding.deployment.provider === provider &&
+          binding.deployment.model === model,
+      );
+      if (expected?.kind !== 'reviewed') return undefined;
+      return resolver.resolveProvider(provider, model, expected.deployment);
+    }
+    return resolver.resolveProvider(provider, model, selected);
+  };
+  return { ...resolver, resolveProvider };
+}
+
 export async function buildChatSession(input: BuildChatSessionOptions): Promise<BuiltChatSession> {
   // Runtime/MCP callbacks retain host options. Never include the transient inputs in those options.
   const opts = { ...input };
@@ -2213,7 +2268,11 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     (deployment.provider !== agent.provider || deployment.model !== agent.model)
   )
     throw new CliError('invalid_invocation', 'The selected model and reviewed route disagree.');
-  const providers = bindSessionModelDeployment(resolver, deployment);
+  const fallbacks = captureFallbackDestinations(agent, resolver);
+  const providers = bindSessionModelDeployment(
+    bindFallbackDestinations(resolver, agent, fallbacks),
+    deployment,
+  );
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
   assertPrintAgentMcpAdmission(opts, agent);
@@ -2251,6 +2310,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     fsScopeTier: clampChatTier(opts.chat.fsScope ?? DEFAULT_FS_SCOPE),
     ...(builtInChat ? { builtInChat: true } : {}),
     ...(deployment === undefined ? {} : { modelDeployment: deployment }),
+    ...(fallbacks.length === 0 ? {} : { fallbackDestinations: fallbacks }),
   };
   let workflowGovernor: GovernorWiring | undefined;
   let recordInlineCost: ((cost: InlineWorkflowCost) => Promise<void>) | undefined;
@@ -2869,17 +2929,27 @@ export async function buildResumedChatSession(
   )
     throw new CliError('invalid_invocation', 'The saved model and reviewed route disagree.');
   const workflowProviders = opts.providers ?? createProviderResolver();
-  const resolver = bindSessionModelDeployment(workflowProviders, deployment);
+  const resolver = bindSessionModelDeployment(
+    bindFallbackDestinations(workflowProviders, agent, record.context.fallbackDestinations ?? []),
+    deployment,
+  );
   const unavailable =
     deployment === undefined && !isBuiltInLlmProviderId(agent.provider)
       ? { provider: agent.provider, model: agent.model }
       : unavailableProviderConnection(agent, resolver);
+  const changedFallback = (agent.fallback_chain ?? []).some(
+    ({ provider, model }) =>
+      (provider === 'openai' || provider === 'deepseek') &&
+      resolver.resolveProvider(provider, model) === undefined,
+  );
   const connectionNotice =
     unavailable === undefined
-      ? requiresVerifiedChatPricing(opts.chat) &&
-        !reviewedModelSatisfiesChatCap(resolver, deployment)
-        ? 'This chat’s spending policy requires a verified USD tariff. Choose a compatible model with /models.'
-        : undefined
+      ? changedFallback
+        ? 'A fallback destination cannot be verified for this conversation. Choose This chat in /models to continue with a reviewed connection.'
+        : requiresVerifiedChatPricing(opts.chat) &&
+            !reviewedModelSatisfiesChatCap(resolver, deployment)
+          ? 'This chat’s spending policy requires a verified USD tariff. Choose a compatible model with /models.'
+          : undefined
       : unavailableProviderMessage(
           unavailable,
           opts.deferMissingKey === true ? 'resumed-chat' : 'shell',

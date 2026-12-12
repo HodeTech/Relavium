@@ -141,6 +141,7 @@ export async function readMcpManagementView(
               ).filter((name) => !containsCredentialText(name)),
         attachments: attached,
         ...(check === undefined ? {} : { checkedAt: check.checkedAt, tools: check.tools }),
+        ...(state?.cleanupPending === true ? { cleanupPending: true as const } : {}),
         credential: state?.phase ?? safe.credential,
         ...(state?.revision === undefined ? {} : { credentialRevision: state.revision }),
       };

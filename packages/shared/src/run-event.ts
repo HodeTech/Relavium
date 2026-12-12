@@ -196,6 +196,18 @@ export const SessionContextSchema = z.object({
   gitRef: nonEmptyString.optional(),
   fsScopeTier: z.enum(FS_SCOPE_TIERS),
   modelDeployment: ReviewedModelDeploymentSchema.optional(),
+  fallbackDestinations: z
+    .array(
+      z.discriminatedUnion('kind', [
+        z.object({ kind: z.literal('reviewed'), deployment: ReviewedModelDeploymentSchema }),
+        z.object({
+          kind: z.literal('native'),
+          provider: z.enum(['openai', 'deepseek']),
+          endpointSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+        }),
+      ]),
+    )
+    .optional(),
   // Legacy durable contexts remain readable; new invocation data is transient (ADR-0060).
   variables: z.record(z.string(), z.string()).optional(),
 });

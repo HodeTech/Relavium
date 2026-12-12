@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Db } from '@relavium/db';
 import { qualifiesForUsdChatCap, type ReviewedModelPrice } from '../providers/route-spending.js';
 import {
@@ -98,6 +99,7 @@ export interface ProviderResolver {
     model: string,
   ) => ReviewedModelDeployment | undefined;
   readonly endpointCurrent?: (id: BuiltInProviderId) => boolean;
+  readonly endpointSha256?: (id: BuiltInProviderId) => string | undefined;
   readonly keyFor: (id: ProviderId) => string;
   /** Boolean-only per-lookup resolution; unexpected native faults propagate. */
   readonly hasKey?: (id: ProviderId) => boolean;
@@ -925,14 +927,15 @@ export function createProviderResolver(
   const endpointCurrent = (id: BuiltInProviderId): boolean => {
     if ((id !== 'openai' && id !== 'deepseek') || options.providerStore?.get === undefined)
       return true;
-    // In-place edits preserve the disclosed endpoint. A new registration can
-    // share this resolver only when both registrations use the official address.
+    // A registration can be edited in place. Bind custody to the destination
+    // captured at adapter construction, including its API path.
     const original = configuredRows.get(id);
     const current = options.providerStore.get(id);
     const official = KNOWN_PROVIDERS[id].baseUrl;
+    const originalBase = original?.baseUrl ?? official;
+    const currentBase = current?.baseUrl ?? official;
     return (
-      original?.id === current?.id ||
-      ((original?.baseUrl ?? official) === official && (current?.baseUrl ?? official) === official)
+      originalBase === currentBase && (original?.id === current?.id || originalBase === official)
     );
   };
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
@@ -1004,6 +1007,13 @@ export function createProviderResolver(
   };
   return {
     endpointCurrent,
+    endpointSha256: (id) => {
+      if (!endpointCurrent(id)) return undefined;
+      const base = discoveryBases[id] ?? endpointBases[id];
+      return base === undefined
+        ? undefined
+        : createHash('sha256').update(new URL(base).href).digest('hex');
+    },
     resolveProvider: (id, model, selected) =>
       isBuiltInLlmProviderId(id) ? adapters[id] : reviewed?.(id, model, selected),
     ...(reviewed === undefined

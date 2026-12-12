@@ -26,6 +26,7 @@ import {
 } from '../mcp/attachment-target.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
+import { mcpToolRetirements } from '../mcp/tool-retirement.js';
 import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-review.js';
 import { CliError } from '../process/cli-error.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
@@ -187,8 +188,25 @@ export function mcpAttachmentCommand(
           existing.payload.registrationRevision === target.registrationRevision &&
           tools.length === existing.payload.tools.length &&
           existing.payload.tools.every(({ id }) => tools.includes(id))
-        )
+        ) {
+          const current = withMcpOperatorClaim(home, (verify) => {
+            assertAdmitting();
+            verify();
+            return (
+              currentMcpAttachmentTarget(target) &&
+              mcpAttachmentVersion(target) === existing.token &&
+              !mcpToolRetirements(context, existing)
+                .read()
+                .some((id) => tools.includes(id))
+            );
+          });
+          if (!current)
+            return refuse(
+              'review_required',
+              'Review the current tool selection in an interactive terminal.',
+            );
           return committed(existing.token, 'The exact MCP attachment is already approved.');
+        }
         return refuse(
           'interactive_approval_required',
           'Approve an exact tool selection in an interactive terminal.',

@@ -102,7 +102,7 @@ export async function updateSignedCatalog(
             method: 'GET',
             headers: {
               'accept-encoding': 'identity',
-              'user-agent': 'Relavium/' + ctx.policy.clientVersion,
+              'user-agent': 'relavium-catalog/1',
               accept: 'application/json, application/gzip, application/octet-stream',
               ...(etag === null ? {} : { 'if-none-match': etag }),
             },
@@ -167,6 +167,7 @@ export async function updateSignedCatalog(
     startedAt - previousCheck < VALIDATOR_MAX_AGE_MS &&
     previous.active?.sha256 === previous.latest?.sha256 &&
     previous.head?.keySetSha256 === latest.digest &&
+    previous.head.latestVerifiedAgainstVersion === latest.version &&
     storedEtag?.startsWith(etagScope) === true &&
     previous.active !== undefined &&
     readCatalogExecutionAuthority({ ...ctx, signal })?.active?.manifest.manifestSha256 ===

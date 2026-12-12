@@ -532,9 +532,12 @@ Apply a whole-response byte limit to HTTP errors and other non-streaming
 bodies. Successful SSE responses use a per-event limit and must agree with
 the SDK's media-type handling. Inspect authenticated response headers and
 each bounded body or event for the resolved credential before the SDK can
-read it. Check decoded fields as
-well as wire text. A refusal closes that response with a fixed diagnostic and
-excludes its contents from metadata, tool results and history.
+read it. The host decodes bounded frames, checks raw text and parsed JSON,
+and emits SSE from the checked fields with canonical delimiters. A BOM can
+affect decoding only at the beginning of the response. A refusal closes that
+response with a fixed diagnostic and excludes its contents from metadata, tool
+results and history. Authenticated native HTTP stays unavailable while Node's
+HTTP or stream diagnostics are enabled.
 
 ### Built-in chat agent attachments
 

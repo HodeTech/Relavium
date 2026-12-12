@@ -254,7 +254,13 @@ export function createSignedCatalogStore(db: Db) {
         };
         tx.insert(signedCatalogHeads)
           .values({ channel, ...anchor, observedAt: prior?.observedAt ?? 0 })
-          .onConflictDoUpdate({ target: signedCatalogHeads.channel, set: anchor })
+          .onConflictDoUpdate({
+            target: signedCatalogHeads.channel,
+            set:
+              prior?.keySetSha256 === latest.sha256
+                ? anchor
+                : { ...anchor, etag: null, lastFullCheckAt: null },
+          })
           .run();
         return { ...anchor, latestSha256: prior?.latestSha256 ?? null };
       });

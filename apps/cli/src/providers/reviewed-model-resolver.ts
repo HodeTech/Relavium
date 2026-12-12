@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 
 import {
@@ -61,6 +62,7 @@ import {
 import { catalogModelTools } from './catalog-model-tools.js';
 import {
   createGovernedRouteAdapter,
+  readRouteAccountLimits,
   reviewedModelRateReader,
   type ReviewedModelPrice,
 } from './route-spending.js';
@@ -340,6 +342,10 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     try {
       const approved = openReviewedRoute(options, directory, provider, route);
       if (selected !== undefined && selected.routeKey !== approved.routeKey) return undefined;
+      const account = readRegistry(directory, (db) =>
+        readRouteAccountLimits(db, approved, model, published !== undefined),
+      );
+      if (account.excluded) return undefined;
       const tools = modelTools(approved, model, published, Date.now(), roundTrip) === true;
       const connection = withPublishedToolQualification(approved, directory, model, tools);
       const adapter = createGovernedRouteAdapter(connection, model, {
@@ -354,6 +360,15 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           adapter,
           assertCurrent: (signal, current, currentRoundTrip) => {
             connection.assertCurrent(signal);
+            if (
+              !isDeepStrictEqual(
+                readRegistry(directory, (db) =>
+                  readRouteAccountLimits(db, approved, model, current !== undefined),
+                ),
+                account,
+              )
+            )
+              throw new ProviderRouteAdmissionError('route_changed');
             if (
               canUsePublishedToolQualification(approved) &&
               (modelTools(approved, model, current, Date.now(), currentRoundTrip) === true) !==
@@ -531,6 +546,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     now: () => number,
     signal: AbortSignal,
     work?: EgressWorkOptions,
+    staleOnly = false,
   ): Promise<readonly RefreshProviderResult[]> => {
     const preparation = prepareReviewedProviderRegistry(db);
     if (preparation !== undefined) await preparation;
@@ -553,13 +569,20 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         return routes.map((target) => ({ ...target, ...cacheFailure }));
       throw error;
     }
-    const refresh = async (target: (typeof routes)[number]): Promise<RefreshProviderResult> => {
+    const refresh = async (
+      target: (typeof routes)[number],
+    ): Promise<RefreshProviderResult | undefined> => {
       try {
         const { provider, route } = target;
         const connection = openReviewedRoute(options, directory, provider, route, 'discover', now);
         if (connection.credentialSource === 'environment')
           return { ...target, status: 'skipped-no-key' };
         const checkedAt = now();
+        if (staleOnly) {
+          const prior = createProviderObservationStore(db).load(projectRouteInspection(connection));
+          if (prior !== undefined && checkedAt - prior.refresh.checkedAt < 24 * 60 * 60 * 1000)
+            return undefined;
+        }
         const ids = publishedRouteModelIds(
           readPublishedModelRoster(db, directory, checkedAt),
           provider,
@@ -605,7 +628,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       signal.throwIfAborted();
       for (const result of batch) {
         if (result.status === 'rejected') throw result.reason;
-        results.push(result.value);
+        if (result.value !== undefined) results.push(result.value);
       }
     }
     return results;

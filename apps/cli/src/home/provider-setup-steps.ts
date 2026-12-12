@@ -84,8 +84,8 @@ const SYMLINK_NOTE =
 export interface SetupRun {
   /** `automatic`: the first run that opened by itself; `explicit`: a `/providers` the person opened. */
   readonly mode: 'automatic' | 'explicit';
-  /** No source was usable before this run: a granted source chooses the starter default. */
-  readonly firstUsable: boolean;
+  /** The first usable connection can initialize an unset model default. */
+  readonly selectStarterDefault: boolean;
   /** The automatic first run: the one that says how it ended (`Not now` says it opens again). */
   readonly firstRun: boolean;
   /** Drawn as the Home's popup (the guarded `Use it`, the popup's words); a card otherwise. */
@@ -147,7 +147,9 @@ export function consentMessage(variable: string, provider: string, model?: strin
 function consentText(run: SetupRun, id: BuiltInProviderId, source: string): string {
   if (!run.popup)
     return `${source} is available for ${KNOWN_PROVIDERS[id].displayName}. Allow this source?`;
-  const model = run.firstUsable ? scrubSetupText(KNOWN_PROVIDERS[id].starterModel) : undefined;
+  const model = run.selectStarterDefault
+    ? scrubSetupText(KNOWN_PROVIDERS[id].starterModel)
+    : undefined;
   return consentMessage(
     scrubSetupText(source),
     scrubSetupText(KNOWN_PROVIDERS[id].displayName),
@@ -402,7 +404,7 @@ async function grantOutcome(
       interrupted,
     );
   };
-  if (!run.firstUsable || run.signal.aborted) return end();
+  if (!run.selectStarterDefault || run.signal.aborted) return end();
   try {
     run.admit();
     const result: unknown = await run.writes.writeDefaultModel(

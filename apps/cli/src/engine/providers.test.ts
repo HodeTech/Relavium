@@ -663,6 +663,30 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     };
   }
 
+  it.each(['openai', 'deepseek'] as const)(
+    'fences key reads when the %s API path changes within the same registry row',
+    (id) => {
+      const original = row(id, 'https://mock-gateway.example/first');
+      let current = original;
+      const get = vi.fn(() => 'synthetic-test-key');
+      const resolver = createProviderResolver(
+        {},
+        { get, set: vi.fn(), delete: vi.fn(() => true) },
+        {
+          providerStore: { list: () => [original], get: () => current },
+        },
+      );
+      expect(resolver.endpointCurrent?.(id)).toBe(true);
+      const endpoint = resolver.endpointSha256?.(id);
+      expect(endpoint).toMatch(/^[a-f0-9]{64}$/u);
+      current = { ...original, baseUrl: 'https://mock-gateway.example/second' };
+      expect(resolver.endpointCurrent?.(id)).toBe(false);
+      expect(resolver.endpointSha256?.(id)).toBeUndefined();
+      expect(resolver.availability?.(id).status).toBe('missing');
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
   it('captures the exact normalized official API base, not just the host', () => {
     const make = (baseUrl: string) =>
       createProviderResolver({}, undefined, {

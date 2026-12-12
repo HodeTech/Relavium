@@ -1,12 +1,14 @@
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { executeInit } from './init.js';
 
 import {
   createModelCatalogStore,
   createModelMetadataStore,
   createProviderStore,
+  openReadOnlyClient,
   type Db,
   type ProviderStore,
 } from '@relavium/db';
@@ -55,7 +57,7 @@ import {
 import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
 import {
   prepareReviewedProviderRegistry,
-  readConnectionInventory,
+  readLocalConnectionInventory,
 } from '../providers/connection-inventory.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
 import {
@@ -448,19 +450,7 @@ export function buildModelsPricingArgs(input: CommandInput): ModelsPricingComman
 
 // ── executors (production dep wiring, copied verbatim from the old register* bodies) ──
 
-/**
- * Build a **store-aware** provider resolver (2.5.G S9, [ADR-0065](../../../../docs/decisions/0065-provider-economics-and-extensibility.md) §4):
- * open the durable `history.db` briefly to read the provider registry so a stored **custom `base_url`** rebinds
- * its adapter to the SSRF-validated endpoint, then close it. The custom adapters are built EAGERLY at resolver
- * creation (`applyCustomEndpoints` reads `list()` once), so no db handle is held past this call — a self-contained
- * short-lived read that needs no lifecycle threaded into the command's own db/teardown ordering.
- *
- * The `run`/`chat` commands then re-open the same `history.db` for their own stores — a deliberate, PURELY
- * SEQUENTIAL second open (the first handle is fully closed here first, so no WAL/lock race), accepted as the
- * low-risk alternative to threading the db handle through each command's careful teardown. The `models` /
- * `provider` paths and human/budget resume avoid it entirely — they build the resolver from the db they already hold (`withModelsDeps` /
- * `withProviderDeps`), and the long-lived Home builds it over its one open handle in the S7 port block.
- */
+/** Snapshot native adapter destinations and keep later registry reads within a live DB scope. */
 function storeAwareResolver(
   ctx: DispatchContext,
   keychain: KeychainStore,
@@ -471,24 +461,39 @@ function storeAwareResolver(
   const homeDir =
     validatedHomeDir ??
     loadResolvedConfig({ cwd: ctx.global.cwd, configPath: ctx.global.configPath }).homeDir;
-  const fromDb = (db: Db): ReturnType<typeof createProviderResolver> => {
-    const providerStore = createProviderStore(db, {
-      uuid: () => randomUUID(),
-      now: () => Date.now(),
-    });
-    return createProviderResolver(ctx.io.env, keychain, {
-      providerStore,
-      ...options,
-      reviewedRoutes: reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
-    });
-  };
-  if (openedDb !== undefined) return fromDb(openedDb);
-  return withSynchronousResource(
-    ctx.invocation,
-    (captureClose) =>
-      openLocalDb(homeDir, undefined, captureClose, { io: ctx.io, invocation: ctx.invocation }),
-    ({ db }) => fromDb(db),
-  );
+  const storeFor = (db: Db) =>
+    createProviderStore(db, { uuid: () => randomUUID(), now: () => Date.now() });
+  const providerStore =
+    openedDb === undefined
+      ? {
+          list: () =>
+            withSynchronousResource(
+              ctx.invocation,
+              (captureClose) =>
+                openLocalDb(homeDir, undefined, captureClose, {
+                  io: ctx.io,
+                  invocation: ctx.invocation,
+                }),
+              ({ db }) => storeFor(db).list(),
+            ),
+          get: (id: string) =>
+            withSynchronousResource(
+              ctx.invocation,
+              (captureClose) => {
+                const opened = openReadOnlyClient(join(globalConfigDir(homeDir), 'history.db'));
+                const close = () => opened.sqlite.close();
+                captureClose(close);
+                return { db: opened.db, close };
+              },
+              ({ db }) => storeFor(db).get(id),
+            ),
+        }
+      : storeFor(openedDb);
+  return createProviderResolver(ctx.io.env, keychain, {
+    providerStore,
+    ...options,
+    reviewedRoutes: reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
+  });
 }
 
 /** One native keychain accessor, shared by the key resolver (2.C) + the MCP named-secret resolver (2.R §6). */
@@ -1035,7 +1040,7 @@ async function withProviderDepsOwned(
       keychain,
       // Store-aware so `provider test` pings a custom `base_url` provider at its CUSTOM endpoint (2.5.G S9).
       resolver: createProviderResolver(ctx.io.env, keychain, { providerStore: store }),
-      listConnections: () => readConnectionInventory(db, Date.now()),
+      listConnections: () => readLocalConnectionInventory(db, Date.now(), globalConfigDir(homeDir)),
       readSecret:
         owner === undefined
           ? readSecretFromStdin

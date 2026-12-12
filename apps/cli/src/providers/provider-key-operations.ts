@@ -10,18 +10,13 @@ import {
   KeychainUnavailableError,
   type KeychainStore,
 } from '../secrets/keychain.js';
-import { MAX_TERMINAL_SECRET_BYTES } from '../secrets/terminal-secret.js';
+import { isRouteCredential } from './route-credential.js';
 
 type KeyStore = ReturnType<typeof createProviderKeyStore>;
 type KeyGuards = Parameters<KeyStore['reserve']>[1];
 
 export function validKey(raw: string): boolean {
-  const trimmed = raw.trim();
-  return (
-    trimmed !== '' &&
-    Buffer.byteLength(trimmed, 'utf8') <= MAX_TERMINAL_SECRET_BYTES &&
-    !/\p{Cc}/u.test(trimmed)
-  );
+  return isRouteCredential(raw.trim());
 }
 
 export async function cleanKeys(
@@ -60,6 +55,7 @@ export async function persistKey(
   guards: KeyGuards & { readonly assertKeyWrite?: () => void },
 ) {
   guards.assertAdmitting?.();
+  if (!isRouteCredential(raw)) return { kind: 'credential_unavailable' as const };
   await cleanKeys(store, target, keychain, guards);
   const reserved = await store.reserve(target, guards);
   if (reserved.kind !== 'reserved') return reserved;

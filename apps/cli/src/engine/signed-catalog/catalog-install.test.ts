@@ -130,7 +130,12 @@ function stagingPublisher(offersChat = false) {
     periods: readonly { amount: string; from: string; until?: string }[] = [
       { amount: outputRate, from: issuedAt },
     ],
-    qualification: { streaming?: boolean; contextTokens?: number; outputTokens?: number } = {},
+    qualification: {
+      streaming?: boolean;
+      contextTokens?: number;
+      outputTokens?: number;
+      alsoSignWithSuccessor?: boolean;
+    } = {},
   ) {
     const provider = {
       schema_version: 1,
@@ -212,7 +217,10 @@ function stagingPublisher(offersChat = false) {
         },
         revocations,
       },
-      [publisher.privateKey],
+      [
+        publisher.privateKey,
+        ...(qualification.alsoSignWithSuccessor ? [replacement.privateKey] : []),
+      ],
     );
     const offline = Buffer.from(
       JSON.stringify({
@@ -356,7 +364,7 @@ describe('verified catalog install', () => {
           );
         }
         attempts += 1;
-        expect(request.headers).toMatchObject({ 'user-agent': 'Relavium/0.2.0' });
+        expect(request.headers).toMatchObject({ 'user-agent': 'relavium-catalog/1' });
         if (attempts === 1) return response(429, Buffer.alloc(0), { 'retry-after': '30' });
         if (path.endsWith('/keys/latest.json'))
           return response(200, Buffer.from(JSON.stringify(bootstrap)));
@@ -1284,9 +1292,27 @@ describe('verified catalog install', () => {
     });
   });
 
-  it('keeps a root revocation when the pending manifest request fails', async () => {
+  it('keeps a root revocation after an interrupted rotation even if the manifest has a successor signature', async () => {
     await withCatalog(async (ctx, publisher) => {
-      const initial = await installOfflineCatalog(ctx, publisher.generation(1).offline);
+      const candidate = publisher.generation(1, [], '1', undefined, {
+        alsoSignWithSuccessor: true,
+      });
+      const known = openCatalogExchange(candidate.offline);
+      if (typeof known.bundle !== 'string') throw new Error('Missing fixture bundle.');
+      const transfer = Buffer.from(known.bundle, 'base64url');
+      const initial = await installCatalogParts(ctx, {
+        keySets: known.keySets,
+        manifest: () =>
+          Promise.resolve({
+            envelope: known.manifest,
+            validator: { etag: 'fixture-etag', checkedAt: now },
+          }),
+        download: () => Promise.resolve(transfer),
+      });
+      expect(ctx.store.head('staging')).toMatchObject({
+        etag: 'fixture-etag',
+        lastFullCheckAt: now,
+      });
       await expect(
         installCatalogParts(ctx, {
           keySets: publisher.rotatedTrust,
@@ -1294,7 +1320,11 @@ describe('verified catalog install', () => {
           download: () => Promise.reject(new Error('Unexpected object request')),
         }),
       ).rejects.toThrow('Fixture manifest unavailable');
-      expect(ctx.store.snapshot('staging').head?.keySetVersion).toBe(2);
+      expect(ctx.store.head('staging')).toMatchObject({
+        keySetVersion: 2,
+        etag: null,
+        lastFullCheckAt: null,
+      });
       expect(await readInstalledCatalog(ctx)).toMatchObject({ canExecute: false });
       await expect(pinInstalledCatalog(ctx, initial.manifestSha256)).rejects.toThrow(
         'execution authority',

@@ -117,8 +117,12 @@ async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[
 }
 
 describe('route-bound stateless Responses', () => {
-  it('enforces a reported aggregate input above the route limit without a cache split', async () => {
-    const usage = { input_tokens: 17, output_tokens: 4, total_tokens: 21 };
+  it.each([
+    { input_tokens: 17, output_tokens: 4, total_tokens: 21 },
+    { total_tokens: 999 },
+    { input_tokens: 1, total_tokens: 50 },
+    { input_tokens_details: { cached_tokens: 17 } },
+  ])('checks aggregate and subset limits before usage normalization (%j)', async (usage) => {
     const excessive = { ...completed, usage };
     const provider = adapter(() => Promise.resolve(Response.json(excessive)), 16);
     await expect(provider.generate(request, '')).rejects.toMatchObject({
@@ -136,6 +140,15 @@ describe('route-bound stateless Responses', () => {
     ]);
   });
 
+  it.each([
+    { usage: ['invalid'] },
+    { usage: 'invalid' },
+    { usage: { input_tokens: 10, input_tokens_details: [] } },
+  ])('marks a present malformed receipt invalid (%j)', async ({ usage }) => {
+    const provider = adapter(() => Promise.resolve(Response.json({ ...completed, usage })), 16);
+    const output = await provider.generate(request, '');
+    expect(output.usage).toMatchObject({ kind: 'missing', reason: 'invalid_fields' });
+  });
   it('sends typed inputs and the authorized cap and accounts for disjoint usage', async () => {
     const fetch = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(completed)));
     const provider = adapter(fetch);
@@ -341,6 +354,48 @@ describe('route-bound stateless Responses', () => {
         error: { code: 'protocol_invalid' },
       },
     ]);
+  });
+
+  it('retains reasoning for long tool turns while another turn shares the adapter', async () => {
+    const reply = {
+      ...completed,
+      output: [
+        {
+          type: 'reasoning',
+          id: 'reasoning_fixture',
+          summary: [],
+          encrypted_content: 'opaque-fixture-value',
+        },
+        ...completed.output,
+      ],
+    };
+    const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(reply)));
+    const provider = adapter(send);
+    const session = new AbortController().signal;
+    const otherSession = new AbortController().signal;
+    const turns = await Promise.all(
+      Array.from({ length: 33 }, async () => {
+        const [first] = await Promise.all([
+          provider.generate({ ...request, signal: session }, ''),
+          provider.generate({ ...request, signal: otherSession }, ''),
+        ]);
+        return first;
+      }),
+    );
+    await provider.generate(
+      {
+        ...request,
+        signal: session,
+        messages: [
+          ...request.messages,
+          ...turns.map(({ content }) => ({ role: 'assistant' as const, content })),
+        ],
+      },
+      '',
+    );
+    const raw = send.mock.lastCall?.[1]?.body;
+    expect(typeof raw).toBe('string');
+    expect(typeof raw === 'string' && raw.match(/opaque-fixture-value/gu)?.length).toBe(33);
   });
 
   it('replays typed local functions and keeps encrypted continuation scoped to its original adapter', async () => {

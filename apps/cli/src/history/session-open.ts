@@ -30,6 +30,7 @@ export interface OpenedSessionStore {
 export interface SessionWriterResume {
   readonly spend: Parameters<typeof verifyAdoptedSessionSpend>[3];
   readonly nextSequence: number;
+  readonly observed: Parameters<typeof verifyAdoptedSessionSpend>[5];
 }
 
 export function sessionWriterFor(
@@ -51,6 +52,7 @@ export function sessionWriterFor(
               id,
               resume.spend,
               resume.nextSequence,
+              resume.observed,
             ),
         }),
   };

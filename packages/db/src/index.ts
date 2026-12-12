@@ -70,6 +70,7 @@ export {
 } from './client.js';
 export {
   createProviderObservationStore,
+  readCompleteProviderModelObservation,
   readProviderModelObservation,
   type ProviderObservationKey,
 } from './provider-observation-store.js';

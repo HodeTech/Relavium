@@ -242,6 +242,13 @@ async function useCatalog(
         : view.bundle.changes
             .slice(0, 20)
             .map(({ provider, action, summary }) => provider + ' ' + action + ' · ' + summary)
+            .concat(
+              view.bundle.changes.length > 20
+                ? [
+                    `Showing 20 of ${view.bundle.changes.length} changes. Use --json for the complete list.`,
+                  ]
+                : [],
+            )
             .join('\n'),
     );
   }

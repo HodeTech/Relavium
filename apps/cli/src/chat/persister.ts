@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   resumableMessageSequences,
   resumableTurnBoundarySequences,
@@ -720,10 +721,15 @@ export function createSessionPersister(
           // differs, so a plain resume leaves the row (and its `updatedAt`) untouched. Best effort: a lock timeout here must
           // not stop a resume, and the first completed turn writes the same row.
           if (
-            existing.agentSnapshot?.model !== deps.agent.model ||
-            existing.agentSnapshot?.provider !== deps.agent.provider ||
-            existing.context.modelDeployment?.routeKey !==
-              persistenceContext.modelDeployment?.routeKey
+            !isDeepStrictEqual(existing.agentSnapshot, deps.agent) ||
+            !isDeepStrictEqual(
+              existing.context.modelDeployment,
+              persistenceContext.modelDeployment,
+            ) ||
+            !isDeepStrictEqual(
+              existing.context.fallbackDestinations,
+              persistenceContext.fallbackDestinations,
+            )
           ) {
             try {
               deps.store.updateSession(record('active'));

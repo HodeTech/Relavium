@@ -74,6 +74,19 @@ function request(input: unknown = providerInput) {
 }
 
 describe('reviewed account discovery dialects', () => {
+  it.each([{ has_more: 'true' }, { next_cursor: 25 }, { nextPageToken: [] }, { has_more: true }])(
+    'requires a complete terminal page from OpenAI-style listings (%j)',
+    async (pagination) => {
+      const input = request({
+        ...providerInput,
+        protocol: 'openai-chat',
+        auth: { mode: 'bearer' },
+      });
+      const result = await discoverRouteModels(input, fixture([{ data: [], ...pagination }]));
+      expect(result).toMatchObject({ kind: 'failed', reason: 'invalid_response' });
+    },
+  );
+
   it('follows only the native Anthropic cursor and preserves exact case and observed fields', async () => {
     const deps = fixture([first, second]);
     const input = request();

@@ -23,44 +23,64 @@ function parseJson(text: string): unknown {
   }
 }
 
-function inspectData(check: McpResponseCredentialCheck, data: string): void {
+function inspectData(check: McpResponseCredentialCheck, data: string): boolean {
   assertMcpResponseClean(check, data);
   const decoded = parseJson(data);
   if (decoded !== invalidJson) assertMcpResponseClean(check, decoded);
+  return decoded !== invalidJson;
 }
 
-/** Inspect raw wire text and decoded JSON values and keys before exposing a frame to the SDK. */
+/** Release checked bytes. SSE is serialized from the same fields the filter inspected. */
 export function inspectMcpResponseFrame(
   check: McpResponseCredentialCheck,
   bytes: Uint8Array,
   eventStream: boolean,
-): void {
-  const text = new TextDecoder().decode(bytes);
+  firstFrame: boolean,
+  requireJson: boolean,
+): Uint8Array {
+  // A BOM has meaning only at the start of the response.
+  const text = new TextDecoder('utf-8', { ignoreBOM: !firstFrame, fatal: true }).decode(bytes);
   if (!eventStream) {
-    inspectData(check, text);
-    return;
+    if (!inspectData(check, text) && requireJson)
+      throw new SafeEgressError('network', 'MCP JSON response could not be checked.');
+    return bytes;
   }
   assertMcpResponseClean(check, text);
   const data: string[] = [];
+  const fields: string[] = [];
   let event: string | undefined;
   for (const line of text.split(/\r\n|[\r\n]/u)) {
+    if (line === '') break;
     const colon = line.indexOf(':');
     const field = colon === -1 ? line : line.slice(0, colon);
     const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /u, '');
     if (field === 'data') data.push(value);
     if (field === 'event') event = value;
+    // The SDK ignores extension fields. Emitting only the protocol fields
+    // also makes every frame independent of decoder chunk boundaries.
+    if (field === 'data' || field === 'event' || field === 'id' || field === 'retry')
+      fields.push(field + ': ' + value);
   }
-  if (data.length === 0) return;
-  const payload = data.join('\n');
-  inspectData(check, payload);
-  if (event === 'endpoint') {
-    // Legacy SSE hands the data field to the SDK as an endpoint URL.
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(payload);
-    } catch {
-      throw new SafeEgressError('network', 'MCP endpoint response could not be checked.');
+  if (data.length > 0) {
+    const payload = data.join('\n');
+    const checkedJson = inspectData(check, payload);
+    if (
+      (event === undefined || event === '' || event === 'message') &&
+      payload !== '' &&
+      !checkedJson
+    )
+      throw new SafeEgressError('network', 'MCP event data could not be checked.');
+    if (event === 'endpoint') {
+      // Legacy SSE hands the data field to the SDK as an endpoint URL.
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(payload);
+      } catch {
+        throw new SafeEgressError('network', 'MCP endpoint response could not be checked.');
+      }
+      assertMcpResponseClean(check, decoded);
     }
-    assertMcpResponseClean(check, decoded);
   }
+  fields.push('', '');
+  return new TextEncoder().encode(fields.join('\n'));
 }

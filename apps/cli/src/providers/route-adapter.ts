@@ -73,9 +73,10 @@ export function reviewedModelEffortTiers(
 function qualifiedCapabilities(
   model: DeclaredModel,
   profile: EffectiveProviderProfile,
+  textOnly: boolean,
 ): CapabilityFlags {
   const declared = model.capabilities;
-  const chat = profile.protocol === 'openai-chat';
+  const chat = !textOnly && profile.protocol === 'openai-chat';
   const vision = chat && declared?.vision === true;
   const tools = declared?.tools === true;
   return {
@@ -104,6 +105,8 @@ export function buildProviderRouteAdapter(
   model: string,
   deps?: EgressDeps,
   maxInputTokens?: number,
+  accountOutputLimit?: number,
+  accountContextLimit?: number,
 ): LlmProvider | undefined {
   return connection.operation === 'generate'
     ? buildRouteAdapter(
@@ -115,6 +118,8 @@ export function buildProviderRouteAdapter(
           : {
               maxRequestBytes: maxInputTokens,
               reportedInputLimit: maxInputTokens,
+              ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
+              ...(accountContextLimit === undefined ? {} : { accountContextLimit }),
             },
       )
     : undefined;
@@ -127,9 +132,13 @@ function buildRouteAdapter(
   {
     maxRequestBytes,
     reportedInputLimit,
+    accountOutputLimit,
+    accountContextLimit,
   }: {
     readonly maxRequestBytes?: number;
     readonly reportedInputLimit?: number;
+    readonly accountOutputLimit?: number;
+    readonly accountContextLimit?: number;
   } = {},
 ): LlmProvider | undefined {
   const { route, definition, limits } = connection;
@@ -196,16 +205,22 @@ function buildRouteAdapter(
     model,
     baseUrl: review.target,
     profile,
-    support: qualifiedCapabilities(entry, profile),
+    support: qualifiedCapabilities(entry, profile, maxRequestBytes !== undefined),
     structuredOutput: entry.capabilities?.structured_output === true,
     effortValues: qualifiedEfforts(entry, profile.compat),
     ...(entry.limits?.context_tokens === undefined
       ? {}
-      : { contextLimit: entry.limits.context_tokens }),
+      : {
+          contextLimit: Math.min(
+            entry.limits.context_tokens,
+            accountContextLimit ?? entry.limits.context_tokens,
+          ),
+        }),
     ...(entry.limits?.max_output_tokens === undefined
       ? {}
       : { outputLimit: entry.limits.max_output_tokens }),
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
+    ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
     async fetch(...args) {
       try {
         return await transport(...args);

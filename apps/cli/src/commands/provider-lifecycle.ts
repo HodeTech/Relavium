@@ -12,6 +12,7 @@ import {
   lifecycleEffect,
   lifecycleRepair,
 } from '../providers/provider-lifecycle.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { writeRecordLines } from '../render/records.js';
 import type { ProviderLifecycleOperation } from './descriptors.js';
 import type { CommandInput, DispatchContext } from './input.js';
@@ -22,7 +23,10 @@ export function providerLifecycleCommand(
   ctx: DispatchContext,
 ): Promise<ExitCode> {
   return withCommandLifetime(ctx, async (owned) => {
-    const provider = CustomProviderIdentitySchema.safeParse(input.positionals[0]);
+    const candidate = input.positionals[0];
+    const provider = CustomProviderIdentitySchema.safeParse(
+      candidate !== undefined && !containsCredentialText(candidate) ? candidate : undefined,
+    );
     const report = (
       reason: string,
       detail: string,
@@ -97,7 +101,7 @@ export function providerLifecycleCommand(
         {
           schemaVersion: 1,
           action: `provider ${operation.action}`,
-          status: 'saved',
+          status: 'ok',
           provider: provider.data,
           ...result.lifecycle,
           ...('cleanupPending' in result && result.cleanupPending ? { cleanupPending: true } : {}),

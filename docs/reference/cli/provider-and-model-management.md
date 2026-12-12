@@ -238,7 +238,7 @@ on the device without upstream charges. Adding another model calls for its own
 decision. You can keep its billing unverified while preparing the definition.
 After the destination review, choose a model for new chats. Route approval and
 saving the default have their own confirmations. If you leave the destination
-review, return through **Manage saved connections**. Repeating the same local
+review, select the draft under **Needs attention**. Repeating the same local
 setup reuses its saved draft.
 
 ### Connection state and focus

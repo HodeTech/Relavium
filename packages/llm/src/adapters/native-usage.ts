@@ -17,10 +17,33 @@ function field(value: unknown, key: string): unknown {
 export function reportedOpenAiTokenBounds(raw: unknown, protocol: 'chat' | 'responses') {
   const input = protocol === 'chat' ? 'prompt' : 'input';
   const output = protocol === 'chat' ? 'completion' : 'output';
+  const observation = new Observation();
+  const inputDetails = field(raw, input + '_tokens_details');
+  const outputDetails = field(raw, output + '_tokens_details');
+  const cache = observation.count(field(inputDetails, 'cached_tokens'));
+  const hit =
+    protocol === 'chat' ? observation.count(field(raw, 'prompt_cache_hit_tokens')) : undefined;
+  const miss =
+    protocol === 'chat' ? observation.count(field(raw, 'prompt_cache_miss_tokens')) : undefined;
+  const reportedInput = observation.count(field(raw, input + '_tokens'));
   return {
-    input: field(raw, input + '_tokens'),
-    output: field(raw, output + '_tokens'),
-    reasoning: field(field(raw, output + '_tokens_details'), 'reasoning_tokens'),
+    input:
+      reportedInput ??
+      (miss !== undefined && (hit ?? cache) !== undefined
+        ? observation.sum(miss, hit ?? cache ?? 0)
+        : undefined),
+    inputMinimum: Math.max(
+      cache ?? 0,
+      hit ?? 0,
+      miss ?? 0,
+      observation.count(field(inputDetails, 'audio_tokens')) ?? 0,
+    ),
+    output: observation.count(field(raw, output + '_tokens')),
+    outputMinimum: Math.max(
+      observation.count(field(outputDetails, 'reasoning_tokens')) ?? 0,
+      observation.count(field(outputDetails, 'audio_tokens')) ?? 0,
+    ),
+    total: observation.count(field(raw, 'total_tokens')),
   };
 }
 
@@ -34,6 +57,10 @@ class Observation {
       return undefined;
     }
     return value;
+  }
+  checkContainer(value: unknown): void {
+    if (value != null && (typeof value !== 'object' || Array.isArray(value)))
+      this.reason = 'invalid_fields';
   }
   contradiction(): void {
     this.reason = 'contradictory_fields';
@@ -317,6 +344,11 @@ export function openAiUsage(
   const gross = o.count(field(raw, 'prompt_tokens'));
   const details = field(raw, 'prompt_tokens_details');
   const outputDetails = field(raw, 'completion_tokens_details');
+  if (validateNativeTotal) {
+    o.checkContainer(raw);
+    o.checkContainer(details);
+    o.checkContainer(outputDetails);
+  }
   const alias = o.count(field(details, 'cached_tokens'));
   let hit = deepseek ? o.count(field(raw, 'prompt_cache_hit_tokens')) : alias;
   let miss = deepseek ? o.count(field(raw, 'prompt_cache_miss_tokens')) : undefined;
@@ -434,14 +466,18 @@ export function responsesUsage(
   const observation = new Observation();
   const input = observation.count(field(raw, 'input_tokens'));
   const output = observation.count(field(raw, 'output_tokens'));
-  const cache = observation.count(field(field(raw, 'input_tokens_details'), 'cached_tokens'));
-  const reasoning = observation.count(
-    field(field(raw, 'output_tokens_details'), 'reasoning_tokens'),
-  );
+  const inputDetails = field(raw, 'input_tokens_details');
+  const outputDetails = field(raw, 'output_tokens_details');
+  observation.checkContainer(raw);
+  observation.checkContainer(inputDetails);
+  observation.checkContainer(outputDetails);
+  const cache = observation.count(field(inputDetails, 'cached_tokens'));
+  const reasoning = observation.count(field(outputDetails, 'reasoning_tokens'));
   const total = observation.count(field(raw, 'total_tokens'));
   if (output !== undefined) observation.known.outputTokens = output;
   if (reasoning !== undefined) observation.known.reasoningTokens = reasoning;
   let disjoint = false;
+  if (input === undefined && cache !== undefined) observation.known.cacheReadTokens = cache;
   if (input !== undefined && cache !== undefined) {
     if (cache > input) observation.contradiction();
     else {

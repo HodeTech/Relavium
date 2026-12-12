@@ -1270,7 +1270,11 @@ export class FallbackChain {
       info.scopedSpend.providerManaged !== true &&
       scoped?.receipt?.kind !== 'settled'
     ) {
-      diagnostic = scopeUncertain(record.provider, scoped?.refusalStatus).llmError;
+      diagnostic = scopeUncertain(
+        record.provider,
+        scoped?.refusalStatus,
+        diagnostic.usage,
+      ).llmError;
     }
     let error =
       record.customEndpoint && diagnostic.kind === 'context_overflow'

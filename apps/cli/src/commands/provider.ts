@@ -195,20 +195,27 @@ async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps
   if (deps.global.json) {
     // ADR-0049 read-command NDJSON, key-free by construction (only the keychain-ref-derived `keySet` + the
     // redacted verify state, NEVER the key). `verified`/`verifyDetail` are `null` unless --verify was passed.
-    const legacy = providers.map((provider) => {
-      const outcome = outcomes.get(provider.name);
-      return {
-        name: provider.name,
-        baseUrl: provider.baseUrl,
-        keySet: provider.apiKeyKeychainRef !== undefined,
-        verified: outcome?.verified ?? null,
-        verifyDetail: outcome?.detail ?? null,
-      };
-    });
     writeRecordLines(deps.io, [
-      ...legacy,
-      ...connections.map((provider) => ({
+      ...providers.map((p) => {
+        const outcome = outcomes.get(p.name);
+        return {
+          name: p.name,
+          baseUrl: p.baseUrl,
+          keySet: p.apiKeyKeychainRef !== undefined,
+          verified: outcome?.verified ?? null,
+          verifyDetail: outcome?.detail ?? null,
+        };
+      }),
+      ...connections.map(({ custodyChecked, ...provider }) => ({
         ...provider,
+        ...(custodyChecked
+          ? {}
+          : {
+              hasKey: null,
+              hasCurrentKey: null,
+              cleanupPending: null,
+              routes: provider.routes.map((route) => ({ ...route, hasRetainedKey: null })),
+            }),
         baseUrl: null,
         keySet: null,
         verified: null,
@@ -315,6 +322,8 @@ async function providerSetKey(args: ProviderCommandArgs, deps: ProviderCommandDe
   // copy, and the onboarding wizard already trims its own value to persist a byte-identical credential.
   const key = (await deps.readSecret()).trim(); // from stdin — never an argv flag
   await withNativeMutation(deps, id, () => {
+    if (deps.resolver.endpointCurrent?.(id) === false)
+      throw new CliError('invalid_invocation', 'The API address changed. Review it and retry.');
     const account = keychainAccount(id);
     deps.keychain.set(account, key); // KeychainUnavailableError surfaces (no silent plaintext fallback)
     // Register the row only if it's new — never overwrite a base URL the user set via `provider add --base-url`.

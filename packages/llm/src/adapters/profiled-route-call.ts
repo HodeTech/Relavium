@@ -24,6 +24,7 @@ export interface ProfiledRouteBinding {
   readonly fetch: ProviderFetch;
   readonly contextLimit?: number;
   readonly outputLimit?: number;
+  readonly accountOutputLimit?: number;
   readonly reportedInputLimit?: number;
   readonly structuredOutput?: boolean;
   /** Finite wire values qualified for this exact model by the host. */
@@ -38,11 +39,12 @@ export function assertReportedUsageLimits(
 ): void {
   if (binding.reportedInputLimit === undefined) return;
   const reported = reportedOpenAiTokenBounds(raw, protocol);
-  const exceeds = (value: unknown, cap: number) => typeof value === 'number' && value > cap;
+  const inputLimit = binding.reportedInputLimit;
+  const totalLimit = (reported.input ?? inputLimit) + (reported.output ?? outputLimit);
   if (
-    !exceeds(reported.input, binding.reportedInputLimit) &&
-    !exceeds(reported.output, outputLimit) &&
-    !exceeds(reported.reasoning, outputLimit)
+    Math.max(reported.input ?? 0, reported.inputMinimum) <= inputLimit &&
+    Math.max(reported.output ?? 0, reported.outputMinimum) <= outputLimit &&
+    (reported.total ?? 0) <= totalLimit
   )
     return;
   throw new LlmProviderError(

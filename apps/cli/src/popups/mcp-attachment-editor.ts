@@ -227,10 +227,17 @@ export function openMcpAttachmentEditor(
         context.goToStep(PUBLISH);
         const signal = begin(context);
         reviewWork(context, PUBLISH, signal, async () => {
-          await review.publish([...chosen], signal);
-          if (!context.signal.aborted)
-            context.close('MCP tools attached for eligible chat sessions.');
-          refresh();
+          let reported = false;
+          const committed = () => {
+            if (reported) return;
+            reported = true;
+            const message = 'MCP tools attached for eligible chat sessions.';
+            if (context.signal.aborted) parent.notify(message);
+            else context.close(message);
+            refresh();
+          };
+          await review.publish([...chosen], signal, committed);
+          committed();
         });
       },
       stepChanged() {

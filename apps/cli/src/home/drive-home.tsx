@@ -501,7 +501,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const promptFlow = { ...nativePrompt.flow };
   const keyPolicy = createStandardEnvKeyPolicy(globalConfig?.preferences);
   let invocationDefault: InvocationModelDefault | undefined;
-  let useNextModel = false;
+  let nextModel: InvocationModelDefault | undefined;
   // One OS-keychain accessor shared by the provider key resolver (2.C) + the MCP named-secret resolver (2.R) — the
   // Home's composition-root wiring, mirroring `dispatch.ts`'s `keyResolvers` for the named commands. WITHOUT the
   // keychain the Home defaulted to an ENV-ONLY resolver, so a key stored in the OS keychain (the normal
@@ -906,7 +906,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ),
             assertAdmitting,
           );
-          if (!useNextModel) invocationDefault = undefined;
+          invocationDefault = undefined;
           return { kind: 'saved', durability: saved.durability };
         } catch (cause) {
           assertAdmitting();
@@ -929,13 +929,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           if (choice === 'retry') continue;
           if (choice === 'once') {
             assertAdmitting();
-            if (!useNextModel) {
-              invocationDefault = {
-                model,
-                provider,
-                ...(deployment === undefined ? {} : { deployment }),
-              };
-            }
+            invocationDefault = {
+              model,
+              provider,
+              ...(deployment === undefined ? {} : { deployment }),
+            };
             return { kind: 'ephemeral' };
           }
           promptFlow.cancel();
@@ -1093,14 +1091,17 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // The EFFECTIVE `[chat]` block (project → workspace → global) — the shared read LOGIC (not a cached instance)
     // behind the model + effort readers, so a bare-Home picker open does up to two cheap reads (currentDefault +
     // currentEffort), never per-keystroke. A strict reload failure revokes startup auto and is shown by its owner.
-    const effectiveLocalChat = (loaded: ReturnType<typeof loadResolvedConfig>) => {
-      if (useNextModel && invocationDefault !== undefined) {
+    const effectiveLocalChat = (
+      loaded: ReturnType<typeof loadResolvedConfig>,
+      selection: InvocationModelDefault | undefined,
+    ) => {
+      if (selection !== undefined) {
         return {
           ...loaded.config.chat,
-          defaultModel: invocationDefault.model,
-          defaultProvider: invocationDefault.provider,
-          defaultDeployment: invocationDefault.deployment,
-          reasoningEffort: invocationDefault.reasoningEffort ?? loaded.config.chat.reasoningEffort,
+          defaultModel: selection.model,
+          defaultProvider: selection.provider,
+          defaultDeployment: selection.deployment,
+          reasoningEffort: selection.reasoningEffort ?? loaded.config.chat.reasoningEffort,
           defaultModelSource: 'none' as const,
         };
       }
@@ -1108,7 +1109,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         .config.chat;
     };
     const readEffectiveChat = (): ReturnType<typeof loadResolvedConfig>['config']['chat'] =>
-      effectiveLocalChat(startingModes.read(deps.global.cwd));
+      effectiveLocalChat(startingModes.read(deps.global.cwd), nextModel);
     selectedChat = readEffectiveChat;
     const readEffectiveDefault = (): string | undefined => readEffectiveChat().defaultModel;
     const readEffectiveEffort = (): ReasoningEffort | undefined =>
@@ -1141,7 +1142,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       },
       useNext: (choice) => {
         assertHomeAdmitting();
-        invocationDefault = {
+        nextModel = {
           provider: choice.provider,
           model: choice.modelId,
           ...(choice.reasoningEffort === undefined
@@ -1149,7 +1150,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             : { reasoningEffort: choice.reasoningEffort }),
           ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
         };
-        useNextModel = true;
         return true;
       },
       currentEffort: readEffectiveEffort,
@@ -1189,7 +1189,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             : await publishPreference(prepared, () => {
                 assertPublishing();
               });
-          if (!useNextModel) invocationDefault = undefined;
+          invocationDefault = undefined;
           return saved;
         } catch (cause) {
           if (!isDefaultModelCancelled(cause)) ownership?.surface.work.failure(cause);
@@ -1207,7 +1207,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const statusFacts: HomeStatusReader = {
       read: () => {
         const start = startingModes.resolve(deps.global.cwd);
-        const effective = effectiveLocalChat(start.loaded);
+        const effective = effectiveLocalChat(start.loaded, nextModel);
         return nextChatFacts({
           settings: nextChatSettings(effective, config.chat),
           mode: start.startingMode.mode,
@@ -1810,11 +1810,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // startup); only with no fresh model (a genuinely unset default) fall back
         // to the startup PAIR. The other `[chat]` settings keep the startup snapshot.
         // The same rule the Home's status line reads (`nextChatSettings`), so the line says what this chat is built from.
-        const effectiveChat = effectiveLocalChat(start.loaded);
-        const usedNext =
-          useNextModel && bound === undefined && agentRequest === undefined
-            ? invocationDefault
-            : undefined;
+        const usedNext = bound === undefined && agentRequest === undefined ? nextModel : undefined;
+        const effectiveChat = effectiveLocalChat(start.loaded, usedNext);
         const nextChat = nextChatSettings(effectiveChat, config.chat);
         const { defaultModel, defaultProvider, defaultModelSource } = nextChat;
         // The Home is always a terminal with a person at it: it can always ask (ADR-0132).
@@ -1930,10 +1927,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
         const wired = await wireHomeChatSession(built, store, { open: true, delegationPort });
-        if (usedNext !== undefined && invocationDefault === usedNext) {
-          invocationDefault = undefined;
-          useNextModel = false;
-        }
+        if (usedNext !== undefined && nextModel === usedNext) nextModel = undefined;
         return wired;
       });
 
@@ -2008,7 +2002,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           context:
             target === undefined
               ? loaded.session.context
-              : { ...loaded.session.context, modelDeployment: target.deployment },
+              : {
+                  ...loaded.session.context,
+                  modelDeployment: target.deployment,
+                  fallbackDestinations: undefined,
+                },
         };
         if (record.context.workingDir !== deps.global.cwd)
           start = startingModes.resolve(record.context.workingDir);
@@ -2162,7 +2160,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           return await wireHomeChatSession(built, store, {
             open: false,
             initialSequenceNumber: built.nextSequenceNumber,
-            writerResume: { spend: built.resumeState, nextSequence: built.nextSequenceNumber },
+            writerResume: {
+              spend: built.resumeState,
+              nextSequence: built.nextSequenceNumber,
+              observed: loaded.session,
+            },
             ...(retainWriterForReseat === undefined ? {} : { retainWriterForReseat }),
             delegationPort,
           });

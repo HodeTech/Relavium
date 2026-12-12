@@ -1,3 +1,4 @@
+import { McpAuthorityDatabaseError } from '@relavium/db';
 import type { McpDiscovery } from '@relavium/mcp';
 import { mcpServerNamespace } from '@relavium/shared';
 
@@ -6,7 +7,10 @@ import {
   connectAgentMcp,
   type ConnectAgentMcpOptions,
 } from '../engine/mcp-servers.js';
+import { inspectMcpAttachment } from './attachment-authority.js';
+import { currentMcpAttachmentTarget, type McpAttachmentTarget } from './attachment-target.js';
 import type { LocalMcpRegistration } from './registrations.js';
+import { mcpToolRetirements, reconcileMcpToolRetirements } from './tool-retirement.js';
 
 export interface McpConnectionTestResult {
   readonly discovery: 'complete' | 'partial' | 'not_supported';
@@ -21,8 +25,22 @@ export async function testMcpConnection(
   selected: LocalMcpRegistration,
   options: Omit<ConnectAgentMcpOptions, 'registrations'>,
   retain?: (live: McpDiscovery, stillCurrent: () => boolean) => Promise<boolean>,
+  program?: McpAttachmentTarget,
 ): Promise<McpConnectionTestResult> {
   const { registration } = selected;
+  const approvals =
+    program === undefined
+      ? []
+      : (['project', 'operator'] as const).flatMap((scope) => {
+          if (scope === 'operator' && selected.source !== 'operator') return [];
+          const approval = inspectMcpAttachment(program.context, registration.name, scope);
+          return approval?.state === 'approved' &&
+            approval.current &&
+            approval.payload.proof === program.proof &&
+            approval.payload.registrationRevision === program.registrationRevision
+            ? [{ approval, scope }]
+            : [];
+        });
   const client = await connectAgentMcp([{ ref: registration.name }], {
     ...options,
     captureDiscovery: true,
@@ -34,6 +52,28 @@ export async function testMcpConnection(
     const id = mcpServerNamespace(registration.name);
     const read = () => client.readDiscovery?.(id);
     const live = read();
+    if (live !== undefined && program !== undefined) {
+      for (const { approval, scope } of approvals) {
+        reconcileMcpToolRetirements(
+          mcpToolRetirements(program.context, approval),
+          approval.payload,
+          id,
+          live,
+          () => {
+            options.assertAdmitting?.();
+            const current = inspectMcpAttachment(program.context, registration.name, scope);
+            if (
+              !currentMcpAttachmentTarget(program) ||
+              current?.state !== 'approved' ||
+              !current.current ||
+              current.token !== approval.token ||
+              read() !== live
+            )
+              throw new McpAuthorityDatabaseError('conflict');
+          },
+        );
+      }
+    }
     const cached =
       live === undefined || retain === undefined
         ? false

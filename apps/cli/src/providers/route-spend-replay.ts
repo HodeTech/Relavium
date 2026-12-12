@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { AgentSessionRecord } from '@relavium/shared';
 import {
   createRouteSpendStore,
   createRunHistoryReader,
@@ -122,6 +124,7 @@ export function verifyAdoptedSessionSpend(
     readonly conservativeCostMicrocents: number;
   },
   nextSequence: number,
+  observed: Pick<AgentSessionRecord, 'agentSnapshot' | 'context'>,
 ): void {
   db.transaction(() => {
     const session = store.loadSession(id);
@@ -132,6 +135,12 @@ export function verifyAdoptedSessionSpend(
       .get(id);
     if (
       session === undefined ||
+      !isDeepStrictEqual(session.agentSnapshot, observed.agentSnapshot) ||
+      !isDeepStrictEqual(session.context.modelDeployment, observed.context.modelDeployment) ||
+      !isDeepStrictEqual(
+        session.context.fallbackDestinations,
+        observed.context.fallbackDestinations,
+      ) ||
       session.totalCostMicrocents !== expected.cumulativeCostMicrocents ||
       addRecoveredExposure(
         session.totalConservativeMicrocents,

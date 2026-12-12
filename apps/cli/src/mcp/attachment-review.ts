@@ -42,29 +42,39 @@ export async function prepareMcpAttachmentReview(
       if (discovered.length === 0) throw new McpAuthorityDatabaseError('conflict');
       return discovered.map(({ id }) => id);
     },
-    async publish(selected: readonly string[], signal: AbortSignal): Promise<string> {
+    async publish(
+      selected: readonly string[],
+      signal: AbortSignal,
+      onCommitted?: (token: string) => void,
+    ): Promise<string> {
       const exact = new Map(discovered.map((tool) => [tool.id, tool]));
       let committed: string | undefined;
-      await test.run(signal, (live, current) => {
-        const fresh = new Map(mcpLiveToolProofs(target.id, live).map((tool) => [tool.id, tool]));
-        if (
-          selected.length === 0 ||
-          live.identity.protocolVersion !== protocol ||
-          selected.some((id) => {
-            const before = exact.get(id);
-            const now = fresh.get(id);
-            return (
-              before === undefined || now?.name !== before.name || now.schema !== before.schema
-            );
-          })
-        )
-          throw new McpAuthorityDatabaseError('conflict');
-        committed = approveMcpAttachment(target, live, selected, version, () => {
-          signal.throwIfAborted();
-          owner.assertAdmitting();
-          if (!current()) throw new McpAuthorityDatabaseError('conflict');
+      await test
+        .run(signal, (live, current) => {
+          const fresh = new Map(mcpLiveToolProofs(target.id, live).map((tool) => [tool.id, tool]));
+          if (
+            selected.length === 0 ||
+            live.identity.protocolVersion !== protocol ||
+            selected.some((id) => {
+              const before = exact.get(id);
+              const now = fresh.get(id);
+              return (
+                before === undefined || now?.name !== before.name || now.schema !== before.schema
+              );
+            })
+          )
+            throw new McpAuthorityDatabaseError('conflict');
+          committed = approveMcpAttachment(target, live, selected, version, () => {
+            signal.throwIfAborted();
+            owner.assertAdmitting();
+            if (!current()) throw new McpAuthorityDatabaseError('conflict');
+          });
+          onCommitted?.(committed);
+        })
+        .catch((error: unknown) => {
+          // Cache and transport cleanup happen after the durable approval.
+          if (committed === undefined) throw error;
         });
-      });
       if (committed === undefined) throw new McpAuthorityDatabaseError('conflict');
       return committed;
     },

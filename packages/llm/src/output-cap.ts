@@ -347,6 +347,7 @@ interface OwnedRequestState {
   readonly outcomes: readonly CandidateOutcome[];
   readonly projections: Map<CandidateOutcome, LlmRequest>;
   readonly optionsAliased: boolean;
+  readonly originalSignal: LlmRequest['signal'];
 }
 
 const ownedHandles = new WeakMap<object, OwnedRequestState>();
@@ -533,8 +534,20 @@ function handleFor(state: OwnedRequestState): OwnedLlmRequest {
 function requestState(
   payload: LlmRequest,
   outcomes: readonly CandidateOutcome[],
+  originalSignal: LlmRequest['signal'],
 ): OwnedRequestState {
-  return { payload, outcomes, projections: new Map(), optionsAliased: optionsAreAliased(payload) };
+  return {
+    payload,
+    outcomes,
+    projections: new Map(),
+    optionsAliased: optionsAreAliased(payload),
+    originalSignal,
+  };
+}
+
+/** Identify the caller lifetime before any per-attempt deadline is overlaid. */
+export function ownedRequestOriginalSignal(request: LlmRequest): LlmRequest['signal'] {
+  return ownedRequests.get(request)?.state.originalSignal;
 }
 
 /** Only the owned graph is inspected here; live cancellation is never traversed. */
@@ -694,7 +707,7 @@ export function ownLlmRequest(
       return { candidate, plan: undefined };
     }
   });
-  return handleFor(requestState(payload, outcomes));
+  return handleFor(requestState(payload, outcomes, payload.signal));
 }
 
 /** Cap JSON was already serialized at its real property key; copying must not reinterpret it. */
@@ -852,7 +865,7 @@ export function withOwnedRequestSignal(
   const payload: LlmRequest = { ...owned.state.payload, signal };
   Object.setPrototypeOf(payload, null);
   Object.freeze(payload);
-  const state = requestState(payload, owned.state.outcomes);
+  const state = requestState(payload, owned.state.outcomes, owned.state.originalSignal);
   const selected: LlmRequest = { ...request, signal };
   Object.setPrototypeOf(selected, null);
   Object.freeze(selected);
@@ -868,7 +881,7 @@ export function withoutOwnedRequestTools(source: OwnedLlmRequest | LlmRequest): 
   delete payload.tools;
   Object.setPrototypeOf(payload, null);
   Object.freeze(payload);
-  return handleFor(requestState(payload, owned.outcomes));
+  return handleFor(requestState(payload, owned.outcomes, owned.originalSignal));
 }
 
 /** The existing model-tier policy chooses when this trusted omission is applicable. */
@@ -891,7 +904,7 @@ function withoutOwnedRequestFeature(
   delete payload[key];
   Object.setPrototypeOf(payload, null);
   Object.freeze(payload);
-  const state = requestState(payload, owned.state.outcomes);
+  const state = requestState(payload, owned.state.outcomes, owned.state.originalSignal);
   const selected: LlmRequest = { ...request };
   delete selected[key];
   Object.setPrototypeOf(selected, null);
@@ -916,7 +929,7 @@ export function deriveOwnedRequestMessages(
   const source: LlmRequest = { ...request, messages: change.messages };
   const payload = captureRequestData(source, source);
   return selectOwnedRequest(
-    handleFor(requestState(payload, owned.state.outcomes)),
+    handleFor(requestState(payload, owned.state.outcomes, owned.state.originalSignal)),
     owned.outcome.candidate,
   ).request;
 }

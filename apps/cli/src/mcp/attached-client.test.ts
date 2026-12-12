@@ -22,6 +22,7 @@ import {
   prepareMcpRegistration,
 } from '../config/write.js';
 import { connectAgentMcp, type ConnectAgentMcpOptions } from '../engine/mcp-servers.js';
+import { testMcpConnection } from './test-connection.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { connectAttachedMcp } from './attached-client.js';
@@ -310,6 +311,12 @@ describe.skipIf(process.platform === 'win32')(
             writeFileSync(trigger, 'fixture');
             await expect.poll(() => attached.availableToolIds()).toEqual(new Set());
             expect(attached.attachmentObservations()).toEqual([{ server: target.id }]);
+            const program = await prepareMcpStdioTestTarget(context, entry);
+            expect(program).toBeDefined();
+            await testMcpConnection(entry, options, undefined, program);
+            expect(
+              (await readMcpManagementView(context)).registrations[0]?.attachments,
+            ).toMatchObject([{ retiredToolIds: ['mcp_fixture_add'] }]);
             await attached.refreshToolDiscovery(new AbortController().signal);
             expect(attached.attachmentObservations()).toEqual([{ server: target.id, tools: 1 }]);
             expect(attached.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));

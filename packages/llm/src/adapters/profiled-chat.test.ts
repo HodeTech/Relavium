@@ -139,7 +139,7 @@ describe('portable Chat Completions wire', () => {
         code: 'route_spend_uncertain',
         message: 'The provider charge could not be confirmed. The reservation remains held.',
         retryable: false,
-        usage: { kind: 'missing', reason: 'invalid_fields' },
+        usage: { kind: 'missing', reason: 'not_reported' },
       };
       expect(result).toEqual([{ type: 'error', error: publicError }]);
       const error = result[0];

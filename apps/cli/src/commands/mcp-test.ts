@@ -219,6 +219,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
                 () => work?.assertAdmitting(),
                 current,
               ),
+        program,
       );
       return report(
         {

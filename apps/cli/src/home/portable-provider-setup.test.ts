@@ -101,6 +101,8 @@ it
     'discovered',
     'hosted',
     'large-input',
+    'large-total-only',
+    'invalid-usage',
     'large-reasoning',
     'contradictory',
   ] as const)('handles a %s model through the real local connection path', async (source) => {
@@ -134,18 +136,23 @@ it
         id: 'reply',
         model,
         choices: [{ index: 0, delta: { content: 'Local reply' }, finish_reason: 'stop' }],
-        usage: {
-          prompt_tokens: source === 'large-input' ? 32769 : 4,
-          completion_tokens: 2,
-          total_tokens: source === 'large-input' ? 32771 : 6,
-          ...(source === 'large-reasoning' || source === 'contradictory'
-            ? {
-                completion_tokens_details: {
-                  reasoning_tokens: source === 'large-reasoning' ? 33 : 3,
+        usage:
+          source === 'invalid-usage'
+            ? ['malformed fixture']
+            : source === 'large-total-only'
+              ? { total_tokens: 40_000 }
+              : {
+                  prompt_tokens: source === 'large-input' ? 32769 : 4,
+                  completion_tokens: 2,
+                  total_tokens: source === 'large-input' ? 32771 : 6,
+                  ...(source === 'large-reasoning' || source === 'contradictory'
+                    ? {
+                        completion_tokens_details: {
+                          reasoning_tokens: source === 'large-reasoning' ? 33 : 3,
+                        },
+                      }
+                    : {}),
                 },
-              }
-            : {}),
-        },
       };
       res.end(`data: ${JSON.stringify(message)}\n\ndata: [DONE]\n\n`);
       return;
@@ -204,6 +211,10 @@ it
         return Promise.resolve(text);
       },
       select: ({ message, options, details }) => {
+        if (message === 'Review the destination' && choices[0] === 'continue') {
+          expect(options[0]?.label).toBe('Next page');
+          return Promise.resolve('continue');
+        }
         const selected = choices.shift();
         if (selected === undefined) throw new Error('Missing fixture choice');
         expect(
@@ -220,10 +231,8 @@ it
         }
         if (message === 'Approve this destination?') {
           expect(options.find(({ value }) => value === 'continue')?.guarded).toBe(true);
-          expect(details?.join(' ')).toContain(base);
-          expect(details?.join(' ')).toContain(
-            'On-device model without upstream charges "Local/Model"',
-          );
+          expect(details?.join(' ')).toContain('Billing class local');
+          expect(details?.join(' ')).toContain('Terms unavailable');
           expect(
             createProviderDraftStore(opened.db).inspect('local-lab', 'default')?.approval,
           ).toBeUndefined();
@@ -262,7 +271,7 @@ it
     if (source === 'manual') {
       choices.splice(3, choices.length, 'back');
       expect(await open()).toBeUndefined();
-      expect(notes.at(-1)).toContain('Manage saved connections');
+      expect(notes.at(-1)).toContain('Needs attention');
       expect(answers).toEqual([]);
       expect(choices).toEqual([]);
       choices.push(...fixtureChoices);
@@ -327,7 +336,13 @@ it
         chunks.push(chunk);
       return chunks;
     };
-    if (source === 'large-input' || source === 'large-reasoning' || source === 'contradictory') {
+    if (
+      source === 'large-input' ||
+      source === 'large-total-only' ||
+      source === 'invalid-usage' ||
+      source === 'large-reasoning' ||
+      source === 'contradictory'
+    ) {
       const chunks = await stream();
       expect(chunks.some((chunk) => chunk.type === 'stop')).toBe(false);
       expect(chunks.at(-1)).toMatchObject({
@@ -390,6 +405,8 @@ it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] 
         select: async ({ message, details, options }) => {
           prompts.push(message);
           expect(details?.join('\n')).toContain('https://evren-llmapi.ssyz.org.tr:443/v1');
+          expect(details?.join('\n')).toContain('Billing class credits');
+          expect(details?.join('\n')).toContain('Definition source Published catalog');
           expect(options).toEqual([
             { value: 'continue', label: 'Continue to API key', guarded: true },
           ]);

@@ -85,7 +85,7 @@ export async function modelPreferenceCommand(
           'invalid_invocation',
           'Choose a declared route with --route for this model.',
         );
-      const target = { ...pair, route: route ?? possible[0] ?? 'default' };
+      let target = { ...pair, route: route ?? possible[0] ?? 'default' };
       if (action === 'default') {
         const providers = createProviderResolver(owned.io.env, createOsKeychainStore(), {
           providerStore: createProviderStore(db, { now: Date.now, uuid: randomUUID }),
@@ -102,8 +102,10 @@ export async function modelPreferenceCommand(
             'invalid_invocation',
             'Connect the model before setting it as the default.',
           );
+        target = { ...target, provider: choice.provider, model: choice.modelId };
         const selection = {
-          ...pair,
+          provider: choice.provider,
+          model: choice.modelId,
           ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
         };
         if (scope === 'project') {
@@ -113,8 +115,8 @@ export async function modelPreferenceCommand(
         } else {
           prepareGlobalPreferences(
             {
-              defaultModel: pair.model,
-              defaultProvider: pair.provider,
+              defaultModel: choice.modelId,
+              defaultProvider: choice.provider,
               ...(choice.deployment === undefined ? {} : { defaultDeployment: choice.deployment }),
             },
             config.homeDir,
@@ -144,7 +146,7 @@ export async function modelPreferenceCommand(
           {
             schemaVersion: 1,
             action: `models ${action}`,
-            status: 'saved',
+            status: 'ok',
             ...target,
             ...(action === 'default' ? { scope } : {}),
           },

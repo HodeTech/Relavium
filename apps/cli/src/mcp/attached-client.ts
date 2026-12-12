@@ -15,14 +15,14 @@ import {
   connectAgentMcp,
   type ConnectAgentMcpOptions,
 } from '../engine/mcp-servers.js';
-import { inspectMcpAttachment, mcpLiveToolProofs } from './attachment-authority.js';
+import { inspectMcpAttachment } from './attachment-authority.js';
 import {
   currentMcpAttachmentTarget,
   prepareMcpAttachmentTarget,
   type McpAttachmentTarget,
 } from './attachment-target.js';
 import { withLocalMcpAuthority } from './authority-store.js';
-import { mcpToolRetirements } from './tool-retirement.js';
+import { mcpToolRetirements, reconcileMcpToolRetirements } from './tool-retirement.js';
 import { mcpDiscoveryInvalidation, mcpDiscoveryKey } from './discovery-cache.js';
 import {
   readMcpRegistrations,
@@ -137,28 +137,12 @@ async function openAttachedServer(
       }
     }
     const names = new Map(approval.payload.tools.map((tool) => [tool.name, tool]));
-    const matching = (snapshot: McpDiscovery | undefined): ReadonlySet<string> => {
-      if (snapshot?.identity.protocolVersion !== approval.payload.protocolVersion) return new Set();
-      return new Set(
-        mcpLiveToolProofs(target.id, snapshot).flatMap(({ name, id, schema }) => {
-          const approved = names.get(name);
-          return approved?.id === id && approved.schema === schema ? [id] : [];
-        }),
-      );
-    };
     const retirement = mcpToolRetirements(context, approval);
-    const revalidate = (snapshot: McpDiscovery): Set<string> => {
-      const current = matching(snapshot);
-      retirement.record(
-        approval.payload.tools.filter(({ id }) => !current.has(id)).map(({ id }) => id),
-        () => {
-          if (!sameAuthority() || live.readDiscovery?.(target.id) !== snapshot)
-            throw new McpAuthorityDatabaseError('conflict');
-        },
-      );
-      const retired = new Set(retirement.read());
-      return new Set([...current].filter((id) => !retired.has(id)));
-    };
+    const revalidate = (snapshot: McpDiscovery): Set<string> =>
+      reconcileMcpToolRetirements(retirement, approval.payload, target.id, snapshot, () => {
+        if (!sameAuthority() || live.readDiscovery?.(target.id) !== snapshot)
+          throw new McpAuthorityDatabaseError('conflict');
+      });
     if (discovery === undefined || !sameAuthority()) return undefined;
     let ids = revalidate(discovery);
     if (ids.size === 0) return undefined;

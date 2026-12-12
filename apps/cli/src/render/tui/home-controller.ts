@@ -2465,6 +2465,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     exitGuardLock.sync(); // a card that no longer asks holds no key
   };
 
+  const recoveryQueues = new Map<
+    string,
+    ReturnType<HomeChatSession['store']['getSnapshot']>['queue']
+  >();
   const returnFromChat = (): void => {
     tearingDown = undefined;
     cancelFired = false;
@@ -2664,9 +2668,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               })
               .catch(() => false);
             if (!ready || exiting || state.session !== old) {
+              const pendingQueue = next.store.getSnapshot().queue;
               void next.teardown().catch(() => undefined);
               if (!exiting && state.session === old) {
                 if (tearingDown === old) {
+                  if (carried > 0) recoveryQueues.set(oldId, pendingQueue);
                   returnFromChat();
                   deps.announce?.(
                     'The model could not be switched. Resume this conversation from Home.',
@@ -3358,13 +3364,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const openResume = (selectedId?: string, leaving?: Partial<HomeControllerState>): void => {
     const resume = deps.resumeChat;
-    if (resume === undefined || (selectedId === undefined && deps.pickSession === undefined)) {
+    const recoverable =
+      state.session === undefined && state.snapshot.recentSessions.length === 0
+        ? recoveryQueues.keys().next().value
+        : undefined;
+    const requested = selectedId ?? recoverable;
+    if (resume === undefined || (requested === undefined && deps.pickSession === undefined)) {
       deps.announce?.(RESUME_UNAVAILABLE);
       return;
     }
     const operation = async (): Promise<void> => {
       const old = state.session;
-      const outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, selectedId));
+      const outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, requested));
       if (outcome === undefined) return;
       if ('adopt' in outcome) await adoptResumed(old, outcome.adopt);
       else if (!exiting) deps.announce?.(outcome.say);
@@ -3466,6 +3477,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       submitBusy: true,
     });
     if (discarded > 0) result.store.notice(discardedQueueNotice(discarded));
+    const resumedId = result.sessionId;
+    if (resumedId !== undefined) {
+      const pending = recoveryQueues.get(resumedId);
+      if (pending !== undefined) {
+        result.store.updateQueue(() => pending);
+        recoveryQueues.delete(resumedId);
+        result.store.notice('Queued messages restored and paused.');
+      }
+    }
     activateSession(result, () => set({ submitBusy: false }));
   };
 
@@ -4404,7 +4424,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       {
         hasSession: false,
         hasKey: !state.keyless,
-        hasSavedSessions: state.snapshot.recentSessions.length > 0,
+        hasSavedSessions: state.snapshot.recentSessions.length > 0 || recoveryQueues.size > 0,
         turnRunning: false,
       },
       homePaletteSkills,

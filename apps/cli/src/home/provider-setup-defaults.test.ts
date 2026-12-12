@@ -139,9 +139,21 @@ describe('provider maintenance preserves model preference', () => {
     },
   );
 
-  it('still selects a starter when no source was usable before setup', async () => {
+  it('keeps an explicit default while connecting the first provider', async () => {
     const f = fixture({}, ['openai']);
     try {
+      expect(await f.coordinator.run('explicit')).toMatchObject({ status: 'ready', changed: true });
+      expect(f.writeDefaultModel).not.toHaveBeenCalled();
+      expect(readFileSync(f.path, 'utf8')).toBe(original);
+    } finally {
+      f.close();
+    }
+  });
+
+  it('initializes an unset default when no source was usable before setup', async () => {
+    const f = fixture({}, ['openai']);
+    try {
+      writeFileSync(f.path, '[preferences]\n');
       expect(await f.coordinator.run('explicit')).toMatchObject({ status: 'ready', changed: true });
       expect(f.writeDefaultModel).toHaveBeenCalledOnce();
       expect(readFileSync(f.path, 'utf8')).toContain(KNOWN_PROVIDERS.openai.starterModel);

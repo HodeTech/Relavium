@@ -19,6 +19,7 @@ import {
   type SettingsKind,
   type SettingsPort,
 } from '../../popups/settings-port.js';
+import { queueDraft } from './queue-host.js';
 import { createChatStore } from './chat-store.js';
 import {
   createHomeController,
@@ -392,6 +393,50 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         expect(b.teardown).toHaveBeenCalledOnce();
         finish();
       }
+    },
+  );
+
+  it.each(['writer-timeout', 'persistence-failure'])(
+    'recovers the paused queue after a failed switch (%s)',
+    async (failure) => {
+      const active = chatSession('claude-opus-4-8');
+      const target = chatSession('gpt-5');
+      const restored = chatSession('claude-opus-4-8');
+      const attachment = {
+        kind: 'file' as const,
+        path: 'report.txt',
+        content: 'fixture content',
+        sizeBytes: 15,
+        canonicalTouch: '/workspace/report.txt',
+      };
+      expect(queueDraft(active.store, 'Review @report.txt', [attachment], true)).toBe(true);
+      const pending = active.store.getSnapshot().queue.items;
+      const timeout = failure === 'writer-timeout';
+      if (timeout) active.teardown.mockReturnValue(new Promise<void>(() => {}));
+      const next: HomeChatSession = {
+        ...target.session,
+        async startReseated(drain) {
+          if (!(await drain())) return false;
+          throw new Error('Fixture persistence failed');
+        },
+      };
+      const { c, opened, typeLine } = await inChat(
+        {
+          models: homeModels().port,
+          reseatChat: () => Promise.resolve(next),
+          ...(timeout ? { boundTeardown: () => flush() } : {}),
+          pickSession: () => Promise.resolve('sess-A'),
+          resumeChat: () => Promise.resolve(restored.session),
+        },
+        active.session,
+      );
+      typeLine('/models');
+      membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      await vi.waitFor(() => expect(c.getSnapshot().mode).toBe('home'));
+      typeLine('/resume');
+      await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
+      expect(restored.store.getSnapshot().queue.items).toEqual(pending);
+      expect(restored.store.getSnapshot().queue.paused).toBe(true);
     },
   );
 

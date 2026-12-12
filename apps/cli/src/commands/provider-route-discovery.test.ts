@@ -353,7 +353,7 @@ allow_operations = ["bind", "discover"]
       for (const action of ['favorite', 'hide', 'show'] as const) {
         expect(await run(`models.${action}`, qualified, { route: 'default' })).toMatchObject({
           code: 0,
-          result: { status: 'saved', route: 'default', model },
+          result: { status: 'ok', route: 'default', model },
         });
       }
       expect(await run('provider.probe', provider, { ...options, model })).toMatchObject({

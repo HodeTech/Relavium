@@ -261,6 +261,7 @@ export function openMcpManagement(
                   item.state === 'disabled' ? 'disabled' : undefined,
                   item.lastCheck === 'never' ? undefined : 'discovery ' + item.lastCheck,
                   item.credential === 'none' ? undefined : item.credential.replaceAll('_', ' '),
+                  item.cleanupPending === true ? 'keychain cleanup pending' : undefined,
                   item.attachment === 'detached' ? undefined : item.attachment.replaceAll('_', ' '),
                 ]
                   .filter((part) => part !== undefined)
@@ -569,6 +570,7 @@ export function openMcpManagement(
                 'Discovery: ' + (item.lastCheck === 'never' ? 'no complete check' : item.lastCheck),
                 ...(item.tools === undefined ? [] : ['Discovered tools: ' + item.tools]),
                 'Credential: ' + item.credential.replaceAll('_', ' '),
+                ...(item.cleanupPending === true ? ['Keychain cleanup is pending.'] : []),
                 'Chat attachment: ' + item.attachment.replaceAll('_', ' '),
                 ...(item.namespace.startsWith('legacy/')
                   ? ['Review the saved registration name before testing or attaching.']
@@ -658,7 +660,9 @@ export function openMcpManagement(
                   reopen(
                     result === 'cancelled'
                       ? 'MCP credential change cancelled.'
-                      : 'MCP credential stored.',
+                      : result === 'cleanup_pending'
+                        ? 'MCP credential stored. Keychain cleanup is pending.'
+                        : 'MCP credential stored.',
                   );
                 } catch {
                   reopen('Credential custody changed or could not be updated. Review it again.');

@@ -4,7 +4,7 @@ import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
 import { LlmProviderError, makeLlmError } from '../llm-error.js';
-import { prepareOwnedRequest } from '../output-cap.js';
+import { ownedRequestOriginalSignal, prepareOwnedRequest } from '../output-cap.js';
 import { toWire } from '../tool-normalizer.js';
 import type {
   LlmProvider,
@@ -29,7 +29,10 @@ import {
 } from './native-usage.js';
 import { providerServerEvents } from './provider-event-stream.js';
 import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
-import { responsesContinuationHandle } from './responses-continuation.js';
+import {
+  responsesContinuationBytes,
+  responsesContinuationHandle,
+} from './responses-continuation.js';
 import {
   assertReportedUsageLimits,
   decodeRouteJson as decodeJson,
@@ -331,7 +334,9 @@ function wireInput(
           break;
         case 'reasoning': {
           const owned = part.signature === undefined ? undefined : continuation(part.signature);
-          if (message.role === 'assistant' && owned !== undefined) input.push(owned);
+          if (message.role === 'assistant') {
+            if (owned !== undefined) input.push(owned);
+          }
           break;
         }
         case 'media':
@@ -350,17 +355,17 @@ function requestBody(
   request: LlmRequest,
   binding: ResponsesBinding,
   stream: boolean,
-  continuation: (signature: string) => ContinuationItem | undefined,
+  continuation: (request: LlmRequest) => (signature: string) => ContinuationItem | undefined,
 ): { readonly body: object; readonly req: LlmRequest; readonly cap: number } {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
-  const cap = plan.mappedValue ?? binding.outputLimit;
+  const requestedCap = plan.mappedValue ?? binding.outputLimit;
   const compat = binding.profile.compat;
   if (
     req.model !== binding.model ||
-    cap === undefined ||
-    !Number.isSafeInteger(cap) ||
-    cap < MIN_OUTPUT_TOKENS ||
-    (binding.outputLimit !== undefined && cap > binding.outputLimit)
+    requestedCap === undefined ||
+    !Number.isSafeInteger(requestedCap) ||
+    requestedCap < MIN_OUTPUT_TOKENS ||
+    (binding.outputLimit !== undefined && requestedCap > binding.outputLimit)
   )
     throw invalid(
       binding.id,
@@ -372,6 +377,13 @@ function requestBody(
       binding.id,
       'bad_request',
       'The selected Responses profile cannot apply these request options.',
+    );
+  const cap = Math.min(requestedCap, binding.accountOutputLimit ?? requestedCap);
+  if (cap < MIN_OUTPUT_TOKENS)
+    throw invalid(
+      binding.id,
+      'bad_request',
+      'The approved account output limit is below the protocol minimum.',
     );
   assertSupported(binding.id, binding.support, req, { catalogAuthoritative: false });
   const media = mediaSupportReason(binding.support, req);
@@ -425,7 +437,7 @@ function requestBody(
       model: binding.model,
       store: false,
       stream,
-      input: wireInput(req, binding, continuation),
+      input: wireInput(req, binding, continuation(req)),
       max_output_tokens: cap,
       ...(req.system === undefined ? {} : { instructions: req.system }),
       ...(req.temperature === undefined ? {} : { temperature: req.temperature }),
@@ -476,7 +488,7 @@ function resultFromWire(
   const usage = responsesUsage(
     nativeUsage,
     status !== 'failed',
-    usageApplicability(req, req.reasoningEffort !== undefined),
+    usageApplicability(req, responsesThinking(req, binding)),
   );
   if (status === 'failed')
     throw new LlmProviderError({
@@ -575,30 +587,68 @@ function resultFromWire(
 export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProvider {
   if (binding.profile.protocol !== 'openai-responses')
     throw invalid(binding.id, 'bad_request', 'Select a Responses protocol profile for this route.');
-  const continuations = new Map<string, ContinuationItem>();
-  const pendingContinuation = (output: ProviderOutputGuard) => {
-    const items = new Map<string, ContinuationItem>();
+  const issuer = globalThis.crypto.randomUUID();
+  const maxContinuationBytes = 64 * 1024 * 1024;
+  const newStore = () => ({ items: new Map<string, ContinuationItem>(), bytes: 0 });
+  const unscoped = newStore();
+  const scopes = new WeakMap<NonNullable<LlmRequest['signal']>, ReturnType<typeof newStore>>();
+  const storeFor = (request: LlmRequest) => {
+    const signal = ownedRequestOriginalSignal(request);
+    if (signal === undefined) return unscoped;
+    const current = scopes.get(signal);
+    if (current !== undefined) return current;
+    const store = newStore();
+    scopes.set(signal, store);
+    return store;
+  };
+  const pendingContinuation = (output: ProviderOutputGuard, request: LlmRequest) => {
+    const pending = newStore();
     return {
-      remember: (item: ContinuationItem): string | undefined => {
-        if (items.size === 32) return undefined;
+      remember: (item: ContinuationItem): string => {
         output.assertClean(item);
-        const handle = responsesContinuationHandle(item);
-        if (handle === undefined) return undefined;
-        items.set(handle, item);
+        const handle = responsesContinuationHandle(issuer, item);
+        if (handle === undefined)
+          throw invalid(
+            binding.id,
+            'protocol',
+            'The Responses reasoning continuation is too large.',
+          );
+        pending.items.set(handle, item);
+        pending.bytes += responsesContinuationBytes(handle);
         return handle;
       },
       publish() {
-        for (const [handle, item] of items) {
-          continuations.set(handle, item);
-          if (continuations.size > 32) {
-            const oldest = continuations.keys().next().value;
-            if (oldest !== undefined) continuations.delete(oldest);
+        if (pending.items.size === 0) return;
+        const store = storeFor(request);
+        if (store === unscoped) {
+          // Direct calls without a caller lifetime use a bounded cache.
+          for (const handle of store.items.keys()) {
+            if (store.bytes + pending.bytes <= maxContinuationBytes) break;
+            store.items.delete(handle);
+            store.bytes -= responsesContinuationBytes(handle);
           }
         }
+        if (store.bytes + pending.bytes > maxContinuationBytes)
+          throw invalid(
+            binding.id,
+            'protocol',
+            'The Responses reasoning continuation exceeded its limit.',
+          );
+        for (const [handle, item] of pending.items) store.items.set(handle, item);
+        store.bytes += pending.bytes;
       },
     };
   };
-  const continuation = (signature: string) => continuations.get(signature);
+  const continuation = (request: LlmRequest) => (signature: string) => {
+    const item = storeFor(request).items.get(signature);
+    if (item === undefined && signature.startsWith(`responses-v2:${issuer}:`))
+      throw invalid(
+        binding.id,
+        'bad_request',
+        'The Responses reasoning continuation is unavailable.',
+      );
+    return item;
+  };
   return trackNativeInvocation(
     {
       id: binding.id,
@@ -627,7 +677,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
           const wire: unknown = await work.retainWork(() => response.json());
           const frame = usageFrame.safeParse(wire);
           if (frame.success) usage = screenedUsage(frame.data.usage, req, output, binding, cap);
-          const pending = pendingContinuation(output);
+          const pending = pendingContinuation(output, req);
           const result = resultFromWire(wire, req, binding, pending.remember);
           assertResultClean(result, output);
           if (result.stopReason !== 'content_filter') pending.publish();
@@ -663,7 +713,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
             let textLength = 0;
             const textChunks: string[] = [];
             const correlation = new ResponsesCorrelation(binding.id);
-            const pending = pendingContinuation(output);
+            const pending = pendingContinuation(output, req);
             for await (const { event, data } of active.ownIterator(
               providerServerEvents(response),
             )) {
@@ -812,6 +862,14 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
   );
 }
 
+function responsesThinking(request: LlmRequest, binding: ResponsesBinding): boolean {
+  const effort =
+    request.reasoningEffort === undefined
+      ? undefined
+      : binding.effortValues?.[request.reasoningEffort];
+  return effort !== undefined && effort !== 'none' && effort !== 'disabled';
+}
+
 function screenedUsage(
   raw: unknown,
   request: LlmRequest,
@@ -825,7 +883,7 @@ function screenedUsage(
   const usage = responsesUsage(
     raw,
     authoritative,
-    usageApplicability(request, request.reasoningEffort !== undefined),
+    usageApplicability(request, responsesThinking(request, binding)),
   );
   guard.assertClean(usage);
   return usage;

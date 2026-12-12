@@ -1663,6 +1663,115 @@ describe('buildResumedChatSession (2.N)', () => {
     ...overrides,
   });
 
+  it('requires the saved native fallback destination when resuming a conversation', async () => {
+    const savedDigest = 'a'.repeat(64);
+    let currentDigest = savedDigest;
+    const primary = scriptedProvider([textTurn('ready')], 'anthropic');
+    const fallback = scriptedProvider([textTurn('fallback')], 'openai');
+    const providers = {
+      resolveProvider: (provider: string) =>
+        provider === 'anthropic' ? primary : provider === 'openai' ? fallback : undefined,
+      keyFor: () => 'test-key',
+      endpointSha256: (provider: string) => (provider === 'openai' ? currentDigest : undefined),
+    };
+    const agent: Agent = {
+      ...RESUME_AGENT,
+      fallback_chain: [{ provider: 'openai', model: 'gpt-4o', max_attempts: 1 }],
+    };
+    const fresh = await build({ agent, providers });
+    fresh.session.cancel();
+    await fresh.recordedEvents;
+    expect(fresh.context.fallbackDestinations).toEqual([
+      { kind: 'native', provider: 'openai', endpointSha256: savedDigest },
+    ]);
+    const options = {
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: record({ agentSnapshot: agent, context: fresh.context }),
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers,
+    } satisfies Parameters<typeof buildRestoredSession>[0];
+    const resumed = await buildResumedChatSession(options);
+    expect(resumed.connectionNotice).toBeUndefined();
+    resumed.session.cancel();
+    await resumed.recordedEvents;
+
+    currentDigest = 'b'.repeat(64);
+    await expect(buildRestoredSession(options)).rejects.toThrow(/fallback destination/u);
+    const readable = await buildResumedChatSession({ ...options, deferMissingKey: true });
+    expect(readable.connectionNotice).toContain('Choose This chat in /models');
+    readable.session.cancel();
+    await readable.recordedEvents;
+  });
+
+  it('keeps the reviewed fallback binding when the primary deployment is also pinned', async () => {
+    const primary = {
+      provider: 'primary-relay',
+      model: 'primary-model',
+      route: 'primary',
+      routeKey: 'a'.repeat(64),
+    };
+    const fallback = {
+      provider: 'backup-relay',
+      model: 'backup-model',
+      route: 'backup',
+      routeKey: 'b'.repeat(64),
+    };
+    let currentFallback = fallback;
+    const resolveProvider = vi.fn<ProviderResolver['resolveProvider']>(
+      (provider, model, selected) => {
+        const current = provider === primary.provider ? primary : currentFallback;
+        if (
+          provider !== current.provider ||
+          model !== current.model ||
+          (selected !== undefined && selected.routeKey !== current.routeKey)
+        )
+          return undefined;
+        return scriptedProvider([textTurn('ready')], current.provider);
+      },
+    );
+    const providers: ProviderResolver = {
+      resolveProvider,
+      keyFor: () => 'test-key',
+      inspectModelDeployment: (provider) =>
+        provider === primary.provider ? primary : currentFallback,
+    };
+    const agent: Agent = {
+      ...RESUME_AGENT,
+      provider: primary.provider,
+      model: primary.model,
+      fallback_chain: [{ provider: fallback.provider, model: fallback.model, max_attempts: 1 }],
+    };
+    const fresh = await build({ agent, providers, modelDeployment: primary });
+    fresh.session.cancel();
+    await fresh.recordedEvents;
+    expect(fresh.context.fallbackDestinations).toEqual([
+      { kind: 'reviewed', deployment: fallback },
+    ]);
+    const options = {
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: record({ agentSnapshot: agent, context: fresh.context }),
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers,
+    } satisfies Parameters<typeof buildRestoredSession>[0];
+
+    resolveProvider.mockClear();
+    const resumed = await buildResumedChatSession(options);
+    expect(resolveProvider).toHaveBeenCalledWith(fallback.provider, fallback.model, fallback);
+    resumed.session.cancel();
+    await resumed.recordedEvents;
+
+    currentFallback = { ...fallback, routeKey: 'c'.repeat(64) };
+    await expect(buildRestoredSession(options)).rejects.toThrow(
+      /Fallback provider.*no active connection/u,
+    );
+  });
+
   it.each([true, false])(
     'uses exact deployment tool support (%s) in fresh and resumed chats',
     async (tools) => {

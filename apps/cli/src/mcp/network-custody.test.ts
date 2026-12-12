@@ -12,6 +12,7 @@ import { prepareMcpRegistration } from '../config/write.js';
 import { connectAgentMcp } from '../engine/mcp-servers.js';
 import { readMcpRegistrations } from './registrations.js';
 import { createMcpFetch, type McpFetchConfig } from '../engine/mcp-fetch.js';
+import * as diagnostics from '../engine/native-http-diagnostics.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   approveMcpNetworkDestination,
@@ -205,11 +206,32 @@ describe.skipIf(process.platform === 'win32')(
         const stream = (await send(endpoint)).body?.getReader();
         if (stream === undefined) throw new Error('Missing SSE fixture stream.');
         const prefix = await stream.read();
-        expect(Buffer.from(prefix.value ?? []).toString('utf8')).toBe(clean.slice(0, -1));
-        const terminator = await stream.read();
-        expect(Buffer.from(terminator.value ?? []).toString('utf8')).toBe('\n');
+        expect(Buffer.from(prefix.value ?? []).toString('utf8')).toBe(
+          'data: {"jsonrpc":"2.0"}\n\n',
+        );
         await expect(stream.read()).rejects.toThrow('MCP response contained protected data.');
         expect(dirty.dispose).toHaveBeenCalled();
+      });
+    });
+
+    it('rejects native diagnostics before opening the authenticated request', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const { bindingVersion } = f.provision(first);
+        const debug = vi.spyOn(diagnostics, 'nativeHttpDiagnosticsEnabled').mockReturnValue(true);
+        try {
+          f.keychain.mockClear();
+          const send = createMcpFetch({
+            transport: 'http',
+            bearer: mcpNetworkAuthorization(f.context, f.target, bindingVersion, f.keychain),
+          });
+          await expect(send(endpoint)).rejects.toThrow(
+            'Disable native HTTP and stream diagnostics',
+          );
+          expect(f.keychain).not.toHaveBeenCalled();
+        } finally {
+          debug.mockRestore();
+        }
       });
     });
 

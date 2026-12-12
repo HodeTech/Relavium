@@ -1,5 +1,6 @@
 import {
   DELEGABLE_READ_TOOLS,
+  isBuiltInLlmProviderId,
   DELEGATION_CHILD_TOOLS,
   DELEGATION_DEFAULT_MAX_ACTIVE,
   DELEGATION_DEFAULT_MAX_DEPTH,
@@ -754,6 +755,16 @@ export class DelegationHost {
       this.#options.parentCostMicrocents() + this.#tree.spendMicrocents >= cap * 0.9
     )
       return refusal('The chat budget is nearly spent; delegated work cannot start now.');
+    if (
+      (this.#options.childMaxCostMicrocents ?? 0) > 0 &&
+      [
+        input.agent.provider,
+        ...(input.agent.fallback_chain ?? []).map(({ provider }) => provider),
+      ].some((provider) => !isBuiltInLlmProviderId(provider))
+    )
+      return refusal(
+        'Workers with a USD cap require built-in providers. Choose a built-in model or remove the worker USD cap in Settings.',
+      );
     if (!this.#tree.admit())
       return refusal(
         'The delegation tree has reached its live-worker ceiling. Wait for one to finish or stop one.',

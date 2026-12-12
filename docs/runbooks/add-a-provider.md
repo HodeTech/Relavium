@@ -12,7 +12,13 @@ In the connection menu, use **Refresh account models** to see what your account 
 
 ## Connect from the shell
 
-For an official built-in connection, `relavium provider set-key openai` opens the masked key prompt. Use `relavium provider test openai` to check the connection and `relavium models refresh --providers` to refresh built-in account availability. Use `relavium provider remove-key openai` to remove just the key from a shell.
+For an official built-in connection, use the masked key prompt in Home or pipe a key to the shell command.
+
+```bash
+printf '%s' "$OPENAI_API_KEY" | relavium provider set-key openai
+```
+
+Use `relavium provider test openai` to check the connection and `relavium models refresh --providers` to refresh built-in account availability. Use `relavium provider remove-key openai` to remove just the key from a shell.
 
 The following example uses a custom public API. Replace the example URL, model ID and limits with documented values for your endpoint.
 

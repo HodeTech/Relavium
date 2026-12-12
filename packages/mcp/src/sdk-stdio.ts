@@ -512,7 +512,12 @@ class SdkConnection implements McpConnection {
   discoveryIdentity(): McpDiscoveryIdentity | undefined {
     const protocolVersion = this.#owner.protocolVersion;
     const peerVersion = this.#client.getServerVersion()?.version;
-    if (this.#owner.retired || protocolVersion === undefined || peerVersion === undefined)
+    if (
+      this.#owner.retired ||
+      this.#client.transportClosed ||
+      protocolVersion === undefined ||
+      peerVersion === undefined
+    )
       return undefined;
     return { protocolVersion, peerVersion, toolListRevision: this.#client.toolListRevision };
   }
@@ -560,11 +565,12 @@ class SdkConnection implements McpConnection {
       window,
       signal,
       (options) =>
-        this.#client.callTool(
-          { name, arguments: assertRecordArgs(name, args) },
-          undefined,
-          options,
-        ),
+        this.#client
+          .callTool({ name, arguments: assertRecordArgs(name, args) }, undefined, options)
+          .catch((error: unknown) => {
+            this.#client.observeToolCallFailure(error);
+            throw error;
+          }),
       callOptions,
     );
     return shapeToolResult(result);

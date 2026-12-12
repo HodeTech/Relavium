@@ -106,6 +106,7 @@ export interface PopupRowControl {
 
 /** One row of a list the body draws. */
 export interface PopupListRow {
+  readonly exactMatch?: string;
   /** This row's Enter can publish and requires a fresh press. */
   readonly deliberateEnter?: true | undefined;
   /** What the row stands for: what an `Enter` on it is answered with. */
@@ -369,7 +370,8 @@ export function filterListRows(
   rows: readonly PopupListRow[],
   filter: string | undefined,
 ): readonly PopupListRow[] {
-  const query = (filter ?? '').trim().toLowerCase();
+  const exactQuery = (filter ?? '').trim();
+  const query = exactQuery.toLowerCase();
   if (query.length === 0) return rows;
   let index = listSearch.get(rows);
   if (index === undefined) {
@@ -385,11 +387,15 @@ export function filterListRows(
     };
     listSearch.set(rows, index);
   }
-  if (index.lastQuery === query && index.lastRows !== undefined) return index.lastRows;
-  const shown: PopupListRow[] = [];
-  for (const { row, fields } of index.matches)
-    if (row.pinned === true || fields.some((text) => text.includes(query))) shown.push(row);
-  index.lastQuery = query;
+  if (index.lastQuery === exactQuery && index.lastRows !== undefined) return index.lastRows;
+  const exact: PopupListRow[] = [];
+  const matches: PopupListRow[] = [];
+  for (const { row, fields } of index.matches) {
+    if (row.exactMatch === exactQuery) exact.push(row);
+    else if (row.pinned === true || fields.some((text) => text.includes(query))) matches.push(row);
+  }
+  const shown = exact.length === 0 ? matches : [...exact, ...matches];
+  index.lastQuery = exactQuery;
   index.lastRows = shown;
   return shown;
 }

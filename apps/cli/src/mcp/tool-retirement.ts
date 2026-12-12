@@ -1,9 +1,11 @@
 import { McpAuthorityDatabaseError, type McpAuthorityDatabase } from '@relavium/db';
-import { INGRESS_BOUNDS } from '@relavium/mcp';
+import { INGRESS_BOUNDS, type McpDiscovery } from '@relavium/mcp';
 import { z } from 'zod';
 
 import { resolveHomeDir } from '../config/load.js';
 import { withMcpOperatorClaim } from '../config/write.js';
+import { mcpLiveToolProofs } from './attachment-authority.js';
+import type { McpAttachedTool } from './attachment-records.js';
 import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
 import { mcpAttachmentProjectIdentity } from './attachment-target.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
@@ -74,4 +76,30 @@ export function mcpToolRetirements(
       });
     },
   };
+}
+
+/** Restrict a previously approved tool set using a complete live discovery. */
+export function reconcileMcpToolRetirements(
+  retirement: ReturnType<typeof mcpToolRetirements>,
+  approval: { readonly protocolVersion: string; readonly tools: readonly McpAttachedTool[] },
+  server: string,
+  discovery: McpDiscovery,
+  assertCurrent: () => void,
+): Set<string> {
+  assertCurrent();
+  const observed = new Map(
+    discovery.identity.protocolVersion === approval.protocolVersion
+      ? mcpLiveToolProofs(server, discovery).map((tool) => [tool.id, tool])
+      : [],
+  );
+  const affected = approval.tools.filter(({ id, name, schema }) => {
+    const tool = observed.get(id);
+    return tool?.name !== name || tool.schema !== schema;
+  });
+  retirement.record(
+    affected.map(({ id }) => id),
+    assertCurrent,
+  );
+  const retired = new Set(retirement.read());
+  return new Set(approval.tools.flatMap(({ id }) => (retired.has(id) ? [] : [id])));
 }

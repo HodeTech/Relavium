@@ -87,7 +87,7 @@ export function verifyThreshold(
   envelope: ReturnType<typeof decodeEnvelope>,
   keys: readonly PublicKey[],
   required: number,
-): void {
+): ReadonlySet<string> {
   const accepted = new Set<string>();
   for (const signature of envelope.signatures) {
     for (const key of keys) {
@@ -96,9 +96,9 @@ export function verifyThreshold(
         break;
       }
     }
-    if (accepted.size >= required) return;
   }
-  throw new CatalogWireError('Signature threshold not met');
+  if (accepted.size < required) throw new CatalogWireError('Signature threshold not met');
+  return accepted;
 }
 
 export function parseAuthenticatedPayload(

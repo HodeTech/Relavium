@@ -123,6 +123,7 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
           displayName: sanitizeUntrustedInline(definition.name),
           revision: draft.revision,
           state: lifecycle.state,
+          custodyChecked: keys !== undefined,
           hasKey: saved.has(definition.id),
           hasCurrentKey: routes.some(({ access }) => access === 'saved-key'),
           cleanupPending: cleanup.has(definition.id),

@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 
 import type { BuiltInProviderId } from '@relavium/llm';
-import type { GlobalConfig } from '@relavium/shared';
+import { GlobalConfigSchema, type GlobalConfig } from '@relavium/shared';
 
 import { ConfigError } from '../config/errors.js';
+import { loadConfigFile } from '../config/load.js';
 import {
   ConfigWriteRefusedError,
   globalConfigPath,
@@ -72,6 +73,15 @@ import {
 } from './provider-setup-steps.js';
 
 export { consentMessage, type ProviderSetupOutcome } from './provider-setup-steps.js';
+
+function modelDefaultMessage(
+  result: Exclude<OnboardingDefaultResult, { kind: 'cancelled' }>,
+): string {
+  if (result.kind === 'ephemeral') return 'Model selected for this invocation.';
+  return result.durability === 'confirmed'
+    ? 'Default model saved.'
+    : 'The default model was saved, but persistence after a crash is unconfirmed.';
+}
 
 export interface ProviderSetupDeps {
   readonly configReadObserver?: ConfigReadObserver;
@@ -302,6 +312,17 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
   const isDefault =
     deps.globalConfigIsDefault ?? deps.globalConfigPath === globalConfigPath(deps.home);
   const targetPath = isDefault ? undefined : deps.globalConfigPath;
+  const hasSavedDefault = () => {
+    try {
+      return (
+        loadConfigFile(deps.globalConfigPath, GlobalConfigSchema)?.preferences?.default_model !==
+        undefined
+      );
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      return true;
+    }
+  };
 
   const surface = deps.credentialSurface ?? 'home';
   const popup = deps.popup === true;
@@ -369,7 +390,16 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       ),
     publish: (prepared) => deps.publishPreference(view(prepared), assertAdmitting),
     writeDefaultModel: (model, provider, admit) =>
-      deps.wizard.writeDefaultModel(model, provider, admit, view),
+      deps.wizard.writeDefaultModel(
+        model,
+        provider,
+        () => {
+          admit?.();
+          if (hasSavedDefault())
+            throw new ConfigError(deps.globalConfigPath, 'already has a default model.');
+        },
+        view,
+      ),
   });
 
   async function run(
@@ -380,7 +410,10 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
   ): Promise<ProviderSetupOutcome> {
     deps.assertAdmitting();
     let observations = sampleProviderSetup(deps.resolver);
-    const firstUsable = !observations.some(({ availability }) => availability.status === 'usable');
+    const hasUsableConnection = () =>
+      observations.some(({ availability }) => availability.status === 'usable') ||
+      (deps.portable?.list().some(hasConnectedRoute) ?? false);
+    const firstUsable = !hasUsableConnection();
     if (mode === 'automatic' && !firstUsable) return { status: 'ready', changed: false };
     /**
      * The automatic first run (ADR-0146 §6): titled for what it is, its first step's `Esc` is the skip (remembered on the Home), and only it
@@ -474,7 +507,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           signal,
           assertAdmitting,
           endpointContext: deps.endpointContext,
-          selectStarterDefault: firstUsable,
+          selectStarterDefault: !hasUsableConnection() && !hasSavedDefault(),
           surface,
           ...setupStages(framed, exit, id !== undefined, showDone),
         },
@@ -486,7 +519,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     /** The run as the consent and keychain steps read it (`provider-setup-steps.ts`). */
     const steps: SetupRun = {
       mode,
-      firstUsable,
+      selectStarterDefault: firstUsable && !hasSavedDefault(),
       firstRun,
       popup,
       surface,
@@ -718,10 +751,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       const result = await models.saveDefault(model, id, assertAdmitting);
       if (result.kind === 'cancelled') return undefined;
       await showDone({
-        message:
-          result.kind === 'ephemeral'
-            ? 'Model selected for this invocation.'
-            : 'Default model saved.',
+        message: modelDefaultMessage(result),
         skipped: [KEY_STEP],
       });
       return { status: 'ready' as const, changed: true };
@@ -912,10 +942,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           const defaultChoice = result?.kind === 'account-setup' ? result.defaultChoice : result;
           if (defaultChoice !== undefined && defaultChoice.kind !== 'cancelled') {
             await showDone({
-              message:
-                defaultChoice.kind === 'ephemeral'
-                  ? 'Model selected for this invocation.'
-                  : 'Default model saved.',
+              message: modelDefaultMessage(defaultChoice),
               ...(result?.kind === 'account-setup' ? {} : { skipped: [KEY_STEP] }),
             });
             return { status: 'ready', changed: true };

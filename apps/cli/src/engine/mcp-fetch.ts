@@ -18,6 +18,7 @@ import {
   type McpResponseCredentialCheck,
 } from '../mcp/protected-response.js';
 import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
+import { nativeHttpDiagnosticsEnabled } from './native-http-diagnostics.js';
 
 /**
  * The validated `fetch` the `http` / `sse` MCP transports connect through
@@ -123,6 +124,11 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
       const signal =
         options?.signal === undefined ? caller : AbortSignal.any([caller, options.signal]);
       assertActive(signal);
+      if (bearer !== undefined && native === nodeEgressDeps && nativeHttpDiagnosticsEnabled())
+        throw new SafeEgressError(
+          'network',
+          'Disable native HTTP and stream diagnostics before using MCP Bearer authentication.',
+        );
       work = new EgressWorkScope(options);
       const scope = work;
       const raw = scope.retainWork(async () => {
@@ -285,9 +291,15 @@ function toResponse(
       return new Response(null, { status: hop.status, headers });
     }
     const eventStream = usesEventFraming(headers, hop.status, method, transport);
-    // Protected event framing can complete a CR-only delimiter with one synthetic LF.
+    // Protected event framing emits canonical delimiters and fields.
     if (check !== undefined && eventStream) headers.delete('content-length');
-    prepared = hopBodyToStream(hop, maxMessageBytes, eventStream, work, signal, check);
+    const requireJson =
+      hop.status < 300 &&
+      hop.status !== 202 &&
+      method === 'POST' &&
+      transport !== 'sse' &&
+      headers.get('content-type')?.includes('application/json') === true;
+    prepared = hopBodyToStream(hop, maxMessageBytes, eventStream, work, signal, check, requireJson);
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (error) {
     prepared?.close();
@@ -330,7 +342,8 @@ function hopBodyToStream(
   eventStream: boolean,
   parent: EgressWorkScope,
   signal: AbortSignal,
-  check?: McpResponseCredentialCheck,
+  check: McpResponseCredentialCheck | undefined,
+  requireJson: boolean,
 ): { readonly stream: ReadableStream<Uint8Array>; readonly close: () => void } {
   const body = parent.fork();
   let iterator: AsyncIterator<Uint8Array>;
@@ -338,7 +351,7 @@ function hopBodyToStream(
     const ingress =
       check === undefined
         ? hop.body
-        : protectedFrames(hop.body, maxMessageBytes, eventStream, check);
+        : protectedFrames(hop.body, maxMessageBytes, eventStream, check, requireJson);
     iterator = ingress[Symbol.asyncIterator]();
   } catch (error) {
     body.seal();
@@ -506,14 +519,22 @@ async function* protectedFrames(
   maxMessageBytes: number,
   eventStream: boolean,
   check: McpResponseCredentialCheck,
+  requireJson: boolean,
 ): AsyncGenerator<Uint8Array> {
   const meter = new McpFrameMeter(maxMessageBytes, eventStream);
   let frame = new Uint8Array(0);
   let used = 0;
+  let firstFrame = true;
   let completedCrDelimiter = false;
   const admitFrame = (): Uint8Array => {
-    const bytes = frame.subarray(0, used);
-    inspectMcpResponseFrame(check, bytes, eventStream);
+    const bytes = inspectMcpResponseFrame(
+      check,
+      frame.subarray(0, used),
+      eventStream,
+      firstFrame,
+      requireJson,
+    );
+    firstFrame = false;
     frame = new Uint8Array(0);
     used = 0;
     return bytes;
@@ -544,16 +565,11 @@ async function* protectedFrames(
       offset = end;
       if (boundary) {
         yield admitFrame();
-        if (chunk[end - 1] === CR) {
-          // The SDK parser defers a trailing CR until another byte arrives. Complete
-          // the already-checked delimiter so a held-open stream can deliver the event.
-          completedCrDelimiter = true;
-          yield Uint8Array.of(LF);
-        }
+        completedCrDelimiter = chunk[end - 1] === CR;
       }
     }
   }
-  if (used > 0) yield admitFrame();
+  if (used > 0 && !eventStream) yield admitFrame();
 }
 
 function assertActive(signal: AbortSignal): void {

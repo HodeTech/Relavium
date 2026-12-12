@@ -1,4 +1,3 @@
-import { debuglog } from 'node:util';
 import {
   nodeEgressDeps,
   SafeEgressError,
@@ -11,7 +10,9 @@ import {
   type ProviderRouteCoordinates,
 } from '@relavium/shared/provider-definition';
 
+import { nativeHttpDiagnosticsEnabled } from '../engine/native-http-diagnostics.js';
 import { createValidatedFetch, type FetchLike } from '../engine/validated-fetch.js';
+import { isRouteCredential } from './route-credential.js';
 
 interface RouteOperation {
   readonly method: 'GET' | 'POST';
@@ -44,11 +45,8 @@ const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_ROUTE_CONCURRENCY = 8;
 const activeRoutes = new Map<string, number>();
-const MAX_CREDENTIAL_BYTES = 8 * 1024;
 const MAX_REQUEST_URL = 4_096;
 const LOOPBACK = /^(?:127\.0\.0\.1|::1)$/u;
-const httpDiagnostics = debuglog('http');
-const streamDiagnostics = debuglog('stream');
 const AUTH_HEADER = {
   bearer: 'authorization',
   'x-api-key': 'x-api-key',
@@ -196,11 +194,7 @@ export function createProviderRouteTransport(
     ),
     beforeResolve: (signal) => {
       // Native diagnostics can emit received bytes before the provider output guard runs.
-      if (
-        deps === nodeEgressDeps &&
-        route.authMode !== 'none' &&
-        (httpDiagnostics.enabled || streamDiagnostics.enabled)
-      )
+      if (deps === nodeEgressDeps && route.authMode !== 'none' && nativeHttpDiagnosticsEnabled())
         throw new ProviderRouteDiagnosticsError();
       return assertCurrent(signal);
     },
@@ -217,12 +211,7 @@ export function createProviderRouteTransport(
       if (signal.aborted) throw new SafeEgressError('network', 'egress request cancelled');
       const key = await readCredential?.(signal);
       await assertCurrent(signal);
-      if (
-        key === undefined ||
-        key.length === 0 ||
-        Buffer.byteLength(key) > MAX_CREDENTIAL_BYTES ||
-        !/^[\x21-\x7E]+$/u.test(key)
-      )
+      if (key === undefined || !isRouteCredential(key))
         throw new SafeEgressError(
           'insecure_url',
           'the approved provider credential is unavailable',

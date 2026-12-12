@@ -160,12 +160,17 @@ export async function prepareMcpConnectionReview(
                 mcpNetworkAuthorization(context, target, status.bindingVersion),
             }),
       };
-      return testMcpConnection(entry, options, (live, current) => {
-        inspect?.(live, current);
-        return key === undefined
-          ? Promise.resolve(false)
-          : retainMcpDiscovery(context, entry, key, live, start, assertAdmitting, current);
-      });
+      return testMcpConnection(
+        entry,
+        options,
+        (live, current) => {
+          inspect?.(live, current);
+          return key === undefined
+            ? Promise.resolve(false)
+            : retainMcpDiscovery(context, entry, key, live, start, assertAdmitting, current);
+        },
+        program,
+      );
     },
   };
 }

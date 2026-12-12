@@ -290,8 +290,9 @@ A config file is committed to a repository; a grant is not.
 > [`/settings` popup](../cli/settings.md) edits its supported operator preferences one row at a time.
 > `/models` and the 2.5.G onboarding wizard set **`[preferences].default_model`** and (ADR-0059) its
 > **`default_provider`** in one atomic write, and (ADR-0066 §6) the `/models` picker's **effort sub-step**
-> additionally sets **`[preferences].reasoning_effort`** for a reasoning model — **only** those three `[preferences]`
-> keys for model/effort selection. MVP-2's operator-state writers are implemented
+> additionally sets **`[preferences].reasoning_effort`** for a reasoning model. Reviewed models also set
+> **`[preferences.default_model_deployment]`**. Selecting a native model clears that table.
+> MVP-2's operator-state writers are implemented
 > and accepted on `development`; they separately admit only `standard_env_key_consent` and
 > `keychain_unavailable_acknowledged`, under the contract below. MVP-3 separately
 > admits `default_mode` and the true-only `default_mode_hint_shown` through closed
