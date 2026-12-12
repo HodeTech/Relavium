@@ -562,9 +562,9 @@ Anthropic hands off the first native streamed stop and its final usage immediate
 its SDK iterator; later vendor deltas, content or teardown errors cannot replace that observation.
 The grammar verifier retains valid terminal usage in attempt-local state before its confirming
 read. If cancellation or the attempt deadline wins that read, the existing grammar/deadline
-verdict still applies and the owned usage is settled once. An unconfirmed pre-content terminal
-can therefore time out and retry under ADR-0082, with each fresh response accounted separately;
-usage alone does not invent streamed content commitment. Iterator cleanup remains best effort
+verdict still applies and the owned usage is settled once. A timeout while confirming a
+terminal after dispatch leaves a possible delivery. The [send outcome](#fallback-lives-outside-the-adapter)
+stops automatic replay even if the user saw no content. Iterator cleanup remains best effort
 under that deadline and does not certify host-safe resource release.
 
 `customEndpoint === true` downgrades `context_overflow` to fatal `bad_request` in the chain
@@ -586,8 +586,8 @@ provider — the adapters we wrote, a cassette, a test double, and Phase 2's man
 4. Two `stop`, `stop` + `error`, or two `error` are violations.
 5. A clean EOF with no terminal is an error, never a success.
 6. An empty stream — EOF with no chunks at all — is an error.
-7. A pre-content failure may fail over; a **content-committed** failure must not fail over and must not be
-   node-retried. It is surfaced.
+7. A pre-content failure can advance only when the [send outcome](#fallback-lives-outside-the-adapter)
+   permits it. A content-committed failure stops both failover and node retry.
 
 **Content-committed means any chunk other than `stop` or `error` has been yielded.** Not "text": a
 `reasoning_start`, a `tool_call_start`, a `media_start` and a provider-executed `tool_result` all commit the
@@ -723,7 +723,7 @@ remaining obligations are recorded in [ADR-0103](../../decisions/0103-a-paused-r
 
 A deadline abort is `timeout`; a caller abort is `cancelled`, and **a caller abort wins a same-tick tie** —
 resolved at classification time so the answer is a contract rather than a listener ordering. Rule 7 governs
-both: a pre-content timeout may fail over, a content-committed one is surfaced.
+both. A timeout after a marked dispatch stops automatic retries, including before the first chunk.
 
 The window opens immediately before the seam call — after the pre-egress hook, after media
 re-materialization, after credential resolution. Those are Relavium's own work and must not consume the
@@ -741,11 +741,10 @@ iterator closure remains best-effort. These controls concern supported custom tr
 first-party native timer/listener cleanup has not been shown to throw, and resource termination
 remains outside the caller-liveness guarantee.
 
-**`protocol` is fatal but still fails over pre-content.** A provider that cannot keep the grammar will not
-keep it on the second call, so the node-retry budget must not re-dispatch — but a DIFFERENT provider may be
-well-behaved, and before any content has been shown there is nothing to lose by trying one. It maps to the
-`provider_unavailable` `ErrorCode`; no new code was added, because no surface would act on the distinction
-differently.
+**Protocol errors.** A broken stream after a marked dispatch leaves the outcome
+unknown. A pre-content `protocol` failure that remains eligible for failover
+skips the broken target's remaining attempts. It grants no node retry. A
+surfaced protocol error maps to `provider_unavailable`.
 
 > **The internal-diagnostics rule (`cause` and the `raw` passthroughs).** `LlmError.cause`,
 > `LlmResult.raw`, and `MediaGenResult.raw` are internal diagnostics only: **never logged,
@@ -755,9 +754,9 @@ differently.
 > `b64_json` / `inlineData`), and vendor shapes inside it are invisible to the canonical-shape
 > backstop scans — stripping at the sink is the only guarantee.
 
-The fallback runner reads both classification and commitment state: a retryable failure
-can advance to another provider only before content commits; a pre-content `protocol` failure
-can also fail over despite being fatal to node retry. Every attempt is reported. Available attempt usage is
+The [fallback runner](#fallback-lives-outside-the-adapter) checks dispatch,
+outcome and commitment before applying the retry classification. Every attempt
+is reported. Available attempt usage is
 recorded independently of whether it can be fully priced. Unpriced records are marked
 `priced: false`: their amount may be an unknown-price placeholder or a token-only cost floor,
 rather than a complete charge. If an attempt holds a bounded reservation, missing usage or
@@ -1563,8 +1562,9 @@ An explicit `missing` usage arm supplies no processed-content evidence, just lik
 error usage field. Generate and native-repair failure accounting preserve this distinction:
 partial or complete quantities, including explicit zero, and actual content still establish
 processing. Without such proof, an official enumerated pre-content refusal can release its
-reservation and a retryable pre-content failure can fail over. A custom endpoint retains its
-existing uncertainty; the mere presence of a missing-evidence object cannot change either policy.
+reservation. Whether another send is allowed depends on the
+[dispatch and refusal evidence](#fallback-lives-outside-the-adapter).
+Missing usage alone proves neither a refusal nor a right to repeat the request.
 `AttemptRecord.preAttemptInfo` carries the exact fresh frozen admission-info object for each native
 call. It is ephemeral correlation, never durable data or billing authority, and prevents late cleanup
 from releasing a newer fallback admission. `nativeInvocationStarted` marks the repaired call only
@@ -1651,19 +1651,28 @@ non-streaming case. It exposes `generate(req)` and `stream(req)`, and the engine
 (1.O) builds the plan from the agent's primary `model`/`provider` (+ `retry`)
 followed by each authored `fallback_chain` entry:
 
-- Try each entry in order; on a **classified-retryable** `LlmError` (rate limit,
-  5xx/overload, timeout, transport) exhaust the entry's `maxAttempts` with
-  backoff, then advance to the next entry. On a **fatal** `LlmError` stop
-  immediately. The advance/stop decision is a pure function of the classified
-  `kind`/`retryable` (1.I) — never content/string-sentinel inspection.
-- **No blind auth retry:** an `auth` failure is never re-attempted on the same
-  entry; an optional out-of-band credential refresh (`onAuthError`) may grant
-  exactly one more attempt, otherwise it is fatal.
-- **Rate-limit cooldown:** a rate-limited entry is parked in a per-provider
-  cooldown so an immediately-following call on the same chain skips it.
-- **No failover after the first streamed content chunk:** once `stream` has
-  forwarded content, a mid-stream error surfaces to the node-retry layer (1.S)
-  rather than re-issuing on the next provider.
+- **Dispatch and outcome come first.** Under [ADR-0211](../../decisions/0211-send-once-and-recover-by-operation-outcome.md),
+  a marked send followed by a timeout, transport failure, retryable server
+  failure or broken stream can have reached the provider. The chain records
+  `outcome_unknown` and stops. A committed response also stops automatic
+  failover and node retry. Neither a blank display nor missing usage proves
+  non-delivery. The caller must inspect the outcome before sending again.
+- **Eligible failures.** Apply the entry's attempt budget and backoff only
+  after those checks. An official, pre-content rate-limit refusal with
+  status 429 and no processed usage can permit another attempt. Recognized
+  exhausted quota stops the chain. A custom endpoint's 429 alone cannot
+  establish a safe retry. An eligible pre-content protocol failure skips
+  the broken target. Injected adapters without a dispatch marker retain
+  their legacy classification behavior. That compatibility path supplies
+  no new delivery proof.
+- **Credential refresh.** An official pre-content 401 without processed
+  usage may use `onAuthError` once for the binding on this chain. A custom
+  endpoint cannot use that exception. An unbound legacy adapter without
+  a marked method can still report an authentication refusal without status.
+- **Cooldown.** The chain keys rate-limit cooldown by provider, attempt
+  binding, endpoint kind and official protocol. Changing just the model
+  cannot reset it. The delay respects the larger of the configured cooldown
+  and the provider's retry hint. See the [outcome tests](../../../packages/llm/src/attempt-disposition.test.ts).
 - **Strip-on-failover (ADR-0030, extended by [ADR-0090](../../decisions/0090-a-continuation-token-rides-the-part-it-belongs-to.md)):**
   crossing to a *different* provider drops every `reasoning` part (and its
   ephemeral `signature`) from the request before re-issuing. A `tool_call`'s

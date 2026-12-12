@@ -131,29 +131,13 @@ function captureGeneratedResult(
 }
 
 /**
- * The `FallbackChain` runner (1.K) — the seam's last Phase-1 policy layer. It walks an ordered plan
- * of provider attempts: within an entry it retries the **same** provider up to that entry's budget on
- * a classified-**retryable** `LlmError` (with backoff), then advances to the next entry; on a **fatal**
- * `LlmError` it stops immediately rather than masking a real bug by falling through. Adapters stay
- * dumb — fallback is **policy outside the adapter** ([ADR-0011](../../../docs/decisions/0011-internal-llm-abstraction.md),
- * [llm-provider-seam.md](../../../docs/reference/shared-core/llm-provider-seam.md)).
+ * Apply the [fallback policy](../../../docs/reference/shared-core/llm-provider-seam.md#fallback-lives-outside-the-adapter)
+ * to each ordered entry. Dispatch evidence and commitment take precedence over
+ * {@link isRetryable}. An empty display cannot establish non-delivery (ADR-0211).
  *
- * Every decision is a pure function of the classified `LlmError` discriminant (`kind`/`retryable`,
- * 1.I) — **never** content/string-sentinel inspection: a body containing `'Error:'` or an empty
- * body does not by itself trigger failover. The runner reuses {@link isRetryable} rather than
- * re-deriving the partition, so the single source of truth holds.
- *
- * Four behavioural nuances the chain honours (per phase-1 §1.K):
- * - **No blind auth retry.** An `auth`-class failure is never re-attempted on the same entry (it
- *   repeats deterministically); at most ONE out-of-band credential refresh
- *   ({@link FallbackChainOptions.onAuthError}) buys exactly one more attempt, never the attempt loop.
- *   Auth is otherwise fatal — it stops the chain.
- * - **Rate-limit cooldown.** A rate-limited entry is parked in a per-provider cooldown so an
- *   immediately-following call on the same chain instance skips the saturated provider rather than
- *   hammering it again.
- * - **No failover after the first content chunk.** Once a stream has emitted any content downstream, a
- *   mid-stream error surfaces to the node-retry layer (1.S) instead of silently re-issuing on the next
- *   provider — re-issuing would duplicate tokens and tool side effects.
+ * - Stop on a possible delivery or committed content, including a mid-stream failure.
+ * - Apply the authored attempt budget and backoff to eligible failures only.
+ * - Scope the one optional credential refresh and the cooldown to the connection binding.
  * - **Visible failover.** Each attempt (succeeded / failed / skipped) is reported via
  *   {@link FallbackChainOptions.onAttempt} so the engine (1.O) can emit a `cost:updated` per attempt
  *   and a structured warn log — never a silent provider switch.
@@ -334,7 +318,7 @@ export interface FallbackChainOptions {
   readonly backoffBaseMs?: number;
   /** Backoff delay ceiling in ms (default 8000). */
   readonly backoffMaxMs?: number;
-  /** How long a rate-limited provider is parked before a later call retries it (default 30000 ms). */
+  /** How long a rate-limited binding is parked before a later call retries it (default 30000 ms). */
   readonly cooldownMs?: number;
   /**
    * Optional single out-of-band credential refresh on an `auth` failure. Called at most once per
@@ -674,7 +658,7 @@ export class FallbackChain {
   readonly #backoffBaseMs: number;
   readonly #backoffMaxMs: number;
   readonly #cooldownMs: number;
-  /** Per-provider cooldown expiry (ms), persisted across calls on this instance (rate-limit nuance). */
+  /** Per-binding cooldown expiry (ms), persisted across calls on this instance (rate-limit nuance). */
   readonly #cooldownUntil = new Map<string, number>();
   readonly #dispatches = new WeakSet<PreAttemptInfo>();
   // The media egress re-materialization sidecar (ADR-0043 §4, D7): a per-`(provider, handle)` cache of
@@ -1117,8 +1101,7 @@ export class FallbackChain {
         );
         void receipt.catch(() => undefined);
       }
-      // A `generate()` has no chunks, so there is nothing to commit: a deadline here is always pre-content
-      // and may fail over, which is rule 7's other half rather than an exception to it.
+      // A deadline before the response still needs dispatch evidence to determine the outcome.
       const raced = deadline === undefined ? undefined : await deadline.race(call);
       if (raced?.outcome === 'deadline') {
         if (record.providerInvoked && record.invocation !== undefined) {
@@ -1756,9 +1739,8 @@ export class FallbackChain {
   }
 
   /**
-   * Decide what a classified failure means for the chain and apply its side effects. Pure function of
-   * `error.kind`/`retryable` (1.I) — never the message. Handles the auth nuance (no blind retry; one
-   * optional refresh) and the rate-limit cooldown.
+   * Check commitment and delivery before retry classification. Apply the binding-specific
+   * credential refresh limit and cooldown only to eligible refusals.
    */
   async #afterFailure(run: ChainRun, entry: FallbackPlanEntry, error: LlmError): Promise<Verdict> {
     if (
@@ -2770,7 +2752,7 @@ class ChainRun {
 /**
  * Single-shot façade over {@link FallbackChain} for the common non-streaming case — constructs a
  * transient chain and runs `generate`. Use the class directly when you need streaming or want the
- * per-provider rate-limit cooldown to persist across calls.
+ * per-binding rate-limit cooldown to persist across calls.
  */
 export function withFallback(
   plan: readonly FallbackPlanEntry[],
