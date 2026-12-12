@@ -197,7 +197,12 @@ export type {
 
 // FallbackChain runner — fallback policy outside the adapters (1.K).
 export { ModelInteraction } from './interaction.js';
-export { FallbackChain, withFallback, stripReasoningParts } from './fallback-chain.js';
+export {
+  dispatchedFailure,
+  FallbackChain,
+  withFallback,
+  stripReasoningParts,
+} from './fallback-chain.js';
 export { hasScopedSpending, quoteScopedSpend, scopedChargeUncertainty } from './scoped-spending.js';
 export type {
   FallbackPlanEntry,

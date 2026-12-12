@@ -606,7 +606,7 @@ const EXHAUSTED_QUOTA = new Set([
 ]);
 
 /** An HTTP refusal can establish a safe next action. An empty display never can. */
-function dispatchedFailure(error: LlmError, custom: boolean): LlmError {
+export function dispatchedFailure(error: LlmError, custom: boolean): LlmError {
   const empty = error.usage === undefined || error.usage.kind === 'missing';
   if (error.status === 429 && error.code !== undefined && EXHAUSTED_QUOTA.has(error.code))
     return Object.freeze({
