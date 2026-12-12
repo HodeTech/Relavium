@@ -40,6 +40,8 @@ import { SessionContextLiteralsSchema } from './session-context-data.js';
  * error, not a silently stripped field (ADR-0023).
  */
 
+/** Shared admission bound for authored and durable fallback destinations. */
+export const MAX_MODEL_FALLBACKS = 64;
 export const BuiltInProviderSchema = z.enum(LLM_PROVIDERS);
 
 /** The authored and durable syntax for an ID. The host resolves connection eligibility. */
@@ -348,7 +350,7 @@ export const AgentSnapshotSchema = z
       .strict()
       .optional(),
     retry: RetrySchema.optional(),
-    fallback_chain: z.array(FallbackChainEntrySchema).optional(),
+    fallback_chain: z.array(FallbackChainEntrySchema).max(MAX_MODEL_FALLBACKS).optional(),
   })
   .strict()
   .superRefine((agent, ctx) => {

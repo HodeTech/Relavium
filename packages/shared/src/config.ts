@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 
 import { McpConnectTimeoutSchema, ProviderSchema } from './agent.js';
 import { McpNetworkAuthSchema, permitsMcpNetworkBearer } from './mcp-registration.js';
@@ -323,7 +324,10 @@ export const GlobalConfigSchema = z
           .min(COMMAND_TIMEOUT_SECONDS.min)
           .max(COMMAND_TIMEOUT_SECONDS.max)
           .optional(),
-        default_model: z.string().optional(),
+        default_model: z
+          .string()
+          .refine(isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE)
+          .optional(),
         // The provider that serves `default_model`, PERSISTED at pick time (ADR-0059 — the provider is authoritative,
         // never re-inferred from the id). Written alongside `default_model` by the `/models` picker + the onboarding
         // wizard so a next-session chat over a live-discovered id whose spelling the prefix map cannot place (e.g.
@@ -425,7 +429,7 @@ export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
 export const ChatConfigSchema = z
   .object({
     default_mode: RepositoryChatModeSchema.optional(),
-    default_model: z.string().optional(),
+    default_model: z.string().refine(isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE).optional(),
     // The provider serving `[chat].default_model`, persisted at pick time (ADR-0059). See the identical
     // `[preferences].default_provider` note above; the project layer overrides the global one, like `default_model`.
     default_provider: ProviderSchema.optional(),
@@ -511,7 +515,7 @@ export const ProjectConfigSchema = z
   .object({
     defaults: z
       .object({
-        model: z.string().optional(),
+        model: z.string().refine(isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE).optional(),
         fs_scope: FsScopeSchema.optional(),
         // Per-call output-token estimate the pre-egress budget governor uses when a node/session
         // omits maxTokens (ADR-0028) — not the model's absolute max, which would over-block.

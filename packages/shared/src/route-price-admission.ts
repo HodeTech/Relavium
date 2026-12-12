@@ -40,7 +40,7 @@ function timeShape(rule: TimeRule) {
       : {
           validFrom: calendar.validFrom,
           validUntil: calendar.validUntil,
-          excluded: [...calendar.excludedDates].sort(),
+          excluded: [...calendar.excludedDates].sort(order),
         }),
   };
 }
@@ -51,7 +51,7 @@ function ruleOrder(left: TimeRule, right: TimeRule): number {
 
 /** Scope the dwell to normalized economic facts, independent of signatures and evidence labels. */
 export function routePriceEconomicFacts(price: RoutePriceRecord): string {
-  const meters = price.rates.map(({ meter }) => meter).sort();
+  const meters = price.rates.map(({ meter }) => meter).sort(order);
   return canonicalJson({
     provider: price.provider,
     route: price.route,

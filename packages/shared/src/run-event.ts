@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ProviderSchema } from './agent.js';
+import { MAX_MODEL_FALLBACKS, ProviderSchema } from './agent.js';
 import {
   UsageCoverageSchema,
   UsageInvocationSchema,
@@ -199,14 +199,15 @@ export const SessionContextSchema = z.object({
   fallbackDestinations: z
     .array(
       z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('reviewed'), deployment: ReviewedModelDeploymentSchema }),
-        z.object({
+        z.strictObject({ kind: z.literal('reviewed'), deployment: ReviewedModelDeploymentSchema }),
+        z.strictObject({
           kind: z.literal('native'),
           provider: z.enum(['openai', 'deepseek']),
           endpointSha256: z.string().regex(/^[a-f0-9]{64}$/u),
         }),
       ]),
     )
+    .max(MAX_MODEL_FALLBACKS)
     .optional(),
   // Legacy durable contexts remain readable; new invocation data is transient (ADR-0060).
   variables: z.record(z.string(), z.string()).optional(),
