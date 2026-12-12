@@ -557,6 +557,7 @@ export interface ScopeFacts {
   readonly currentEffort: ReasoningEffort | undefined;
   /** A chat that can save the default (its port has a writer): the radio offers `New chats`. */
   readonly canSaveDefault: boolean;
+  readonly keepCurrent?: boolean;
   readonly canSaveProject?: boolean;
   readonly canUseNext?: boolean;
   readonly providerName: (id: string) => string;
@@ -570,6 +571,7 @@ interface ModelRecipient {
 }
 
 /** The radio options, by id. */
+export const SCOPE_KEEP = 'keep';
 export const SCOPE_RECONNECT = 'reconnect';
 export const SCOPE_THIS_CHAT = 'chat';
 export const SCOPE_NEW_CHATS = 'new';
@@ -758,20 +760,30 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
         ]
       : []),
   ];
+  const keep = facts.keepCurrent === true;
   if (facts.scope === 'home')
     return {
       kind: 'form',
       summary,
       tabs,
-      warning: additional.length === 0 ? warnForFutureChats : undefined,
-      ...(additional.length === 0
+      warning: !keep && additional.length === 0 ? warnForFutureChats : undefined,
+      ...(!keep && additional.length === 0
         ? {}
         : {
             radio: {
               label: 'Apply to',
               verb: 'scope',
-              initial: SCOPE_NEW_CHATS,
+              initial: keep ? SCOPE_KEEP : SCOPE_NEW_CHATS,
               options: [
+                ...(keep
+                  ? [
+                      {
+                        id: SCOPE_KEEP,
+                        label: 'Keep current',
+                        detail: 'leave all defaults unchanged',
+                      },
+                    ]
+                  : []),
                 {
                   id: SCOPE_NEW_CHATS,
                   label: 'New chats',

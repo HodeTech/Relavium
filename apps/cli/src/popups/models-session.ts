@@ -52,6 +52,7 @@ import {
   MODEL_VIEWS,
   modelsListContent,
   modelsSpec,
+  SCOPE_KEEP,
   SCOPE_RECONNECT,
   scopeForm,
   scopeOfValues,
@@ -975,6 +976,17 @@ export function openModels(
         !reapplyConnection &&
         (entry.nativeApi !== undefined || entry.deployment !== undefined),
       currentEffort: inForce.effort,
+      keepCurrent:
+        models.scope === 'home' &&
+        sameModel &&
+        snapshot.hasOperator &&
+        (snapshot.operator?.reasoningEffort !== inForce.effort ||
+          !savesNothing(
+            snapshot,
+            view,
+            resolved.currentProvider,
+            choiceOf(entry, { tab: inForce.effort }),
+          )),
       canSaveDefault: entry.toolRestriction === undefined && models.saveDefault !== undefined,
       canSaveProject:
         entry.toolRestriction === undefined && models.saveProjectDefault !== undefined,
@@ -1230,6 +1242,10 @@ export function openModels(
         };
         // Closed first: a reseat, a tier or a writer's card then has the screen, and the word on the hint row is drawn at once.
         context.close();
+        if (models.scope === 'home' && values.radio === SCOPE_KEEP) {
+          port.announce('Current model kept. Saved defaults unchanged.');
+          return;
+        }
         const scope = scopeOfValues(models.scope, values);
         if (scope === 'project' || scope === 'once') {
           const action =

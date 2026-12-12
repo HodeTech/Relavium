@@ -149,6 +149,8 @@ describe('operator and project model scopes', () => {
       rig.open();
       rig.settle();
       rig.press('', ENTER);
+      expect(formOf(rig).radio?.initial).toBe('keep');
+      rig.press('', DOWN);
       if (race === 'identity' || race === 'project' || race === 'once') rig.press('', DOWN);
       if (race === 'once') rig.press('', DOWN);
       // A no-op on the effective model must not schedule a save. Exercise
@@ -197,6 +199,48 @@ describe('operator and project model scopes', () => {
       rig.press('', ENTER);
       await settleWork();
       expect(fake.saved).toEqual([]);
+    },
+  );
+  it.each([
+    [GRADED, 'anthropic'],
+    [NO_TIER, 'openai'],
+  ] as const)(
+    'can explicitly promote %s over a different operator default',
+    async (current, provider) => {
+      const fake = fakeModels({
+        scope: 'home',
+        current,
+        entries: [model(current, provider)],
+      });
+      const rig = modelsRig({
+        ...fake.member,
+        readDefaults: () => ({
+          effective: {
+            current,
+            provider,
+            effort: undefined,
+            deployment: undefined,
+          },
+          project: { key: 'fixture', revision: 1, choice: { provider, model: current } },
+          operator: {
+            modelId: OPENAI,
+            provider: 'openai',
+            reasoningEffort: undefined,
+            deployment: undefined,
+          },
+          notesForNewChats: false,
+        }),
+      });
+      rig.open();
+      rig.settle();
+      rig.press('', ENTER);
+      rig.settle();
+      expect(formOf(rig).radio?.initial).toBe('keep');
+      rig.press('', DOWN);
+      rig.settle();
+      rig.press('', ENTER);
+      await settleWork();
+      expect(fake.saved).toMatchObject([{ modelId: current, provider }]);
     },
   );
   it('reviews the latest default and effort even when they changed before opening the form', () => {
@@ -261,7 +305,9 @@ describe('operator and project model scopes', () => {
     expect(rig.step()?.index).toBe(0);
     rig.settle();
     rig.press('', ENTER);
-    expect(formOf(rig).warning).toContain('from OpenAI to Anthropic');
+    expect(formOf(rig).radio?.options.find(({ id }) => id === 'new')?.warning).toContain(
+      'from OpenAI to Anthropic',
+    );
   });
 
   it('opens the actions menu and model details by keyboard', () => {
