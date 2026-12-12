@@ -55,7 +55,15 @@ not establish credential availability, tool support, a rate or permission
 to send. Keep ordinary product writers on the previous representation
 until their reader and execution gates pass. Reviewer calls and accepted
 job status reads resolve one operation-specific entry with the exact
-requested model. A disconnected plan leaves the transcript readable
+requested model. For every persisted media job the host must prove the
+original target and account, and recover the frozen volume and accepted
+cost, before any status request or new work. A model name and today's
+configured key cannot establish that proof. The CLI keeps unmarked jobs
+parked without prompting for a replacement credential. A failed read
+also keeps the job parked. A terminal job outcome ends status polling
+without authorizing new requests for blocked siblings.
+
+A disconnected plan leaves the transcript readable
 without starting an MCP client or probing the chat credential. A protected session or
 project choice that this host cannot execute requires a compatible client.
 See [storage](database-schema.md) and the
