@@ -1,3 +1,11 @@
+import { createModelDiagnosticStore } from '@relavium/db';
+import {
+  diagnosticSummary,
+  nativeCheckTarget,
+  runNativeCheck,
+  UNBOUNDED_CHECK,
+  type DiagnosticHost,
+} from '../providers/model-diagnostic.js';
 import { readFileSync } from 'node:fs';
 
 import type { BuiltInProviderId } from '@relavium/llm';
@@ -105,6 +113,7 @@ export interface ProviderSetupDeps {
   ) => Promise<ConfigWriteResult>;
   readonly wizard: Omit<OnboardingDeps, 'resolver' | 'initialProvider'>;
   readonly archiveNativeConnection?: (id: BuiltInProviderId) => void;
+  readonly diagnostics?: DiagnosticHost;
   readonly nativeModels?: Pick<ModelCatalogPort, 'load' | 'refreshNative'> & {
     readonly saveDefault: (
       model: string,
@@ -164,11 +173,11 @@ function setupStages(
   exit: StepExit,
   keyFirst: boolean,
   done: (done: FramedDone) => Promise<void>,
+  preflight: boolean,
 ): { readonly stages?: SetupStages } {
   if (framed === undefined) return {};
   const skip = exit === 'skip' ? { escapeVerb: FIRST_STEP_ESCAPE_VERB } : {};
-  // The key prompt's `Enter` sends the key to the provider (once, to check it): the legend says so (ADR-0145 §3: the verb states the effect).
-  const key = { exitLabel: 'close', enterVerb: KEY_STEP_ENTER_VERB };
+  const key = { exitLabel: 'close', enterVerb: preflight ? KEY_STEP_ENTER_VERB : 'save' };
   return {
     stages: {
       provider: framed.at(0, skip),
@@ -510,7 +519,13 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           endpointContext: deps.endpointContext,
           selectStarterDefault: !hasUsableConnection() && !hasSavedDefault(),
           surface,
-          ...setupStages(framed, exit, id !== undefined, showDone),
+          ...setupStages(
+            framed,
+            exit,
+            id !== undefined,
+            showDone,
+            deps.wizard.validate !== undefined,
+          ),
         },
       );
       if (result.kind === 'skipped' && firstRun) personSkipped = true;
@@ -636,6 +651,15 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         },
       ];
       const managementOptions = [
+        ...(deps.diagnostics === undefined || firstRun
+          ? []
+          : [
+              {
+                value: ':diagnostics',
+                label: 'Diagnostic usage',
+                hint: 'Review recent model checks',
+              },
+            ]),
         ...(managed.length === 0
           ? []
           : [
@@ -703,6 +727,103 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
               : 'Keychain is unavailable. Open /providers to retry.',
         };
       return await unavailable(steps, id, exit);
+    };
+
+    const diagnosticHistory = async (host: DiagnosticHost) => {
+      const rows = createModelDiagnosticStore(host.db).recent();
+      if (rows.length === 0) {
+        flow.note('No model tests recorded. Saving or listing a connection runs no test.');
+        return;
+      }
+      const sorted = rows.sort(
+        (a, b) =>
+          Number(b.status === 'unknown' || b.status === 'pending') -
+          Number(a.status === 'unknown' || a.status === 'pending'),
+      );
+      for (;;) {
+        const selected = await entry.select({
+          message: 'Diagnostic usage',
+          details: ['Last 50 model checks · unresolved first'],
+          options: sorted.map((row) => ({
+            value: row.id,
+            label: scrubSetupText(`${row.provider} · ${row.model}`),
+            hint: scrubSetupText(diagnosticSummary(row)),
+          })),
+          escape: 'back',
+        });
+        const row = sorted.find((item) => item.id === selected);
+        if (row === undefined) return;
+        const action = await entry.select({
+          message: scrubSetupText(`${row.provider} · ${row.model}`),
+          details: [
+            `${new Date(row.startedAt).toISOString()} · ${row.operation}`,
+            scrubSetupText(diagnosticSummary(row)),
+            `Binding ${row.bindingRevision} · route ${row.routeKey.slice(0, 12)}`,
+            ...(row.status === 'unknown' || row.status === 'pending'
+              ? ['Check the account before sending another request.']
+              : []),
+          ],
+          options: [{ value: 'back', label: 'Back to checks' }],
+          escape: 'back',
+        });
+        if (signal.aborted || (action !== NATIVE_PROMPT_BACK && action !== 'back')) return;
+      }
+    };
+
+    const testNative = async (id: BuiltInProviderId, host: DiagnosticHost) => {
+      if (host.requiresVerifiedPrice()) {
+        flow.note(UNBOUNDED_CHECK);
+        return;
+      }
+      const ready =
+        deps.nativeModels
+          ?.load('connected')
+          .entries.filter(
+            (row) => row.provider === id && selectableForChat(row) && row.hidden !== true,
+          ) ?? [];
+      const model = await entry.select({
+        message: 'Test a model',
+        options: [
+          ...new Set([KNOWN_PROVIDERS[id].starterModel, ...ready.map((row) => row.modelId)]),
+        ].map((value) => ({ value, label: scrubSetupText(value) })),
+        escape: 'back',
+      });
+      if (typeof model !== 'string') return;
+      const target = nativeCheckTarget(host, deps.resolver, id, model);
+      if (target === undefined) {
+        flow.note('Review the saved connection before testing.');
+        return;
+      }
+      const answer = await entry.select({
+        message: 'Send one potentially paid text request?',
+        details: [
+          scrubSetupText(target.origin),
+          target.protocol + ' · ' + scrubSetupText(model),
+          `Ping · up to ${target.maxTokens} output token${target.maxTokens === 1 ? '' : 's'} · 10 s`,
+        ],
+        options: [
+          { value: 'cancel', label: 'Cancel' },
+          { value: 'test', label: 'Test this model', guarded: true },
+        ],
+        initialValue: 'cancel',
+        escape: 'back',
+      });
+      if (answer !== 'test') return;
+      assertAdmitting();
+      const stop = new AbortController();
+      const owner = deps.wizard.workOwner;
+      const testSignal = AbortSignal.any([
+        signal,
+        stop.signal,
+        ...(owner === undefined ? [] : [owner.signal]),
+      ]);
+      flow.busy('Testing this model', { onBack: () => stop.abort() });
+      const result = await runNativeCheck(host, deps.resolver, target, 'test', {
+        signal: testSignal,
+        assertAdmitting,
+        work: owner?.work ?? { retainWork: (factory) => factory() },
+      });
+      flow.note(scrubSetupText(result.detail));
     };
 
     const nativeAccountActions = async (id: BuiltInProviderId, action: string) => {
@@ -779,6 +900,15 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
               ? promptSection('Account and models', [
                   { value: 'choose_model', label: 'Choose a model for new chats' },
                   { value: 'refresh_models', label: 'Refresh account models' },
+                  ...(deps.diagnostics === undefined
+                    ? []
+                    : [
+                        {
+                          value: 'test_model',
+                          label: 'Test a model',
+                          hint: 'One potentially paid request',
+                        },
+                      ]),
                 ])
               : []),
             ...(availability.status === 'present-standard-not-allowed'
@@ -795,6 +925,12 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           ...(previous === undefined ? {} : { initialValue: previous }),
           escape: fromList === 'cancel' ? 'cancel' : 'back',
         });
+        if (answer === 'test_model' && deps.diagnostics !== undefined) {
+          await testNative(id, deps.diagnostics);
+          if (signal.aborted) return CANCELLED;
+          previous = answer;
+          continue;
+        }
         if (answer !== 'refresh_models' && answer !== 'choose_model') break;
         const result = await nativeAccountActions(id, answer);
         if (result !== undefined) return result;
@@ -920,6 +1056,11 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           return CANCELLED;
         }
         previous = selected;
+        if (selected === ':diagnostics' && deps.diagnostics !== undefined) {
+          await diagnosticHistory(deps.diagnostics);
+          if (signal.aborted) return CANCELLED;
+          continue;
+        }
         const chosen = observations.find(({ id }) => id === selected);
         if (chosen === undefined) {
           if (deps.portable === undefined) return CANCELLED;

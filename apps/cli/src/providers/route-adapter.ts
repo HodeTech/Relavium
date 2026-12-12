@@ -288,13 +288,17 @@ export interface ProbeSpendLease {
   readonly assertCurrent: () => void;
   readonly finish: (
     outcome:
-      | { readonly kind: 'unsent' | 'uncertain' }
+      | { readonly kind: 'unsent'; readonly usage?: never }
+      | { readonly kind: 'uncertain'; readonly usage?: UsageEvidence }
       | { readonly kind: 'measured'; readonly usage: UsageEvidence },
   ) => 'settled' | 'uncertain' | 'unsent';
 }
 
 export interface ProbeSpendRefusal {
-  readonly reason: 'price_admission_unavailable' | 'price_admission_refused';
+  readonly reason:
+    | 'price_admission_unavailable'
+    | 'price_admission_refused'
+    | 'diagnostic_cap_unavailable';
 }
 
 interface ProbeOptions {
@@ -303,7 +307,7 @@ interface ProbeOptions {
   /** Trusted local spending admission, with the current route, quantity caps and deadline. */
   readonly authorize?: (
     attempt: ProbeSpend,
-  ) => Promise<boolean | ProbeSpendLease | ProbeSpendRefusal>;
+  ) => Promise<false | ProbeSpendLease | ProbeSpendRefusal>;
   readonly transport?: EgressDeps;
 }
 
@@ -317,15 +321,20 @@ export async function runProviderTextProbe(
     return { status: 'unsupported', reason: 'operation_refused' };
   let dispatched = false;
   let lease: ProbeSpendLease | undefined;
-  let usage: UsageEvidence | undefined;
+  let retained = false;
+  let completed = false;
   const adapter = buildRouteAdapter(
     {
       ...connection,
       startConnection: (signal, start) => {
         signal.throwIfAborted();
-        lease?.markDispatch();
+        const grant = lease;
+        if (grant === undefined || dispatched)
+          throw new ProviderRouteAdmissionError('operation_refused');
+        grant.markDispatch();
         return connection.startConnection(signal, () => {
-          lease?.assertCurrent();
+          signal.throwIfAborted();
+          grant.assertCurrent();
           dispatched = true;
           return start();
         });
@@ -400,14 +409,14 @@ export async function runProviderTextProbe(
           return false;
         }
         lease = admitted;
-        return true;
+        return admitted;
       }),
     );
     if (grant.outcome === 'deadline') return stop();
     connection.assertCurrent(signal);
-    if (typeof grant.value !== 'boolean')
-      return { status: 'skipped_budget', reason: grant.value.reason };
     if (!grant.value) return { status: 'skipped_budget', reason: 'price_admission_refused' };
+    if ('reason' in grant.value) return { status: 'skipped_budget', reason: grant.value.reason };
+    const owner = grant.value;
     const request: LlmRequest = {
       model,
       messages: [{ role: 'user', content: [{ type: 'text', text: PROBE_PROMPT }] }],
@@ -416,47 +425,58 @@ export async function runProviderTextProbe(
       signal,
     };
     const started = performance.now();
-    const call = await deadline.race(retain(() => adapter.generate(request, '', options.work)));
+    // The actual producer owns settlement even when the UI's deadline wins.
+    // Until it settles, the committed intent remains visible as possible dispatch.
+    const call = await deadline.race(
+      retain(async () => {
+        retained = true;
+        let result;
+        try {
+          signal.throwIfAborted();
+          result = await adapter.generate(request, '', options.work);
+        } catch (cause) {
+          const usage = cause instanceof LlmProviderError ? cause.llmError.usage : undefined;
+          owner.finish(
+            dispatched
+              ? { kind: 'uncertain', ...(usage === undefined ? {} : { usage }) }
+              : { kind: 'unsent' },
+          );
+          throw cause;
+        }
+        completed = true;
+        const accounting = owner.finish(
+          dispatched ? { kind: 'measured', usage: result.usage } : { kind: 'unsent' },
+        );
+        return { result, accounting };
+      }),
+    );
     if (call.outcome === 'deadline') return stop();
-    const result = call.value;
-    usage = result.usage;
+    const { result, accounting } = call.value;
+    if (accounting !== 'settled') return { status: 'fail', reason: 'accounting_unconfirmed' };
     const answer = result.content
       .filter((part) => part.type === 'text')
       .map(({ text }) => text)
       .join('');
     if (result.stopReason !== 'stop' || answer.trim().toLowerCase() !== 'ready')
       return { status: 'fail', reason: 'unexpected_response' };
-    const completedLease = lease;
-    lease = undefined;
-    if (completedLease?.finish({ kind: 'measured', usage: result.usage }) === 'uncertain')
-      return { status: 'fail', reason: 'outcome_unknown' };
     return {
       status: 'pass',
       elapsedMs: Math.round(performance.now() - started),
       usage: result.usage,
     };
   } catch (error) {
+    if (completed) return { status: 'fail', reason: 'accounting_unconfirmed' };
     if (signal.aborted) return stop();
     if (error instanceof ProviderRouteAdmissionError) throw error;
     if (error instanceof LlmProviderError) {
-      usage = error.llmError.usage;
       return {
         status: 'fail',
-        reason:
-          error.llmError.kind === 'unknown' && dispatched
-            ? 'outcome_unknown'
-            : (error.llmError.code ?? 'provider_refused'),
+        reason: dispatched ? 'outcome_unknown' : (error.llmError.code ?? 'provider_refused'),
       };
     }
     return { status: 'fail', reason: dispatched ? 'outcome_unknown' : 'spend_admission_failed' };
   } finally {
     deadline.dispose();
-    lease?.finish(
-      !dispatched
-        ? { kind: 'unsent' }
-        : usage === undefined
-          ? { kind: 'uncertain' }
-          : { kind: 'measured', usage },
-    );
+    if (!retained) lease?.finish({ kind: 'unsent' });
   }
 }

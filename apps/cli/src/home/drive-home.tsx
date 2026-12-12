@@ -960,7 +960,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       uuid,
       ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
     });
+    const diagnostics = {
+      db: opened.db,
+      requiresVerifiedPrice: () => requiresVerifiedChatPricing(selectedChat()),
+    };
     const providerSetup = createProviderSetupCoordinator({
+      diagnostics,
       configReadObserver,
       cwd: deps.global.cwd,
       flow: promptFlow,
@@ -1068,6 +1073,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       });
     // The Home's `/doctor` popup (ADR-0148 §8): the same probes, no MCP rows (the Home has no session), the Home's owner and clipboard.
     const homeDoctor: DoctorPort = {
+      diagnostics,
       scope: doctorScope,
       surface: 'home',
       resultKey: 'home',
@@ -1729,6 +1735,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               }),
           // ADR-0148 §8: `/doctor` opens the popup over this chat, with THIS session's read-only MCP report and owner.
           doctor: {
+            diagnostics,
             scope: doctorScope,
             surface: 'home-chat',
             resultKey: built.sessionId,

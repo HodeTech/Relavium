@@ -2,12 +2,16 @@ import { providerKind, BuiltInProviderIdSchema, type BuiltInProviderId } from '@
 import type { ProviderRecord, ProviderStore } from '@relavium/db';
 import { isPrivateOrLocalHost, urlHasCredentials } from '@relavium/shared';
 
+import { KNOWN_PROVIDERS, keyHint, type ProviderResolver } from '../engine/providers.js';
 import {
-  KNOWN_PROVIDERS,
-  keyHint,
-  validateProviderKey,
-  type ProviderResolver,
-} from '../engine/providers.js';
+  checkDescription,
+  checkScope,
+  nativeCheckTarget,
+  runNativeCheck,
+  UNBOUNDED_CHECK,
+  type NativeCheckTarget,
+  type DiagnosticHost,
+} from '../providers/model-diagnostic.js';
 import { CliError, isCliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
@@ -47,13 +51,13 @@ export interface ProviderCommandArgs {
   /** `provider add --pricing-url <url>` (2.5.G S10, ADR-0065 §1) — override the seeded `pricing_reference_url`
    *  (the public pricing page the user consults to hand-enter a price). A display-only pointer, never fetched. */
   readonly pricingUrl?: string;
-  /** `provider list --verify` (2.5.G S11, ADR-0065 §6) — additionally run a bounded, key-redacted LIVE probe per
-   *  registered provider (reusing `validateProviderKey`) and report its per-provider verification state. Opt-in
-   *  because it makes a network request per key; absent ⇒ the fast offline listing (key-set status only). */
+  /** v2 previews the paid scope. Only a matching explicit authorization starts the batch. */
   readonly verify?: boolean;
+  readonly authorizeChecks?: string;
 }
 
 export interface ProviderCommandDeps {
+  readonly diagnostics?: DiagnosticHost;
   readonly workOwner?: Pick<InvocationWorkOwner, 'signal' | 'work' | 'assertAdmitting'>;
   /** Recheck original invocation admission after asynchronous secret reading, before credential/DB writes. */
   readonly assertAdmitting?: () => void;
@@ -92,51 +96,106 @@ function requireName(args: ProviderCommandArgs): string {
   return args.name;
 }
 
-/** One provider's live verification outcome (2.5.G S11). `verified: null` ⇒ NOT verifiable (no key resolvable);
- *  `true`/`false` ⇒ the probe's result. `detail` is a SHORT reason: `'no key'` for the `null` case, an
- *  already-key-REDACTED failure reason (from `validateProviderKey`) for `false`, else `null`. So a `--json`
- *  consumer distinguishes "probed, no key" (`verified:null, verifyDetail:'no key'`) from "not probed"
- *  (`verified:null, verifyDetail:null`, the no-`--verify` record). */
 interface VerifyOutcome {
   readonly verified: boolean | null;
   readonly detail: string | null;
 }
 
-/** Live-probe one registered provider's key via the bounded, key-redacted {@link validateProviderKey} seam (shared
- *  with `provider test` + `/doctor --deep`). A provider with NO resolvable key (keychain → env both empty) is
- *  reported `null` (not verifiable), never probed — so `--verify` never hangs on a keyless provider. */
-async function verifyProvider(
-  record: ProviderRecord,
+function diagnosticHost(deps: ProviderCommandDeps) {
+  if (deps.diagnostics === undefined)
+    throw new CliError('invalid_invocation', 'Diagnostics need access to local history.');
+  return deps.diagnostics;
+}
+
+/** Keep ordinary listing offline. Freeze the whole batch before admitting its first member. */
+async function verifyProviders(
+  records: readonly ProviderRecord[],
   deps: ProviderCommandDeps,
-): Promise<VerifyOutcome> {
-  const parsed = BuiltInProviderIdSchema.safeParse(record.name);
-  if (!parsed.success) return { verified: false, detail: 'unknown provider' };
-  const id = parsed.data;
-  const provider = deps.resolver.resolveProvider(id, KNOWN_PROVIDERS[id].starterModel);
-  if (provider === undefined) return { verified: false, detail: 'no adapter' };
-  let key: string;
-  try {
-    key = deps.resolver.keyFor(id); // keychain → env var → throws; never logged
-  } catch (err) {
-    // The ONE expected throw is keyFor's genuine key-absence (`invalid_invocation`) → report "no key" (distinct
-    // from "not probed"). Any OTHER error (e.g. a native keychain-binding fault keyFor re-raises) is unexpected —
-    // PROPAGATE it (a clean exit-2 fault for the whole command) rather than mislabel every provider "no key".
-    if (isCliError(err) && err.code === 'invalid_invocation') {
-      return { verified: null, detail: 'no key' };
+  scope: string | undefined,
+) {
+  const host = diagnosticHost(deps);
+  const outcomes = new Map<string, VerifyOutcome>();
+  const targets: NativeCheckTarget[] = [];
+  const capped = host.requiresVerifiedPrice();
+  for (const record of records) {
+    deps.assertAdmitting?.();
+    const parsed = BuiltInProviderIdSchema.safeParse(record.name);
+    if (!parsed.success) {
+      outcomes.set(record.name, { verified: null, detail: 'unsupported provider' });
+      continue;
     }
-    throw err;
+    const id = parsed.data;
+    if (capped) {
+      outcomes.set(id, { verified: null, detail: UNBOUNDED_CHECK });
+      continue;
+    }
+    let target: NativeCheckTarget | undefined;
+    try {
+      const availability = deps.resolver.availability?.(id);
+      const usable =
+        availability === undefined
+          ? (deps.resolver.hasKey?.(id) ?? deps.resolver.keyFor(id).length > 0)
+          : availability.status === 'usable';
+      if (!usable) {
+        outcomes.set(id, { verified: null, detail: 'no key' });
+        continue;
+      }
+      target = nativeCheckTarget(
+        host,
+        deps.resolver,
+        id,
+        undefined,
+        availability?.status === 'usable' ? availability.source.kind : 'injected',
+      );
+    } catch (error) {
+      if (!isCliError(error) || error.code !== 'invalid_invocation') throw error;
+      outcomes.set(id, { verified: null, detail: 'no key' });
+      continue;
+    }
+    if (target === undefined)
+      outcomes.set(id, { verified: null, detail: 'review the saved connection' });
+    else targets.push(target);
   }
-  const result = await validateProviderKey(
-    provider,
-    key,
-    KNOWN_PROVIDERS[id].starterModel,
-    undefined,
-    deps.workOwner,
+  const expected = checkScope(host, targets);
+  if (scope !== undefined && (scope !== expected || targets.length === 0))
+    throw new CliError(
+      'invalid_invocation',
+      'The verification scope changed. Preview it again with `relavium provider list --verify`.',
+    );
+  if (targets.length > 0) {
+    await deps.io.writeErrAcknowledged(
+      [
+        `${targets.length} potentially paid text check${targets.length === 1 ? '' : 's'} · one ping each · 10 s per request`,
+        ...targets.map(checkDescription),
+        ...(scope === undefined
+          ? [`To run this batch: relavium provider list --verify --authorize-checks ${expected}`]
+          : []),
+      ].join('\n') + '\n',
+    );
+    deps.assertAdmitting?.();
+  }
+  if (scope === undefined) {
+    for (const target of targets)
+      outcomes.set(target.providerId, {
+        verified: null,
+        detail: 'skipped · awaiting authorization',
+      });
+    return outcomes;
+  }
+  await Promise.all(
+    targets.map(async (target) => {
+      const result = await runNativeCheck(
+        host,
+        deps.resolver,
+        target,
+        { verify: scope },
+        deps.workOwner,
+      );
+      deps.assertAdmitting?.();
+      outcomes.set(target.providerId, { verified: result.ok, detail: cleanDetail(result.detail) });
+    }),
   );
-  deps.assertAdmitting?.();
-  // The failure detail is a REMOTE endpoint's error body — clean + bound it at the source so both the human row and
-  // the `--json` `verifyDetail` carry the safe value (the key is already redacted by `validateProviderKey`).
-  return { verified: result.ok, detail: result.ok ? null : cleanDetail(result.detail) };
+  return outcomes;
 }
 
 /** The Unicode bidi-override + zero-width "Trojan Source" family stripped from any provider-supplied value
@@ -168,7 +227,7 @@ function stripInline(text: string): string {
 
 /** As {@link stripInline}, additionally length-BOUNDED — a probe `detail` comes from a remote endpoint's error body
  *  (unbounded), so cap it so one `--verify` row / one NDJSON line can never blow up a terminal or a line consumer.
- *  Cleaned AT THE SOURCE (in {@link verifyProvider} / {@link providerTest}) so BOTH the human and `--json` surfaces
+ *  Cleaned AT THE SOURCE (in {@link verifyProviders} / {@link providerTest}) so BOTH the human and `--json` surfaces
  *  carry the safe value — the `--json` record is then safe without diverging from the raw-value NDJSON convention. */
 function cleanDetail(text: string): string {
   const s = stripInline(text);
@@ -178,19 +237,11 @@ function cleanDetail(text: string): string {
 async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps): Promise<void> {
   const providers = deps.store.list();
   const connections = deps.listConnections?.() ?? [];
-  // Probe each provider up front (only when --verify) so the human + --json branches share one outcome set. Run the
-  // probes CONCURRENTLY (each bounded by validateProviderKey's own timeout + AbortController) so the worst case is
-  // ONE timeout, not N serialized — the output order is still the deterministic `providers` order (the outcomes are
-  // keyed by the unique provider name, read back during rendering). Absent --verify, no probe runs.
-  const outcomes = new Map<string, VerifyOutcome>();
-  if (args.verify) {
-    const probed = await Promise.all(
-      providers.map(
-        async (p): Promise<[string, VerifyOutcome]> => [p.name, await verifyProvider(p, deps)],
-      ),
-    );
-    for (const [name, outcome] of probed) outcomes.set(name, outcome);
-  }
+  if (args.authorizeChecks !== undefined && !args.verify)
+    throw new CliError('invalid_invocation', '--authorize-checks requires --verify.');
+  const outcomes = args.verify
+    ? await verifyProviders(providers, deps, args.authorizeChecks)
+    : new Map<string, VerifyOutcome>();
 
   if (deps.global.json) {
     // ADR-0049 read-command NDJSON, key-free by construction (only the keychain-ref-derived `keySet` + the
@@ -219,7 +270,7 @@ async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps
         baseUrl: null,
         keySet: null,
         verified: null,
-        verifyDetail: null,
+        verifyDetail: args.verify ? 'skipped · use provider test for listing' : null,
       })),
     ]);
     return;
@@ -260,11 +311,10 @@ function statusColumn(
   outcome: VerifyOutcome | undefined,
 ): string {
   if (!verify) return record.apiKeyKeychainRef !== undefined ? 'key set' : 'no key';
-  // `== null` (the one deliberate loose check) folds a missing outcome AND a `verified: null` (no key / not
-  // verifiable) into the single "no key" column — via an optional chain, so `outcome` need not be re-tested.
-  if (outcome?.verified == null) return 'no key';
-  // `outcome.detail` is already cleaned + bounded at the source (verifyProvider → cleanDetail).
-  return outcome.verified ? 'verified' : `failed — ${outcome.detail ?? 'verification failed'}`;
+  if (outcome?.verified == null) return outcome?.detail ?? 'skipped';
+  return outcome.verified
+    ? `verified · ${outcome.detail ?? 'check completed'}`
+    : `failed — ${outcome.detail ?? 'verification failed'}`;
 }
 
 async function providerAdd(args: ProviderCommandArgs, deps: ProviderCommandDeps): Promise<void> {
@@ -316,30 +366,64 @@ async function providerAdd(args: ProviderCommandArgs, deps: ProviderCommandDeps)
 async function providerSetKey(args: ProviderCommandArgs, deps: ProviderCommandDeps): Promise<void> {
   const id = parseProviderId(requireName(args));
   const meta = KNOWN_PROVIDERS[id];
+  const original = deps.store.get(id);
   // Trimmed HERE, not by the reader. `readSecretFromStdin` returns the pipe verbatim because its other
   // caller (`gate --secret-stdin`) is line-oriented and must not lose a credential's trailing whitespace;
   // a single pasted API key, by contrast, routinely arrives with a stray newline or space from a dashboard
   // copy, and the onboarding wizard already trims its own value to persist a byte-identical credential.
   const key = (await deps.readSecret()).trim(); // from stdin — never an argv flag
-  await withNativeMutation(deps, id, () => {
-    if (deps.resolver.endpointCurrent?.(id) === false)
-      throw new CliError('invalid_invocation', 'The API address changed. Review it and retry.');
+  if (key.length === 0) throw new CliError('invalid_invocation', 'Enter a non-empty API key.');
+  await withNativeMutation(deps, id, (ownsClaim) => {
+    const current = deps.store.get(id);
+    if (
+      deps.resolver.endpointCurrent?.(id) === false ||
+      original?.id !== current?.id ||
+      original?.baseUrl !== current?.baseUrl ||
+      original?.apiKeyKeychainRef !== current?.apiKeyKeychainRef ||
+      original?.nativeBindingRevision !== current?.nativeBindingRevision
+    )
+      throw new CliError('invalid_invocation', 'The provider changed. Review it and retry.');
     const account = keychainAccount(id);
-    deps.store.beginNativeKeyChange(id);
+    const previous = original?.apiKeyKeychainRef === account ? deps.keychain.get(account) : null;
     deps.assertAdmitting?.();
-    deps.keychain.set(account, key); // KeychainUnavailableError surfaces (no silent plaintext fallback)
-    // Register the row only if it's new — never overwrite a base URL the user set via `provider add --base-url`.
-    if (deps.store.get(id) === undefined) {
-      deps.store.upsert({
-        name: id,
-        displayName: meta.displayName,
-        baseUrl: meta.baseUrl,
-        kind: providerKind(id),
-        // Seed the default pricing pointer too, so a provider registered by `set-key` alone still carries it (2.5.G S10).
-        pricingReferenceUrl: meta.pricingUrl,
-      });
+    if (!ownsClaim())
+      throw new CliError('invalid_invocation', 'The provider changed. Review it and retry.');
+    deps.store.beginNativeKeyChange(id);
+    try {
+      deps.assertAdmitting?.();
+      deps.keychain.set(account, key);
+      if (!ownsClaim())
+        throw new CliError(
+          'invalid_invocation',
+          'Provider ownership changed. Review the saved key.',
+        );
+      if (current === undefined) {
+        deps.store.upsert({
+          name: id,
+          displayName: meta.displayName,
+          baseUrl: meta.baseUrl,
+          kind: providerKind(id),
+          pricingReferenceUrl: meta.pricingUrl,
+        });
+      }
+      deps.store.setKeychainRef(id, account);
+    } catch (error) {
+      // Do not overwrite a concurrent change. Only a confirmed rollback can publish
+      // a fresh revision, and the retired model observations stay retired.
+      if (previous !== null && original !== undefined && ownsClaim()) {
+        try {
+          if (deps.keychain.get(account) === key) deps.keychain.set(account, previous);
+          if (deps.keychain.get(account) === previous && ownsClaim())
+            deps.store.restoreNativeBinding?.(original);
+        } catch {
+          throw new CliError(
+            'invalid_invocation',
+            'Replacement interrupted. Check the OS keychain before using this provider.',
+          );
+        }
+      }
+      throw error;
     }
-    deps.store.setKeychainRef(id, account); // the ref, NEVER the key value
     deps.io.writeOut(`Stored ${id} key ${keyHint(key)} in the OS keychain.\n`);
   });
 }
@@ -347,7 +431,7 @@ async function providerSetKey(args: ProviderCommandArgs, deps: ProviderCommandDe
 async function withNativeMutation(
   deps: ProviderCommandDeps,
   id: BuiltInProviderId,
-  write: () => void,
+  write: (ownsClaim: () => boolean) => void,
 ): Promise<void> {
   const claim = await deps.keychain.claimBuiltIn?.(id);
   try {
@@ -357,7 +441,7 @@ async function withNativeMutation(
         'invalid_invocation',
         'Provider key custody is busy or unavailable. Try again.',
       );
-    write();
+    write(() => claim?.verify() ?? deps.keychain.claimBuiltIn === undefined);
   } finally {
     claim?.close();
   }
@@ -396,17 +480,19 @@ async function providerRemoveKey(
 async function providerTest(args: ProviderCommandArgs, deps: ProviderCommandDeps): Promise<void> {
   const id = parseProviderId(requireName(args));
   const model = args.model ?? KNOWN_PROVIDERS[id].starterModel;
-  const provider = deps.resolver.resolveProvider(id, model);
-  if (provider === undefined) {
-    throw new CliError('invalid_invocation', `no adapter for provider '${id}'.`);
-  }
-  const key = deps.resolver.keyFor(id); // keychain → env var → error; never logged
-  // The live ping + the defensive key-redaction live in `validateProviderKey` (the seam), shared with the
-  // `/doctor --deep` probe so the secret-scrubbing has one tested home.
-  const result = await validateProviderKey(provider, key, model, undefined, deps.workOwner);
+  const host = diagnosticHost(deps);
+  const target = nativeCheckTarget(host, deps.resolver, id, model);
+  if (target === undefined)
+    throw new CliError(
+      'invalid_invocation',
+      'Review the saved provider connection and exact model ID before testing.',
+    );
+  if (host.requiresVerifiedPrice()) throw new CliError('invalid_invocation', UNBOUNDED_CHECK);
+  await deps.io.writeErrAcknowledged(
+    `One potentially paid text generation · ping · 10 s · ${checkDescription(target)}\n`,
+  );
+  const result = await runNativeCheck(host, deps.resolver, target, 'test', deps.workOwner);
   deps.assertAdmitting?.();
-  // The detail is a REMOTE endpoint's message — clean + bound it before it reaches the TTY (a rogue endpoint must
-  // not inject a cursor jump / bidi spoof via the failure line or the success ping). The key is already redacted.
   if (!result.ok) {
     throw new CliError('invalid_invocation', `${id}: ${cleanDetail(result.detail)}`);
   }

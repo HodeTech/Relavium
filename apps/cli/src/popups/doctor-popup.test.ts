@@ -228,7 +228,8 @@ describe('the consent line', () => {
     );
     if (content.kind !== 'report') throw new Error('report');
     expect(content.lines).toEqual([
-      CONSENT_LEAD,
+      '3 potentially paid text checks · with key · ping · 10 s each',
+      '  https://gateway.example',
       '  https://gateway.example',
       '  https://api.anthropic.com',
       CONSENT_MCP,
@@ -325,7 +326,7 @@ describe('the copied report', () => {
 
 describe('the words the popup says, pinned by literal', () => {
   it('the confirmation line says one request PER provider, with that provider’s key, and that MCP is never contacted', () => {
-    expect(CONSENT_LEAD).toBe('Sends one small request per provider, with its key, to:');
+    expect(CONSENT_LEAD).toBe('potentially paid text');
     expect(CONSENT_MCP).toBe('MCP servers are only reported, never contacted.');
     const content = consentContent(
       [{ providerId: 'anthropic', origin: 'https://api.anthropic.com' }],
@@ -333,7 +334,7 @@ describe('the words the popup says, pinned by literal', () => {
       'home',
     );
     if (content.kind !== 'report') throw new Error('report');
-    expect(content.lines[0]).toBe('Sends one small request per provider, with its key, to:');
+    expect(content.lines[0]).toBe('1 potentially paid text check · with key · ping · 10 s each');
   });
 
   it('the line with nothing to send says why: no key at all, or no key whose destination could be read', () => {

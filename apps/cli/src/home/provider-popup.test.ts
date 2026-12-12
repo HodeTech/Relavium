@@ -1315,7 +1315,7 @@ describe('hostile text a provider, an endpoint or a variable wrote', () => {
       const running = r.coordinator.run('automatic');
       await r.choose('openai');
       await r.until((s) => s.kind === 'password');
-      expect(r.snapshot().note).toBe(keyStepNote(UNKNOWN_KEY_HOST));
+      expect(r.snapshot().note).toBe(keyStepNote(UNKNOWN_KEY_HOST, true));
       for (const snapshot of r.published) {
         const words = [
           snapshot.message,

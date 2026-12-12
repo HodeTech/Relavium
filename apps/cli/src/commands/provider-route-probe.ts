@@ -10,12 +10,14 @@ import {
   UpstreamModelIdSchema,
 } from '@relavium/shared/provider-definition';
 
-import { resolveHomeDir } from '../config/load.js';
+import { loadResolvedConfig, resolveHomeDir } from '../config/load.js';
+import { requiresVerifiedChatPricing } from '../config/resolve.js';
 import { globalConfigDir } from '../config/paths.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
+import { diagnosticUsage } from '../providers/model-diagnostic.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { runProviderTextProbe } from '../providers/route-adapter.js';
 import { authorizeProviderProbeSpend } from '../providers/route-spending.js';
@@ -76,6 +78,13 @@ export async function providerRouteProbeCommand(
     owner?.assertAdmitting();
     const home = resolveHomeDir({});
     const directory = globalConfigDir(home);
+    // A route credit limit and the operator's chat cap have different owners.
+    // A separately owned diagnostic cannot draw on the latter.
+    const capped = () =>
+      requiresVerifiedChatPricing(
+        loadResolvedConfig({ home, cwd: owned.global.cwd, configPath: owned.global.configPath })
+          .config.chat,
+      );
     try {
       const route = admitProviderRoute({
         ...selected,
@@ -89,6 +98,13 @@ export async function providerRouteProbeCommand(
       const evidence = await runProviderTextProbe(route, selected.model, {
         ...(owner === undefined ? {} : { signal: owner.signal, work: owner.work }),
         authorize: async (request) => {
+          const target = route.route;
+          await owned.io.writeErrAcknowledged(
+            `One potentially paid text generation · ${target.scheme}://${target.host}:${target.port} · ${target.protocol} · ${selected.model} · up to ${request.maxInputTokens} input and ${request.maxOutputTokens} output tokens · 30 s.\n`,
+          );
+          request.signal.throwIfAborted();
+          owner?.assertAdmitting();
+          if (capped()) return { reason: 'diagnostic_cap_unavailable' };
           const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
             const opened = openExistingRegistryWriter(join(directory, 'history.db'), captureClose);
             return { db: opened.db, close: () => opened.sqlite.close() };
@@ -96,15 +112,21 @@ export async function providerRouteProbeCommand(
           let closeHere = owned.commandLifetime === undefined;
           try {
             const grant = await authorizeProviderProbeSpend(route, request, resource.db, directory);
-            if (!closeHere || typeof grant === 'boolean' || 'reason' in grant) return grant;
+            if (typeof grant === 'boolean' || 'reason' in grant) return grant;
+            const closeOnFinish = closeHere;
             closeHere = false;
             return {
               ...grant,
+              assertCurrent: () => {
+                grant.assertCurrent();
+                owner?.assertAdmitting();
+                if (capped()) throw new ProviderRouteAdmissionError('operation_refused');
+              },
               finish: (outcome) => {
                 try {
                   return grant.finish(outcome);
                 } finally {
-                  resource.close();
+                  if (closeOnFinish) resource.close();
                 }
               },
             };
@@ -124,7 +146,8 @@ export async function providerRouteProbeCommand(
               evidence: { text: evidence },
             },
           ]);
-        else owned.io.writeOut('The synthetic response was verified.\n');
+        else
+          owned.io.writeOut(`Verified ${selected.model} · ${diagnosticUsage(evidence.usage)}.\n`);
         return EXIT_CODES.success;
       }
       const guidance: Readonly<Record<string, string>> = {
@@ -132,7 +155,11 @@ export async function providerRouteProbeCommand(
           'Review the model context window and output limit before probing.',
         price_admission_unavailable:
           'Add a reviewed price for this model and route, or use provider test to verify the account listing.',
+        diagnostic_cap_unavailable:
+          'This standalone test cannot enforce the chat spending cap. Use provider test to check the account listing.',
         price_admission_refused: 'Review the spending policy for the approved model and route.',
+        accounting_unconfirmed:
+          'The provider answered, but the charge could not be confirmed. Review Diagnostic usage in /providers before another test.',
         outcome_unknown:
           'The provider did not confirm the outcome. Check the account before repeating the probe.',
         unexpected_response:

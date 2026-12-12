@@ -57,7 +57,17 @@ import { SessionHomeLifetime } from './session-home-lifetime.js';
  *   in the editor or the history. Nothing the setup says is a Home notice: it is the popup's Done step or one notification.
  */
 
-// The key check never leaves the machine: the adapter the wizard probes answers at once.
+// Every actual generation crosses this spy. No real requests leave the fixture.
+const generate = vi.hoisted(() =>
+  vi.fn(() =>
+    Promise.resolve({
+      content: [{ type: 'text', text: 'pong' }],
+      stopReason: 'stop',
+      usage: { kind: 'complete', usage: { inputTokens: 2, outputTokens: 1 } },
+      raw: undefined,
+    }),
+  ),
+);
 vi.mock('../engine/providers.js', async (original) => {
   const actual = await original<typeof import('../engine/providers.js')>();
   return {
@@ -73,7 +83,7 @@ vi.mock('../engine/providers.js', async (original) => {
             : {
                 ...adapter,
                 listModels: () => Promise.resolve([]),
-                generate: () => Promise.resolve({}),
+                generate,
               };
         },
       };
@@ -267,6 +277,10 @@ function journey(
       return mounted;
     },
     async end(p: RootAppProps): Promise<void> {
+      if (ui(p).getSnapshot().active) {
+        ui(p).input('c', { ...key, ctrl: true });
+        await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
+      }
       p.controller.handleKey('c', { ctrl: true });
       p.controller.handleKey('c', { ctrl: true }); // two presses leave: the first arms (ADR-0115 §1)
       await running;
@@ -487,7 +501,45 @@ it.skipIf(process.platform === 'win32').each([
 });
 
 describe('the keyless journey', () => {
+  it('opens an exact, guarded model test from /providers and keeps its usage separate from chat', async () => {
+    generate.mockClear();
+    const j = journey(undefined, { RELAVIUM_ANTHROPIC_API_KEY: SYNTHETIC_KEY });
+    const p = await j.ready();
+    const terminal = ui(p);
+    const model = KNOWN_PROVIDERS.anthropic.starterModel;
+    try {
+      type(p, '/providers');
+      p.controller.handleKey('', { return: true });
+      await choosePopup(terminal, 'anthropic');
+      await choosePopup(terminal, 'test_model');
+      await choosePopup(terminal, model);
+      await settled(() =>
+        expect(terminal.getSnapshot().message).toBe('Send one potentially paid text request?'),
+      );
+      const confirmation = terminal.getSnapshot();
+      expect(confirmation.details?.join(' ')).toContain('https://api.anthropic.com');
+      expect(confirmation.details?.join(' ')).toContain('Messages · ' + model);
+      expect(confirmation.options[confirmation.selected]?.value).toBe('cancel');
+      expect(confirmation.options[1]?.guarded).toBe(true);
+      await choosePopup(terminal, 'cancel');
+      expect(generate).not.toHaveBeenCalled();
+      await choosePopup(terminal, 'test_model');
+      await choosePopup(terminal, model);
+      await choosePopup(terminal, 'test');
+      await settled(() => expect(terminal.getSnapshot().note).toContain('2 in - 1 out'));
+      expect(generate).toHaveBeenCalledOnce();
+      terminal.input('', { ...key, escape: true });
+      await choosePopup(terminal, ':diagnostics');
+      await settled(() => expect(terminal.getSnapshot().message).toBe('Diagnostic usage'));
+      expect(terminal.getSnapshot().options[0]?.hint).toContain('2 in - 1 out');
+      expect(j.built).toEqual([]);
+      expect(readFileSync(j.path, 'utf8')).toBe(baseline);
+    } finally {
+      await j.end(p);
+    }
+  });
   it('skip, type, Enter, close, store a key, Enter: the draft survives every step and is sent only by the last Enter', async () => {
+    generate.mockClear();
     const j = journey();
     const p = await j.ready();
     try {
@@ -517,6 +569,7 @@ describe('the keyless journey', () => {
       ).toEqual([
         'Connect a hosted provider',
         'Find a server on this device',
+        'Review recent model checks',
         'Custom address, import or catalog update',
       ]);
 
@@ -530,24 +583,25 @@ describe('the keyless journey', () => {
       expect(p.controller.getSnapshot().keyless).toBe(true);
       expect(j.built).toEqual([]);
 
-      // 4. Enter again; this time store a key (the check is offline and passes). The key step says what happens to the key before it is
+      // 4. Enter again; this time store a key (no generation). The key step says what happens to the key before it is
       // pasted, `Esc` there is a step back, and the Done step names the provider and the model and the next step, closed by `Enter`.
       p.controller.handleKey('', { return: true });
       await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
       await choose(p, 'anthropic');
       await settled(() => expect(ui(p).getSnapshot().kind).toBe('password'));
       expect(ui(p).getSnapshot().note).toBe(
-        'Stored in your OS keychain, never on disk. Sent only to https://api.anthropic.com, once, to check it.',
+        `Stored in your OS keychain, never on disk. Save for https://api.anthropic.com. No test request or charge. Set ${KNOWN_PROVIDERS.anthropic.starterModel} as the starter.`,
       );
       expect(ui(p).getSnapshot().popup).toMatchObject({ stepIndex: 1, exitLabel: 'close' });
       expect(ui(p).getSnapshot().escape, 'Esc steps back from the key').toBe('back');
       await pasteKey(ui(p), SYNTHETIC_KEY);
       await settled(() => expect(ui(p).getSnapshot().final).toBe('ok'));
       expect(ui(p).getSnapshot().message).toBe(
-        `Connected · Anthropic · ${KNOWN_PROVIDERS.anthropic.starterModel}`,
+        `Saved · Anthropic · ${KNOWN_PROVIDERS.anthropic.starterModel}`,
       );
       // The starter default rewrote the journey's hand-made global config: the Done step keeps that fact, once, before the next step (CO-1).
       expect(ui(p).getSnapshot().details).toEqual([
+        'Access unchecked · no test request sent.',
         CONFIG_REWRITTEN_LINE,
         'Type a message to start, or /init to set up this folder',
       ]);
@@ -564,6 +618,7 @@ describe('the keyless journey', () => {
       // 5. The key does not send the draft; it is still there, still unsent.
       expect(p.controller.getSnapshot().input.text).toBe('hello');
       expect(j.built, 'a key is not a send').toEqual([]);
+      expect(generate).not.toHaveBeenCalled();
 
       // 6. The last Enter starts the chat with that message (the fake build refuses, so the failure shows whole and the message is back).
       p.controller.handleKey('', { return: true });

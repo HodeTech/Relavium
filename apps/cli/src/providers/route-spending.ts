@@ -1,7 +1,9 @@
+import type { RoutePricingFacts } from './route-pricing.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 import {
+  createModelDiagnosticStore,
   createRoutePriceOverrideStore,
   createRouteSpendStore,
   createRouteUnpricedStore,
@@ -62,7 +64,7 @@ import {
   type ProbeSpendLease,
   type ProbeSpendRefusal,
 } from './route-adapter.js';
-import { approvedPriceScope, routeRateUnitMatches } from './route-pricing.js';
+import { approvedPriceScope, routePriceScope, routeRateUnitMatches } from './route-pricing.js';
 import { PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
 
 const PROBE_BILLING_WINDOW_MS = 30_000;
@@ -546,11 +548,17 @@ export function createGovernedRouteAdapter(
       },
     };
   };
-  return protectScopedProvider(raw, prepare, () => {
-    // Run after the final priced or unpriced authority read, before claiming dispatch.
-    if (isProviderModelRetired(declaredModel, clock()))
-      throw new ProviderRouteAdmissionError('model_retired');
-  });
+  const attemptBinding = JSON.stringify([connection.routeKey, connection.keyBindingRevision ?? 0]);
+  return protectScopedProvider(
+    raw,
+    prepare,
+    () => {
+      // Run after the final priced or unpriced authority read, before claiming dispatch.
+      if (isProviderModelRetired(declaredModel, clock()))
+        throw new ProviderRouteAdmissionError('model_retired');
+    },
+    attemptBinding,
+  );
 }
 
 type EffectiveRoutePrice = Pick<RouteSpendBasis, 'price' | 'authority'>;
@@ -643,7 +651,7 @@ function installedCatalogAuthority(
 }
 
 function withdrawn(
-  connection: AdmittedProviderRoute,
+  connection: RoutePricingFacts,
   model: string,
   authority: ReturnType<typeof installedCatalogAuthority>,
 ): boolean {
@@ -661,7 +669,7 @@ function withdrawn(
 }
 
 function blocksCatalogDependentRoute(
-  connection: AdmittedProviderRoute,
+  connection: RoutePricingFacts,
   model: string,
   authority: ReturnType<typeof installedCatalogAuthority>,
   now: number,
@@ -739,11 +747,12 @@ function effectiveRoutePrice(
 }
 
 function resolveCurrentRoutePrice(
-  connection: AdmittedProviderRoute,
+  connection: RoutePricingFacts,
   model: string,
   db: Db,
   now: number,
   trust: ReturnType<typeof installedCatalogAuthority>,
+  override?: ReturnType<ReturnType<typeof createRoutePriceOverrideStore>['routeReader']>,
 ): CurrentRoutePrice | undefined {
   const { provider, route } = connection.route;
   const deployment = catalogDeploymentId(provider, route, model);
@@ -753,7 +762,10 @@ function resolveCurrentRoutePrice(
     resolveProviderProfile(connection.definition, route, model)?.compat.usage_layout === 'evren'
   )
     return undefined;
-  const approved = createRoutePriceOverrideStore(db).latest(approvedPriceScope(connection, model));
+  const approved =
+    override === undefined
+      ? createRoutePriceOverrideStore(db).latest(approvedPriceScope(connection, model))
+      : override(model);
   const active =
     trust?.selected?.hasRoute(connection.routeKey, deployment) === true ? trust.active : undefined;
   const signed =
@@ -805,6 +817,7 @@ function resolveCurrentRoutePrice(
 }
 
 export interface ReviewedModelPrice {
+  readonly rateRevision?: string;
   readonly selectable: boolean;
   readonly label: string;
   readonly kind: 'no-charge' | 'metered' | 'unpriced';
@@ -820,7 +833,7 @@ export function qualifiesForUsdChatCap(price: ReviewedModelPrice | undefined): b
 
 /** One local trust snapshot for a route's model list. Dispatch also checks the newest state. */
 export function reviewedModelRateReader(
-  connection: AdmittedProviderRoute,
+  connection: RoutePricingFacts,
   db: Db,
   directory: string,
   now: number,
@@ -834,6 +847,7 @@ export function reviewedModelRateReader(
     catalogChannelProfile('stable'),
     catalogUptimeMs,
   );
+  const overrides = createRoutePriceOverrideStore(db).routeReader(routePriceScope(connection));
   const declaredModels = new Set(
     connection.definition.models
       ?.filter(
@@ -844,7 +858,7 @@ export function reviewedModelRateReader(
       .map(({ id }) => id),
   );
   return (model) => {
-    const current = resolveCurrentRoutePrice(connection, model, db, now, trust);
+    const current = resolveCurrentRoutePrice(connection, model, db, now, trust, overrides);
     if (current !== undefined) {
       const { price } = current;
       if (
@@ -875,6 +889,7 @@ export function reviewedModelRateReader(
       return {
         selectable: true,
         kind: 'metered',
+        rateRevision: fingerprint(price),
         label,
         effectiveFrom: price.effectiveFrom,
         source,
@@ -988,10 +1003,7 @@ function accountScope(connection: AdmittedProviderRoute, unit: string): string {
     : fingerprint(['native-credit-account-v1', connection.providerUuid]);
 }
 
-function accountCreditLimit(
-  connection: AdmittedProviderRoute,
-  price: EffectiveRoutePrice['price'],
-) {
+function accountCreditLimit(connection: RoutePricingFacts, price: EffectiveRoutePrice['price']) {
   const cap = connection.policyAuthority?.creditCap;
   return price.unit !== 'USD' &&
     cap?.provider === connection.route.provider &&
@@ -1002,7 +1014,7 @@ function accountCreditLimit(
 }
 
 function nonMeteredPrice(
-  connection: AdmittedProviderRoute,
+  connection: RoutePricingFacts,
   model: string,
 ): EffectiveRoutePrice['price'] | undefined {
   const className = connection.definition.billing?.class;
@@ -1036,7 +1048,7 @@ function nonMeteredPrice(
 }
 
 function supportedTextRate(
-  connection: AdmittedProviderRoute,
+  connection: RoutePricingFacts,
   price: EffectiveRoutePrice['price'],
 ): boolean {
   if (
@@ -1112,16 +1124,21 @@ export async function authorizeProviderProbeSpend(
     window: { from: now, to: now + PROBE_BILLING_WINDOW_MS },
   };
   const invocationId = randomUUID();
-  const store = createRouteSpendStore(db);
+  const store = createModelDiagnosticStore(db);
   const accountLimit = accountCreditLimit(connection, effective.price);
+  let receipt: ReturnType<typeof store.begin>;
   try {
-    store.reserve({
-      invocationId,
-      ownerScopeSha256: fingerprint(['provider-probe-v1', invocationId]),
+    receipt = store.begin({
+      id: invocationId,
+      operation: 'probe',
+      provider,
+      model: request.model,
+      routeKey: connection.routeKey,
+      bindingRevision: connection.keyBindingRevision ?? 0,
+      startedAt: clock(),
+      billing: 'priced',
       basis,
       ...(accountLimit === undefined ? {} : { cap: accountLimit }),
-      now: clock(),
-      dispatchIntent: true,
     });
   } catch (cause) {
     if (cause instanceof RouteSpendStateError && cause.reason === 'incomplete_price') return false;
@@ -1129,21 +1146,24 @@ export async function authorizeProviderProbeSpend(
       return { reason: 'price_admission_refused' };
     throw cause;
   }
-  let dispatchAt: number | undefined;
+  let entered = false;
   return {
     markDispatch: () => {
       request.signal.throwIfAborted();
-      const observed = clock();
-      dispatchAt = observed;
+      if (entered) throw new RouteSpendStateError('already_dispatched');
+      entered = true;
     },
     assertCurrent: () => {
       request.signal.throwIfAborted();
+      const at = clock();
+      if (!entered || at < receipt.startedAt || at >= basis.window.to)
+        throw new RouteSpendStateError('clock_changed');
       const current = effectiveRoutePrice(
         connection,
         request.model,
         db,
         directory,
-        clock(),
+        at,
         request.signal,
         true,
       );
@@ -1151,17 +1171,21 @@ export async function authorizeProviderProbeSpend(
         throw new RouteSpendStateError('invalid_basis');
     },
     finish: (outcome) => {
-      const observed = clock();
-      const row = store.settle(
-        invocationId,
-        observed,
-        outcome.kind === 'measured' && dispatchAt !== undefined
-          ? { ...outcome, from: dispatchAt, to: observed }
-          : { kind: outcome.kind === 'unsent' ? 'unsent' : 'uncertain' },
+      const row = store.finish(
+        receipt,
+        clock(),
+        outcome.kind === 'unsent'
+          ? { kind: 'unsent' }
+          : outcome.kind === 'measured' && entered
+            ? { kind: 'complete', usage: outcome.usage }
+            : {
+                kind: 'unknown',
+                usage: outcome.usage ?? { kind: 'missing', reason: 'interrupted' },
+              },
       );
-      return row.status === 'settled'
+      return row.attempt?.status === 'settled'
         ? 'settled'
-        : row.status === 'released'
+        : row.attempt?.status === 'released'
           ? 'unsent'
           : 'uncertain';
     },

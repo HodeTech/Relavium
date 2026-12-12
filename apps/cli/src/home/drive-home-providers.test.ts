@@ -476,7 +476,6 @@ describe('driveHome native provider setup', () => {
           p.controller.handleKey('', { return: true });
           await chooseCatalogProvider(ui, 'anthropic');
           await pasteKey(ui, 'second-synthetic-provider-key');
-          await choose(ui, 'continue'); // explicit save despite the offline validation fixture
           await closeDone(ui);
           await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
             timeout: STEP_WAIT_MS,

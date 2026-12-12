@@ -31,7 +31,7 @@ function expectDeepFrozen(value: unknown): void {
 describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () => {
   it('retains all 24 literal pre-refactor model entries, order, annotations and strict schemas (then init and the MVP-4 permissions entries)', () => {
     expect(legacyFixture).toHaveLength(24);
-    // Keep the historical fixture and record the two intentional help-text updates here.
+    // Keep the historical fixture and record the intentional help-text updates here.
     const revisedLegacy = legacyFixture.map((entry) => {
       if (entry.id === 'agent.run' && entry.args !== undefined)
         return {
@@ -56,6 +56,31 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
                   ...arg,
                   description:
                     'built-in model metadata only. Use catalog update for the signed catalog.',
+                }
+              : arg,
+          ),
+        };
+      if (entry.id === 'provider.list' && entry.args !== undefined)
+        return {
+          ...entry,
+          args: entry.args.map((arg) =>
+            arg.name === 'verify'
+              ? {
+                  ...arg,
+                  description: 'preview potentially paid tests on registered provider models',
+                }
+              : arg,
+          ),
+        };
+      if (entry.id === 'provider.test' && entry.args !== undefined)
+        return {
+          ...entry,
+          args: entry.args.map((arg) =>
+            arg.name === 'model'
+              ? {
+                  ...arg,
+                  description:
+                    'model for one potentially paid text check (defaults to the starter)',
                 }
               : arg,
           ),

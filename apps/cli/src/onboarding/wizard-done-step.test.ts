@@ -371,7 +371,7 @@ describe('what a store fault says', () => {
 });
 
 describe('the check', () => {
-  it('a resolver with no adapter to probe counts the key as checked: it is stored and the Done step says Connected', async () => {
+  it('saving without a generation is always labelled access unchecked', async () => {
     const keychain = memKeychain();
     const { result, dones } = await run({
       deps: { keychain },
@@ -380,7 +380,8 @@ describe('the check', () => {
     });
     expect(result).toEqual({ kind: 'finished', stored: true });
     expect(keychain.stored.get(keychainAccount(PROVIDER))).toBe(KEY);
-    expect(dones[0]?.message).toBe(`Connected · ${NAME} · ${MODEL}`);
+    expect(dones[0]?.lines).toContain('Access unchecked · no test request sent.');
+    expect(dones[0]?.message).toBe(`Saved · ${NAME} · ${MODEL}`);
   });
 
   it('a network failure says so in the fixed words, never in the provider’s own', async () => {

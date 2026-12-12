@@ -250,7 +250,7 @@ it('Home checks the disclosed recipient again before validating entered credenti
   }
 }, 60_000);
 
-it('reopening standalone setup discloses the current recipient before validation', async () => {
+it('reopening standalone setup discloses the current recipient before saving without a paid request', async () => {
   const f = fixture();
   const global = {
     cwd: f.root,
@@ -304,8 +304,8 @@ it('reopening standalone setup discloses the current recipient before validation
     expect(card).not.toContain('secret-query');
     expect(card).not.toContain(secret);
     stdin.push(`${secret}\r`);
-    await vi.waitFor(() => expect(f.urls.length).toBeGreaterThan(0));
-    expect(new URL(f.urls[0] ?? '').origin).toBe('https://new.example:9443');
+    await vi.waitFor(() => expect(f.keychain.set).toHaveBeenCalledOnce());
+    expect(f.urls).toEqual([]);
   } finally {
     stdin.push('\x1b');
     await running;

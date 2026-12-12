@@ -1,14 +1,21 @@
-import type { LlmProvider, ProviderId } from '@relavium/llm';
+import { createClient, runMigrations } from '@relavium/db';
+import type { BuiltInProviderId, LlmProvider, ProviderId } from '@relavium/llm';
 import type { ManagerSkippedTool } from '@relavium/mcp';
 import type { McpServerRef } from '@relavium/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { onTestFinished, describe, expect, it, vi } from 'vitest';
 
 import { KNOWN_PROVIDER_IDS, KNOWN_PROVIDERS, type ProviderResolver } from '../engine/providers.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { SessionWorkOwner } from './session-work-owner.js';
 import { formatDoctorReport } from './doctor.js';
-import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
+import { nativeCheckTarget } from '../providers/model-diagnostic.js';
+import {
+  buildProviderProbe,
+  mcpSessionChecks,
+  runConsentedProviderChecks,
+  type ProviderProbeDeps,
+} from './doctor-deep.js';
 
 // A test key assembled at runtime (no contiguous secret literal — leakwatch).
 const TEST_KEY = ['sk', 'doctor', '90ABCDEF'].join('-');
@@ -42,7 +49,48 @@ const skip = (server: string, name: string, reason: string): ManagerSkippedTool 
   reason,
 });
 
-describe('buildProviderProbe', () => {
+const pong: Awaited<ReturnType<LlmProvider['generate']>> = {
+  content: [{ type: 'text', text: 'pong' }],
+  stopReason: 'stop',
+  usage: { kind: 'complete', usage: { inputTokens: 2, outputTokens: 1 } },
+  raw: undefined,
+};
+
+function consentedProbe(
+  deps: ProviderProbeDeps & { candidateIds: readonly BuiltInProviderId[]; timeoutMs?: number },
+) {
+  const client = createClient(':memory:');
+  runMigrations(client.db);
+  onTestFinished(() => {
+    client.sqlite.close();
+  });
+  const diagnostics = { db: client.db, requiresVerifiedPrice: () => false };
+  const targets = deps.candidateIds.map((id) => {
+    const check = nativeCheckTarget(diagnostics, deps.resolver, id);
+    if (check === undefined) throw new Error('Expected a testable model.');
+    return { providerId: id, origin: check.origin, check };
+  });
+  return () =>
+    runConsentedProviderChecks(targets, {
+      ...deps,
+      diagnostics,
+      lifecycle: deps.workOwner ?? {
+        signal: new AbortController().signal,
+        work: { retainWork: (factory) => factory() },
+        assertAdmitting: () => undefined,
+      },
+    });
+}
+
+describe('scripted doctor and consented diagnostics', () => {
+  it('inventory without an interactive confirmation skips generation', async () => {
+    const generate = vi.fn();
+    const checks = await buildProviderProbe({
+      resolver: resolverWith({ anthropic: fakeProvider(generate) }, { anthropic: TEST_KEY }),
+    })();
+    expect(checks[0]?.detail).toContain('Generation skipped');
+    expect(generate).not.toHaveBeenCalled();
+  });
   it.each(['timeout', 'stop'] as const)(
     'retains the actual deep-doctor producer after its %s report',
     async (end) => {
@@ -57,13 +105,13 @@ describe('buildProviderProbe', () => {
         settle = () => reject(new Error('synthetic provider settled'));
       });
       const generate = vi.fn(() => raw);
-      const probe = buildProviderProbe({
+      const probe = consentedProbe({
         resolver: resolverWith({ anthropic: fakeProvider(generate) }, { anthropic: TEST_KEY }),
         candidateIds: ['anthropic'],
         timeoutMs: end === 'timeout' ? 5 : 100,
         ...{ workOwner },
       })();
-      expect(generate).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce(), { interval: 1 });
       if (end === 'stop') workOwner.stop();
       try {
         const checks = await probe;
@@ -92,8 +140,8 @@ describe('buildProviderProbe', () => {
   });
 
   it('reports ok when the live ping succeeds', async () => {
-    const generate = vi.fn().mockResolvedValue({});
-    const probe = buildProviderProbe({
+    const generate = vi.fn().mockResolvedValue(pong);
+    const probe = consentedProbe({
       resolver: resolverWith({ anthropic: fakeProvider(generate) }, { anthropic: TEST_KEY }),
       candidateIds: ['anthropic'],
     });
@@ -102,28 +150,32 @@ describe('buildProviderProbe', () => {
     expect(check).toMatchObject({ id: 'provider:anthropic', label: 'Anthropic', status: 'ok' });
     expect(check?.detail).toContain('key works');
     // The key reached generate but never the detail.
-    expect(generate).toHaveBeenCalledWith(expect.anything(), TEST_KEY);
+    expect(generate).toHaveBeenCalledWith(expect.anything(), TEST_KEY, expect.anything());
   });
 
   it('redacts the key from a failing-ping detail', async () => {
     const generate = vi.fn().mockRejectedValue(new Error(`401 unauthorized for ${TEST_KEY}`));
-    const probe = buildProviderProbe({
+    const probe = consentedProbe({
       resolver: resolverWith({ anthropic: fakeProvider(generate) }, { anthropic: TEST_KEY }),
       candidateIds: ['anthropic'],
     });
     const [check] = await probe();
     expect(check?.status).toBe('fail');
     expect(check?.detail).not.toContain(TEST_KEY);
-    expect(check?.detail).toContain('90ABCDEF'.slice(-4)); // the last-4 hint survives
+    expect(check?.detail).toContain('may have run');
   });
 
   it('reports "no adapter" when the provider does not resolve', async () => {
-    const probe = buildProviderProbe({
+    const probe = consentedProbe({
       resolver: resolverWith({ anthropic: undefined }, { anthropic: TEST_KEY }),
       candidateIds: ['anthropic'],
     });
     const [check] = await probe();
-    expect(check).toMatchObject({ id: 'provider:anthropic', status: 'fail', detail: 'no adapter' });
+    expect(check).toMatchObject({
+      id: 'provider:anthropic',
+      status: 'fail',
+      detail: 'No adapter for this provider.',
+    });
   });
 
   it('skips a candidate whose key does not resolve (never pings it)', async () => {
@@ -145,7 +197,7 @@ describe('buildProviderProbe', () => {
       new Promise((_resolve, reject) => {
         req.signal?.addEventListener('abort', () => reject(new Error(`aborted: ${TEST_KEY}`)));
       });
-    const probe = buildProviderProbe({
+    const probe = consentedProbe({
       resolver: resolverWith({ anthropic: fakeProvider(generate) }, { anthropic: TEST_KEY }),
       candidateIds: ['anthropic'],
       timeoutMs: 5,
@@ -159,7 +211,7 @@ describe('buildProviderProbe', () => {
   it('hard-bounds a provider whose adapter IGNORES the abort signal (never hangs)', async () => {
     // A misbehaving adapter that never resolves and ignores the signal — the hard race still settles the probe.
     const generate: LlmProvider['generate'] = () => new Promise(() => {});
-    const probe = buildProviderProbe({
+    const probe = consentedProbe({
       resolver: resolverWith({ anthropic: fakeProvider(generate) }, { anthropic: TEST_KEY }),
       candidateIds: ['anthropic'],
       timeoutMs: 5,
@@ -228,10 +280,8 @@ describe('the deep probe asks each provider with its own starter model (MVP-11 u
   it.each(KNOWN_PROVIDER_IDS)(
     'the probe of %s sends the table entry of that provider, never another provider’s',
     async (id) => {
-      const generate = vi.fn(() =>
-        Promise.resolve({} as Awaited<ReturnType<LlmProvider['generate']>>),
-      );
-      const probe = buildProviderProbe({
+      const generate = vi.fn(() => Promise.resolve(pong));
+      const probe = consentedProbe({
         resolver: resolverWith({ [id]: { ...fakeProvider(generate), id } }, { [id]: TEST_KEY }),
         candidateIds: [id],
       });
@@ -241,6 +291,7 @@ describe('the deep probe asks each provider with its own starter model (MVP-11 u
       expect(generate).toHaveBeenCalledWith(
         expect.objectContaining({ model: KNOWN_PROVIDERS[id].starterModel }),
         TEST_KEY,
+        expect.anything(),
       );
     },
   );

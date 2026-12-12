@@ -651,7 +651,8 @@ relavium provider add openai --pricing-url https://example.com/prices   # overri
 echo "$ANTHROPIC_API_KEY" | relavium provider set-key anthropic   # store a key (read from STDIN, never argv)
 relavium provider test anthropic                        # verify the key with a minimal live request
 relavium provider remove-key anthropic                  # delete the key from the keychain
-relavium provider list --verify                         # + a live key-verification probe per provider
+relavium provider list --verify                         # preview the paid batch
+relavium provider list --verify --authorize-checks "$scope"  # run the exact previewed batch
 ```
 
 - **`set-key` reads the key from stdin**, never a CLI argument (argv leaks into `ps`, shell history, and CI
@@ -659,11 +660,20 @@ relavium provider list --verify                         # + a live key-verificat
   scheme ([keychain-and-secrets.md](../desktop/keychain-and-secrets.md#entry-naming)). The
   [common secret-stdin limit](#secret-stdin-limits) applies before key storage.
 - **`list`** shows each registered provider, its base URL, and whether a key is set — a fast, **offline** read (no
-  key is read; the status is derived from the stored keychain ref). **`--verify`** (2.5.G S11, [ADR-0065](../../decisions/0065-provider-economics-and-extensibility.md) §6) additionally runs a **bounded, key-redacted live probe** per provider — the SAME `validateProviderKey` seam `provider test` + `/doctor --deep` use — and reports `verified` / `failed — <redacted reason>` / `no key` in the status column. A provider with **no resolvable key** (keychain → env both empty) is reported `no key` and **never probed** (so `--verify` never hangs on a keyless provider); the key is **never** echoed. `list` honors **`--json`** ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)): one key-free NDJSON record per provider — `{ name, baseUrl, keySet, verified, verifyDetail }`, where `verified` is `null` without `--verify` (else `true`/`false`) and `verifyDetail` is a short reason — a **redacted** failure message, or `"no key"` when a probed provider has no resolvable key, else `null` (so a `verified: null` record with `verifyDetail: "no key"` is a probed-keyless provider, distinct from the un-probed `verifyDetail: null`). The `--verify` probes run **concurrently** (each timeout-bounded), so verifying N providers costs one timeout, not N.
+  key is read). Adding `--verify` previews the eligible built-in targets and
+  prints the count, model, destination, protocol, output limit and a command
+  on stderr. Review that command before running it. A changed scope requires
+  a fresh preview. Each authorized test may incur charges. Unavailable
+  connections stay unchecked. Imported providers retain their separate checks.
+  With `--json` the provider rows remain on stdout. A null `verified` value
+  means there is no test verdict. Read `verifyDetail` for the reason.
 - **`add` / `set-key`** auto-register the provider row. `--base-url <url>` on `add` records a custom endpoint that **is now actually used at request routing** (2.5.G S9, [ADR-0065](../../decisions/0065-provider-economics-and-extensibility.md) §3–4 — the earlier "dead-config" gap is closed): the resolver rebinds that provider's adapter to the custom endpoint and routes **all** its egress (streaming `generate`/`stream` + the `models.list` refresh) through the shared **SSRF-validated** hop (`connectValidated` — HTTPS-only, no embedded credentials, every resolved IP range-blocked, connect pinned to the validated IP for DNS-rebinding safety). Custom endpoints are **OpenAI-compatible only** this round (`openai` / `deepseek`); a `--base-url` on `anthropic` / `gemini` is **refused** with a clear message (exit `2`), as is a non-HTTPS / private-loopback / credential-bearing URL, or one carrying **terminal-control / bidirectional characters** (fail-fast at `add`, so the stored value is terminal-safe on every surface). The provider-id set stays **closed** — a custom endpoint reuses the `openai` / `deepseek` id (ADR-0065 §6).
 - **`--pricing-url <url>`** on `add` overrides the seeded `pricing_reference_url` — the public pricing page where you find a model's price to hand-enter via [`relavium models pricing`](#relavium-models) (2.5.G S10, ADR-0065 §1). Each known provider is seeded with its default pricing page; the `add` confirmation echoes it. It is a **display-only pointer**, **never fetched** (not an egress target), so — unlike `--base-url` — it needs no SSRF gate; it is validated as an HTTPS URL with no embedded credentials and stored normalized (control bytes percent-encoded, so it is terminal-safe). Omitting the flag on a re-`add` preserves a previously-set custom pointer.
-- **`test`** does a 1-token `generate` through `@relavium/llm`; `--model <id>` overrides the cheap default. A bad
-  key fails cleanly (exit `2`) without echoing the key.
+- **`test`** authorizes a potentially billable short generation on the named
+  built-in connection. Use `--model <id>` to choose a different model. The
+  check describes the target and output limit before sending. Saving a key
+  alone does not authorize generation. Review diagnostic usage in `/providers`
+  before retrying an interrupted check. A provider-managed amount can be unknown.
 - **Key resolution** (used by `run` + `test`): **OS keychain → `RELAVIUM_<PROVIDER>_API_KEY` → eligible standard env → error**.
   The env var is the headless/CI source; the `secrets.enc` encrypted-file fallback is deferred past v1.0
   ([keychain-and-secrets.md](../desktop/keychain-and-secrets.md)). Keychain writes and deletion surface a
@@ -1964,7 +1974,7 @@ the release trust profile and qualification recorded in the MVP-9 plan.
 | `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
 | `provider import <file> [--replace <revision:sha256>]` | Validate and save a local draft. An identical import returns the saved revision. A different definition replaces the saved draft only with its current version. Existing registered connections keep their record. The draft requires explicit route approval before it becomes a connection. |
 | `provider export <id> [--format toml\|yaml] [--output <file>]` | Export the saved portable definition of an imported draft. |
-| `provider list [--verify]` | Read built-in registrations and imported connections. Imported NDJSON records include the draft revision and per-route review state. Inspect an imported account with `provider test <id> --route <id>`. Unchecked key and verification facts are `null`. |
+| `provider list [--verify [--authorize-checks <scope>]]` | Read built-in registrations and imported connections. Imported NDJSON records include the draft revision and per-route review state. Inspect an imported account with `provider test <id> --route <id>`. Unchecked key and verification facts are `null`. |
 | `provider explain <id> [--route <route>]` | Read an imported draft's state, revision, definition digest and counts from the operator database. Inspect the default or named route's protocol and fingerprint. A reviewed registration includes its stable local `providerUuid` in JSON when assigned. Each route remains a proposal until the operator approves it. |
 | `provider set-key <id> [--route <id>] [--binding-policy <file>]` | Store a fresh API key for an approved custom route. Select a declared route or omit the flag for `default`. Use a masked terminal prompt or the bounded stdin path for automation. For a policy-approved route, supply the same private policy file. |
 | `provider remove-key <id> [--route <id>] [--force] [--if-draft <revision:sha256>]` | Remove custody for the selected imported route. The optional draft version binds removal to a reviewed revision. The terminal defaults to Cancel. Headless removal requires `--force`. |

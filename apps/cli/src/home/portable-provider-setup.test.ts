@@ -669,6 +669,9 @@ it.skipIf(process.platform === 'win32')(
       expect(await providers.refreshReviewedModels?.(opened.db, Date.now, signal)).toEqual([
         { provider: 'evren', route: 'default', status: 'refreshed' },
       ]);
+      expect(
+        await providers.refreshReviewedModels?.(opened.db, Date.now, signal, undefined, true),
+      ).toEqual([]);
       const choices = () => {
         const now = Date.now();
         const roster = readPublishedModelRoster(opened.db, directory, now);

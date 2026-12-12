@@ -167,3 +167,74 @@ environment-only result lives for one invocation. A later process cannot
 derive a previously unseen ID from it. Explicit legacy recovery requires
 the exact historical ID. These focused reruns do not count as a full CLI
 suite on the final revision.
+
+## Step 3 · Selection, physical attempts and the Responses pilot · 2026-12-12
+
+The step spans increments 4–6 of the [redesign](provider-model-redesign.md).
+The review range starts after `e0ada269f`.
+
+- **Local choice.** The popup can reuse prepared local observations, route
+  indexes and prices. Live revisions, time and eligibility still matter.
+  A material change asks for a new decision. Typing into an already prepared
+  list makes no database, verifier or keychain calls in the scale fixture.
+  Account checks share a concurrency bound per history handle.
+- **Physical starts.** The chain checks the current connection at handoff,
+  preserves authored retry limits and estimates the selected request. A
+  retained late receipt can settle spending after an uncertain start.
+  Automatic queue release and node restart now distinguish an unsent
+  refusal from a possible delivery. An injected adapter without a physical
+  dispatch marker retains the legacy behavior.
+- **Diagnostics.** Saving a native credential and sending a billable
+  generation are separate operations. List verification requires an exact
+  batch preview. The noninteractive deep report skips generation. An
+  uncertain diagnostic remains visible after restart. Diagnostic history
+  never grants permission to repeat a call.
+- **Protected sessions.** Migrations 0056 and 0057 add the original
+  deployment to a protected session's receipt, index diagnostic history
+  and initialize existing canonical key references without inheriting
+  account observations. The writer guard covers pending admission, effect
+  allocation and transcript commit. A late settlement uses the original
+  receipt even when the operator has already changed the selection.
+- **Offline Responses experiment.** The [actual session exercise](../../../../apps/cli/src/engine/official-responses-pilot.test.ts)
+  drives two exact rows through streamed text, reasoning, an effect and its
+  result. A second frame completes the answer. The session closes, the
+  database reopens, and a new turn resumes without replaying an effect.
+  Two 16-input and 4-output receipts total 6,000 microcents for the starter
+  and 7,200 for Terra. No encrypted bytes survive in the event stream or
+  SQLite file. The ten other packaged IDs are individually held. A
+  text-only selection cannot dispatch tools. No runtime setting installs
+  this fixture or changes the built-in protocol.
+
+The scale fixture ran 30 warm trials per distribution with exposed GC.
+At 300 providers and 10,000 repeated model names, open, paste and typing
+p95 measured 7.93, 2.46 and 4.58 ms. The sparse case measured 1.44,
+0.29 and 0.20 ms. The first uncached dense composition took 247 ms and
+29 prepared SQL statements. The dense Vitest process peaked at 400.31 MiB
+RSS, retaining 4.25 MiB RSS and 16.03 MiB heap after GC. The fixture uses
+synthetic approvals. These numbers measure reducer and popup composition.
+A cold miss still builds synchronously and policy-priced views recheck
+their volatile inputs. The [qualification matrix](provider-model-journeys.md#performance-and-invalidation)
+separates packaged evidence and real operator trials.
+
+A preliminary rotating 30-pair PTY run on Apple M5 Max with Node 22.23.1,
+a fresh empty home, no provider credentials and an 80×24 monochrome display
+compared the three locally bundled entries. The Step 3 build preceded
+the final upgrade migration and consent edits. Other tests ran concurrently.
+Measure from process creation to the Home heading and from Enter to model
+controls on the second open. These are whole-process samples.
+
+| Revision | Home p50 / p95 ms | Warm popup p50 / p95 ms | RSS after popup p50 / p95 MiB |
+|---|---:|---:|---:|
+| Pre-MVP-9 `cc340da35` | 639 / 1174 | 16.69 / 24.62 | 172 / 175 |
+| Redesign base `5e7fe840b` | 725 / 1098 | 9.45 / 13.04 | 225 / 228 |
+| Step 3 sample | 702 / 1393 | 10.16 / 18.35 | 225 / 231 |
+
+Cold p95 exceeded the proposed regression bound under contention.
+Already before the popup the median RSS values were 175, 212 and 216 MiB.
+The older memory finding remains open. Repeat on an idle machine before
+drawing a release conclusion.
+
+The package runs passed 1,924 shared, 2,803 LLM, 6,484 core and 1,429 DB
+tests. Targeted checks after the credential lifetime and upgrade edits
+passed another 30 package and 59 CLI cases. Broader CLI testing and
+independent reviews follow on the integrated revision.

@@ -5861,6 +5861,19 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
         ? {
             doctor: {
               scope: deps.doctorScope ?? wiring,
+              diagnostics: {
+                db: wiring.opened.db,
+                requiresVerifiedPrice: () =>
+                  requiresVerifiedChatPricing(
+                    loadResolvedConfig({
+                      cwd: deps.global.cwd,
+                      configPath: deps.global.configPath,
+                      ...(built.operatorHomeDir === undefined
+                        ? {}
+                        : { home: built.operatorHomeDir }),
+                    }).config.chat,
+                  ),
+              },
               surface: 'standalone-chat' as const,
               resultKey: built.sessionId,
               probes: wiring.doctorProbes,

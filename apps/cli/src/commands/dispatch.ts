@@ -14,6 +14,7 @@ import {
 } from '@relavium/db';
 import type { CatalogModel } from '@relavium/llm';
 
+import { requiresVerifiedChatPricing } from '../config/resolve.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { openLocalDb, type OpenedDb } from '../db/open.js';
@@ -362,7 +363,12 @@ export function buildBudgetArgs(input: CommandInput): BudgetCommandArgs {
 }
 
 export function buildProviderListArgs(input: CommandInput): ProviderCommandArgs {
-  return { action: 'list', verify: boolFlag(input.options['verify']) };
+  const authorizeChecks = optString(input.options['authorizeChecks']);
+  return {
+    action: 'list',
+    verify: boolFlag(input.options['verify']),
+    ...(authorizeChecks === undefined ? {} : { authorizeChecks }),
+  };
 }
 
 export function buildProviderAddArgs(input: CommandInput): ProviderCommandArgs {
@@ -865,6 +871,7 @@ async function withModelsDepsOwned(
     const resolver = ports.makeResolver(ctx.io, providerStore); // store-aware ⇒ a custom base_url is used (S9)
     const catalogStore = createModelCatalogStore(db, storeDeps);
     const service = createModelRefreshService({
+      accountOwner: db,
       ...(owner === undefined
         ? {}
         : {
@@ -910,28 +917,31 @@ async function withModelsDepsOwned(
       io: ctx.io,
       global: ctx.global,
       catalog: catalogStore,
-      publishedModels: () => {
-        const now = Date.now();
-        return projectPublishedBuiltInModels({
-          roster: readPublishedModelRoster(db, globalConfigDir(homeDir), now),
-          observations: [],
-          endpointBaseIdentity: resolver.endpointBaseIdentity,
-          providerSlug: (id) => id,
-          now,
-        });
-      },
-      reviewedModels: () => {
-        return readReviewedModelChoices(
-          db,
-          {
-            inspectReviewedRoute: reviewed.inspectRoute,
-            inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
-          },
-          Date.now(),
-          false,
-          readPublishedModelRoster(db, globalConfigDir(homeDir), Date.now()),
-        );
-      },
+      inventory: () =>
+        db.transaction(() => {
+          const now = Date.now();
+          const roster = readPublishedModelRoster(db, globalConfigDir(homeDir), now);
+          return {
+            published: projectPublishedBuiltInModels({
+              roster,
+              observations: [],
+              endpointBaseIdentity: resolver.endpointBaseIdentity,
+              providerSlug: (id) => id,
+              now,
+            }),
+            reviewed: readReviewedModelChoices(
+              db,
+              {
+                inspectReviewedRoute: reviewed.inspectRoute,
+                inspectReviewedInventory: reviewed.inspectInventory,
+                inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
+              },
+              now,
+              false,
+              roster,
+            ),
+          };
+        }),
       refreshService,
       // ADR-0071 §4a: the catalog half. The command holds a THUNK, not a socket — so a test drives it with a fake
       // fetch, and the pure `@relavium/llm` catalog keeps taking data as an argument rather than reaching out itself.
@@ -1039,6 +1049,17 @@ async function withProviderDepsOwned(
     const keychain = createOsKeychainStore(); // one native accessor, shared by the store-ref writes + the resolver
     const store = createProviderStore(db, { uuid: () => randomUUID(), now: () => Date.now() });
     const deps: ProviderCommandDeps = {
+      diagnostics: {
+        db,
+        requiresVerifiedPrice: () =>
+          requiresVerifiedChatPricing(
+            loadResolvedConfig({
+              cwd: ctx.global.cwd,
+              configPath: ctx.global.configPath,
+              home: homeDir,
+            }).config.chat,
+          ),
+      },
       io: ctx.io,
       store,
       keychain,

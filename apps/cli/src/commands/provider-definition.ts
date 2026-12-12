@@ -1,3 +1,4 @@
+import { deploymentIndex } from '../engine/deployment-index.js';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import type {
@@ -512,6 +513,8 @@ async function readProviderDraftCommand(
     ctx.io.writeOut(
       `Route ${preview.route} · ${preview.protocol} · ${summary.routeCount} routes · ${summary.modelCount} model entries\n`,
     );
+    const count = deploymentIndex(draft.definition).byRoute.get(preview.route)?.size ?? 0;
+    ctx.io.writeOut(`${count} declared on this route · Account access unchecked\n`);
     ctx.io.writeOut(`Route SHA-256 ${preview.routeKey}\n`);
     ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\n`);
     ctx.io.writeOut(`Replace version ${summary.replaceVersion}\n`);

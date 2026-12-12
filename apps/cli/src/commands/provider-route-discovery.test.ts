@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetGovernor } from '@relavium/core';
 import {
+  createModelDiagnosticStore,
   createModelPickerPreferenceStore,
   createProviderObservationStore,
   createRunHistoryReader,
@@ -133,7 +134,12 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
       server.listen(0, '127.0.0.1', resolve);
     });
 
-    const run = async (id: string, value: string, options: CommandInput['options'] = {}) => {
+    const run = async (
+      id: string,
+      value: string,
+      options: CommandInput['options'] = {},
+      configPath?: string,
+    ) => {
       const captured = captureIo({
         RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient,
         RELAVIUM_PROVIDER_MANAGED_FIXTURE_API_KEY: ambient,
@@ -147,12 +153,14 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
             cwd: workspace,
             json: true,
             color: false,
-            configPath: undefined,
+            configPath,
             verbosity: 'normal',
           },
         },
       );
-      expect(captured.err()).toBe('');
+      if (id === 'provider.probe')
+        expect(captured.err()).toContain('One potentially paid text generation');
+      else expect(captured.err()).toBe('');
       expect(captured.out()).not.toContain(ambient);
       const result: unknown = JSON.parse(captured.out());
       return { code, result };
@@ -437,10 +445,18 @@ allow_operations = ["bind", "discover"]
         env: {},
       });
       expect(buildProviderRouteAdapter(probe, model)).toBeUndefined();
-      const authorize = vi.fn(() => Promise.resolve(true));
+      const lease = {
+        markDispatch: vi.fn(),
+        assertCurrent: vi.fn(),
+        finish: vi.fn(() => 'settled' as const),
+      };
+      const authorize = vi.fn(() => Promise.resolve(lease));
       await expect(runProviderTextProbe(probe, model, { authorize })).resolves.toMatchObject({
         status: 'pass',
       });
+      expect(lease.markDispatch).toHaveBeenCalledOnce();
+      expect(lease.assertCurrent).toHaveBeenCalledOnce();
+      expect(lease.finish).toHaveBeenCalledOnce();
       expect(authorize).toHaveBeenCalledWith(
         expect.objectContaining({
           maxRequests: 1,
@@ -455,7 +471,7 @@ allow_operations = ["bind", "discover"]
       });
 
       const cancelling = new AbortController();
-      let answer: (value: boolean) => void = () => undefined;
+      let answer: (value: typeof lease) => void = () => undefined;
       let admissionStarted: () => void = () => undefined;
       const waiting = new Promise<void>((resolve) => {
         admissionStarted = resolve;
@@ -463,7 +479,7 @@ allow_operations = ["bind", "discover"]
       const delayedProbe = runProviderTextProbe(probe, model, {
         signal: cancelling.signal,
         authorize: () =>
-          new Promise<boolean>((resolve) => {
+          new Promise<typeof lease>((resolve) => {
             answer = resolve;
             admissionStarted();
           }),
@@ -471,9 +487,10 @@ allow_operations = ["bind", "discover"]
       await waiting;
       cancelling.abort();
       await expect(delayedProbe).resolves.toEqual({ status: 'fail', reason: 'cancelled' });
-      answer(true);
+      answer(lease);
       await Promise.resolve();
       expect(requests).toHaveLength(2);
+      expect(lease.finish).toHaveBeenLastCalledWith({ kind: 'unsent' });
 
       const rateFile = join(workspace, 'route-price.json');
       writeFileSync(
@@ -528,6 +545,15 @@ allow_operations = ["bind", "discover"]
         preferencesReader.sqlite.close();
       }
 
+      const cappedConfig = join(workspace, 'capped.toml');
+      writeFileSync(cappedConfig, '[preferences]\nchat_max_cost_microcents = 1\n');
+      expect(
+        await run('provider.probe', provider, { ...options, model }, cappedConfig),
+      ).toMatchObject({
+        code: 2,
+        result: { status: 'refused', reason: 'diagnostic_cap_unavailable' },
+      });
+      expect(requests).toHaveLength(2);
       expect(await run('provider.probe', provider, { ...options, model })).toMatchObject({
         code: 0,
         result: { status: 'ok', evidence: { text: { status: 'pass' } } },
@@ -541,6 +567,16 @@ allow_operations = ["bind", "discover"]
       if (currentInspection === undefined) throw new Error('Expected a reviewed route.');
       const pickerDb = openReadOnlyClient(join(directory, 'history.db'));
       try {
+        expect(createModelDiagnosticStore(pickerDb.db).recent()).toMatchObject([
+          {
+            operation: 'probe',
+            provider,
+            model,
+            status: 'complete',
+            billing: 'priced',
+            attempt: { status: 'settled' },
+          },
+        ]);
         const localModel = (providers: Parameters<typeof readReviewedModelChoices>[1]) =>
           readReviewedModelChoices(pickerDb.db, providers, Date.now()).find(
             (row) => row.modelId === model && row.routeId === 'default',

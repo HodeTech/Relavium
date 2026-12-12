@@ -76,7 +76,7 @@ export function doctorLineRows(placement?: PopupPlacement): number {
 }
 
 /** The confirmation line's own words (ADR-0148 §8), around the origins it names. */
-export const CONSENT_LEAD = 'Sends one small request per provider, with its key, to:';
+export const CONSENT_LEAD = 'potentially paid text';
 export const CONSENT_MCP = 'MCP servers are only reported, never contacted.';
 /** What the line says when the destinations it would name do not fit the page whole: nothing is offered and nothing is sent. */
 export const CONSENT_TOO_LONG = 'These destinations are too long to confirm, so nothing is sent.';
@@ -390,10 +390,20 @@ export function consentContent(
           : 'No provider’s key and endpoint could both be read, so nothing would be sent.',
       next: providersRemedy(surface, false),
     };
-  const origins = [...new Set(targets.map((target) => target.origin))];
-  const lines: string[] = [...wrapPopupText(CONSENT_LEAD)];
-  for (const origin of origins)
-    lines.push(...wrapPopupText(origin, POPUP_TEXT_COLUMNS - 2).map((part) => `  ${part}`));
+
+  const lines: string[] = [];
+  lines.push(
+    ...wrapPopupText(
+      `${targets.length} ${CONSENT_LEAD} check${targets.length === 1 ? '' : 's'} · with key · ping · 10 s each`,
+    ),
+  );
+  for (const { origin, check } of targets) {
+    const row =
+      check === undefined
+        ? origin
+        : `${origin} · ${check.protocol} · ${check.model} · ≤${check.maxTokens} out`;
+    lines.push(...wrapPopupText(row, POPUP_TEXT_COLUMNS - 2).map((part) => `  ${part}`));
+  }
   lines.push(...wrapPopupText(CONSENT_MCP));
   if (unknownOrigin.length > 0)
     lines.push(

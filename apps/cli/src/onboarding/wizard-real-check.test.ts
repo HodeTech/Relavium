@@ -1,11 +1,12 @@
-/**
- * What the key check does with the signal that says it was abandoned, on the REAL check path (no injected `validate`), where a work owner's
- * lifecycle wraps the probe (`checkLifecycle`): an `Esc` out of the check aborts the request itself, not only the wait for it.
- */
 import { Readable } from 'node:stream';
 
-import { createClient, createProviderStore, runMigrations } from '@relavium/db';
-import type { LlmProvider } from '@relavium/llm';
+import {
+  createClient,
+  createModelDiagnosticStore,
+  createProviderStore,
+  runMigrations,
+} from '@relavium/db';
+
 import type { Key } from 'ink';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -47,12 +48,8 @@ const KEY: Key = {
   capsLock: false,
   numLock: false,
 };
-/** Turns of the event loop a step is given to settle (the check goes out, or the wait gives way to the key step). */
-const SETTLE_TURNS = 20;
-const turn = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
-
-describe('the key check on the real path (a work owner, no injected check)', () => {
-  it('R2-9 an Esc out of the check aborts the request itself, not only the wait for it: the abandoned signal reaches the probe', async () => {
+describe('production setup with a work owner', () => {
+  it('confirms storage and the starter before saving, with no request on a draft or saved key', async () => {
     const client = createClient(':memory:');
     runMigrations(client.db);
     const fixture = invocationFixture();
@@ -63,26 +60,16 @@ describe('the key check on the real path (a work owner, no injected check)', () 
     try {
       const channel = createNativePromptChannel();
       const signal = channel.flow.begin();
-      const seen: (AbortSignal | undefined)[] = [];
-      let release: () => void = () => undefined;
-      const adapter = {
-        generate: (request: { readonly signal?: AbortSignal }) => {
-          seen.push(request.signal);
-          // Never answers on its own: the request stays in flight until the test (or an abort) lets it go.
-          return new Promise<never>((_, reject) => {
-            release = () => reject(new Error('released'));
-            request.signal?.addEventListener('abort', release, { once: true });
-          });
-        },
-      } as unknown as LlmProvider;
+      const resolveProvider = vi.fn(() => undefined);
+      const set = vi.fn();
       const running = runNativeSetup(
         {
           initialProvider: 'openai',
           workOwner: owner,
           io,
           store: createProviderStore(client.db, { uuid: () => 'id', now: () => 1 }),
-          keychain: { get: () => null, set: vi.fn(), delete: () => false },
-          resolver: { resolveProvider: () => adapter, keyFor: () => '' },
+          keychain: { get: () => null, set, delete: () => false },
+          resolver: { resolveProvider, keyFor: () => '' },
           writeDefaultModel: vi.fn(),
         },
         {
@@ -90,7 +77,7 @@ describe('the key check on the real path (a work owner, no injected check)', () 
           signal,
           assertAdmitting: () => signal.throwIfAborted(),
           endpointContext: () => 'official',
-          // The popup's stages: the wait steps back on `Esc` (the card's does not).
+
           stages: {
             provider: channel.flow,
             key: channel.flow,
@@ -98,21 +85,15 @@ describe('the key check on the real path (a work owner, no injected check)', () 
           },
         },
       );
+      expect(channel.ui.getSnapshot().note).toContain('No test request or charge.');
+      expect(channel.ui.getSnapshot().note).toContain('as the starter.');
       channel.ui.paste('synthetic-key-w13');
       channel.ui.input('\r', { ...KEY, return: true });
-      for (let i = 0; i < SETTLE_TURNS && seen.length === 0; i += 1) await turn();
-      expect(seen, 'the probe went out once').toHaveLength(1);
-      expect(seen[0]?.aborted, 'still in flight').toBe(false);
-      expect(channel.ui.getSnapshot().kind).toBe('busy');
-      channel.ui.input('', { ...KEY, escape: true });
-      for (let i = 0; i < SETTLE_TURNS && channel.ui.getSnapshot().kind === 'busy'; i += 1)
-        await turn();
-      expect(channel.ui.getSnapshot().kind, 'the key step again').toBe('password');
-      expect(seen[0]?.aborted, 'the request itself was told to stop').toBe(true);
-      channel.flow.cancel();
-      await running;
+      expect(await running).toMatchObject({ kind: 'finished', stored: true });
+      expect(set).toHaveBeenCalledOnce();
+      expect(resolveProvider).not.toHaveBeenCalled();
+      expect(createModelDiagnosticStore(client.db).recent()).toEqual([]);
       await channel.flow.end();
-      release(); // the retained producer settles, so the owner can close
       await owner.close();
     } finally {
       client.sqlite.close();

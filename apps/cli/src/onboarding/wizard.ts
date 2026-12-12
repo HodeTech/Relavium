@@ -19,7 +19,6 @@ import {
   providerDisplayName,
   providerEndpointOrigin,
   providerKeyEnvVar,
-  validateProviderKey,
   type ProviderKeyValidation,
   type ProviderResolver,
 } from '../engine/providers.js';
@@ -44,7 +43,7 @@ import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 
 /**
  * The first-run onboarding setup (workstream **2.5.G S8**): it turns a KEY-LESS Home into a working chat: pick a provider → paste a
- * **hidden** API key → check it with the provider once → store it in the OS keychain, with a keychain-write fallback that names the environment
+ * **hidden** API key → store it in the OS keychain, with a keychain-write fallback that names the environment
  * variable (the key is **NEVER** written to disk), then choose the provider's starter model as the default.
  *
  * It runs on the host's native prompt channel ({@link runNativeSetup}). On the Home its steps are the steps of the `/providers` popup
@@ -57,13 +56,7 @@ import type { SessionWorkOwner } from '../chat/session-work-owner.js';
  * SECURITY (this captures a live API key):
  *  - The key is read through a masked prompt (never an argv flag, never echoed) and held only in memory, in the channel's private editor, never
  *    in a snapshot, cleared on `Esc`, on a step back and on any resize.
- *  - Before it is stored, it is sent LIVE to the provider ONCE (the bounded, key-redacted {@link validateProviderKey} ping against
- *    the provider's STARTER model) to verify it; the setup says so before the key is pasted and while the request runs, naming the host of the
- *    origin that receives it (G20). The key crosses the network only to its own provider, over the adapter's own transport. The pre-selected
- *    `Retry the check` (which sends it again) is GUARDED, on the popup and on the card, so a held `Enter` does not re-send it at the key's
- *    repeat rate.
- *  - It is then handed to the OS keychain. On a validation FAILURE the user may consciously "save it anyway": the key is then stored UNVERIFIED
- *    and the result says so (never claiming a verification we didn't do).
+ *  - Saving and replacing are local. Only the separately consented check can use the active binding.
  *  - No part of the key is ever shown. Nothing is written to a file, a log, an error or a report.
  *  - The keychain-unavailable fallback names the env var to set (as a variable name, no shell command), NEVER the key, and NEVER a plaintext
  *    file (the deliberate "no silent plaintext fallback" of `providerSetKey`).
@@ -162,13 +155,7 @@ export interface OnboardingDeps {
      */
     runWrite?: (prepared: PreparedConfigWrite) => PreparedConfigWrite,
   ) => unknown;
-  /**
-   * LIVE-validate a just-entered key (2.5.G S8) — injected for tests (no network). Absent ⇒ the real bounded,
-   * key-redacted {@link validateProviderKey} probe against the provider's `starterModel`. The setup uses the
-   * result's `reason` to branch the retry UX (auth → re-enter; network → retry the check). A resolver with no
-   * adapter (a test stub) validates as `ok` so the flow never blocks on an un-probeable provider. `signal` aborts when the check is
-   * abandoned (the person stepped back out of it with `Esc`, or left the setup): the check should stop, and its answer is never read.
-   */
+  /** Optional offline preflight supplied by an embedding. No production host transmits a draft credential. */
   readonly validate?: (
     id: BuiltInProviderId,
     key: string,
@@ -238,44 +225,6 @@ function isKeychainDown(err: unknown): boolean {
     err instanceof KeychainUnavailableError ||
     (err instanceof CliError && err.cause instanceof KeychainUnavailableError)
   );
-}
-
-/** The real key check: the bounded, key-redacted probe against the provider's starter model (a stub resolver with no adapter passes). */
-function defaultValidate(
-  deps: OnboardingDeps,
-): (id: BuiltInProviderId, key: string, signal?: AbortSignal) => Promise<ProviderKeyValidation> {
-  return async (id, k, signal) => {
-    const adapter = deps.resolver.resolveProvider(id, KNOWN_PROVIDERS[id].starterModel);
-    // A NON-PRODUCTION path only: the real `createProviderResolver` returns an adapter for every `BuiltInProviderId`, so
-    // this `undefined` branch is reachable ONLY by a test stub (`resolveProvider: () => undefined`). There it
-    // can't probe, so it treats the key as ok to avoid blocking the scripted flow; in production every first-run
-    // key is genuinely probed, so the "Verified and stored" copy is never shown for an un-probed key.
-    if (adapter === undefined) return { ok: true, detail: 'skipped', reason: 'ok' };
-    const owner = deps.workOwner;
-    return validateProviderKey(
-      adapter,
-      k,
-      KNOWN_PROVIDERS[id].starterModel,
-      undefined,
-      checkLifecycle(owner, signal),
-    );
-  };
-}
-
-/**
- * The key check's lifecycle under the session's work owner: the request stops when the session's work does, and when the check is abandoned
- * (`signal`: `Esc` stepped back out of it, or the setup was left). None without an owner (an ownerless embedding keeps its own contract).
- */
-function checkLifecycle(
-  owner: SessionWorkOwner | undefined,
-  signal: AbortSignal | undefined,
-): Parameters<typeof validateProviderKey>[4] {
-  if (owner === undefined) return undefined;
-  return {
-    signal: signal === undefined ? owner.signal : AbortSignal.any([owner.signal, signal]),
-    work: owner.work,
-    assertAdmitting: owner.assertAdmitting,
-  };
 }
 
 /** The row after a failed check that keeps the key anyway ({@link SAVE_ANYWAY_HINT} says the rest). */
@@ -419,8 +368,18 @@ async function runNative(
     noteProviderStep(run);
     const provider = deps.initialProvider ?? (await chooseProvider(run));
     if (typeof provider !== 'string') return provider;
+    const original = deps.store.get(provider);
     const keyed = await keyStep(run, provider);
-    if (keyed.kind === 'key') return await storeKey(run, provider, keyed.key, keyed.verified);
+    if (keyed.kind === 'key') {
+      const current = deps.store.get(provider);
+      if (
+        original?.id !== current?.id ||
+        original?.nativeBindingRevision !== current?.nativeBindingRevision ||
+        original?.baseUrl !== current?.baseUrl
+      )
+        throw new ProviderRouteAdmissionError('route_changed');
+      return await storeKey(run, provider, keyed.key, keyed.verified);
+    }
     // `Esc` on the key step goes back to the provider list, when the setup asked for the provider itself.
     if (keyed.kind !== 'back' || deps.initialProvider !== undefined) return keyed;
   }
@@ -487,7 +446,13 @@ async function keyStep(
   };
   for (;;) {
     run.admit();
-    run.native.flow.note(keyStepNote(words.host));
+    const preflight = run.deps.validate !== undefined;
+    const starter =
+      run.native.selectStarterDefault === false || preflight
+        ? ''
+        : ' Set ' + KNOWN_PROVIDERS[provider].starterModel + ' as the starter.';
+    const replacing = run.deps.store.get(provider)?.apiKeyKeychainRef !== undefined;
+    run.native.flow.note(keyStepNote(words.host, preflight, replacing) + starter);
     const raw = await (run.native.stages?.keyPrompt ?? prompts).password({
       message: `Paste your ${words.name} API key`,
       validate: keyRequired,
@@ -497,6 +462,7 @@ async function keyStep(
     if (raw === NATIVE_PROMPT_BACK) return { kind: 'back' };
     if (typeof raw === 'symbol') return leaveSetup(run);
     // Trim incidental paste whitespace before storing, as `provider set-key` does; `keyRequired` rejected a whitespace-only value.
+    if (run.deps.validate === undefined) return { kind: 'key', key: raw.trim(), verified: false };
     const checked = await checkKey(run, prompts, provider, raw.trim(), words);
     if (checked.kind !== 'again') return checked;
   }
@@ -563,7 +529,8 @@ function runCheck(
   key: string,
   stop: AbortSignal,
 ): Promise<ProviderKeyValidation> {
-  const validate = run.deps.validate ?? defaultValidate(run.deps);
+  const validate = run.deps.validate;
+  if (validate === undefined) throw new CliError('cli_internal', 'Missing setup validation.');
   const owner = run.deps.workOwner;
   const abandoned = AbortSignal.any([run.native.signal, stop]);
   const operation = () => {
@@ -645,11 +612,12 @@ async function storeKey(
     get: (account) => deps.keychain.get(account),
     set: (account, value) => {
       deps.keychain.set(account, value);
-      keyStored = true;
+      keyStored = value === keyToStore;
     },
     delete: (account) => deps.keychain.delete(account),
   };
   const store: ProviderStore = {
+    restoreNativeBinding: (original) => deps.store.restoreNativeBinding?.(original),
     list: () => deps.store.list(),
     get: (rowName) => deps.store.get(rowName),
     upsert: (input) => {
@@ -800,7 +768,11 @@ interface StoredWords {
   readonly interrupted: string;
 }
 
-function storedWords(provider: BuiltInProviderId, verified: boolean): StoredWords {
+function storedWords(
+  provider: BuiltInProviderId,
+  verified: boolean,
+  unchecked: boolean,
+): StoredWords {
   const displayName = providerDisplayName(provider);
   const name = scrubSetupText(displayName);
   const starterModel = KNOWN_PROVIDERS[provider].starterModel;
@@ -812,10 +784,16 @@ function storedWords(provider: BuiltInProviderId, verified: boolean): StoredWord
     title: verified ? 'Connected' : 'Saved',
     // Honest copy: a verified key is "Verified and stored"; a consciously-accepted key is "couldn't be verified", with the way to check it
     // that exists on both surfaces (the doctor's deep tier, as the `Save it anyway` hint says).
-    storedLine: verified
-      ? `Verified and stored your ${displayName} key in the OS keychain.`
-      : `Your ${displayName} key is in the OS keychain, but it couldn't be verified now. Check it later with /doctor, then ${keyToken('d')}.`,
-    unchecked: verified ? [] : [UNVERIFIED_KEY_LINE],
+    storedLine: unchecked
+      ? `Saved your ${displayName} key in the OS keychain. Access unchecked. No test request sent.`
+      : verified
+        ? `Verified and stored your ${displayName} key in the OS keychain.`
+        : `Your ${displayName} key is in the OS keychain, but it couldn't be verified now. Check it later with /doctor, then ${keyToken('d')}.`,
+    unchecked: unchecked
+      ? ['Access unchecked · no test request sent.']
+      : verified
+        ? []
+        : [UNVERIFIED_KEY_LINE],
     interrupted: `${name} key stored · the default was not saved`,
   };
 }
@@ -873,7 +851,7 @@ async function chooseStarter(
   provider: BuiltInProviderId,
   verified: boolean,
 ): Promise<NativeSetupResult> {
-  const words = storedWords(provider, verified);
+  const words = storedWords(provider, verified, run.deps.validate === undefined);
   const said = (card: string, withModel: boolean, lines: readonly string[]): Report => ({
     card: { message: `${words.storedLine}\n${card}`, title: words.title },
     done: { message: headline(words, withModel), lines: [...words.unchecked, ...lines] },

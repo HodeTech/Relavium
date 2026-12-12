@@ -63,7 +63,12 @@ flowchart LR
 3. **Verify.** A masked prompt reuses the native private input owner.
    `Test connection` shows what will be sent and whether the minimal generation
    test may incur charges. An approved account discovery is a cheap first check.
-   When no list route is available, ask for a model id and test that model.
+   Without a list route, let the operator choose a model for an optional test.
+   A saved key can remain untested. Native setup and replacement do not send
+   a paid generation automatically. The guarded interactive `/doctor --deep`
+   check requires confirmation. Its noninteractive form skips generation.
+   [Shell verification](commands.md#relavium-provider) has a separate batch
+   preview. Diagnostic history retains uncertain checks across restarts.
    Report account authentication, model availability, synthetic generation and
    usage evidence as separate facts. If pricing policy bars a synthetic request,
    report the evidence collected and offer the applicable price or account
@@ -400,6 +405,12 @@ review and, for keychain routes, a new key binding before dispatch. **Export
 definition** writes a portable TOML or YAML file at a fresh path.
 
 An approved custom route keeps its own key binding and account observations.
+Recheck the focused deployment on confirmation. A changed destination,
+connection, availability, limit, effective control or rate requires a fresh
+decision. A display name, favorite marker or renewed observation timestamp
+alone leaves the choice intact. Search and navigation use local projections.
+Only a current admission can dispatch a request.
+
 The model picker distinguishes matching upstream IDs on different routes.
 An active chat keeps its reviewed destination fingerprint over restart and
 uses the new destination only after the operator selects it again.
