@@ -1249,9 +1249,11 @@ acceptance remain required; implementation of this contract alone does not close
 `listModels?(key, signal?, options?): Promise<ModelListing[]>` is an **optional, capability-varying** method (the same
 pattern as `generateMedia?` / `contextLimit?`): a provider without a live list endpoint omits it and the host
 degrades to the generated catalog snapshot ([catalog/snapshot.ts](../../../packages/llm/src/catalog/snapshot.ts)) for that provider. It
-returns **live discovery** — which model ids a given `key` can actually reach (tier/allowlist-gated). The live
-tier decides **availability**; the shipped catalog snapshot stays the **pricing** authority (ADR-0064 §6, ADR-0071 §5), so
-`ModelListing` deliberately carries **no price**. Each adapter maps its vendor `models.list()` row to
+returns **live discovery** for a particular connection. The result supplies
+account observations. A native list can omit models and inclusion alone
+cannot authorize a request. The shipped catalog snapshot stays the
+**pricing** authority for built-ins (ADR-0064 §6, ADR-0071 §5), so
+`ModelListing` deliberately carries **no price**. Each adapter maps its native listing row to
 `ModelListing` **inside `src/adapters/*`** — **no vendor SDK type crosses this seam** (ADR-0011).
 
 ```ts
@@ -1283,6 +1285,21 @@ that yields no `id` is **dropped** at the mapper boundary, never throwing (one m
 model, not the whole provider); a breaking endpoint/shape change throws, which the host's per-provider refresh
 isolation catches. A per-provider filter keeps only **chat-capable text models**.
 
+**Native discovery limits** ([ADR-0213](../../decisions/0213-validate-native-model-pages-before-publication.md)).
+Allow ten page requests and 5,000 raw rows per listing. Check at most
+2 MiB of decoded bytes for each page before parsing and apply a ten
+second deadline across the collection. Require an explicit collection
+on each successful page. Validate pagination before requesting more.
+A missing or repeated required cursor, a continuation the adapter cannot
+follow, an invalid envelope, an excessive response or a changed account
+invalidates the whole refresh. Only a complete explicit empty array can
+establish that zero rows were returned. A filtered result can also
+be empty. Neither case alone proves account access or denial. Keep the
+last good list when collection fails. Follow the [account refresh rules](provider-and-model-resolution.md#account-discovery)
+for atomic publication. Check both cancellation and connection authority at
+each request and before returning data. Injected fixture transports must
+honor the same contract for any private I/O they perform.
+
 **Original-invocation lifetime.** The optional third argument reuses
 `LlmInvocationOptions.retainWork`; existing two-argument implementations remain
 assignable. It is trusted process-local authority, never request/catalog data,
@@ -1296,12 +1313,10 @@ actual completion.
 OpenAI-compatible (including DeepSeek and custom endpoints) and Anthropic clients
 bind the same aggregate into their fetch closures. An explicitly transferred
 transport/native-close child can outlive the SDK response and still holds the
-original owner. Gemini forwards the same authority into its transport; its
-default SDK list operation and pager are retained. The installed Gemini SDK has
-no supported per-client fetch hook for this API: these observable SDK operations
-do not certify opaque native undici socket-close acknowledgement or descendants
-an arbitrary foreign implementation fails to transfer. No global fetch override
-is installed by the product.
+original owner. Gemini forwards that authority into its
+transport. Its fixed-host GET uses the same lifecycle for fetch and body
+consumption. No global fetch override is installed by the product. An
+unreported descendant of a foreign transport cannot be tracked.
 
 Management and the shared Home/chat catalog port pass their original owner to
 every explicit/TTL refresh, separately retaining mapping and cache publication.
@@ -1318,7 +1333,7 @@ Per-provider list-models endpoint contracts:
 | Provider (`kind`) | Endpoint | Shape | Mapping + filter |
 | --- | --- | --- | --- |
 | Anthropic (`anthropic`) | `/v1/models` (SDK `models.list()`, auto-paginating `has_more`/`last_id`) | **Rich** | `id`, `display_name`→`displayName`, `max_input_tokens`→`contextWindowTokens` (omit if 0), `max_tokens`→`maxOutputTokens` (omit if 0). The list is clean — no filter (the rich `capabilities` object is ignored). |
-| Gemini (`gemini`) | `/v1beta/models` (SDK `models.list()`) | **Rich** | `name` (strip `models/`)→`id`, `displayName`, `inputTokenLimit`→`contextWindowTokens`, `outputTokenLimit`→`maxOutputTokens`. **Filter:** keep only rows whose `supportedActions` (the SDK's projection of REST `supportedGenerationMethods`) includes `generateContent`. Key sent as the `x-goog-api-key` header, never a `?key=` query param (ADR-0064 §9). |
+| Gemini (`gemini`) | `/v1beta/models` (bounded REST GET, `nextPageToken` → `pageToken`) | **Rich** | `name` (strip `models/`)→`id`, `displayName`, `inputTokenLimit`→`contextWindowTokens`, `outputTokenLimit`→`maxOutputTokens`. **Filter:** keep only rows whose `supportedGenerationMethods` (mapped internally to `supportedActions`) includes `generateContent`. Key sent as the `x-goog-api-key` header, never a `?key=` query param (ADR-0064 §9). |
 | OpenAI / DeepSeek (`openai-compatible`) | `/v1/models` (SDK `models.list()`) | **Id-only** | `id`→`id`, no context/price. **Filter:** keep the `gpt` / `o<digit>` / `*chat*` / `deepseek` families; DENY `embedding`/`tts`/`whisper`/`image`/`moderation`/`realtime`/`audio`/`dall-e`/`transcribe`/`search`/`instruct`/`ocr`/`davinci`/`babbage`/`ft:` — each matched on a `-`/`_` **segment boundary** (so `search` denies `gpt-4o-search-preview` but NOT `o3-deep-research`); **union-in** any id the generated catalog prices for that provider (ADR-0071 — cost-eligibility always wins; the deny-list still applies, so a priced embedding stays out). |
 
 ## What must be normalized
