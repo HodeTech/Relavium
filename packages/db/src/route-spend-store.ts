@@ -553,6 +553,55 @@ export function createRouteSpendStore(db: Db) {
       });
     },
 
+    /** Operator review only. Never expose the request, price basis, account,
+     * provider response or usage digest. Neither this read nor estimate release
+     * can settle a provider receipt. */
+    reviewSessionUsdReceipts(sessionId: string) {
+      const owner = spendOwnerSha256({ kind: 'session', id: sessionId });
+      return withOwnedSqlite(() => {
+        const rows = db
+          .select({
+            localId: routeSpendAttempts.invocationId,
+            provider: routeSpendAttempts.provider,
+            route: routeSpendAttempts.route,
+            model: routeSpendAttempts.model,
+            at: routeSpendAttempts.createdAt,
+            status: routeSpendAttempts.status,
+            reserved: routeSpendAttempts.reserved,
+            realized: routeSpendAttempts.realized,
+          })
+          .from(routeSpendAttempts)
+          .where(
+            and(
+              eq(routeSpendAttempts.ownerScopeSha256, owner),
+              eq(routeSpendAttempts.unit, 'USD'),
+              eq(routeSpendAttempts.scale, 8),
+              isNull(routeSpendAttempts.sessionCostAcknowledgedAt),
+              inArray(routeSpendAttempts.status, [
+                'reserved',
+                'pending_dispatch',
+                'uncertain',
+                'settled',
+              ]),
+            ),
+          )
+          .orderBy(desc(routeSpendAttempts.createdAt), desc(routeSpendAttempts.invocationId))
+          .all();
+        return rows.flatMap(({ reserved, realized, status, ...row }) => {
+          const amount = status === 'settled' ? realized : reserved;
+          if (
+            amount === null ||
+            !isCount(amount) ||
+            !invocationId.test(row.localId) ||
+            !isCount(row.at) ||
+            !Number.isFinite(new Date(row.at).getTime())
+          )
+            throw new RouteSpendStateError('invalid_basis');
+          return amount === 0 ? [] : [{ ...row, status, amount }];
+        });
+      });
+    },
+
     readUsdExposure(ownerScopeSha256: string) {
       return withOwnedSqlite(() =>
         db

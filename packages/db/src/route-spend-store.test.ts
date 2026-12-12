@@ -97,6 +97,33 @@ function withFile(
 }
 
 describe('route spending receipts', () => {
+  it('reviews only this session’s open USD receipts without changing release or recovery evidence', () => {
+    withFile((left, right) => {
+      const sessionId = 'this-chat';
+      const scope = spendOwnerSha256({ kind: 'session', id: sessionId });
+      const input = { ownerScopeSha256: scope, now, basis: exampleBasis(), dispatchIntent: true };
+      left.reserve({ ...input, invocationId: id(1) });
+      left.settle(id(1), now + 1, { kind: 'uncertain' });
+      left.reserve({ ...input, invocationId: id(2) });
+      left.reserve({ ...input, invocationId: id(3) });
+      left.settle(id(3), now + 1, { kind: 'unsent' });
+      left.reserve({ ...input, invocationId: id(4), ownerScopeSha256 });
+      const before = right.readUsdExposure(scope);
+      const fields = {
+        provider: 'fixture-ai',
+        route: 'default',
+        model: 'Lab/Model',
+        amount: 2000,
+        at: now,
+      };
+      expect(right.reviewSessionUsdReceipts(sessionId)).toEqual([
+        { ...fields, localId: id(2), status: 'pending_dispatch' },
+        { ...fields, localId: id(1), status: 'uncertain' },
+      ]);
+      expect(left.readUsdExposure(scope)).toEqual(before);
+    });
+  });
+
   it('settles a reviewed no-charge route without completing missing usage', () => {
     withFile((store) => {
       const basis = exampleBasis();
@@ -372,6 +399,9 @@ describe('session accounting for a governed request', () => {
       expect(sessions.recordSessionCost(cost)).toBe(true);
       expect(spending.attempt(id(2))?.sessionCostAcknowledgedAt).toBe(now + 1);
       expect(spending.attempt(id(1))?.sessionCostAcknowledgedAt).toBeNull();
+      expect(spending.reviewSessionUsdReceipts(sessionId)).toMatchObject([
+        { localId: id(1), status: 'settled', amount: 1400 },
+      ]);
     } finally {
       opened.sqlite.close();
     }
