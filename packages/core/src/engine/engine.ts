@@ -80,6 +80,7 @@ import {
 } from '@relavium/shared';
 import {
   MediaJobStatusSchema,
+  LlmProviderError,
   type EndpointKind,
   type MediaJobStatus,
   type PricingOverlay,
@@ -4796,6 +4797,17 @@ class RunExecution {
         if (this.#recoveryJobs?.delete(nodeId)) {
           this.#disarmNodeDeadline(nodeId);
           this.#schedule();
+          return;
+        }
+        // Losing account authority does not make an accepted submission safe to repeat.
+        // Recovery above leaves the job parked. A live poll reports the credential fault.
+        if (error instanceof LlmProviderError && error.llmError.kind === 'auth') {
+          await this.#settleMediaJobFailed(vertex, job, {
+            code: codeForLlmError(error.llmError),
+            message:
+              'The original provider account is unavailable. Review its connection and job status before submitting again.',
+            retryable: false,
+          });
           return;
         }
         // A schema-invalid provider reply is a programmer/protocol failure, as the closed-state

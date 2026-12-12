@@ -37,6 +37,7 @@ import {
 import {
   LlmConfigError,
   ProviderInvocationWork,
+  dispatchedFailure,
   invokeMediaWithDispatch,
   LlmProviderError,
   MediaGenResultSchema,
@@ -985,7 +986,7 @@ async function executeGenerativeMedia(
       if (retentionFailure !== undefined) throw retentionFailure.error;
       if (!submission.entered) throw err;
       if (submission.dispatched) admission?.settleAtReservedEstimate({ nodeId: node.id });
-      return mapGenerateMediaError(err, primary);
+      return mapGenerateMediaError(err, primary, submission.dispatched);
     } finally {
       try {
         deadline?.dispose();
@@ -1042,7 +1043,11 @@ async function executeGenerativeMedia(
  * `UnsupportedCapabilityError` for a non-image modality / DeepSeek) → `validation` with its secret-free
  * message (never let the engine catch-all flatten it to opaque `internal`); anything else → `turnOutcomeForError`.
  */
-function mapGenerateMediaError(err: unknown, primary: FallbackPlanEntry): NodeOutcome {
+function mapGenerateMediaError(
+  err: unknown,
+  primary: FallbackPlanEntry,
+  dispatched: boolean,
+): NodeOutcome {
   if (err instanceof LlmProviderError) {
     if (err.llmError.kind === 'context_overflow') {
       return failed(
@@ -1051,11 +1056,17 @@ function mapGenerateMediaError(err: unknown, primary: FallbackPlanEntry): NodeOu
         false,
       );
     }
-    return failed(codeForLlmError(err.llmError), err.llmError.message, err.llmError.retryable);
+    // Retry policy cannot prove whether a dispatched media request was processed.
+    // Use the same refusal evidence as text, including official empty 429s.
+    const error = dispatched
+      ? dispatchedFailure(err.llmError, primary.provider.customEndpoint === true)
+      : err.llmError;
+    return failed(codeForLlmError(err.llmError), error.message, error.retryable);
   }
   if (err instanceof LlmConfigError) {
     return failed('validation', err.message, false);
   }
+  if (dispatched && err instanceof AgentTurnError) return failed(err.code, err.message, false);
   return turnOutcomeForError(err);
 }
 
@@ -1529,8 +1540,11 @@ async function submitGenerativeMedia(
             )
           : failed(
               'provider_unavailable',
-              `agent node '${nodeId}': the provider did not respond within the ${String(MEDIA_GEN_SUBMIT_TIMEOUT_MS)}ms media-submission deadline`,
-              true,
+              `agent node '${nodeId}': the provider did not respond within the ${String(MEDIA_GEN_SUBMIT_TIMEOUT_MS)}ms media-submission deadline` +
+                (submission.dispatched
+                  ? '. The provider may have processed the request. Check usage before sending again.'
+                  : ''),
+              !submission.dispatched,
             ),
     };
   } catch (error) {

@@ -26,6 +26,7 @@
  * not on the curated public surface).
  */
 
+import { LlmProviderError, makeLlmError } from '@relavium/llm';
 import type {
   CapabilityFlags,
   LlmProvider,
@@ -46,7 +47,8 @@ import {
   MEDIA_JOB_POLL_DEFAULTS,
   MEDIA_GEN_SUBMIT_TIMEOUT_MS,
 } from '@relavium/shared';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { createGeminiAdapter } from '@relavium/llm/adapters';
 
 import { createExpressionSandbox, type ExpressionSandbox } from '../expression/sandbox.js';
 import { parseWorkflow } from '../parser.js';
@@ -794,6 +796,81 @@ async function drive(
   }
   return { events, gateId, lastSeq };
 }
+
+it.each(['gateway', 'deadline'] as const)(
+  'does not resubmit paid Gemini media after an uncertain %s outcome',
+  async (failure) => {
+    const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: retry-media
+  agents:
+    - id: ag
+      model: imagen-4.0-generate-001
+      provider: gemini
+      system_prompt: Make an image.
+  nodes:
+    - { id: start, type: input }
+    - { id: work, type: agent, agent_ref: ag, prompt_template: 'go', output_modalities: [image], count: 1, retry: { max: 2, backoff: linear, backoff_ms: 1 } }
+    - { id: done, type: output }
+  edges:
+    - { from: start, to: work }
+    - { from: work, to: done }`);
+    const host = createInMemoryHost();
+    const provider = createGeminiAdapter();
+    const engine = buildEngine(
+      host,
+      () => provider,
+      () => 'generative',
+    );
+    const send = vi.fn(() => {
+      if (failure === 'deadline') host.fireDeadlines();
+      return Promise.resolve(
+        Response.json(
+          { error: { code: 504, message: 'upstream timeout', status: 'DEADLINE_EXCEEDED' } },
+          { status: 504 },
+        ),
+      );
+    });
+    vi.stubGlobal('fetch', send);
+    try {
+      const { events } = await drive(engine.start({ workflow, inputs: {} }), host);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(events.some((event) => event.type === 'node:retrying')).toBe(false);
+      expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { retryable: false } });
+      assertCanonicalSchema(events);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it('preserves a typed credential refusal when a live media job loses its account', async () => {
+  const host = createInMemoryHost({ store: new InMemoryRunStore(), mediaStore: stubMediaStore() });
+  const job = asyncMediaProvider([]);
+  const provider: LlmProvider = {
+    ...job.provider,
+    pollMediaJob: () =>
+      Promise.reject(
+        new LlmProviderError(
+          makeLlmError({ provider: 'openai', kind: 'auth', message: 'connection changed' }),
+        ),
+      ),
+  };
+  const engine = buildEngine(
+    host,
+    () => provider,
+    () => 'generative',
+  );
+  const events = await driveMediaRun(
+    engine.start({ workflow: GENERATIVE_OUT, inputs: INPUTS }),
+    host,
+  );
+  expect(events.some((event) => event.type === 'media_job:submitted')).toBe(true);
+  expect(events.at(-1)).toMatchObject({
+    type: 'run:failed',
+    error: { code: 'provider_auth', retryable: false },
+  });
+});
 
 /** Assert every event validates against the canonical RunEventSchema (§1.U "matching the canonical schema"). */
 function assertCanonicalSchema(events: readonly RunEvent[]): void {
