@@ -2999,6 +2999,7 @@ export function createChatLineHandler(
   let workflowLaunchRunning = false;
   let delegatedDeliveryTimer: ReturnType<typeof setTimeout> | undefined;
   let delegatedDeliveryFailures = 0;
+  let deliveryPaused = false;
   const pendingDelegated: DelegatedOutcome[] = [];
   const pendingQuestions: DelegatedQuestion[] = [];
 
@@ -3060,6 +3061,7 @@ export function createChatLineHandler(
       cancelled ||
       delegationHost === undefined ||
       delegatedDeliveryRunning ||
+      deliveryPaused ||
       delegatedDeliveryFailures >= 3 ||
       delegatedDeliveryTimer !== undefined ||
       (pendingDelegated.length === 0 && pendingQuestions.length === 0)
@@ -3134,6 +3136,7 @@ export function createChatLineHandler(
       (!interactive && deps.surface !== 'home-chat') ||
       turnInFlight ||
       delegatedDeliveryRunning ||
+      deliveryPaused ||
       delegatedDeliveryFailures >= 3 ||
       (pendingDelegated.length === 0 && pendingQuestions.length === 0)
     )
@@ -3193,6 +3196,14 @@ export function createChatLineHandler(
       delegatedDeliveryFailures += 1;
     } finally {
       delegatedDeliveryRunning = false;
+    }
+    if (deliveryPaused) {
+      // The model may already have received this batch. Keep the worker
+      // result in /activity, never put the uncertain delivery back on a timer.
+      emitOutput(
+        'Worker delivery paused. Check provider usage and open /activity to read the result.',
+      );
+      return;
     }
     // If the engine refused the turn before egress, keep the batch for the next safe boundary instead of
     // dropping work the person may still be waiting for. `completedTurnCount` is the only honest witness.
@@ -3856,6 +3867,9 @@ export function createChatLineHandler(
     });
     await previous;
     try {
+      // A delegated delivery can queue behind a user turn that later
+      // becomes uncertain. Recheck after acquiring the serial slot.
+      if (kind === 'delegated' && deliveryPaused) return;
       await sendUserTurnNow(line, display, source, skillName, admit, kind);
     } finally {
       release();
@@ -4026,8 +4040,23 @@ export function createChatLineHandler(
           providers: wiring.authoringServices?.providers,
           notice: emitOutput,
         });
-        if (perspectives === undefined) await built.session.sendMessage(line);
-        else await built.session.sendMessage(line, perspectives);
+        const observeDelivery = built.handle.subscribe((event) => {
+          if (event.type !== 'session:turn_completed') return;
+          if (event.deliveryUncertain === true) deliveryPaused = true;
+          else if (
+            kind === 'user' &&
+            admit === undefined &&
+            event.stopReason === 'stop' &&
+            event.error === undefined
+          )
+            deliveryPaused = false;
+        });
+        try {
+          if (perspectives === undefined) await built.session.sendMessage(line);
+          else await built.session.sendMessage(line, perspectives);
+        } finally {
+          observeDelivery();
+        }
       } finally {
         stopWatchingDispatch?.();
         finishQuotes?.();
@@ -5116,7 +5145,7 @@ interface ReseatWiringDeps {
 async function buildReseatWiring(
   deps: ReseatWiringDeps,
   oldSessionId: string,
-  target: ReseatTarget,
+  target: ReseatTarget | undefined,
   /** The OUTGOING store's rendered transcript (2.6.C / F1) — what the reseated store opens with, so the full-screen
    *  viewport does not go blank. The gate drops it on the inline renderer (its lines are already printed). */
   carriedTranscript: readonly TranscriptEntry[],
@@ -5126,7 +5155,7 @@ async function buildReseatWiring(
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
   const checkConnection = () => {
-    if (target.connectionCurrent?.() === false)
+    if (target?.connectionCurrent?.() === false)
       throw new CliError(
         'invalid_invocation',
         'The selected connection changed. Review the account in /models.',
@@ -5145,24 +5174,24 @@ async function buildReseatWiring(
   }
   // Swap the bound model/provider (dropping the original fallback_chain) via the shared ADR-0059 rule; the picker's
   // effort sub-step (ADR-0066) rides `target.reasoningEffort` onto the swapped agent (or drops any prior tier).
-  const newAgent = swapAgentModel(
-    loaded.session.agentSnapshot,
-    target.modelId,
-    target.provider,
-    target.reasoningEffort,
-  );
-  // The record the resumed session rebinds from: the just-ended row with the model-swapped agent snapshot.
-  // (The row's own `modelId` FK column stays as-is — per-message/session `modelId` attribution is deferred with
-  // the 2.6.C cost breakdown; see persister.ts. `reconstructSessionState` reads only the transcript + cost here.)
-  const record: AgentSessionRecord = {
-    ...loaded.session,
-    agentSnapshot: newAgent,
-    context: {
-      ...loaded.session.context,
-      modelDeployment: target.deployment,
-      fallbackDestinations: undefined,
-    },
-  };
+  // With no target, recover the exact stored plan, including fallback destinations.
+  const record: AgentSessionRecord =
+    target === undefined
+      ? loaded.session
+      : {
+          ...loaded.session,
+          agentSnapshot: swapAgentModel(
+            loaded.session.agentSnapshot,
+            target.modelId,
+            target.provider,
+            target.reasoningEffort,
+          ),
+          context: {
+            ...loaded.session.context,
+            modelDeployment: target.deployment,
+            fallbackDestinations: undefined,
+          },
+        };
   if (record.context.workingDir !== deps.global.cwd)
     start = deps.startingModes.resolve(record.context.workingDir);
   // Re-read the user-pricing overlay FRESH from the shared db (mirrors buildFreshChatWiring) so a mid-session
@@ -5174,7 +5203,7 @@ async function buildReseatWiring(
     : undefined;
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
-      reseated: true,
+      ...(target === undefined ? {} : { reseated: true }),
       requestContext: 'chat',
       notesConfig: start.loaded.config.notes,
       undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
@@ -5222,7 +5251,7 @@ async function buildReseatWiring(
       messages: loaded.messages,
       now: deps.now,
       providers:
-        target.connectionCurrent === undefined
+        target?.connectionCurrent === undefined
           ? deps.providers
           : retainConnection(deps.providers, target.provider, target.connectionCurrent),
       mcpSecretResolver: deps.mcpSecretResolver,
@@ -5252,6 +5281,9 @@ async function buildReseatWiring(
       carriedTranscript,
       loaded.session,
     );
+    // Complete adoption inside the guarded swap. The driver starts this
+    // idempotent persister again only after the replacement is usable.
+    seeded.persister.start();
   } catch (err) {
     // Acquire-then-guard: the resumed session's MCP children are already spawned — reclaim them before the failure
     // propagates so a persister-construction throw never orphans a stdio child (best-effort; never mask the primary).
@@ -5293,9 +5325,12 @@ async function buildReseatWiring(
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.
   const fromModel = loaded.session.agentSnapshot.model;
-  const modelSwitchIntro = withGlyphForm(!deps.global.color, () =>
-    modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
-  );
+  const modelSwitchIntro =
+    target === undefined
+      ? 'Model switch failed. Your saved conversation is open again.'
+      : withGlyphForm(!deps.global.color, () =>
+          modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
+        );
   return {
     startingModes: deps.startingModes,
     authoringServices: { providers: deps.providers, mcpSecretResolver: deps.mcpSecretResolver },
@@ -5414,7 +5449,7 @@ function createReseatRebuild(params: {
   readonly altScreen?: boolean | undefined;
 }): (
   oldSessionId: string,
-  target: ReseatTarget,
+  target: ReseatTarget | undefined,
   carriedTranscript: readonly TranscriptEntry[],
   contextState?: ChatRequestContext,
   retainedUndo?: ChatUndo,
@@ -5981,7 +6016,7 @@ function resolveSwapRebuild(
   reseatRebuild:
     | ((
         oldSessionId: string,
-        target: ReseatTarget,
+        target: ReseatTarget | undefined,
         carriedTranscript: readonly TranscriptEntry[],
         contextState?: ChatRequestContext,
         retainedUndo?: ChatUndo,
@@ -6175,7 +6210,7 @@ export async function runReplLoop(
   rebuild?: (binding: ClearAgentBinding) => Promise<ReplWiring>,
   reseatRebuild?: (
     oldSessionId: string,
-    target: ReseatTarget,
+    target: ReseatTarget | undefined,
     carriedTranscript: readonly TranscriptEntry[],
     contextState?: ChatRequestContext,
     retainedUndo?: ChatUndo,
@@ -6449,7 +6484,30 @@ export async function runReplLoop(
               const oldUndo = current.built.undo;
               const oldStore = current.store;
               const hasUndo = (oldUndo?.describe().files ?? 0) > 0;
-              const nextWiring = await next();
+              let nextWiring: ReplWiring;
+              let recovered = false;
+              try {
+                nextWiring = await next();
+              } catch (failure) {
+                // The previous writer has retired. Restore the same durable
+                // conversation in this terminal without replaying any draft.
+                if (
+                  outcome.kind !== 'reseat' ||
+                  outcome.carriedQueue === undefined ||
+                  reseatRebuild === undefined ||
+                  Boolean(deps.chatLifetime?.interrupted)
+                )
+                  throw failure;
+                nextWiring = await reseatRebuild(
+                  oldSessionId,
+                  undefined,
+                  oldStore.getSnapshot().state.transcript,
+                  current.built.requestContextState,
+                  oldUndo,
+                  current.built.projectConfinementObservation,
+                );
+                recovered = true;
+              }
               if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
               current = nextWiring;
               // A `/models` reseat continues the conversation, so what the reviewer remembers of it continues (ADR-0158 section 11); a `/clear` is a new chat.
@@ -6461,7 +6519,9 @@ export async function runReplLoop(
                 if (outcome.kind === 'reseat' && outcome.target !== undefined) {
                   current.store.updateQueue(() => pending);
                   const destination = flowLine(
-                    `${outcome.target.provider} / ${outcome.target.modelId}`,
+                    recovered
+                      ? `${current.built.agent.provider} / ${current.built.agent.model}`
+                      : `${outcome.target.provider} / ${outcome.target.modelId}`,
                   );
                   current.store.notice(
                     `${pending.items.length} queued messages kept and paused · when sent: ${destination}`,
@@ -6755,6 +6815,11 @@ export function makePlainPrinter(
           );
         return;
       case 'session:turn_completed': {
+        if (event.deliveryUncertain === true) {
+          io.writeErr('The request may have run. Check provider usage before sending it again.\n');
+          io.writeOut(event.error === undefined ? '\n' : `\n[turn failed: ${event.error.code}]\n`);
+          return;
+        }
         if (event.error === undefined) {
           io.writeOut('\n');
           return;

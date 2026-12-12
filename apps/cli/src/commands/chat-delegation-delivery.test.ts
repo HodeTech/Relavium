@@ -60,7 +60,7 @@ afterEach(() => {
 });
 
 describe('delegated result delivery into the parent chat', () => {
-  it('keeps the live effort through three worker calls and delivers the settled result to the parent', async () => {
+  it.each([false, true])('delivers once, uncertain=%s', async (uncertain) => {
     const requests: LlmRequest[] = [];
     const workerCalls = ['a*', 'b*', 'c*'].map((glob, index): StreamChunk[] => {
       const id = `list-${String(index)}`;
@@ -153,6 +153,18 @@ describe('delegated result delivery into the parent chat', () => {
       persister.start();
       built.session.start();
       await handler.processLine('/effort off');
+      const send = vi.spyOn(built.session, 'sendMessage');
+      if (uncertain)
+        send.mockImplementation(() => {
+          built.emitSessionEvent({
+            type: 'session:turn_completed',
+            stopReason: 'error',
+            deliveryUncertain: true,
+            tokensUsed: { input: 0, output: 0 },
+            error: { code: 'provider_unavailable', message: 'unverified', retryable: false },
+          });
+          return Promise.resolve();
+        });
       const launch = await delegation.delegates.delegateTask({
         name: 'Directory checker',
         task: 'List the workspace with three different glob filters',
@@ -161,6 +173,25 @@ describe('delegated result delivery into the parent chat', () => {
       expect(launch.status).toBe('accepted');
       if (launch.status !== 'accepted') return;
 
+      if (uncertain) {
+        await vi.waitFor(() => expect(send).toHaveBeenCalledOnce(), { timeout: 2000 });
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        expect(send).toHaveBeenCalledOnce();
+        expect(requests).toHaveLength(4);
+        const worker = handler.delegationHost?.list()[0];
+        if (worker === undefined) throw new Error('missing worker');
+        expect(JSON.stringify(handler.delegationHost?.result(worker.id))).toContain(
+          'the worker checked three directories',
+        );
+        expect(
+          chat
+            .getSnapshot()
+            .state.transcript.some(
+              (entry) => entry.role === 'notice' && entry.text.includes('/activity'),
+            ),
+        ).toBe(true);
+        return;
+      }
       await vi.waitFor(() => expect(requests).toHaveLength(5), { timeout: 2_000 });
       // The host must deliver the one settled result exactly once: the 80 ms delivery timer has fired by now.
       await new Promise((resolve) => setTimeout(resolve, 200));

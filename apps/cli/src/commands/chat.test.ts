@@ -1,3 +1,4 @@
+import { queueDraft } from '../render/tui/queue-host.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { noInstructions } from '../instructions/options.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -3657,6 +3658,64 @@ describe('chatCommand', () => {
     },
   );
 
+  it.each(['build', 'publication'])(
+    'returns paused drafts and file references to the saved model on %s failure',
+    async (failure) => {
+      const { d, store, sessionId } = deps([], [textTurn('hello')]);
+      const attachment = {
+        kind: 'file' as const,
+        path: 'report.txt',
+        content: 'private draft',
+        sizeBytes: 13,
+        canonicalTouch: join(cwd, 'report.txt'),
+      };
+      let rounds = 0;
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        if (rounds++ === 0) {
+          await ctx.processLine('first');
+          expect(queueDraft(ctx.store, 'review @report.txt', [attachment], true)).toBe(true);
+          ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+          return { kind: ctx.stopReason() };
+        }
+        expect(ctx.store.getSnapshot().queue).toMatchObject({
+          paused: true,
+          items: [
+            {
+              text: 'review @report.txt',
+              attachments: [{ path: 'report.txt', canonicalTouch: attachment.canonicalTouch }],
+            },
+          ],
+        });
+        expect(ctx.intro).toContain('Model switch failed');
+        return { kind: 'exit' };
+      };
+      const result = await chatCommand(
+        { agent: undefined },
+        {
+          ...d,
+          ...INERT_HOIST,
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          drive,
+          buildResumedSession: async (options) => {
+            if (options.reseated) {
+              if (failure === 'build') throw new Error('cannot build');
+              vi.spyOn(store, 'updateSession').mockImplementationOnce(() => {
+                throw new Error('cannot publish');
+              });
+            }
+            return buildResumedChatSession(options);
+          },
+        },
+      );
+      expect(result).toBe(EXIT_CODES.chatEnded);
+      expect(rounds).toBe(2);
+      expect(store.loadFull(sessionId)?.session.agentSnapshot?.model).toBe('claude-haiku-5-5');
+      expect(store.loadMessages(sessionId)).toHaveLength(2);
+    },
+  );
+
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
     const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
@@ -5199,6 +5258,20 @@ describe('makePlainPrinter', () => {
     expect(out()).toBe('');
   });
 
+  it('warns plain readers before a retry when delivery is uncertain', () => {
+    const { io, err, out } = captureIo();
+    makePlainPrinter(io)({
+      type: 'session:turn_completed',
+      ...STAMP,
+      stopReason: 'error',
+      deliveryUncertain: true,
+      tokensUsed: { input: 0, output: 0 },
+      error: { code: 'provider_unavailable', message: 'private', retryable: true },
+    });
+    expect(err()).toContain('Check provider usage');
+    expect(out()).not.toContain('retry');
+    expect(out()).not.toContain('private');
+  });
   it('emits a bare newline on a successful turn completion', () => {
     const { io, out } = captureIo();
     makePlainPrinter(io)({
