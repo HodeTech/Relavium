@@ -32,6 +32,9 @@ export function addCustomProviderCommand(
   input: CommandInput,
   ctx: DispatchContext,
 ): Promise<ExitCode> {
+  return modelCommandResult(ctx, 'provider add', () => addCustomProvider(input, ctx));
+}
+function addCustomProvider(input: CommandInput, ctx: DispatchContext): Promise<ExitCode> {
   const provider = CustomProviderIdentitySchema.safeParse(input.positionals[0]);
   const base = input.options['baseUrl'];
   const protocol = input.options['protocol'];

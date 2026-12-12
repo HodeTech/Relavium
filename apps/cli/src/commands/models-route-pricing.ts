@@ -43,12 +43,13 @@ function describeRates(price: RoutePriceRecord | null): string {
 }
 
 function refuse(ctx: DispatchContext, reason: string, message: string): ExitCode {
+  const failed = reason === 'storage_unavailable';
   if (ctx.global.json)
     writeRecordLines(ctx.io, [
-      { schemaVersion: 1, action: 'models pricing', status: 'refused', reason },
+      { schemaVersion: 1, action: 'models pricing', status: failed ? 'failed' : 'refused', reason },
     ]);
   else ctx.io.writeErr(message + '\n');
-  return EXIT_CODES.invalidInvocation;
+  return failed ? EXIT_CODES.workflowFailed : EXIT_CODES.invalidInvocation;
 }
 
 export function modelsRoutePricingCommand(

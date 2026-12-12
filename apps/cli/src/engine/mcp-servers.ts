@@ -819,11 +819,10 @@ export async function closePreparedMcp(
  * connectWorkflowMcp}) host paths so both surface the same typed, secret-free failure.
  */
 export class McpConnectionFailedError extends CliError {
-  constructor(
-    readonly timedOut: boolean,
-    detail: string,
-  ) {
+  readonly timedOut: boolean;
+  constructor(timedOut: boolean, detail: string) {
     super('invalid_invocation', detail);
+    this.timedOut = timedOut;
   }
 }
 

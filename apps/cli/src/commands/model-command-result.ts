@@ -4,16 +4,15 @@ import { writeRecordLines } from '../render/records.js';
 import type { DispatchContext } from './input.js';
 
 export class ModelPreferenceRefusal extends CliError {
-  constructor(
-    readonly reason:
-      | 'alias_in_use'
-      | 'invalid_preference'
-      | 'route_not_declared'
-      | 'provider_not_found'
-      | 'tools_unsupported',
-    message: string,
-  ) {
+  readonly reason:
+    | 'alias_in_use'
+    | 'invalid_preference'
+    | 'route_not_declared'
+    | 'provider_not_found'
+    | 'tools_unsupported';
+  constructor(reason: ModelPreferenceRefusal['reason'], message: string) {
     super('invalid_invocation', message);
+    this.reason = reason;
   }
 }
 

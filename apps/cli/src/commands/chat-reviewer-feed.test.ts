@@ -79,7 +79,10 @@ function deps(drive: ChatDriver, turns: number): ChatCommandDeps {
     ...inertTerminal,
     io: { ...io, stdoutIsTty: true, stdinIsTty: true },
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
-    providers: scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),
+    providers: {
+      ...scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),
+      endpointKind: () => 'official',
+    },
     openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
     uuid: () => `reviewer-feed-${String(id++)}`,
     drive,

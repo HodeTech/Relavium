@@ -206,7 +206,7 @@ const KEYLESS_SETUP_LINE_ENTER_TAKEN = 'No provider key yet · /providers connec
  */
 function landingStatusOf(view: HomeViewProps, enterIsTaken: boolean): LandingStatus {
   if (view.modelSetupRequired === true)
-    return { kind: 'keyless', line: 'Provider key configured · Choose a chat model · /models' };
+    return { kind: 'keyless', line: 'Provider configured · Choose a chat model · /models' };
   if (view.keyless === true)
     return {
       kind: 'keyless',

@@ -49,6 +49,10 @@ describe('headless model management', () => {
         result: { status: 'refused', reason: 'invalid_invocation' },
       });
     }
+    expect(await run('provider.add', ['local-demo'], { protocol: 'openai-chat' })).toMatchObject({
+      code: 2,
+      result: { action: 'provider add', status: 'refused', reason: 'invalid_invocation' },
+    });
     expect(await run('models.favorite', ['missing-connection/model'])).toMatchObject({
       code: 2,
       result: { status: 'refused' },

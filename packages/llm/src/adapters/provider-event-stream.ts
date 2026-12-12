@@ -8,7 +8,10 @@ export interface ProviderServerEvent {
 
 /** Decode a bounded SSE message without retaining or printing the original wire buffer. */
 class ServerEventDecoder {
-  constructor(private readonly maxFrameChars: number) {}
+  private readonly maxFrameChars: number;
+  constructor(maxFrameChars: number) {
+    this.maxFrameChars = maxFrameChars;
+  }
   readonly #text = new TextDecoder('utf-8', { fatal: true });
   #fragments: string[] = [];
   #lineLength = 0;

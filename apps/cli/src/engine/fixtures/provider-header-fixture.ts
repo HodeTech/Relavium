@@ -88,6 +88,7 @@ export function syntheticKeychain(
   key: string | null = SYNTHETIC_PROVIDER_KEY,
 ): KeychainStore {
   return {
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get(account) {
       if (account !== keychainAccount(provider)) throw new Error('unexpected fixture key account');
       return key;

@@ -196,6 +196,7 @@ function journey(
     },
     global: { cwd, configPath: path, json: false, color: false, verbosity: 'normal' },
     keychain: {
+      claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
       get: (account) => stored.get(account) ?? null,
       set: (account, value) => void stored.set(account, value),
       delete: (account) => stored.delete(account),
