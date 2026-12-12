@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 import {
@@ -12,6 +12,7 @@ import {
   createSignedCatalogStore,
   runMigrations,
   type EgressDeps,
+  type TxDb,
 } from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { CostTracker, FallbackChain } from '@relavium/llm';
@@ -32,6 +33,9 @@ import {
 } from '../../home/portable-provider-setup.js';
 import type { NativePromptFlow } from '../../render/tui/native-prompt-channel.js';
 import * as osKeychain from '../../secrets/os-keychain.js';
+import { captureIo } from '../../test-support.js';
+import { executeLazyCommand } from '../../commands/lazy-dispatch.js';
+import { nativeCatalogProvider } from '../native-catalog.js';
 import { createProviderResolver } from '../providers.js';
 import * as routeDiscovery from '../../providers/route-discovery.js';
 import {
@@ -39,6 +43,8 @@ import {
   assertProviderRouteCatalogTrust,
   ProviderRouteAdmissionError,
 } from '../../providers/approved-route.js';
+import { catalogRouteScope } from '../../providers/catalog-route-scope.js';
+import { readLocalConnectionInventory } from '../../providers/connection-inventory.js';
 import { prepareProviderRouteReview } from '../../providers/route-preview.js';
 import { approvedPriceScope } from '../../providers/route-pricing.js';
 import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
@@ -135,7 +141,8 @@ describe('verified catalog install', () => {
   it.each(['operator', 'legacy'] as const)(
     'retains %s origin and recipient when a release claims the same slug',
     async (origin) => {
-      await withCatalog(async (ctx, publisher, client) => {
+      await withCatalog(async (fixture, publisher, client) => {
+        const ctx = { ...fixture, uptimeMs: catalogUptimeMs };
         const drafts = createProviderDraftStore(client.db);
         const privateDefinition = {
           schema_version: 1,
@@ -147,13 +154,51 @@ describe('verified catalog install', () => {
         };
         const staged = drafts.stage(privateDefinition);
         if (staged.kind !== 'created') throw new Error('Missing private fixture.');
+        const preview = prepareProviderRouteReview(staged.draft.definition, 'default');
+        if (preview === undefined) throw new Error('Missing private route.');
+        expect(
+          await drafts.approveRoute({
+            provider: privateDefinition.id,
+            route: 'default',
+            routeKey: preview.routeKey,
+            draftRevision: staged.draft.revision,
+            definitionSha256: staged.draft.definitionSha256,
+            expectedApprovalRevision: null,
+            authority: { kind: 'interactive', credentialSource: 'keychain' },
+          }),
+        ).toMatchObject({ kind: 'approved' });
+        const unavailable = () => {
+          throw new Error('An unrelated catalog is unavailable');
+        };
+        expect(
+          catalogRouteScope(client.db, privateDefinition.id, 'default', staged.draft, unavailable)
+            .kind,
+        ).toBe('private');
         if (origin === 'legacy')
           client.sqlite
             .prepare('DELETE FROM provider_draft_origins WHERE provider_id = ?')
             .run(privateDefinition.id);
         const original = drafts.get(privateDefinition.id);
         expect(original).toMatchObject({ origin, catalogManaged: false });
+        const checkScope = () => {
+          const profile = { ...ctx.policy, base: 'https://catalog.example.test' };
+          const directory = dirname(ctx.directory);
+          const verify = () =>
+            assertProviderRouteCatalogTrust(
+              client.db,
+              { directory, provider: privateDefinition.id, route: 'default' },
+              profile,
+              ctx.now,
+              ctx.signal,
+            );
+          if (origin === 'operator') expect(verify).not.toThrow();
+          else expect(verify).toThrow(ProviderRouteAdmissionError);
+          expect(
+            readLocalConnectionInventory(client.db, now, directory, profile)[0]?.routes[0]?.state,
+          ).toBe(origin === 'operator' ? 'reviewed' : 'review_origin');
+        };
         const installed = await installOfflineCatalog(ctx, publisher.generation(1).offline);
+        checkScope();
         expect(drafts.get(privateDefinition.id)).toEqual(original);
         expect(drafts.catalogManagedIds()).toContain(privateDefinition.id);
         expect(ctx.store.providerScopeRecorded(ctx.policy.channel, installed.manifestSha256)).toBe(
@@ -165,12 +210,73 @@ describe('verified catalog install', () => {
             { kind: 'provider', id: privateDefinition.id, reason: 'security' },
           ]).offline,
         );
+        checkScope();
         const reopened = createProviderDraftStore(client.db);
         expect(reopened.get(privateDefinition.id)).toEqual(original);
         expect(reopened.catalogManagedIds()).toContain(privateDefinition.id);
       });
     },
   );
+
+  it('stops a retained native adapter and subsequent resolutions when the selected model or route is withdrawn', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-native-withdrawal-'));
+    const session = openSessionStore(home);
+    const directory = globalConfigDir(home);
+    const publisher = stagingPublisher();
+    const policy = {
+      channel: 'staging' as const,
+      base: 'https://catalog.example.test',
+      clientVersion: '0.2.0',
+      publicRoots: publisher.roots,
+    };
+    const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const ctx = {
+        directory: join(directory, 'catalog-objects'),
+        store: createSignedCatalogStore(session.db),
+        policy,
+        now: () => now,
+        uptimeMs: catalogUptimeMs,
+        signal: new AbortController().signal,
+      };
+      const resolver = createProviderResolver({ RELAVIUM_OPENAI_API_KEY: 'fixture' }, undefined, {
+        reviewedRoutes: { home, cwd: home },
+      });
+      const resolved = resolver.resolveProvider('openai', 'gpt-4o');
+      expect(resolved?.credentialCurrent?.('fixture')).toBe(true);
+      const withdrawal = { kind: 'model', id: 'openai/default/gpt-4o', reason: 'security' };
+      await installOfflineCatalog(ctx, publisher.generation(1, [withdrawal]).offline);
+      expect(resolved?.credentialCurrent?.('fixture')).toBe(false);
+      expect(resolved?.recipientCurrent?.({})).toBe(false);
+      expect(resolver.resolveProvider('openai', 'gpt-4o')).toBeUndefined();
+      expect(resolver.resolveProvider('openai', 'gpt-4o-mini')).toBeDefined();
+      const discovery = resolver.resolveProvider('openai');
+      if (!discovery?.listModels) throw new Error('Missing discovery');
+      const injected = nativeCatalogProvider(home, 'openai', undefined, () => ({
+        ...discovery,
+        listModels: () => Promise.resolve([{ id: 'gpt-4o' }, { id: 'gpt-4o-mini' }]),
+      }));
+      await expect(injected?.listModels?.('fixture')).resolves.toEqual([{ id: 'gpt-4o-mini' }]);
+      await installOfflineCatalog(
+        ctx,
+        publisher.generation(2, [
+          withdrawal,
+          { kind: 'route', id: 'openai/default', reason: 'security' },
+        ]).offline,
+      );
+      expect(resolver.resolveProvider('openai')).toBeUndefined();
+      await expect(discovery?.listModels?.('fixture')).rejects.toThrow('catalog');
+      expect(resolver.resolveProvider('anthropic')).toBeDefined();
+      clock.mockReturnValue(now - 1);
+      expect(resolver.resolveProvider('anthropic')).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+      profile.mockRestore();
+      session.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 
   it('consumes a stream-qualified publication and rechecks qualification and price before dispatch', async () => {
     const publisher = stagingPublisher(true, 5);
@@ -466,11 +572,40 @@ describe('verified catalog install', () => {
       expect(lastValidator).toBeUndefined();
       // The same adapter is retained by an active chat. A newer signed
       // generation cannot leave its old qualified bounds or capability usable.
-      await installOfflineCatalog(
-        context,
-        publisher.generation(2, [], '1', undefined, { contextTokens: 4096, outputTokens: 128 })
-          .offline,
+      let fenced = false;
+      const changedDuringAdmission = createGovernedRouteAdapter(
+        {
+          ...managed,
+          startConnection: async <T>(
+            signal: AbortSignal,
+            start: () => Promise<T>,
+            assertDeployment?: (tx: TxDb) => void,
+          ) => {
+            signal.throwIfAborted();
+            await installOfflineCatalog(
+              context,
+              publisher.generation(2, [], '1', undefined, {
+                contextTokens: 4096,
+                outputTokens: 128,
+              }).offline,
+            );
+            // Prime the new generation so the final check has to inspect its stricter bounds.
+            readCatalogExecutionAuthority(context);
+            return db.db.transaction((tx) => {
+              if (!assertDeployment) throw new Error('Expected the deployment guard');
+              fenced = true;
+              assertDeployment(tx);
+              return { started: start() };
+            }).started;
+          },
+        },
+        request.model,
+        runtime,
       );
+      if (!changedDuringAdmission) throw new Error('Missing guarded adapter');
+      await expect(modelChain(changedDuringAdmission).generate(request)).rejects.toThrow();
+      expect(fenced).toBe(true);
+      expect(calls).toBe(2);
       await expect(chain.generate(request)).rejects.toThrow();
       expect(calls).toBe(2);
       await installOfflineCatalog(
@@ -577,7 +712,7 @@ describe('verified catalog install', () => {
           discovery: { enabled: true },
         });
         const drafts = createProviderDraftStore(session.db, () => now);
-        const staged = drafts.stage(definition);
+        const staged = drafts.stage(definition, { catalogManaged: true });
         const reviewed = prepareProviderRouteReview(definition, 'default');
         if (staged.kind !== 'created' || reviewed === undefined)
           throw new Error('Missing fixture draft.');
@@ -649,6 +784,20 @@ describe('verified catalog install', () => {
           throw new Error('Expected the signed withdrawal to refuse discovery');
         };
         expectWithdrawal(admit);
+        expect(
+          readLocalConnectionInventory(session.db, now, directory, profile)[0]?.routes[0],
+        ).toMatchObject({ state: 'withdrawn', canSaveKey: false, access: undefined });
+        const local = drafts.stage({ ...definition, id: 'other-fixture' });
+        expect(local.kind).toBe('created');
+        expect(() =>
+          assertProviderRouteCatalogTrust(
+            session.db,
+            { directory, provider: 'other-fixture', route: 'default' },
+            profile,
+            () => now,
+            signal,
+          ),
+        ).not.toThrow();
         expectWithdrawal(() => existing.assertCurrent(signal));
         expectWithdrawal(() =>
           existing.startConnection(signal, () => {
@@ -791,7 +940,53 @@ describe('verified catalog install', () => {
           'default',
         )?.approval;
         if (phase === 'review') expect(approval).toBeUndefined();
-        else expect(approval?.revision).toBe(1);
+        else {
+          expect(approval?.revision).toBe(1);
+          vi.stubEnv('HOME', home);
+          try {
+            const invoke = async (action: string) => {
+              const io = captureIo();
+              const code = await executeLazyCommand(
+                'provider.' + action,
+                {
+                  positionals: ['catalog-fixture'],
+                  options:
+                    action === 'probe'
+                      ? { model: 'Lab/Model' }
+                      : action === 'rebind'
+                        ? { bindingPolicy: 'example.toml' }
+                        : {},
+                },
+                {
+                  io: io.io,
+                  global: {
+                    cwd: home,
+                    json: true,
+                    color: false,
+                    configPath: undefined,
+                    verbosity: 'normal',
+                  },
+                },
+              );
+              expect(io.err()).toBe('');
+              const result: unknown = JSON.parse(io.out());
+              return { code, result };
+            };
+            expect(await invoke('explain')).toMatchObject({
+              code: 0,
+              result: { routeApproval: { state: 'withdrawn' } },
+            });
+            for (const action of ['rebind', 'set-key', 'probe']) {
+              expect(await invoke(action)).toMatchObject({
+                code: 2,
+                result: { reason: 'route_withdrawn' },
+              });
+            }
+            expect(writeKey).not.toHaveBeenCalled();
+          } finally {
+            vi.unstubAllEnvs();
+          }
+        }
       } finally {
         keychain.mockRestore();
         profile.mockRestore();

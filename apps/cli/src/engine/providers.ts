@@ -31,6 +31,7 @@ import {
 } from '@relavium/shared';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
+import { nativeCatalogProvider } from './native-catalog.js';
 import { isModelOccurrence } from './model-plan.js';
 import { CliError } from '../process/errors.js';
 import type { Surface } from '../render/surface.js';
@@ -1208,7 +1209,9 @@ export function createProviderResolver(
   const resolveProvider: ProviderResolver['resolveProvider'] = (id, model, selected) => {
     if (!isBuiltInLlmProviderId(id)) return reviewed?.(id, model, selected);
     // A named route is never an instruction to use the built-in default.
-    return selected === undefined ? resolveNative(id) : undefined;
+    return selected === undefined
+      ? nativeCatalogProvider(options.reviewedRoutes?.home, id, model, () => resolveNative(id))
+      : undefined;
   };
   return {
     endpointCurrent,
