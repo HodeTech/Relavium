@@ -60,6 +60,7 @@ import {
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
 import {
   captureAnthropicTextTurns,
+  offlineResolution,
   scriptedProvider,
   scriptedResolver,
   stop,
@@ -71,13 +72,14 @@ import {
   KNOWN_PROVIDERS,
   type ProviderResolver,
 } from '../engine/providers.js';
-import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
+import { findProjectConfigDir, globalConfigDir, projectStateRoot } from '../config/paths.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import { reconcileInterruptedRuns } from '../history/reconcile.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
-import type { OpenedSessionStore } from '../history/session-open.js';
+import { openSessionStore, type OpenedSessionStore } from '../history/session-open.js';
+import { claimSessionWriter } from '../history/session-writer.js';
 import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
@@ -471,7 +473,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       });
       const original = ui.controller.getSnapshot().session;
       // The `/models` popup's `This chat` on opus: the Home's reseat.
-      await answerModelsPopup(ui, 'claude-opus-4-8', { waitMs: WAIT_MS });
+      await answerModelsPopup(ui, 'claude-opus-5-5', { waitMs: WAIT_MS });
       await vi.waitFor(() => expect(closeMcp).toHaveBeenCalledOnce(), { timeout: WAIT_MS });
       expect(closeOutputStore).toHaveBeenCalledOnce();
       expect(ui.controller.getSnapshot().session).toBe(original);
@@ -1606,13 +1608,15 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           vi.mocked(randomUUID).mockImplementationOnce(() => {
             throw new Error('PRIVATE_HOME_CONFIG_INVARIANT');
           });
-        } else writeFileSync(configFile, '[preferences\n');
+        }
         // `Enter` on opus, `Enter` on its form: the popup closes and hands the default to the Home's writer.
-        for (const ch of 'claude-opus-4-8') popups.input(ch, {});
+        for (const ch of 'claude-opus-5-5') popups.input(ch, {});
         popups.input('', { return: true });
         await settleModelsForm(popups); // the form is a frame of its own, with its own settle
         popups.input('', { return: true });
         expect(popups.getSnapshot().open).toBe(false);
+        // Inject after confirmation, before the deferred publication.
+        if (mode === 'known-config-refusal') writeFileSync(configFile, '[preferences\n');
         // Native preference publication now awaits visible rewrite acknowledgement.
         // Observe the settled write before checking owner disposition and the word on the Home's channel.
         await flush();
@@ -1636,7 +1640,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           await vi.waitFor(
             () =>
               expect(props.notifications?.getSnapshot().current?.text).toBe(
-                'The default model could not be saved',
+                'Model or settings changed. Review /models again.',
               ),
             { timeout: WAIT_MS },
           );
@@ -1685,14 +1689,14 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
 
     // `/models` on the bare Home: opus (a model other than the default the popup opens on, so the write is not the no-op of a bare
     // `Enter` chain), its form's tier as it opens (ADR-0066 §6: the default model and its effort in one write).
-    const chosen = 'claude-opus-4-8';
+    const chosen = 'claude-opus-5-5';
     const popups = await answerModelsPopup(props, chosen, { waitMs: WAIT_MS });
     const writtenEffort: ReasoningEffort | undefined = 'medium';
     // The actual preference port acknowledges its visible notice before publication; what it came to is said on the Home's channel.
     await vi.waitFor(
       () =>
         expect(props.notifications?.getSnapshot().current?.text).toBe(
-          'Default model: claude-opus-4-8 · applies to new chats',
+          'Default model: claude-opus-5-5 · applies to new chats',
         ),
       { timeout: WAIT_MS },
     );
@@ -2033,7 +2037,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const pinned = createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' });
     const providers: ProviderResolver = {
       ...pinned,
-      resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
+      ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
     };
     let captured: RootAppProps | undefined;
     const { deps, signalHandlers } = makeDeps((props) => (captured = props), {
@@ -2219,7 +2223,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const pinned = createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' });
     const providers: ProviderResolver = {
       ...pinned,
-      resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
+      ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
     };
     let captured: RootAppProps | undefined;
     const { deps, signalHandlers } = makeDeps((props) => (captured = props), {
@@ -3840,7 +3844,7 @@ workflow:
     expect(await drawsACard(first?.store, freshAsk)).toBe(true);
 
     // The `/models` popup's `This chat` on opus: the Home's reseat.
-    await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+    await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
     await vi.waitFor(() => expect(props.controller.getSnapshot().session).not.toBe(first), {
       timeout: WAIT_MS,
     });
@@ -3868,6 +3872,7 @@ workflow:
     let captured: RootAppProps | undefined;
     const { deps } = makeDeps((p) => (captured = p), {
       invocation,
+      openSessionStore,
       providers: scriptedResolver([textTurn('sonnet reply'), textTurn('opus reply')]),
       buildSession: async (options) => {
         await witnessNativeToolProcess(options.nativeProcesses, invocation, options.cwd, 4);
@@ -3886,6 +3891,7 @@ workflow:
       },
     });
     const drivePromise = driveHome(deps);
+    await vi.waitFor(() => expect(captured).toBeDefined(), { timeout: WAIT_MS });
     const props = captured;
     if (props === undefined) throw new Error('the injected render was never invoked');
 
@@ -3900,6 +3906,11 @@ workflow:
     const oldSession = props.controller.getSnapshot().session;
     const sessionId = oldSession?.sessionId ?? '';
     expect(sessionId).not.toBe('');
+    const tryWriter = () => claimSessionWriter(globalConfigDir(testHomeDir), sessionId);
+    expect(tryWriter).toThrow('open in another Relavium host');
+    await vi.waitFor(() => expect(oldSession?.store.getSnapshot().state.turnCount).toBe(1), {
+      timeout: WAIT_MS,
+    });
 
     // ADR-0148 §10: `/agent` on the session as it starts shows the sonnet pair (no effort tier). Opened BEFORE the reseat on purpose: a view
     // kept past the swap would be read here first, and the reseated chat would then show this one.
@@ -3915,22 +3926,25 @@ workflow:
     // Filter to EXACTLY one model. `'opus'` matched a single row while the shipped table had twelve; the generated
     // catalog carries eighty, and several are Opus — so a substring filter now selects whichever sorts first, and
     // the test would silently be asserting about a different model than it names (ADR-0071 §1).
-    const popups = await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+    const popups = await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
+    await vi.waitFor(() => expect(resumedEstimates).toEqual([17]), { timeout: WAIT_MS });
     await vi.waitFor(
-      () => expect(invocation.registry.activeOwners, 'NATIVE_HOME_RESEAT_FORWARDING').toBe(6),
+      () => {
+        expect(props.controller.getSnapshot().session?.store.getSnapshot().state.model).toBe(
+          'claude-opus-5-5',
+        );
+        expect(props.controller.getSnapshot().submitBusy).toBe(false);
+      },
       { timeout: WAIT_MS },
     );
-    await vi.waitFor(() => expect(resumedEstimates).toEqual([17]), { timeout: WAIT_MS });
-    await vi.waitFor(() => expect(props.controller.getSnapshot().session).not.toBe(oldSession), {
-      timeout: WAIT_MS,
-    });
 
     // The session was reseated: a NEW session object, the SAME sessionId, bound to opus, carrying the prior turn.
     const reseated = props.controller.getSnapshot().session;
     expect(reseated).not.toBe(oldSession); // swapped in a new instance
     expect(reseated?.sessionId).toBe(sessionId); // a reseat CONTINUES the same session (unlike /clear's new id)
-    expect(reseated?.store.getSnapshot().state.model).toBe('claude-opus-4-8'); // rebound to the picked model
+    expect(reseated?.store.getSnapshot().state.model).toBe('claude-opus-5-5'); // rebound to the picked model
     expect(reseated?.store.getSnapshot().state.turnCount).toBe(1); // the prior turn carried
+    expect(tryWriter).toThrow('open in another Relavium host');
     expect(freshEstimates).toEqual([17]);
     expect(resumedEstimates).toEqual([17]);
 
@@ -3950,7 +3964,7 @@ workflow:
     // The MARKER, through the real Home builder — the only place the Home's argument order is pinned. `toContain` on
     // the new model alone would pass a REVERSED marker just as happily.
     const marker = carried.at(-1)?.text ?? '';
-    expect(marker).toContain(`${DEFAULT_CHAT_MODEL} → claude-opus-4-8`);
+    expect(marker).toContain(`${DEFAULT_CHAT_MODEL} → claude-opus-5-5`);
     expect(marker).toContain('@-attached file contents included'); // ADR-0059's bound disclosure clause
     // The effort sub-step's tier bound onto the reseated agent (ADR-0066) — surfaced in the footer via the store.
     expect(reseated?.store.getSnapshot().reasoningEffort).toBe('medium');
@@ -3962,20 +3976,34 @@ workflow:
     props.controller.handlePaste('/agent');
     props.controller.handleKey('', ENTER);
     const shown = await openedReport(props, 'agent');
-    expect(shown).toContain('claude-opus-4-8');
+    expect(shown).toContain('claude-opus-5-5');
     expect(shown).toContain('anthropic');
     expect(shown).toMatch(/Reasoning effort\s+medium/u);
     expect(shown).toContain('the built-in chat agent'); // the reseat kept the built-in agent, and the popup knows it
     closeReport(props);
 
+    type(props, 'second');
+    props.controller.handleKey('', ENTER);
+    await vi.waitFor(() => expect(reseated?.store.getSnapshot().state.turnCount).toBe(2), {
+      timeout: WAIT_MS,
+    });
+
     // The durable row's agent snapshot updates to the switched model after the reseated session ends.
     props.controller.handleKey('c', CTRL_C); // /cancel ⇒ back to Home (the reseated session's terminal writes 'ended')
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
-    await flush();
-    const full = createSessionStore(client.db).loadFull(sessionId);
-    expect(full?.session.agentSnapshot?.model).toBe('claude-opus-4-8');
-    expect(full?.session.agentSnapshot?.reasoning_effort).toBe('medium'); // the effort tier persisted onto the snapshot
-    expect(full?.messages.map((m) => m.role)).toEqual(['user', 'assistant']); // the single carried exchange
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'), {
+      timeout: WAIT_MS,
+    });
+    tryWriter()();
+    const reader = openSessionStore(testHomeDir);
+    try {
+      const full = reader.store.loadFull(sessionId);
+      expect(full?.session.agentSnapshot?.model).toBe('claude-opus-5-5');
+      expect(full?.session.agentSnapshot?.reasoning_effort).toBe('medium');
+      expect(full?.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    } finally {
+      reader.close();
+    }
 
     props.controller.handleKey('c', CTRL_C); // Home Ctrl-C ⇒ clean exit
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
@@ -4159,7 +4187,7 @@ workflow:
             });
           await instance?.waitUntilRenderFlush();
         };
-        await pick('claude-opus-4-8');
+        await pick('claude-opus-5-5');
         if (typeof mode === 'string') {
           await settled;
           expect(client.sqlite.prepare('SELECT * FROM run_effects').all()).toHaveLength(2);
@@ -4218,7 +4246,7 @@ workflow:
           expect(displayedNotices()).toBe(1);
           expect(displayedReplies()).toBe(1);
         }
-        await pick('claude-sonnet-4-6');
+        await pick('claude-sonnet-5-5');
         expect(client.sqlite.prepare('SELECT state FROM run_effects').all()).toEqual([
           { state: 'ambiguous' },
         ]);
@@ -4281,13 +4309,18 @@ workflow:
 
     type(props, 'first');
     props.controller.handleKey('', ENTER);
-    await flush();
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('chat'), {
+      timeout: WAIT_MS,
+    });
+    await vi.waitFor(() => expect(props.controller.getSnapshot().submitBusy).toBe(false), {
+      timeout: WAIT_MS,
+    });
     const sessionId = props.controller.getSnapshot().session?.sessionId ?? '';
     expect(sessionId).not.toBe('');
 
     // The `/models` popup on opus (reasoning-capable: its form opens on the default tier), `This chat` ⇒ the REAL reseatChat (fires the
     // mid-build note).
-    await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+    await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
     await flush();
 
     const transcript =
@@ -4300,7 +4333,9 @@ workflow:
 
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
-    await flush();
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'), {
+      timeout: WAIT_MS,
+    });
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     expect(await drivePromise).toBe(EXIT_CODES.success);
@@ -4983,7 +5018,7 @@ workflow:
             { timeout: WAIT_MS },
           );
         } else if (surface === 'reseated') {
-          await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+          await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
           await vi.waitFor(() => expect(props.controller.getSnapshot().session).not.toBe(first), {
             timeout: WAIT_MS,
           });

@@ -130,7 +130,7 @@ template in [adr-template.md](adr-template.md). Required structure:
 ```markdown
 # ADR-NNNN: Title
 
-- **Status**: Proposed | Accepted | Deprecated | Superseded by [ADR-XXXX](xxxx-...md)
+- **Status**: Proposed | Accepted | Withdrawn | Deprecated | Superseded by [ADR-XXXX](xxxx-...md)
 - **Date**: YYYY-MM-DD
 - **Related**: [ADR-XXXX](xxxx-...md), [product-constraints.md](../product-constraints.md)
 

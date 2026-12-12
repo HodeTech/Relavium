@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { decodeUndoIndex, encodeUndoRecord, type UndoRecord } from './index-codec.js';
 import { UndoJournal, type UndoJournalOptions } from './journal.js';
@@ -171,7 +171,7 @@ describe('the workspace-owned undo journal', () => {
     expect(await readFile(join(folder, '1.pre'))).toEqual(before);
     expect(await readFile(unexpected, 'utf8')).toBe('keep');
     await rm(unexpected);
-    expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+    await expect.poll(() => sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
     await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
   });
 
@@ -185,13 +185,15 @@ describe('the workspace-owned undo journal', () => {
       await writeFile(join(folder, `${n}.pre`), before, { mode: 0o600 });
     const old = Date.now() / 1000 - 30 * 86_400;
     await utimes(join(folder, 'index.ndjson'), old, old);
-    let state = await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
-    expect(state).toBe('incomplete');
-    for (let pass = 0; pass < 16 && state === 'incomplete'; pass++) {
-      state = await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
+    // Hold the elapsed-time budget steady so this case exercises the per-pass name limit.
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('incomplete');
+      await expect.poll(() => sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+      await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
+    } finally {
+      vi.useRealTimers();
     }
-    expect(state).toBe('complete');
-    await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
   });
 
   it('keeps an expired session resumed between scanning and cleanup', async () => {
@@ -205,7 +207,7 @@ describe('the workspace-owned undo journal', () => {
     const resumed = new UndoJournal(options);
     const resume = yieldToLoop().then(() => resumed.openExisting());
     try {
-      expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+      await expect.poll(() => sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
       await resume;
       expect(resumed.coverageFor(before.length)).toEqual({ state: 'covered' });
       expect(await readFile(join(folder, '1.pre'))).toEqual(before);
@@ -230,7 +232,7 @@ describe('the workspace-owned undo journal', () => {
       await writeFile(marker, JSON.stringify({ ...owner, sweepStartedAt: old }));
       if (directoryExists) await mkdir(join(folder, '.sweep-images'), { mode: 0o700 });
 
-      expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+      await expect.poll(() => sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
       await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
     },
   );

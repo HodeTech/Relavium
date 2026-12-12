@@ -112,11 +112,14 @@ workflow:
   https.request = (options, callback) => {
     assert.equal(options.hostname, '93.184.216.34', 'No non-fixture network dispatch is permitted');
     assert.equal(options.path, '/relavium-native-packaging');
+    assert.ok(options.agent instanceof https.Agent);
     requests += 1;
     const request = http.request(
       {
         ...options,
         protocol: 'http:',
+        // Node rejects an HTTPS agent on the loopback HTTP request before the file write.
+        agent: new http.Agent({ keepAlive: false, maxSockets: 1 }),
         hostname: '127.0.0.1',
         port: address.port,
         lookup: undefined,

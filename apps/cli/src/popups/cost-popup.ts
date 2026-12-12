@@ -1,7 +1,7 @@
 /**
  * The `/cost` popup's words and steps ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §1, §3, §6, [MVP-11 §4.4](../../../../docs/roadmap/phases/mvp-11.md#44-reports-and-settings-as-popups)): pure builders from a reading of the
- * session's spend to the popup's three steps, the report, the confirmation of a release, and its result. The state machine that reads, answers
+ * session's spend to the report, receipt review, release confirmation and result. The state machine that reads, answers
  * the keys and releases is `cost-session.ts`; neither is loaded until the person first opens a report (`report-port.ts`).
  *
  * **The report is `costNotice`'s facts and `costNotice`'s words** (`costParts`, `chat/repl-info.ts`): the total with its coverage qualifier, the
@@ -15,7 +15,7 @@
  * persistent step that `Enter` and `Esc` close.
  */
 
-import { costLineText, costParts } from '../chat/repl-info.js';
+import { costLineText, costParts, receiptReviewLines } from '../chat/repl-info.js';
 import { formatUsdExact } from '../render/notation.js';
 import { keyToken } from '../render/tui/legend.js';
 import { CHORD_REFUSAL_PHRASE } from './chord-refusal.js';
@@ -27,7 +27,7 @@ import { POPUP_TEXT_COLUMNS, scrubPopupText, wrapHanging, wrapPopupText } from '
 import type { CostReading, CostRelease } from './report-port.js';
 
 /** The popup's steps: the report, the release's confirmation line (reached from the report, or opened on by `/cost --release`) and its result. */
-export const COST_STEP = { cost: 0, release: 1, done: 2 } as const;
+export const COST_STEP = { cost: 0, release: 1, done: 2, receipts: 3 } as const;
 
 /** The control of the report that goes to the release step, and what it says. */
 const RELEASE_CONTROL: PopupControl = { key: 'r', verb: 'release held estimates' };
@@ -77,7 +77,10 @@ function rowsHeld(reading: CostReading): number {
  * where the first is larger.
  */
 export function heldMicrocents(reading: CostReading): number {
-  return Math.max(rowsHeld(reading), reading.governor?.microcents ?? 0);
+  return Math.max(
+    rowsHeld(reading),
+    (reading.governor?.microcents ?? 0) - (reading.governor?.routeHeldMicrocents ?? 0),
+  );
 }
 
 /**
@@ -94,7 +97,17 @@ export function releasable(reading: CostReading): boolean {
  * there to copy). While the step loads or says the read failed it has neither: the session sets `[]` for those.
  */
 export function costControls(reading: CostReading): readonly PopupControl[] {
-  return releasable(reading) ? [RELEASE_CONTROL, COPY_CONTROL] : [COPY_CONTROL];
+  const controls: PopupControl[] = [];
+  if ((reading.presentation?.receipts?.length ?? 0) > 0)
+    controls.push({ key: 'v', verb: 'view receipts' });
+  if (releasable(reading)) controls.push(RELEASE_CONTROL);
+  return [...controls, COPY_CONTROL];
+}
+
+export function receiptReportLines(reading: CostReading): readonly string[] {
+  return receiptReviewLines({ ...reading.presentation, ...reading.governor }).flatMap((line) =>
+    wrapPopupText(scrubPopupText(line)),
+  );
 }
 
 /** The `costParts` of a reading, as the notice computes them (the same call, the same options). */
@@ -103,9 +116,7 @@ function partsOf(reading: CostReading) {
     ...reading.presentation,
     ...(reading.coverage === undefined ? {} : { coverage: reading.coverage }),
     ...(reading.models === undefined ? {} : { models: reading.models }),
-    ...(reading.governor === undefined
-      ? {}
-      : { durabilityBroken: reading.governor.durabilityBroken }),
+    ...(reading.governor === undefined ? {} : reading.governor),
   });
 }
 
@@ -139,7 +150,18 @@ export function costReportContent(reading: CostReading): PopupContent {
 export function releaseContent(reading: CostReading): PopupContent {
   // The same predicate that decides whether `[r]` is offered, so the line exists exactly where a release does: a figure that is not a positive
   // number (a NaN would pass `held <= 0` and draw a line whose answer could only ever say "the amount changed") is "nothing held".
-  if (!releasable(reading)) return { kind: 'empty', ...NOTHING_HELD };
+  if (!releasable(reading)) {
+    if (
+      (reading.governor?.routeHeldMicrocents ?? 0) > 0 ||
+      (reading.presentation?.receipts?.length ?? 0) > 0
+    )
+      return {
+        kind: 'empty',
+        what: 'Only provider receipts remain. They cannot be released here.',
+        next: 'Open /cost --receipts to compare them with provider billing.',
+      };
+    return { kind: 'empty', ...NOTHING_HELD };
+  }
   const held = heldMicrocents(reading);
   return {
     kind: 'report',
@@ -201,17 +223,17 @@ export function releaseFailedContent(): PopupContent {
 export const COST_LOADING_CONTENT: PopupContent = { kind: 'loading', what: COST_LOADING };
 
 /**
- * The popup's spec: three steps, the later two reached from the report (`rail: 'path'`), opened on the release step by `/cost --release`. The
+ * The popup branches from the report to a read-only receipt review or a release (`rail: 'path'`), opened on the release step by `/cost --release`. The
  * report starts with no control (it is not known that something is held until the reading lands, which then offers `[r]` or not), the release
  * step is a confirmation line answered by `Ctrl+Y`, and the result is final: `Enter` and `Esc` close it, there is nothing to go back to.
  */
-export function costSpec(origin: PopupOrigin, onRelease: boolean): PopupSpec {
+export function costSpec(origin: PopupOrigin, onRelease: boolean, receipts = false): PopupSpec {
   return {
     id: 'cost',
     title: '/cost',
     origin,
     rail: 'path',
-    initialStep: onRelease ? COST_STEP.release : COST_STEP.cost,
+    initialStep: receipts ? COST_STEP.receipts : onRelease ? COST_STEP.release : COST_STEP.cost,
     steps: [
       // The copy stays on the legend row ahead of the release and the scroll hint when the row is short: it is the one control every report has.
       { name: 'Cost', content: COST_LOADING_CONTENT, legendKeep: ['c', 'r'] },
@@ -229,6 +251,7 @@ export function costSpec(origin: PopupOrigin, onRelease: boolean): PopupSpec {
         final: true,
         enter: 'close',
       },
+      { name: 'Receipts', content: COST_LOADING_CONTENT, back: COST_STEP.cost },
     ],
   };
 }

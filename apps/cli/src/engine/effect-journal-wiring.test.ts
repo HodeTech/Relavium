@@ -138,6 +138,11 @@ describe('the per-attempt deadline is wired on every chain-building surface (ADR
     needles: readonly RegExp[];
   }[] = [
     {
+      file: 'engine/official-responses-pilot.test-support.ts',
+      what: 'offline Responses qualification host',
+      needles: [/setTimer:\s*hostDeadlineTimer/, /newAbortController:\s*createAbortController/],
+    },
+    {
       file: 'engine/build-engine.ts',
       what: 'the workflow engine — `relavium run` and `relavium gate`',
       // BOTH halves. `AgentRunnerDeps.newAbortController` is OPTIONAL, so deleting it here typechecks,

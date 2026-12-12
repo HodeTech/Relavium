@@ -1,13 +1,21 @@
 # Provider and model resolution
 
-- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Status**: Implemented on `development` for [MVP-9](../../roadmap/phases/mvp-9.md) within the activation limits below.
 - **Related**: [Provider identities and routes](../../decisions/0186-provider-identities-resolve-to-approved-routes.md), [spend and price basis](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [LLM provider seam](llm-provider-seam.md), [signed model catalog](signed-model-catalog.md).
 
 This contract owns identity, definition admission, resolution and the effective
 billing basis. [Agent YAML](../contracts/agent-yaml-spec.md) owns authored agent
 fields, [config](../contracts/config-spec.md) owns persisted preference keys,
 [database schema](database-schema.md) owns DDL, and the [event contract](../contracts/sse-event-schema.md)
-owns event serialization. Their implementation changes land with the owning unit.
+owns event serialization.
+
+**Activation limits.** The CLI supports built-in connections, packaged
+catalog proposals and explicitly reviewed operator definitions. Production
+signed publication remains unconfigured. Clauses about installed signed
+generations apply to clients with a qualified profile. See
+[signed catalog commands](../cli/commands.md#signed-catalog-commands).
+A description of a wire format or local reader does not enable execution
+through an unqualified adapter.
 
 ## Identity and lookup
 
@@ -24,6 +32,62 @@ A stored id can remain visible in history while execution refuses with a reason
 and the next authorized action. A provider id's syntax and its execution
 eligibility are distinct checks.
 
+### Ordered entries and saved choices
+
+Use `modelPlanEntries` on the effective agent after a node override. Entry
+zero is the primary. Each later position retains its own exact provider,
+model and attempt budget even if two pairs compare equal. Sessions and
+nodes without an outer retry share `DEFAULT_PRIMARY_MAX_ATTEMPTS`. A host
+that supplies `resolveModelEntry` owns the complete plan. An unavailable or
+mismatched result stops resolution for that occurrence. Legacy injected
+built-in adapters remain supported. Legacy chat destinations expand in
+their recorded order, skipping providers without configurable endpoints.
+
+The CLI installs ordered resolution for new and resumed chat, inline
+workflows and new and resumed workflow legs. A session retains its owner
+and plan. A workflow retains the effective plan per node. After first
+resolution, subsequent admissions for the same position must match its
+binding. A primary reviewed route affects that exact selection and its
+matching auxiliary call. Independent workflows use the original unbound
+resolver. A different reviewer model resolves independently. A named
+built-in target cannot silently redirect to the built-in default.
+This in-memory comparison ends with the host. Durable choices and accepted
+jobs still require their own recorded evidence on restart.
+
+Version 1 local selections are separate from portable YAML. Match the
+owner, plan revision, length and every ordered entry before consulting a
+deployment. A native reference fixes the default protocol. A reviewed
+reference includes the registration UUID, route, origin and digest. The official Responses
+reference is readable ahead of activation. A recognized reference does
+not establish credential availability, tool support, a rate or permission
+to send. Keep ordinary product writers on the previous representation
+until their reader and execution gates pass. Reviewer calls and accepted
+job status reads resolve one operation-specific entry with the exact
+requested model. For every persisted media job the host must prove the
+original target and account, and recover the frozen volume and accepted
+cost, before any status request or new work. A model name and today's
+configured key cannot establish that proof. The CLI keeps unmarked jobs
+parked without prompting for a replacement credential. A failed read
+also keeps the job parked. A terminal job outcome ends status polling
+without authorizing new requests for blocked siblings.
+
+A disconnected plan leaves the transcript readable
+without starting an MCP client or probing the chat credential. A protected session or
+project choice that this host cannot execute requires a compatible client.
+See [storage](database-schema.md) and the
+[transition matrix](../../roadmap/phases/mvp-9/provider-model-execution.md#reader-and-writer-transition).
+
+A draft retains its origin across review and restart. A bundled or signed
+catalog proposal is catalog-managed. An independent import or manually
+defined connection is operator-owned. Matching the ID or even the complete
+definition of an operator connection cannot transfer its review to a
+publisher. A catalog withdrawal applies within its scope to catalog-managed
+connections. An independent operator route does not inherit a withdrawal
+by slug alone. An older record with unresolved ownership needs review.
+The absence of a current bundle cannot establish private ownership.
+Inspect [connection state](../cli/provider-and-model-management.md#connection-state-and-focus)
+before reconnecting.
+
 ## Definition contract
 
 The public artifact, operator files and the wizard use the same normalized,
@@ -32,17 +96,31 @@ Zod in `packages/shared` owns the normalized schema. Export its versioned JSON
 Schema and test parser parity against the same fixture corpus. Site and editor
 URLs are annotations only. Validation uses the installed schema offline.
 
+The v1 decoder and its structural JSON Schema export are available from
+`@relavium/shared/provider-definition`. The host checks exact UTF-8
+byte counts, reserved identifiers and cross-field relationships with
+the decoder. The exported schema describes the portable shape.
+Successful local validation produces a SHA-256 digest of the canonical
+decoded definition. This digest identifies the proposal for later
+review. An operator can replace a saved draft by supplying its current
+revision and digest together. The compare and update are one registry
+transaction. Restoring identical content does not revive older revisions. An identical
+definition keeps its revision. A new revision needs its own route review
+before activation. Route normalization and approval belong to the host.
+
 ### File and field representation
 
-File paths proposed by the CLI are `~/.relavium/providers/<id>.toml` or
-`<id>.yaml`. Scaffolding emits TOML by default. Both extensions map to the
-same data. Explicit imports can read another operator-selected path.
-Discovery of operator files rejects symlinks, non-regular files and unsafe
-ownership according to the existing config reader/writer floor. Reject an id
-claimed by two operator files, including the same stem with both extensions.
-Project paths present import candidates only upon an explicit action.
+The CLI reads a single explicitly selected `.toml`, `.yaml` or `.yml`
+file through its bounded configuration reader. It resolves relative paths
+from the working directory. The definition’s `id` supplies the provider
+identity independently of the filename. `provider init` writes TOML to
+stdout by default. See the [import and replacement commands](../cli/commands.md#arguments-and-local-policy).
 
-Accept UTF-8 up to 256 KiB with maximum depth 12, up to 16 routes, 500 authored
+There is no automatic scan of `~/.relavium/providers/` or project folders.
+Editing a file does not update a saved definition. Import the new revision
+explicitly, then review its destination and credential source again.
+
+Accept UTF-8 up to 256 KiB with maximum depth 12, up to 16 routes including the implicit default, 500 authored
 models, 64 scoped profile overrides and 32 bounded discovery field mappings.
 Use the existing TOML parser and a YAML 1.2 core parser with one document.
 Reject duplicate keys, aliases, anchors, merge keys, application tags,
@@ -52,14 +130,14 @@ Paths, label strings and model data are byte-bounded after decoding as well.
 
 | Field | v1 input and rule |
 |---|---|
-| `schema_version`, `id`, `name` | Required. Version is integer 1. Use the [provider id rules](#identity-and-lookup) and a nonempty visible name of at most 128 UTF-8 bytes. File discovery requires stem and id equality. |
+| `schema_version`, `id`, `name` | Required. Version is integer 1. Use the [provider id rules](#identity-and-lookup) and a nonempty visible name of at most 128 UTF-8 bytes. |
 | `protocol`, `base_url`, `[auth]` | Required default route. `protocol` is one of the four named protocols. `base_url` is an absolute URL of at most 2,048 bytes, normalized by the host. Auth accepts exactly `mode`, one of `bearer`, `x-api-key`, `api-key`, `x-goog-api-key` or `none`. Gemini's native auth stays in its built-in adapter. `none` needs a qualified local route. A provider file expresses an auth mode. The host chooses credential custody. |
-| `description`, `[links]`, `[operator]` | Optional. Description up to 2 KiB. Link keys are `docs`, `signup`, `terms`, `pricing`, each a validated public HTTPS URL. Operator keys `name`, `type`, `region`, `data_use_note` carry bounded statements. `type` is `company`, `public_sector`, `nonprofit`, `individual` or `unknown`. Signed curation links sourced claims to an evidence id. An operator file's statements are labeled local unless matched to independently qualified evidence. |
+| `description`, `[links]`, `[operator]` | Optional. Description up to 2 KiB. Link keys are `docs`, `signup`, `terms`, `pricing`, each a validated public HTTPS URL without user information, a query or a fragment. Operator keys `name`, `type`, `region`, `data_use_note` carry bounded statements. `type` is `company`, `public_sector`, `nonprofit`, `individual` or `unknown`. Signed curation links sourced claims to an evidence id. An operator file's statements are labeled local unless matched to independently qualified evidence. |
 | `preset`, `[compat]` | Optional versioned preset id and typed overlay. An absent preset chooses the safe preset for the given protocol. The [profile reference](provider-protocol-profiles.md) enumerates keys, values and merge semantics. |
 | `[limits]` | Optional `max_concurrency`, `request_timeout_ms`, `stream_idle_ms`, `max_response_bytes`. Safe positive integers that narrow the host cap where present. A profile cannot extend the remaining attempt or run deadline. |
 | `[discovery]` | Optional `enabled`, `path`, `shape` and a bounded `field_map` as specified [below](#account-discovery). Disabled with a usable manual model list unless the operator enables a supported recipe. |
 | `[[routes]]` | Optional named route objects with `id`, `protocol`, `base_url`, `auth` and optional `preset`, `compat`, `limits`, `discovery`. Route id `default` is implicit and reserved. Each extra route gets its own approval and credential source. Express caller-dependent deployments as separate explicit routes. |
-| `[[models]]` | Optional static entries. Required `id`, optional `alias`, `name`, `kind`, `route`, `limits`, `capabilities`, `reasoning`, `status`, `retires_at` and `replacement`. `id` is opaque and up to 512 UTF-8 bytes. `alias` is operator-local and unique within the provider, distinct from exact ids. `route` selects an approved route id and defaults to `default`. |
+| `[[models]]` | Optional static entries. Required `id`, optional `alias`, `name`, `kind`, `route`, `limits`, `capabilities`, `reasoning`, `status`, `retires_at`, `replacement` and `local_execution`. `id` is opaque, up to 512 UTF-8 bytes and unique within a route. Multiple routes may carry the same model ID. `alias` is operator-local and unique within the provider, distinct from exact ids. `route` selects an approved route id and defaults to `default`. |
 | `[[model_overrides]]` | Optional scoped patches `model` plus typed `compat`. Exact provider-local model id match. At most one patch per model. A patch carries wire behavior only. |
 | `[billing]` | Optional `class`, one of `metered`, `credits`, `plan`, `free`, `local`, `unknown`. Optional `unit` and `description`. Class defaults to `unknown`. A declaration describes billing and requires independent admission before spending. Effective rates use the [billing record](#billing-record-and-arithmetic) through catalog publication or an operator-owned price override. |
 
@@ -104,6 +182,13 @@ shape = "openai-data"
 [[models]]
 id = "example/chat-v1"
 kind = "chat"
+
+[models.limits]
+context_tokens = 32768
+max_output_tokens = 4096
+
+[models.capabilities]
+streaming = true
 ```
 
 ```yaml
@@ -120,14 +205,21 @@ discovery:
 models:
   - id: example/chat-v1
     kind: chat
+    limits:
+      context_tokens: 32768
+      max_output_tokens: 4096
+    capabilities:
+      streaming: true
 ```
 
 A static-only definition can leave out discovery. The on-screen and machine
 validation result carries `schemaVersion`, `valid` and bounded diagnostics with
 `code`, `fieldPath`, `line`/`column` when known, and operator-facing
 repair guidance. Render only controlled text when the rejected value might
-contain a secret. Confirmation and export render the normalized projection,
-with no private grant, key reference, raw provider payload or captured key.
+contain a secret. Local validation and export also refuse recognized
+credential-shaped text in free-form fields. Confirmation and export
+render the portable projection, with no private grant, key reference,
+raw provider payload or captured key.
 
 ### Account discovery
 
@@ -142,16 +234,34 @@ with at most 8 segments. Apply compatible type and range validation. Preserve
 case in raw model ids. A discovered price is evidence for an explicit price
 review, never a price-authority field.
 
-Cache by provider UUID, route identity and credential binding revision.
-Regular background refresh has a 24-hour TTL. Deduplicate by identity and
-use at most three provider refreshes concurrently. Bound a refresh to ten
-pages, 5,000 rows, 2 MiB decoded per page and 10 seconds overall. Treat
-`401/403`, throttling, duplicated pagination tokens, malformed/partial lists,
-unexpected empty lists and cancellation as non-authoritative. Preserve the
-last complete list and a redacted reason. A vetted complete empty list may
-mark entries inactive if the adapter can prove that response means zero models.
-Apply a complete batch atomically and retain manual entries, previous
-historical rows, overrides, visibility and aliases.
+An explicit reviewed listing is scoped to the provider UUID, route and
+credential binding revision. The CLI runs at most three concurrent account
+checks and limits a portable listing to ten pages, 5,000 rows, 2 MiB decoded
+per page and 10 seconds overall. A complete page requires HTTP 200,
+`application/json`, the declared collection and conclusive pagination for
+the selected profile. HTTP 206, `Content-Range`, `Link`, unsupported continuation
+indicators, repeated cursors, authentication failures, throttling and aborted
+requests leave the last complete batch intact. A schema-valid terminal list
+can be empty. A missing collection cannot confirm an empty account.
+
+Only a complete, current `provider refresh` result for a keychain binding
+or approved no-key loopback connection can replace its durable observation.
+An environment-source listing and `provider test` on a custom ID are
+invocation-only. Order durable refreshes by start within the same binding
+so a late result cannot overwrite a newer completed check. Apply the batch
+atomically and retain manual declarations, prices, visibility and aliases.
+A prior filtered result can exclude only IDs it covered. A built-in listing
+can confirm a returned ID but leaves omitted IDs unverified. See the
+[native discovery contract](llm-provider-seam.md#model-discovery--the-listmodels-capability-adr-0064).
+
+Refreshing a model list leaves the connection definition untouched. Check
+that the adapter still addresses the registered endpoint before discovery,
+then check the registration again in the same write transaction as the
+list replacement. Discard a result from a changed registration and ask the
+operator to restart for a changed adapter destination or refresh again for
+a registration change on the same destination. A stored legacy endpoint
+outside the client's supported routes remains intact. Discovery refuses to
+send credentials on that connection and offers a compatible connection.
 
 ## Approval and credential lifecycle
 
@@ -170,6 +280,12 @@ explicit cross-provider fallback. Recheck live credential binding, missing grant
 revocation and destination immediately before every egress, including retry,
 resume, reviewer, model refresh and non-TTY. A stale dialog cannot authorize a
 changed target. Address validation uses the existing shared egress primitive.
+For a portable route, the host checks the exact registry, policy and binding
+under a short SQLite write fence and starts the validated native connection
+within that fence. Replacement or revocation blocks new admissions. Native
+work already admitted keeps its existing lifetime and accounting ownership.
+Applicable catalog provider and route withdrawals remain in force during
+account discovery and catalog setup even if the selected bundle cannot be read.
 
 Public endpoints require certificate-validated HTTPS. Local support is an
 operator-only, exact loopback origin and port permission. HTTP requires literal
@@ -186,9 +302,9 @@ reference. During cancellation, partial failure or a parallel edit, preserve the
 last complete binding or show a recoverable inactive draft. Use a durable,
 secret-free pending record for cleanup and never delete a reference still used
 by another committed binding. A bad or detached custom route refuses execution.
-Legacy custom endpoints require an explicit claim to an independent provider id
-before rebinding the existing key. Compare the approved routing evidence and
-require relinking if it cannot be established.
+To use a legacy custom endpoint with the new registry, import an independent
+provider ID and supply the credential through its reviewed source. Existing run
+records retain their recorded provider and model identity.
 
 ### Binding identity and credential selection
 
@@ -208,7 +324,64 @@ digest also binds protocol profile and model-level overrides. A confirmation cha
 definition digest, expected prior revision and current prompt ownership.
 Any change to the compared revision, bytes or effective route invalidates
 the challenge. Availability and probe cache keys additionally carry the
-credential binding revision. Fingerprints carry no resolved secret.
+credential binding revision. Fingerprints carry no resolved secret. Draft
+inspection computes this tuple with `accountScope = null` and shows the
+proposed route fingerprint. A binding must use its own reviewed account
+scope and expected prior revision when it admits the route.
+
+The offline review flow records the selected credential source and appends a
+route approval revision. It compares the reviewed draft revision, definition
+digest, route fingerprint and prior approval revision in one transaction.
+An unchanged approval returns its existing revision. The draft remains inactive
+until the host admits the credential binding and the runtime qualifies the
+connection. The approval stores neither a credential value nor a credential
+reference. The approval transaction assigns the operator's stable provider
+UUID when it first records or reconfirms an admitted review. The UUID stays
+the same across later drafts and route revisions. A registry awaiting migration
+keeps existing drafts and approvals readable. Re-import the definition to
+apply the migration before recording or reconfirming an approval. The
+[database contract](database-schema.md#mvp-9-provider-catalog-and-spend-persistence)
+owns its persistence.
+
+For a route approved with the OS keychain source, the host can record a
+locally verified key before the runtime connection is enabled. The key is
+entered through a masked prompt or a pipe. A policy-based approval requires
+the same owner-controlled binding policy at reservation and publication.
+The host compares the exact approval, current definition and previous
+binding under the write lock, reserves a fresh account in a durable intent,
+writes and reads it back through the OS keychain, and publishes the new
+binding revision. The previous locally recorded key remains available until
+that commit. The new binding is still a draft and is ineligible for egress.
+A runtime-active binding must also follow the qualification and dispatch
+ownership checks below before retirement.
+
+The CLI holds an exclusive SQLite claim in a separate private lock file
+while entering the keychain and updating custody. Kernel release of that
+claim permits another command to recover an interrupted intent. The
+history DB uses full commit synchronization for custody writes. On macOS
+it also requests full filesystem synchronization for custody commits
+and history checkpoints. The keychain service is scoped to the device,
+inode and birth timestamp of the owner directory and database. Copying a
+registry to a new file identity gives it a separate namespace and requires
+fresh credential entry. Restore to a new file and replace the old path
+with writers stopped. In-place rewriting of the SQLite file is outside the
+custody restore contract.
+
+Cleanup can delete only a retired or abandoned account within the verified
+registry scope and outside any current binding. Removing the local binding
+commits before keychain deletion. A stop after commit keeps the outcome and
+reports pending cleanup when the output is still deliverable. Local
+inspection reads recorded authority and custody without retrieving a key.
+
+For these reviewed routes the CLI admits keychain custody on verified local APFS and the qualified
+Linux storage profiles. Windows needs native registry ACL verification
+before this custody path can be enabled. Offline route review remains
+available according to the platform rules below. On a profile without
+reviewed key storage, Home can present the generated environment source
+for an authenticated HTTPS route. It requires a present credential and
+explicit approval. Such a route appears in the picker while that source
+is available. A keyless local connection needs neither source. Built-in
+key storage follows its separate [credential-source contract](../contracts/config-spec.md#proposed-standard-environment-key-consent--mvp-2).
 
 Built-ins keep their existing standard environment consent and precedence
 on their official routes. For a custom binding select the source explicitly:
@@ -223,6 +396,19 @@ an absent key have distinct diagnostics. A failed keychain read never
 searches unrelated environment names. Attach one owned header at dispatch.
 Known vendor credential names remain reserved outside the matching official
 route.
+
+Launch checks the keyless connection of the primary and every declared
+fallback before sampling provider credentials or attaching tools. A required
+workflow node includes a connection repair in its refusal. If a branch can
+skip a disconnected agent, the workflow can start and leaves that agent's
+MCP connections idle. Resumed workflows preserve the frozen grants and skip
+MCP startup for disconnected agents. Interactive chat can restore their
+transcripts. In the resumed chat, use `/models` and **This chat** to choose
+an available model before sending. Scripted resume requires an available
+connection. Saved chats also retain the reviewed deployment of each portable
+fallback and the endpoint digest of each OpenAI or DeepSeek fallback. A
+missing or changed binding requires a fresh selection for that chat. A
+legacy chat without one of these bindings opens the same repair flow.
 
 The host admits egress in this order: resolve provider/model/route, check
 caller scope and current grant/registration state, prove output and budget
@@ -262,21 +448,57 @@ The operator or CI administrator can provision an explicit operator-owned
 route policy containing the canonical deployment identity and allowed
 credential source before invoking Relavium. Use an owner-readable,
 owner-controlled regular TOML file in the operator home or an admitted
-administrator policy location outside the workspace. Use the host's
-safe-file reader and owner policy. Select it explicitly with
+administrator policy location outside the workspace. The CLI accepts
+operator-owned TOML under the operator home on Linux and macOS. It checks
+the directory chain, refuses linked files and requires `0600` on the file.
+On macOS, it also verifies effective access controls on the held file and
+each directory descriptor. Windows uses interactive route approval until
+headless policy ownership can be verified there. Administrator policy locations
+require a separate admitted policy root. Select the file explicitly with
 `--binding-policy <file>` when admitting the route. A checked-in file that
 copies these fields cannot activate itself.
 
 The file has `schema_version = 1` and one or more `[[bindings]]` entries.
 Each entry has `provider`, `route`, `route_key`, `definition_sha256`,
 `credential_source` (`keychain`, `environment` or `none`),
-`expires_at` (UTC RFC 3339) and `allow_operations` (a subset of
+`expires_at` (UTC timestamp with seconds and `Z` or `+00:00`) and
+`allow_operations` (a subset of
 `bind`, `discover`, `probe`, `generate`). Reject duplicate routes and
 unknown fields. Use the exact digests from a local preview. Route, definition
-and policy digests are bound on admission. The host rechecks operation,
-expiry and policy revision before dispatch. A missing or changed policy
+and policy digests are bound on admission. On each approval attempt, the CLI
+reads the policy and checks its exact digest after acquiring the SQLite write
+lock. Lock retries yield to cancellation. Approval uses an initialized registry
+so permission changes and migrations stay outside the approval transaction.
+The writer verifies the [local registry permissions](database-schema.md#encryption-at-rest)
+before opening and under the write lock. The host rechecks operation, expiry
+and policy revision before dispatch.
+A missing or changed policy
 causes a local refusal until re-admitted. Interactive approvals and existing
 built-in defaults do not require a headless policy file.
+
+For an intranet HTTPS route, add `intranet_addresses` to its operator policy
+entry. Supply 1–16 distinct RFC 1918 IPv4 or unique-local IPv6 literals.
+Every DNS answer must be in that set. The transport dials an admitted address
+and verifies TLS for the reviewed hostname. Changing the address set requires
+reviewing the new policy digest. Exact loopback continues to use its own route
+permission and a literal `127.0.0.1` or `[::1]` API base.
+
+For a named local route, copy `routeKey` and `definitionSha256` returned by
+`relavium provider explain example-ai --route local --json` into a private
+TOML file in the operator home. Choose a future UTC expiry.
+
+```toml
+schema_version = 1
+
+[[bindings]]
+provider = "example-ai"
+route = "local"
+route_key = "<routeKey>"
+definition_sha256 = "<definitionSha256>"
+credential_source = "none"
+expires_at = "2030-01-01T00:00:00Z"
+allow_operations = ["bind"]
+```
 
 Provision the environment or keychain outside the workflow and through
 the host's existing credential path. An allow-listed probe operation
@@ -292,15 +514,16 @@ diagnostic before networking.
 | Field | Authority and result |
 |---|---|
 | Route and behavior | Built-in protocol and auth guardrails or the operator-approved definition. A discovered value may suggest a supported setting for review. Unknown required behavior disables that route with a compatibility reason. |
-| Account availability | Explicit provider evidence for that approved credential/route. A complete success can mark a model absent. Timeouts, 401/403, throttles and aborted pagination keep the prior list with a reason. Manual entries and historical references survive discovery. |
+| Account availability | Explicit provider evidence for that approved credential/route. A complete reviewed listing can mark an in-scope model absent. A native omission leaves access unchecked. Timeouts, 401/403, throttles and aborted pagination keep the prior list with a reason. Manual entries and historical references survive discovery. |
 | Capabilities and limits | Resolve operator constraints, organization restrictions, verified probe evidence, bounded provider discovery and signed metadata field by field. Unknown stays unknown. A credible restrictive limit wins for a wire request and a conservative upper bound wins for an estimate. A file or probe cannot promote an unverified feature to an automatic execution grant. |
 | Pricing | Use explicit operator rates with a visible divergence and subject to organization policy, then applicable organization rates, then admitted signed rates for the resolved deployment. A provider's live discovery price may be shown as evidence for reviewed import. Keep all relevant counters, currency, source, observed date and effective date. |
 | Display and lifecycle | Keep operator aliases and visibility above signed information and discovery. Choose a documented earliest retirement when sources disagree. Retired models remain explainable and get a replacement suggestion where evidenced. Switching is an explicit user action. |
 
 The effective view distinguishes selected, available, priced, eligible and verified.
 It includes separate timestamps for signed metadata and account discovery.
-Qualification for the reviewer applies its existing operator-choice and same-provider
-rule against the exact approved route. A workflow, fallback or resume cannot infer
+The [reviewer](../contracts/config-spec.md#reviewer) additionally requires the official
+endpoint of a built-in provider and an eligible operator choice on that
+same provider. A workflow, fallback or resume cannot infer
 a new recipient from a stale alias. Conflicting values and missing data are
 inspectable through the same explanation service used by the GUI projection and CLI.
 
@@ -310,7 +533,7 @@ inspectable through the same explanation service used by the GUI projection and 
 |---|---|
 | Authored workflow or `--agent` | Use the authored provider/model pair, or the next explicit entry under the existing fallback policy. Unavailable entries report the authored location and applicable repair. |
 | Reopen existing chat | Restore the recorded selection, then revalidate against the current admitted route and spending policies. Change it only through a successful reseat. An unavailable saved selection opens the repair flow. |
-| Fresh chat or one-shot | Use an explicit invocation selection first, then an admitted local project default, operator chat default, operator general default, or a key-aware qualified starter. A stale explicit preference presents a repair. Advancing to a different provider is a deliberate choice. |
+| Fresh chat or one-shot | Use an explicit invocation selection first, then the operator’s local project choice, the resolved project/workspace `[chat]` default, the operator’s global preference, or a key-aware starter. A stale explicit preference presents a repair. Advancing to a different provider is a deliberate choice. |
 | Reviewer | Resolve the selected reviewer with the existing same-provider rule and independent route, price and feature eligibility. Where it is unavailable, follow the reviewer entry point's explicit recovery. |
 
 Retain legacy chat flags and operator defaults where they identify one eligible
@@ -318,6 +541,13 @@ pair. Try exact model matches first. A legacy case-insensitive spelling can
 resolve during compatibility only when an exact match is absent and exactly
 one compatible historical id remains. Report the qualified repair on ambiguity.
 An explicit `provider` plus opaque model sends the registered upstream id.
+A valid provider identity in an authored file, default or saved session can
+outlive its connection. Keep the reference readable. Runtime admission needs
+an active route for that identity before reading any route credentials. A
+draft or retained record alone supplies no endpoint, credentials, rates or
+capability verdicts. Built-in setup and vendor environment variable names
+apply only to the built-in adapters.
+
 Visibility, favorites and recent activity affect picker ranking. They cannot
 change an authored or saved selection. Project defaults live in the operator
 preference store under the admitted project identity and are subject to
@@ -349,7 +579,11 @@ at most 12 fractional digits and the meter's accepted range. Limit a rate
 record to 16 tiers, 16 time rules and 12 meters. Bound its intermediate
 integer products to a 256-bit unsigned range and return only checked
 safe integer amounts. Existing USD CLI flags keep their documented
-8-decimal input rule and normalize into this wire representation.
+8-decimal input rule in the built-in pricing store. The
+[reviewed route command](../cli/commands.md#pricing-an-approved-route)
+uses the record below. A valid record alone does not qualify a tariff for
+execution. The CLI’s reviewed text path requires input and output meters
+and does not admit a schedule with a distinct `cache_write_tokens` rate.
 
 ```json
 {
@@ -405,7 +639,7 @@ through governed evidence. [DeepSeek published prices](https://api-docs.deepseek
 |---|---|
 | Qualified price and compatible policy | Reserve in the matching cap unit and record the effective price basis. Release the reservation on provable pre-dispatch abort. Settle with complete usage, or transfer applicable reserved exposure to the uncertain ledger on an unknown outcome. |
 | Missing price or meter, unsupported currency, stale strict view | Refuse when a compatible financial cap or strict policy is in effect. Report the concrete gap. A local draft may still be validated and a read-only account check may be available. |
-| Explicit non-strict, uncapped exception | Permit only an exact provider/model/route invocation grant with max requests, total input/output token allowances and deadline. Decrement before each permitted attempt. One dynamic fallback cannot consume another route's grant. An effect with potential charges remains uncertain without supported evidence. |
+| Authorized uncapped BYOK | Admit an otherwise authorized request on a qualified protocol with the normal credential, model, transport, request-bound and egress checks. The provider's terms govern acceptance. Missing pricing or telemetry and a reported zero balance are observations. Record the attempt and the available usage or cost evidence. A configured financial cap or strict policy still refuses unbounded spending. [ADR-0208](../../decisions/0208-provider-account-limits-govern-uncapped-byok.md) |
 | Verified local, plan or free classification | Use a separately approved class grant and configured operational limits. An expired promotion or an unproven plan moves to missing billing until qualified again. |
 | Credits | Use the matching provider/account/unit cap and durable reservations. USD totals and native credit totals remain separate. Unknown required meters or a mismatched account policy refuse credit egress. A USD-only workflow has no credit allowance. |
 | Outcome unknown after dispatch | Suppress automatic retry and fallback for that attempt. Display the pending or uncertain result. A qualified status request has its own route guard and operation budget. |
@@ -420,6 +654,75 @@ rules govern repricing and continuation.
 
 ## Budget and billing admission
 
+For a reviewed portable model, admission uses the exact provider, model and
+approved route. The supported USD text path checks the price revision before
+setting up the request and under the native connection fence. It reserves
+from the approved context ceiling and the effective output cap or known
+output ceiling. A successful call settles from qualified provider usage.
+Unknown outcomes retain their exposure, and a call that proves it never
+dispatched releases its reservation. See the [database
+schema](database-schema.md) for the durable fields.
+
+The portable text transport bounds the serialized request before DNS and
+credentials. It sends the explicit output cap or a qualified model limit.
+A receipt outside the admitted bounds remains uncertain, and the chain
+stops automatic continuation. A signed withdrawal applies even while its
+new generation's bundle is unavailable.
+
+For native credits, set `credit_cap` in the exact operator binding entry.
+Use the provider id, qualified native unit, decimal scale and
+`max_minor_units`. A workflow supplies the matching
+[`credit_caps` entry](../contracts/workflow-yaml-spec.md#resource-governance-specbudget)
+to narrow this authorization. The transaction enforces both the durable
+account exposure and that run's subset. A provider's credit balance remains
+separate from USD. An operator may set `local_execution = true` in the exact
+`[[models]]` deployment on a keyless loopback route and approve the resulting
+definition revision. The declaration attests that inference executes on the
+device and incurs no upstream charges. Each deployment needs its own declaration,
+including when a loopback API also offers hosted models. A remote `free` or
+`plan` route also needs the matching `non_metered_billing` in the operator binding. A reviewed
+zero-rate basis can settle the charge at zero while the original missing
+or partial provider usage remains visible. A reported quantity above the approved
+limits keeps settlement uncertain even when other counters are missing. Input
+aggregates can enforce the input limit without inferring a cache split. Invalid,
+contradictory and interrupted evidence stays uncertain. A complete usage receipt
+is required for metered settlement.
+
+For a reviewed route, a 401, 402, 403 or 404 identifies a refusal and
+guides recovery. The status alone cannot establish whether the service
+charged a dispatched request. Retain unresolved exposure and keep a
+consumed single-use grant closed. A proven pre-dispatch failure releases
+the reservation. See [receipt review](../cli/chat-session.md) before
+starting another billable request.
+
+A meter with a verified zero rate or zero quantity contributes zero across
+a tariff change. All required counters still need evidence. Contiguous
+intervals with the same effective multiplier can span midnight. A gap
+uses the base rate, including a day excluded by the calendar. An interval
+with more than one possible price for a billable quantity requires review.
+
+Authorized uncapped text uses normal deployment admission and records
+unverified cost when a reliable rate is unavailable. Existing
+`unpriced_grant` bindings and their durable records remain readable. A
+configured legacy one-invocation policy retains its own accounting semantics.
+A financial cap, strict pricing or a signed withdrawal still controls
+admission before dispatch. A completed uncapped request with a known tariff
+may return its response when only trustworthy usage fields are absent. The
+route ledger retains the outstanding estimate and reports unverified cost.
+Invalid, contradictory, out-of-bounds and interrupted evidence preserve the
+uncertain outcome. Workflow pending records protect an unfinished vertex from
+redispatch. Inline workflows and delegated workers await the parent ledger's
+acknowledgement before sending a provider-managed request.
+
+A native temperature repair consumes a fresh attempt and admission after a
+qualified rejection. The omission applies only to the repaired request.
+An unverified compatible endpoint's response cannot establish a safe
+repair. A native session rechecks its observed recipient before admitting
+waiting input and again at the physical start. The session retains only a
+private comparison capability. Neither a credential nor a derived account
+identifier belongs in a receipt. External edits that predate the current
+process cannot be detected from a keychain reference alone.
+
 - Normalize USD into Relavium's integer microcents with conservative upward
   rounding for reservation. Pin applicable time, context, modalities, cache and
   output meters, including unknown meter/condition behavior and output caps.
@@ -428,21 +731,19 @@ rules govern repricing and continuation.
   same admitted basis. Unknown counters or incomplete usage remain explicit
   under [ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md).
 - A finite monetary cap or strict policy refuses a route whose required spending
-  cannot be bounded in the applicable unit. For non-strict, otherwise uncapped
-  runs, an operator may grant a narrow one-invocation exception after seeing
-  its limits and estimated exposure. It is bound to the route and operation and
-  enforced with maximum admitted requests and tokens. It never satisfies a
-  currency cap. Headless automation needs an equivalent operator-owned,
-  invocation-specific finite policy or returns actionable failure before egress.
-  Workflow data, fallback and chat mode confer no such grant.
+  cannot be bounded in the applicable unit. Headless automation needs the
+  existing authority for its deployment. With that authority and no financial
+  cap or strict pricing policy, missing pricing or account telemetry leaves
+  ordinary admission available. Workflow data, fallback and chat mode use
+  the deployment authority already granted to their caller.
 - Credit limits are provider/account scoped and use a named unit with a declared
   decimal precision. Reserve the worst-case amount and settle only against
   supported usage with explicit uncertain cost for a possibly billed attempt.
   Use an enforced aggregate cap for concurrent attempts. A credit provider without
-  a verified rate/meter implementation may be listed and diagnosed. Its generation
-  route stays inactive under MVP-9 admission. No USD conversion or free promotion
-  is inferred. Verified free, plan and local billing each carry their distinct
-  evidence and receive an explicit operator grant before use.
+  a verified rate/meter implementation may serve qualified uncapped requests
+  under its own terms. Budgeted credit requests require an enforceable rate and
+  metering. Verified free, plan and local billing each carry their distinct
+  evidence for qualified settlement.
 - Freeze the workflow price view for each run while retaining the actual
   effective time/usage curve for future attempts. Chat may adopt only a
   conservatively higher accepted basis at a turn boundary with a new recorded
@@ -459,9 +760,45 @@ rules govern repricing and continuation.
   effective basis, or a stable reference to retained immutable basis data,
   sufficient for explanation after refresh, deletion and retention. Store no
   credential reference or request content in that audit projection.
-- Route results with unknown completion or billing state fail visibly without
-  automatic repeat or fallback. A protocol-specific status query belongs to an
-  explicit supported operation on the same approved provider.
+- A completed uncapped request may have unverified billing. An ambiguous
+  dispatch outcome remains uncertain without automatic repeat or fallback.
+  A protocol-specific status query uses an explicit supported operation on
+  the same approved provider.
+
+### Provider account observations
+
+Use documented, reviewed read-only endpoints on the approved destination.
+Route and credential guards, DNS and address policy, cancellation and bounded
+response parsing apply. Model output and workflow data have no authority to
+choose account endpoints. Retain normalized values in the provider's native
+unit with their account or route scope and observation time. Only show a reset
+time when the provider reports one. Keep native credit and USD separate unless
+an approved conversion exists. Account values live outside the model catalog.
+
+Scope cached facts to the provider, approved route and current credential
+binding. Credential or approval changes retire the old observation. Display
+age or staleness and offer an explicit refresh. On failure retain the last valid
+observation or show the unavailable state. Keep account reads off the dispatch
+path. A cached zero or exhausted quota is informational. A current provider
+refusal supplies the actionable account outcome. Log only bounded error
+categories and safe facts. Raw account payloads and secrets stay in the host.
+
+### Usage and account outcomes
+
+| Evidence | Display and persistence |
+|---|---|
+| Measured usage | Record the counters the provider actually supplied, with their native quantity and scope. |
+| Catalog-derived estimate | Label the effective rate, calculation basis and estimate independently from collected charges. |
+| Provider-settled charge | Show the verified collected amount in its native unit, including a verified zero. |
+| Unknown or partial | Retain the observed fields and mark the remaining amount or usage unavailable. Each dispatched attempt retains a durable usage identity. Settlement is idempotent. |
+
+Show an informational billing line in connection or usage details when a new
+route or credential has unverified costs. A quota or credit refusal offers an
+account remedy without an automatic retry for that refusal. A temporary
+throttle follows the existing retry policy. Authentication errors direct the
+operator to the credential. A post-dispatch unknown outcome keeps its
+uncertainty and stops automatic repeat or fallback. A reported or cached zero
+balance is an observation for an otherwise permitted request.
 
 ## Protocol and migration evidence
 

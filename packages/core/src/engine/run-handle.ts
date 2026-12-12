@@ -116,9 +116,9 @@ export function createRunHandle(
   /**
    * Handed the stream's closer, so the engine can end the iteration WITHOUT a terminal event.
    *
-   * The one caller is ADR-0079 §5's fenced run: it must not write a terminal (the run belongs to another
-   * process now) but its consumer's `for await` must still complete rather than hang forever. Every other
-   * close is terminal-driven, which is why this is a deliberate escape hatch rather than a general API.
+   * A fenced owner cannot write a terminal (ADR-0079 §5). A detached leg
+   * also closes locally while the run stays parked, including after recovery
+   * of accepted jobs alongside an unresolved generation (ADR-0211).
    */
   onCloser: (close: () => void) => void = () => undefined,
   /**

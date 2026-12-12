@@ -1,19 +1,37 @@
-import { buildRunPlan, type WorkflowDefinition } from '@relavium/core';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import type { Db } from '@relavium/db';
+import { qualifiesForUsdChatCap, type ReviewedModelPrice } from '../providers/route-spending.js';
+import {
+  buildRunPlan,
+  type RunPlan,
+  type ModelPlanResolver,
+  type WorkflowDefinition,
+  type WorkflowIssue,
+} from '@relavium/core';
 import type { EgressWorkOptions, ProviderStore } from '@relavium/db';
 import {
   createCustomOpenAiProvider,
   defaultProviders,
   InvalidBaseUrlError,
-  modelAccepts,
   isRetryable,
   type EndpointKind,
   LlmProviderError,
   type LlmProvider,
   type LlmRequest,
+  type BuiltInProviderId,
   type ProviderId,
 } from '@relavium/llm';
-import type { Agent } from '@relavium/shared';
+import {
+  isBuiltInLlmProviderId,
+  modelPlanEntries,
+  workflowPrimaryAttempts,
+  type Agent,
+} from '@relavium/shared';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
+import { nativeToolRestriction } from './native-tool-availability.js';
+import { nativeCatalogProvider } from './native-catalog.js';
+import { isModelOccurrence } from './model-plan.js';
 import { CliError } from '../process/errors.js';
 import type { Surface } from '../render/surface.js';
 import { keyLabel, keyToken, LEGEND_SEPARATOR } from '../render/tui/legend.js';
@@ -28,6 +46,11 @@ import {
   type StandardEnvKeyPolicy,
 } from './standard-env-policy.js';
 import { createValidatedFetch, type FetchLike } from './validated-fetch.js';
+import {
+  createReviewedModelResolver,
+  type ReviewedModelResolverOptions,
+  type ReviewedRouteInspection,
+} from '../providers/reviewed-model-resolver.js';
 
 /**
  * The CLI's provider seam (ADR-0038 host-injected resolution). `resolveProvider` returns the keyless
@@ -40,9 +63,77 @@ import { createValidatedFetch, type FetchLike } from './validated-fetch.js';
  * an **optional** source so tests / the harness stay keychain-free (env-only) while production injects the
  * real `@napi-rs/keyring` store.
  */
+export function reviewedModelSatisfiesChatCap(
+  providers: ProviderResolver,
+  deployment: ReviewedModelDeployment | undefined,
+): boolean {
+  return (
+    deployment === undefined || qualifiesForUsdChatCap(providers.inspectModelPrice?.(deployment))
+  );
+}
+
 export interface ProviderResolver {
-  readonly resolveProvider: (id: ProviderId) => LlmProvider | undefined;
-  readonly keyFor: (id: ProviderId) => string;
+  /** Only an owner with immutable submission and account evidence may supply this. */
+  readonly bindMediaJobStatus?: NonNullable<
+    import('@relavium/core').AgentRunnerDeps['bindMediaJobStatus']
+  >;
+  /** A reviewed selection is supplied only by the local host for this occurrence. */
+  readonly resolveModelEntry?: (
+    request: Parameters<ModelPlanResolver>[0] & { readonly selected?: ReviewedModelDeployment },
+  ) => LlmProvider | undefined;
+  readonly resolveProvider: (
+    id: ProviderId,
+    model?: string,
+    selected?: ReviewedModelDeployment,
+  ) => LlmProvider | undefined;
+  /** Local route and binding evidence only. The model browser never reads the credential. */
+  readonly inspectReviewedInventory?: ReturnType<
+    typeof createReviewedModelResolver
+  >['inspectInventory'];
+  readonly inspectReviewedRoute?: (
+    id: ProviderId,
+    route: string,
+  ) =>
+    | (ReviewedRouteInspection & {
+        readonly catalogToolQualification?: boolean;
+        readonly modelPrices?: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
+      })
+    | undefined;
+  readonly refreshReviewedModels?: ReturnType<
+    typeof createReviewedModelResolver
+  >['refreshReviewedModels'];
+  readonly inspectReviewedDiscoveryRoute?: (
+    id: ProviderId,
+    route: string,
+  ) => ReviewedRouteInspection | undefined;
+  readonly inspectModelEffort?: (
+    selected: ReviewedModelDeployment,
+  ) => readonly import('@relavium/shared').ReasoningEffort[];
+  readonly inspectModelTools?: (selected: ReviewedModelDeployment) => boolean | undefined;
+  readonly inspectModelPrice?: (
+    selected: ReviewedModelDeployment,
+  ) => ReviewedModelPrice | undefined;
+  readonly inspectModelDeployment?: (
+    id: ProviderId,
+    model: string,
+  ) => ReviewedModelDeployment | undefined;
+  readonly endpointCurrent?: (id: BuiltInProviderId) => boolean;
+  readonly endpointSha256?: (id: BuiltInProviderId) => string | undefined;
+  /** Bind a confirmed choice across asynchronous host teardown and replacement. */
+  readonly captureConnection?: (
+    id: ProviderId,
+    deployment?: ReviewedModelDeployment,
+  ) => (() => boolean) | undefined;
+  /** Process-local witness. The value, key and digest stay inside the resolver. */
+  readonly captureCredential?: (
+    id: BuiltInProviderId,
+    source: ProviderKeySource['kind'],
+  ) => ((key: string) => boolean) | undefined;
+  /** Discovery may sample the selected source in the very same lookup as the credential. */
+  readonly keyFor: (
+    id: ProviderId,
+    observeSource?: (source: ProviderKeySource['kind']) => void,
+  ) => string;
   /** Boolean-only per-lookup resolution; unexpected native faults propagate. */
   readonly hasKey?: (id: ProviderId) => boolean;
   /** Value-free observation. Sample on opening/key changes, never during rendering. */
@@ -65,6 +156,8 @@ export interface ProviderResolver {
   readonly endpointContext?: (id: ProviderId) => string;
   /** Normalized exact official API base captured with the adapter; no custom or credential data. */
   readonly endpointBaseIdentity?: (id: ProviderId) => string | undefined;
+  /** Exact configured API base captured with the current adapter, for private discovery checks. */
+  readonly discoveryBaseUrl?: (id: BuiltInProviderId) => string;
   /**
    * The surface this resolver's diagnostics are written for, so a message built OUTSIDE the resolver (the session pre-flight) names the
    * same remedy `keyFor` does. Absent on a scripting path and on an injected stub, where the shell wording is the right one.
@@ -75,6 +168,7 @@ export interface ProviderResolver {
 /** Both native setup hosts disclose the resolver's pinned recipient, never a fresh registry read. */
 export function providerEndpointContext(resolver: ProviderResolver, id: ProviderId): string {
   if (resolver.endpointContext !== undefined) return resolver.endpointContext(id);
+  if (!isBuiltInLlmProviderId(id)) return 'Endpoint unavailable.';
   // Injected test/embedding resolvers may omit destination metadata. Production always supplies it.
   return resolver.endpointKind?.(id) === 'custom'
     ? 'Configured custom endpoint (origin unavailable).'
@@ -125,14 +219,53 @@ export function providerHasKey(
   }
 }
 
+/** A reviewed deployment owns its own credential check, including qualified no-key routes. */
+export function providerModelAvailable(
+  resolver: ProviderResolver,
+  provider: ProviderId,
+  model: string,
+): boolean {
+  if (isBuiltInLlmProviderId(provider)) return providerHasKey(resolver, provider);
+  const route = resolver.resolveProvider(provider, model);
+  return route?.id === provider && route.supports.streaming;
+}
+
+/** Bind one exact deployment for the session. Other model references retain their own resolution. */
+export function bindSessionModelDeployment(
+  resolver: ProviderResolver,
+  deployment: ReviewedModelDeployment | undefined,
+): ProviderResolver {
+  if (deployment === undefined) return resolver;
+  return {
+    ...resolver,
+    ...(resolver.resolveModelEntry === undefined
+      ? {}
+      : {
+          resolveModelEntry: (request: Parameters<ModelPlanResolver>[0]) =>
+            resolver.resolveModelEntry?.(
+              request.operation !== 'job-status' &&
+                request.entry.index === 0 &&
+                request.entry.provider === deployment.provider &&
+                request.entry.model === deployment.model
+                ? { ...request, selected: deployment }
+                : request,
+            ),
+        }),
+    resolveProvider: (provider, model, selected) =>
+      provider === deployment.provider && model === deployment.model
+        ? resolver.resolveProvider(provider, model, deployment)
+        : resolver.resolveProvider(provider, model, selected),
+  };
+}
+
 const RELAVIUM_PROVIDER_KEY_ENV_VARS = {
   anthropic: 'RELAVIUM_ANTHROPIC_API_KEY',
   openai: 'RELAVIUM_OPENAI_API_KEY',
   gemini: 'RELAVIUM_GEMINI_API_KEY',
   deepseek: 'RELAVIUM_DEEPSEEK_API_KEY',
-} as const satisfies Readonly<Record<ProviderId, string>>;
+} as const satisfies Readonly<Record<BuiltInProviderId, string>>;
 
-type RelaviumKeyEnvName = (typeof RELAVIUM_PROVIDER_KEY_ENV_VARS)[ProviderId];
+type RelaviumKeyEnvName = (typeof RELAVIUM_PROVIDER_KEY_ENV_VARS)[BuiltInProviderId];
 export type ProviderKeySource =
   | { readonly kind: 'keychain'; readonly label: 'OS keychain' }
   | { readonly kind: 'relavium-env'; readonly name: RelaviumKeyEnvName }
@@ -144,7 +277,7 @@ export type KeychainHealth = 'available' | 'unavailable' | 'not-configured' | 'u
 type StandardEnvKeySource = Extract<ProviderKeySource, { readonly kind: 'standard-env' }>;
 export type ProviderKeyAvailability = { readonly keychainHealth: KeychainHealth } & (
   | { readonly status: 'usable'; readonly source: ProviderKeySource }
-  | { readonly status: 'missing' | 'unavailable' }
+  | { readonly status: 'missing' | 'unavailable' | 'repair-required' }
   | {
       readonly status: 'present-standard-not-allowed' | 'ineligible-custom-endpoint';
       readonly source: StandardEnvKeySource;
@@ -167,8 +300,21 @@ export function providerKeyAvailability(
 }
 
 /** The fixed Relavium variable, permitted directly on every endpoint. */
-export function providerKeyEnvVar(id: ProviderId): RelaviumKeyEnvName {
+export function providerKeyEnvVar(id: BuiltInProviderId): RelaviumKeyEnvName {
   return RELAVIUM_PROVIDER_KEY_ENV_VARS[id];
+}
+
+function unavailableProviderRepair(surface: Surface, provider = '<id>'): string {
+  switch (surface) {
+    case 'shell':
+      return `Inspect it with \`relavium provider explain ${provider}\` or choose an available provider.`;
+    case 'home':
+      return 'Choose an available model in /models.';
+    case 'home-chat':
+      return `Return to the Home (${keyToken('Ctrl+C')} twice) and choose an available model in /models.`;
+    case 'standalone-chat':
+      return 'Start Relavium without arguments and choose an available model in /models from the Home.';
+  }
 }
 
 /** Fixed, value-free diagnostics with a remedy reachable in the actual host. */
@@ -177,6 +323,10 @@ export function providerKeyAvailabilityMessage(
   availability: ProviderKeyAvailability,
   surface: Surface = 'shell',
 ): string {
+  if (!isBuiltInLlmProviderId(id)) {
+    const state = surface === 'shell' ? 'no active runtime connection' : 'no active connection';
+    return `This provider has ${state}. ${unavailableProviderRepair(surface)}`;
+  }
   // Where a credential message is read decides its remedy: `home` is the bare Home (`/providers` opens setup); `home-chat` is a chat the Home
   // hosts, which answers `/providers` with a pointer only, so its remedy names the way back; `standalone-chat` is `relavium chat`, which cannot
   // open setup itself (it opens it once, at its start, and only when no provider is usable); `shell` is a script or a plain command.
@@ -198,6 +348,10 @@ export function providerKeyAvailabilityMessage(
       return `${availability.source.name} cannot be used with this provider's custom endpoint — ${remedy}`;
     case 'unavailable':
       return `the OS keychain is unavailable and no usable API key exists for provider '${id}' — ${remedy}`;
+    case 'repair-required':
+      return surface === 'shell'
+        ? `The key change for '${id}' is incomplete. Run \`relavium provider set-key ${id}\` to reconnect.`
+        : `The key change for '${id}' is incomplete. Reconnect from /providers on the Home.`;
     case 'missing':
       return `no API key for provider '${id}' — ${remedy}`;
     case 'usable':
@@ -224,6 +378,8 @@ export function providerRowHint(availability: ProviderKeyAvailability): string {
       return enter('custom endpoint', 'add a key');
     case 'unavailable':
       return enter('the OS keychain is unavailable', 'show options');
+    case 'repair-required':
+      return enter('unfinished key change', 'reconnect');
     case 'missing':
       return enter('no key yet', 'add one');
     case 'usable':
@@ -268,7 +424,7 @@ export interface ProviderMeta {
    * The provider's STARTER model: the ONE starter table of [ADR-0146](../../../../docs/decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)
    * §6 (ruled 2026-11-24: the current family, every entry in the shipped catalogue, priced and a chat model). Every path that picks a model for a
    * provider reads it and no other spelling: the default a first setup and an environment-key consent write, the zero-config chat's model, the
-   * live key check of the setup, `relavium provider test` and the doctor's deep tier (`maxTokens: 1`). A test pins each entry against the
+   * live key check of the setup, `relavium provider test` and the doctor's deep tier. A test pins each entry against the
    * catalogue and greps the sources for a model id written by hand on those paths.
    */
   readonly starterModel: string;
@@ -279,42 +435,16 @@ export interface ProviderMeta {
 }
 
 /**
- * The known providers (each has an `@relavium/llm` adapter). The single home for CLI provider metadata:
- * `displayName`, `baseUrl`, the `starterModel` (the one starter table), and the public `pricingUrl`. Every
- * provider-facing CLI surface is **data-driven off this map + {@link KNOWN_PROVIDER_IDS}** — registering a provider
- * here (plus its `LLM_PROVIDERS` id — see below) lights up every surface with **no per-surface edit**, via one of
- * two access patterns:
- *  - **Iterate `KNOWN_PROVIDER_IDS`** (enumerate every known provider): the first-run onboarding **wizard**
- *    ([onboarding/wizard.ts](../onboarding/wizard.ts)), the `/doctor --deep` key probe, and the `/models` Home
- *    key-gate ([drive-home.tsx](../home/drive-home.tsx)). A provider absent from `KNOWN_PROVIDER_IDS` is simply
- *    invisible / mis-dimmed here (see the {@link KNOWN_PROVIDER_IDS} lock-step note).
- *  - **Validate one supplied id, then index `KNOWN_PROVIDERS[id]`** for its metadata: `relavium provider add` /
- *    `set-key` / `remove-key` / `test`, which accept a single name gated by the WIDER `ProviderIdSchema`
- *    (`z.enum(LLM_PROVIDERS)`) — so an `LLM_PROVIDERS` id absent from `KNOWN_PROVIDERS` would pass validation and
- *    then throw on the `undefined` metadata lookup (the second reason the two lists must stay in lock-step).
- * A new provider's starter model / display name is thus defined once. See the `add-llm-adapter` skill for the
- * end-to-end checklist.
+ * Built-in provider order shared by the legacy commands, onboarding, and the
+ * deep doctor checks. Draft and historical identities use separate resolution.
+ * The lock-step test pins alignment with the built-in factory set.
  */
-/** The provider ids the CLI knows how to validate + onboard (those with a `starterModel`). The const tuple is the
- *  SOURCE OF TRUTH — `satisfies readonly ProviderId[]` validates each is a real `ProviderId` (no cast, no
- *  widening), and {@link KNOWN_PROVIDERS} is keyed on it, so THOSE two cannot drift; the wizard, `provider`, and
- *  `/doctor` probe all iterate it directly.
- *
- *  LOCK-STEP with `LLM_PROVIDERS` (`@relavium/shared` — the canonical closed `ProviderId` enum): the `satisfies`
- *  above only enforces `KNOWN_PROVIDER_IDS ⊆ LLM_PROVIDERS`. The REVERSE is NOT compiler-checked — a provider
- *  added to `LLM_PROVIDERS` (so a live/static `model_catalog` row can exist for it) but MISSING here is silently
- *  mis-dimmed in the Home: the key-probe ([drive-home.tsx](../home/drive-home.tsx)) filters `KNOWN_PROVIDER_IDS`,
- *  so the new provider is never in `keyedProviders`, and `mergeModelCatalog` marks its models `available: false` +
- *  `unavailableReason: 'no-key'` EVEN WITH a stored key (the 2.5.G Step-A latent coupling). The `provider`
- *  commands (`add`/`set-key`/`test`), whose id-validation accepts the wider `LLM_PROVIDERS`, would instead throw on
- *  the `undefined` `KNOWN_PROVIDERS[id]` metadata lookup. A guard test (`providers.test.ts`) pins the two as equal
- *  sets, so a missed registration is a red CI run — not either runtime failure. */
 export const KNOWN_PROVIDER_IDS = [
   'anthropic',
   'openai',
   'gemini',
   'deepseek',
-] as const satisfies readonly ProviderId[];
+] as const satisfies readonly BuiltInProviderId[];
 
 export const KNOWN_PROVIDERS: Record<(typeof KNOWN_PROVIDER_IDS)[number], ProviderMeta> = {
   anthropic: {
@@ -332,13 +462,13 @@ export const KNOWN_PROVIDERS: Record<(typeof KNOWN_PROVIDER_IDS)[number], Provid
   gemini: {
     displayName: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com',
-    starterModel: 'gemini-2.5-flash',
+    starterModel: 'gemini-3.1-flash-lite',
     pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
   },
   deepseek: {
     displayName: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com',
-    starterModel: 'deepseek-v4-flash',
+    starterModel: 'deepseek-flash',
     pricingUrl: 'https://api-docs.deepseek.com/quick_start/pricing',
   },
 };
@@ -347,15 +477,23 @@ export const KNOWN_PROVIDERS: Record<(typeof KNOWN_PROVIDER_IDS)[number], Provid
  *  enough that a stalled provider can never hang `provider test` or `/doctor --deep`. */
 export const VALIDATE_KEY_TIMEOUT_MS = 10_000;
 
+/** Some OpenAI deployments reject a `max_completion_tokens` below this value. */
+const OPENAI_KEY_CHECK_MAX_TOKENS = 16;
+
 /**
- * Why a {@link validateProviderKey} probe ended — so a caller can branch on the CAUSE, not by string-matching
- * `detail` (2.5.G S8 wizard). `'auth'` — the key was rejected (a bad key; retrying with a new key is the remedy);
- * `'network'` — a timeout / transport / overloaded / rate-limit (offline/transient; "continue anyway" is the sane
- * default so an offline first-run isn't blocked); `'other'` — a non-auth request fault or an unexpected throw.
- * Sourced from the seam's own `LlmProviderError.llmError.kind`, never a heuristic — a Relavium classification, not
- * a message; it carries no provider text.
+ * Safe reason for setup. The reason carries no provider text. A generation
+ * probe can fail because of its model, endpoint, or account even with a valid key.
  */
-export type ValidationReason = 'ok' | 'auth' | 'network' | 'other';
+export type ValidationReason =
+  | 'ok'
+  | 'auth'
+  | 'permission'
+  | 'account_limit'
+  | 'test_target'
+  | 'request_rejected'
+  | 'rate_limit'
+  | 'network'
+  | 'other';
 
 /**
  * The outcome of a {@link validateProviderKey} probe — a DISCRIMINATED union so `reason` is pinned to `ok` at the
@@ -371,7 +509,7 @@ export type ProviderKeyValidation =
     };
 
 /**
- * Validate a provider key with a minimal live request (`maxTokens: 1` 'ping'). Returns a RESULT so the caller
+ * Validate a provider key with a bounded live 'ping'. Returns a RESULT so the caller
  * decides whether to throw (`provider test`) or collect it (the `/doctor --deep` probe) — the redaction lives
  * here, in one tested place.
  *
@@ -428,7 +566,10 @@ export async function validateProviderKey(
       const request: LlmRequest = {
         model,
         messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
-        maxTokens: 1,
+        maxTokens:
+          provider.id === 'openai' && provider.customEndpoint === false
+            ? OPENAI_KEY_CHECK_MAX_TOKENS
+            : 1,
         signal: controller.signal,
       };
       await (lifecycle === undefined
@@ -439,8 +580,6 @@ export async function validateProviderKey(
       return {
         ok: false,
         detail: `key test failed — ${failureWords(err, key)}`,
-        // Classify from the seam's own error kind (never a string heuristic): a rejected key is `auth` (retry with
-        // a new key); a timeout/transport/overloaded/rate-limit is `network` (continue-anyway is sane); else `other`.
         reason: classifyValidationFailure(err),
       };
     }
@@ -475,14 +614,34 @@ function failureWords(err: unknown, key: string): string {
   return raw.split(key).join(keyHint(key));
 }
 
-/** Map a probe throw → a {@link ValidationReason}, from the seam's `LlmProviderError.llmError.kind` (never a string
- *  heuristic). A non-`LlmProviderError` is `'other'`. The `'network'` (continue-anyway) bucket IS exactly the seam's
- *  RETRYABLE (transient) set — bound to `isRetryable` so a new transient kind can't drift out of it. No text read. */
+const OPENAI_ACCOUNT_LIMIT_CODES: ReadonlySet<string> = new Set([
+  'insufficient_quota',
+  'credit_balance_exhausted',
+  'organization_usage_limit_exceeded',
+  'organization_spend_limit_exceeded',
+  'project_spend_limit_exceeded',
+  'api_key_spend_limit_exceeded',
+]);
+
+/** Use only normalized status and exact codes. The setup never renders remote error text. */
 function classifyValidationFailure(err: unknown): Exclude<ValidationReason, 'ok'> {
   if (!(err instanceof LlmProviderError)) return 'other';
-  const kind = err.llmError.kind;
-  if (kind === 'auth') return 'auth'; // a rejected key — re-entering is the remedy
-  return isRetryable(kind) ? 'network' : 'other'; // transient (timeout/transport/overloaded/rate_limit) ⇒ network
+  const { code, kind, provider, status } = err.llmError;
+  if (
+    status === 402 ||
+    (status === 429 &&
+      provider === 'openai' &&
+      code !== undefined &&
+      OPENAI_ACCOUNT_LIMIT_CODES.has(code))
+  ) {
+    return 'account_limit';
+  }
+  if (status === 403) return 'permission';
+  if (status === 404 || (status === 400 && code === 'model_not_found')) return 'test_target';
+  if (status === 400) return 'request_rejected';
+  if (kind === 'auth') return 'auth';
+  if (kind === 'rate_limit') return 'rate_limit';
+  return isRetryable(kind) ? 'network' : 'other';
 }
 
 /**
@@ -525,12 +684,249 @@ export function neededProviderIds(
   return [...needed];
 }
 
+interface UnavailableProviderConnection {
+  readonly owner?: string;
+  readonly provider: ProviderId;
+  readonly model: string;
+  readonly fallbackIndex?: number;
+}
+
+/** Check keyless adapter identity without resolving any credential. */
+export function unavailableProviderConnection(
+  agent: Pick<Agent, 'provider' | 'model' | 'fallback_chain'>,
+  resolver: ProviderResolver,
+): UnavailableProviderConnection | undefined {
+  const unavailable = (provider: ProviderId, model: string): boolean =>
+    !isBuiltInLlmProviderId(provider) && resolver.resolveProvider(provider, model)?.id !== provider;
+  if (unavailable(agent.provider, agent.model))
+    return { provider: agent.provider, model: agent.model };
+  for (const [fallbackIndex, fallback] of (agent.fallback_chain ?? []).entries()) {
+    if (unavailable(fallback.provider, fallback.model))
+      return { provider: fallback.provider, model: fallback.model, fallbackIndex };
+  }
+  return undefined;
+}
+
+export function unavailableProviderMessage(
+  connection: UnavailableProviderConnection,
+  surface: Surface | 'resumed-chat',
+  advisory?: string,
+): string {
+  const role = connection.fallbackIndex === undefined ? 'Provider' : 'Fallback provider';
+  const state = `${role} '${connection.provider}' has no active connection.`;
+  const repair =
+    surface === 'resumed-chat'
+      ? 'Open /models, select an available model and choose This chat.'
+      : unavailableProviderRepair(surface, connection.provider);
+  return advisory === undefined ? `${state} ${repair}` : `${state} ${advisory} ${repair}`;
+}
+
+function inspectWorkflowPlan(
+  agent: Agent,
+  node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,
+  resolve: ModelPlanResolver,
+) {
+  const entries = modelPlanEntries(
+    agent,
+    workflowPrimaryAttempts(agent, node),
+    node.model ?? agent.model,
+  );
+  let primary: LlmProvider | undefined;
+  for (const entry of entries) {
+    const adapter = resolve(Object.freeze({ owner: node.id, entries, entry }));
+    if (adapter?.id !== entry.provider)
+      return {
+        unavailable: {
+          owner: node.id,
+          provider: entry.provider,
+          model: entry.model,
+          ...(entry.index === 0 ? {} : { fallbackIndex: entry.index - 1 }),
+        },
+        primary: undefined,
+      };
+    if (entry.index === 0) primary = adapter;
+  }
+  return { unavailable: undefined, primary };
+}
+
+/** Keep one keyless eligibility view for startup and for selective MCP acquisition. */
+export function unavailableWorkflowProviderConnections(
+  definition: WorkflowDefinition,
+  resolver: ProviderResolver,
+): ReadonlyMap<string, UnavailableProviderConnection> {
+  const unavailable = new Map<string, UnavailableProviderConnection>();
+  const bound = new Map<string, Agent>();
+  for (const agent of definition.workflow.agents ?? []) {
+    if ('$ref' in agent) continue;
+    bound.set(agent.id, agent);
+  }
+  for (const node of definition.workflow.nodes) {
+    if (node.type !== 'agent') continue;
+    const agent = bound.get(node.agent_ref);
+    if (agent === undefined) continue;
+    const connection =
+      resolver.resolveModelEntry === undefined
+        ? unavailableProviderConnection({ ...agent, model: node.model ?? agent.model }, resolver)
+        : inspectWorkflowPlan(agent, node, resolver.resolveModelEntry).unavailable;
+    if (connection !== undefined) unavailable.set(node.id, connection);
+  }
+  return unavailable;
+}
+
+export function unavailableWorkflowAgents(
+  definition: WorkflowDefinition,
+  unavailable: ReadonlyMap<string, UnavailableProviderConnection>,
+): ReadonlySet<string> {
+  const blocked = new Set<string>();
+  const usable = new Set<string>();
+  for (const node of definition.workflow.nodes) {
+    if (node.type !== 'agent') continue;
+    (unavailable.has(node.id) ? blocked : usable).add(node.agent_ref);
+  }
+  for (const agent of usable) blocked.delete(agent);
+  return blocked;
+}
+
+interface RequiredConnection {
+  readonly nodeId: string;
+  readonly connection: UnavailableProviderConnection;
+  readonly divergentBranches?: true;
+}
+
+/** Check required portable bindings before credential probes or tool connections. */
+export function assertRequiredProviderConnections(
+  definition: WorkflowDefinition,
+  unavailable: ReadonlyMap<string, UnavailableProviderConnection>,
+  advisories: readonly WorkflowIssue[],
+  surface: Surface,
+): void {
+  if (unavailable.size === 0) return;
+  const blocked = new Map<string, RequiredConnection>();
+  for (const node of definition.workflow.nodes) {
+    if (node.type !== 'agent') continue;
+    const connection = unavailable.get(node.id);
+    if (connection !== undefined) blocked.set(node.id, { nodeId: node.id, connection });
+  }
+  if (blocked.size === 0) return;
+  const required = definition.workflow.nodes.some((node) => node.type === 'condition')
+    ? requiredAcrossBranches(buildRunPlan(definition), blocked)
+    : blocked.values().next().value;
+  if (required === undefined) return;
+
+  const { connection, nodeId } = required;
+  const slot =
+    connection.fallbackIndex === undefined
+      ? 'model'
+      : `fallback_chain[${connection.fallbackIndex}].model`;
+  const field = `node \`${nodeId}\`.${slot}`;
+  const advisory = advisories.find((issue) => issue.field === field)?.message;
+  const explanation =
+    required.divergentBranches === true
+      ? `Every possible branch requires an unavailable provider. One affected node is '${nodeId}'.`
+      : `Node '${nodeId}' cannot run.`;
+  throw new CliError(
+    'invalid_invocation',
+    `${explanation} ${unavailableProviderMessage(connection, surface, advisory)}`,
+  );
+}
+
+/** Carry a proof back through the graph once. All alternatives of a condition
+ * must encounter a disconnected node before the condition becomes blocked. */
+function requiredAcrossBranches(
+  plan: RunPlan,
+  blocked: Map<string, RequiredConnection>,
+): RequiredConnection | undefined {
+  for (const id of plan.order.toReversed()) {
+    const vertex = plan.vertices.get(id);
+    if (vertex === undefined) continue;
+    const config = vertex.config;
+    let required = blocked.get(id);
+    if (config.kind === 'condition') {
+      // An unmatched condition without a default fails; it has no alternate outgoing path.
+      const firstTarget = config.node.default ?? config.node.branches[0]?.target_node;
+      const firstProof = firstTarget === undefined ? undefined : blocked.get(firstTarget);
+      if (firstProof !== undefined) {
+        required = firstProof;
+        for (const branch of config.node.branches) {
+          const proof = blocked.get(branch.target_node);
+          if (proof === undefined) {
+            required = undefined;
+            break;
+          }
+          if (proof.nodeId !== firstProof.nodeId || proof.divergentBranches === true)
+            required = { ...firstProof, divergentBranches: true };
+        }
+      }
+    } else if (required === undefined) {
+      const dependent = vertex.dependents.find((candidate) => blocked.has(candidate));
+      if (dependent !== undefined) required = blocked.get(dependent);
+    }
+    if (required === undefined) continue;
+    if (
+      vertex.dependencies.length === 0 &&
+      !(config.kind === 'agent' && config.resolvedAgent === undefined)
+    )
+      return required;
+    blocked.set(id, required);
+  }
+  return undefined;
+}
+
+/** Keep an unavailable connection fenced until a new host can acquire its complete tool grant. */
+export function retainUnavailableProviders(
+  resolver: ProviderResolver,
+  connections: Iterable<UnavailableProviderConnection>,
+): ProviderResolver {
+  const unavailable = new Set<string>();
+  const ordered = new Set<string>();
+  for (const { owner, provider, model, fallbackIndex } of connections) {
+    if (owner === undefined) unavailable.add(JSON.stringify([provider, model]));
+    else
+      ordered.add(
+        JSON.stringify([
+          owner,
+          fallbackIndex === undefined ? 0 : fallbackIndex + 1,
+          provider,
+          model,
+        ]),
+      );
+  }
+  if (unavailable.size === 0 && ordered.size === 0) return resolver;
+  return {
+    ...resolver,
+    ...(resolver.resolveModelEntry === undefined
+      ? {}
+      : {
+          resolveModelEntry: (request: Parameters<ModelPlanResolver>[0]) =>
+            unavailable.has(JSON.stringify([request.entry.provider, request.entry.model])) ||
+            (request.operation === undefined &&
+              ordered.has(
+                JSON.stringify([
+                  request.owner,
+                  request.entry.index,
+                  request.entry.provider,
+                  request.entry.model,
+                ]),
+              ))
+              ? undefined
+              : resolver.resolveModelEntry?.(request),
+        }),
+    resolveProvider: (provider, model, selected) =>
+      unavailable.has(JSON.stringify([provider, model]))
+        ? undefined
+        : resolver.resolveProvider(provider, model, selected),
+  };
+}
+
 function eligiblePrimaryForKeyProbe(
   agent: Agent,
   node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,
   resolver: ProviderResolver,
 ): boolean {
-  const provider = resolver.resolveProvider(agent.provider);
+  const provider =
+    resolver.resolveModelEntry === undefined
+      ? resolver.resolveProvider(agent.provider, node.model ?? agent.model)
+      : inspectWorkflowPlan(agent, node, resolver.resolveModelEntry).primary;
   if (provider === undefined) return false;
   // The shared capability gate always admits text-only output. An unknown model
   // or custom endpoint can still dispatch it and needs its primary credential.
@@ -538,9 +934,12 @@ function eligiblePrimaryForKeyProbe(
   if (
     tools.length > 0 &&
     (!provider.supports.tools ||
-      !modelAccepts(node.model ?? agent.model, 'toolCall', {
-        catalogAuthoritative: resolver.endpointKind?.(agent.provider) !== 'custom',
-      }))
+      nativeToolRestriction(
+        agent.provider,
+        node.model ?? agent.model,
+        provider.officialProtocol,
+        resolver.endpointKind?.(agent.provider) !== 'custom',
+      ) !== undefined)
   )
     return false;
   // Output media capability is also evaluated by the runtime adapter and catalog.
@@ -589,13 +988,14 @@ function conditionAlwaysSelects(
 export interface ProviderResolverOptions {
   /** The provider registry — a row carrying a CUSTOM `base_url` (≠ the known default) rebinds its provider's
    *  adapter to a validated per-provider endpoint (2.5.G S9, ADR-0065 §3–4). Absent ⇒ default endpoints only. */
-  readonly providerStore?: Pick<ProviderStore, 'list'>;
+  readonly providerStore?: Pick<ProviderStore, 'list'> & Partial<Pick<ProviderStore, 'get'>>;
   /** The SSRF-validated `fetch` custom endpoints egress through — injectable so a test drives a fake `EgressDeps`.
    *  Default: {@link createValidatedFetch} over Node's real DNS + pinned-HTTPS connect. */
   readonly validatedFetch?: FetchLike;
   /** Absent on scripting paths: eligible standard variables are used directly. Interactive hosts share one policy. */
   readonly standardEnvPolicy?: Pick<StandardEnvKeyPolicy, 'allows'>;
   readonly credentialSurface?: Surface;
+  readonly reviewedRoutes?: Omit<ReviewedModelResolverOptions, 'env'>;
 }
 
 export function createProviderResolver(
@@ -603,26 +1003,65 @@ export function createProviderResolver(
   keychain?: KeychainStore,
   options: ProviderResolverOptions = {},
 ): ProviderResolver {
+  const reviewed =
+    options.reviewedRoutes === undefined
+      ? undefined
+      : createReviewedModelResolver({ ...options.reviewedRoutes, env });
   // Keyless adapters built once and reused; the key is injected per call via `keyFor`. The default provider→adapter
   // mapping lives in the seam package (`@relavium/llm`); a stored CUSTOM `base_url` (ADR-0065 §3) rebinds its
   // provider's adapter to a validated per-provider endpoint here.
-  const adapters: Record<ProviderId, LlmProvider> = { ...defaultProviders() };
-  const officialContext = (id: ProviderId): string =>
+  const adapters: Record<BuiltInProviderId, LlmProvider> = { ...defaultProviders() };
+  const officialContext = (id: BuiltInProviderId): string =>
     `Official endpoint: ${new URL(KNOWN_PROVIDERS[id].baseUrl).origin}`;
-  const endpointContexts: Record<ProviderId, string> = {
+  const endpointContexts: Record<BuiltInProviderId, string> = {
     anthropic: officialContext('anthropic'),
     openai: officialContext('openai'),
     gemini: officialContext('gemini'),
     deepseek: officialContext('deepseek'),
   };
   // Endpoint identity comes from the same adapter factory that lowers the wire cap (ADR-0101).
-  const endpointBases: Record<ProviderId, string | undefined> = {
+  const endpointBases: Record<BuiltInProviderId, string | undefined> = {
     anthropic: KNOWN_PROVIDERS.anthropic.baseUrl,
     openai: KNOWN_PROVIDERS.openai.baseUrl,
     gemini: KNOWN_PROVIDERS.gemini.baseUrl,
     deepseek: KNOWN_PROVIDERS.deepseek.baseUrl,
   };
-  applyCustomEndpoints(adapters, options, endpointContexts, endpointBases);
+  const discoveryBases: Partial<Record<BuiltInProviderId, string>> = {};
+  const storedProviders = options.providerStore?.list() ?? [];
+  const configuredRows = new Map(storedProviders.map((row) => [row.name, row]));
+  applyCustomEndpoints(
+    adapters,
+    options,
+    storedProviders,
+    endpointContexts,
+    endpointBases,
+    discoveryBases,
+  );
+  const endpointCurrent = (id: BuiltInProviderId): boolean => {
+    if ((id !== 'openai' && id !== 'deepseek') || options.providerStore?.get === undefined)
+      return true;
+    // A registration can be edited in place. Bind custody to the destination
+    // captured at adapter construction, including its API path.
+    const original = configuredRows.get(id);
+    const current = options.providerStore.get(id);
+    const official = KNOWN_PROVIDERS[id].baseUrl;
+    const originalBase = original?.baseUrl ?? official;
+    const currentBase = current?.baseUrl ?? official;
+    return (
+      originalBase === currentBase && (original?.id === current?.id || originalBase === official)
+    );
+  };
+  const registration = (id: BuiltInProviderId) =>
+    options.providerStore?.get === undefined
+      ? configuredRows.get(id)
+      : options.providerStore.get(id);
+  const interrupted = (id: BuiltInProviderId) => {
+    const row = registration(id);
+    return (
+      row?.nativeBindingPending === true ||
+      (row?.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision === 0)
+    );
+  };
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
   const resolveKey = (
@@ -631,6 +1070,12 @@ export function createProviderResolver(
     readonly key?: string;
     readonly observation: ProviderKeyAvailability;
   } => {
+    if (!isBuiltInLlmProviderId(id) || !endpointCurrent(id)) {
+      return { observation: { status: 'missing', keychainHealth: 'unknown' } };
+    }
+    // No environment fallback may disguise a pending OS key replacement.
+    if (interrupted(id))
+      return { observation: { status: 'repair-required', keychainHealth: 'unknown' } };
     let keychainHealth: KeychainHealth = keychain === undefined ? 'not-configured' : 'available';
     if (keychain !== undefined) {
       let fromKeychain: string | null = null;
@@ -641,6 +1086,8 @@ export function createProviderResolver(
         if (!(err instanceof KeychainUnavailableError)) throw err;
         keychainHealth = 'unavailable';
       }
+      if (!endpointCurrent(id)) return { observation: { status: 'missing', keychainHealth } };
+      if (interrupted(id)) return { observation: { status: 'repair-required', keychainHealth } };
       if (fromKeychain !== null && fromKeychain !== '') {
         return {
           key: fromKeychain,
@@ -686,12 +1133,170 @@ export function createProviderResolver(
       },
     };
   };
+  // Capture one binding per resolved plan. A reseat can acquire a fresh revision, while
+  // an existing tool interaction must never silently acquire the replacement account.
+  const bound = new Map<BuiltInProviderId, LlmProvider>();
+  const salt = randomBytes(32);
+  const fingerprint = (source: ProviderKeySource['kind'], key: string) =>
+    createHmac('sha256', salt).update(source).update('\0').update(key).digest('hex');
+  const matches = (source: ProviderKeySource['kind'], proof: string) => (key: string) =>
+    fingerprint(source, key) === proof;
+  const binding = (id: BuiltInProviderId) => {
+    const row = registration(id);
+    return {
+      identity: JSON.stringify([
+        id,
+        row?.id,
+        row?.nativeBindingRevision,
+        row?.nativeBindingPending,
+        row?.isActive,
+      ]),
+      active:
+        row?.isActive !== false &&
+        row?.nativeBindingPending !== true &&
+        (row?.apiKeyKeychainRef === undefined ||
+          (row.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision !== 0)),
+    };
+  };
+  // A fresh adapter (for example an auxiliary call after reconfiguration)
+  // still belongs to the original session and cannot establish a new account.
+  const sessions = new Map<BuiltInProviderId, WeakMap<object, string>>();
+  const resolveNative = (id: BuiltInProviderId): LlmProvider => {
+    const { identity: attemptBinding, active } = binding(id);
+    const previous = bound.get(id);
+    if (previous?.attemptBinding === attemptBinding) return previous;
+    const observed = sessions.get(id) ?? new WeakMap<object, string>();
+    sessions.set(id, observed);
+    const recipient = (source: ProviderKeySource['kind'], key: string) =>
+      JSON.stringify([attemptBinding, fingerprint(source, key)]);
+    const adapter: LlmProvider = {
+      ...adapters[id],
+      attemptBinding,
+      recipientCurrent: (lifetime) => {
+        const before = observed.get(lifetime);
+        if (before === undefined) return true;
+        const current = binding(id);
+        if (!current.active || current.identity !== attemptBinding) return false;
+        const live = resolveKey(id);
+        return (
+          live.observation.status === 'usable' &&
+          live.key !== undefined &&
+          recipient(live.observation.source.kind, live.key) === before
+        );
+      },
+      credentialCurrent: (key, lifetime) => {
+        const live = resolveKey(id);
+        if (!active || live.key !== key || live.observation.status !== 'usable') return false;
+        const current = binding(id);
+        if (!current.active || current.identity !== attemptBinding) return false;
+        if (lifetime !== undefined) {
+          // Unpublished environment changes and external OS edits do not advance the DB revision.
+          // A weak, process-private comparison never enters adapter metadata or diagnostics.
+          const identity = recipient(live.observation.source.kind, key);
+          const before = observed.get(lifetime);
+          if (before !== undefined && before !== identity) return false;
+          observed.set(lifetime, identity);
+        }
+        return true;
+      },
+    };
+    bound.set(id, adapter);
+    return adapter;
+  };
+  const resolveProvider: ProviderResolver['resolveProvider'] = (id, model, selected) => {
+    if (!isBuiltInLlmProviderId(id)) return reviewed?.(id, model, selected);
+    // A named route is never an instruction to use the built-in default.
+    return selected === undefined
+      ? nativeCatalogProvider(options.reviewedRoutes?.home, id, model, () => resolveNative(id))
+      : undefined;
+  };
   return {
-    resolveProvider: (id) => adapters[id],
-    endpointKind: (id) => (adapters[id].customEndpoint === true ? 'custom' : 'official'),
-    endpointContext: (id) => endpointContexts[id],
-    endpointBaseIdentity: (id) => endpointBases[id],
-    keyFor: (id) => {
+    endpointCurrent,
+    endpointSha256: (id) => {
+      if (!endpointCurrent(id)) return undefined;
+      const base = discoveryBases[id] ?? endpointBases[id];
+      return base === undefined
+        ? undefined
+        : createHash('sha256').update(new URL(base).href).digest('hex');
+    },
+    resolveProvider,
+    resolveModelEntry: (request) => {
+      if (!isModelOccurrence(request)) return undefined;
+      const { provider, model } = request.entry;
+      if (isBuiltInLlmProviderId(provider) && !endpointCurrent(provider)) return undefined;
+      return resolveProvider(provider, model, request.selected);
+    },
+    ...(reviewed === undefined
+      ? {}
+      : {
+          inspectReviewedRoute: reviewed.inspectRoute,
+          inspectReviewedInventory: reviewed.inspectInventory,
+          inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
+          refreshReviewedModels: reviewed.refreshReviewedModels,
+          inspectModelPrice: reviewed.inspectPrice,
+          inspectModelEffort: reviewed.inspectEffort,
+          inspectModelTools: reviewed.inspectTools,
+          inspectModelDeployment: reviewed.inspectModel,
+        }),
+    endpointKind: (id) =>
+      !isBuiltInLlmProviderId(id) || adapters[id].customEndpoint === true ? 'custom' : 'official',
+    endpointContext: (id) =>
+      isBuiltInLlmProviderId(id) ? endpointContexts[id] : 'Endpoint unavailable.',
+    endpointBaseIdentity: (id) => (isBuiltInLlmProviderId(id) ? endpointBases[id] : undefined),
+    discoveryBaseUrl: (id) => discoveryBases[id] ?? KNOWN_PROVIDERS[id].baseUrl,
+    captureConnection: (id, deployment) => {
+      const read = () => {
+        if (isBuiltInLlmProviderId(id)) {
+          if (deployment !== undefined) return undefined;
+          const live = resolveKey(id);
+          const current = binding(id);
+          if (!current.active || live.key === undefined || live.observation.status !== 'usable')
+            return undefined;
+          return JSON.stringify([
+            current.identity,
+            fingerprint(live.observation.source.kind, live.key),
+          ]);
+        }
+        if (deployment === undefined || deployment.provider !== id) return undefined;
+        const current = reviewed?.inspectRoute(id, deployment.route);
+        if (current?.routeKey !== deployment.routeKey) return undefined;
+        return JSON.stringify([
+          current.providerUuid,
+          current.routeId,
+          current.routeKey,
+          current.definitionSha256,
+          current.draftRevision,
+          current.approvalRevision,
+          current.bindingRevision,
+        ]);
+      };
+      const expected = read();
+      if (expected === undefined) return undefined;
+      return () => {
+        try {
+          return read() === expected;
+        } catch {
+          return false;
+        }
+      };
+    },
+    captureCredential: (id, source) => {
+      const live = resolveKey(id);
+      if (
+        live.observation.status !== 'usable' ||
+        live.observation.source.kind !== source ||
+        live.key === undefined
+      )
+        return undefined;
+      return matches(source, fingerprint(source, live.key));
+    },
+    keyFor: (id, observeSource) => {
+      if (isBuiltInLlmProviderId(id) && !endpointCurrent(id))
+        throw new CliError(
+          'invalid_invocation',
+          'This provider address changed. Reopen Relavium before using it.',
+        );
+      if (reviewed !== undefined && !isBuiltInLlmProviderId(id)) return '';
       const result = resolveKey(id);
       if (result.key === undefined) {
         throw new CliError(
@@ -699,6 +1304,7 @@ export function createProviderResolver(
           providerKeyAvailabilityMessage(id, result.observation, options.credentialSurface),
         );
       }
+      if (result.observation.status === 'usable') observeSource?.(result.observation.source.kind);
       return result.key;
     },
     hasKey: (id) => resolveKey(id).key !== undefined,
@@ -706,6 +1312,37 @@ export function createProviderResolver(
     ...(options.credentialSurface === undefined
       ? {}
       : { credentialSurface: options.credentialSurface }),
+  };
+}
+
+/** A confirmed recipient must survive a rebuild and the asynchronous wait
+ * for a credential. Reviewed routes enforce their own scoped spend check. */
+export function retainConnection(
+  resolver: ProviderResolver,
+  id: ProviderId,
+  current: () => boolean,
+): ProviderResolver {
+  const guard = (provider: LlmProvider | undefined): LlmProvider | undefined => {
+    if (provider?.id !== id) return provider;
+    if (!current()) return undefined;
+    if (!isBuiltInLlmProviderId(id)) return provider;
+    return {
+      ...provider,
+      credentialCurrent: (key, lifetime) =>
+        current() && provider.credentialCurrent?.(key, lifetime) !== false,
+      recipientCurrent: (lifetime) => current() && provider.recipientCurrent?.(lifetime) !== false,
+    };
+  };
+  return {
+    ...resolver,
+    resolveProvider: (provider, model, selected) =>
+      guard(resolver.resolveProvider(provider, model, selected)),
+    ...(resolver.resolveModelEntry === undefined
+      ? {}
+      : {
+          resolveModelEntry: (intent: Parameters<ModelPlanResolver>[0]) =>
+            guard(resolver.resolveModelEntry?.(intent)),
+        }),
   };
 }
 
@@ -723,33 +1360,41 @@ type StoredProviderRow = ReturnType<ProviderStore['list']>[number];
  * the defensive net for a pre-S9 / tampered row.
  */
 function applyCustomEndpoints(
-  adapters: Record<ProviderId, LlmProvider>,
+  adapters: Record<BuiltInProviderId, LlmProvider>,
   options: ProviderResolverOptions,
-  endpointContexts: Record<ProviderId, string>,
-  endpointBases: Record<ProviderId, string | undefined>,
+  storedProviders: readonly StoredProviderRow[],
+  endpointContexts: Record<BuiltInProviderId, string>,
+  endpointBases: Record<BuiltInProviderId, string | undefined>,
+  discoveryBases: Partial<Record<BuiltInProviderId, string>>,
 ): void {
-  const store = options.providerStore;
-  if (store === undefined) return; // no registry ⇒ default endpoints only (the pre-S9 behavior)
   // Built lazily, ONCE, and only if a row actually needs it — memoized in this closure so a row-level helper can
   // reuse the same validated fetch without each row rebuilding it.
   let validatedFetch: FetchLike | undefined;
   const getValidatedFetch = (): FetchLike =>
     (validatedFetch ??= options.validatedFetch ?? createValidatedFetch());
-  for (const row of store.list()) {
-    applyCustomEndpointForRow(row, adapters, getValidatedFetch, endpointContexts, endpointBases);
+  for (const row of storedProviders) {
+    applyCustomEndpointForRow(
+      row,
+      adapters,
+      getValidatedFetch,
+      endpointContexts,
+      endpointBases,
+      discoveryBases,
+    );
   }
 }
 
 /** Rebind ONE stored row to a custom OpenAI-compatible adapter, or leave the default adapter standing. */
 function applyCustomEndpointForRow(
   row: StoredProviderRow,
-  adapters: Record<ProviderId, LlmProvider>,
+  adapters: Record<BuiltInProviderId, LlmProvider>,
   getValidatedFetch: () => FetchLike,
-  endpointContexts: Record<ProviderId, string>,
-  endpointBases: Record<ProviderId, string | undefined>,
+  endpointContexts: Record<BuiltInProviderId, string>,
+  endpointBases: Record<BuiltInProviderId, string | undefined>,
+  discoveryBases: Partial<Record<BuiltInProviderId, string>>,
 ): void {
   const id = KNOWN_PROVIDER_IDS.find((known) => known === row.name);
-  if (id === undefined) return; // a non-enum name (provider add enforces the closed enum) — ignore
+  if (id === undefined) return; // this lane only owns legacy built-in connections
   const baseURL = row.baseUrl;
   if (baseURL === KNOWN_PROVIDERS[id].baseUrl) return; // the default endpoint — keep the default adapter
   if (id !== 'openai' && id !== 'deepseek') return; // custom base_url is openai-compatible only this round (§3)
@@ -760,6 +1405,7 @@ function applyCustomEndpointForRow(
       fetch: getValidatedFetch(),
     });
     endpointBases[id] = officialBaseIdentity(id, baseURL);
+    discoveryBases[id] = baseURL;
     // Use the exact construction input, after the factory's admission/classification. Keeping this
     // private snapshot beside the adapter prevents a concurrent registry edit from changing its card.
     endpointContexts[id] =
@@ -783,7 +1429,7 @@ function applyCustomEndpointForRow(
 }
 
 /** Only an exact, credential-free official API base is a profile identity. */
-function officialBaseIdentity(id: ProviderId, effectiveBase: string): string | undefined {
+function officialBaseIdentity(id: BuiltInProviderId, effectiveBase: string): string | undefined {
   if (/[?#]/u.test(effectiveBase)) return undefined;
   const effective = new URL(effectiveBase);
   if (effective.username || effective.password || effective.search || effective.hash)

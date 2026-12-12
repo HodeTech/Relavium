@@ -420,8 +420,8 @@ describe('command teardown preserves primary outcomes (#22)', () => {
           settled = true;
         },
       );
-      await vi.waitFor(() => expect(joined).toBe(true));
-      await vi.waitFor(() => expect(control.registry.observations.exitCode()).toBe(9));
+      await expect.poll(() => joined).toBe(true);
+      await expect.poll(() => control.registry.observations.exitCode()).toBe(9);
       expect(settled, 'AGENT_CLEANUP_REFUSAL_RETAINS_OWNERSHIP').toBe(false);
       if (verdictFails) {
         expect(close).not.toHaveBeenCalled();

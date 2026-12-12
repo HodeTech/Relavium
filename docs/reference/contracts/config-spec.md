@@ -105,11 +105,11 @@ checks are security requirements rather than legacy compatibility behavior.
 |---|---|---|
 | Operator global `[preferences]` | `first_run_setup_skipped` | Boolean; `true` is the only value the CLI writes; absent means the setup has not been skipped |
 
-- **What it records.** That the person left the Home's automatic first-run provider setup with a skip: `Esc` on
-  the popup's first step, or `Skip setup` after a failed key check. It holds nothing the person typed. While it
-  is `true` the Home does not open the setup by itself (`apps/cli/src/home/drive-home.tsx`,
-  `mayOfferFirstRunSetup`); `/providers` and `Enter` on a keyless Home still open it at any time. Absent, the
-  setup offers itself while no provider key is usable.
+- **What it records.** The operator skipped automatic first-run provider setup.
+  It holds nothing the person typed. A remembered skip suppresses automatic
+  setup. Open `/providers` from Home to connect later. Without a remembered
+  skip, Home offers setup when there is no usable connection. A reviewed
+  keyless local connection counts. See [Home](../cli/home.md).
 - **Who writes it.** One closed setter (`prepareFirstRunSetupSkipped`, `apps/cli/src/config/write.ts`) that sets
   this key to `true` and nothing else, with every guarantee of the shared writer (final-component symlink
   refusal, schema round-trip, `0600`, atomic rename). It writes **only when no global config file exists yet**:
@@ -203,26 +203,16 @@ MCP server registrations **union** across layers rather than following this prec
 update_channel = "stable"          # stable | beta
 
 [catalog]
-# Refresh the model catalog (price, ceilings, reasoning tiers) from models.dev automatically.
-# DEFAULT false — and the default is the design (ADR-0071 §4).
-#
-# Relavium SHIPS a generated models.dev snapshot: a fresh install with no network prices every model
-# it ships, offline, and contacts nobody. A local-first tool that reaches out to a third party by
-# default violates its own spirit even when the payload is innocuous, so the standing egress is
-# opt-in. `relavium models refresh` fetches regardless — a command the user typed IS consent, and
-# that is what makes default-OFF a livable default rather than a dead end.
-#
-# `true` ⇒ a bare `relavium models` refreshes the catalog first (a failure is silent; the snapshot
-# still answers). The refresh is ADDITIVE ONLY: it may add models and enrich thin ones, and it can
-# never leave a model less priced than the shipped snapshot did.
+# Opt in to a models.dev metadata refresh when listing models.
+# The shipped snapshot is available offline. Missing rates stay unknown.
 auto_refresh = false
 
 [preferences]
 default_mode = "ask"               # ask | plan | accept-edits | auto; only this operator-owned layer may select auto.
 default_mode_hint_shown = false     # Acknowledged only after the starting-mode hint was visibly delivered.
-first_run_setup_skipped = true      # ADR-0146 §6 (MVP-11 unit 6): the person skipped the Home's first-run provider setup, so the Home no longer opens it by itself. Operator-owned and global-only; `true` is the only value the CLI writes, and only when NO global config file exists yet — see "Remembered first-run skip" below. Absent ⇒ the first run offers itself while no provider key is usable.
+first_run_setup_skipped = true      # ADR-0146 §6 (MVP-11 unit 6): the person skipped the Home's first-run provider setup, so the Home no longer opens it by itself. Operator-owned and global-only; `true` is the only value the CLI writes, and only when NO global config file exists yet — see "Remembered first-run skip" below. Absent ⇒ offer setup while no connection is usable.
 default_model = "claude-sonnet-4-6"
-default_provider = "anthropic"     # ADR-0059: the provider serving default_model — anthropic | openai | gemini | deepseek. Persisted by the /models picker + the onboarding wizard at pick time (authoritative there — the live model list is per-provider), so the next chat resolves the provider WITHOUT id inference. Load-bearing for a live-discovered id whose spelling the prefix map cannot place (e.g. chatgpt-4o-latest). Absent ⇒ inference from the id (catalog first, then prefix).
+default_provider = "anthropic"     # Provider paired with this default_model. Set it explicitly for ambiguous model IDs.
 reasoning_effort = "medium"        # ADR-0066 §6: the GLOBAL default reasoning-effort tier — off | low | medium | high | max; the fallback BELOW any [chat].reasoning_effort. Written by the /models picker's effort sub-step. Absent ⇒ no reasoning control (the provider default).
 theme = "dark"
 alt_screen = true                  # ADR-0068 §e (2.6.F): the full-screen alternate-screen renderer for the bare Home + `relavium chat`. Since Step 4b-3 the DEFAULT is ON — a TTY opens full-screen — so this key is the durable OPT-OUT: `false` keeps the byte-identical INLINE renderer (native scrollback + the emulator's own a11y — the screen-reader fallback), `true` forces it on. The `--no-alt-screen` flag is the per-invocation opt-out and overrides this key; a non-TTY / `--json` / CI path always renders inline regardless. Absent ⇒ the phase default (alt-ON since 4b-3 — ADR-0068 §b).
@@ -251,9 +241,10 @@ command = "npx -y @modelcontextprotocol/server-filesystem"
 args = ["--root", "~/projects"]
 autostart = true                   # accepted, reserved for a future always-on pool — NOT acted on in 2.R (a server connects on demand)
 # url = "https://host/mcp"         # for transport = http (Streamable HTTP); a `websocket` server uses wss://
-# env = { TOKEN = "{{secrets.github_token}}" }   # stdio only — resolved from the isolated mcp-secret:* keychain, injected into the spawned child; rejected on a network transport (header-auth is a follow-up)
+# env = { TOKEN = "{{secrets.github_token}}" }   # stdio only — resolved from the isolated mcp-secret:* keychain, injected into the spawned child; rejected on a network transport (network Bearer uses the MVP-9 auth reference below)
 # allow_local_endpoint = true      # opt into a private/loopback url (network transports only, ADR-0053 §3)
 # connect_timeout_ms = 180000      # raise this server's connect deadline (any transport; max 600000, ADR-0088 §1.4)
+# auth = { mode = "bearer", secret = "docs-access" }  # MVP-9, reviewed public HTTPS binding only
 ```
 
 A `transport = "http"` / `"websocket"` registration requires a `url` (`http(s)` for `http`, `ws(s)` for
@@ -287,10 +278,13 @@ A config file is committed to a repository; a grant is not.
 > **Writing the global config** ([ADR-0063](../../decisions/0063-cli-config-write-contract.md)). Config is
 > hand-edited and git-committable. The CLI can persist selected operator defaults. The
 > [`/settings` popup](../cli/settings.md) edits its supported operator preferences one row at a time.
-> `/models` and the 2.5.G onboarding wizard set **`[preferences].default_model`** and (ADR-0059) its
-> **`default_provider`** in one atomic write, and (ADR-0066 §6) the `/models` picker's **effort sub-step**
-> additionally sets **`[preferences].reasoning_effort`** for a reasoning model — **only** those three `[preferences]`
-> keys for model/effort selection. MVP-2's operator-state writers are implemented
+> **New chats** in [`/models`](../cli/provider-and-model-management.md#model-picker-and-preferences)
+> and `models default --scope user` save `[preferences].default_model` and
+> `default_provider` together. First-run setup can save a starter when
+> no default exists. The picker can also save `reasoning_effort`.
+> Reviewed models include `[preferences.default_model_deployment]`.
+> Selecting a built-in model clears that table.
+> MVP-2's operator-state writers are implemented
 > and accepted on `development`; they separately admit only `standard_env_key_consent` and
 > `keychain_unavailable_acknowledged`, under the contract below. MVP-3 separately
 > admits `default_mode` and the true-only `default_mode_hint_shown` through closed
@@ -312,6 +306,55 @@ A config file is committed to a repository; a grant is not.
 > unchanged; no post-rename failure is described as rollback. Two documented tradeoffs: re-serialization
 > **drops comments and key ordering** in `config.toml` (the global file is a preference store, not a
 > hand-curated artifact — project/workspace files are never written by the tool); [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) checks the exact source revision before staging and again immediately before rename. Observed conflicts refuse the write. An independent writer can still change the file between the comparison and rename.
+
+### Reviewed model defaults — MVP-9
+
+`[preferences].default_model_deployment` is written by the model picker for an
+approved custom deployment. The table contains `provider`, `model`, `route`
+and the full `routeKey` fingerprint checked at dispatch. The provider and
+model pair must match `default_provider` and `default_model` in the same
+operator configuration. The selected deployment cannot move to another
+recipient after a definition change. Project model defaults are operator-local
+and are read from the [database](../shared-core/database-schema.md#provider-lifecycle-and-local-model-preferences).
+A project choice takes precedence over file defaults when starting a new
+chat. `relavium models default inherit --scope project` clears this local
+override. It leaves the project files, user preferences and saved sessions
+unchanged. See [selection order](../shared-core/provider-and-model-resolution.md#selection-order).
+
+### MCP registration writes — MVP-9
+
+[ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
+adds a closed operation for creating, editing, enabling, disabling or
+removing a typed operator registration. It targets only the verified
+`~/.relavium/config.toml`. An alternate `--config` can supply read context.
+It cannot redirect this writer, even to another operator file. Refuse a
+mutation requested with an alternate target. Project and workspace sources
+remain authored and read-only. Their entries can be copied into the operator
+file under a fresh name through explicit review.
+
+Prepare a candidate from the strict parsed file and expose an opaque revision
+bound to the admitted file identity and SHA-256 of its exact source bytes.
+The token `absent` represents verified absence at the designated path.
+Compare the exact source and identity at preparation and at publication.
+For a previously absent target, publish with exclusive creation. Cooperating
+MCP writers serialize the compare and publish sequence for the canonical
+target. Use the existing prepared writer's atomic publication and outcome
+rules, including the [external editor comparison window](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md).
+Refuse a stale token, unsafe path or a target owner/mode change. Report the
+durable publication outcome on cancellation when deliverable.
+
+Strictly validate the entire emitted file and effective registration union
+immediately before publication. Reject duplicate names and namespace
+collisions in the active scope. Preserve supported unrelated config values.
+The preview expressly discloses that TOML reserialization drops comments and
+ordering in the operator file. Never rewrite an authored project or workspace.
+Managed edits only accept closed typed connection fields. Reject credential
+literals, arbitrary headers and recognizable secret values in command arguments
+and environment values. Use named references for credentials under the
+[network authentication contract](../shared-core/mcp-integration.md#network-authentication)
+and the existing stdio secret syntax. `auth` is an optional closed Bearer
+reference on the registration shape. Durable authority belongs to the
+[operator authority store](../shared-core/mcp-integration.md#built-in-chat-agent-attachments).
 
 ## `project.toml` / `workspace.toml` (project) — keys
 
@@ -335,8 +378,8 @@ focus_area = "security and type safety"
 
 [chat]                             # agent-session (chat-mode) defaults — see contracts/agent-session-spec.md
 default_mode = "ask"               # ask | plan; accept-edits and auto are strict errors in every repository layer (operator global [preferences] only).
-default_model = "claude-sonnet-4-6"   # model for a chat session that names none; absent at every [chat] layer ⇒ falls back to global [preferences].default_model (ADR-0063); absent there too ⇒ a model of the first provider with a key (MVP-A4, chat-session.md)
-default_provider = "anthropic"     # ADR-0059: the provider serving [chat].default_model, resolved from the SAME config layer as the effective default_model (NEVER independently — a fresh model paired with a stale layer's provider dials the wrong adapter → 404). Absent when the model resolves ⇒ inferred from the id (catalog first, then prefix).
+default_model = "claude-sonnet-4-6"   # File default for new chats without an invocation or operator-local project choice.
+default_provider = "anthropic"     # Provider from the same layer as default_model. Set it explicitly for ambiguous IDs.
 reasoning_effort = "medium"        # ADR-0066: reasoning-effort tier baked onto the DEFAULT chat agent — off | low | medium | high | max; absent ⇒ no reasoning control (the provider default). Ignored on a model without a controllable reasoning tier.
 fs_scope = "sandboxed"             # SAME tier enum as [defaults].fs_scope above (not re-listed here)
 extra_roots = ["../shared"]         # OPTIONAL narrowing selector for invocation grants; project/workspace only — see Chat filesystem root selectors
@@ -399,7 +442,14 @@ allowed_command_globs = []         # opt-in glob form of the command allowlist (
 >
 > `reasoning_effort` ([ADR-0066](../../decisions/0066-normalized-reasoning-effort-control.md)) is the normalized reasoning-effort tier — `off | low | medium | high | max` — baked onto the **built-in default chat agent** only (an explicit `--agent` owns its own `reasoning_effort` in its YAML). It resolves per-field project → workspace, and (ADR-0066 §6) — like `default_model` — additionally falls back to the global **`[preferences].reasoning_effort`** below both `[chat]` layers. Each adapter maps the tier to its provider's **native** control; a model with no controllable reasoning tier ignores it (the engine gates on the model's capability). Absent ⇒ no reasoning control (the provider default). Interactively, the `/effort` command and a **live chat**'s `/models` effort sub-step set the tier as a **per-turn session override** (no reseat) without editing config; the **bare-Home** `/models` effort sub-step instead writes the `[preferences].reasoning_effort` default for the next session. The active tier shows in the footer.
 >
-> The `[chat]` block resolves **per field** (each key independently, last-writer-wins project → workspace) — a project that sets only `max_turns` still inherits `default_model`/`max_messages` from the workspace layer. (Contrast `[defaults].media_cost_estimate`, which resolves **whole-object**: the highest layer present replaces the table outright.) **`default_model` and `reasoning_effort` each have one extra fallback**: absent at both `[chat]` layers, each falls through to its global **`[preferences]`** counterpart (`default_model` per [ADR-0063](../../decisions/0063-cli-config-write-contract.md) §1; `reasoning_effort` per [ADR-0066](../../decisions/0066-normalized-reasoning-effort-control.md) §6) — the write targets of `/models` (model + its effort sub-step) and the wizard — so a user's "preferred model / effort everywhere" governs chat too, exactly as `[preferences].default_model` already governs a workflow's `[defaults].model`. Full precedence for each: `[chat].<key>` (project → workspace) → `[preferences].<key>` (global). **`default_provider` ([ADR-0059](../../decisions/0059-cli-mid-session-model-reseat.md)) also reads the global layer, but COUPLED to `default_model`** — NOT resolved independently: it is taken from the SAME layer that supplied the model (absent there ⇒ id inference), so a lower layer's stale provider can never pair with a higher layer's model (an `openai` provider leaking onto a project's `claude` `default_model` would bind the wrong adapter). The separate starting-mode preference also reads operator `[preferences].default_mode` under the authority contract above; the four chat limits also fall back to operator `[preferences]` as their BASE, which a repository layer may only lower ([Chat limits](#chat-limits)); the delegation and budget keys read their `[preferences]` counterparts as a lower-only ceiling ([Delegation and budgets](#delegation-and-budgets--phase-26n)); no other `[chat]` field reads the global layer. The `!`-shell allowlist is a **second coupled group**: `allowed_commands` (exact) + `allowed_command_globs` (globs) are a **coupled unit**, so a project that sets **either** array owns the **whole** allowlist and does **not** inherit the other array from the workspace. Otherwise a project narrowing `allowed_commands` would silently keep the workspace's broader globs — lock to `git status`, yet still allow `git push` via an inherited `git *`. Only when a project sets **neither** allowlist array do both fall through to the workspace; a present array otherwise REPLACES (never merges) the lower layer's. This is what guarantees a narrower project can never inherit a broader workspace entry.
+> `[chat]` generally resolves one field at a time, taking the project value
+> before the workspace value. Model and effort then fall back to global
+> `[preferences]`. The provider always comes from the same layer as the
+> selected model. If that layer omits `default_provider`, resolve the ID
+> under the [model identity rules](../shared-core/provider-and-model-resolution.md#identity-and-lookup).
+> Explicit invocation and operator-local project choices precede file defaults
+> in the [selection order](../shared-core/provider-and-model-resolution.md#selection-order).
+> The separate starting-mode preference also reads operator `[preferences].default_mode` under the authority contract above; the four chat limits also fall back to operator `[preferences]` as their BASE, which a repository layer may only lower ([Chat limits](#chat-limits)); the delegation and budget keys read their `[preferences]` counterparts as a lower-only ceiling ([Delegation and budgets](#delegation-and-budgets--phase-26n)); no other `[chat]` field reads the global layer. The `!`-shell allowlist is a **second coupled group**: `allowed_commands` (exact) + `allowed_command_globs` (globs) are a **coupled unit**, so a project that sets **either** array owns the **whole** allowlist and does **not** inherit the other array from the workspace. Otherwise a project narrowing `allowed_commands` would silently keep the workspace's broader globs — lock to `git status`, yet still allow `git push` via an inherited `git *`. Only when a project sets **neither** allowlist array do both fall through to the workspace; a present array otherwise REPLACES (never merges) the lower layer's. This is what guarantees a narrower project can never inherit a broader workspace entry.
 >
 > `allowed_commands` / `allowed_command_globs` name the commands a **workflow** may run, and in a chat they are labelled on the command card (`Standing: on this project’s allowlist`) but pre-approve nothing there, even in `auto`: they are the repository's file, not the person's consent (ADR-0118, round 2 ruling). They reach the **`!`-shell escape** (2.5.D, [ADR-0061](../../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)) and the model's `run_command` in a chat — a chat user typing `!command` (or the agent calling the tool) runs it through the **one** `run_command` boundary (they map to the engine's camelCase `allowedCommands` / `allowedCommandGlobs`, the SAME allowlist a workflow `run_command` uses). `allowed_commands` entries are **exact command lines compared element by element** ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §3: each entry is split into tokens by one quote-aware tokenizer — whitespace separates, single and double quotes group, no escapes and no expansion — and must equal the call's argv token for token, so `cat a b` admits `["cat","a","b"]` and never `["cat","a b"]`, `cat "a b"` admits `["cat","a b"]`, and `git` never authorizes `git push --force`); an entry with an open quote, or one with no token, is a **strict-config error** that names the key and never echoes the value; an entry whose **program** token is empty (`''`) is refused too, since it could never name anything to run. `allowed_command_globs` is the opt-in, riskier pattern form, matched against the space-joined argv, so a glob cannot tell one argument with a space from two. **Both default to EMPTY, and an empty list pre-approves nothing** — there is no curated default (`run_command` has no argument/file confidentiality floor, so even a "read-only" default set — `cat`, `grep` — would reopen `!cat .env` → provider). What a command outside the list does depends on who can answer ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1): in a **workflow** (no approval regime) the list is the only authority and a miss is refused, so an empty list disables `run_command`; a **plain, `--json` or one-shot surface** (`agent run`) has a regime whose hook refuses every governed call and hides `run_command`, so nothing runs there, listed or not; in an **interactive chat** a miss reaches the mode-aware `confirmAction` as a request — `ask` and `accept-edits` show a card, `plan` refuses, and `auto` shows a card unless the **person's own** pre-approval covers that exact argv: a [remembered grant](../cli/command-permissions.md) that no file write has outdated since ([the write marks](../cli/command-permissions.md#the-write-marks)) or an earlier session answer. The list pre-approves nothing there (a listed command shows its card, whose standing row says `on this project’s allowlist`), so `auto` never runs a command the person did not remember or approve. `ask` and `accept-edits` ask for every command whatever its standing; only a *Session* answer given in the current chat removes their card. Editing chat `allowed_commands` is a [security-review.md](../../standards/security-review.md) trigger.
 
@@ -865,6 +915,11 @@ carry no permission to change confinement or to run an unattended review.
 | `timeout_ms` | integer | `8000` | 2,000 to 30,000† | The deadline of one reviewer call. Reaching it is an abstain (`timeout`), never an approval. | U9 |
 | `max_calls_per_session` | integer | `50` | 1 to 1,000† | Maximum calls in one session. After the cap, the card appears with its usual reason and no reviewer call is sent. | U9 |
 
+The CLI reviewer requires a confirmed official endpoint on a built-in provider.
+A custom base URL, a reviewed portable route or an unknown endpoint kind returns
+`route_unqualified`. The card stays with the operator. This applies even when
+the configured model also appears in the built-in catalog.
+
 Each call uses the session's provider key through the accounted auxiliary request entry. Its usage counts toward the session's
 budget and appears in `/cost`. The closed decision outcome can appear under `/permissions`.
 
@@ -1000,55 +1055,44 @@ ones that need the maintainer are also in [Awaiting the maintainer](../../roadma
    string; `command_timeout_seconds` accepts 10 and 600 and refuses 9 and 601; an older `auto_risks_accepted` reads as not
    accepted.
 
-## MVP-9 provider and catalog configuration (proposed)
+## MVP-9 provider and catalog configuration
 
-[Provider and model management](../../roadmap/phases/mvp-9.md) distinguishes
-operator settings, portable provider definitions and project model selections.
-Provider definitions have one [versioned schema](../shared-core/provider-and-model-resolution.md#definition-contract).
-Provider identity, route grants, credentials, catalog trust state and an
-organization mirror are managed or admitted by the operator host. Workspace
-files may select models or propose a provider or catalog pin for review.
+The operator’s global configuration accepts exactly two optional fields in
+`[catalog]`. Project and workspace files cannot select a catalog host.
+Provider files use the separate [definition contract](../shared-core/provider-and-model-resolution.md#definition-contract).
+The CLI imports an explicitly selected file. It does not scan a providers
+directory or obtain route approval from a project.
 
-| Preference | Proposed scope and behavior |
-|---|---|
-| `[catalog].refresh` | Operator or organization. `auto` follows the interactive policy, `off` suppresses automatic catalog network, and `always` allows it where explicitly selected. Explicit `auto_refresh = false` migrates to off, and an absent legacy setting uses the qualified interactive `auto` default after disclosure. The two spellings cannot silently disagree. |
-| `[catalog].channel`, `mirror_url` | Operator or organization. Select a supported channel and optionally a mirror admitted by the host. Verification preserves the same root and channel. |
-| `[catalog].max_age_days` | Enforced age policy for capped work. The [signed catalog](../shared-core/signed-model-catalog.md#network-privacy-and-performance) owns stale/offline defaults and policy precedence. |
-| Catalog pin or lock | Authenticated generation identity with explicit operator or CI selection. A pin cannot re-enable a revoked generation. A repository link supplies a candidate only. |
-| Operator/project model preference | Prefer qualified provider/model refs, preserve explicit provider plus model fields and opaque upstream ids in existing files, and keep favorites, hidden and recent entries locally. An explicit project preference can narrow or select from admitted routes. |
+```toml
+[catalog]
+auto_refresh = false
+mirror_url = "https://catalog.example.com/relavium"
+```
 
-Workflows and agent YAML continue to use their existing field owners. New
-credit-cap fields and compatibility migrations need the decision and tests
-listed in [MVP-9](../../roadmap/phases/mvp-9.md#decisions-and-release-gates).
+- `auto_refresh` is a boolean, default `false`. Enabling it lets a bare
+  `relavium models` fetch legacy models.dev metadata. The explicit
+  [refresh command](../cli/commands.md#relavium-models) can fetch metadata
+  either way. Neither setting starts provider discovery on first listing.
+- `mirror_url` is an HTTPS base of at most 512 characters without credentials,
+  query, fragment, whitespace, control or formatting characters or backslashes.
+  The public provider directory refresh reads `/catalog/providers.json` below
+  this base. It does not redirect the legacy metadata fetch. A signed client
+  uses its own channel paths and embedded trust roots. This build has
+  [no signed channel profile](../cli/commands.md#signed-catalog-commands),
+  so setting a mirror cannot activate signed updates.
 
 ### Local catalog policy and credit caps
 
-For the proposed MVP-9 rules, absent `catalog.refresh` and explicit legacy
-`auto_refresh = false` have distinct migrations. Migrate explicit `false`
-to `off` and explicit `true` to `auto` with a visible migration notice.
-Once stable activation qualifies under [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md),
-`auto` checks and installs eligible generations in interactive sessions
-after acknowledged disclosure. `off` suppresses automatic checks.
-Explicit operator `always` may extend scheduling to headless runs. CI and
-headless start from local data by default. `RELAVIUM_OFFLINE=1` or an explicit
-`--catalog-offline` blocks catalog network commands and background checks
-for that invocation. Explicit local import/status are still available.
-Apply the stricter organization policy over explicit operator preferences
-where they conflict. Project config has no catalog origin or trust-root field.
-
-The organization policy and operator grants are rooted in explicitly
-selected owner-controlled files. They can narrow allowed provider, route,
-binding, currency and spending limits. The catalog-lock transport
-`relavium.catalog.lock` records `schema_version = 1`, `channel`, `epoch`,
-`sequence` and `manifest_sha256`. It names a verified local or explicitly
-fetched generation. A repository lock is a suggestion until the
-operator or CI selects it with `--catalog-lock <file>`. A pin never clears
-freshness or trust requirements. The
+**Proposed for a future client.** The strict configuration schema rejects
+`[catalog].refresh`, `channel` and `max_age_days`. The CLI has no
+`--catalog-offline` or `--catalog-lock <file>` options, does not consume a
+repository `relavium.catalog.lock` and does not implement `RELAVIUM_OFFLINE`.
+Use the local inventory with `auto_refresh` off and avoid explicit network
+actions when working offline. The [publication decision](../../decisions/0187-model-catalog-is-independently-published-and-verified.md)
+describes the planned `auto`, `off` and `always` migration. The
 [signed catalog contract](../shared-core/signed-model-catalog.md)
-owns artifact verification, monotonicity and pin admission.
+owns trust and pin admission.
 
-Operator chat settings can declare one or more native credit caps in
-`[[chat.credit_caps]]`. Each entry uses the same
-[cap fields and resolution rules as an authored budget](workflow-yaml-spec.md#mvp-9-provider-routing-and-credit-caps-proposed).
-A route or account change requires matching credit authorization for the
-new binding before a request can spend credits.
+The operator chat schema also rejects `[[chat.credit_caps]]`. For supported
+native credit budgets, see the [operator binding and workflow limits](../shared-core/provider-and-model-resolution.md#budget-and-billing-admission).
+A provider balance observation grants no spending authority.

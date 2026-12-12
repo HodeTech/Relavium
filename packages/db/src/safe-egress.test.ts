@@ -1,5 +1,5 @@
 import { request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -16,12 +16,18 @@ import {
 
 // Mock `node:https` so the CONCRETE `nodeEgressDeps.openConnection` (the un-injectable pin/SNI/headers/body
 // wiring) is asserted without a real socket. The fake-deps tests below never reach the real openConnection.
-vi.mock('node:https', () => ({ request: vi.fn() }));
+vi.mock('node:https', async (load) => ({
+  ...(await load<typeof import('node:https')>()),
+  request: vi.fn(),
+}));
 // `node:http` is mocked for the SAME reason, and it is newly load-bearing: ADR-0088 §4's plaintext
 // relaxation exists so `http://localhost:4000/mcp` works, and the scheme dispatch below is the ONLY place
 // that connection is actually made. Shipped inverted, every local-endpoint MCP server would attempt TLS
 // against a plaintext port — and a review measured that inverting it broke no test at all.
-vi.mock('node:http', () => ({ request: vi.fn() }));
+vi.mock('node:http', async (load) => ({
+  ...(await load<typeof import('node:http')>()),
+  request: vi.fn(),
+}));
 
 /**
  * safe-egress.ts is THE single connect-by-validated-IP SSRF primitive shared by media + CLI tool egress
@@ -542,6 +548,9 @@ interface CapturedHttpsOptions {
   readonly method?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly servername?: string;
+  readonly agent?: unknown;
+  readonly rejectUnauthorized?: boolean;
+  readonly family?: number;
   readonly lookup?: (
     hostname: string,
     options: unknown,
@@ -577,10 +586,11 @@ function fakeIncoming(status: number, chunks: readonly Uint8Array[] = []): FakeI
 function stubClientRequest(): {
   on: ReturnType<typeof vi.fn>;
   write: ReturnType<typeof vi.fn>;
+  setHeader: ReturnType<typeof vi.fn>;
   end: ReturnType<typeof vi.fn>;
   destroy: ReturnType<typeof vi.fn>;
 } {
-  return { on: vi.fn(), write: vi.fn(), end: vi.fn(), destroy: vi.fn() };
+  return { on: vi.fn(), setHeader: vi.fn(), write: vi.fn(), end: vi.fn(), destroy: vi.fn() };
 }
 
 /** The plaintext sibling of {@link lastHttpsCall} — same narrowing, `node:http` instead of `node:https`. */
@@ -631,7 +641,8 @@ describe('nodeEgressDeps.openConnection — the concrete body/headers wire path 
     onResponse(fakeIncoming(200));
     await pending;
     expect(options.method).toBe('POST');
-    expect(options.headers?.['authorization']).toBe('Bearer SECRET-VALUE'); // the host-resolved credential header
+    expect(options.headers).toBeUndefined();
+    expect(client.setHeader).toHaveBeenCalledWith('authorization', 'Bearer SECRET-VALUE');
     expect(client.write).toHaveBeenCalledWith('{"q":1}'); // the body actually reaches the wire
   });
 
@@ -653,6 +664,9 @@ describe('nodeEgressDeps.openConnection — the concrete body/headers wire path 
     // SNI + certificate host stay the validated hostname (TLS verification is against api.example.com), while
     // the socket is pinned to the pre-validated IP — the lookup callback returns pinnedIp, never re-resolving.
     expect(options.servername).toBe('api.example.com');
+    expect(options.agent).toBeInstanceOf(HttpsAgent);
+    expect(options.rejectUnauthorized).toBe(true);
+    expect(options.family).toBe(4);
     expect(options.hostname).toBe('api.example.com');
     let pinnedTo: string | undefined;
     let pinnedFamily: number | undefined;
@@ -780,17 +794,7 @@ describe('nodeEgressDeps.openConnection — the plaintext branch (ADR-0088 §4)'
       new AbortController().signal,
     ).catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve, 0)); // let the resolve+dispatch microtasks run
-    const options = vi.mocked(httpRequest).mock.calls.at(-1)?.[0];
-    // Narrowed by a guard rather than an assertion — the project forbids an unsafe `as`, and a mocked call
-    // argument is genuinely `string | URL | object` until it is checked.
-    if (typeof options !== 'object' || options === null || !('headers' in options)) {
-      throw new TypeError(
-        'expected node:http to be called with an options object carrying headers',
-      );
-    }
-    const sent = options.headers as Readonly<Record<string, string>>;
-    expect(sent).toMatchObject({ 'x-ok': 'kept' });
-    expect(Object.keys(sent)).not.toContain('host'); // vhost-confusion strip applies on BOTH branches
-    expect(Object.keys(sent)).not.toContain('content-length');
+    expect(lastHttpCallOptions().headers).toBeUndefined();
+    expect(client.setHeader.mock.calls).toEqual([['x-ok', 'kept']]);
   });
 });

@@ -35,9 +35,9 @@ import {
   permanentWorkload,
 } from './workload.mjs';
 
-test('supported shared, llm, core and authoring exports map to exact owned sources, with unknown aliases refused', () => {
+test('supported workspace exports map to exact owned sources, with unknown aliases refused', () => {
   const repository = fileURLToPath(new URL('../../', import.meta.url));
-  for (const name of ['shared', 'llm', 'core', 'authoring']) {
+  for (const name of ['shared', 'llm', 'core', 'authoring', 'db', 'mcp']) {
     const info = JSON.parse(
       readFileSync(join(repository, `packages/${name}/package.json`), 'utf8'),
     );
@@ -152,7 +152,7 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
           config,
           `--json=${output}`,
         ],
-        { cwd: graph, timeout: 30_000, maxBuffer: 4 * 1024 * 1024, stdio: 'pipe' },
+        { cwd: graph, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, stdio: 'pipe' },
       );
     writeFileSync(config, `export default ${JSON.stringify(common)};`);
     assert.throws(

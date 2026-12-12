@@ -55,7 +55,8 @@ export type ReviewerControlInput = {
     | 'providerHasKey'
     | 'providerEndpointKind'
     | 'operatorHomeDir'
-  >;
+  > &
+    Partial<Pick<BuiltChatSession, 'context'>>;
   readonly store: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot' | 'notice'>;
   /** A person can answer a card on this surface. */
   readonly interactive: boolean;
@@ -76,9 +77,17 @@ function reviewerModelOf(built: ReviewerBuilt): {
   readonly model: ReviewerModelResult;
 } {
   const settings = built.reviewer ?? resolveReviewerSettings(undefined);
+  let endpointKind;
+  try {
+    endpointKind = built.providerEndpointKind?.(built.agent.provider);
+  } catch {
+    // An unavailable observation cannot authorize a reviewer request.
+  }
   const model = validateReviewerModel({
     configured: settings.model,
     session: { provider: built.agent.provider, model: built.agent.model },
+    endpointKind,
+    reviewedRoute: built.context?.modelDeployment !== undefined,
     // A host that did not record where the model came from cannot show it was the operator's: the reviewer stays unavailable.
     origin: built.modelOrigin ?? 'repository',
     hasKey: built.providerHasKey ?? ((): boolean => false),
@@ -132,8 +141,7 @@ function factsOf(
     cap: settings.maxCalls,
     capReached: state.capReached(settings.maxCalls),
     large: model.ok && isLargeReviewerModel(model.model),
-    checked:
-      model.ok && built.providerEndpointKind?.(model.provider) === 'official' && isChecked(model),
+    checked: model.ok && isChecked(model),
     tally: state.tally(),
   };
 }
@@ -154,8 +162,9 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
   const { built, store } = input;
   const { settings, model } = reviewerModelOf(built);
   const state = store.reviewerState;
+  const unqualified = !model.ok && model.reason === 'route_unqualified';
   const port =
-    settings.mode === 'off' || !input.interactive
+    settings.mode === 'off' || !input.interactive || unqualified
       ? undefined
       : createReviewerPort(
           {
@@ -181,10 +190,15 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
     port,
     typedTurn: (sources) => {
       if (settings.mode === 'off') return;
-      state.beginTurn(sources.map((source) => typedReviewerText(source)));
+      // A later switch to an official recipient must not forward the words
+      // submitted while this connection was ineligible for review.
+      state.beginTurn(
+        unqualified ? [undefined] : sources.map((source) => typedReviewerText(source)),
+      );
       // Said once for the chat, at its first turn: a `/models` reseat builds this control before it adopts the old state, so the notice waits
       // for the first turn, by which time the carried state already says it was heard.
-      if (input.interactive && state.announceStart()) store.notice(startNoticeOf(settings, model));
+      if (input.interactive && state.announceStart(unqualified))
+        store.notice(startNoticeOf(settings, model));
     },
     facts: () => factsOf(built, settings, model, state),
   };

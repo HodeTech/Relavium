@@ -74,8 +74,8 @@ describe('the one starter-model table', () => {
     ).toEqual({
       anthropic: 'claude-haiku-5-5',
       openai: 'gpt-5.4-mini',
-      gemini: 'gemini-2.5-flash',
-      deepseek: 'deepseek-v4-flash',
+      gemini: 'gemini-3.1-flash-lite',
+      deepseek: 'deepseek-flash',
     });
   });
 

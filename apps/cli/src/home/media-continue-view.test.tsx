@@ -72,7 +72,10 @@ describe('the question at 80×24', () => {
       />,
     );
     const resume = vi.fn<() => Promise<never>>();
-    const answer = runMediaContinue({ host: { resume }, flow: channel.flow }, RUN);
+    const answer = runMediaContinue(
+      { host: { resume, canReadParkedMedia: () => true }, flow: channel.flow },
+      RUN,
+    );
     await waitFor(() => (h.lastFrame() ?? '').includes('leaving the Home cancels it.'));
 
     const frame = h.lastFrame() ?? '';

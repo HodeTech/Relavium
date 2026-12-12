@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   InvalidTokenEstimateError,
   prepareOutputCapPlan,
@@ -6,10 +6,15 @@ import {
   type ModelPricing,
   type PricingOverlay,
 } from '@relavium/llm';
-import { createAgentNodeExecutor, takeMediaJobAdmission } from './agent-runner.js';
+import { createGeminiAdapter } from '@relavium/llm/adapters';
+import {
+  createAgentNodeExecutor,
+  takeMediaJobAdmission,
+  type AgentRunnerDeps,
+} from './agent-runner.js';
 import { BudgetGovernor, type GovernorEventDraft } from './budget-governor.js';
 import type { PreEgressInfo } from './agent-turn.js';
-import type { NodeExecContext, NodeStreamEvent } from './node-executor.js';
+import type { NodeExecContext, NodeReceiptContext, NodeStreamEvent } from './node-executor.js';
 import type { SettledAttemptDraft } from './money-durability.js';
 import {
   createWorkflowContextProjection,
@@ -71,7 +76,12 @@ function provider(patch: Partial<LlmProvider> = {}): LlmProvider {
     ...patch,
   };
 }
-function setup(overlay: PricingOverlay, media: boolean, amount = 16, maxTokens = 1) {
+function setup(
+  overlay: PricingOverlay,
+  media: boolean | { gemini: 'image' | 'video' },
+  amount = 16,
+  maxTokens = 1,
+) {
   const durable: GovernorEventDraft[] = [];
   const events: NodeStreamEvent[] = [];
   const records: SettledAttemptDraft[] = [];
@@ -91,14 +101,23 @@ function setup(overlay: PricingOverlay, media: boolean, amount = 16, maxTokens =
   });
   const config: AgentPlanConfig = {
     kind: 'agent',
-    resolvedAgent: { id: 'agent', provider: 'openai', model: MODEL, system_prompt: 'offline' },
+    resolvedAgent: {
+      id: 'agent',
+      provider: typeof media === 'object' ? 'gemini' : 'openai',
+      model: MODEL,
+      system_prompt: 'offline',
+    },
     node: {
       id: 'work',
       type: 'agent',
       agent_ref: 'agent',
       prompt_template: 'offline',
       max_tokens: maxTokens,
-      ...(media ? { output_modalities: ['image'], count: 2 } : {}),
+      ...(typeof media === 'object'
+        ? { output_modalities: [media.gemini], count: 1, duration_seconds: 1 }
+        : media
+          ? { output_modalities: ['image'], count: 2 }
+          : {}),
     },
   };
   const ctx: NodeExecContext = {
@@ -133,8 +152,10 @@ function setup(overlay: PricingOverlay, media: boolean, amount = 16, maxTokens =
     p: LlmProvider,
     context = ctx,
     keyFor: () => Promise<string> | string = () => 'offline-synthetic-key',
+    clock: Pick<AgentRunnerDeps, 'newAbortController' | 'setTimer'> = {},
   ) =>
     createAgentNodeExecutor({
+      ...clock,
       resolveProvider: () => p,
       resolvePrice: overlay,
       registry: {
@@ -386,6 +407,85 @@ for (const media of [false, true]) {
       expect(test.governor.evaluatePreEgress(zeroInfo())).toEqual({ kind: 'allow' });
     });
   }
+}
+
+for (const [gemini, fault] of [
+  ['image', 'stale'],
+  ['image', 'cancel'],
+  ['video', 'deadline'],
+  ['image', 'transport'],
+  ['video', 'transport'],
+  ['image', 'wrapped'],
+] as const) {
+  it(`Gemini media ${gemini} ${fault} settles only possible sends against the allowance`, async () => {
+    const rates = price({ provider: 'gemini', mediaOutputRates: { image: 4, video: 4 } });
+    const test = setup(new Map([[MODEL, rates]]), { gemini });
+    const retained: Promise<unknown>[] = [];
+    if (test.ctx.money === undefined) throw new Error('missing receipt owner');
+    const receipt: NodeReceiptContext = {
+      money: test.ctx.money,
+      updateCost: test.ctx.emit,
+      continueReceipt: (operation) => {
+        const work = operation(receipt);
+        retained.push(work);
+        return work;
+      },
+    };
+    const controller = new AbortController();
+    const fetch = vi.fn(() => Promise.reject(new Error('ambiguous transport failure')));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const native = createGeminiAdapter();
+      const adapter: LlmProvider = {
+        ...native,
+        credentialCurrent: () => fault !== 'stale',
+        ...(fault === 'wrapped' && {
+          generateMedia: () => Promise.reject(new Error('unknown dispatch')),
+        }),
+      };
+      const execution = test.execute(
+        adapter,
+        {
+          ...test.ctx,
+          signal: controller.signal,
+          ...(fault !== 'stale' && { continueReceipt: receipt.continueReceipt }),
+        },
+        undefined,
+        {
+          newAbortController: () => new AbortController(),
+          setTimer: (_ms, fire) => {
+            // Race a synchronous provider entry followed by the adapter's lazy import.
+            if (fault === 'cancel') queueMicrotask(() => controller.abort());
+            if (fault === 'deadline') queueMicrotask(fire);
+            return () => {};
+          },
+        },
+      );
+      if (fault === 'wrapped') await expect(execution).rejects.toThrow('unknown dispatch');
+      else {
+        const outcome = await execution;
+        expect(outcome).toMatchObject({ kind: 'failed' });
+        if (fault === 'stale') expect(outcome).toMatchObject({ error: { code: 'provider_auth' } });
+        if (fault === 'cancel') expect(outcome).toMatchObject({ error: { code: 'cancelled' } });
+        if (fault === 'deadline')
+          expect(outcome).toMatchObject({ error: { code: 'provider_unavailable' } });
+      }
+      // Wait for the actual import continuation, including when the hard race already returned.
+      await Promise.allSettled(retained);
+      await test.governor.flushCommitments();
+      const uncertain = fault === 'transport' || fault === 'wrapped';
+      expect(fetch).toHaveBeenCalledTimes(fault === 'transport' ? 1 : 0);
+      expect(test.governor.dispatchAllowanceState(test.token)).toMatchObject({
+        remaining: uncertain ? 12 : 16,
+        inFlight: false,
+      });
+      expect(test.governor.conservativeCostMicrocents).toBe(uncertain ? 4 : 0);
+      expect(test.durable).toHaveLength(uncertain ? 1 : 0);
+      expect(test.events.filter((event) => event.type === 'cost:updated')).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 }
 
 it('a failed media submission after possible egress retains E exactly once', async () => {

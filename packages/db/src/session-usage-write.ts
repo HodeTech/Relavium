@@ -4,6 +4,11 @@ import { eq } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
+import {
+  maintainSession,
+  protectSelectionWrite,
+  type settleSelectedAttempt,
+} from './model-selection-store.js';
 import { agentSessions } from './schema.js';
 
 /** Fixed, content-free failures of the session coverage foundation (ADR-0104). */
@@ -89,6 +94,8 @@ export function withSessionUsageWrite<T>(
   db: Db,
   sessionIds: readonly string[],
   body: (tx: TxDb) => T,
+  selection?: number | typeof settleSelectedAttempt | typeof maintainSession,
+  publishFresh?: (tx: TxDb) => void,
 ): T {
   if (db.$client.inTransaction) throw new SessionUsageError('transaction_active');
   const owners = [...new Set(sessionIds)];
@@ -96,9 +103,19 @@ export function withSessionUsageWrite<T>(
     return withBusyRetry(() =>
       db.transaction(
         (tx) => {
+          if (selection !== undefined && selection !== maintainSession && owners.length !== 1)
+            throw new SessionUsageError('receipt_invalid');
+          // Resolve every protected owner in this transaction. Only archive and
+          // accounting writers may operate without a caller's model revision.
+          const guards =
+            selection === undefined
+              ? []
+              : owners.map((id) => protectSelectionWrite(tx, id, selection));
           for (const owner of owners) latchEntryTaint(tx, owner);
           const result = body(tx);
           for (const owner of owners) acknowledgeFinalRevision(tx, owner);
+          for (const close of guards) close?.();
+          publishFresh?.(tx);
           return result;
         },
         { behavior: 'immediate' },
@@ -109,4 +126,13 @@ export function withSessionUsageWrite<T>(
       throw new SessionUsageError('revision_exhausted', { cause: error });
     throw error;
   }
+}
+
+/** Never use for transcript, dispatch or model writes. */
+export function withSessionMaintenance<T>(
+  db: Db,
+  sessionIds: readonly string[],
+  body: (tx: TxDb) => T,
+): T {
+  return withSessionUsageWrite(db, sessionIds, body, maintainSession);
 }

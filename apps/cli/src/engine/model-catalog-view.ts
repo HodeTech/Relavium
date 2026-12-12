@@ -11,7 +11,59 @@ import {
   type PricingOverlay,
   type ProviderId,
 } from '@relavium/llm';
-import { LLM_PROVIDERS, type MediaBilledModality } from '@relavium/shared';
+import { LLM_PROVIDERS, type ReasoningEffort, type MediaBilledModality } from '@relavium/shared';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
+
+export interface ModelPickerEntry extends ModelCatalogEntry {
+  readonly routeId?: string;
+  /** Host-only recipient revision. Not a dispatch capability or credential reference. */
+  readonly connectionRevision?: string;
+  readonly protocol?: string;
+  readonly rateRevision?: string;
+  readonly catalogRouteId?: string;
+  /** Current built-in transport, independent of the published deployment. */
+  readonly nativeApi?: string;
+  readonly toolRestriction?: string;
+  readonly toolsQualified?: boolean;
+  readonly accountListing?: 'listed' | 'not-listed';
+  readonly metadataSource?: 'published-catalog';
+  readonly promptCacheSupported?: boolean;
+  readonly connectionCapabilities?: {
+    readonly streaming: boolean | undefined;
+    readonly tools: boolean | undefined;
+    readonly reasoning: boolean | undefined;
+  };
+  readonly effortTiers?: readonly ReasoningEffort[];
+  readonly effectiveRateLabel?: string;
+  readonly priceKind?: 'no-charge' | 'metered' | 'unpriced';
+  readonly rateEffectiveFrom?: string;
+  readonly routePriceSource?: 'operator' | 'catalog' | 'organization';
+  readonly features?: readonly ('reasoning' | 'tools' | 'vision')[];
+  readonly lifecycle?: 'active' | 'deprecated' | 'retired';
+  readonly observedAt?: number;
+  readonly alias?: string;
+  readonly deployment?: ReviewedModelDeployment;
+  readonly destination?: string;
+  readonly favorite?: boolean;
+  readonly hidden?: boolean;
+  readonly lastSelectedAt?: number;
+  /** Billing evidence independent of the model's generic connection status. */
+  readonly creditVerificationRequired?: true;
+  readonly connectionStatus?:
+    | 'review'
+    | 'catalog_update'
+    | 'origin_conflict'
+    | 'review_origin'
+    | 'connect'
+    | 'retired'
+    | 'disabled'
+    | 'unsupported'
+    | 'streaming_required'
+    | 'limits_required'
+    | 'price_required'
+    | 'usd_rate_required'
+    | 'listing_only';
+}
 
 /**
  * The host projection that turns the durable `model_catalog` cache rows into the merged, display-ready catalog the
@@ -32,9 +84,14 @@ import { LLM_PROVIDERS, type MediaBilledModality } from '@relavium/shared';
  * whose provider contradicts the catalog's is refused rather than stored and quietly ignored.
  */
 
+/** New-chat defaults always advertise tools. Only a current authored grant may be tool-free. */
+export function selectableForChat(entry: ModelPickerEntry, toolFreeReseat = false): boolean {
+  return entry.available && (entry.toolRestriction === undefined || toolFreeReseat);
+}
+
 /** The merged catalog for the picker + the newest live-refresh stamp (the "last updated" freshness badge). */
 export interface MergedCatalogView {
-  readonly entries: readonly ModelCatalogEntry[];
+  readonly entries: readonly ModelPickerEntry[];
   /** The newest `lastRefreshedAt` across the `source='live'` rows (epoch-ms), or `undefined` when never refreshed. */
   readonly refreshedAt: number | undefined;
 }

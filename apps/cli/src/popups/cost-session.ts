@@ -40,6 +40,7 @@ import {
   costControls,
   costReportContent,
   costReportLines,
+  receiptReportLines,
   costSpec,
   HELD_CHANGED_NOTICE,
   heldMicrocents,
@@ -81,12 +82,18 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
     named = releasable(landed) ? heldMicrocents(landed) : undefined;
     context.setContent(COST_STEP.cost, costReportContent(landed), costControls(landed));
     context.setContent(COST_STEP.release, releaseContent(landed));
+    context.setContent(COST_STEP.receipts, {
+      kind: 'report',
+      page: true,
+      lines: receiptReportLines(landed),
+    });
   };
 
   const failedRead = (context: PopupContext, cause: unknown): void => {
     named = undefined;
     context.setContent(COST_STEP.cost, costReadFailedContent(cause), []);
     context.setContent(COST_STEP.release, costReadFailedContent(cause));
+    context.setContent(COST_STEP.receipts, costReadFailedContent(cause));
   };
 
   /** Read the session's spend in the popup's own work, then land it. */
@@ -149,7 +156,11 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
       // The line is made from a reading taken NOW, never from the one the popup opened with: what is held moves while the popup is open (a turn
       // that finished since commits its estimates), and `Ctrl+Y` releases what is held at its answer. An earlier answer that found a turn
       // running left the step on its empty state, and that state must not outlive the turn: the step is `loading` until the new line lands.
-      if (key === 'r') {
+      if (key === 'v') {
+        context.setContent(COST_STEP.receipts, COST_LOADING_CONTENT);
+        context.goToStep(COST_STEP.receipts);
+        load(context);
+      } else if (key === 'r') {
         named = undefined;
         context.setContent(COST_STEP.release, COST_LOADING_CONTENT);
         context.goToStep(COST_STEP.release);
@@ -208,7 +219,10 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
     // No `enter`: the result step is `final`, so the host closes it on `Enter` as on `Esc` (`popup-reducer.ts`).
   };
 
-  const opened = host.openForUser(costSpec(request.origin, onRelease), handlers);
+  const opened = host.openForUser(
+    costSpec(request.origin, onRelease, request.line.receipts === true),
+    handlers,
+  );
   if (!opened.opened) return opened;
   load(opened.context);
   return opened;

@@ -1,3 +1,5 @@
+import type { NativeCreditSpending } from '@relavium/db';
+import { sanitizeUntrustedInline } from './sanitize.js';
 /**
  * One notation for money, time, identifiers and paths ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §8,
  * MVP-11 Step 3). A CLI data module: it imports nothing from `ink`, `react` or `node:` (a lint rule holds it to that), so every
@@ -569,4 +571,16 @@ export function directoryLabel(
       : platform === 'win32';
   const label = fromHome(cwd, home, win32) ?? fromEnd(cwd, win32);
   return bound === undefined ? label : cutPathLead(label, bound);
+}
+
+/** Format the native decimal unit exactly, without converting it to USD. */
+export function formatNativeCreditSpending(row: NativeCreditSpending): string {
+  const decimal = (amount: number) => {
+    const digits = String(amount).padStart(row.scale + 1, '0');
+    const split = digits.length - row.scale;
+    return row.scale === 0 ? digits : digits.slice(0, split) + '.' + digits.slice(split);
+  };
+  const name = sanitizeUntrustedInline(row.unit);
+  const held = row.held > 0 ? ' · ' + decimal(row.held) + ' reserved or uncertain' : '';
+  return name + ' · ' + decimal(row.realized) + ' settled' + held;
 }

@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { getSystemErrorName } from 'node:util';
 
@@ -111,6 +113,25 @@ export function withOwnedSqlite<T>(operation: () => T): T {
   } catch (error) {
     markNativeStorageFailure(error);
     throw error;
+  }
+}
+
+/** better-sqlite3 checks the parent before constructing the native handle. */
+export function openOwnedExistingSqlite(
+  path: string,
+  options: Database.Options,
+): Database.Database {
+  try {
+    return withOwnedSqlite(() => new Database(path, { ...options, fileMustExist: true }));
+  } catch (cause) {
+    if (
+      cause instanceof TypeError &&
+      Object.getPrototypeOf(cause) === TypeError.prototype &&
+      ownValue(cause, 'message') === 'Cannot open database because the directory does not exist' &&
+      !existsSync(dirname(path))
+    )
+      storageFailures.add(cause);
+    throw cause;
   }
 }
 

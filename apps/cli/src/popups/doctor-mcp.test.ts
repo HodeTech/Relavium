@@ -62,6 +62,30 @@ function untouchable(name: string, touched: string[]): object {
 }
 
 describe('the deep tier in a chat reports MCP and contacts only what its line named', () => {
+  it('reports the session-local attachment observation without a configured authored server', async () => {
+    const observations = vi
+      .fn<() => readonly { server: string; tools?: number }[]>()
+      .mockReturnValueOnce([{ server: 'local-tools', tools: 2 }])
+      .mockReturnValueOnce([{ server: 'local-tools' }])
+      .mockReturnValue([]);
+    const probes = assembleDoctorProbes({
+      noticeSurface: 'tui',
+      cwd: '/tmp/doctor-mcp',
+      resolver: createProviderResolver({}),
+      mcpAttachmentObservations: observations,
+    });
+    expect(observations).not.toHaveBeenCalled();
+    expect(await probes.deepMcp?.()).toMatchObject([
+      { label: 'local-tools', status: 'ok', detail: 'attached · 2 tools last observed' },
+    ]);
+    expect(await probes.deepMcp?.()).toMatchObject([
+      { label: 'local-tools', status: 'warn', detail: 'attachment needs review in /mcp' },
+    ]);
+    expect(await probes.deepMcp?.()).toMatchObject([
+      { label: 'MCP servers', status: 'ok', detail: 'no attachments in this session' },
+    ]);
+    expect(spawned.calls).toEqual([]);
+  });
   it('a throwing manager and transport, a spawn spy and a recording fetch: nothing touched, nothing spawned, origins within the line', async () => {
     const touched: string[] = [];
     const manager = untouchable('manager', touched);

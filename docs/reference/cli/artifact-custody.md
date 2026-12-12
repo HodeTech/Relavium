@@ -26,7 +26,20 @@ routes against verified current capabilities before review. If the local capabil
 row is sparse, a tool-free preview may use separately verified explicit
 shipped/current text support and the actual official adapter route; this
 does not confer tool or media capability. A conflicting generative surface,
-custom endpoint or unknown route still refuses (ADR-0197).
+custom endpoint or unknown route still refuses under the official proof.
+[ADR-0209](../../decisions/0209-chat-drafting-can-use-a-qualified-catalog-connection.md)
+also admits an exact catalog-backed text deployment for tool-free generation.
+The in-memory review records the definition, provider lifecycle, approval
+and credential-binding revisions. Reopening the review checks the current
+binding again. Disabling and enabling the connection requires a new draft.
+A generated project definition resolves each referenced catalog model to one
+current deployment before saving.
+Catalog-backed private previews can be inspected in memory. The current
+durable Keep, personal library, sample and private execution profiles
+retain their separate admission. A definitive provider refusal shows the
+relevant credential, account-limit or model remedy. An uncertain charge
+is disclosed separately. This disclosure does not retry the request or
+release the spending reservation.
 
 Session-owned **Keep privately** is distinct from **Keep in memory and close**.
 The checked operator directory `~/.relavium/artifacts-v1/` carries

@@ -42,7 +42,7 @@ describe('the hostile catalogue that was admitted whole', () => {
     const perPage = 500;
     const huge = 'A'.repeat(1024 * 1024);
     let page = 0;
-    const discovered = await collectAllTools(() => {
+    const { tools: discovered } = await collectAllTools(() => {
       page += 1;
       return Promise.resolve({
         tools: Array.from({ length: perPage }, (_, i) => ({
@@ -104,7 +104,7 @@ describe('paging stops at the aggregate bound (ADR-0088 §5.2)', () => {
     const perPage = 8;
     const chunk = 'x'.repeat(64 * 1024); // 64 KiB per tool, legal on its own
     let pages = 0;
-    const discovered = await collectAllTools(() => {
+    const { tools: discovered } = await collectAllTools(() => {
       pages += 1;
       return Promise.resolve({
         tools: Array.from({ length: perPage }, (_, i) => ({
@@ -124,7 +124,7 @@ describe('paging stops at the aggregate bound (ADR-0088 §5.2)', () => {
     // The other half of the same aggregate: many tiny tools never cross the byte budget, so a count-blind
     // version would page an endless catalogue forever (up to MAX_TOOL_PAGES).
     let pages = 0;
-    const discovered = await collectAllTools(() => {
+    const { tools: discovered } = await collectAllTools(() => {
       pages += 1;
       return Promise.resolve({
         tools: Array.from({ length: 64 }, (_, i) => ({
@@ -150,9 +150,10 @@ describe('paging stops at the aggregate bound (ADR-0088 §5.2)', () => {
         })),
         ...(pages < 3 ? { nextCursor: String(pages) } : {}),
       });
-    }).then((discovered) => {
+    }).then(({ tools: discovered, complete }) => {
       expect(pages).toBe(3);
       expect(discovered).toHaveLength(30);
+      expect(complete).toBe(true);
     });
   });
 });

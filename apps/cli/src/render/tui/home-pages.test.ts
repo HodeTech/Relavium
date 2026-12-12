@@ -468,6 +468,7 @@ describe('the work page’s hint', () => {
     [{ role: 'parked' as const, waits: 'several' as const }, '↑/↓ select · Enter open · type to chat · Esc start page'],
     [{ role: 'parked' as const, waits: 'input' as const }, '↑/↓ select · Enter show how to answer · type to chat · Esc start page'],
     [{ role: 'parked' as const, waits: 'media' as const }, '↑/↓ select · Enter ask to continue · type to chat · Esc start page'],
+    [{ role: 'parked' as const, waits: 'media-unverified' as const }, '↑/↓ select · Enter why · type to chat · Esc start page'],
     [{ role: 'parked' as const, waits: 'none' as const }, '↑/↓ select · Enter say why · type to chat · Esc start page'],
     [{ role: 'parked' as const, waits: undefined }, '↑/↓ select · Enter open · type to chat · Esc start page'],
   ])('on a row (%j) names the arrows, what `Enter` does there, and the way back last', (row, text) => {

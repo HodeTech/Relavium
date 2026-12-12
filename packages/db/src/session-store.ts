@@ -6,6 +6,7 @@ import {
   SessionMessageMetaSchema,
   type AgentSessionRecord,
   type UsageCoverage,
+  type UsageInvocation,
   type SessionMessage,
   type SessionToolCallPart,
 } from '@relavium/shared';
@@ -22,12 +23,14 @@ import {
 } from './session-discovery.js';
 import {
   completeSessionUsageInvocation,
-  acknowledgeSessionUsageComplete,
+  settlementGuard,
   type SessionUsageReceipt,
 } from './session-usage-receipt.js';
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 import { withBusyRetry } from './retry.js';
-import { withSessionUsageWrite } from './session-usage-write.js';
+import { acknowledgeRouteSessionCost } from './route-spend-store.js';
+import { maintainSession } from './model-selection-store.js';
+import { withSessionMaintenance, withSessionUsageWrite } from './session-usage-write.js';
 import {
   applyActiveContext,
   SessionActiveContextError,
@@ -382,6 +385,8 @@ export const LEGACY_COST_SENTINEL = '(pre-2.6.C)';
 /** One `cost:updated` egress, as the store folds it (ADR-0070 §2). */
 export interface SessionCostEntry {
   readonly usageReceipt?: SessionUsageReceipt;
+  /** Original receipt of a blocking inline run. The session has its own usage identity. */
+  readonly inlineUsageInvocation?: UsageInvocation;
   /** Native separate-endpoint authored-volume accounting is independently complete. */
   readonly accountingBasis?: 'native_media';
   /** A fresh id from the host's `uuid()` — the pattern every other store write uses. It is DISCARDED on the common
@@ -470,6 +475,7 @@ export interface SessionRecordSlot {
 
 /** One atomic turn write: the messages to append (in order) plus the session row to flush. */
 export interface SessionTurnWrite {
+  readonly selectionRevision?: number;
   /** Transcript rows to append, in ascending `sequenceNumber` order. May be empty (a row-less flush). */
   readonly messages: readonly {
     readonly message: SessionMessage;
@@ -485,7 +491,7 @@ export interface SessionStore {
    * Single-writer durable effect identity; independent of transcript projection and max_turns.
    * Owns its outer commit and refuses transaction_active if called inside any open transaction.
    */
-  reserveEffectTurnKey: (sessionId: string) => number;
+  reserveEffectTurnKey: (sessionId: string, selectionRevision?: number) => number;
   /** Fresh, already-tombstoned bookkeeping only; no one-shot transcript is persisted. */
   reserveOneShotEffectTurnKey: (sessionId: string, now: number) => number;
   /** Insert a new `agent_sessions` row. */
@@ -638,6 +644,17 @@ type Executor = Db | DbTx;
 
 const CACHE_COUNT_OVERFLOW = Number.MAX_SAFE_INTEGER + 1;
 
+// The raw-model aggregate may contain calls from different connections.
+// Retain its catalog FK only while every outstanding contribution agrees.
+// A retired commitment with no settled calls leaves an empty bucket.
+const mergedModelCatalogId = sql`case
+  when ${sessionCosts.callCount} = 0 and ${sessionCosts.conservativeMicrocents} = 0
+    then excluded.model_catalog_id
+  when ${sessionCosts.modelCatalogId} = excluded.model_catalog_id
+    then ${sessionCosts.modelCatalogId}
+  else null
+end`;
+
 export function createSessionStore(db: Db): SessionStore {
   const loadSession = (sessionId: string, on: Executor = db): AgentSessionRecord | undefined => {
     // Exclude soft-deleted rows (matching `listSessions`): a tombstoned session must not reload or resume —
@@ -779,7 +796,8 @@ export function createSessionStore(db: Db): SessionStore {
       }));
 
   return {
-    reserveEffectTurnKey: (sessionId) => reserveSessionEffectTurnKey(db, sessionId),
+    reserveEffectTurnKey: (sessionId, revision) =>
+      reserveSessionEffectTurnKey(db, sessionId, revision),
     reserveOneShotEffectTurnKey: (sessionId, now) =>
       reserveOneShotSessionEffectTurnKey(db, sessionId, now),
     // ADR-0104: even a single business statement now joins entry-taint classification and final
@@ -789,7 +807,7 @@ export function createSessionStore(db: Db): SessionStore {
         tx.insert(agentSessions).values(toAgentSessionRow(record)).run();
       });
     },
-    writeTurn: ({ messages, session, activeContext }) => {
+    writeTurn: ({ messages, session, activeContext, selectionRevision }) => {
       if (
         activeContext !== undefined &&
         (messages[0]?.message.role !== 'user' ||
@@ -816,12 +834,17 @@ export function createSessionStore(db: Db): SessionStore {
           }
           if (session !== undefined) {
             tx.update(agentSessions)
-              .set(mutableSessionColumns(session))
+              .set(
+                selectionRevision === undefined
+                  ? mutableSessionColumns(session)
+                  : { ...mutableSessionColumns(session), agentSnapshot: null },
+              )
               .where(eq(agentSessions.id, session.id))
               .run();
           }
           if (activeContext !== undefined) applyActiveContext(tx, activeContext);
         },
+        selectionRevision,
       );
     },
 
@@ -839,85 +862,103 @@ export function createSessionStore(db: Db): SessionStore {
       else write();
     },
 
-    recordSessionCost: (entry) => {
+    recordSessionCost: (input) => {
+      // Snapshot once before a busy retry. Settlement and duplicate comparison
+      // must use exactly the same primitive totals as the committed rows.
+      const entry = { ...input };
       // ONE transaction, TWO additive writes. `BEGIN IMMEDIATE` takes the write lock up front (never a DEFERRED
       // read→write upgrade race) and `withBusyRetry` waits out residual contention — the ADR-0064 §2.5.I convention.
-      const accepted = withSessionUsageWrite(db, [entry.sessionId], (tx) => {
-        if (entry.usageReceipt !== undefined) {
-          if (
-            !completeSessionUsageInvocation(
+      const accepted = withSessionUsageWrite(
+        db,
+        [entry.sessionId],
+        (tx) => {
+          let acknowledge: (() => void) | false = false;
+          if (entry.usageReceipt !== undefined) {
+            acknowledge = completeSessionUsageInvocation(
               db,
               tx,
               entry.usageReceipt,
               entry.sessionId,
               entry.model,
-            )
-          )
-            return false;
-        } else if (entry.accountingBasis !== 'native_media') {
-          // Uncorrelated old API calls retain numeric compatibility, never assert complete coverage.
-          tx.update(agentSessions)
-            .set({ usageUnverified: true })
-            .where(eq(agentSessions.id, entry.sessionId))
-            .run();
-        }
-        tx.insert(sessionCosts)
-          .values({
-            id: entry.id, // discarded on conflict — the target is the unique index, never the PK
-            sessionId: entry.sessionId,
-            model: entry.model,
-            modelCatalogId: entry.modelCatalogId ?? null,
-            inputTokens: entry.inputTokens,
-            outputTokens: entry.outputTokens,
-            cacheReadTokens: entry.cacheReadTokens ?? 0,
-            cacheWriteTokens: entry.cacheWriteTokens ?? 0,
-            costMicrocents: entry.costMicrocents,
-            // Every egress counts once, priced or not; `unpricedCalls` is the SUBSET that could not be priced,
-            // which is what lets `/cost` say "price unknown for N of M calls".
-            callCount: 1,
-            unpricedCalls: entry.priced ? 0 : 1,
-            // A real egress is NEVER legacy. This is not decoration: it rides in the conflict target below, so a
-            // live cost event cannot fold into the 0009 backfill's aggregate row — not even one whose model
-            // string is literally LEGACY_COST_SENTINEL. Real money can never merge into the un-attributable
-            // bucket, and the bucket can never grow.
-            isLegacy: false,
-            createdAt: entry.ts,
-            updatedAt: entry.ts,
-          })
-          .onConflictDoUpdate({
-            target: [sessionCosts.sessionId, sessionCosts.model, sessionCosts.isLegacy],
-            set: {
-              inputTokens: sql`${sessionCosts.inputTokens} + ${entry.inputTokens}`,
-              outputTokens: sql`${sessionCosts.outputTokens} + ${entry.outputTokens}`,
-              // SQLite can add both safe counts exactly. Keep the first out-of-range value as a
-              // sentinel so the JS reader cannot round a larger count into an apparently exact one.
-              cacheReadTokens: sql`min(
+              entry,
+            );
+            if (!acknowledge) return false;
+          } else if (entry.accountingBasis !== 'native_media') {
+            // Uncorrelated old API calls retain numeric compatibility, never assert complete coverage.
+            tx.update(agentSessions)
+              .set({ usageUnverified: true })
+              .where(eq(agentSessions.id, entry.sessionId))
+              .run();
+          }
+          tx.insert(sessionCosts)
+            .values({
+              id: entry.id, // discarded on conflict — the target is the unique index, never the PK
+              sessionId: entry.sessionId,
+              model: entry.model,
+              modelCatalogId: entry.modelCatalogId ?? null,
+              inputTokens: entry.inputTokens,
+              outputTokens: entry.outputTokens,
+              cacheReadTokens: entry.cacheReadTokens ?? 0,
+              cacheWriteTokens: entry.cacheWriteTokens ?? 0,
+              costMicrocents: entry.costMicrocents,
+              // Every egress counts once, priced or not; `unpricedCalls` is the SUBSET that could not be priced,
+              // which is what lets `/cost` say "price unknown for N of M calls".
+              callCount: 1,
+              unpricedCalls: entry.priced ? 0 : 1,
+              // A real egress is NEVER legacy. This is not decoration: it rides in the conflict target below, so a
+              // live cost event cannot fold into the 0009 backfill's aggregate row — not even one whose model
+              // string is literally LEGACY_COST_SENTINEL. Real money can never merge into the un-attributable
+              // bucket, and the bucket can never grow.
+              isLegacy: false,
+              createdAt: entry.ts,
+              updatedAt: entry.ts,
+            })
+            .onConflictDoUpdate({
+              target: [sessionCosts.sessionId, sessionCosts.model, sessionCosts.isLegacy],
+              set: {
+                inputTokens: sql`${sessionCosts.inputTokens} + ${entry.inputTokens}`,
+                outputTokens: sql`${sessionCosts.outputTokens} + ${entry.outputTokens}`,
+                // SQLite can add both safe counts exactly. Keep the first out-of-range value as a
+                // sentinel so the JS reader cannot round a larger count into an apparently exact one.
+                cacheReadTokens: sql`min(
                 cast(${CACHE_COUNT_OVERFLOW} as integer),
                 cast(${sessionCosts.cacheReadTokens} as integer) + cast(excluded.cache_read_tokens as integer)
               )`,
-              cacheWriteTokens: sql`min(
+                cacheWriteTokens: sql`min(
                 cast(${CACHE_COUNT_OVERFLOW} as integer),
                 cast(${sessionCosts.cacheWriteTokens} as integer) + cast(excluded.cache_write_tokens as integer)
               )`,
-              costMicrocents: sql`${sessionCosts.costMicrocents} + ${entry.costMicrocents}`,
-              callCount: sql`${sessionCosts.callCount} + 1`,
-              unpricedCalls: sql`${sessionCosts.unpricedCalls} + ${entry.priced ? 0 : 1}`,
+                costMicrocents: sql`${sessionCosts.costMicrocents} + ${entry.costMicrocents}`,
+                callCount: sql`${sessionCosts.callCount} + 1`,
+                modelCatalogId: mergedModelCatalogId,
+                unpricedCalls: sql`${sessionCosts.unpricedCalls} + ${entry.priced ? 0 : 1}`,
+                updatedAt: entry.ts,
+              },
+            })
+            .run();
+          tx.update(agentSessions)
+            .set({
+              totalCostMicrocents: sql`${agentSessions.totalCostMicrocents} + ${entry.costMicrocents}`,
               updatedAt: entry.ts,
-            },
-          })
-          .run();
-        tx.update(agentSessions)
-          .set({
-            totalCostMicrocents: sql`${agentSessions.totalCostMicrocents} + ${entry.costMicrocents}`,
-            updatedAt: entry.ts,
-          })
-          .where(eq(agentSessions.id, entry.sessionId))
-          .run();
-        return true;
-      });
-      if (accepted && entry.usageReceipt !== undefined)
-        acknowledgeSessionUsageComplete(db, entry.usageReceipt);
-      return accepted;
+            })
+            .where(eq(agentSessions.id, entry.sessionId))
+            .run();
+          if (entry.usageReceipt !== undefined && entry.priced)
+            acknowledgeRouteSessionCost(
+              tx,
+              entry.sessionId,
+              entry.inlineUsageInvocation ?? entry.usageReceipt.invocation,
+              entry.costMicrocents,
+              entry.ts,
+            );
+          return acknowledge || true;
+        },
+        entry.usageReceipt === undefined
+          ? maintainSession
+          : settlementGuard(db, entry.usageReceipt),
+      );
+      if (typeof accepted === 'function') accepted();
+      return accepted !== false;
     },
 
     recordSessionConservativeCommitment: (entry) => {
@@ -929,7 +970,7 @@ export function createSessionStore(db: Db): SessionStore {
       // Note what it does NOT touch: `cost_microcents`, `total_cost_microcents`, `call_count`, `input_tokens`,
       // `output_tokens`. A conservative commitment is an ESTIMATE, not a call and not spend, so ADR-0070's
       // `SUM(cost_microcents) == total_cost_microcents` holds by construction rather than by care.
-      withSessionUsageWrite(db, [entry.sessionId], (tx) => {
+      withSessionMaintenance(db, [entry.sessionId], (tx) => {
         tx.insert(sessionCosts)
           .values({
             id: entry.id, // discarded on conflict — the target is the unique index, never the PK
@@ -955,14 +996,7 @@ export function createSessionStore(db: Db): SessionStore {
             target: [sessionCosts.sessionId, sessionCosts.model, sessionCosts.isLegacy],
             set: {
               conservativeMicrocents: sql`${sessionCosts.conservativeMicrocents} + ${entry.estimateMicrocents}`,
-              // Fill the catalog id in when THIS write resolved one and the row has none — a model can be
-              // catalogued mid-session (2.6.Q). Never overwrite an existing value with NULL: an unresolved
-              // lookup is "we don't know", not "there is none".
-              ...(entry.modelCatalogId === undefined
-                ? {}
-                : {
-                    modelCatalogId: sql`coalesce(${sessionCosts.modelCatalogId}, ${entry.modelCatalogId})`,
-                  }),
+              modelCatalogId: mergedModelCatalogId,
               updatedAt: entry.ts,
             },
           })
@@ -989,7 +1023,7 @@ export function createSessionStore(db: Db): SessionStore {
       //
       // Returns the amount released, read INSIDE the transaction, so the number reported to the user is the
       // number that was actually cleared rather than a re-read that a concurrent commitment could have moved.
-      withSessionUsageWrite(db, [sessionId], (tx) => {
+      withSessionMaintenance(db, [sessionId], (tx) => {
         const released = loadSession(sessionId, tx)?.totalConservativeMicrocents ?? 0;
         if (released === 0) return 0; // nothing held — do not touch `updated_at` for a no-op, and record nothing
         // ADR-0148 §6: the release's content-free record row, in THIS transaction, naming the amount read above. A row that cannot be

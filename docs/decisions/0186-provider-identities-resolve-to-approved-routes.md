@@ -1,8 +1,11 @@
 # ADR-0186: Provider identities resolve to approved routes
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-04
 - **Related**: [ADR-0011](0011-internal-llm-abstraction.md), [ADR-0064](0064-live-model-catalog.md), [ADR-0065](0065-provider-economics-and-extensibility.md), [ADR-0108](0108-provider-headers-stay-gated-until-keychain-custody.md), [ADR-0187](0187-model-catalog-is-independently-published-and-verified.md), [ADR-0188](0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [MVP-9](../roadmap/phases/mvp-9.md), [product constraints](../product-constraints.md).
+
+> **Accepted 2026-12-06.** Adopt the provider identity and route custody policy below.
+> Runtime enablement follows the staged qualification in the MVP-9 plan.
 
 ## Context
 

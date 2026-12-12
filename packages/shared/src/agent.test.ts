@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AgentSchema, McpServerRefSchema, MemorySchema } from './agent.js';
+import { AgentSchema, AgentSnapshotSchema, McpServerRefSchema, MemorySchema } from './agent.js';
 import { MCP_CONNECT_TIMEOUT_CEILING_MS } from './constants.js';
 
 /** The reference agent example from docs/reference/contracts/agent-yaml-spec.md. */
@@ -40,12 +40,41 @@ describe('AgentSchema', () => {
       expect(AgentSchema.safeParse({ ...summarizer, limits: invalid }).success).toBe(false);
   });
 
+  it('preserves exact upstream spellings across the primary and fallback entries', () => {
+    const routes = {
+      ...summarizer,
+      provider: 'example-relay',
+      model: 'vendor/Exact-Model:tag',
+      fallback_chain: [{ model: '另一个/Model', provider: 'example-backup', max_attempts: 1 }],
+    };
+    expect(AgentSchema.parse(routes)).toEqual(routes);
+  });
+
+  it('refuses unsafe new model selections and retains the same identifiers in old snapshots', () => {
+    const old = {
+      ...summarizer,
+      model: 'vendor/old?alias',
+      fallback_chain: [{ model: 'old/../alias', provider: 'openai', max_attempts: 1 }],
+    };
+    const fresh = AgentSchema.safeParse(old);
+    expect(fresh.success ? [] : fresh.error.issues.map(({ path }) => path)).toEqual([
+      ['model'],
+      ['fallback_chain', 0, 'model'],
+    ]);
+    expect(AgentSnapshotSchema.parse(old)).toEqual(old);
+  });
+
   it('rejects a missing model', () => {
     expect(AgentSchema.safeParse({ ...summarizer, model: undefined }).success).toBe(false);
   });
 
-  it('rejects an unknown provider', () => {
-    expect(AgentSchema.safeParse({ ...summarizer, provider: 'cohere' }).success).toBe(false);
+  it('accepts a portable provider identity and rejects invalid or reserved identities', () => {
+    expect(AgentSchema.parse({ ...summarizer, provider: 'example-relay' }).provider).toBe(
+      'example-relay',
+    );
+    for (const provider of ['UPPERCASE', 'system-reserved', 'with/slash']) {
+      expect(AgentSchema.safeParse({ ...summarizer, provider }).success).toBe(false);
+    }
   });
 
   it('rejects a fallback entry with a non-positive max_attempts', () => {

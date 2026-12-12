@@ -26,6 +26,7 @@ const providerStore: ProviderStore = {
   upsert: () => {
     throw new Error('unexpected wizard');
   },
+  beginNativeKeyChange: () => {},
   setKeychainRef: () => {},
   clearKeychainRef: () => {},
 };

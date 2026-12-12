@@ -1,8 +1,15 @@
 # ADR-0188: Model spend uses the approved route and records its basis
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-04
 - **Related**: [ADR-0028](0028-workflow-resource-governance.md), [ADR-0070](0070-durable-per-model-session-cost-attribution.md), [ADR-0071](README.md#adr-0071), [ADR-0097](0097-a-budget-approval-is-an-allowance-not-an-exemption.md), [ADR-0104](0104-unknown-provider-usage-is-durable-cost-uncertainty.md), [ADR-0186](0186-provider-identities-resolve-to-approved-routes.md), [ADR-0187](0187-model-catalog-is-independently-published-and-verified.md), [MVP-9](../roadmap/phases/mvp-9.md).
+
+> **Accepted 2026-12-06.** Adopt the route-scoped spending and provenance policy below.
+> Runtime enablement follows the staged qualification in the MVP-9 plan.
+
+> **Amended 2026-12-07.** [ADR-0208](0208-provider-account-limits-govern-uncapped-byok.md)
+> amends the uncapped admission rule below. The reservation, settlement, basis,
+> strict-cap and credit rules stand. The historical body is preserved.
 
 ## Context
 

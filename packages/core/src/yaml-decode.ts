@@ -1,5 +1,9 @@
-import { RelaviumError } from '@relavium/shared';
+import { RelaviumError } from '@relavium/shared/relavium-error';
 import {
+  Composer,
+  CST,
+  Lexer,
+  Parser,
   type DocumentOptions,
   type LineCounter,
   type ParseOptions,
@@ -8,9 +12,11 @@ import {
   type ToJSOptions,
   type YAMLError,
   YAMLParseError,
+  isAlias,
   isScalar,
   parse as parseYaml,
   parseDocument,
+  visit,
 } from 'yaml';
 
 /**
@@ -104,6 +110,103 @@ export function decodeHardenedYaml(yamlText: string, lineCounter: LineCounter): 
   const [fault] = check.settle(document.errors);
   if (fault !== undefined) throw fault;
   return document.toJS(options);
+}
+
+const reservedDataKeys = new Set(['__proto__', 'constructor', 'prototype', '<<']);
+
+export class RestrictedYamlError extends RelaviumError {
+  constructor(
+    readonly code: 'unsupported_syntax' | 'nesting_limit',
+    readonly offset?: number,
+  ) {
+    super(code === 'nesting_limit' ? 'The document is nested too deeply.' : 'Use plain YAML data.');
+    this.name = 'RestrictedYamlError';
+  }
+}
+
+/** The portable definition profile inspects the AST before converting plain data. */
+export function decodeRestrictedYaml(
+  text: string,
+  counter: LineCounter,
+  maxDepth: number,
+): unknown {
+  const check = duplicateKeyCheck();
+  const options = profile(counter, check.ask);
+  const [document] = Array.from(
+    new Composer(options).compose(restrictedTokens(text, counter, maxDepth), true, text.length),
+  );
+  if (document === undefined) throw new YamlDecodeInvariantError();
+  const [fault] = check.settle(document.errors);
+  if (fault !== undefined) throw fault;
+  if (document.directives.yaml.version !== '1.2' || document.warnings.length > 0) {
+    throw new RestrictedYamlError('unsupported_syntax', document.warnings[0]?.pos[0]);
+  }
+  visit(document, {
+    Node(_key, node) {
+      if (
+        isAlias(node) ||
+        node.tag !== undefined ||
+        ('anchor' in node && node.anchor !== undefined)
+      ) {
+        throw new RestrictedYamlError('unsupported_syntax', node.range?.[0]);
+      }
+    },
+    Pair(_key, pair) {
+      if (!isScalar(pair.key) || typeof pair.key.value !== 'string') {
+        throw new RestrictedYamlError('unsupported_syntax');
+      }
+      if (reservedDataKeys.has(pair.key.value)) {
+        throw new RestrictedYamlError('unsupported_syntax', pair.key.range?.[0]);
+      }
+    },
+  });
+  return document.toJS(options);
+}
+
+/** Bound nested collections on the parser's concrete tokens before recursive composition. */
+function* restrictedTokens(
+  text: string,
+  counter: LineCounter,
+  maxDepth: number,
+): Generator<CST.Token> {
+  let hasDocument = false;
+  for (const token of lexRestrictedYaml(text, counter, maxDepth)) {
+    if (token.type === 'document') {
+      if (hasDocument) throw new RestrictedYamlError('unsupported_syntax', token.offset);
+      hasDocument = true;
+      checkTokenNesting(token.value, maxDepth);
+    }
+    yield token;
+  }
+}
+
+function* lexRestrictedYaml(
+  text: string,
+  counter: LineCounter,
+  maxDepth: number,
+): Generator<CST.Token> {
+  const parser = new Parser(counter.addNewLine);
+  counter.addNewLine(0);
+  let count = 0;
+  for (const lexeme of new Lexer().lex(text)) {
+    if (++count > MAX_YAML_TOKENS) {
+      throw new YAMLParseError([-1, -1], 'RESOURCE_EXHAUSTION', TOO_LARGE);
+    }
+    yield* parser.next(lexeme);
+    if (parser.stack.length > maxDepth && parser.stack.filter(CST.isCollection).length > maxDepth) {
+      throw new RestrictedYamlError('nesting_limit', parser.offset);
+    }
+  }
+  yield* parser.end();
+}
+
+function checkTokenNesting(token: CST.Token | null | undefined, remaining: number): void {
+  if (!CST.isCollection(token)) return;
+  if (remaining <= 0) throw new RestrictedYamlError('nesting_limit', token.offset);
+  for (const item of token.items) {
+    checkTokenNesting(item.key, remaining - 1);
+    checkTokenNesting(item.value, remaining - 1);
+  }
 }
 
 /** The one decode profile; only the duplicate-key check differs between the two ways of running it. */

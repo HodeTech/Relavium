@@ -1,4 +1,4 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -6,7 +6,14 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JsonSchema, ToolHostCallOptions } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
-import type { DiscoveredTool, McpConnection, McpToolResult } from './connection.js';
+import type {
+  DiscoveredTool,
+  McpConnection,
+  McpDiscoveryIdentity,
+  McpStdioToolAdmission,
+  McpToolListing,
+  McpToolResult,
+} from './connection.js';
 import {
   MCP_DEADLINES,
   McpAbortedError,
@@ -49,6 +56,8 @@ export interface StdioServerSpec {
   readonly connectTimeoutMs?: number;
   /** Optional host-owned native registration, installed before SDK start or initialize. */
   readonly nativeObserver?: StdioNativeObserver;
+  /** Synchronously guard native spawn entry with the host’s current authority. */
+  readonly guardStart?: (start: () => void) => void;
 }
 
 /** SDK-free creation ownership of one stdio child's native lifetime (not full MCP work completion). */
@@ -104,6 +113,10 @@ function invokeNativeObserver(callback: () => void): void {
  * workspace package — so the host injects the one it actually ships, and the default names the gap rather
  * than inventing a number.
  */
+export function isMcpProtocolVersion(version: string): boolean {
+  return SUPPORTED_PROTOCOL_VERSIONS.includes(version);
+}
+
 let clientVersion = 'unknown';
 
 /**
@@ -143,7 +156,7 @@ export interface ToolListPage {
  */
 export async function collectAllTools(
   listPage: (cursor: string | undefined) => Promise<ToolListPage>,
-): Promise<DiscoveredTool[]> {
+): Promise<McpToolListing> {
   const tools: DiscoveredTool[] = [];
   let bytes = 0;
   let cursor: string | undefined;
@@ -171,11 +184,17 @@ export async function collectAllTools(
     // still decides what is ADMITTED — this only stops asking for more once no further page could contribute.
     if (
       tools.length >= INGRESS_BOUNDS.toolsPerServer ||
-      bytes > INGRESS_BOUNDS.discoveryBytesPerServer
+      bytes >= INGRESS_BOUNDS.discoveryBytesPerServer
     ) {
-      return tools;
+      return {
+        tools,
+        complete:
+          result.nextCursor === undefined &&
+          tools.length <= INGRESS_BOUNDS.toolsPerServer &&
+          bytes <= INGRESS_BOUNDS.discoveryBytesPerServer,
+      };
     }
-    if (result.nextCursor === undefined) return tools;
+    if (result.nextCursor === undefined) return { tools, complete: true };
     cursor = result.nextCursor;
   }
   throw new McpError(`tools/list exceeded the maximum of ${MAX_TOOL_PAGES} pages`);
@@ -224,6 +243,11 @@ export async function openStdioConnection(
     const release = registerLiveChild(latchedPid);
     owner = new SdkTransportOwner(transport, work, undefined, {
       onAcknowledged: release,
+      ...(spec.guardStart === undefined
+        ? {}
+        : {
+            guardStart: (start: () => void) => invokeNativeObserver(() => spec.guardStart?.(start)),
+          }),
       beforeStart: () => {
         if (nativeObserver !== undefined) {
           invokeNativeObserver(() => nativeObserver.beforeStart());
@@ -447,29 +471,67 @@ export async function connectSdkTransport(
   } finally {
     bridged.dispose();
   }
-  return new SdkConnection(serverId, client, bound.childPid?.(), owner);
+  return new SdkConnection(
+    serverId,
+    client,
+    bound.childPid?.(),
+    owner,
+    bound.childPid !== undefined,
+  );
 }
 
 class SdkConnection implements McpConnection {
   readonly #serverId: string;
-  readonly #client: Client;
+  readonly #client: OwnedSdkClient;
   readonly #owner: SdkTransportOwner;
   readonly #childPid: number | undefined;
+  readonly #stdio: boolean;
 
   constructor(
     serverId: string,
-    client: Client,
+    client: OwnedSdkClient,
     childPid: number | undefined,
     owner: SdkTransportOwner,
+    stdio: boolean,
   ) {
     this.#serverId = serverId;
     this.#client = client;
     this.#owner = owner;
     this.#childPid = childPid;
+    this.#stdio = stdio;
   }
 
   get childPid(): number | undefined {
     return this.#owner.nativeCloseAcknowledged ? undefined : this.#childPid;
+  }
+
+  hasToolsCapability(): boolean {
+    return this.#client.getServerCapabilities()?.tools !== undefined;
+  }
+
+  discoveryIdentity(): McpDiscoveryIdentity | undefined {
+    const protocolVersion = this.#owner.protocolVersion;
+    const peerVersion = this.#client.getServerVersion()?.version;
+    if (
+      this.#owner.retired ||
+      this.#client.transportClosed ||
+      protocolVersion === undefined ||
+      peerVersion === undefined
+    )
+      return undefined;
+    return { protocolVersion, peerVersion, toolListRevision: this.#client.toolListRevision };
+  }
+
+  onToolListChanged(invalidate: () => void): void {
+    this.#client.toolListInvalidation = invalidate;
+  }
+
+  installStdioToolAdmission(admission: McpStdioToolAdmission): boolean {
+    return this.#stdio && this.#owner.installStdioToolAdmission(admission);
+  }
+
+  installNetworkToolAdmission(assertCurrent: (name: string) => void): boolean {
+    return !this.#stdio && this.#owner.installNetworkToolAdmission(assertCurrent);
   }
 
   /**
@@ -479,6 +541,10 @@ class SdkConnection implements McpConnection {
    * same hole `MAX_TOOL_PAGES` closes for the page count.
    */
   async listTools(signal?: AbortSignalLike): Promise<readonly DiscoveredTool[]> {
+    return (await this.discoverTools(signal)).tools;
+  }
+
+  async discoverTools(signal?: AbortSignalLike): Promise<McpToolListing> {
     const window = openWindow(MCP_DEADLINES.discoveryMs);
     return collectAllTools((cursor) =>
       this.#request('discovery', window, signal, (options) =>
@@ -499,11 +565,12 @@ class SdkConnection implements McpConnection {
       window,
       signal,
       (options) =>
-        this.#client.callTool(
-          { name, arguments: assertRecordArgs(name, args) },
-          undefined,
-          options,
-        ),
+        this.#client
+          .callTool({ name, arguments: assertRecordArgs(name, args) }, undefined, options)
+          .catch((error: unknown) => {
+            this.#client.observeToolCallFailure(error);
+            throw error;
+          }),
       callOptions,
     );
     return shapeToolResult(result);

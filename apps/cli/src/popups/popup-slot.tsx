@@ -328,6 +328,8 @@ function HostPopup(
           ...state,
           filter: spec.filter === true ? state.filter : undefined,
           integerEntry: spec.integerEntry,
+          entryLabel: spec.entryLabel,
+          entryDisplay: spec.entryDisplay,
         },
         geometry,
         // Nothing ticks inline (the accessible mode, ADR-0148 §4).
@@ -375,7 +377,8 @@ export function nativePopupGeometry(
       rail: (snapshot.popup?.stepCount ?? 1) > 1,
       bodyRows: pinnedBodyRows(natural, pin),
     });
-    const geometry = sized.fits ? { ...sized, top: pinnedTop(sized, pin, size.rows) } : sized;
+    // Alternate-screen hosts reserve the terminal's final row outside the overlay.
+    const geometry = sized.fits ? { ...sized, top: pinnedTop(sized, pin, size.rows - 1) } : sized;
     return { geometry, layout: geometry.fits ? nativePopupLayout(snapshot, geometry) : undefined };
   });
 }

@@ -12,13 +12,105 @@ import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { expect, vi } from 'vitest';
 
+import { ToolCommandStoppedError } from '@relavium/core';
 import { byCodeUnit, type AbortSignalLike } from '@relavium/shared';
 
+import { nativeProcessPorts } from '../../../process/native-process-owner.js';
 import { throwIfAborted } from '../errors.js';
 import { createNodeFsCapability } from '../fs.js';
 import { createNodeProcessCapability } from '../process.js';
+import { MacosManagedAttachmentUnconfirmed } from './macos-managed-attachment.js';
 import type { SessionConfinement } from './provider.js';
 import type { ConfinementState } from './state.js';
+
+/** Keep the command failure first even when its retained view prevents both closes. */
+export function checkManagedFixture(failures: readonly unknown[]): void {
+  if (failures.length === 0) return;
+  const [first] = failures;
+  if (failures.length === 1 && first instanceof Error) throw first;
+  const message = failures.map((error) =>
+    error instanceof MacosManagedAttachmentUnconfirmed
+      ? error.stage
+      : error instanceof Error
+        ? error.message
+        : 'unknown fixture error',
+  );
+  throw new AggregateError(failures, message.join('\n'), { cause: first });
+}
+
+export async function withManagedFixtureClose(
+  use: () => Promise<void>,
+  close: () => Promise<void>,
+): Promise<void> {
+  const failures: unknown[] = [];
+  try {
+    await use();
+  } catch (cause) {
+    failures.push(cause);
+  }
+  try {
+    await close();
+  } catch (cause) {
+    failures.push(cause);
+  }
+  checkManagedFixture(failures);
+}
+
+/** Observe the native owner's existing group operations without issuing extra signals. */
+export function managedGroupEvidence(ports = nativeProcessPorts()) {
+  let observations: string[] | undefined;
+  return {
+    async measure(
+      kind: 'release' | 'require',
+      index: number,
+      warmups: number,
+      dispatch: () => Promise<void>,
+    ) {
+      observations = [];
+      const started = performance.now();
+      try {
+        await dispatch();
+        return performance.now() - started;
+      } catch (cause) {
+        const observation = {
+          phase: index < warmups ? 'warmup' : 'measurement',
+          pair: (index < warmups ? index : index - warmups) + 1,
+          kind,
+          elapsedMs: Math.round(performance.now() - started),
+          group: observations,
+          ...(cause instanceof ToolCommandStoppedError
+            ? { code: cause.code, progress: cause.managedProgress }
+            : {}),
+        };
+        throw new Error(`Managed true control failed. ${JSON.stringify(observation)}`, { cause });
+      } finally {
+        observations = undefined;
+      }
+    },
+    ports: {
+      ...ports,
+      signal(target: number, signal: 'SIGKILL' | 0) {
+        if (target >= 0 || observations === undefined) return ports.signal(target, signal);
+        const action = signal === 0 ? 'probe' : 'reap';
+        try {
+          ports.signal(target, signal);
+          observations.push(signal === 0 ? 'probe-present' : 'reap-sent');
+        } catch (cause) {
+          const code: unknown =
+            cause instanceof Error
+              ? Object.getOwnPropertyDescriptor(cause, 'code')?.value
+              : undefined;
+          const reason =
+            code === 'ESRCH' || code === 'EPERM' || code === 'EINVAL' || code === 'EINTR'
+              ? code
+              : 'other';
+          observations.push(`${action}-${reason}`);
+          throw cause;
+        }
+      },
+    },
+  };
+}
 
 // Restricted to the fixed programs and ordinary files of the disposable fixture.
 const wrapper = '/usr/bin/sandbox-exec';

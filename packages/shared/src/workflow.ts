@@ -13,6 +13,7 @@ import { ON_EXCEED_ACTIONS, SCHEMA_VERSION } from './constants.js';
 import { AgentSchema, AgentSnapshotSchema } from './agent.js';
 import { NodeSchema, NodeSnapshotSchema } from './node.js';
 import { EdgeSchema } from './edge.js';
+import { ProviderCreditCapSchema, type ProviderCreditCap } from './provider-definition.js';
 
 /**
  * Workflow YAML schema v1.0 (workflow-yaml-spec.md). A workflow is a
@@ -579,7 +580,23 @@ export const BudgetSchema = z
   .object({
     // A declared budget caps at a positive value; omit the `budget` block for no cap. (This
     // differs from `[chat].max_cost_microcents`, an always-present default where 0 = unbounded.)
-    max_cost_microcents: positiveInt,
+    max_cost_microcents: positiveInt.optional(),
+    credit_caps: z
+      .array(
+        z.custom<ProviderCreditCap>(
+          (value) => ProviderCreditCapSchema.safeParse(value).success,
+          'Use a provider-qualified credit unit, decimal scale and positive integer cap.',
+        ),
+      )
+      .min(1)
+      .max(64)
+      .refine(
+        (caps) =>
+          new Set(caps.map(({ provider, unit }) => JSON.stringify([provider, unit]))).size ===
+          caps.length,
+        'Use one cap per provider and credit unit.',
+      )
+      .optional(),
     on_exceed: z.enum(ON_EXCEED_ACTIONS),
     /**
      * Refuse a turn on a model we cannot PRICE (ADR-0071 §K7). **Default `false`.**
@@ -592,7 +609,12 @@ export const BudgetSchema = z
      */
     strict_cost_cap: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ max_cost_microcents, credit_caps }) =>
+      max_cost_microcents !== undefined || credit_caps !== undefined,
+    'Supply a positive USD cap, at least one native credit cap, or both.',
+  );
 export type Budget = z.infer<typeof BudgetSchema>;
 
 /**

@@ -2,6 +2,7 @@ import {
   ignoreObserverRejection,
   ProviderInvocationWork,
   reportsNativeInvocation,
+  requiresConfirmedOutcome,
   retiringStream,
   withChatDispatchObserver,
 } from './adapters/invocation-work.js';
@@ -14,6 +15,7 @@ import type {
   UsageInvocation,
 } from '@relavium/shared';
 
+import { allowsInteractionEntry, type ModelInteraction } from './interaction.js';
 import { type CostTracker, type CostUpdate } from './cost-tracker.js';
 import { UnknownModelError, UnsupportedRequestDataError } from './errors.js';
 import {
@@ -24,6 +26,7 @@ import {
   type SetDeadlineTimer,
 } from './attempt-deadline.js';
 import { isRetryable, LlmProviderError, makeLlmError, snapshotLlmError } from './llm-error.js';
+import { RESPONSES_TOOLS_REQUIRED } from './capabilities.js';
 import { verifyStreamGrammar } from './stream-grammar.js';
 import { ProviderIdSchema } from './types.js';
 import type {
@@ -38,7 +41,7 @@ import type {
   LlmInvocationOptions,
 } from './types.js';
 import { catalogModel } from './catalog/lookup.js';
-import { acceptedTiers } from './reasoning-wire.js';
+import { acceptedTiers, acceptsReviewedEffort } from './reasoning-wire.js';
 import { canUseExplicitPromptCache, type PricingOverlay } from './cost-tracker.js';
 import {
   deriveOwnedRequestMessages,
@@ -56,6 +59,16 @@ import {
   type OutputCapIdentity,
   type PreparedOutputCapPlan,
 } from './output-cap.js';
+import {
+  bindScopedSpend,
+  copyScopedChargeUncertainty,
+  hasScopedSpending,
+  prepareScopedSpend,
+  scopeUncertain,
+  type ScopedAttempt,
+  type ScopedSpendEstimate,
+  type ScopedSpendOwner,
+} from './scoped-spending.js';
 
 export type { BackoffStrategy };
 
@@ -118,29 +131,13 @@ function captureGeneratedResult(
 }
 
 /**
- * The `FallbackChain` runner (1.K) — the seam's last Phase-1 policy layer. It walks an ordered plan
- * of provider attempts: within an entry it retries the **same** provider up to that entry's budget on
- * a classified-**retryable** `LlmError` (with backoff), then advances to the next entry; on a **fatal**
- * `LlmError` it stops immediately rather than masking a real bug by falling through. Adapters stay
- * dumb — fallback is **policy outside the adapter** ([ADR-0011](../../../docs/decisions/0011-internal-llm-abstraction.md),
- * [llm-provider-seam.md](../../../docs/reference/shared-core/llm-provider-seam.md)).
+ * Apply the [fallback policy](../../../docs/reference/shared-core/llm-provider-seam.md#fallback-lives-outside-the-adapter)
+ * to each ordered entry. Dispatch evidence and commitment take precedence over
+ * {@link isRetryable}. An empty display cannot establish non-delivery (ADR-0211).
  *
- * Every decision is a pure function of the classified `LlmError` discriminant (`kind`/`retryable`,
- * 1.I) — **never** content/string-sentinel inspection: a body containing `'Error:'` or an empty
- * body does not by itself trigger failover. The runner reuses {@link isRetryable} rather than
- * re-deriving the partition, so the single source of truth holds.
- *
- * Four behavioural nuances the chain honours (per phase-1 §1.K):
- * - **No blind auth retry.** An `auth`-class failure is never re-attempted on the same entry (it
- *   repeats deterministically); at most ONE out-of-band credential refresh
- *   ({@link FallbackChainOptions.onAuthError}) buys exactly one more attempt, never the attempt loop.
- *   Auth is otherwise fatal — it stops the chain.
- * - **Rate-limit cooldown.** A rate-limited entry is parked in a per-provider cooldown so an
- *   immediately-following call on the same chain instance skips the saturated provider rather than
- *   hammering it again.
- * - **No failover after the first content chunk.** Once a stream has emitted any content downstream, a
- *   mid-stream error surfaces to the node-retry layer (1.S) instead of silently re-issuing on the next
- *   provider — re-issuing would duplicate tokens and tool side effects.
+ * - Stop on a possible delivery or committed content, including a mid-stream failure.
+ * - Apply the authored attempt budget and backoff to eligible failures only.
+ * - Scope the one optional credential refresh and the cooldown to the connection binding.
  * - **Visible failover.** Each attempt (succeeded / failed / skipped) is reported via
  *   {@link FallbackChainOptions.onAttempt} so the engine (1.O) can emit a `cost:updated` per attempt
  *   and a structured warn log — never a silent provider switch.
@@ -181,6 +178,8 @@ export type AttemptOutcome = 'succeeded' | 'failed' | 'skipped';
 interface InternalAttemptRecord {
   /** Chain-observed content/processed response, never an adapter-supplied error flag. */
   readonly contentReceived: boolean;
+  /** An unresolved physical start, independent of the charge or the cancellation reason. */
+  readonly deliveryUncertain?: true;
   /** True only after the chain invokes generate/stream; preparation, hooks and key failures stay false. */
   readonly providerInvoked: boolean;
   /** The actual entry's endpoint classification, captured by the chain. */
@@ -244,12 +243,19 @@ export type AttemptRecord = Omit<InternalAttemptRecord, 'providerInvoked' | 'usa
 export interface PreAttemptInfo extends OutputCapIdentity {
   readonly outputCapPlan: PreparedOutputCapPlan;
   readonly cacheWritePossible?: true;
+  readonly scopedSpend?: ScopedSpendEstimate;
 }
 
-export type PreAttemptHook = (info: PreAttemptInfo) => void | Promise<void>;
+export type PreAttemptHook = (info: PreAttemptInfo, request: LlmRequest) => void | Promise<void>;
 
 /** Dependencies injected into a {@link FallbackChain} — all timing is injectable so tests are deterministic. */
 export interface FallbackChainOptions {
+  /** A host cap or local capability decision may veto the primary alone (ADR-0071). */
+  readonly withholdPrimaryEffort?: boolean;
+  /** A core-owned lifetime spanning every tool round of this turn. */
+  readonly interaction?: ModelInteraction;
+  /** Session identity across sequential chains. It carries no account or request data. */
+  readonly credentialLifetime?: object;
   /**
    * Resolve the credential for a provider at attempt time. Host-aware in value (a resolved key on
    * Node hosts, a keychain reference on the desktop, a managed token in managed mode), `string` in
@@ -264,7 +270,8 @@ export interface FallbackChainOptions {
    * chain consumes. A real tracker satisfies it unchanged; what it removes is the reason every test double
    * needed an `as unknown as CostTracker` to stand in for a class it was never pretending to be.
    */
-  readonly costTracker?: Pick<CostTracker, 'record'>;
+  readonly costTracker?: Pick<CostTracker, 'record'> &
+    Partial<Pick<CostTracker, 'recordScopedUsd'>>;
   readonly cachePricing?: PricingOverlay;
   /** Visibility hook fired once per attempt (succeeded / failed / skipped). */
   readonly onAttempt?: (record: AttemptRecord) => void;
@@ -276,8 +283,10 @@ export interface FallbackChainOptions {
    */
   readonly preAttempt?: PreAttemptHook;
   /** Synchronous host observer of the selected chat request at provider dispatch. */
+  readonly admitRequest?: (request: LlmRequest) => boolean;
   readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => undefined;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
+  readonly scopedSpendOwner?: ScopedSpendOwner;
   /** Execution-local lifetime entry before invoking a raw producer; never request data or admission. */
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
   /**
@@ -311,7 +320,7 @@ export interface FallbackChainOptions {
   readonly backoffBaseMs?: number;
   /** Backoff delay ceiling in ms (default 8000). */
   readonly backoffMaxMs?: number;
-  /** How long a rate-limited provider is parked before a later call retries it (default 30000 ms). */
+  /** How long a rate-limited binding is parked before a later call retries it (default 30000 ms). */
   readonly cooldownMs?: number;
   /**
    * Optional single out-of-band credential refresh on an `auth` failure. Called at most once per
@@ -329,7 +338,11 @@ export interface FallbackChainOptions {
    * on a cross-provider advance, a base64 source is never cached (the sidecar stays byte-free). Absent ⇒ a
    * `handle` source is sent to the adapter unchanged (no-op).
    */
-  readonly resolveForEgress?: (handle: string, provider: ProviderId) => Promise<MediaSource>;
+  readonly resolveForEgress?: (
+    handle: string,
+    provider: ProviderId,
+    binding?: string,
+  ) => Promise<MediaSource>;
 }
 
 const retainedEntryFailures = new WeakMap<object, { readonly error: unknown }>();
@@ -447,7 +460,7 @@ export function stripReasoningParts(req: LlmRequest): LlmRequest {
  * to the engine gate, so the primary is gated at the engine and each fallback entry is re-gated here. Exported for
  * a focused unit test (like {@link stripReasoningParts}).
  */
-export function withEntryModel(req: LlmRequest, model: string): LlmRequest {
+export function withEntryModel(req: LlmRequest, model: string, provider?: LlmProvider): LlmRequest {
   const next: LlmRequest = { ...req, model };
   if (next.reasoningEffort === undefined) return next;
 
@@ -458,15 +471,25 @@ export function withEntryModel(req: LlmRequest, model: string): LlmRequest {
   // ['low','medium','high']). Both "support reasoning", so the boolean kept the tier — and the fallback, whose
   // whole job is to RESCUE a failing turn, sent a value the rescue model rejects. A 400 on an unsupported param is
   // fatal and non-retryable, so the chain aborts instead: the failover kills the turn it exists to save.
-  const entry = catalogModel(model);
-  const accepted = acceptedTiers(entry?.provider ?? 'openai', entry?.reasoning);
-  if (accepted.has(next.reasoningEffort)) return next;
+  const reviewed =
+    provider === undefined
+      ? undefined
+      : acceptsReviewedEffort(provider, model, next.reasoningEffort);
+  if (reviewed ?? catalogAcceptsEffort(model, next.reasoningEffort)) return next;
 
   // The entry model rejects this tier — return it stripped. A fresh object (not a mutate-then-return of `next`)
   // so the two exit paths are demonstrably distinct values.
   const stripped: LlmRequest = { ...next };
   delete stripped.reasoningEffort;
   return stripped;
+}
+
+function catalogAcceptsEffort(
+  model: string,
+  effort: NonNullable<LlmRequest['reasoningEffort']>,
+): boolean {
+  const entry = catalogModel(model);
+  return acceptedTiers(entry?.provider ?? 'openai', entry?.reasoning).has(effort);
 }
 
 /** The backoff delay before the `retryIndex`-th retry of an entry (0 = before the 2nd attempt). */
@@ -508,7 +531,9 @@ function disown(error: LlmError): LlmError {
  * deliberate suppression from a bug; `contentCommitted: true` says which and why.
  */
 function committed(error: LlmError): LlmError {
-  return Object.freeze({ ...error, contentCommitted: true });
+  const result: LlmError = Object.freeze({ ...error, contentCommitted: true });
+  copyScopedChargeUncertainty(error, result);
+  return result;
 }
 
 /**
@@ -541,6 +566,52 @@ type SelectedChainRequest =
   | { readonly ok: true; readonly request: LlmRequest }
   | { readonly ok: false; readonly error: LlmError };
 
+/** One quota per exact binding. A model switch alone cannot replenish a shared allowance. */
+function bindingScope(entry: FallbackPlanEntry): string {
+  const { provider } = entry;
+  return JSON.stringify([
+    provider.id,
+    provider.attemptBinding,
+    provider.customEndpoint === true,
+    provider.officialProtocol,
+  ]);
+}
+
+function targetScope(entry: FallbackPlanEntry): string {
+  return JSON.stringify([bindingScope(entry), entry.model]);
+}
+
+const EXHAUSTED_QUOTA = new Set([
+  'quota_exhausted',
+  'insufficient_quota',
+  'credit_balance_exhausted',
+  'organization_usage_limit_exceeded',
+  'organization_spend_limit_exceeded',
+  'project_spend_limit_exceeded',
+  'api_key_spend_limit_exceeded',
+]);
+
+/** An HTTP refusal can establish a safe next action. An empty display never can. */
+export function dispatchedFailure(error: LlmError, custom: boolean): LlmError {
+  const empty = error.usage === undefined || error.usage.kind === 'missing';
+  if (error.status === 429 && error.code !== undefined && EXHAUSTED_QUOTA.has(error.code))
+    return Object.freeze({
+      ...error,
+      kind: 'auth' as const,
+      retryable: false,
+      code: 'quota_exhausted',
+    });
+  if (empty && !custom && error.status === 429 && error.kind === 'rate_limit') return error;
+  if (error.kind !== 'protocol' && !isRetryable(error.kind)) return error;
+  return Object.freeze({
+    ...error,
+    kind: 'unknown' as const,
+    retryable: false,
+    code: 'outcome_unknown',
+    message: 'The provider may have processed the request. Check usage before sending again.',
+  });
+}
+
 function candidateFor(entry: FallbackPlanEntry): RequestCandidate {
   return {
     model: entry.model,
@@ -567,8 +638,20 @@ type GenerateAttempt =
   | { readonly status: 'error'; readonly error: LlmError };
 
 export class FallbackChain {
+  orderedAssistantParts(parts: ContentPart[]): ContentPart[] {
+    return this.#options.interaction?.orderedParts(parts) ?? parts;
+  }
+
+  static readonly #localToolRefusal = Symbol();
+
+  /** Upstream error codes alone cannot establish a pre-send refusal. */
+  static isLocalToolRefusal(error: LlmError): boolean {
+    return error.cause === FallbackChain.#localToolRefusal;
+  }
+
   readonly #plan: readonly FallbackPlanEntry[];
   readonly #options: FallbackChainOptions;
+  readonly #scopedSpending = new WeakMap<PreAttemptInfo, ScopedAttempt>();
   readonly #sleep: (ms: number, signal?: AbortSignalLike) => Promise<void>;
   readonly #attemptTimeoutMs: number;
   readonly #newAbortController: (() => AbortControllerLike) | undefined;
@@ -577,14 +660,16 @@ export class FallbackChain {
   readonly #backoffBaseMs: number;
   readonly #backoffMaxMs: number;
   readonly #cooldownMs: number;
-  /** Per-provider cooldown expiry (ms), persisted across calls on this instance (rate-limit nuance). */
-  readonly #cooldownUntil = new Map<ProviderId, number>();
+  /** Per-binding cooldown expiry (ms), persisted across calls on this instance (rate-limit nuance). */
+  readonly #cooldownUntil = new Map<string, number>();
+  readonly #dispatches = new WeakSet<PreAttemptInfo>();
   // The media egress re-materialization sidecar (ADR-0043 §4, D7): a per-`(provider, handle)` cache of
   // NON-base64 resolved sources (a provider-hosted ref). It is byte-free (a base64 source is never cached),
   // never persisted/logged/checkpointed, and survives across generate/stream calls on this instance so a
   // multi-call tool loop reuses a provider ref instead of re-uploading; a cross-provider advance misses
   // the cache (a different key) and re-materializes, so a foreign provider's ref never crosses a boundary.
   readonly #egressSidecar = new Map<string, MediaSource>();
+  #mediaRecipient: FallbackPlanEntry | undefined;
   // The cross-CALL reasoning strip latch (ADR-0039). Unlike the per-call `ChainRun.#lastProvider`,
   // this survives across generate/stream calls so a multi-turn tool loop on ONE chain instance strips
   // a prior provider's signed reasoning before it can reach a different provider's next call. A chain
@@ -593,7 +678,7 @@ export class FallbackChain {
   // their own chain (the AgentRunner builds one per node execution — ADR-0038).
   #lastProviderAcrossCalls: string | undefined;
   /** Providers whose one-shot auth refresh has already been spent on this instance. */
-  readonly #authRefreshed = new Set<ProviderId>();
+  readonly #authRefreshed = new Set<string>();
   /** A provider id to attribute an all-skipped synthetic error to (the last plan entry's). */
   readonly #exhaustedProvider: ProviderId;
 
@@ -663,7 +748,13 @@ export class FallbackChain {
 
   #beginEntry(entry: FallbackPlanEntry, run: ChainRun): SelectedChainRequest {
     try {
-      const request = run.beginEntry(entry);
+      const selected = run.beginEntry(entry);
+      const request =
+        this.#options.withholdPrimaryEffort === true &&
+        entry === this.#firstEntry() &&
+        selected.reasoningEffort !== undefined
+          ? withoutOwnedRequestEffort(selected)
+          : selected;
       const omitCache =
         request.cache?.enabled === true &&
         !canUseExplicitPromptCache(candidateFor(entry), this.#options.cachePricing);
@@ -692,7 +783,7 @@ export class FallbackChain {
     try {
       for (const entry of this.#plan) {
         this.#throwIfAborted(req, entry.provider.id);
-        const skip = this.#skipReason(entry, run.source);
+        const skip = this.#skipReason(entry, run);
         if (skip !== undefined) {
           skipped.push(skip);
           this.#emit(run.next(entry, { outcome: 'skipped', skipReason: skip }));
@@ -732,12 +823,17 @@ export class FallbackChain {
     let bonus = 0; // one extra attempt granted by a successful auth refresh (never the retry loop)
     for (let attempt = 1; attempt <= budget + bonus; attempt += 1) {
       this.#throwIfAborted(req, entry.provider.id);
-      const outcome = await this.#runGenerateAttempt(entry, entryReq, run);
+      const outcome = await this.#runGenerateAttempt(entry, entryReq, run, () => {
+        if (attempt >= budget + bonus) return false;
+        attempt++;
+        return true;
+      });
       if (outcome.status === 'success') {
+        this.#cooldownUntil.delete(bindingScope(entry));
         return outcome.result;
       }
       run.lastError = outcome.error;
-      const verdict = await this.#afterFailure(entry, outcome.error);
+      const verdict = await this.#afterFailure(run, entry, outcome.error);
       if (verdict === 'fatal') {
         throw new LlmProviderError(outcome.error);
       }
@@ -788,7 +884,7 @@ export class FallbackChain {
           yield { type: 'error', error: this.#cancelledError(entry.provider.id) };
           return;
         }
-        const skip = this.#skipReason(entry, run.source, { streaming: true });
+        const skip = this.#skipReason(entry, run, { streaming: true });
         if (skip !== undefined) {
           skipped.push(skip);
           this.#emit(run.next(entry, { outcome: 'skipped', skipReason: skip }));
@@ -835,7 +931,18 @@ export class FallbackChain {
       }
       const record = run.next(entry);
       const attemptState: StreamAttemptState = { committed: false };
-      const failure = yield* this.#runStreamAttempt(entry, entryReq, record, attemptState, setWork);
+      const failure = yield* this.#runStreamAttempt(
+        entry,
+        entryReq,
+        record,
+        attemptState,
+        setWork,
+        () => {
+          if (attempt >= budget + bonus) return false;
+          attempt++;
+          return true;
+        },
+      );
       if (attemptState.committed) {
         return 'done'; // content forwarded — any later failure was surfaced inside the attempt
       }
@@ -843,7 +950,7 @@ export class FallbackChain {
         return 'done'; // a clean, content-free completion (e.g. a bare `stop`) — success emitted
       }
       run.lastError = failure;
-      const verdict = await this.#afterFailure(entry, failure);
+      const verdict = await this.#afterFailure(run, entry, failure);
       if (verdict === 'fatal') {
         yield { type: 'error', error: failure };
         return 'done';
@@ -868,6 +975,7 @@ export class FallbackChain {
     entry: FallbackPlanEntry,
     entryReq: LlmRequest,
     run: ChainRun,
+    claimRepair: () => boolean,
   ): Promise<GenerateAttempt> {
     let record = run.next(entry);
     // The deadline covers THIS arm too, and a review caught it not doing so. ADR-0082's §5 opens with
@@ -912,13 +1020,18 @@ export class FallbackChain {
         entry.provider.id,
         record.customEndpoint ? 'custom' : 'official',
       );
+      const scoped = hasScopedSpending(entry.provider)
+        ? prepareScopedSpend(entry.provider, entryReq, plan, this.#options.scopedSpendOwner)
+        : undefined;
       const info: PreAttemptInfo = Object.freeze({
         ...plan,
         outputCapPlan: plan,
+        ...(scoped === undefined ? {} : { scopedSpend: scoped.quote.estimate }),
         ...(entryReq.cache?.enabled === true ? { cacheWritePossible: true as const } : {}),
       });
+      if (scoped !== undefined) this.#scopedSpending.set(info, scoped);
       record = { ...record, preAttemptInfo: info };
-      await this.#options.preAttempt?.(info);
+      await this.#options.preAttempt?.(info, entryReq);
       const coverage = await this.#options.beginUsageInvocation?.(info);
       if (coverage !== undefined) record = { ...record, invocation: coverage };
       const key = await this.#resolveKey(entry.provider.id);
@@ -936,7 +1049,8 @@ export class FallbackChain {
       const generate = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
       const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
-      const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
+      const tracksDispatch = requiresConfirmedOutcome(method);
+      const reportsNative = reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -946,7 +1060,9 @@ export class FallbackChain {
         this.#throwIfAborted(entryReq, entry.provider.id);
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
-        record = { ...record, providerInvoked: true };
+        this.#assertCurrentRequest(request, info.provider);
+        this.#options.interaction?.enter(request, entry.provider);
+        if (!tracksDispatch) record = { ...record, providerInvoked: true };
         return this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
           generate(
             request,
@@ -966,7 +1082,12 @@ export class FallbackChain {
               (failure) => {
                 nativeBoundaryFailure = failure;
               },
+              claimRepair,
+              request,
+              entry.provider,
+              key,
               reportsNative ? observeInvocation : undefined,
+              tracksDispatch,
             ),
           ),
         );
@@ -989,15 +1110,20 @@ export class FallbackChain {
         );
         void receipt.catch(() => undefined);
       }
-      // A `generate()` has no chunks, so there is nothing to commit: a deadline here is always pre-content
-      // and may fail over, which is rule 7's other half rather than an exception to it.
+      // A deadline before the response still needs dispatch evidence to determine the outcome.
       const raced = deadline === undefined ? undefined : await deadline.race(call);
       if (raced?.outcome === 'deadline') {
         if (record.providerInvoked && record.invocation !== undefined) {
           lateReceipt = true;
           record = { ...record, receiptPending: true };
         }
-        throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+        throw new LlmProviderError(
+          this.#classifyDeadline(
+            deadline,
+            entry.provider.id,
+            tracksDispatch && record.providerInvoked,
+          ),
+        );
       }
       outcome = { status: 'success', result: raced === undefined ? await call : raced.value };
       providerSucceeded = true;
@@ -1207,6 +1333,23 @@ export class FallbackChain {
       delete localDiagnostic.usage;
       diagnostic = Object.freeze(localDiagnostic);
     }
+    const info = record.preAttemptInfo;
+    if (info !== undefined && this.#dispatches.has(info))
+      diagnostic = dispatchedFailure(diagnostic, record.customEndpoint);
+    const scoped = info === undefined ? undefined : this.#scopedSpending.get(info);
+    if (
+      record.providerInvoked &&
+      diagnostic.kind !== 'cancelled' &&
+      info?.scopedSpend !== undefined &&
+      info.scopedSpend.providerManaged !== true &&
+      scoped?.receipt?.kind !== 'settled'
+    ) {
+      diagnostic = scopeUncertain(
+        record.provider,
+        scoped?.refusalStatus,
+        diagnostic.usage,
+      ).llmError;
+    }
     let error =
       record.customEndpoint && diagnostic.kind === 'context_overflow'
         ? Object.freeze({ ...diagnostic, kind: 'bad_request' as const, retryable: false })
@@ -1252,6 +1395,7 @@ export class FallbackChain {
     record: InternalAttemptRecord,
     state: StreamAttemptState,
     setWork: (work: ProviderInvocationWork) => void,
+    claimRepair: () => boolean,
   ): AsyncGenerator<StreamChunk, LlmError | undefined> {
     let usage: UsageEvidence | undefined;
     let lateReceipt: UsageReceipt | undefined;
@@ -1275,13 +1419,18 @@ export class FallbackChain {
         entry.provider.id,
         record.customEndpoint ? 'custom' : 'official',
       );
+      const scoped = hasScopedSpending(entry.provider)
+        ? prepareScopedSpend(entry.provider, entryReq, plan, this.#options.scopedSpendOwner)
+        : undefined;
       const info: PreAttemptInfo = Object.freeze({
         ...plan,
         outputCapPlan: plan,
+        ...(scoped === undefined ? {} : { scopedSpend: scoped.quote.estimate }),
         ...(entryReq.cache?.enabled === true ? { cacheWritePossible: true as const } : {}),
       });
+      if (scoped !== undefined) this.#scopedSpending.set(info, scoped);
       record = { ...record, preAttemptInfo: info };
-      await this.#options.preAttempt?.(info);
+      await this.#options.preAttempt?.(info, entryReq);
       const coverage = await this.#options.beginUsageInvocation?.(info);
       if (coverage !== undefined) record = { ...record, invocation: coverage };
       const key = await this.#resolveKey(entry.provider.id);
@@ -1303,7 +1452,8 @@ export class FallbackChain {
       const stream = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
       const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
-      const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
+      const tracksDispatch = requiresConfirmedOutcome(method);
+      const reportsNative = reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -1316,7 +1466,9 @@ export class FallbackChain {
         this.#throwIfAborted(entryReq, entry.provider.id);
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
-        record = { ...record, providerInvoked: true };
+        this.#assertCurrentRequest(request, info.provider);
+        this.#options.interaction?.enter(request, entry.provider);
+        if (!tracksDispatch) record = { ...record, providerInvoked: true };
         const source = this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
           stream(
             request,
@@ -1336,7 +1488,12 @@ export class FallbackChain {
               (failure) => {
                 nativeBoundaryFailure = failure;
               },
+              claimRepair,
+              request,
+              entry.provider,
+              key,
               reportsNative ? observeInvocation : undefined,
+              tracksDispatch,
             ),
           ),
         );
@@ -1381,7 +1538,13 @@ export class FallbackChain {
             lateReceipt = readReceipt;
             record = { ...record, receiptPending: true };
           }
-          throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+          throw new LlmProviderError(
+            this.#classifyDeadline(
+              deadline,
+              entry.provider.id,
+              tracksDispatch && record.providerInvoked,
+            ),
+          );
         }
         if (step.kind === 'done') break;
         const chunk = step.chunk;
@@ -1526,6 +1689,7 @@ export class FallbackChain {
         yield { type: 'error', error: state.committed ? committed(error) : error };
         return undefined;
       }
+      this.#cooldownUntil.delete(bindingScope(entry));
       this.#emit({ ...record, outcome: 'succeeded' }); // no provider usage to fold
       return undefined;
     }
@@ -1570,6 +1734,7 @@ export class FallbackChain {
       yield { type: 'error', error: state.committed ? committed(error) : error };
       return undefined;
     }
+    this.#cooldownUntil.delete(bindingScope(entry));
     this.#emitFolded(record, usage, folded);
     return undefined;
   }
@@ -1585,17 +1750,34 @@ export class FallbackChain {
   }
 
   /**
-   * Decide what a classified failure means for the chain and apply its side effects. Pure function of
-   * `error.kind`/`retryable` (1.I) — never the message. Handles the auth nuance (no blind retry; one
-   * optional refresh) and the rate-limit cooldown.
+   * Check commitment and delivery before retry classification. Apply the binding-specific
+   * credential refresh limit and cooldown only to eligible refusals.
    */
-  async #afterFailure(entry: FallbackPlanEntry, error: LlmError): Promise<Verdict> {
-    if (error.contentCommitted === true) return 'fatal';
+  async #afterFailure(run: ChainRun, entry: FallbackPlanEntry, error: LlmError): Promise<Verdict> {
+    if (
+      error.contentCommitted === true ||
+      error.code === 'outcome_unknown' ||
+      error.code === 'quota_exhausted'
+    )
+      return 'fatal';
+    const scope = bindingScope(entry);
     if (error.kind === 'auth') {
       // Never a blind retry loop — at most ONE out-of-band credential refresh, then fatal.
       const hook = this.#options.onAuthError;
-      if (hook !== undefined && !this.#authRefreshed.has(entry.provider.id)) {
-        this.#authRefreshed.add(entry.provider.id);
+      if (
+        entry.provider.customEndpoint === true ||
+        (error.usage !== undefined && error.usage.kind !== 'missing') ||
+        (error.status !== 401 &&
+          (error.status !== undefined ||
+            entry.provider.attemptBinding !== undefined ||
+            // eslint-disable-next-line @typescript-eslint/unbound-method -- Compare method identity only.
+            requiresConfirmedOutcome(entry.provider.generate) ||
+            // eslint-disable-next-line @typescript-eslint/unbound-method -- Compare method identity only.
+            requiresConfirmedOutcome(entry.provider.stream)))
+      )
+        return 'fatal';
+      if (hook !== undefined && !this.#authRefreshed.has(scope)) {
+        this.#authRefreshed.add(scope);
         if (await this.#refreshCredential(hook, entry.provider.id)) {
           return 'auth-refreshed';
         }
@@ -1604,10 +1786,14 @@ export class FallbackChain {
     }
     if (error.kind === 'rate_limit') {
       // Park the saturated provider so a later call on this chain skips it (does not hammer it).
-      this.#cooldownUntil.set(entry.provider.id, this.#now() + this.#cooldownMs);
+      this.#cooldownUntil.set(
+        scope,
+        this.#now() + Math.max(this.#cooldownMs, error.retryAfterMs ?? 0),
+      );
       return 'retryable';
     }
     if (error.kind === 'protocol') {
+      run.broken.add(targetScope(entry));
       // Reached only PRE-content: the committed path returns before `#afterFailure` is consulted. Skip the
       // rest of this entry's budget — re-attempting an implementation that cannot keep the grammar is
       // pointless — and give the next provider a turn.
@@ -1647,12 +1833,28 @@ export class FallbackChain {
     run: ChainRun,
   ): Promise<LlmRequest | undefined> {
     try {
-      return await this.#materializeMedia(entryReq, entry.provider.id);
-    } catch {
+      // Invalidate before preparation, including when the new preparation fails.
+      if (
+        this.#mediaRecipient?.provider !== entry.provider ||
+        this.#mediaRecipient.model !== entry.model
+      ) {
+        this.#egressSidecar.clear();
+        this.#mediaRecipient = entry;
+      }
+      this.#options.interaction?.enter(entryReq, entry.provider);
+      return await this.#materializeMedia(
+        entryReq,
+        entry.provider.id,
+        entry.provider.attemptBinding,
+      );
+    } catch (failure) {
       const error = makeLlmError({
         provider: entry.provider.id,
-        kind: 'unknown',
-        message: 'media re-materialization failed before egress',
+        kind: failure instanceof LlmProviderError ? 'bad_request' : 'unknown',
+        message:
+          failure instanceof LlmProviderError
+            ? 'The tool interaction cannot move to another destination. Start a new turn.'
+            : 'media re-materialization failed before egress',
       });
       run.lastError = error;
       this.#emit({ ...run.next(entry), error });
@@ -1665,7 +1867,11 @@ export class FallbackChain {
    * `base64`/`url` sources untouched. Non-mutating (returns a fresh request) and allocates only when the
    * request actually carries a handle source (the dominant text/base64 case pays a cheap scan).
    */
-  async #materializeMedia(req: LlmRequest, provider: ProviderId): Promise<LlmRequest> {
+  async #materializeMedia(
+    req: LlmRequest,
+    provider: ProviderId,
+    binding: string | undefined,
+  ): Promise<LlmRequest> {
     const resolve = this.#options.resolveForEgress;
     if (resolve === undefined || !hasHandleMedia(req)) {
       return req;
@@ -1676,7 +1882,10 @@ export class FallbackChain {
       for (const part of message.content) {
         content.push(
           part.type === 'media' && part.source.kind === 'handle'
-            ? { ...part, source: await this.#resolveHandle(part.source.ref, provider, resolve) }
+            ? {
+                ...part,
+                source: await this.#resolveHandle(part.source.ref, provider, resolve, binding),
+              }
             : part,
         );
       }
@@ -1689,18 +1898,24 @@ export class FallbackChain {
   async #resolveHandle(
     handle: string,
     provider: ProviderId,
-    resolve: (handle: string, provider: ProviderId) => Promise<MediaSource>,
+    resolve: (handle: string, provider: ProviderId, binding?: string) => Promise<MediaSource>,
+    binding: string | undefined,
   ): Promise<MediaSource> {
     const key = `${provider}\u0000${handle}`; // NUL joiner: cannot occur in a provider id or a handle
-    const cached = this.#egressSidecar.get(key);
+    const cached = binding === undefined ? this.#egressSidecar.get(key) : undefined;
     if (cached !== undefined) {
       return cached;
     }
-    const returned = await resolve(handle, provider);
+    // The old two-argument cache cannot establish expiry for a bound reference.
+    // Ask the binding-aware host for a current reference on every such use.
+    const returned =
+      binding === undefined
+        ? await resolve(handle, provider)
+        : await resolve(handle, provider, binding);
     // Resolver ownership ends at its return. Copy the typed scalar slots immediately, before
     // cache insertion or a later media await can expose the returned object to host mutation.
     const resolved = captureResolvedSource(returned);
-    if (resolved.kind !== 'base64') {
+    if (resolved.kind !== 'base64' && binding === undefined) {
       // Cache only a provider ref (url/handle) — a base64 source carries bytes and is never cached, so the
       // sidecar stays byte-free (ADR-0043 §4). A later same-provider re-use then skips the re-upload.
       this.#egressSidecar.set(key, resolved);
@@ -1708,13 +1923,22 @@ export class FallbackChain {
     return resolved;
   }
 
-  /** Whether to skip an entry without consuming an attempt (cooldown or unmet capability). */
+  /** Skip before beginEntry can strip signatures or retire the issuer of a required tool result. */
   #skipReason(
     entry: FallbackPlanEntry,
-    req: OwnedLlmRequest | LlmRequest,
+    run: ChainRun,
     opts?: { readonly streaming?: boolean },
   ): string | undefined {
-    const cooldownUntil = this.#cooldownUntil.get(entry.provider.id);
+    const interaction = this.#options.interaction;
+    if (
+      interaction !== undefined &&
+      !allowsInteractionEntry(interaction, entry.provider, entry.model)
+    )
+      return 'the tool result requires its original destination';
+    if (run.broken.has(targetScope(entry)))
+      return 'this deployment already failed the stream protocol';
+    const req = run.source;
+    const cooldownUntil = this.#cooldownUntil.get(bindingScope(entry));
     if (cooldownUntil !== undefined && this.#now() < cooldownUntil) {
       return COOLDOWN_SKIP_REASON;
     }
@@ -1727,11 +1951,14 @@ export class FallbackChain {
       req,
       candidateFor(entry),
       entry.provider.supports,
+      entry.provider.officialProtocol,
     );
     if (unsupported !== null) {
       // Per-modality (1.AF): an incapable provider is SKIPPED with the specific reason, never silently
       // flattened; the reason matches the adapter-entry `assertMediaCapabilities` throw (one predicate).
-      return `provider cannot serve the request: ${unsupported}`;
+      return unsupported === RESPONSES_TOOLS_REQUIRED
+        ? unsupported
+        : `provider cannot serve the request: ${unsupported}`;
     }
     return undefined;
   }
@@ -1841,6 +2068,44 @@ export class FallbackChain {
     };
   }
 
+  // One private identity per sequential tool loop. The host sees no request data here.
+  readonly #credentialLifetime = Object.freeze({});
+
+  #assertBinding(provider: LlmProvider, key: string): void {
+    try {
+      if (
+        provider.credentialCurrent === undefined ||
+        provider.credentialCurrent(
+          key,
+          this.#options.credentialLifetime ?? this.#credentialLifetime,
+        )
+      )
+        return;
+    } catch {
+      // A failed recheck is never a reason to send or expose a custody error.
+    }
+    throw new LlmProviderError(
+      makeLlmError({
+        provider: provider.id,
+        kind: 'bad_request',
+        code: 'binding_changed',
+        message: 'The provider connection changed. Review the selected model before sending again.',
+      }),
+    );
+  }
+
+  #assertCurrentRequest(request: LlmRequest, provider: ProviderId): void {
+    if (this.#options.admitRequest?.(request) === false)
+      throw new LlmProviderError(
+        makeLlmError({
+          provider,
+          kind: 'bad_request',
+          message:
+            'The tools available to this chat changed before the request was sent. Try again.',
+        }),
+      );
+  }
+
   #callProvider<T>(observeInvocation: (() => void) | undefined, invoke: () => T): T {
     const result = invoke();
     observeInvocation?.();
@@ -1892,14 +2157,24 @@ export class FallbackChain {
   }
 
   /** A deadline abort is `timeout`; a caller abort in the same window stays `cancelled` (ADR-0082 §5). */
-  #classifyDeadline(deadline: DeadlineScope | undefined, provider: ProviderId): LlmError {
-    return deadline?.classify() === 'caller'
-      ? this.#cancelledError(provider)
-      : makeLlmError({
-          provider,
-          kind: 'timeout',
-          message: `the provider did not respond within the ${String(this.#attemptTimeoutMs)}ms attempt deadline`,
-        });
+  #classifyDeadline(
+    deadline: DeadlineScope | undefined,
+    provider: ProviderId,
+    dispatched = false,
+  ): LlmError {
+    if (deadline?.classify() === 'caller') return this.#cancelledError(provider);
+    if (dispatched)
+      return makeLlmError({
+        provider,
+        kind: 'unknown',
+        code: 'outcome_unknown',
+        message: 'The dispatched provider request did not confirm its outcome before the deadline.',
+      });
+    return makeLlmError({
+      provider,
+      kind: 'timeout',
+      message: `the provider did not respond within the ${String(this.#attemptTimeoutMs)}ms attempt deadline`,
+    });
   }
 
   #abortAware(error: LlmError, req: LlmRequest, provider: ProviderId): LlmError {
@@ -1942,6 +2217,15 @@ export class FallbackChain {
     // still has an entry that will come back, so a retry has a real chance. The reverse default would be the
     // damaging one — a permanent failure for a temporary condition.
     const cooledDown = reasons.includes(COOLDOWN_SKIP_REASON);
+    if (reasons.every((reason) => reason === RESPONSES_TOOLS_REQUIRED)) {
+      return makeLlmError({
+        provider: this.#exhaustedProvider,
+        kind: 'bad_request',
+        code: 'tools_require_responses',
+        cause: FallbackChain.#localToolRefusal,
+        message: RESPONSES_TOOLS_REQUIRED,
+      });
+    }
     return makeLlmError({
       provider: this.#exhaustedProvider,
       kind: cooledDown ? 'rate_limit' : 'bad_request',
@@ -2053,6 +2337,17 @@ export class FallbackChain {
    */
   #foldUsage(record: InternalAttemptRecord, usage: UsageEvidence): FoldedUsage {
     if (usage.kind !== 'complete') return { unpriced: false };
+    if (record.preAttemptInfo?.scopedSpend !== undefined) {
+      const receipt = this.#scopedSpending.get(record.preAttemptInfo)?.receipt;
+      if (receipt?.kind !== 'settled' || receipt.amount === undefined) return { unpriced: true };
+      if (record.preAttemptInfo.scopedSpend.unit !== 'USD') return { unpriced: true };
+      const cost = this.#options.costTracker?.recordScopedUsd?.(
+        record.model,
+        usage.usage,
+        receipt.amount,
+      );
+      return cost === undefined ? { unpriced: true } : { unpriced: false, cost };
+    }
     let cost: CostUpdate | undefined;
     try {
       const tracker = this.#options.costTracker;
@@ -2148,20 +2443,71 @@ export class FallbackChain {
     isClosed: () => boolean,
     assertActive: () => void,
     boundaryFailure: (failure: NativeBoundaryFailure) => void,
-    observeInvocation?: () => void,
+    claimRepair: () => boolean,
+    request: LlmRequest,
+    provider: LlmProvider,
+    key: string,
+    observeInvocation: (() => void) | undefined,
+    tracksDispatch: boolean,
   ): LlmInvocationOptions {
+    const assertCurrentRequest = () => {
+      try {
+        assertActive();
+        this.#assertCurrentRequest(request, info.provider);
+      } catch (error) {
+        boundaryFailure({ kind: 'admission', error });
+        throw error;
+      }
+    };
+    const acknowledgeDispatch = tracksDispatch
+      ? () => {
+          const record = getRecord();
+          const admitted = record.preAttemptInfo;
+          if (admitted === undefined || this.#dispatches.has(admitted))
+            throw new LlmProviderError(this.#cancelledError(info.provider));
+          assertCurrentRequest();
+          try {
+            this.#assertBinding(provider, key);
+            assertActive();
+          } catch (error) {
+            boundaryFailure({ kind: 'admission', error });
+            throw error;
+          }
+          this.#dispatches.add(admitted);
+          setRecord({ ...record, providerInvoked: true });
+          observeInvocation?.();
+        }
+      : observeInvocation;
     const options: LlmInvocationOptions = {
       retainWork:
         work === undefined
           ? <T>(factory: () => Promise<T>) => this.#retainWork(factory)
           : work.retainWork.bind(work),
       nativeInvocationStarted: () => {
-        assertActive();
-        setRecord({ ...getRecord(), providerInvoked: true });
+        assertCurrentRequest();
+        if (!tracksDispatch) setRecord({ ...getRecord(), providerInvoked: true });
       },
       beforeNativeRetry: async (error) => {
         const previous = getRecord();
+        if (info.scopedSpend !== undefined)
+          throw new LlmProviderError(
+            makeLlmError({
+              provider: previous.provider,
+              kind: 'unknown',
+              message: 'A scoped route must settle before another invocation can be admitted.',
+            }),
+          );
         const owned = snapshotLlmError(error);
+        if (
+          tracksDispatch &&
+          (previous.customEndpoint ||
+            !previous.providerInvoked ||
+            owned.kind !== 'bad_request' ||
+            owned.status !== 400 ||
+            (owned.usage !== undefined && owned.usage.kind !== 'missing') ||
+            !claimRepair())
+        )
+          throw new LlmProviderError(owned);
         let accountingFailure: LlmError | undefined;
         try {
           this.#emitFailure(
@@ -2197,7 +2543,7 @@ export class FallbackChain {
         setRecord(next);
         let coverage: UsageInvocation | undefined;
         try {
-          await this.#options.preAttempt?.(nextInfo);
+          await this.#options.preAttempt?.(nextInfo, request);
           assertActive();
           coverage = await this.#options.beginUsageInvocation?.(nextInfo);
         } catch (error) {
@@ -2232,7 +2578,16 @@ export class FallbackChain {
               ? {}
               : { nativeInvocationStarted: options.nativeInvocationStarted }),
           });
-    return withChatDispatchObserver(effective, observeInvocation);
+    const owner = this.#options.scopedSpendOwner;
+    const invocation = getRecord().invocation;
+    return bindScopedSpend(
+      withChatDispatchObserver(effective, acknowledgeDispatch, assertActive),
+      this.#scopedSpending.get(info),
+      {
+        ...(owner === undefined ? {} : { owner }),
+        ...(invocation === undefined ? {} : { invocation }),
+      },
+    );
   }
 
   #emit(record: InternalAttemptRecord): void {
@@ -2240,8 +2595,19 @@ export class FallbackChain {
     // observer boundary. Preserve their classification before an observer can change retry policy.
     if (record.error !== undefined) Object.freeze(record.error);
     if (record.providerInvoked) {
+      const unresolved =
+        record.outcome === 'failed' &&
+        record.preAttemptInfo !== undefined &&
+        this.#dispatches.has(record.preAttemptInfo) &&
+        ((record.customEndpoint &&
+          record.preAttemptInfo.scopedSpend === undefined &&
+          (record.usage === undefined || record.usage.kind !== 'complete')) ||
+          record.error?.kind === 'cancelled' ||
+          record.error?.kind === 'unknown' ||
+          record.error?.code === 'route_spend_uncertain');
       this.#options.onAttempt?.({
         ...record,
+        ...(unresolved ? { deliveryUncertain: true } : {}),
         providerInvoked: true,
         usage: record.usage ?? ownUsageEvidence({ kind: 'missing', reason: 'not_reported' }),
       });
@@ -2281,6 +2647,7 @@ class ChainRun {
   #lastProvider: ProviderId | undefined;
   /** `provider\0model` of the last ATTEMPTED entry — the strip latch's real key (ADR-0090, `CR-52`). */
   #lastIssuer: string | undefined;
+  readonly broken = new Set<string>();
   #attemptNumber = 0;
   lastError: LlmError | undefined;
 
@@ -2331,7 +2698,8 @@ class ChainRun {
    */
   beginEntry(entry: FallbackPlanEntry): LlmRequest {
     const providerId = entry.provider.id;
-    const issuer = `${providerId}\u0000${entry.model}`;
+    const audience = bindingScope(entry);
+    const issuer = `${providerId}\u0000${audience}\u0000${entry.model}`;
     let selected = selectOwnedRequest(this.#req, candidateFor(entry)).request;
     // TWO latches, at deliberately different granularities.
     //
@@ -2348,7 +2716,10 @@ class ChainRun {
     // Conservative in the other direction too: returning to an entry after a foreign hop strips a token that
     // entry itself issued, so a continuation is LOST rather than rejected. That is the pre-`CR-52` behaviour
     // — never worse — and closing it needs per-part issuer provenance the seam does not carry. Recorded.
-    if (this.#lastProvider !== undefined && this.#lastProvider !== providerId) {
+    if (
+      this.#lastProvider !== undefined &&
+      (this.#lastProvider !== providerId || this.#lastIssuer?.split('\u0000')[1] !== audience)
+    ) {
       selected = deriveOwnedRequestMessages(selected, {
         route: 'reasoning',
         messages: stripReasoningParts(selected).messages,
@@ -2365,7 +2736,8 @@ class ChainRun {
     this.#req = selected;
     this.#lastProvider = providerId;
     this.#lastIssuer = issuer;
-    return withEntryModel(selected, entry.model).reasoningEffort === selected.reasoningEffort
+    return withEntryModel(selected, entry.model, entry.provider).reasoningEffort ===
+      selected.reasoningEffort
       ? selected
       : withoutOwnedRequestEffort(selected);
   }
@@ -2392,7 +2764,7 @@ class ChainRun {
 /**
  * Single-shot façade over {@link FallbackChain} for the common non-streaming case — constructs a
  * transient chain and runs `generate`. Use the class directly when you need streaming or want the
- * per-provider rate-limit cooldown to persist across calls.
+ * per-binding rate-limit cooldown to persist across calls.
  */
 export function withFallback(
   plan: readonly FallbackPlanEntry[],

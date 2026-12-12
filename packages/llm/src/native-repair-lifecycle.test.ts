@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { UsageInvocation } from '@relavium/shared';
-import { createOpenAiAdapter, clearLearnedParamRejections } from './adapters/openai.js';
+import { createOpenAiAdapter } from './adapters/openai.js';
 import { FallbackChain, type AttemptRecord, type PreAttemptInfo } from './fallback-chain.js';
 import type { LlmError } from './types.js';
 function deferred<T>() {
@@ -37,7 +37,6 @@ const rejected = () =>
   );
 
 describe('native repair admission and acknowledgement lifetime', () => {
-  afterEach(() => clearLearnedParamRejections());
   for (const streaming of [false, true])
     for (const cancel of [false, true])
       for (const stage of ['admission', 'pending'] as const) {
@@ -54,11 +53,10 @@ describe('native repair admission and acknowledgement lifetime', () => {
           let entered = false;
           const fetch = vi.fn(() => Promise.resolve(rejected()));
           const provider = createOpenAiAdapter({
-            baseURL: 'https://repair-lifecycle.test/v1',
             fetch,
           });
           const chain = new FallbackChain(
-            [{ provider, model: 'repair-lifecycle', maxAttempts: 1 }],
+            [{ provider, model: 'repair-lifecycle', maxAttempts: 2 }],
             {
               keyFor: () => 'offline',
               sleep: () => Promise.resolve(),
@@ -137,7 +135,7 @@ describe('native repair admission and acknowledgement lifetime', () => {
       let checks = 0;
       const records: AttemptRecord[] = [];
       const fetch = vi.fn(() => Promise.resolve(rejected()));
-      const provider = createOpenAiAdapter({ baseURL: 'https://repair-lifecycle.test/v1', fetch });
+      const provider = createOpenAiAdapter({ fetch });
       const chain = new FallbackChain([{ provider, model: 'repair-lifecycle', maxAttempts: 2 }], {
         keyFor: () => 'offline',
         sleep: () => Promise.resolve(),

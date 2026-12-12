@@ -1,27 +1,33 @@
 import {
   canUseExplicitPromptCache,
   estimateResolvedRequestCost,
+  hasScopedSpending,
   ownLlmRequest,
   selectOwnedRequest,
   ownedRequestSupportReason,
   ownedRequestShape,
   outputTokensReservation,
+  quoteScopedSpend,
   InvalidTokenEstimateError,
+  LlmProviderError,
   UnknownModelError,
   type FallbackPlanEntry,
+  type FallbackChainOptions,
   type LlmRequest,
   type MediaUnitsEstimate,
   type PricingOverlay,
 } from '@relavium/llm';
 
-import type {
-  AllowanceEntryIdentity,
-  AllowanceExcludedEntry,
-  AllowancePricedEntry,
-  AllowanceProvenance,
-  AllowanceQuote,
-  AllowanceQuoteResult,
-  ResolvedRequestEstimate,
+import {
+  ScopedRouteAllowanceEstimateSchema,
+  type ScopedRouteAllowanceEstimate,
+  type AllowanceEntryIdentity,
+  type AllowanceExcludedEntry,
+  type AllowancePricedEntry,
+  type AllowanceProvenance,
+  type AllowanceQuote,
+  type AllowanceQuoteResult,
+  type ResolvedRequestEstimate,
 } from '@relavium/shared';
 
 export type {
@@ -46,6 +52,7 @@ export type AllowanceQuoteContext = QuoteCommon &
         readonly route: 'text';
         /** The paused owned construction, before reasoning stripping; raw direct callers are owned here. */
         readonly request: LlmRequest;
+        readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
         readonly inputTokensEstimate: number;
         readonly maxTokensEstimate: number | undefined;
         readonly maxToolTurns?: number | undefined;
@@ -117,12 +124,51 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
       if (owned === undefined) throw new InvalidTokenEstimateError();
       if (
         (!inline && !entry.provider.supports.streaming) ||
-        ownedRequestSupportReason(owned, identity, entry.provider.supports) !== null
+        ownedRequestSupportReason(
+          owned,
+          identity,
+          entry.provider.supports,
+          entry.provider.officialProtocol,
+        ) !== null
       ) {
         excluded.push(Object.freeze({ ...identity, reason: 'unsupported' }));
         continue;
       }
       const selected = selectOwnedRequest(owned, identity);
+      if (hasScopedSpending(entry.provider)) {
+        let candidate;
+        try {
+          candidate = quoteScopedSpend(
+            entry.provider,
+            selected.request,
+            selected.plan,
+            input.scopedSpendOwner,
+          );
+        } catch (error) {
+          if (!(error instanceof LlmProviderError)) throw error;
+        }
+        const estimate =
+          candidate?.unit === 'USD' && candidate.scale === 8
+            ? ScopedRouteAllowanceEstimateSchema.safeParse({
+                kind: 'scoped_route',
+                microcents: candidate.reserved,
+                routeKey: candidate.routeKey,
+                priceSha256: candidate.priceSha256,
+                inputLimit: candidate.inputLimit,
+                outputLimit: candidate.outputLimit,
+              })
+            : undefined;
+        if (estimate?.success !== true) {
+          excluded.push(Object.freeze({ ...identity, reason: 'unpriced_model' }));
+          continue;
+        }
+        eligible.push(
+          Object.freeze({ ...identity, attempts: entryAttempts, estimate: estimate.data }),
+        );
+        attempts += entryAttempts;
+        largest = Math.max(largest, estimate.data.microcents);
+        continue;
+      }
       output = outputTokensReservation(selected.plan, input.maxTokensEstimate);
       cacheWritePossible =
         selected.request.cache?.enabled === true &&
@@ -163,7 +209,7 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
   const amount = calls * attempts * largest;
   representable &&= Number.isSafeInteger(amount) && amount >= 0;
   const provenance: AllowanceProvenance = Object.freeze({
-    version: 1,
+    version: eligible.some(({ estimate }) => estimate.kind === 'scoped_route') ? 2 : 1,
     route: input.route,
     calls,
     attempts,
@@ -202,7 +248,20 @@ function sameIdentity(left: AllowanceEntryIdentity, right: AllowanceEntryIdentit
   );
 }
 
-function sameEstimate(left: ResolvedRequestEstimate, right: ResolvedRequestEstimate): boolean {
+function sameEstimate(
+  left: AllowancePricedEntry['estimate'],
+  right: AllowancePricedEntry['estimate'],
+): boolean {
+  if (left.kind === 'scoped_route' || right.kind === 'scoped_route')
+    return (
+      left.kind === 'scoped_route' &&
+      right.kind === 'scoped_route' &&
+      left.microcents === right.microcents &&
+      left.routeKey === right.routeKey &&
+      left.priceSha256 === right.priceSha256 &&
+      left.inputLimit === right.inputLimit &&
+      left.outputLimit === right.outputLimit
+    );
   if (left.kind !== right.kind) return false;
   if (left.kind === 'priced' && right.kind === 'priced' && left.microcents !== right.microcents)
     return false;
@@ -233,10 +292,13 @@ function sameEstimate(left: ResolvedRequestEstimate, right: ResolvedRequestEstim
 export function budgetAllowancePricesMatch(
   recorded: AllowanceQuoteResult,
   overlay?: PricingOverlay,
+  matchesScope?: (entry: AllowancePricedEntry, scope: ScopedRouteAllowanceEstimate) => boolean,
 ): boolean {
   if (recorded.kind !== 'quoted') return false;
   try {
     return recorded.quote.provenance.entries.every((entry) => {
+      if (entry.estimate.kind === 'scoped_route')
+        return matchesScope?.(entry, entry.estimate) === true;
       const basis = entry.estimate.basis;
       const current = estimateResolvedRequestCost(
         entry.model,

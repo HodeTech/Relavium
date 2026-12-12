@@ -1,0 +1,257 @@
+import { McpAttachmentTooLargeError } from '../mcp/attachment-authority.js';
+import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
+import { McpError } from '@relavium/mcp';
+
+import { ConfigError } from '../config/errors.js';
+import { CliError } from '../process/cli-error.js';
+import type { McpAttachmentScope } from '../mcp/attachment-target.js';
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
+import type { OperatorSettingsPort } from './operator-settings-port.js';
+import type { PopupContext } from './popup-host.js';
+import { scrubPopupText } from './popup-text.js';
+import { startPopupWork, type PopupWorkOwner } from './popup-work.js';
+import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
+
+const SCOPE = 0;
+const DISCOVERY_REVIEW = 1;
+const TOOLS = 2;
+const ATTACH_REVIEW = 3;
+const PUBLISH = 4;
+const NEXT = 'review';
+
+function report(lines: readonly string[]): PopupContent {
+  return {
+    kind: 'report',
+    lines: lines.flatMap((line) => wrapRows(scrubPopupText(line), SETTINGS_REPORT_WIDTH)),
+    page: true,
+  };
+}
+
+export function openMcpAttachmentEditor(
+  parent: PopupContext,
+  origin: PopupOrigin,
+  selection: McpRegistrationSelection,
+  prepare: NonNullable<OperatorSettingsPort['mcpAttach']>,
+  owner: PopupWorkOwner | undefined,
+  refresh: () => void,
+): void {
+  let prepared: Awaited<ReturnType<typeof prepare>> | undefined;
+  let available: readonly string[] = [];
+  const chosen = new Set<string>();
+  let work: AbortController | undefined;
+  const showTools = (context: PopupContext, selected?: string) => {
+    context.setContent(
+      TOOLS,
+      {
+        kind: 'list',
+        lead: 'Toggle the exact tools to attach.',
+        initialRow: selected,
+        rows: [
+          ...available.map((id) => ({
+            id,
+            label: id,
+            tag: chosen.has(id) ? 'selected' : undefined,
+          })),
+          { id: NEXT, label: 'Review selected tools', pinned: true },
+        ],
+      },
+      [],
+      'choose',
+    );
+  };
+  const begin = (context: PopupContext) => {
+    work?.abort();
+    work = new AbortController();
+    return AbortSignal.any([work.signal, context.signal]);
+  };
+  const refuse = (context: PopupContext, step: number, signal: AbortSignal) => {
+    if (!signal.aborted && context.stepIndex() === step)
+      context.setContent(
+        step,
+        report(['The MCP connection or approval changed. Go back and review it again.']),
+        [],
+        false,
+      );
+  };
+  const reviewWork = (
+    context: PopupContext,
+    step: number,
+    signal: AbortSignal,
+    operation: () => Promise<void>,
+  ) => {
+    startPopupWork(
+      owner,
+      async () => {
+        try {
+          await operation();
+        } catch (error) {
+          if (error instanceof McpAttachmentTooLargeError) {
+            if (!signal.aborted && context.stepIndex() === step) {
+              context.goToStep(TOOLS);
+              showTools(context);
+              context.notify(error.message);
+            }
+            return;
+          }
+          const known =
+            (signal.aborted && Object.is(error, signal.reason)) ||
+            error instanceof McpAuthorityDatabaseError ||
+            error instanceof McpError ||
+            error instanceof ConfigError ||
+            isOwnedStorageFailure(error) ||
+            (error instanceof CliError && error.code === 'invalid_invocation');
+          if (!known) throw error;
+          refuse(context, step, signal);
+        }
+      },
+      () => refuse(context, step, signal),
+    );
+  };
+  parent.openChild(
+    {
+      id: 'mcp-attachment-review',
+      title: 'Attach MCP tools to built-in chat',
+      origin,
+      steps: [
+        {
+          name: 'Scope',
+          content: {
+            kind: 'list',
+            rows: [
+              { id: 'project', label: 'This project' },
+              ...(selection.source === 'operator' ? [{ id: 'operator', label: 'Operator' }] : []),
+            ],
+          },
+          enter: 'choose',
+        },
+        {
+          name: 'Discovery review',
+          back: SCOPE,
+          content: report([]),
+          holds: 'chord',
+          chordOnDemand: true,
+          chord: { verb: 'discover' },
+          enter: 'review',
+        },
+        { name: 'Choose tools', back: DISCOVERY_REVIEW, content: report([]), enter: 'choose' },
+        {
+          name: 'Attachment review',
+          back: TOOLS,
+          content: report([]),
+          holds: 'chord',
+          chordOnDemand: true,
+          chord: { verb: 'attach' },
+          enter: 'review',
+        },
+        { name: 'Attachment result', back: ATTACH_REVIEW, content: report([]) },
+      ],
+    },
+    {
+      enter(context, row) {
+        const step = context.stepIndex();
+        if (step === SCOPE) {
+          const scope: McpAttachmentScope | undefined =
+            row?.id === 'project' || row?.id === 'operator' ? row.id : undefined;
+          if (scope === undefined) return;
+          context.setContent(
+            DISCOVERY_REVIEW,
+            { kind: 'loading', what: 'Preparing local program review' },
+            [],
+            false,
+          );
+          context.goToStep(DISCOVERY_REVIEW);
+          const signal = begin(context);
+          prepared = undefined;
+          reviewWork(context, DISCOVERY_REVIEW, signal, async () => {
+            const next = await prepare(selection, scope, signal);
+            if (signal.aborted || context.stepIndex() !== DISCOVERY_REVIEW) return;
+            prepared = next;
+            context.setContent(DISCOVERY_REVIEW, report(next.lines), [], 'review');
+          });
+          return;
+        }
+        if (step === TOOLS && row?.id === NEXT && chosen.size > 0 && prepared !== undefined) {
+          context.setContent(
+            ATTACH_REVIEW,
+            report([
+              ...prepared.lines,
+              'Run a fresh check and attach these tools if their identity and schema still match:',
+              ...chosen,
+            ]),
+            [],
+            'review',
+          );
+          context.goToStep(ATTACH_REVIEW);
+          return;
+        }
+        if (step === TOOLS && row !== undefined && available.includes(row.id)) {
+          if (chosen.has(row.id)) chosen.delete(row.id);
+          else chosen.add(row.id);
+          showTools(context, row.id);
+          return;
+        }
+        if (
+          (step === DISCOVERY_REVIEW || step === ATTACH_REVIEW) &&
+          prepared !== undefined &&
+          context.reportRead()
+        ) {
+          context.setContent(
+            step,
+            report(
+              step === DISCOVERY_REVIEW
+                ? ['Discover reviewed tools?']
+                : ['Attach reviewed tools?', `Selected tools ${chosen.size}`],
+            ),
+            [],
+            false,
+          );
+          context.armReviewedChord();
+        }
+      },
+      chord(context) {
+        const review = prepared;
+        if (review === undefined) return;
+        if (context.stepIndex() === DISCOVERY_REVIEW) {
+          context.setContent(TOOLS, { kind: 'loading', what: 'Discovering MCP tools' }, [], false);
+          context.goToStep(TOOLS);
+          const signal = begin(context);
+          chosen.clear();
+          available = [];
+          reviewWork(context, TOOLS, signal, async () => {
+            const result = await review.discover(signal);
+            if (signal.aborted || context.stepIndex() !== TOOLS) return;
+            available = result;
+            showTools(context);
+          });
+          return;
+        }
+        if (context.stepIndex() !== ATTACH_REVIEW) return;
+        context.setContent(
+          PUBLISH,
+          { kind: 'loading', what: 'Rechecking and attaching MCP tools' },
+          [],
+          false,
+        );
+        context.goToStep(PUBLISH);
+        const signal = begin(context);
+        reviewWork(context, PUBLISH, signal, async () => {
+          let reported = false;
+          const committed = () => {
+            if (reported) return;
+            reported = true;
+            const message = 'MCP tools attached for eligible chat sessions.';
+            if (context.signal.aborted) parent.notify(message);
+            else context.close(message);
+            refresh();
+          };
+          await review.publish([...chosen], signal, committed);
+          committed();
+        });
+      },
+      stepChanged() {
+        work?.abort();
+      },
+    },
+  );
+}

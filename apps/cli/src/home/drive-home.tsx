@@ -1,8 +1,10 @@
+import { ModelChoiceChangedError } from '../popups/model-confirmation.js';
 import { CHAT_KEYBOARD_OPTIONS } from '../render/tui/composer-keyboard.js';
 import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
 import type { SavedDraft } from '../authoring/draft.js';
 import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
 import { resolveChatAgent } from '../chat/agent-source.js';
+import { inferProviderFromModel } from '../chat/default-agent.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
 import type { NotesExportAttention } from '../notes/notices.js';
@@ -12,6 +14,11 @@ import { createSkillImportPort, openSkills } from '../popups/skills-port.js';
 import { scanSkills } from '../skills/scan.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { resolveWorkRoot } from '../config/work-root.js';
+import {
+  applyProjectModelDefault,
+  modelScopeDefaults,
+  saveProjectModelDefault,
+} from '../config/project-model-default.js';
 import type { PopupWorkOwner } from '../popups/popup-work.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -77,6 +84,7 @@ import { createConsentGate } from '../engine/mcp-consent-gate.js';
 import { createConsentPrompter } from '../mcp/consent-prompt.js';
 import {
   ABORTED_EFFECT_ATTENTION_NOTICE,
+  deferChatKeyProbe,
   buildChatSession,
   buildResumedChatSession,
   swapAgentModel,
@@ -103,7 +111,11 @@ import {
   type SessionPersister,
 } from '../chat/persister.js';
 import { loadResolvedConfig } from '../config/load.js';
-import { chatDriverPreferenceFields } from '../config/resolve.js';
+import {
+  McpRegistrationCollisionError,
+  requiresVerifiedChatPricing,
+  chatDriverPreferenceFields,
+} from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
@@ -121,15 +133,25 @@ import {
   applyInvocationDefault,
   type InvocationModelDefault,
 } from '../config/invocation-default.js';
+import { legacyDefaultModel } from '../engine/chat-model-membership.js';
 import { createModelCatalogPort } from '../engine/model-catalog-port.js';
 import { readUserPricingOverlay } from '../engine/pricing-overlay.js';
 import { clampChatTier } from '../engine/tool-host/assemble.js';
 import {
   createProviderResolver,
+  retainConnection,
   providerEndpointContext,
   providerHasKey,
+  providerModelAvailable,
+  bindSessionModelDeployment,
+  reviewedModelSatisfiesChatCap,
   type ProviderResolver,
 } from '../engine/providers.js';
+import {
+  hasLocalReviewedConnection,
+  prepareReviewedProviderRegistry,
+} from '../providers/connection-inventory.js';
+import { loadSessionSpendSnapshot } from '../providers/route-spend-replay.js';
 import { createStandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import {
   createNativePromptChannel,
@@ -146,8 +168,15 @@ import { createNotificationChannel, type NotificationSource } from '../popups/no
 import { createPopupHost, type PopupHost } from '../popups/popup-host.js';
 import { nativePromptFits } from '../render/tui/native-prompt-acknowledgement.js';
 import { createProviderSetupCoordinator, sampleProviderSetup } from './provider-setup.js';
+import { createPortableProviderSetup } from './portable-provider-setup.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
-import { openSessionStore, type OpenedSessionStore } from '../history/session-open.js';
+import {
+  openSessionStore,
+  sessionWriterFor,
+  type OpenedSessionStore,
+  type SessionWriterResume,
+} from '../history/session-open.js';
+import { retainSessionWriter } from '../history/session-writer.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -156,7 +185,8 @@ import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
 import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
-import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
+import { findProjectConfigDir, globalConfigDir, projectStateRoot } from '../config/paths.js';
+import { reviewedRouteOptions } from '../providers/reviewed-model-resolver.js';
 import { createPermissionsPort } from '../permissions/chat-permissions.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
@@ -345,11 +375,18 @@ export const NO_USABLE_KEY_NOTICE = `This session’s provider has no usable key
 
 /** The agent a chat is built with: the session's own when it rebinds one, else the definition a `c` read (with its file for the consent prompt), else none. */
 function boundAgentOptions(
-  bound: Pick<BuiltChatSession, 'agent' | 'modelOrigin'> | undefined,
+  bound: Pick<BuiltChatSession, 'agent' | 'modelOrigin' | 'context'> | undefined,
   resolvedAgent: HomeChatAgent | undefined,
-): Pick<BuildChatSessionOptions, 'agent' | 'mcpArtifact' | 'boundModelOrigin'> {
+): Pick<
+  BuildChatSessionOptions,
+  'agent' | 'mcpArtifact' | 'boundModelOrigin' | 'boundBuiltInChat'
+> {
   if (bound !== undefined)
-    return { agent: bound.agent, boundModelOrigin: bound.modelOrigin ?? 'repository' };
+    return {
+      agent: bound.agent,
+      boundModelOrigin: bound.modelOrigin ?? 'repository',
+      ...(bound.context.builtInChat === true ? { boundBuiltInChat: true } : {}),
+    };
   if (resolvedAgent === undefined) return {};
   return { agent: resolvedAgent.agent, mcpArtifact: resolvedAgent.artifact };
 }
@@ -395,11 +432,21 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const grants = admitFsInvocation(deps.global);
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? randomUUID;
-  const initialConfig = loadResolvedConfig({
-    cwd: deps.global.cwd,
-    configPath: deps.global.configPath,
-    ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
-  });
+  let initialConfig: ReturnType<typeof loadResolvedConfig>;
+  try {
+    initialConfig = loadResolvedConfig({
+      cwd: deps.global.cwd,
+      configPath: deps.global.configPath,
+      ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
+    });
+  } catch (cause) {
+    if (!(cause instanceof McpRegistrationCollisionError) || deps.global.configPath !== undefined)
+      throw cause;
+    throw new CliError(
+      'invalid_invocation',
+      cause.message + ' Use relavium mcp list to review the registrations.',
+    );
+  }
   const { config, projectConfigDir, homeDir, globalConfig, globalConfigPath } = initialConfig;
   const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   const here = fsPolicyWorkspace(fsPolicy);
@@ -450,11 +497,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   let lastSavedSessionId: string | undefined;
   // An ended chat can return to the landing before its asynchronous cleanup finishes.
   const retiringChats = new Map<string, number>();
+  const chatWriterClaims = new WeakMap<HomeChatSession, () => () => void>();
   // The Home's one prompt flow. A flow's card note is not kept as a Home notice any more (ADR-0148 §6, MVP-11 unit 6): the provider popup ends
   // in its Done step or one notification, so nothing a step said outlives it.
   const promptFlow = { ...nativePrompt.flow };
   const keyPolicy = createStandardEnvKeyPolicy(globalConfig?.preferences);
   let invocationDefault: InvocationModelDefault | undefined;
+  let nextModel: InvocationModelDefault | undefined;
   // One OS-keychain accessor shared by the provider key resolver (2.C) + the MCP named-secret resolver (2.R) — the
   // Home's composition-root wiring, mirroring `dispatch.ts`'s `keyResolvers` for the named commands. WITHOUT the
   // keychain the Home defaulted to an ENV-ONLY resolver, so a key stored in the OS keychain (the normal
@@ -705,6 +754,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // merged catalog + runs the (long-lived-process-safe) TTL background refresh + writes the next session's default.
     const storeDeps = { uuid, now };
     const providerStore = createProviderStore(opened.db, storeDeps);
+    const preparedRegistry = prepareReviewedProviderRegistry(opened.db);
+    if (preparedRegistry !== undefined) {
+      await preparedRegistry;
+      ownership?.surface.work.assertAdmitting();
+    }
     // The STORE-AWARE provider resolver (2.5.G S9, ADR-0065 §4) — built from `providerStore` so a stored custom
     // `base_url` rebinds its adapter to the SSRF-validated endpoint, for the Home's chat turns + the catalog refresh.
     const providers =
@@ -713,6 +767,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         providerStore,
         standardEnvPolicy: keyPolicy,
         credentialSurface: 'home',
+        reviewedRoutes: reviewedRouteOptions(homeDir, deps.global.cwd, deps.io.env),
       });
     // The workflow-run host, over the SAME open connection the Home reads and writes: a hosted leg never opens or
     // closes a second one (ADR-0139 §2). Nothing is registered, built or read until a run is started. Its MCP consent
@@ -743,17 +798,50 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // The key presence the Home last sampled (when it opened, and after a provider run): the `/doctor` popup falls back on it for a key it could
     // not read in time. Booleans only, never a value.
     let keySample: readonly DoctorKeySample[] = [];
-    const sampleKeys = (): boolean => {
+    let selectedChat = () => applyProjectModelDefault(initialConfig, opened.db).config.chat;
+    const sampleProviderState = () => {
       keySample = sampleProviderSetup(providers).map(({ id, availability }) => ({
         id,
         usable: availability.status === 'usable',
       }));
-      return !keySample.some((entry) => entry.usable);
+      const hasNativeConnection = keySample.some((entry) => entry.usable);
+      let defaultAvailable = hasNativeConnection;
+      try {
+        const chat = selectedChat();
+        const next = nextChatSettings(chat, config.chat);
+        const { defaultProvider, defaultModel, defaultDeployment } = next;
+        if (defaultModel !== undefined) {
+          const legacy =
+            defaultProvider === undefined
+              ? legacyDefaultModel(defaultModel, homeDir, providers)
+              : undefined;
+          const model = legacy?.modelId ?? defaultModel;
+          const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
+          defaultAvailable =
+            provider !== undefined &&
+            (!requiresVerifiedChatPricing(chat) ||
+              reviewedModelSatisfiesChatCap(providers, defaultDeployment)) &&
+            providerModelAvailable(
+              bindSessionModelDeployment(providers, defaultDeployment),
+              provider,
+              model,
+            );
+        }
+      } catch (cause) {
+        if (cause instanceof CliError && cause.code === 'invalid_invocation')
+          defaultAvailable = false;
+        else if (!(cause instanceof ConfigError)) throw cause;
+      }
+      if (defaultAvailable) return { keyless: false, modelSetupRequired: false };
+      const hasConnection =
+        hasNativeConnection ||
+        hasLocalReviewedConnection(opened.db, now(), globalConfigDir(homeDir), deps.io.env);
+      return { keyless: !hasConnection, modelSetupRequired: hasConnection };
     };
-    let keyless = sampleKeys();
-    const refreshKeyless = (): boolean => {
-      keyless = sampleKeys();
-      return keyless;
+    let providerState = sampleProviderState();
+    const refreshProviderState = () => {
+      providerState = sampleProviderState();
+      return providerState;
     };
     const assertHomeAdmitting = (): void => {
       ownership?.surface.work.assertAdmitting();
@@ -802,6 +890,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       assertAdmitting: () => void = assertHomeAdmitting,
       // The setup run's view of its own writes: a config the run created a moment before draws no rewrite notice (W7 item 5).
       runWrite: (prepared: PreparedConfigWrite) => PreparedConfigWrite = (prepared) => prepared,
+      deployment?: ReseatTarget['deployment'],
     ): Promise<OnboardingDefaultResult> => {
       for (;;) {
         try {
@@ -811,6 +900,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 {
                   defaultModel: model,
                   defaultProvider: provider,
+                  ...(deployment === undefined ? {} : { defaultDeployment: deployment }),
                 },
                 homeDir,
                 deps.global.configPath === undefined ? undefined : globalConfigPath,
@@ -843,7 +933,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           if (choice === 'retry') continue;
           if (choice === 'once') {
             assertAdmitting();
-            invocationDefault = { model, provider };
+            invocationDefault = {
+              model,
+              provider,
+              ...(deployment === undefined ? {} : { deployment }),
+            };
             return { kind: 'ephemeral' };
           }
           promptFlow.cancel();
@@ -851,7 +945,28 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         }
       }
     };
+    const modelCatalog = createModelCatalogPort({
+      db: opened.db,
+      providers,
+      now,
+      directory: globalConfigDir(homeDir),
+      requiresVerifiedPricing: () => {
+        try {
+          return requiresVerifiedChatPricing(selectedChat());
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          return requiresVerifiedChatPricing(config.chat);
+        }
+      },
+      uuid,
+      ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
+    });
+    const diagnostics = {
+      db: opened.db,
+      requiresVerifiedPrice: () => requiresVerifiedChatPricing(selectedChat()),
+    };
     const providerSetup = createProviderSetupCoordinator({
+      diagnostics,
       configReadObserver,
       cwd: deps.global.cwd,
       flow: promptFlow,
@@ -863,10 +978,26 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       home: homeDir,
       assertAdmitting: assertHomeAdmitting,
       endpointContext: (id) => providerEndpointContext(providers, id),
+      portable: createPortableProviderSetup({
+        db: opened.db,
+        home: homeDir,
+        cwd: deps.global.cwd,
+        now,
+        env: deps.io.env,
+        providers,
+        requiresVerifiedPricing: () => requiresVerifiedChatPricing(selectedChat()),
+        catalogMirror: () => startingModes.read(deps.global.cwd).globalConfig?.catalog?.mirror_url,
+        ...(ownership === undefined ? {} : { egressWork: ownership.surface.work.work }),
+        writeDefault: (model, provider, admit, deployment) =>
+          writeStarterDefault(model, provider, admit, undefined, deployment),
+        size: () => getSize(),
+      }),
       publishPreference,
       // The Home draws the setup as its `/providers` popup (ADR-0148 §1, ADR-0146 §6) and remembers a skip of the automatic first run.
       popup: true,
       rememberSkip: true,
+      archiveNativeConnection: providerStore.archive,
+      nativeModels: { ...modelCatalog, saveDefault: writeStarterDefault },
       wizard: {
         store: providerStore,
         keychain,
@@ -881,14 +1012,24 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
      * `/providers`, a skip) has finished, so a terminal that grows later does not open it over a person who has already been there.
      */
     let automaticSetupStarted = false;
-    const openProviders = (mode: 'automatic' | 'explicit', intro?: string): Promise<void> => {
+    const openProviders = (
+      mode: 'automatic' | 'explicit',
+      intro?: string,
+      preferredProvider?: string,
+      catalogUpdateRoute?: string,
+    ): Promise<void> => {
       if (providerRun !== undefined) return providerRun;
       const operation = async (): Promise<void> => {
         try {
-          const result = await providerSetup.run(mode, intro);
+          const result = await providerSetup.run(
+            mode,
+            intro,
+            preferredProvider,
+            catalogUpdateRoute,
+          );
           if (homeInputSealed) return;
-          keyless = sampleKeys();
-          controller?.setProviderState(keyless);
+          const next = refreshProviderState();
+          controller?.setProviderState(next.keyless, undefined, next.modelSetupRequired);
           // What the popup did not say itself (a skip, a setup that could not show its Done step) is ONE notification on the Home's channel,
           // never a Home notice or a transcript line (ADR-0148 §6).
           if (result.notice !== undefined) notifications.notify(result.notice, homeAnnouncements);
@@ -933,6 +1074,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       });
     // The Home's `/doctor` popup (ADR-0148 §8): the same probes, no MCP rows (the Home has no session), the Home's owner and clipboard.
     const homeDoctor: DoctorPort = {
+      diagnostics,
       scope: doctorScope,
       surface: 'home',
       resultKey: 'home',
@@ -959,8 +1101,26 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // The EFFECTIVE `[chat]` block (project → workspace → global) — the shared read LOGIC (not a cached instance)
     // behind the model + effort readers, so a bare-Home picker open does up to two cheap reads (currentDefault +
     // currentEffort), never per-keystroke. A strict reload failure revokes startup auto and is shown by its owner.
+    const effectiveLocalChat = (
+      loaded: ReturnType<typeof loadResolvedConfig>,
+      selection: InvocationModelDefault | undefined,
+    ) => {
+      if (selection !== undefined) {
+        return {
+          ...loaded.config.chat,
+          defaultModel: selection.model,
+          defaultProvider: selection.provider,
+          defaultDeployment: selection.deployment,
+          reasoningEffort: selection.reasoningEffort ?? loaded.config.chat.reasoningEffort,
+          defaultModelSource: 'none' as const,
+        };
+      }
+      return applyProjectModelDefault(applyInvocationDefault(loaded, invocationDefault), opened.db)
+        .config.chat;
+    };
     const readEffectiveChat = (): ReturnType<typeof loadResolvedConfig>['config']['chat'] =>
-      applyInvocationDefault(startingModes.read(deps.global.cwd), invocationDefault).config.chat;
+      effectiveLocalChat(startingModes.read(deps.global.cwd), nextModel);
+    selectedChat = readEffectiveChat;
     const readEffectiveDefault = (): string | undefined => readEffectiveChat().defaultModel;
     const readEffectiveEffort = (): ReasoningEffort | undefined =>
       readEffectiveChat().reasoningEffort;
@@ -969,27 +1129,54 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // accept action on top: `currentDefault`/`currentEffort` (the ✓ markers) + `writeDefault` (the next-session
     // default model + its effort tier, ADR-0063 §1 · ADR-0066 §6).
     const models: HomeModelsPort = {
-      ...createModelCatalogPort({
-        db: opened.db,
-        providers,
-        now,
-        uuid,
-        ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
-      }),
+      ...modelCatalog,
       currentDefault: readEffectiveDefault,
+      readDefaults: (cwd = deps.global.cwd) => {
+        const loaded = startingModes.read(cwd);
+        return modelScopeDefaults(
+          applyInvocationDefault(loaded, invocationDefault),
+          opened.db,
+          nextModel === undefined ? undefined : effectiveLocalChat(loaded, nextModel),
+        );
+      },
       notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,
       currentDefaultProvider: () => readEffectiveChat().defaultProvider,
+      currentDefaultDeployment: () => readEffectiveChat().defaultDeployment,
+      saveProjectDefault: (choice, expected, cwd = deps.global.cwd) => {
+        assertHomeAdmitting();
+        return saveProjectModelDefault(opened.db, cwd, homeDir, choice, expected);
+      },
+      useNext: (choice) => {
+        assertHomeAdmitting();
+        nextModel = {
+          provider: choice.provider,
+          model: choice.modelId,
+          ...(choice.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: choice.reasoningEffort }),
+          ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
+        };
+        return true;
+      },
       currentEffort: readEffectiveEffort,
       // Write to the SAME file the picker re-reads + the started session resolves (honors `--config`), so a `/models`
       // write is never a silent no-op to a different file (2.5.G S7). The effort rides the SAME atomic write; an
       // absent `reasoningEffort` (a non-reasoning model) leaves any prior effort default unchanged.
-      writeDefault: async (modelId, provider, reasoningEffort, chatDirectory) => {
+      writeDefault: async (
+        modelId,
+        provider,
+        reasoningEffort,
+        chatDirectory,
+        deployment,
+        assertCurrent,
+      ) => {
         ownership?.surface.work.assertAdmitting();
         try {
           const prepared = prepareGlobalPreferences(
             {
               defaultModel: modelId,
               defaultProvider: provider,
+              ...(deployment === undefined ? {} : { defaultDeployment: deployment }),
               ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
             },
             homeDir,
@@ -998,6 +1185,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             chatDirectory === undefined || chatDirectory === deps.global.cwd
               ? deps.global.cwd
               : [deps.global.cwd, chatDirectory],
+            assertCurrent,
           );
           // A plain Home picker write needs the same real disclosure evidence as setup, without adding another confirmation or terminal
           // owner: a rewrite is published behind the card the stand-alone chat's writer uses (`withDefaultModelCard`), a new file with none.
@@ -1018,7 +1206,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           invocationDefault = undefined;
           return saved;
         } catch (cause) {
-          if (!isDefaultModelCancelled(cause)) ownership?.surface.work.failure(cause);
+          if (!(cause instanceof ModelChoiceChangedError) && !isDefaultModelCancelled(cause))
+            ownership?.surface.work.failure(cause);
           throw cause;
         }
       },
@@ -1033,7 +1222,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const statusFacts: HomeStatusReader = {
       read: () => {
         const start = startingModes.resolve(deps.global.cwd);
-        const effective = applyInvocationDefault(start.loaded, invocationDefault).config.chat;
+        const effective = effectiveLocalChat(start.loaded, nextModel);
         return nextChatFacts({
           settings: nextChatSettings(effective, config.chat),
           mode: start.startingMode.mode,
@@ -1071,6 +1260,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       opts: {
         readonly open: boolean;
         readonly initialSequenceNumber?: number;
+        readonly writerResume?: SessionWriterResume;
+        readonly retainWriterForReseat?: () => () => void;
         /** The port whose delegates the build already captured (a restore); absent ⇒ this call creates and binds one. */
         readonly delegationPort?: DelegationPort;
       },
@@ -1113,7 +1304,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             resolver: providers,
             agentMcpServers: built.agent.mcp_servers ?? [],
             mcpSkipped: built.mcpSkipped,
+            mcpAttachmentObservations: built.mcpAttachmentObservations,
             confinement: built.confinement,
+            modelDeployment: built.context.modelDeployment,
+            boundToolSupport: built.boundToolSupport,
+            connectionNeedsReapply: built.connectionNotice !== undefined,
             reviewer: () => reviewerFactsOf(built, store.reviewerState),
           });
         // Acquire-then-guard: once the subscription + frame interval exist, a throw in the remaining wiring must
@@ -1121,16 +1316,34 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const sendGuard = (): string | undefined => {
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
-          return providerHasKey(providers, built.agent.provider) ? undefined : NO_USABLE_KEY_NOTICE;
+          if (built.connectionNotice !== undefined) return built.connectionNotice;
+          if (built.hasTurnCredential !== undefined)
+            return built.hasTurnCredential() ? undefined : NO_USABLE_KEY_NOTICE;
+          return providerModelAvailable(
+            bindSessionModelDeployment(providers, built.context.modelDeployment),
+            built.agent.provider,
+            built.agent.model,
+          )
+            ? undefined
+            : NO_USABLE_KEY_NOTICE;
         };
         const initialKeyRefusal = sendGuard();
         if (!opts.open && initialKeyRefusal !== undefined) store.notice(initialKeyRefusal);
         view = built.workOwner === undefined ? undefined : ownership?.view(built.workOwner);
         view?.acquire(() => () => closeQuietly(deps.io, 'tool previews', store.sealToolPreviews));
+        const writer = sessionWriterFor(opened, built.sessionId, opts.writerResume);
+        const retainForReseat = opts.retainWriterForReseat;
+        const claim =
+          retainForReseat ??
+          (writer.claimSessionWriter === undefined
+            ? undefined
+            : retainSessionWriter(writer.claimSessionWriter));
         persister = createSessionPersister(
           {
             usageStore: createSessionUsageStore(opened.db),
             mode: opts.open ? 'fresh' : 'adopt',
+            ...writer,
+            ...(claim === undefined ? {} : { claimSessionWriter: claim }),
             attachUsageWriter: built.attachUsageWriter,
             governor: built.governor,
             attachDurabilityProbe: built.attachDurabilityProbe,
@@ -1189,6 +1402,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             delegation: {
               port: delegationPort,
               buildSession: createDelegationSessionFactory({
+                parentUsage: built.delegatedUsage,
                 buildSession: deps.buildSession ?? buildChatSession,
                 cwd: built.context.workingDir,
                 projectConfigDir: currentProjectConfigDir(),
@@ -1275,9 +1489,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The session's announcements (its typed settings, its mode control and its settings popups) are the Home's own notifications
         // (ADR-0148 §2, §6): raised with no popup as their source, so a setting's word outlives the popup that applied it, and never written
         // into the transcript or the Home's notice. Unbound when this chat is torn down.
-        setAnnouncer((text, topic) => {
-          notifications.notify(text, undefined, topic);
-        });
+        const bindAnnouncer = (): void =>
+          setAnnouncer((text, topic) => {
+            notifications.notify(text, undefined, topic);
+          });
         // Subscribe the view store BEFORE opening the session so the synchronous session:started is observed.
         const subscribeView = (): (() => void) =>
           built.handle.subscribe(
@@ -1295,7 +1510,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           view.acquire(subscribeView);
           view.acquire(startFrame);
         }
-        persister.start();
+        const persistence = persister;
+        const startPersistence = (): void => {
+          built.workOwner?.assertAdmitting();
+          ownership?.surface.work.assertAdmitting();
+          persistence.start();
+          bindAnnouncer();
+        };
+        if (retainForReseat === undefined) startPersistence();
         // Open a FRESH session; a RESUMED session already landed at idle inside AgentSession.resume — start() would
         // throw and re-emitting session:started would double a terminal-less lifecycle event.
         if (opts.open) built.session.start();
@@ -1378,7 +1600,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           built.inlineWorkflows,
           loadSessionActivitySafe(opened.db, built.sessionId),
         );
-        return {
+        const chat: HomeChatSession = {
           clear: () => startChat(built),
           resumeAfterFailedClear,
           store,
@@ -1400,7 +1622,27 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ? {}
             : { projectConfinementObservation: built.projectConfinementObservation }),
           provider: built.agent.provider,
+          ...(built.context.modelDeployment === undefined
+            ? {}
+            : { modelDeployment: built.context.modelDeployment }),
+          toolFreeReseat: built.context.builtInChat !== true && built.wiredTools?.length === 0,
+          boundToolSupport: built.boundToolSupport,
+          connectionNeedsReapply: built.connectionNotice !== undefined,
           teardown,
+          ...(retainForReseat === undefined
+            ? {}
+            : {
+                startReseated: async (drain) => {
+                  const release = retainForReseat();
+                  try {
+                    if (!(await drain())) return false;
+                    startPersistence();
+                    return true;
+                  } finally {
+                    release();
+                  }
+                },
+              }),
           onActivated: (isActive: () => boolean) => {
             if (isActive() && persister?.hasSavedTurns === true)
               lastSavedSessionId = built.sessionId;
@@ -1499,6 +1741,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               }),
           // ADR-0148 §8: `/doctor` opens the popup over this chat, with THIS session's read-only MCP report and owner.
           doctor: {
+            diagnostics,
             scope: doctorScope,
             surface: 'home-chat',
             resultKey: built.sessionId,
@@ -1511,6 +1754,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           ...(mentionReader === undefined ? {} : { mentionReader }),
           runShellCommand,
         };
+        if (claim !== undefined) chatWriterClaims.set(chat, claim);
+        return chat;
       } catch (err) {
         closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
         if (built.workOwner !== undefined) {
@@ -1558,7 +1803,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 cwd,
                 projectConfigDir: currentProjectConfigDir(),
                 homeDir,
-                hasKey: (id) => providerHasKey(providers, id),
+                hasKey: (id, model) =>
+                  deferChatKeyProbe(id, model, providers) ||
+                  providerModelAvailable(providers, id, model),
               });
         const start = startingModes.resolve(cwd);
         // `altScreenActive` is assigned when the render mode resolves, BEFORE the first submit that calls this. The
@@ -1584,7 +1831,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // startup); only with no fresh model (a genuinely unset default) fall back
         // to the startup PAIR. The other `[chat]` settings keep the startup snapshot.
         // The same rule the Home's status line reads (`nextChatSettings`), so the line says what this chat is built from.
-        const effectiveChat = applyInvocationDefault(start.loaded, invocationDefault).config.chat;
+        const usedNext = bound === undefined && agentRequest === undefined ? nextModel : undefined;
+        const effectiveChat = effectiveLocalChat(start.loaded, usedNext);
         const nextChat = nextChatSettings(effectiveChat, config.chat);
         const { defaultModel, defaultProvider, defaultModelSource } = nextChat;
         // The Home is always a terminal with a person at it: it can always ask (ADR-0132).
@@ -1646,6 +1894,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ...(bound === undefined ? {} : { fsScope: bound.context.fsScopeTier }),
               defaultModel,
               defaultProvider,
+              defaultDeployment: nextChat.defaultDeployment,
               defaultModelSource,
               reviewer: effectiveChat.reviewer,
               reasoningEffort: nextChat.reasoningEffort,
@@ -1654,6 +1903,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ? {}
               : { maxTokensEstimate: config.maxTokensEstimate }),
             ...boundAgent,
+            ...(bound?.context.modelDeployment === undefined
+              ? {}
+              : { modelDeployment: bound.context.modelDeployment }),
             agentRef: undefined,
             cwd,
             projectConfigDir,
@@ -1661,7 +1913,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             uuid,
             providers,
             mcpSecretResolver,
-            mcpRegistrations: config.mcpServers,
+            mcpRegistrations: start.loaded.config.mcpServers,
             ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
             // Into the chat's TRANSCRIPT, never raw stderr. `relavium chat` routes this through `emitLiveNotice` for
             // exactly this reason (Step-4b-3 Sonnet fix): a raw write lands on the alt buffer, where ink's next frame
@@ -1695,13 +1947,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ownership?.surface.work.assertAdmitting();
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
-        return wireHomeChatSession(built, store, { open: true, delegationPort });
+        const wired = await wireHomeChatSession(built, store, { open: true, delegationPort });
+        if (usedNext !== undefined && nextModel === usedNext) nextModel = undefined;
+        return wired;
       });
 
     // Reseat the in-Home chat onto a NEW model (ADR-0059) — the counterpart of the standalone `chat` reseat. Reload
-    // the just-torn-down session's transcript from the SHARED db and RESUME it under a model-swapped agent (dropping
+    // the current session's transcript from the SHARED db and prepare a model-swapped agent (dropping
     // the original fallback_chain), carrying the text-only transcript + cumulative cost/turns; a NEW instance,
-    // honoring ADR-0024's one-model-per-lifetime rule. The controller drives the tear-down / swap (mirroring clearChat).
+    // honoring ADR-0024's one-model-per-lifetime rule. The controller drains the old writer before adopting the row.
     const resumeCancelled = new CliError('invalid_invocation', 'Session restoration cancelled.');
     const constructRestoredChat = async (
       signal: AbortSignal | undefined,
@@ -1738,15 +1992,21 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       target: ReseatTarget | undefined,
       carriedTranscript: readonly TranscriptEntry[],
       initialRestore = false,
-      preloaded?: ReturnType<OpenedSessionStore['store']['loadFull']>,
+      preloaded?: ReturnType<typeof loadSessionSpendSnapshot>,
       restoreSignal?: AbortSignal,
       contextState?: ChatRequestContext,
       retainedUndo?: ChatUndo,
       retainedProjectConfinement?: ProjectConfinementObservation,
+      retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
+        if (target?.connectionCurrent?.() === false)
+          throw new CliError(
+            'invalid_invocation',
+            'The selected connection changed. Review the account in /models.',
+          );
         let start = startingModes.resolve(deps.global.cwd);
-        const loaded = preloaded ?? opened.store.loadFull(sessionId);
+        const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
         if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
           throw new CliError(
             'invalid_invocation',
@@ -1762,7 +2022,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 target.provider,
                 target.reasoningEffort,
               );
-        const record: AgentSessionRecord = { ...loaded.session, agentSnapshot: newAgent };
+        const record: AgentSessionRecord = {
+          ...loaded.session,
+          agentSnapshot: newAgent,
+          context:
+            target === undefined
+              ? loaded.session.context
+              : {
+                  ...loaded.session.context,
+                  modelDeployment: target.deployment,
+                  fallbackDestinations: undefined,
+                },
+        };
         if (record.context.workingDir !== deps.global.cwd)
           start = startingModes.resolve(record.context.workingDir);
         const resolvePrice = readUserPricingOverlay(opened.db);
@@ -1841,12 +2112,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   ),
             record,
             deferMissingKey: initialRestore,
+            recoveredRouteExposure: loaded.recoveredRouteExposure,
             ...(restoreSignal === undefined ? {} : { mcpConnectSignal: restoreSignal }),
             messages: loaded.messages,
             now,
-            providers,
+            providers:
+              target?.connectionCurrent === undefined
+                ? providers
+                : retainConnection(providers, target.provider, target.connectionCurrent),
             mcpSecretResolver,
-            mcpRegistrations: config.mcpServers,
+            mcpRegistrations: start.loaded.config.mcpServers,
             ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
             onBudgetWarning: noteBudget,
             onCompactionStart: async ({ windowUnknown, signal }) => {
@@ -1914,6 +2189,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           return await wireHomeChatSession(built, store, {
             open: false,
             initialSequenceNumber: built.nextSequenceNumber,
+            writerResume: {
+              spend: built.resumeState,
+              nextSequence: built.nextSequenceNumber,
+              observed: loaded.session,
+            },
+            ...(retainWriterForReseat === undefined ? {} : { retainWriterForReseat }),
             delegationPort,
           });
         } catch (cause) {
@@ -1930,6 +2211,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       undo?: ChatUndo,
       projectConfinementObservation?: ProjectConfinementObservation,
     ) => {
+      const previous = controller?.getSnapshot().session;
+      if (previous?.sessionId !== sessionId)
+        throw new CliError('invalid_invocation', 'This conversation is no longer active.');
       undo?.holdForReseat();
       try {
         const replacement = await restoreChat(
@@ -1942,6 +2226,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           contextState,
           undo,
           projectConfinementObservation,
+          chatWriterClaims.get(previous),
         );
         if (replacement.undo !== undo) await undo?.abandonReseat();
         return replacement;
@@ -1977,7 +2262,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       sessionId: string,
     ): Promise<HomeChatSession | { readonly notice: string } | undefined> => {
       assertHomeAdmitting();
-      const loaded = opened.store.loadFull(sessionId);
+      const loaded = loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
       // What a resume that cannot start says, in one notification (54 columns): the popup closes on it (ADR-0148 §6).
       if (loaded === undefined || loaded.session.agentSnapshot === undefined)
         return { notice: 'This saved session is unavailable.' };
@@ -2298,6 +2583,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           route: () => {
             const chat = readEffectiveChat();
             const agent = resolveChatAgent(undefined, {
+              providers,
               cwd: deps.global.cwd,
               homeDir,
               projectConfigDir: currentProjectConfigDir(),
@@ -2521,10 +2807,22 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The settings popups (ADR-0148 §3, §6) open on the Home's host: over the chat in front with its port, or (`/models`) over the bare
         // Home with the Home's own, the origin said by the port's surface.
         operatorSettings: {
-          ...createOperatorSettingsPort(startingModes, deps.global.cwd, deps.global, () => {
-            ownership?.surface.work.assertAdmitting();
-            if (homeInputSealed) throw new CliError('invalid_invocation', 'Home is closing.');
-          }),
+          ...createOperatorSettingsPort(
+            startingModes,
+            deps.global.cwd,
+            deps.global,
+            () => {
+              ownership?.surface.work.assertAdmitting();
+              if (homeInputSealed) throw new CliError('invalid_invocation', 'Home is closing.');
+            },
+            undefined,
+            {
+              db: opened.db,
+              ...(ownership === undefined ? {} : { work: ownership.surface.work.work }),
+              ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+              mcpPrompts: promptFlow,
+            },
+          ),
           assertMaintenanceAdmitting: () => {
             if (controller?.getSnapshot().mode !== 'home')
               throw new CliError(
@@ -2607,6 +2905,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           token: changeToken,
           read: createActiveReader({
             reader: runReader,
+            canReadParkedMedia: (runId) => hostedRuns.canReadParkedMedia(runId),
             projectRoot: here,
             hostedRunId: () => hostedRuns.snapshot().active?.runId,
             listHeld: () => createFileTerminalOutbox(terminalOutboxPath(homeDir)).list(),
@@ -2683,12 +2982,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // run's gates when it opens, and an answer is the run host's `resume` with the native flow around it, so a masked slot and the
         // MCP consent card of a resumed leg open on the same prompt channel. A run recorded for another directory is never read or answered.
         gateCards: {
-          list: () => readParkedRuns(runReader, here),
+          list: () =>
+            readParkedRuns(runReader, here, (runId) => hostedRuns.canReadParkedMedia(runId)),
           read: (runId) => readRunGates(runReader, here, runId),
           resume: createGateResumer({ host: hostedRuns, flow: promptFlow }),
         },
-        // A run parked on media jobs alone has no gate to answer: `Enter` on it asks whether to continue it here (default No), and a Yes is the
-        // run host's media resume, on the same prompt channel and the same single flight as a gate answer (ADR-0139 §3, the 2026-11-23 note).
         abandonDispatch: (runId, hold) =>
           reviewDispatchAbandon(
             opened.db,
@@ -2701,6 +2999,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             assertHomeAdmitting,
             changeProbe.bump,
           ),
+        // The native question is available only after the host verifies every original media account.
         continueMedia: (runId) =>
           runMediaContinue(
             { host: hostedRuns, flow: promptFlow, assertAdmitting: assertHomeAdmitting },
@@ -2808,9 +3107,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           });
         },
         providerSetup: {
-          initialKeyless: keyless,
-          open: (options) => openProviders('explicit', options?.note),
-          readKeyless: refreshKeyless,
+          initialKeyless: providerState.keyless,
+          initialModelSetupRequired: providerState.modelSetupRequired,
+          open: (options) =>
+            openProviders(
+              'explicit',
+              options?.note,
+              options?.provider,
+              options?.catalogUpdateRoute,
+            ),
+          readState: refreshProviderState,
         },
         onExit: () => {
           if (ownership !== undefined) stopHomeInput();
@@ -2913,6 +3219,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         );
       };
       const openAutomaticSetup = (): void => {
+        if (!providerState.keyless) return;
         automaticSetupStarted = true;
         const operation = () => openProviders('automatic');
         // Admission is synchronous: `enter` throws when the owner has stopped admitting before the Home's input was sealed, and this runs
@@ -2957,7 +3264,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           unsubscribe();
           stopWaitingForRoom = undefined;
           waitingForRoom = false;
-          if (!automaticSetupStarted) openAutomaticSetup();
+          if (mayOfferFirstRunSetup()) openAutomaticSetup();
         });
         stopWaitingForRoom = unsubscribe;
       };

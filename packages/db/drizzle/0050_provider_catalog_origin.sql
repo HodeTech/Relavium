@@ -1,0 +1,1 @@
+ALTER TABLE `provider_definition_drafts` ADD `catalog_managed` integer DEFAULT false NOT NULL;

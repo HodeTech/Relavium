@@ -67,6 +67,7 @@ export interface DoctorPort extends PopupPortBase {
   /** The quick tier's probes (the keychain's reachability, the configuration, the tools, the global artifacts), the provider seam and, in a
    *  chat, the session's read-only MCP report. The same probes the text report runs. */
   readonly probes: DoctorProbes;
+  readonly diagnostics?: import('../providers/model-diagnostic.js').DiagnosticHost;
   /** The owner of the quick tier's work and of the deep tier's run. Its `clipboard` and `plainGlyphs` are the copy's ({@link PopupPortBase}). */
   readonly workOwner?: DoctorWorkOwner | undefined;
   /** The key presence the host already sampled (the Home samples it when it opens and after a provider run); a check past its bound falls back on it. */

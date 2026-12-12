@@ -504,16 +504,14 @@ export function openHostedActivityPopup(
   const savedWorkflowRows = (): PopupListRow[] => {
     const rows: PopupListRow[] = [];
     const selection = selectionOf();
-    if (state.launching) {
-      rows.push(sectionRow('workflows-starting', 'Saved run'));
-      rows.push({
+    if (state.launching)
+      rows.push(sectionRow('workflows-starting', 'Saved run'), {
         id: 'workflow-launching',
         label: 'Saved workflow · starting',
         detail: 'The launch is being prepared; reopen when it names the run.',
         tail: { status: 'starting', words: 'starting' },
         enabled: false,
       });
-    }
     if (selection !== undefined) {
       if (!state.launching) rows.push(sectionRow('workflows-saved', 'Saved run'));
       const disposition = state.last?.terminal.disposition ?? 'settled';

@@ -294,7 +294,7 @@ describe('Shift+Tab while the Home swaps the chat in front (MVP-11 step 5, secur
       await f.ready();
       const before = f.props.controller.getSnapshot().session;
       expect(before).toBeDefined();
-      await answerModelsPopup(f.props, 'claude-opus-4-8', { live: true });
+      await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
       await vi.waitFor(() => expect(building).toBe(true));
       expect(f.props.controller.getSnapshot().session).toBe(before); // the old chat is still the one in front
       expect(f.mode()).toBe('ask');

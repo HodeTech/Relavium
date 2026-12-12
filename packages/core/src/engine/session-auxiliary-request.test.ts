@@ -12,13 +12,20 @@ import {
   type ProviderId,
   type StreamChunk,
 } from '@relavium/llm';
+import { createOpenAiAdapter } from '@relavium/llm/adapters';
+import { protectScopedProvider } from '@relavium/llm/scoped-spending';
 import { AgentSchema, SessionContextSchema, type Agent } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
 import { readReviewerResponse } from '../reviewer/parser.js';
 import { createAbortController } from './execution-host.js';
-import { AgentSession, type SessionDeps, type SessionStreamEvent } from './agent-session.js';
+import {
+  AgentSession,
+  type AuxiliaryRequestInput,
+  type SessionDeps,
+  type SessionStreamEvent,
+} from './agent-session.js';
 import { BudgetPauseError } from './budget-governor.js';
 import { noRequestContext } from './request-context.js';
 import { UnknownToolError } from '../tools/errors.js';
@@ -75,6 +82,7 @@ function rig(
   scripts: readonly (LlmResult | Error)[],
   overrides: Partial<SessionDeps> = {},
   registry: ToolRegistry = noToolRegistry,
+  agent: Agent = AGENT,
 ): Rig {
   const events: SessionStreamEvent[] = [];
   const requests: { provider: ProviderId; request: LlmRequest }[] = [];
@@ -112,8 +120,8 @@ function rig(
   };
   const session = new AgentSession({
     sessionId: 'sess-aux',
-    agentRef: AGENT.id,
-    agent: AGENT,
+    agentRef: agent.id,
+    agent,
     context: SessionContextSchema.parse({
       workingDir: '/workspace/session',
       fsScopeTier: 'sandboxed',
@@ -437,6 +445,27 @@ describe('the auxiliary request', () => {
     await turn;
   });
 
+  it('uses the exact reviewer model and cannot fall through an ordered refusal', async () => {
+    const legacy = vi.fn(() => undefined);
+    const ordered = vi.fn(() => undefined);
+    const { session } = rig([], { resolveProvider: legacy, resolveModelEntry: ordered });
+    session.start();
+    expect(
+      (await session.runAuxiliaryRequest(input(undefined, { model: 'other-reviewer' }))).kind,
+    ).toBe('failed');
+    expect(ordered).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: 'auxiliary',
+        entry: { index: 0, provider: 'anthropic', model: 'other-reviewer', maxAttempts: 1 },
+      }),
+    );
+    expect(legacy).not.toHaveBeenCalled();
+    const other = rig([], { resolveProvider: legacy });
+    other.session.start();
+    await other.session.runAuxiliaryRequest(input(undefined, { model: 'other-reviewer' }));
+    expect(legacy).toHaveBeenCalledWith('anthropic', 'other-reviewer');
+  });
+
   it('fails closed with a secret-free reason when the provider is not wired', async () => {
     const { session } = rig([], { resolveProvider: () => undefined });
     session.start();
@@ -516,5 +545,482 @@ describe('the auxiliary request is one request, priced, and refused when the ses
     const result = await session.runAuxiliaryRequest(input());
     expect(result).toEqual({ kind: 'cancelled' });
     expect(calls()).toBe(0);
+  });
+});
+
+const CATALOG_AGENT = AgentSchema.parse({
+  ...AGENT,
+  provider: 'offline-catalog',
+  model: 'fixture-only/new-text-model',
+});
+const CATALOG_STOP: StreamChunk = {
+  type: 'stop',
+  stopReason: 'stop',
+  usage: { kind: 'complete', usage: { inputTokens: 11, outputTokens: 7 } },
+};
+
+function catalogInput(
+  assertCurrent: () => void = () => undefined,
+  signal = new AbortController().signal,
+): Extract<AuxiliaryRequestInput, { readonly prompt: 'authoring' }> {
+  return {
+    prompt: 'authoring',
+    model: CATALOG_AGENT.model,
+    maxOutputTokens: 478,
+    user: '{"request":"Describe a test workflow."}',
+    signal,
+    catalogDraft: { assertCurrent },
+  };
+}
+
+function catalogProvider(stream: LlmProvider['stream']) {
+  return {
+    id: CATALOG_AGENT.provider,
+    supports: CAPS,
+    customEndpoint: true,
+    stream: vi.fn(stream),
+    generate: vi.fn<LlmProvider['generate']>(() =>
+      Promise.reject(new Error('unexpected generate')),
+    ),
+  } satisfies LlmProvider;
+}
+
+function catalogRig(
+  provider: LlmProvider,
+  overrides: Partial<SessionDeps> = {},
+  registry: ToolRegistry = noToolRegistry,
+) {
+  const resolveProvider = vi.fn(() => provider);
+  const result = rig([], { resolveProvider, ...overrides }, registry, CATALOG_AGENT);
+  return { ...result, resolveProvider };
+}
+
+describe('catalog draft auxiliary request (ADR-0209)', () => {
+  it('captures one tool-free stream on the exact bound model and reports only its settled cost', async () => {
+    const provider = catalogProvider(() =>
+      streamOf([
+        { type: 'reasoning_start', id: 'r1' },
+        { type: 'reasoning_delta', id: 'r1', text: 'private reasoning' },
+        { type: 'reasoning_end', id: 'r1' },
+        { type: 'text_delta', text: 'first ' },
+        { type: 'text_delta', text: 'second' },
+        CATALOG_STOP,
+      ]),
+    );
+    const money = { record: vi.fn<TurnMoneyPort['record']>(), join: vi.fn(async () => {}) };
+    const { session, events, resolveProvider } = catalogRig(provider, { money });
+    const assertCurrent = vi.fn();
+    session.start();
+    const seen = events.length;
+    await expect(session.runAuxiliaryRequest(catalogInput(assertCurrent))).resolves.toEqual({
+      kind: 'completed',
+      content: [{ type: 'text', text: 'first second' }],
+      text: 'first second',
+      stopReason: 'stop',
+      usage: { input: 11, output: 7 },
+    });
+    expect(resolveProvider).toHaveBeenCalledWith(CATALOG_AGENT.provider, CATALOG_AGENT.model);
+    expect(assertCurrent).toHaveBeenCalledTimes(2);
+    expect(provider.stream).toHaveBeenCalledOnce();
+    expect(provider.generate).not.toHaveBeenCalled();
+    const request = provider.stream.mock.calls[0]?.[0];
+    expect(request).toMatchObject({
+      model: CATALOG_AGENT.model,
+      exactOneShot: true,
+      maxTokens: 478,
+      messages: [{ role: 'user', content: [{ type: 'text', text: catalogInput().user }] }],
+    });
+    expect(request?.system).not.toContain(CATALOG_AGENT.system_prompt);
+    expect(request?.tools ?? []).toEqual([]);
+    expect(events.slice(seen).map(({ type }) => type)).toEqual(['cost:updated']);
+    expect(money.record).toHaveBeenCalledOnce();
+    expect(money.record).toHaveBeenCalledWith(
+      expect.objectContaining({ inputTokens: 11, outputTokens: 7 }),
+    );
+    expect(session.completedTurnCount).toBe(0);
+  });
+
+  it('refuses a model other than the bound model before consulting the catalog guard or provider', async () => {
+    const provider = catalogProvider(() => streamOf([CATALOG_STOP]));
+    const { session } = catalogRig(provider);
+    const assertCurrent = vi.fn();
+    session.start();
+    await expect(
+      session.runAuxiliaryRequest({ ...catalogInput(assertCurrent), model: 'another' }),
+    ).resolves.toMatchObject({ kind: 'failed', reason: 'model_unavailable' });
+    expect(assertCurrent).not.toHaveBeenCalled();
+    expect(provider.stream).not.toHaveBeenCalled();
+    expect(provider.generate).not.toHaveBeenCalled();
+  });
+
+  it.each(['initial validation', 'credential lookup', 'native dispatch'] as const)(
+    'refuses a changed binding at %s without sending anything',
+    async (stage) => {
+      let current = stage !== 'initial validation';
+      const assertCurrent = vi.fn(() => {
+        if (!current) throw new Error('raw guard detail');
+      });
+      const keyFor = vi.fn(() => {
+        if (stage === 'credential lookup') current = false;
+        return 'fixture-key';
+      });
+      const send = vi.fn();
+      const provider = catalogProvider(async function* (_request, _key, options) {
+        await Promise.resolve();
+        if (stage === 'native dispatch') current = false;
+        options?.nativeInvocationStarted?.();
+        send();
+        yield CATALOG_STOP;
+      });
+      const { session } = catalogRig(provider, { keyFor });
+      session.start();
+      const result = await session.runAuxiliaryRequest(catalogInput(assertCurrent));
+      expect(result).toMatchObject({ kind: 'failed', reason: 'connection_changed' });
+      expect(JSON.stringify(result)).not.toContain('raw guard detail');
+      expect(provider.stream).toHaveBeenCalledTimes(stage === 'native dispatch' ? 1 : 0);
+      expect(send).not.toHaveBeenCalled();
+      expect(provider.generate).not.toHaveBeenCalled();
+      if (stage === 'initial validation') expect(keyFor).not.toHaveBeenCalled();
+    },
+  );
+
+  it('passes the session owner and strict maximum to both scoped and auxiliary spending admission', async () => {
+    const provider = catalogProvider(() =>
+      streamOf([
+        {
+          type: 'error',
+          error: makeLlmError({
+            provider: CATALOG_AGENT.provider,
+            kind: 'bad_request',
+            message: 'fixture refusal',
+          }),
+        },
+      ]),
+    );
+    const finish = vi.fn(() => ({ kind: 'unsent' as const }));
+    const open = vi.fn(() => ({ beforeDispatch: vi.fn(), finish }));
+    const prepare = vi.fn<Parameters<typeof protectScopedProvider>[1]>(() => ({
+      estimate: {
+        unit: 'USD',
+        scale: 8,
+        reserved: 10,
+        routeKey: 'fixture-route',
+        priceSha256: 'fixture-price',
+        inputLimit: 200,
+        outputLimit: 500,
+      },
+      open,
+    }));
+    const scoped = protectScopedProvider(provider, prepare, () => undefined);
+    const admission = { release: vi.fn(), settle: vi.fn(), settleAtReservedEstimate: vi.fn() };
+    const preEgress = vi.fn<NonNullable<SessionDeps['preEgress']>>(() => admission);
+    const { session } = catalogRig(scoped, {
+      scopedUsdMaximum: 45,
+      scopedStrictPricing: true,
+      preEgress,
+    });
+    session.start();
+    await expect(session.runAuxiliaryRequest(catalogInput())).resolves.toMatchObject({
+      kind: 'failed',
+    });
+    const owner = {
+      kind: 'session',
+      id: 'sess-aux',
+      sessionUsdMaximum: 45,
+      requiresVerifiedPricing: true,
+    };
+    expect(prepare.mock.calls[0]?.[2]).toEqual(owner);
+    expect(open).toHaveBeenCalledWith({ owner });
+    expect(preEgress.mock.calls[0]?.[0].allowanceQuoteContext).toMatchObject({
+      route: 'text',
+      scopedSpendOwner: owner,
+    });
+    expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'unsent' });
+    expect(admission.release).toHaveBeenCalledOnce();
+  });
+
+  it('retains existing budget refusal before the provider stream opens', async () => {
+    const provider = catalogProvider(() => streamOf([CATALOG_STOP]));
+    const { session } = catalogRig(provider, {
+      preEgress: () => {
+        throw new BudgetPauseError(100, 100, 100);
+      },
+    });
+    session.start();
+    await expect(session.runAuxiliaryRequest(catalogInput())).resolves.toEqual({ kind: 'budget' });
+    expect(provider.stream).not.toHaveBeenCalled();
+  });
+
+  it.each(['budget admission', 'credential lookup'] as const)(
+    'session cancellation during %s settles the unsent draft and closes admission',
+    async (stage) => {
+      let notifyReached: () => void = () => undefined;
+      const reached = new Promise<void>((resolve) => {
+        notifyReached = resolve;
+      });
+      let resumeAdmission: () => void = () => undefined;
+      const resumed = new Promise<void>((resolve) => {
+        resumeAdmission = resolve;
+      });
+      const wait = async () => {
+        notifyReached();
+        await resumed;
+      };
+      const admission = { release: vi.fn(), settle: vi.fn(), settleAtReservedEstimate: vi.fn() };
+      const keyFor = vi.fn(async () => {
+        if (stage === 'credential lookup') await wait();
+        return 'fixture-key';
+      });
+      const provider = catalogProvider(() => streamOf([CATALOG_STOP]));
+      const { session } = catalogRig(provider, {
+        keyFor,
+        preEgress: async () => {
+          if (stage === 'budget admission') await wait();
+          return admission;
+        },
+      });
+      session.start();
+      const request = catalogInput();
+      const pending = session.runAuxiliaryRequest(request);
+      await reached;
+      session.cancel();
+      resumeAdmission();
+      await expect(pending).resolves.toEqual({ kind: 'cancelled' });
+      expect(request.signal.aborted).toBe(false);
+      if (stage === 'budget admission') expect(keyFor).not.toHaveBeenCalled();
+      expect(provider.stream).not.toHaveBeenCalled();
+      expect(admission.release).toHaveBeenCalledOnce();
+      expect(admission.settle).not.toHaveBeenCalled();
+      expect(admission.settleAtReservedEstimate).not.toHaveBeenCalled();
+      await expect(session.runAuxiliaryRequest(request)).resolves.toEqual({ kind: 'cancelled' });
+    },
+  );
+
+  it('keeps an ambiguous 429 distinct from a confirmed account quota refusal', async () => {
+    const provider = catalogProvider(() =>
+      streamOf([
+        {
+          type: 'error',
+          error: makeLlmError({
+            provider: CATALOG_AGENT.provider,
+            kind: 'unknown',
+            status: 429,
+            code: 'outcome_unknown',
+            message: 'fixture ambiguous rate limit',
+          }),
+        },
+      ]),
+    );
+    const { session } = catalogRig(provider);
+    session.start();
+    const result = await session.runAuxiliaryRequest(catalogInput());
+    expect(result).toMatchObject({ kind: 'failed', reason: 'outcome_unknown' });
+    expect(result).not.toHaveProperty('chargeUnconfirmed');
+    expect(provider.stream).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { status: 401, reason: 'credential' },
+    { status: 402, reason: 'quota' },
+    { status: 403, reason: 'credential' },
+    { status: 404, reason: 'model_unavailable' },
+    { status: 429, reason: 'outcome_unknown' },
+  ])(
+    'reports the HTTP $status diagnosis and the unconfirmed charge after governed dispatch',
+    async ({ status, reason }) => {
+      const send = vi.fn(() =>
+        Promise.resolve(
+          Response.json({ error: { message: 'private refusal detail' } }, { status }),
+        ),
+      );
+      const adapter = createOpenAiAdapter({
+        baseURL: 'https://offline.invalid/v1',
+        maxRetries: 0,
+        fetch: send,
+      });
+      const finish = vi.fn(() => ({ kind: 'uncertain' as const }));
+      const scoped = protectScopedProvider(
+        adapter,
+        () => ({
+          estimate: {
+            unit: 'USD',
+            scale: 8,
+            reserved: 100,
+            routeKey: 'fixture-route',
+            priceSha256: 'fixture-price',
+            inputLimit: 1000,
+            outputLimit: 500,
+          },
+          open: () => ({ beforeDispatch: () => undefined, finish }),
+        }),
+        () => undefined,
+      );
+      const agent = AgentSchema.parse({ ...CATALOG_AGENT, provider: 'openai' });
+      const { session } = rig(
+        [],
+        { resolveProvider: () => scoped, newAbortController: () => new AbortController() },
+        noToolRegistry,
+        agent,
+      );
+      session.start();
+      const result = await session.runAuxiliaryRequest(catalogInput());
+      expect(send).toHaveBeenCalledOnce();
+      expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'uncertain' });
+      expect(result).toMatchObject({ kind: 'failed', reason, chargeUnconfirmed: true });
+      expect(JSON.stringify(result)).not.toContain('private refusal detail');
+      if (status === 429) return;
+      const chat = rig(
+        [],
+        { resolveProvider: () => scoped, newAbortController: () => new AbortController() },
+        noToolRegistry,
+        agent,
+      );
+      chat.session.start();
+      await chat.session.sendMessage('test');
+      const terminal = chat.events.find((event) => event.type === 'session:turn_completed');
+      const hints = new Map([
+        [401, 'credential'],
+        [402, 'balance'],
+        [403, 'permissions'],
+        [404, 'model ID'],
+      ]);
+      if (terminal?.type !== 'session:turn_completed') throw new Error('missing terminal');
+      expect(terminal.error?.message).toContain(hints.get(status) ?? 'missing status');
+      expect(terminal.error?.message).toContain('charge remains unconfirmed');
+      expect(JSON.stringify(terminal)).not.toContain('private refusal detail');
+      expect(send).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    { status: 401, kind: 'auth', reason: 'credential' },
+    { status: 402, kind: 'bad_request', reason: 'quota' },
+    { status: 403, kind: 'bad_request', reason: 'credential' },
+    { status: 404, kind: 'bad_request', reason: 'model_unavailable' },
+    { status: 529, kind: 'overloaded', reason: 'unknown' },
+  ] as const)(
+    'classifies a $status refusal without retrying or forwarding provider text',
+    async ({ status, kind, reason }) => {
+      const provider = catalogProvider(() =>
+        streamOf([
+          {
+            type: 'error',
+            error: makeLlmError({
+              provider: CATALOG_AGENT.provider,
+              kind,
+              status,
+              message: 'raw provider diagnostic',
+            }),
+          },
+        ]),
+      );
+      const { session, resolveProvider } = catalogRig(provider);
+      session.start();
+      const result = await session.runAuxiliaryRequest(catalogInput());
+      expect(result).toMatchObject({ kind: 'failed', reason });
+      expect(JSON.stringify(result)).not.toContain('raw provider diagnostic');
+      expect(provider.stream).toHaveBeenCalledOnce();
+      expect(provider.generate).not.toHaveBeenCalled();
+      expect(resolveProvider).toHaveBeenCalledExactlyOnceWith(
+        CATALOG_AGENT.provider,
+        CATALOG_AGENT.model,
+      );
+    },
+  );
+
+  it('accepts a draft at the character limit and stops before retaining any overflowing text', async () => {
+    const full = '🌿'.repeat(24_000);
+    const complete = catalogRig(
+      catalogProvider(() => streamOf([{ type: 'text_delta', text: full }, CATALOG_STOP])),
+    );
+    complete.session.start();
+    await expect(complete.session.runAuxiliaryRequest(catalogInput())).resolves.toMatchObject({
+      kind: 'completed',
+      text: full,
+    });
+
+    const closed = vi.fn();
+    const pulledAfterOverflow = vi.fn();
+    const provider = catalogProvider(async function* () {
+      try {
+        yield { type: 'text_delta', text: full };
+        await Promise.resolve();
+        yield { type: 'text_delta', text: 'x' };
+        pulledAfterOverflow();
+        yield CATALOG_STOP;
+      } finally {
+        closed();
+      }
+    });
+    const admission = { release: vi.fn(), settle: vi.fn(), settleAtReservedEstimate: vi.fn() };
+    const { session, events } = catalogRig(provider, { preEgress: () => admission });
+    session.start();
+    const seen = events.length;
+    const result = await session.runAuxiliaryRequest(catalogInput());
+    expect(result).toMatchObject({ kind: 'failed', reason: 'response_too_large' });
+    expect(result).not.toHaveProperty('text');
+    expect(closed).toHaveBeenCalledOnce();
+    expect(pulledAfterOverflow).not.toHaveBeenCalled();
+    expect(admission.settleAtReservedEstimate).toHaveBeenCalledOnce();
+    expect(admission.release).not.toHaveBeenCalled();
+    expect(events.slice(seen).every(({ type }) => type === 'cost:updated')).toBe(true);
+  });
+
+  it('closes and settles the stream on operator stop without exposing its partial candidate', async () => {
+    const controller = new AbortController();
+    const closed = vi.fn();
+    const provider = catalogProvider(async function* () {
+      try {
+        yield { type: 'text_delta', text: 'partial' };
+        await Promise.resolve();
+        controller.abort();
+        yield CATALOG_STOP;
+      } finally {
+        closed();
+      }
+    });
+    const admission = { release: vi.fn(), settle: vi.fn(), settleAtReservedEstimate: vi.fn() };
+    const { session } = catalogRig(provider, { preEgress: () => admission });
+    session.start();
+    const result = await session.runAuxiliaryRequest(
+      catalogInput(() => undefined, controller.signal),
+    );
+    expect(result).toMatchObject({ kind: 'cancelled' });
+    expect(result).not.toHaveProperty('text');
+    expect(closed).toHaveBeenCalledOnce();
+    expect(
+      admission.settle.mock.calls.length + admission.settleAtReservedEstimate.mock.calls.length,
+    ).toBe(1);
+    expect(admission.release).not.toHaveBeenCalled();
+  });
+
+  it('never dispatches tools requested by a provider stream', async () => {
+    const dispatch = vi.fn<ToolRegistry['dispatch']>();
+    const provider = catalogProvider(() =>
+      streamOf([
+        { type: 'tool_call_start', id: 'c1', name: 'echo' },
+        { type: 'tool_call_end', id: 'c1' },
+        { ...CATALOG_STOP, stopReason: 'tool_use' },
+      ]),
+    );
+    const { session } = catalogRig(provider, {}, { ...noToolRegistry, dispatch });
+    session.start();
+    await expect(session.runAuxiliaryRequest(catalogInput())).resolves.toMatchObject({
+      kind: 'failed',
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(provider.stream).toHaveBeenCalledOnce();
+  });
+
+  it('preserves non-streaming authoring for the ordinary official route', async () => {
+    const { session, calls } = rig([answer('draft')]);
+    session.start();
+    await expect(
+      session.runAuxiliaryRequest({ ...input(), prompt: 'authoring' }),
+    ).resolves.toMatchObject({
+      kind: 'completed',
+      text: 'draft',
+    });
+    expect(calls()).toBe(1);
   });
 });

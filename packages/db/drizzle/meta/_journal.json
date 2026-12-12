@@ -218,6 +218,209 @@
       "when": 1796576795955,
       "tag": "0030_shallow_lord_tyger",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1796589842809,
+      "tag": "0031_provider_definition_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796592989549,
+      "tag": "0032_provider_route_approvals",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796595931705,
+      "tag": "0033_provider_route_key_custody",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796597431589,
+      "tag": "0034_scope_provider_key_custody",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1796606916883,
+      "tag": "0035_register_operator_provider_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1796612496976,
+      "tag": "0036_provider_model_observations",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796617124542,
+      "tag": "0037_signed_catalog_installation",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796618755035,
+      "tag": "0038_route_spending_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1796620583410,
+      "tag": "0039_route_spending_correlation",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796622119235,
+      "tag": "0040_effective_catalog_prices",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1796622410906,
+      "tag": "0041_one_use_unpriced_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1796623174126,
+      "tag": "0042_route_dispatch_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1796623565391,
+      "tag": "0043_route_price_views",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1796624537815,
+      "tag": "0044_inline_route_credit_provenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796624587778,
+      "tag": "0045_catalog_origin_retry",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796625224623,
+      "tag": "0046_catalog_clock_and_withdrawals",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796628934022,
+      "tag": "0047_model_picker_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796629773769,
+      "tag": "0048_provider_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796631142536,
+      "tag": "0049_project_model_effort",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796662884437,
+      "tag": "0050_provider_catalog_origin",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796670024500,
+      "tag": "0051_catalog_ownership_and_account_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1797073575481,
+      "tag": "0052_model_selection_and_discovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1797074125066,
+      "tag": "0053_native_binding_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1797074917995,
+      "tag": "0054_native_keychain_discovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797075657690,
+      "tag": "0055_native_binding_publication",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797076971589,
+      "tag": "0056_model_attempt_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797077848628,
+      "tag": "0057_native_reference_upgrade",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1797094785656,
+      "tag": "0058_provider_route_policy_capacity",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1797097097525,
+      "tag": "0059_diagnostic_and_model_integrity",
+      "breakpoints": true
     }
   ]
 }

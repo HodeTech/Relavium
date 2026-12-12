@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { legend as legendText } from '../render/tui/legend.js';
 import { displayWidth } from '../render/tui/viewport.js';
@@ -26,6 +27,8 @@ import {
   catalogHeading,
   choiceOf,
   currentProviderOf,
+  currentModelEntry,
+  modelRowId,
   dataLeavesWarning,
   defaultModelAnnouncement,
   formatContextWindow,
@@ -131,7 +134,7 @@ describe('the rows of the first step', () => {
       [GRADED, GRADED, 'current · 200K ctx · $3 / $15 per M · Anthropic'],
       ['old-x', 'old-x', '$3 / $15 per M · Anthropic · deprecated'],
       // After the models this person can use, the row that refreshes the list (the host answers `Enter` on it; a letter is the filter's).
-      [MODELS_REFRESH_ROW, 'Refresh the list', 'ask every connected provider again'],
+      [MODELS_REFRESH_ROW, 'Refresh the list', 'check connected accounts'],
     ]);
     expect(rows.every((row) => row.enabled !== false)).toBe(true);
   });
@@ -154,7 +157,7 @@ describe('the rows of the first step', () => {
       'gpt-x',
     ]);
     expect(rows[2]).toMatchObject({
-      label: 'Unavailable: /providers on the Home connects a key',
+      label: 'Unavailable for chat',
       section: true,
       enabled: false,
     });
@@ -171,6 +174,34 @@ describe('the rows of the first step', () => {
       NAME,
     );
     expect(rows.at(-1)?.reason).toBe('current · no key for Gemini');
+  });
+
+  it('keeps equal upstream IDs separate and marks only the selected route fingerprint', () => {
+    const base = model('Lab/Model', 'local-lab');
+    const east = {
+      ...base,
+      routeId: 'east',
+      deployment: {
+        provider: 'local-lab',
+        model: base.modelId,
+        route: 'east',
+        routeKey: 'a'.repeat(64),
+      },
+    };
+    const west = {
+      ...base,
+      routeId: 'west',
+      deployment: { ...east.deployment, route: 'west', routeKey: 'b'.repeat(64) },
+    };
+    const entries = [east, west];
+    const rows = modelRows(entries, base.modelId, NAME, base.provider, west.deployment);
+    expect(rows[0]?.id).not.toBe(rows[1]?.id);
+    expect(rows[0]?.detail).not.toContain('current');
+    expect(rows[1]?.detail).toContain('current');
+    const changed = { ...west.deployment, routeKey: 'c'.repeat(64) };
+    const stale = modelRows(entries, base.modelId, NAME, base.provider, changed);
+    expect(stale.some(({ detail }) => detail?.includes('current'))).toBe(false);
+    expect(choiceOf(west, {})).toMatchObject({ deployment: west.deployment });
   });
 
   it('a dated pin whose row the catalog collapsed onto its rolling alias is marked on the alias; an id that is not listed marks nothing', () => {
@@ -197,12 +228,12 @@ describe('the line above the rows (the refresh never blocks, and says so: ADR-00
     expect(catalogHeading(view, { kind: 'idle' }, NOW, NAME)).toEqual({
       status: 'completed',
       statusWord: 'completed',
-      text: '5 models · 3 providers · updated 3m ago',
+      text: '4 available · 5 models · 3 providers · Checked 3m ago',
     });
     expect(catalogHeading(view, { kind: 'refreshing' }, NOW, NAME)).toEqual({
       status: 'running',
       statusWord: 'running',
-      text: '5 models · 3 providers · refreshing…',
+      text: '4 available · 5 models · 3 providers · refreshing…',
     });
     expect(catalogHeading(view, { kind: 'failed', providers: ['openai'] }, NOW, NAME)).toEqual({
       status: 'warning',
@@ -223,9 +254,43 @@ describe('the line above the rows (the refresh never blocks, and says so: ADR-00
     ).toEqual({
       status: 'pending',
       statusWord: 'pending',
-      text: '1 model · 1 provider · never refreshed',
+      text: '1 model · 1 provider · Account list not checked',
     });
   });
+
+  it.each(['warm', 'empty'] as const)(
+    'renders mixed refresh failures and remedies at 80×24 (%s)',
+    (state) => {
+      const geometry = popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement: 'overlay',
+        rail: true,
+      });
+      if (!geometry.fits) throw new Error('The standard popup must fit.');
+      const content = modelsListContent(
+        state === 'warm' ? view : { entries: [], refreshedAt: undefined },
+        undefined,
+        {
+          kind: 'failed',
+          providers: ['anthropic'],
+          restartProviders: ['openai'],
+          retryProviders: ['deepseek'],
+          unsupportedProviders: ['gemini'],
+        },
+        NOW,
+        (id) => (id === 'deepseek' ? 'DeepSeek' : NAME(id)),
+      );
+      const output = popupBody(content, { selected: 0, offset: 0 }, geometry)
+        .lines.map((line) => line.text)
+        .join(' ');
+      expect(output).toContain('Restart Relavium to refresh · OpenAI');
+      expect(output).toContain('Refresh again · DeepSeek');
+      expect(output).toContain('use another connection · Gemini');
+      expect(output).toContain("couldn't refresh Anthropic");
+    },
+  );
 
   it('an empty catalog is the loading state while a refresh fills it, and the empty state after: what to do, in the TUI', () => {
     const empty = { entries: [], refreshedAt: undefined };
@@ -311,6 +376,30 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
     expect(
       guardedOf({ entry: entry(BUDGET), scope: 'home', canSaveDefault: false }),
     ).toBeUndefined();
+  });
+
+  it('discloses the exact destination, transcript and Notes on a reviewed route change', () => {
+    const destination = 'https://api.example.test:443/compatible/v1';
+    const selection: ModelPickerEntry = {
+      ...entry(OPENAI),
+      provider: 'example-api',
+      destination,
+      deployment: {
+        provider: 'example-api',
+        model: OPENAI,
+        route: 'secondary',
+        routeKey: 'a'.repeat(64),
+      },
+    };
+    for (const currentProvider of ['anthropic', 'example-api']) {
+      const form = scopeForm(facts({ entry: selection, currentProvider, notesForThisChat: true }));
+      const warning = form.radio?.options[0]?.warning;
+      expect(form.guarded).toBe(true);
+      expect(warning).toContain(
+        `Your messages and short tool receipts are sent to ${destination}.`,
+      );
+      expect(warning).toContain('Eligible project and global Notes may also be sent.');
+    }
   });
 
   it('a model of the same provider says nothing leaves; the model in force says what `This chat` does with it', () => {
@@ -661,4 +750,30 @@ describe('the one scrub holds every sink of the popup (a catalog, a provider and
     ).lines)
       expect(line.text).not.toContain('\u001b');
   });
+});
+
+it('keeps a native favorite, alias and visibility on its real default beside a namesake route', () => {
+  const base = model('same', 'openai');
+  const native = {
+    ...base,
+    catalogRouteId: 'published',
+    nativeApi: 'responses',
+    favorite: true,
+    hidden: true,
+    alias: 'mine',
+  };
+  const named = {
+    ...base,
+    routeId: 'published',
+    deployment: { route: 'published', provider: 'openai', model: 'same', routeKey: 'another' },
+  };
+  expect(modelRowId(native)).toEqual(modelRowId({ ...base, routeId: 'default' }));
+  expect(modelRowId(named)).not.toEqual(modelRowId(native));
+  expect(currentModelEntry([named, native], 'same')).toBeUndefined();
+  expect(currentProviderOf([native, named], 'same', undefined)).toBeUndefined();
+  expect(currentModelEntry([named, native], 'same', 'openai')).toBe(native);
+  expect(currentModelEntry([named, native], 'same', 'openai', named.deployment)).toBe(named);
+  expect(
+    modelRows([named, native], 'same', NAME, 'openai').filter((row) => row.label === 'mine'),
+  ).toHaveLength(1);
 });

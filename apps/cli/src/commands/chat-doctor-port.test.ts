@@ -112,11 +112,11 @@ describe('the /doctor port a chat driver is handed', () => {
     // The very seam the chat was handed, not another one that merely exists: the popup reads key presence and destinations through it.
     expect(wiredProviders).toBeDefined();
     expect(first?.port?.probes.providers === wiredProviders, 'the chat’s provider seam').toBe(true);
-    // The session’s MCP report: this chat has no agent servers, and says so in the doctor's own words.
+    // The built-in chat reports the session's attachment state without claiming what is configured.
     const deepMcp = first?.port?.probes.deepMcp;
     if (deepMcp === undefined) throw new Error('a chat’s port reports its MCP servers');
     expect(await deepMcp()).toEqual([
-      { id: 'mcp', label: 'MCP servers', status: 'ok', detail: 'none configured' },
+      { id: 'mcp', label: 'MCP servers', status: 'ok', detail: 'no attachments in this session' },
     ]);
   });
 

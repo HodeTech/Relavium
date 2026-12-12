@@ -954,35 +954,44 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
     );
   });
 
-  it('completes a turn with an internal error when no provider is wired (resolveProvider → undefined)', async () => {
-    const events: SessionStreamEvent[] = [];
-    const deps: SessionDeps = {
-      resolveProvider: () => undefined, // a host-wiring gap — no adapter for the agent's provider
-      registry: noToolRegistry,
-      tools: [],
-      requestContext: noRequestContext,
-      reserveEffectTurnKey: (() => {
-        let key = 0;
-        return () => ++key;
-      })(),
-      keyFor: () => 'key',
-      sleep: () => Promise.resolve(),
-      newAbortController: createAbortController,
-      emit: (e) => {
-        events.push(e);
-      },
-    };
-    const s = session(deps);
-    s.start();
-    await s.sendMessage('go');
+  it.each([
+    ['anthropic', 'internal', false],
+    ['example-relay', 'validation', false],
+    ['example-relay', 'validation', true],
+  ])(
+    'classifies an unavailable provider %s as %s (wrong adapter: %s)',
+    async (provider, code, wrongAdapter) => {
+      const events: SessionStreamEvent[] = [];
+      const keyFor = vi.fn(() => 'key');
+      const deps: SessionDeps = {
+        resolveProvider: () => (wrongAdapter ? scriptedProvider([textTurn('unused')]) : undefined),
+        registry: noToolRegistry,
+        tools: [],
+        requestContext: noRequestContext,
+        reserveEffectTurnKey: (() => {
+          let key = 0;
+          return () => ++key;
+        })(),
+        keyFor,
+        sleep: () => Promise.resolve(),
+        newAbortController: createAbortController,
+        emit: (e) => {
+          events.push(e);
+        },
+      };
+      const s = session(deps, { ...AGENT, provider });
+      s.start();
+      await s.sendMessage('go');
 
-    const completed = events.find((e) => e.type === 'session:turn_completed');
-    expect(completed?.type === 'session:turn_completed' ? completed.error?.code : undefined).toBe(
-      'internal',
-    );
-    // The failed turn engaged no provider and left the transcript clean (the user message rolled back).
-    expect(typesOf(events)).not.toContain('agent:token');
-  });
+      const completed = events.find((e) => e.type === 'session:turn_completed');
+      expect(completed?.type === 'session:turn_completed' ? completed.error?.code : undefined).toBe(
+        code,
+      );
+      // The failed turn engaged no provider and left the transcript clean (the user message rolled back).
+      expect(typesOf(events)).not.toContain('agent:token');
+      expect(keyFor).not.toHaveBeenCalled();
+    },
+  );
 
   it('is reusable after a failed turn — the next sendMessage drives a clean, successful turn', async () => {
     // A turn that fails (exhausted chain) must leave the session idle (not wedged) with the failed turn's
@@ -3103,6 +3112,7 @@ it('ADR-0060 retains the same user-only frame over a provider fallback and tool 
     ...TOOL_AGENT,
     system_prompt: 'Focus: {{ctx.focus}}',
     session_context: { focus: 'accessibility' },
+    reasoning_effort: 'high',
     fallback_chain: [{ provider: 'openai', model: 'gpt-5', max_attempts: 1 }],
   });
   const s = new AgentSession({
@@ -3123,7 +3133,8 @@ it('ADR-0060 retains the same user-only frame over a provider fallback and tool 
     'anthropic',
     'openai',
   ]);
-  for (const { request } of requests) {
+  for (const { id, request } of requests) {
+    expect(request.reasoningEffort).toBe(id === 'openai' ? 'high' : undefined);
     expect(request.system).toBe('Focus: accessibility');
     expect(request.messages[0]?.role).toBe('user');
     expect(JSON.stringify(request.messages)).toContain('plain-marker');

@@ -50,6 +50,7 @@ import {
 } from '@relavium/llm';
 import {
   CHAT_LIMITS,
+  DEFAULT_PRIMARY_MAX_ATTEMPTS,
   DEFAULT_COMPACT_THRESHOLD,
   RelaviumError,
   SessionInterruptionSchema,
@@ -63,6 +64,12 @@ import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js'
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import { admitInvocationInputs, invocationFrame } from './session-context.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
+import {
+  missingProviderConnection,
+  resolveModelPlan,
+  type ModelPlanResolver,
+  resolveSingleModel,
+} from './provider-resolution.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
   noRequestContext,
@@ -116,6 +123,8 @@ import {
 import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
+  CATALOG_DRAFT_CHANGED,
+  CatalogDraftError,
   DEFAULT_AGENT_TURN_LIMITS,
   withAgentTurnLimits,
   captureAgentTurnOutcome,
@@ -124,6 +133,7 @@ import {
   type PreparedAgentTurnRequest,
   type AgentTurnLimits,
   type AgentTurnResult,
+  type CatalogDraftFailureReason,
   type ChainCapabilities,
   type PreEgressHook,
 } from './agent-turn.js';
@@ -204,8 +214,7 @@ export interface MemoryPolicyRefusal {
  * draft sample evaluation is a separate foreground, idle-host operation on the bound model.
  * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
  */
-export interface AuxiliaryRequestInput {
-  readonly prompt: 'reviewer' | 'authoring' | 'draft-sample' | 'text-perspective';
+export type AuxiliaryRequestInput = {
   /** The user message: framed data, never instruction. */
   readonly user: string;
   /** A model of the session's own provider. */
@@ -215,9 +224,19 @@ export interface AuxiliaryRequestInput {
   readonly temperature?: number;
   /** `off` where the caller knows the model reasons and the catalog says it can be disabled. */
   readonly reasoningEffort?: 'off';
-  /** The turn's abort composed with the call's own timeout: the entry arms no controller of its own. */
+  /** The caller's cancellation signal, including any host-enforced timeout. */
   readonly signal: AbortSignalLike;
-}
+} & (
+  | {
+      readonly prompt: 'authoring';
+      /** The host's synchronous recheck of the exact selected catalog deployment. */
+      readonly catalogDraft?: { readonly assertCurrent: () => void };
+    }
+  | {
+      readonly prompt: 'reviewer' | 'draft-sample' | 'text-perspective';
+      readonly catalogDraft?: never;
+    }
+);
 
 /**
  * The closed result of an auxiliary request. `budget` is a refusal before any egress and `busy` means another auxiliary call of this session is in
@@ -236,7 +255,14 @@ export type AuxiliaryRequestResult =
   | { readonly kind: 'budget' }
   | { readonly kind: 'busy' }
   | { readonly kind: 'cancelled'; readonly usage?: AuxiliaryUsage }
-  | { readonly kind: 'failed'; readonly message: string; readonly usage?: AuxiliaryUsage };
+  | {
+      readonly kind: 'failed';
+      readonly message: string;
+      readonly usage?: AuxiliaryUsage;
+      readonly reason?: CatalogDraftFailureReason;
+      /** The governed reservation remains held for this failed catalog draft. */
+      readonly chargeUnconfirmed?: true;
+    };
 
 /**
  * The classified result of a {@link AgentSession.compact} (ADR-0062). `compacted` carries inspectable
@@ -381,7 +407,8 @@ export interface SessionDeps {
   readonly money?: import('./money-durability.js').TurnMoneyPort;
   readonly retainWork?: import('@relavium/llm').FallbackChainOptions['retainWork'];
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
-  readonly resolveProvider: (providerId: ProviderId) => LlmProvider | undefined;
+  readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
+  readonly resolveModelEntry?: ModelPlanResolver;
   /** The shared tool registry (1.T) the agent dispatches through (ADR-0037). */
   readonly registry: ToolRegistry;
   /** The registry's tool defs — the source of the LLM-visible schema for the agent's granted tools. */
@@ -452,6 +479,9 @@ export interface SessionDeps {
   readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;
+  /** Capture host-managed tool visibility before constructing a provider request. */
+  readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
+  readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /**
    * The host's question card for `ask_user` ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)).
    * Optional capability: a surface with a person at it wires it; absent ⇒ the tool is never offered (`CR-73`). Each
@@ -483,6 +513,11 @@ export interface SessionDeps {
   /** Optional session turn cap (ADR-0171). An agent can tighten it within the published bounds. */
   readonly maxTurns?: number;
   /** Pre-egress budget hook (default no-op; 1.AC fills it — ADR-0028). */
+  /** A hard operator limit applied to durable USD reservations by the host. */
+  readonly scopedUsdMaximum?: number;
+  /** A delegated session owns its own turns, while the durable chat owns its receipts. */
+  readonly scopedParentSessionId?: string;
+  readonly scopedStrictPricing?: true;
   readonly preEgress?: PreEgressHook;
   readonly maxTokensEstimate?: number;
   /**
@@ -545,7 +580,10 @@ export interface SessionDeps {
    * other an estimate the provider may already have billed. Folding them would present an upper bound as an
    * invoice. No-op by default; the host wires it to `governor.restoreConservativeCost`.
    */
-  readonly restoreConservativeCost?: (conservativeCostMicrocents: number) => void;
+  readonly restoreConservativeCost?: (
+    conservativeCostMicrocents: number,
+    routeHeldMicrocents?: number,
+  ) => void;
   /**
    * Automatic compaction permission when authored memory is omitted (ADR-0095/0096). Absent means
    * enabled; explicit memory owns permission. Triggers measure the next owned request at active and
@@ -651,7 +689,7 @@ function validateCompletedTurnSpans(state: SessionResumeState): CompletedTurnSpa
 
 type PlanResult =
   | { readonly ok: true; readonly entries: readonly FallbackPlanEntry[] }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly code: ErrorCode; readonly message: string };
 
 /**
  * The classified result of a `!`-shell {@link AgentSession.runUserCommand} (ADR-0061). A discriminated union so
@@ -698,18 +736,6 @@ function isProcessResult(value: unknown): value is ProcessResult {
  * `sessionId`, call {@link start} once, then {@link sendMessage} per user turn; {@link cancel} aborts an
  * in-flight turn. Events flow through the injected {@link SessionEventSink}.
  */
-/**
- * The primary chain entry's attempt budget on the SESSION path (chat / one-shot `agent run`).
- *
- * **2, not 1**, and the difference is load-bearing: a session has no above-chain retry loop, so the chain is
- * the only retry there — and a budget of 1 makes even the chain's own backoff unreachable (`attempt < budget`).
- * Until #276 the vendor SDK's internal retry hid that; with the SDK correctly out of the retry business, a
- * transient 429 would end the user's turn with no wait at all. Two attempts restores a single polite retry
- * without touching the authored node-retry budget, which does not exist on this path.
- * ADR-0040 carries the dated amendment.
- */
-const SESSION_PRIMARY_MAX_ATTEMPTS = 2;
-
 export class AgentSession {
   readonly sessionId: string;
 
@@ -754,6 +780,7 @@ export class AgentSession {
   #failedTurnAccounting:
     | {
         readonly engaged: boolean;
+        readonly deliveryUncertain?: true;
         readonly usage: { readonly input: number; readonly output: number };
         readonly observerFailure?: { readonly error: unknown };
         /** The settled tool history of the failed attempt, structure only (ADR-0119; a retained `ask_user` call also carries its question record, ADR-0133); `[]` means none dispatched. */
@@ -801,6 +828,8 @@ export class AgentSession {
   #abortingTurn = false;
   /** An auxiliary request of this session is in flight: another never starts beside it (ADR-0158 section 10). */
   #auxiliaryInFlight = false;
+  /** The foreground catalog draft belongs to this session's lifetime as well as to its caller. */
+  #catalogDraftAbort: AbortControllerLike | undefined;
   /** Monotonic counter for the synthetic `run_command` tool-call id of a `!`-shell dispatch ({@link runUserCommand}). */
   #userCommandSeq = 0;
   readonly #maxTokensEstimate: number | undefined;
@@ -808,6 +837,22 @@ export class AgentSession {
   #lastEffectTurnKey = 0;
   /** Memoized provider fallback plan (the agent binding is fixed for the session). */
   #plan: PlanResult | undefined;
+  readonly #credentialLifetime = Object.freeze({});
+
+  /** A queued turn may resume only against a still-current session. A failed
+   * preflight keeps drafts local. The dispatch guard also checks late changes. */
+  canContinueRecipient(): boolean {
+    const plan = this.#plan;
+    if (plan === undefined) return true;
+    if (!plan.ok) return false;
+    try {
+      return plan.entries.every(
+        ({ provider }) => provider.recipientCurrent?.(this.#credentialLifetime) !== false,
+      );
+    } catch {
+      return false;
+    }
+  }
   /**
    * The compaction summary (ADR-0062, **placed** per [ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md))
    * — the folded-away earlier conversation. Set by {@link compact}, restored on {@link resume}, untouched by
@@ -926,7 +971,13 @@ export class AgentSession {
     // for an attempt that returned no trustworthy usage, so a resumed cap that forgets it hands already-owed
     // headroom back on the first turn, which is the bypass ADR-0074 exists to close. The governor takes the
     // maximum rather than assigning, so this can never LOWER a total a live governor already holds.
-    session.#deps.restoreConservativeCost?.(state.conservativeCostMicrocents);
+    if (state.routeHeldMicrocents === undefined)
+      session.#deps.restoreConservativeCost?.(state.conservativeCostMicrocents);
+    else
+      session.#deps.restoreConservativeCost?.(
+        state.conservativeCostMicrocents,
+        state.routeHeldMicrocents,
+      );
     session.#status = 'idle';
     return session;
   }
@@ -1516,6 +1567,7 @@ export class AgentSession {
     this.#nextInvocationData = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
+    this.#catalogDraftAbort?.abort();
     this.#deps.emit({ type: 'session:cancelled' });
   }
 
@@ -1949,8 +2001,9 @@ export class AgentSession {
 
   /**
    * Make one isolated auxiliary request for the reviewer or authoring ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
-   * section 10). Unlike {@link compact} it is callable WHILE a tool dispatch awaits its hook: it does not assert an idle session and does not arm
-   * the turn controller (the caller's signal is the only abort), and it never starts beside another auxiliary request of this session.
+   * section 10). The reviewer may call while a tool dispatch awaits its hook. Catalog drafting requires an idle
+   * session and follows both caller cancellation and session closure. Auxiliary requests never arm the turn
+   * controller or start beside another auxiliary request of this session.
    *
    * It is not a copy of `compact`'s plan: it builds its OWN single entry, one attempt, no fallback chain, no authentication-error callback and no
    * per-attempt timeout of the chain, so the person's words never go to another provider or model and a failed call is not retried. It is admitted by
@@ -1962,15 +2015,27 @@ export class AgentSession {
   async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
     const admission = this.#admitAuxiliaryRequest(input);
     if (admission.kind !== 'admitted') return admission;
-    const params = this.#auxiliaryParams(input, admission.provider);
+    const catalogDraft = input.prompt === 'authoring' && input.catalogDraft !== undefined;
     this.#auxiliaryInFlight = true;
+    let onAbort: (() => void) | undefined;
     try {
+      let signal = input.signal;
+      if (catalogDraft) {
+        const controller = this.#deps.newAbortController();
+        this.#catalogDraftAbort = controller;
+        signal = controller.signal;
+        onAbort = () => controller.abort();
+        input.signal.addEventListener('abort', onAbort);
+        if (input.signal.aborted || this.#statusIs('cancelled')) onAbort();
+      }
+      const params = this.#auxiliaryParams(input, admission.provider, signal);
       const outcome = await captureAgentTurnOutcome(params);
       // What was billed is durable before the verdict is read, exactly as a primary call's (the shared money port; ADR-0074 section 2).
       await this.#deps.money?.join();
       await this.#deps.flushBudgetCommitments?.();
       if (outcome.kind === 'succeeded') {
         const { result } = outcome;
+        if (catalogDraft && signal.aborted) return { kind: 'cancelled', usage: result.usage };
         return {
           kind: 'completed',
           stopReason: result.stopReason,
@@ -1979,12 +2044,13 @@ export class AgentSession {
           usage: result.usage,
         };
       }
-      // The independent batch must never continue after an observer/ledger
-      // fault that was captured by the turn core (even if the final join
-      // itself succeeds). Provider refusals retain their classified result.
-      if (input.prompt === 'text-perspective' && outcome.failureOrigin === 'observer')
+      // Keep observer/ledger faults distinct from classified provider refusals, even if the final join succeeds.
+      if (
+        (input.prompt === 'text-perspective' || catalogDraft) &&
+        outcome.failureOrigin === 'observer'
+      )
         throw outcome.error;
-      const result = classifyAuxiliaryFailure(outcome.error, input.signal);
+      const result = classifyAuxiliaryFailure(outcome.error, signal, catalogDraft);
       if (
         (result.kind === 'failed' || result.kind === 'cancelled') &&
         (outcome.usage.input > 0 || outcome.usage.output > 0)
@@ -1993,6 +2059,8 @@ export class AgentSession {
       return result;
     } finally {
       this.#auxiliaryInFlight = false;
+      this.#catalogDraftAbort = undefined;
+      if (onAbort !== undefined) input.signal.removeEventListener('abort', onAbort);
     }
   }
 
@@ -2001,6 +2069,21 @@ export class AgentSession {
   ): AuxiliaryRequestResult | { readonly kind: 'admitted'; readonly provider: LlmProvider } {
     if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
     if (this.#auxiliaryInFlight) return { kind: 'busy' };
+    if (input.prompt === 'authoring' && input.catalogDraft !== undefined) {
+      if (!this.#statusIs('idle')) return { kind: 'busy' };
+      if (input.model !== this.#agent.model)
+        return {
+          kind: 'failed',
+          reason: 'model_unavailable',
+          message: 'Catalog drafting requires the model selected in chat.',
+        };
+      try {
+        input.catalogDraft.assertCurrent();
+      } catch {
+        return { kind: 'failed', reason: 'connection_changed', message: CATALOG_DRAFT_CHANGED };
+      }
+      if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
+    }
     if (input.prompt === 'draft-sample') {
       if (!this.#statusIs('idle')) return { kind: 'busy' };
       if (input.model !== this.#agent.model)
@@ -2013,9 +2096,21 @@ export class AgentSession {
         input.model !== this.#agent.model)
     )
       return { kind: 'failed', message: 'text perspectives require the active bound turn' };
-    const provider = this.#deps.resolveProvider(this.#agent.provider);
+    const provider = resolveSingleModel(
+      this.#deps,
+      this.sessionId,
+      'auxiliary',
+      this.#agent.provider,
+      input.model,
+    );
     if (provider === undefined)
-      return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
+      return {
+        kind: 'failed',
+        ...(input.prompt === 'authoring' && input.catalogDraft !== undefined
+          ? { reason: 'connection_changed' as const }
+          : {}),
+        message: missingProviderConnection(this.#agent.provider).message,
+      };
     if (
       (input.prompt === 'draft-sample' || input.prompt === 'text-perspective') &&
       provider.customEndpoint === true
@@ -2030,12 +2125,18 @@ export class AgentSession {
     return { kind: 'admitted', provider };
   }
 
-  #auxiliaryParams(input: AuxiliaryRequestInput, provider: LlmProvider): AgentTurnParams {
+  #auxiliaryParams(
+    input: AuxiliaryRequestInput,
+    provider: LlmProvider,
+    signal: AbortSignalLike,
+  ): AgentTurnParams {
     const deps = this.#deps;
+    const catalogDraft = input.prompt === 'authoring' ? input.catalogDraft : undefined;
     // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
     // NOT `#chainCapabilities()`, which carries both).
     const capabilities: ChainCapabilities = {
       keyFor: deps.keyFor,
+      credentialLifetime: this.#credentialLifetime,
       sleep: deps.sleep,
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.setTimer === undefined
@@ -2051,7 +2152,8 @@ export class AgentSession {
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
       maxTokens: input.maxOutputTokens,
-      singleResponse: true,
+      singleResponse: catalogDraft ?? true,
+      ...(catalogDraft === undefined ? {} : { scopedSpendOwner: this.#scopedSpendOwner() }),
       ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
       ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.
@@ -2059,7 +2161,7 @@ export class AgentSession {
         if (event.type === 'cost:updated') this.#onTurnEmit(event);
       },
       ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
-      signal: input.signal,
+      signal,
       registry: this.#deps.registry,
       dispatchContext: this.#buildDispatchContext(new Set(), undefined),
       // One request, never a loop: the request declares no tools, so a tool call in the reply is not a call to run and not an error to correct. Zero
@@ -2067,6 +2169,21 @@ export class AgentSession {
       limits: { maxToolTurns: 0, maxToolCorrections: 0 },
       ...(this.#deps.preEgress === undefined ? {} : { preEgress: this.#deps.preEgress }),
       ...(this.#deps.resolvePrice === undefined ? {} : { resolvePrice: this.#deps.resolvePrice }),
+    };
+  }
+
+  #scopedSpendOwner(): NonNullable<AgentTurnParams['scopedSpendOwner']> {
+    return {
+      kind: 'session',
+      id: this.sessionId,
+      ...(this.#effectTurnKey === undefined ? {} : { sessionTurn: this.#effectTurnKey }),
+      ...(this.#deps.scopedParentSessionId === undefined
+        ? {}
+        : { inlineSessionId: this.#deps.scopedParentSessionId }),
+      ...(this.#deps.scopedUsdMaximum === undefined
+        ? {}
+        : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),
+      ...(this.#deps.scopedStrictPricing === true ? { requiresVerifiedPricing: true } : {}),
     };
   }
 
@@ -2102,14 +2219,14 @@ export class AgentSession {
     if (split === undefined) return { kind: 'nothing_to_compact' };
     const plan = this.#resolvePlan();
     if (!plan.ok) return { kind: 'failed', message: plan.message };
+    let summaryUncertain = false;
     let opened = false,
       closed = false;
     let observerFailure: { readonly error: unknown; readonly original: unknown } | undefined;
     const settleObserver = (original: unknown): CompactionResult => {
       if (active) {
         this.#failedTurnAccounting = {
-          engaged: this.#failedTurnAccounting?.engaged ?? false,
-          usage: this.#failedTurnAccounting?.usage ?? { input: 0, output: 0 },
+          ...(this.#failedTurnAccounting ?? { engaged: false, usage: { input: 0, output: 0 } }),
           observerFailure: { error: original },
         };
         throw original;
@@ -2139,6 +2256,7 @@ export class AgentSession {
       messages: [],
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
+      scopedSpendOwner: this.#scopedSpendOwner(),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
@@ -2220,6 +2338,14 @@ export class AgentSession {
           },
         });
         if (outcome.kind === 'failed') {
+          // A summary has its own spend and never counts as the user's turn. Its delivery
+          // uncertainty still holds the queue, even if closing the compaction moment throws.
+          summaryUncertain = outcome.deliveryUncertain === true;
+          if (active && summaryUncertain)
+            this.#failedTurnAccounting = {
+              ...(this.#failedTurnAccounting ?? { engaged: false, usage: { input: 0, output: 0 } }),
+              deliveryUncertain: true,
+            };
           if (outcome.failureOrigin === 'observer')
             observerFailure = { error: outcome.error, original: outcome.error };
           throw outcome.error;
@@ -2342,13 +2468,21 @@ export class AgentSession {
         closed = true;
         try {
           await observe(() =>
-            this.#deps.emit({ type: 'session:compaction_failed', reason, error: failure }),
+            this.#deps.emit({
+              type: 'session:compaction_failed',
+              reason,
+              error: failure,
+              ...(summaryUncertain ? { deliveryUncertain: true } : {}),
+            }),
           );
         } catch {
           return settleObserver(observerFailure?.original);
         }
       }
       if (observer) return settleObserver(observerFailure?.original);
+      // Ordinary summary failures can fall back to the original context. An unresolved
+      // dispatch must stop the turn before the main request or an overflow retry (ADR-0211).
+      if (active && this.#failedTurnAccounting?.deliveryUncertain === true) throw error;
       if (
         cancelled ||
         classified instanceof ToolCancelledError ||
@@ -2515,18 +2649,21 @@ export class AgentSession {
   ): AgentTurnParams {
     const plan = this.#resolvePlan();
     if (!plan.ok) {
-      // A host-wiring gap (a provider was not resolved) — a classified, non-retryable internal failure.
-      throw new AgentTurnError('internal', plan.message, false);
+      throw new AgentTurnError(plan.code, plan.message, false);
     }
     const grantedToolIds = new Set(this.#agent.tools ?? []);
     const dispatchContext = this.#buildDispatchContext(grantedToolIds, turnPolicy);
     // Advertise-filter (ADR-0057): narrow the model-visible tool set per the host's mode (best-effort; the
     // confirm floor stays authoritative). No policy / no filter ⇒ advertise every granted tool.
+    const hostAdvertise = this.#deps.captureToolAdvertisement?.();
+    const advertise = turnPolicy?.advertise;
     let llmTools = buildLlmTools(
       this.#deps.tools,
       grantedToolIds,
       dispatchContext,
-      turnPolicy?.advertise,
+      hostAdvertise === undefined
+        ? advertise
+        : (id) => hostAdvertise(id) && (advertise?.(id) ?? true),
     );
     // ADR-0066/0071: resolve the effective reasoning-effort tier (session override → agent's authored tier) and
     // gate it on WHICH TIERS the bound model accepts. Read at turn start so a mid-session setReasoningEffort
@@ -2550,7 +2687,10 @@ export class AgentSession {
     ) {
       this.#deps.onEffortWithheld?.(effortGate, this.#agent.model);
     }
-    const reasoningEffort = effortToSend(effortGate);
+    const primaryEffort = effortToSend(effortGate);
+    // A primary-only veto must survive retries without erasing the operator's
+    // requested tier for an eligible fallback on this same turn.
+    const reasoningEffort = plan.entries.length > 1 ? this.reasoningEffort : primaryEffort;
     let cacheEnabled = false;
     const messages = this.#turnMessages({
       context,
@@ -2566,6 +2706,8 @@ export class AgentSession {
                     provider.supports,
                     { model, messages: selected, tools: llmTools },
                     {
+                      provider: provider.id,
+                      officialProtocol: provider.officialProtocol,
                       catalogAuthoritative: provider.customEndpoint !== true,
                     },
                   ),
@@ -2599,13 +2741,25 @@ export class AgentSession {
       system: this.#systemPrompt(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
+      ...(this.#deps.captureToolAdvertisement === undefined
+        ? {}
+        : {
+            captureToolAdvertisement: this.#deps.captureToolAdvertisement,
+          }),
+      ...(this.#deps.refreshToolAdvertisement === undefined
+        ? {}
+        : { refreshToolAdvertisement: this.#deps.refreshToolAdvertisement }),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
+      scopedSpendOwner: this.#scopedSpendOwner(),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),
       ...(this.#agent.max_tokens === undefined ? {} : { maxTokens: this.#agent.max_tokens }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(primaryEffort === undefined && reasoningEffort !== undefined
+        ? { withholdPrimaryEffort: true }
+        : {}),
       ...(cacheEnabled ? { cache: { enabled: true } } : {}),
       nodeId: this.#agentRef,
       emit: (event) => {
@@ -2632,6 +2786,8 @@ export class AgentSession {
     signal: AbortSignalLike,
     turnPolicy: SessionTurnPolicy | undefined,
   ): Promise<AgentTurnResult> {
+    if (this.#deps.refreshToolAdvertisement !== undefined)
+      await this.#deps.refreshToolAdvertisement(signal);
     const initial = this.#turnParams(signal, turnPolicy, { capture: true });
     const requiresContext = this.#deps.requiresRequestContext?.() === true;
     let prepared = this.#limitCacheMarks(prepareAgentTurnRequest(initial), initial);
@@ -2703,6 +2859,7 @@ export class AgentSession {
     if (outcome.kind === 'succeeded') return outcome.result;
     this.#failedTurnAccounting = {
       engaged: outcome.engaged,
+      ...(outcome.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: outcome.usage,
       // ADR-0119: a failure before the first tool round never created a history, which means "none dispatched".
       toolHistory: outcome.toolHistory ?? [],
@@ -2716,6 +2873,7 @@ export class AgentSession {
     if (
       !suppressRecovery &&
       this.automaticCompactionAllowed &&
+      outcome.deliveryUncertain !== true &&
       outcome.failureOrigin !== 'observer' &&
       outcome.overflowEntry !== undefined &&
       authoritativeContextWindow(outcome.overflowEntry) !== undefined &&
@@ -2737,6 +2895,7 @@ export class AgentSession {
         if (retry.kind === 'failed') {
           this.#failedTurnAccounting = {
             engaged: outcome.engaged || retry.engaged,
+            ...(retry.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
             usage,
             // Overflow recovery is only attempted before the first tool round (`recoverableOverflow` requires
             // `!turnCommitted`), so the first attempt dispatched nothing and the retry's list is the whole turn's. The
@@ -2809,6 +2968,9 @@ export class AgentSession {
     this.#deps.emit({
       type: 'session:turn_completed',
       stopReason,
+      ...(this.#failedTurnAccounting?.deliveryUncertain === true
+        ? { deliveryUncertain: true }
+        : {}),
       tokensUsed,
       ...(toolHistory === undefined ? {} : { toolHistory: [...toolHistory] }),
       ...(retained?.interruption === undefined ? {} : { interruption: retained.interruption }),
@@ -2826,11 +2988,6 @@ export class AgentSession {
   #resolvePlan(): PlanResult {
     if (this.#plan !== undefined) return this.#plan;
     const agent = this.#agent;
-    const primary = this.#deps.resolveProvider(agent.provider);
-    if (primary === undefined) {
-      this.#plan = { ok: false, message: `no provider wired for '${agent.provider}'` };
-      return this.#plan;
-    }
     // ADR-0040 makes node retry the engine's ABOVE-chain budget, and the primary entry does not consume it.
     // But a SESSION has no such loop (this comment used to end there, with `maxAttempts: 1`), so on the chat
     // and one-shot `agent run` surfaces the chain was the ONLY place a retry could happen — and with a budget
@@ -2840,18 +2997,13 @@ export class AgentSession {
     // carries a minimal budget of 2 on this path. The WORKFLOW path deliberately stays at 1 (see
     // `agent-runner.ts`) because the engine retries above it there — raising both would multiply the authored
     // budget. Recorded as a dated amendment on ADR-0040.
-    const entries: FallbackPlanEntry[] = [
-      { provider: primary, model: agent.model, maxAttempts: SESSION_PRIMARY_MAX_ATTEMPTS },
-    ];
-    for (const entry of agent.fallback_chain ?? []) {
-      const provider = this.#deps.resolveProvider(entry.provider);
-      if (provider === undefined) {
-        this.#plan = { ok: false, message: `no provider wired for fallback '${entry.provider}'` };
-        return this.#plan;
-      }
-      entries.push({ provider, model: entry.model, maxAttempts: entry.max_attempts });
-    }
-    this.#plan = { ok: true, entries };
+    this.#plan = resolveModelPlan(
+      this.#deps,
+      this.sessionId,
+      agent,
+      agent.model,
+      DEFAULT_PRIMARY_MAX_ATTEMPTS,
+    );
     return this.#plan;
   }
 
@@ -2860,6 +3012,7 @@ export class AgentSession {
     const deps = this.#deps;
     return {
       keyFor: deps.keyFor,
+      credentialLifetime: this.#credentialLifetime,
       sleep: deps.sleep,
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.onAuthError === undefined ? {} : { onAuthError: deps.onAuthError }),
@@ -2874,12 +3027,27 @@ export class AgentSession {
 }
 
 /** Map a failed auxiliary call to its closed result: a budget refusal, a cancellation, or a secret-free reason. */
-function classifyAuxiliaryFailure(error: unknown, signal: AbortSignalLike): AuxiliaryRequestResult {
+function classifyAuxiliaryFailure(
+  error: unknown,
+  signal: AbortSignalLike,
+  catalogDraft: boolean,
+): AuxiliaryRequestResult {
   // Read by the stable `code` discriminant, never by `instanceof` across a bundle seam (budget-governor.ts).
   const code: unknown =
     typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+  if (catalogDraft && signal.aborted) return { kind: 'cancelled' };
   if (code === 'budget_exceeded' || code === 'budget_paused') return { kind: 'budget' };
   if (code === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
+  if (catalogDraft) {
+    return error instanceof CatalogDraftError
+      ? {
+          kind: 'failed',
+          reason: error.reason,
+          message: error.message,
+          ...(error.chargeUnconfirmed ? { chargeUnconfirmed: true } : {}),
+        }
+      : { kind: 'failed', reason: 'unknown', message: 'The draft request could not complete.' };
+  }
   if (error instanceof AgentTurnError) return { kind: 'failed', message: error.message };
   return { kind: 'failed', message: 'the request failed' };
 }

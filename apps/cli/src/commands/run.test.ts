@@ -2224,7 +2224,13 @@ describe('first-run secret admission before service construction (ADR-0107)', ()
       ),
     ).toBe(EXIT_CODES.success);
     expect(resolveKeys).toHaveBeenCalledOnce();
-    expect(build.mock.calls[0]?.[0]?.providers).toBe(providers);
+    // A run retains an ordered resolver per leg. Credentials and
+    // connection lookup still come from the explicitly injected host.
+    const admitted = build.mock.calls[0]?.[0]?.providers;
+    expect(admitted?.keyFor).toBe(providers.keyFor);
+    expect(admitted?.resolveProvider).toBe(providers.resolveProvider);
+    expect(admitted?.resolveModelEntry).toBeDefined();
+    expect(admitted?.keyFor).not.toBe(otherProviders.keyFor);
     expect(start.mock.calls[0]?.[0].inputs).toEqual({ n: -2, token: '  opaque=verbatim  ' });
     expect(Object.hasOwn(start.mock.calls[0]?.[0].inputs ?? {}, 'optional')).toBe(false);
   });

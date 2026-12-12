@@ -6,6 +6,7 @@ import {
   capUsd,
   effortCappedNote,
   effortRejectedNote,
+  effortTiersFor,
   effortUnavailableNote,
   effortWithheldNote,
   onceEffortNotice,
@@ -20,6 +21,15 @@ import {
  * an adversarial review found this channel wired at two of the nine places that build a session or an engine: a
  * `/clear`, a `/models` reseat, the bare Home, `agent run`, and `gate` all withheld in perfect silence.
  */
+it('does not borrow official reasoning controls for an identical model on an inactive provider', () => {
+  const model = 'claude-opus-4-8';
+  expect(effortTiersFor(model, 'anthropic')).toContain('high');
+  expect(effortTiersFor(model, 'example-relay')).toEqual([]);
+  expect(effortRejectedNote(model, 'high', [], 'tui', 'example-relay')).toContain(
+    'Reasoning effort is unverified for this connection',
+  );
+});
+
 describe('effortRejectedNote — what the model refused, and what it would take', () => {
   it('names the refused tier AND the accepted ones, in canonical order', () => {
     const note = effortRejectedNote('gpt-5.4-pro', 'low', ['medium', 'high', 'max']);

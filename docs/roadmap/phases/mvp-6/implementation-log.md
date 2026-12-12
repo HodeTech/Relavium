@@ -1,7 +1,7 @@
 # MVP-6 implementation record
 
-- **Status**: Implementation and independent review complete on `development`; local implementation acceptance complete; [PR #105](https://github.com/HodeTech/Relavium/pull/105) hosted gates and maintainer review remain.
-- **Date**: 2026-12-05
+- **Status**: Complete and merged to `main` through [PR #105](https://github.com/HodeTech/Relavium/pull/105) on 2026-12-06 (merge commit `ee5514136`); the accepted authoring/private-run follow-up and the remaining qualification items stay open.
+- **Date**: 2026-12-06
 - **Plan**: [MVP-6](../mvp-6.md)
 - **Decisions**: [ADR-0058](../../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](../../../decisions/0060-session-ctx-prompt-interpolation.md)
 
@@ -541,3 +541,35 @@ the actual behavior, and the two affected test files then passed all 95
 cases. The final checkpoint tests and affected type/lint checks also passed.
 This is a full-suite run plus focused corrections, not a second complete
 workspace test invocation.
+
+#### PR #105 merge checkpoint (2026-12-06)
+
+[PR #105](https://github.com/HodeTech/Relavium/pull/105) merged `development` into `main` as
+`ee5514136` on 2026-12-06T20:27:45Z; the reviewed head was `e10cadb2e`. The merge carries MVP-6's
+three steps and their review corrections, the bounded `/activity` history for `chat resume`
+(migration `0030`, a newest-32 settled root-worker/inline-run journal, read-only after resume,
+credentials scrubbed before the row is written), and
+[ADR-0206](../../../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md)'s two-tier
+Node 22 verification (a targeted per-commit slice, with the complete sharded suite nightly and on
+demand).
+
+The final-head CI run `47697680000` and the merge commit's `push` run `47697793767` were still
+queued when this checkpoint was written; no green final-head claim is made. SonarCloud's analysis
+of the final pre-merge head reported one new-security finding, `githubactions:S6505`, on the
+`node-floor-full.yml` install step. Follow-up commit `c13cc7a76` on `development` replaces that
+install with `--ignore-scripts` plus a recursive rebuild of the two packages the repository
+allowlists (`better-sqlite3` and `esbuild`); `10b2f7e56` closes the remaining Sonar maintainability
+findings in the authoring and activity code. Both are behaviour-preserving and pass the targeted
+suites, typecheck and lint. The remaining open Sonar items are maintainability findings, mostly
+cognitive complexity and formatting in large pre-existing functions, not new security findings.
+
+The first full-suite dispatch on `development` (run `47698567783`, `cc340da35`) passed shards 1, 2
+and 4; shard 3 found three Unicode-16 edge failures in `terminal-widths.test.ts`. Follow-up commit
+`cab623de6` fixes the product fast path for U+11A3A and makes the two Unicode-17-specific assertions
+runtime-aware, without lowering the product's tmux check; the test is now in the per-commit targeted
+slice. The fresh full-suite dispatch is run `47702372554` (`cab623de6`).
+
+The merge does not qualify the remaining private/generated launch profiles or general child-session
+activation. The accepted [authoring and private-run follow-up](authoring-from-chat-follow-up.md) and
+the ADR-0196 staged qualification remain open; the earlier sections of this record own the
+qualification evidence and the items still owed.

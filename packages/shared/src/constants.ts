@@ -166,6 +166,24 @@ export const ERROR_CODES = [
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
+/** Only these host-authored diagnostics can explain an HTTP refusal alongside unresolved spend. */
+function refusalNotices() {
+  const CHARGE_REVIEW = ' The charge remains unconfirmed. Check the account before retrying.';
+  return Object.freeze({
+    401: 'Check the credential for this provider.' + CHARGE_REVIEW,
+    402: 'Check the provider balance, account credits and usage limit.' + CHARGE_REVIEW,
+    403: 'Check the account permissions for this model.' + CHARGE_REVIEW,
+    404: 'Check the model ID and provider endpoint.' + CHARGE_REVIEW,
+  });
+}
+
+// Allow consumers such as the published catalog validator to omit chat diagnostics.
+export const SCOPED_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices();
+
+export function scopedRefusalNotice(message: string | undefined): string | undefined {
+  return Object.values(SCOPED_REFUSAL_NOTICE).find((notice) => notice === message);
+}
+
 /**
  * The `ErrorCode`s a node-retry budget (1.S, [ADR-0040](../decisions/0040-node-retry-budget-above-the-chain.md))
  * may re-attempt — the **transient** failures of [error-handling.md](../standards/error-handling.md): a
@@ -383,9 +401,26 @@ export const ENGINE_NODE_TYPES = [
 ] as const;
 export type EngineNodeType = (typeof ENGINE_NODE_TYPES)[number];
 
-/** The four supported LLM providers (the `LLMProvider` seam's closed id set). */
+/** Providers with a built-in adapter and default endpoint. */
 export const LLM_PROVIDERS = ['anthropic', 'openai', 'gemini', 'deepseek'] as const;
-export type LlmProviderId = (typeof LLM_PROVIDERS)[number];
+export type BuiltInLlmProviderId = (typeof LLM_PROVIDERS)[number];
+
+/** Validated provider identities may outlive their currently installed connection. */
+export type LlmProviderId = string;
+
+const builtInProviderIds: ReadonlySet<string> = new Set(LLM_PROVIDERS);
+
+export function isBuiltInLlmProviderId(id: string | undefined): id is BuiltInLlmProviderId {
+  return id !== undefined && builtInProviderIds.has(id);
+}
+
+export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/u;
+const reservedProviderId =
+  /^(?:(?:relavium|builtin|host|system|mcp|secrets?)(?:-|$)|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)/u;
+
+export function isReservedProviderId(id: string): boolean {
+  return reservedProviderId.test(id);
+}
 
 /**
  * The normalized, provider-agnostic **reasoning-effort** tiers ([ADR-0066](../decisions/0066-normalized-reasoning-effort-control.md)).
@@ -414,14 +449,9 @@ export const EFFORT_TIER_HINT: Record<ReasoningEffort, string> = {
 };
 
 /**
- * The three provider **protocol kinds** (the `kind` abstraction, [ADR-0064] §2) — a closed vocabulary
- * that derives, **once per protocol rather than per provider**, the adapter factory, the list-models
- * endpoint, the auth style, and the response mapper. `anthropic` and `gemini` map 1:1 to their id;
- * `openai` and `deepseek` share `openai-compatible` (DeepSeek is the OpenAI-compatible adapter at a
- * custom base URL). This is a SEPARATE axis from the provider **id** ({@link LLM_PROVIDERS}), which
- * stays the closed persisted-contract enum; `kind` is the protocol axis `@relavium/llm` derives from
- * it (`providerKind`). The enum itself stays closed — an open custom-provider registry is future work
- * (ADR-0065), not this one.
+ * The built-in protocol kinds (ADR-0064 §2) group adapter and model-listing
+ * implementations. Provider identities have an independent authored and
+ * durable grammar. Portable definitions select their own qualified protocol.
  */
 export const PROVIDER_KINDS = ['anthropic', 'openai-compatible', 'gemini'] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];

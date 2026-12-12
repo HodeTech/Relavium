@@ -3,9 +3,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { createClient, createSessionStore, runMigrations } from '@relavium/db';
+import {
+  createClient,
+  createProviderObservationStore,
+  createSessionStore,
+  runMigrations,
+} from '@relavium/db';
+import { createProviderDraftStore } from '@relavium/db/provider-drafts';
+import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { globalConfigDir } from '../config/paths.js';
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
+import { openSessionStore } from '../history/session-open.js';
+import { draftRegistryState, providerKeyRegistryScope } from '../providers/draft-registry.js';
+import { prepareProviderRouteReview } from '../providers/route-preview.js';
+import { currentStep, visibleRows } from '../popups/popup-reducer.js';
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
 import { CliError } from '../process/cli-error.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -24,6 +37,7 @@ import { FIRST_RUN_POPUP_TITLE } from './provider-setup.js';
 import {
   acknowledgePopupFrames,
   choose as choosePopup,
+  chooseCatalogProvider,
   closeDone,
   pasteKey,
   POPUP_ANSWER_WAIT_MS,
@@ -43,7 +57,17 @@ import { SessionHomeLifetime } from './session-home-lifetime.js';
  *   in the editor or the history. Nothing the setup says is a Home notice: it is the popup's Done step or one notification.
  */
 
-// The key check never leaves the machine: the adapter the wizard probes answers at once.
+// Every actual generation crosses this spy. No real requests leave the fixture.
+const generate = vi.hoisted(() =>
+  vi.fn(() =>
+    Promise.resolve({
+      content: [{ type: 'text', text: 'pong' }],
+      stopReason: 'stop',
+      usage: { kind: 'complete', usage: { inputTokens: 2, outputTokens: 1 } },
+      raw: undefined,
+    }),
+  ),
+);
 vi.mock('../engine/providers.js', async (original) => {
   const actual = await original<typeof import('../engine/providers.js')>();
   return {
@@ -59,7 +83,7 @@ vi.mock('../engine/providers.js', async (original) => {
             : {
                 ...adapter,
                 listModels: () => Promise.resolve([]),
-                generate: () => Promise.resolve({}),
+                generate,
               };
         },
       };
@@ -133,8 +157,6 @@ function journey(
     writeFileSync(join(cwd, 'real.toml'), baseline);
     symlinkSync(join(cwd, 'real.toml'), path);
   }
-  const db = createClient(':memory:');
-  runMigrations(db.db);
   const fixture = invocationFixture();
   const input = new OwnedTtyInput();
   const output = new OwnedTtyOutput();
@@ -158,7 +180,6 @@ function journey(
   const exited = new Promise<void>((resolve) => {
     rendererExit = resolve;
   });
-  const close = vi.fn(() => db.sqlite.close());
   const stored = new Map<string, string>();
   const frames: string[] = [];
   /** Every notification the Home's channel showed, in order (the mock mounts no root, so nothing holds the channel). */
@@ -175,11 +196,15 @@ function journey(
     },
     global: { cwd, configPath: path, json: false, color: false, verbosity: 'normal' },
     keychain: {
+      claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
       get: (account) => stored.get(account) ?? null,
       set: (account, value) => void stored.set(account, value),
       delete: (account) => stored.delete(account),
     },
     openSessionStore: (_home, captureClose) => {
+      const db = createClient(':memory:');
+      runMigrations(db.db);
+      const close = () => db.sqlite.close();
       captureClose?.(close);
       return { store: createSessionStore(db.db), db: db.db, close };
     },
@@ -253,6 +278,10 @@ function journey(
       return mounted;
     },
     async end(p: RootAppProps): Promise<void> {
+      if (ui(p).getSnapshot().active) {
+        ui(p).input('c', { ...key, ctrl: true });
+        await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
+      }
       p.controller.handleKey('c', { ctrl: true });
       p.controller.handleKey('c', { ctrl: true }); // two presses leave: the first arms (ADR-0115 §1)
       await running;
@@ -268,7 +297,12 @@ const type = (p: RootAppProps, text: string): void => {
   for (const ch of text) p.controller.handleKey(ch, {});
 };
 async function choose(p: RootAppProps, value: string): Promise<void> {
-  await choosePopup(ui(p), value);
+  const terminal = ui(p);
+  if (terminal.getSnapshot().options.some((option) => option.value === value)) {
+    await choosePopup(terminal, value);
+    return;
+  }
+  await chooseCatalogProvider(terminal, value);
 }
 /**
  * The first-run popup is on screen: titled `Connect a provider` (O7), its top edge saying `first run` (OB-5a), on its first step, `Which
@@ -298,8 +332,215 @@ async function skipFirstRun(p: RootAppProps, notified: readonly string[]): Promi
   await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
 }
 
+it.skipIf(process.platform === 'win32').each([
+  { scenario: 'opens only connected EVREN models and keeps the draft', withOpenAI: false },
+  { scenario: 'respects an unavailable EVREN default with another key', withOpenAI: true },
+  {
+    scenario: 'shows published models before a saved model-less draft is reviewed',
+    withOpenAI: false,
+    modelLess: true,
+  },
+])('a saved EVREN connection $scenario', async ({ withOpenAI, modelLess }) => {
+  const home = mkdtempSync(join(tmpdir(), 'relavium-saved-provider-journey-'));
+  paths.push(home);
+  if (withOpenAI)
+    writeFileSync(
+      join(home, 'global.toml'),
+      '[preferences]\ndefault_model = "glm-5.3"\ndefault_provider = "evren"\n',
+    );
+  const opened = openSessionStore(home);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    opened.close();
+    closed = true;
+  };
+  try {
+    const registry = draftRegistryState(globalConfigDir(home));
+    const scope = registry.kind === 'regular' ? providerKeyRegistryScope(registry) : undefined;
+    const definition = bundledProviderSetup('evren');
+    if (scope === undefined || definition === undefined)
+      throw new Error('Missing provider fixture');
+    const drafts = createProviderDraftStore(opened.db);
+    const { models: catalogModels, ...providerSetup } = definition;
+    const staged = drafts.stage(modelLess === true ? providerSetup : definition, {
+      catalogManaged: true,
+    });
+    const route = prepareProviderRouteReview(definition, 'default');
+    if (staged.kind !== 'created' || route === undefined) throw new Error('Missing provider route');
+    const authority = { kind: 'interactive', credentialSource: 'keychain' } as const;
+    const target = {
+      provider: definition.id,
+      route: 'default',
+      routeKey: route.routeKey,
+      draftRevision: staged.draft.revision,
+      definitionSha256: staged.draft.definitionSha256,
+      authority,
+    };
+    const approved = await drafts.approveRoute({ ...target, expectedApprovalRevision: null });
+    if (approved.kind !== 'approved') throw new Error('Expected a reviewed route');
+    const keyStore = createProviderKeyStore(opened.db, scope);
+    const guards = { verifyRegistry: () => true, verifyClaim: () => true };
+    const reserved = await keyStore.reserve(
+      {
+        ...target,
+        approvalRevision: approved.approval.revision,
+        expectedBindingRevision: null,
+        expectedLatestRevision: 0,
+      },
+      guards,
+    );
+    if (reserved.kind !== 'reserved') throw new Error('Expected a synthetic binding');
+    const published = await keyStore.publish(reserved.write, guards);
+    const { providerUuid } = drafts.inspect(definition.id) ?? {};
+    if (published.kind !== 'published' || providerUuid === undefined)
+      throw new Error('Missing persisted account fixture');
+    const observations = createProviderObservationStore(opened.db);
+    const observationKey = {
+      providerUuid,
+      routeId: 'default',
+      approvalRevision: approved.approval.revision,
+      bindingRevision: published.revision,
+    };
+    observations.record(
+      observationKey,
+      {
+        start: observations.start(observationKey, () => {}),
+        checkedAt: Date.now(),
+        status: 'complete',
+        models: [
+          ...(catalogModels ?? []).map(({ id }) => ({ id, capabilities: {} })),
+          { id: 'auto', capabilities: {} },
+          { id: 'dots-ocr', capabilities: {} },
+        ],
+      },
+      () => {},
+    );
+
+    const j = journey(
+      undefined,
+      withOpenAI ? { RELAVIUM_OPENAI_API_KEY: SYNTHETIC_KEY } : {},
+      {
+        homeDir: home,
+        openSessionStore: (_home, captureClose) => {
+          captureClose?.(close);
+          return { ...opened, close };
+        },
+      },
+      { reuse: home },
+    );
+    const p = await j.ready();
+    try {
+      expect(p.controller.getSnapshot()).toMatchObject({
+        keyless: false,
+        modelSetupRequired: true,
+      });
+      expect(ui(p).getSnapshot().active).toBe(false);
+      if (withOpenAI) return;
+      if (modelLess !== true) {
+        type(p, '/providers');
+        p.controller.handleKey('', { return: true });
+        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+        expect(ui(p).getSnapshot().options[0]).toMatchObject({
+          value: 'evren',
+          label: 'EVREN',
+          section: 'Connected',
+          hint: 'Saved API key',
+        });
+        expect(
+          ui(p)
+            .getSnapshot()
+            .options.find(({ label }) => label === 'Add from catalog'),
+        ).toMatchObject({ section: 'Add a connection' });
+        await choose(p, 'evren');
+        await settled(() => expect(ui(p).getSnapshot().message).toBe('EVREN'));
+        expect(ui(p).getSnapshot().options[0]).toMatchObject({
+          value: 'default',
+          section: 'Account and models',
+          hint: 'Saved API key',
+        });
+        await choose(p, 'default');
+        await settled(() => expect(ui(p).getSnapshot().options[0]?.value).toBe('refresh'));
+        ui(p).input('', { ...key, escape: true });
+        await settled(() => expect(ui(p).getSnapshot().options[0]?.value).toBe('default'));
+        expect(ui(p).getSnapshot().options[ui(p).getSnapshot().selected]?.value).toBe('default');
+        ui(p).input('', { ...key, escape: true });
+        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+        expect(ui(p).getSnapshot().options[ui(p).getSnapshot().selected]?.value).toBe('evren');
+        ui(p).input('', { ...key, escape: true });
+        await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
+      }
+      type(p, 'keep this draft');
+      p.controller.handleKey('', { return: true });
+      const popups = p.popups;
+      if (popups === undefined) throw new Error('Missing settings popup');
+      await settled(() => expect(popups.getSnapshot().frame).toBeDefined());
+      const frame = popups.getSnapshot().frame;
+      if (frame === undefined) throw new Error('Missing model list');
+      const rows = visibleRows(currentStep(frame).state);
+      for (const model of definition.models ?? [])
+        expect(rows.some((row) => row.label === model.id)).toBe(true);
+      expect(rows.some((row) => row.reason?.includes('credit tariff'))).toBe(false);
+      const publishedRows = rows.filter((row) =>
+        definition.models?.some(({ id }) => id === row.label),
+      );
+      expect(publishedRows.some((row) => row.reason === undefined)).toBe(modelLess !== true);
+      expect(rows.some((row) => /gpt-|claude-|gemini-|^auto$|^dots-ocr$/u.test(row.label))).toBe(
+        false,
+      );
+      popups.input('', { escape: true });
+      expect(p.controller.getSnapshot().input.text).toBe('keep this draft');
+      expect(j.built).toEqual([]);
+      expect(p.controller.getSnapshot().historyEntries).toEqual([]);
+    } finally {
+      p.popups?.input('', { escape: true });
+      await j.end(p);
+    }
+  } finally {
+    close();
+  }
+});
+
 describe('the keyless journey', () => {
+  it('opens an exact, guarded model test from /providers and keeps its usage separate from chat', async () => {
+    generate.mockClear();
+    const j = journey(undefined, { RELAVIUM_ANTHROPIC_API_KEY: SYNTHETIC_KEY });
+    const p = await j.ready();
+    const terminal = ui(p);
+    const model = KNOWN_PROVIDERS.anthropic.starterModel;
+    try {
+      type(p, '/providers');
+      p.controller.handleKey('', { return: true });
+      await choosePopup(terminal, 'anthropic');
+      await choosePopup(terminal, 'test_model');
+      await choosePopup(terminal, model);
+      await settled(() =>
+        expect(terminal.getSnapshot().message).toBe('Send one potentially paid text request?'),
+      );
+      const confirmation = terminal.getSnapshot();
+      expect(confirmation.details?.join(' ')).toContain('https://api.anthropic.com');
+      expect(confirmation.details?.join(' ')).toContain('Messages · ' + model);
+      expect(confirmation.options[confirmation.selected]?.value).toBe('cancel');
+      expect(confirmation.options[1]?.guarded).toBe(true);
+      await choosePopup(terminal, 'cancel');
+      expect(generate).not.toHaveBeenCalled();
+      await choosePopup(terminal, 'test_model');
+      await choosePopup(terminal, model);
+      await choosePopup(terminal, 'test');
+      await settled(() => expect(terminal.getSnapshot().note).toContain('2 in - 1 out'));
+      expect(generate).toHaveBeenCalledOnce();
+      terminal.input('', { ...key, escape: true });
+      await choosePopup(terminal, ':diagnostics');
+      await settled(() => expect(terminal.getSnapshot().message).toBe('Diagnostic usage'));
+      expect(terminal.getSnapshot().options[0]?.hint).toContain('2 in - 1 out');
+      expect(j.built).toEqual([]);
+      expect(readFileSync(j.path, 'utf8')).toBe(baseline);
+    } finally {
+      await j.end(p);
+    }
+  });
   it('skip, type, Enter, close, store a key, Enter: the draft survives every step and is sent only by the last Enter', async () => {
+    generate.mockClear();
     const j = journey();
     const p = await j.ready();
     try {
@@ -327,10 +568,10 @@ describe('the keyless journey', () => {
           .getSnapshot()
           .options.map((option) => option.hint),
       ).toEqual([
-        'no key yet · Enter add one',
-        'no key yet · Enter add one',
-        'no key yet · Enter add one',
-        'no key yet · Enter add one',
+        'Connect a hosted provider',
+        'Find a server on this device',
+        'Review recent model checks',
+        'Custom address, import or catalog update',
       ]);
 
       // 3. Close the setup (Esc): the draft is still `hello`, still unsent; a setup the person opened says nothing when it is closed (O13).
@@ -343,24 +584,25 @@ describe('the keyless journey', () => {
       expect(p.controller.getSnapshot().keyless).toBe(true);
       expect(j.built).toEqual([]);
 
-      // 4. Enter again; this time store a key (the check is offline and passes). The key step says what happens to the key before it is
+      // 4. Enter again; this time store a key (no generation). The key step says what happens to the key before it is
       // pasted, `Esc` there is a step back, and the Done step names the provider and the model and the next step, closed by `Enter`.
       p.controller.handleKey('', { return: true });
       await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
       await choose(p, 'anthropic');
       await settled(() => expect(ui(p).getSnapshot().kind).toBe('password'));
       expect(ui(p).getSnapshot().note).toBe(
-        'Stored in your OS keychain, never on disk. Sent only to https://api.anthropic.com, once, to check it.',
+        `Stored in your OS keychain, never on disk. Save for https://api.anthropic.com. No test request or charge. Set ${KNOWN_PROVIDERS.anthropic.starterModel} as the starter.`,
       );
       expect(ui(p).getSnapshot().popup).toMatchObject({ stepIndex: 1, exitLabel: 'close' });
       expect(ui(p).getSnapshot().escape, 'Esc steps back from the key').toBe('back');
       await pasteKey(ui(p), SYNTHETIC_KEY);
       await settled(() => expect(ui(p).getSnapshot().final).toBe('ok'));
       expect(ui(p).getSnapshot().message).toBe(
-        `Connected · Anthropic · ${KNOWN_PROVIDERS.anthropic.starterModel}`,
+        `Saved · Anthropic · ${KNOWN_PROVIDERS.anthropic.starterModel}`,
       );
       // The starter default rewrote the journey's hand-made global config: the Done step keeps that fact, once, before the next step (CO-1).
       expect(ui(p).getSnapshot().details).toEqual([
+        'Access unchecked · no test request sent.',
         CONFIG_REWRITTEN_LINE,
         'Type a message to start, or /init to set up this folder',
       ]);
@@ -377,6 +619,7 @@ describe('the keyless journey', () => {
       // 5. The key does not send the draft; it is still there, still unsent.
       expect(p.controller.getSnapshot().input.text).toBe('hello');
       expect(j.built, 'a key is not a send').toEqual([]);
+      expect(generate).not.toHaveBeenCalled();
 
       // 6. The last Enter starts the chat with that message (the fake build refuses, so the failure shows whole and the message is back).
       p.controller.handleKey('', { return: true });
@@ -560,11 +803,12 @@ describe('the keyless journey', () => {
         await settled(() => expect(ui(p).getSnapshot().active).toBe(false));
         expect(readFileSync(j.path, 'utf8'), 'nothing was written').toBe(baseline);
 
-        // A message and Enter opens the explicit list, whose first row is Anthropic with the key set.
+        // A message and Enter opens the explicit list with Anthropic highlighted for consent.
         type(p, 'hello');
         p.controller.handleKey('', { return: true }); // Enter 2
         await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
-        expect(ui(p).getSnapshot().options[0]?.value).toBe('anthropic');
+        const list = ui(p).getSnapshot();
+        expect(list.options[list.selected]?.value).toBe('anthropic');
         await sleep(POPUP_ANSWER_WAIT_MS);
         ui(p).input('\r', { ...key, return: true }); // Enter 3: the row, which asks for the consent again
         await settled(() =>

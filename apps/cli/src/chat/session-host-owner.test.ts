@@ -97,6 +97,59 @@ async function fixture(
 }
 
 describe('actual session builder, persister and host cleanup ownership', () => {
+  it('retains delegated provider-owned usage in the parent’s durable session ledger', async () => {
+    const f = await fixture();
+    try {
+      const usage = f.built.delegatedUsage;
+      if (usage === undefined) throw new Error('Missing delegated usage writer.');
+      const draft = {
+        model: 'worker-catalog-model',
+        nodeId: 'worker',
+        round: 0,
+        chainAttempt: 1,
+        providerManaged: true as const,
+      };
+      const complete = await usage.begin(draft);
+      expect(f.store.loadSessionCostBreakdown(f.built.sessionId).coverage.pendingInvocations).toBe(
+        1,
+      );
+      await usage.record({
+        model: draft.model,
+        nodeId: draft.nodeId,
+        invocation: complete,
+        attemptNumber: 1,
+        inputTokens: 7,
+        outputTokens: 3,
+        costMicrocents: 0,
+        priced: false,
+      });
+      const uncertain = await usage.begin(draft);
+      await usage.disposition({
+        model: draft.model,
+        nodeId: draft.nodeId,
+        invocation: uncertain,
+        disposition: { kind: 'incomplete', evidence: { kind: 'missing', reason: 'not_reported' } },
+      });
+      const saved = f.store.loadSessionCostBreakdown(f.built.sessionId);
+      expect(saved.totalCostMicrocents).toBe(0);
+      expect(saved.rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            model: draft.model,
+            inputTokens: 7,
+            outputTokens: 3,
+            unpricedCalls: 1,
+          }),
+        ]),
+      );
+      expect(saved.coverage).toMatchObject({ pendingInvocations: 0, unknownCalls: 1 });
+    } finally {
+      await f.owner.work.close();
+      f.persister.close();
+      f.client.sqlite.close();
+    }
+  });
+
   it('retains uncertain output initialization rollback on the owning work ledger', async () => {
     const invocation = invocationFixture();
     const owner = new SessionHostOwner(invocation, 'chat');

@@ -213,12 +213,11 @@ describe('the consent line (ADR-0148 §8)', () => {
     await settleWork();
     r.clock.advance(600);
     await arm(r);
-    expect(r.words().split('\n')).toEqual([
-      CONSENT_LEAD,
-      '  https://api.anthropic.com',
-      '  https://gateway.example',
-      CONSENT_MCP,
-    ]);
+    const consent = r.words().replace(/\s+/gu, ' ');
+    expect(consent).toContain('2 potentially paid');
+    expect(consent).toContain('https://api.anthropic.com · Messages');
+    expect(consent).toContain('https://gateway.example · Chat Completions');
+    expect(consent).toContain(CONSENT_MCP);
     expect(r.words()).not.toContain('api.openai.com');
     expect(seam.keyFor).not.toHaveBeenCalled();
     const frame = r.host.getSnapshot().frame;
@@ -298,6 +297,7 @@ describe('CO-2: an early answer is told `too soon` and no number, because no one
     await arm(r);
     r.clock.advance(refusedAt + LOCKOUT_MS - r.clock.now());
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 });
@@ -349,6 +349,7 @@ describe('the Ctrl+Y of the line, guard by guard (ADR-0148 §8)', () => {
     await arm(r, 300);
     r.clock.advance(800);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
     expect(anthropic.requests[0]?.key).toBe(KEY);
     await settleWork();
@@ -369,6 +370,7 @@ describe('the Ctrl+Y of the line, guard by guard (ADR-0148 §8)', () => {
     await arm(r);
     r.clock.advance(CHORD_STEP_WINDOW_MS);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -395,6 +397,7 @@ describe('the Ctrl+Y of the line, guard by guard (ADR-0148 §8)', () => {
     await arm(r, 0);
     r.clock.advance(1000);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -407,6 +410,7 @@ describe('the Ctrl+Y of the line, guard by guard (ADR-0148 §8)', () => {
     r.show();
     r.clock.advance(1000);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -430,6 +434,7 @@ describe('the Ctrl+Y of the line, guard by guard (ADR-0148 §8)', () => {
     await arm(r, 0);
     r.clock.advance(1000);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -473,6 +478,7 @@ describe('the Ctrl+Y of the line, guard by guard (ADR-0148 §8)', () => {
     expect(r.step()).toBe(DOCTOR_STEP.line);
     r.clock.advance(800);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -545,6 +551,7 @@ describe('the Ctrl+Y of the line, guard by guard (ADR-0148 §8)', () => {
     r.show();
     r.clock.advance(800);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -577,6 +584,7 @@ describe('the Ctrl+Y of the line, guard by guard (ADR-0148 §8)', () => {
     await arm(r);
     r.clock.advance(800);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -719,6 +727,7 @@ describe('one deep run per host, and Esc aborts it (ADR-0148 §8)', () => {
     await arm(r);
     r.clock.advance(1000);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
     const signal = anthropic.requests[0]?.signal;
     expect(signal?.aborted).toBe(false);
@@ -806,6 +815,7 @@ describe('one deep run per host, and Esc aborts it (ADR-0148 §8)', () => {
     await arm(r);
     r.clock.advance(1000);
     ctrlY(r);
+    await settleWork();
     expect(anthropic.requests[0]?.signal?.aborted).toBe(false);
     stop.abort();
     expect(anthropic.requests[0]?.signal?.aborted).toBe(true);
@@ -1366,7 +1376,7 @@ describe('the deep tier’s run is refused a destination it can no longer name (
   it('a destination the resolver can no longer name after arming is never contacted', async () => {
     const { r, anthropic, seam } = await openedWithKey();
     await arm(r);
-    delete seam.origins.anthropic; // the resolver can no longer say where the key would go
+    delete seam.origins['anthropic']; // the resolver can no longer say where the key would go
     r.clock.advance(1000);
     ctrlY(r);
     await settleWork();
@@ -1427,7 +1437,7 @@ describe('what a kept result shows is the session’s own (D6, B32, B48)', () =>
     const r = doctorRig();
     const anthropic = recordingProvider('anthropic');
     const seam = stubResolver({ keys: { anthropic: KEY }, providers: { anthropic } });
-    delete seam.origins.anthropic;
+    delete seam.origins['anthropic'];
     r.open({ probes: stubProbes(seam.resolver) });
     r.show();
     await settleWork();

@@ -1,5 +1,6 @@
 import { mediaModalityOf, type ContentPart, type MediaPart } from '@relavium/shared';
 
+import { responsesContinuationBytes } from './adapters/responses-continuation.js';
 import type { EstimateTokensInput } from './types.js';
 
 export const CHARS_PER_TOKEN = 4;
@@ -56,7 +57,11 @@ function partTokens(part: ContentPart): number {
         serializedTokens(body) + (media ?? []).reduce((sum, item) => sum + mediaTokens(item), 0)
       );
     }
-    return serializedTokens(part);
+    const replayBytes =
+      part.type === 'reasoning' && part.signature !== undefined
+        ? responsesContinuationBytes(part.signature)
+        : 0;
+    return serializedTokens(part) + replayBytes;
   } catch {
     // Also cover throwing accessors/proxies during inspection, before JSON serialization begins.
     return UNSERIALIZABLE_INPUT_TOKENS;

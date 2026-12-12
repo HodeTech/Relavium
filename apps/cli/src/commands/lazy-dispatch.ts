@@ -1,4 +1,12 @@
-import { COMMAND_DESCRIPTORS } from './descriptors.js';
+import {
+  CATALOG_COMMANDS,
+  COMMAND_DESCRIPTORS,
+  MCP_ATTACHMENT_ACTIONS,
+  MCP_REGISTRATION_ACTIONS,
+  MCP_SECRET_ACTIONS,
+  MODEL_PREFERENCE_COMMANDS,
+  PROVIDER_LIFECYCLE_COMMANDS,
+} from './descriptors.js';
 import { buildMediaPruneArgs } from './media-input.js';
 import { buildPermissionsRevokeArgs } from './permissions-input.js';
 import type { DispatchCommand } from './input.js';
@@ -31,6 +39,8 @@ const RUNTIME_IDS = Object.freeze([
   'provider.set-key',
   'provider.remove-key',
   'provider.test',
+  'provider.refresh',
+  'provider.probe',
 ]);
 
 const routes = new Map<string, DispatchCommand>();
@@ -57,6 +67,98 @@ routes.set('permissions.list', async (_id, _input, ctx) => {
   const { permissionsListCommand } = await import('./permissions.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return permissionsListCommand(ctx);
+});
+routes.set('models.explain', async (_id, input, ctx) => {
+  const { modelExplainCommand } = await import('./model-explain.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return modelExplainCommand(input, ctx);
+});
+routes.set('models.add', async (_id, input, ctx) => {
+  const { addManualModelCommand } = await import('./provider-manual.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return addManualModelCommand(input, ctx);
+});
+for (const { action } of MODEL_PREFERENCE_COMMANDS) {
+  routes.set('models.' + action, async (_id, input, ctx) => {
+    const { modelPreferenceCommand } = await import('./model-preferences.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return modelPreferenceCommand(action, input, ctx);
+  });
+}
+routes.set('mcp.test', async (_id, input, ctx) => {
+  const { mcpTestCommand } = await import('./mcp-test.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return mcpTestCommand(input, ctx);
+});
+for (const action of MCP_ATTACHMENT_ACTIONS) {
+  routes.set('mcp.' + action, async (_id, input, ctx) => {
+    const { mcpAttachmentCommand } = await import('./mcp-attachment.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return mcpAttachmentCommand(action, input, ctx);
+  });
+}
+for (const action of MCP_SECRET_ACTIONS) {
+  routes.set('mcp.' + action, async (_id, input, ctx) => {
+    const { mcpSecretCommand } = await import('./mcp-secret.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return mcpSecretCommand(action, input, ctx);
+  });
+}
+for (const { action } of MCP_REGISTRATION_ACTIONS) {
+  routes.set('mcp.' + action, async (_id, input, ctx) => {
+    const { mcpRegistrationCommand } = await import('./mcp-registration.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return mcpRegistrationCommand(action, input, ctx);
+  });
+}
+for (const { action } of CATALOG_COMMANDS) {
+  routes.set('catalog.' + action, async (_id, input, ctx) => {
+    const { signedCatalogCommand } = await import('./signed-catalog.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return signedCatalogCommand(action, input, ctx);
+  });
+}
+for (const operation of PROVIDER_LIFECYCLE_COMMANDS) {
+  routes.set('provider.' + operation.action, async (_id, input, ctx) => {
+    const { providerLifecycleCommand } = await import('./provider-lifecycle.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return providerLifecycleCommand(operation, input, ctx);
+  });
+}
+routes.set('provider.checks', async (_id, input, ctx) => {
+  const { providerChecksCommand } = await import('./provider-checks.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerChecksCommand(input, ctx);
+});
+routes.set('provider.validate', async (_id, input, ctx) => {
+  const { providerValidateCommand } = await import('./provider-definition.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerValidateCommand(input, ctx);
+});
+routes.set('provider.import', async (_id, input, ctx) => {
+  const { providerImportCommand } = await import('./provider-definition.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerImportCommand(input, ctx);
+});
+routes.set('provider.explain', async (_id, input, ctx) => {
+  const { providerExplainDraftCommand } = await import('./provider-definition.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerExplainDraftCommand(input, ctx);
+});
+routes.set('provider.init', async (_id, input, ctx) => {
+  const { providerInitCommand } = await import('./provider-definition-files.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerInitCommand(input, ctx);
+});
+routes.set('provider.export', async (_id, input, ctx) => {
+  const { providerExportDraftCommand } = await import('./provider-definition.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerExportDraftCommand(input, ctx);
+});
+routes.set('provider.rebind', async (_id, input, ctx) => {
+  const { providerRebindCommand } = await import('./provider-rebind.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerRebindCommand(input, ctx);
 });
 routes.set('permissions.revoke', async (_id, input, ctx) => {
   const args = buildPermissionsRevokeArgs(input);

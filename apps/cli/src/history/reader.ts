@@ -6,6 +6,7 @@ import { storageBoundaryError } from '../process/owned-storage.js';
 
 /** An opened workflow-agnostic read seam plus the handle to close its SQLite connection. */
 export interface OpenedReader {
+  readonly db: Db;
   readonly reader: RunHistoryReader;
   readonly close: () => void;
 }
@@ -43,5 +44,5 @@ export function openHistoryReader(
   // A legacy injected method may depend on its original receiver. Capture it before reader setup too.
   const close = nativeClose ?? opened.close.bind(opened);
   if (nativeClose === undefined) captureClose?.(close);
-  return { reader: createRunHistoryReader(opened.db), close };
+  return { reader: createRunHistoryReader(opened.db), db: opened.db, close };
 }

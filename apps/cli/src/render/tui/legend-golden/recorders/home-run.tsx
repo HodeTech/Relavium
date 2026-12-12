@@ -159,6 +159,7 @@ const PARKED_KINDS: readonly ParkedRunKind[] = [
   'budget',
   'several',
   'media',
+  'media-unverified',
   'none',
 ];
 
@@ -203,7 +204,7 @@ const HOME_CASES: readonly HomeCase[] = [
   },
   { state: 'idle, a failed run', failed: true },
   { state: 'idle, an unreadable run', unreadable: true },
-  ...(['input', 'review', 'budget', 'several', 'media', 'none'] as const).map(
+  ...(['input', 'review', 'budget', 'several', 'media', 'media-unverified', 'none'] as const).map(
     (kind): HomeCase => ({
       state: `idle, a parked run, kind=${kind}`,
       parked: [parked(kind, kind === 'several' ? 3 : 1)],

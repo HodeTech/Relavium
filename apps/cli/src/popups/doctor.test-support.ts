@@ -7,10 +7,16 @@
 import type { LlmProvider, LlmRequest, LlmResult, ProviderId } from '@relavium/llm';
 
 type RequestSignal = LlmRequest['signal'];
-import { vi } from 'vitest';
+import { vi, onTestFinished } from 'vitest';
+import { createClient, runMigrations, createProviderStore } from '@relavium/db';
 
 import type { DoctorCheck, DoctorProbes } from '../chat/doctor.js';
-import type { ProviderKeyAvailability, ProviderResolver } from '../engine/providers.js';
+import {
+  KNOWN_PROVIDERS,
+  KNOWN_PROVIDER_IDS,
+  type ProviderKeyAvailability,
+  type ProviderResolver,
+} from '../engine/providers.js';
 import { createChordHistory } from '../render/tui/chord-guard.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { openDoctorPopup } from './doctor-session.js';
@@ -25,6 +31,25 @@ import {
   type PopupOpenResult,
 } from './popup-host.js';
 import { currentStep, type PopupKey } from './popup-reducer.js';
+
+/** Shared by mounted and headless tests so both exercise the real accounting path. */
+export function diagnosticFixture() {
+  const client = createClient(':memory:');
+  onTestFinished(() => {
+    client.sqlite.close();
+  });
+  runMigrations(client.db);
+  const store = createProviderStore(client.db, {
+    uuid: crypto.randomUUID.bind(crypto),
+    now: Date.now,
+  });
+  for (const id of KNOWN_PROVIDER_IDS) {
+    const { displayName, baseUrl } = KNOWN_PROVIDERS[id];
+    store.upsert({ name: id, displayName, baseUrl });
+    store.setKeychainRef(id, id + ':default');
+  }
+  return { db: client.db, requiresVerifiedPrice: () => false };
+}
 
 /** A manual timer and clock: `advance` runs what falls due, in order. */
 export function manualClock() {
@@ -172,6 +197,7 @@ export function stubProbes(
 export function doctorRig(
   options: { readonly settleMs?: number; readonly placement?: PopupPlacement } = {},
 ) {
+  const diagnostics = diagnosticFixture();
   const clock = manualClock();
   const notifications = createNotificationChannel({ schedule: clock.schedule });
   const history = createChordHistory();
@@ -208,7 +234,13 @@ export function doctorRig(
   ): PopupOpenResult =>
     openDoctorPopup({
       host: spying,
-      port: { scope, surface: 'home', resultKey: 'home', ...port },
+      port: {
+        scope,
+        surface: 'home',
+        resultKey: 'home',
+        diagnostics,
+        ...port,
+      },
       deep,
       origin: 'home',
       now: clock.now,

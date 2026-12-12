@@ -57,6 +57,7 @@ import {
   openAutoRisksReader,
   openAutoRisksWithdrawal,
 } from './auto-risks-settings.js';
+import { openCatalogSettings } from './catalog-settings-session.js';
 import { openHistoryMaintenance } from './history-maintenance-session.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -74,6 +75,7 @@ const SEARCH = { key: '/', verb: 'search' };
 const PATH = { key: 'f', verb: 'config file', short: 'file' };
 const RESET = { key: 'd', verb: 'reset', firstPressOnly: true } as const;
 const REFRESH = { key: 'r', verb: 'retry' };
+const SAFEGUARD_TABS = ['All', 'Auto', 'Confinement', 'Reviewer'] as const;
 const LOW_LIMIT =
   'Lower limits apply across repositories and can conflict with a repository setting.';
 const LOAD_ERROR: Extract<PopupContent, { kind: 'error' }> = {
@@ -218,6 +220,8 @@ export function openOperatorSettings(
     page: true,
   };
   const sectionSteps = new Map<SettingsSection, SectionSteps>();
+  let safeguardTab = 0;
+  const safeguardPositions = new Map<number, string>();
   const specs: PopupStep[] = [
     {
       name: 'Settings',
@@ -520,21 +524,16 @@ export function openOperatorSettings(
     );
   };
 
-  const safeguardRows = (): PopupListRow[] => {
+  const safeguardRows = (tab = 0): PopupListRow[] => {
+    const auto = port.autoRisks === undefined ? [] : [autoRisksRow(port.autoRisks, [SEARCH, PATH])];
+    if (tab === 1) return auto;
+    const reviewer = OPERATOR_SETTINGS.filter((row) => row.table === 'reviewer').map((row) =>
+      rowView(row),
+    );
+    if (tab === 3) return reviewer;
     const confinementState = confinement?.peek();
-    const rows: PopupListRow[] = [];
-    if (port.autoRisks !== undefined) rows.push(autoRisksRow(port.autoRisks, [SEARCH, PATH]));
-    rows.push(
-      {
-        id: 'confinement-heading',
-        label: 'Confinement',
-        section: true,
-        sectionStyle: 'divider',
-        enabled: false,
-      },
-      ...OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map((row) =>
-        rowView(row),
-      ),
+    const rows = OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map(
+      (row) => rowView(row),
     );
     const project = projectConfinement?.status();
     if (project !== undefined) {
@@ -586,7 +585,17 @@ export function openOperatorSettings(
           });
       }
     }
-    rows.push(
+    if (tab === 2) return rows;
+    return [
+      ...auto,
+      {
+        id: 'confinement-heading',
+        label: 'Confinement',
+        section: true,
+        sectionStyle: 'divider',
+        enabled: false,
+      },
+      ...rows,
       {
         id: 'reviewer-heading',
         label: 'Reviewer',
@@ -594,9 +603,8 @@ export function openOperatorSettings(
         sectionStyle: 'divider',
         enabled: false,
       },
-      ...OPERATOR_SETTINGS.filter((row) => row.table === 'reviewer').map((row) => rowView(row)),
-    );
-    return rows;
+      ...reviewer,
+    ];
   };
 
   const installReport = (): PopupContent => {
@@ -644,6 +652,16 @@ export function openOperatorSettings(
 
   const sectionView = (section: SettingsSection, initialRow?: string): PopupContent => {
     if (section === 'install') return installReport();
+    if (section === 'safeguards') {
+      const rows = safeguardRows(safeguardTab).map(explainUnavailableSetting);
+      return {
+        kind: 'list',
+        lead: result === undefined ? header : `${header} · ${result}`,
+        rows,
+        tabs: { labels: SAFEGUARD_TABS, selected: safeguardTab },
+        initialRow: initialRow ?? safeguardPositions.get(safeguardTab),
+      };
+    }
     if (section === 'maintenance')
       return {
         kind: 'list',
@@ -692,9 +710,21 @@ export function openOperatorSettings(
       rows:
         section === 'models'
           ? modelRows()
-          : section === 'safeguards'
-            ? safeguardRows().map(explainUnavailableSetting)
-            : OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) => rowView(row)),
+          : [
+              ...(section === 'catalog' && port.catalog !== undefined
+                ? [
+                    {
+                      id: 'signed-catalog',
+                      label: 'Signed catalog',
+                      detail: 'Status, changes and updates',
+                      enterVerb: 'open',
+                    },
+                  ]
+                : []),
+              ...OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) =>
+                rowView(row),
+              ),
+            ],
       initialRow,
     };
   };
@@ -725,7 +755,11 @@ export function openOperatorSettings(
         searchSections.set(id, id);
       }
       if (content.kind !== 'list') continue;
-      for (const row of content.rows) {
+      const searchable =
+        id === 'safeguards' && safeguardTab !== 0
+          ? safeguardRows().map(explainUnavailableSetting)
+          : content.rows;
+      for (const row of searchable) {
         if (row.section === true) continue;
         const unavailable = row.id.startsWith(UNAVAILABLE_SETTING_PREFIX);
         rows.push({
@@ -803,6 +837,14 @@ export function openOperatorSettings(
     const steps = [...sectionSteps.values()].find(({ section }) => section === id);
     if (steps === undefined) return;
     if (focus !== undefined) {
+      if (
+        steps.section === 'safeguards' &&
+        safeguardTab !== 0 &&
+        !safeguardRows(safeguardTab)
+          .map(explainUnavailableSetting)
+          .some(({ id }) => id === focus)
+      )
+        safeguardTab = 0;
       context.setContent(steps.list, { kind: 'loading', what: 'Opening section' });
       context.setContent(steps.list, sectionView(steps.section, focus));
     }
@@ -1163,6 +1205,8 @@ export function openOperatorSettings(
       return reviewerModelPicker({
         entries,
         provider,
+        endpointKind: models.endpointKind?.(provider),
+        reviewedRoute: models.currentDeployment?.() !== undefined,
         sessionModel,
         configured: String(configuredSetting(config(), row) ?? row.default),
         scope: models.scope,
@@ -1249,6 +1293,15 @@ export function openOperatorSettings(
       initialStep: initial,
     },
     {
+      switchList: (context, direction, selected) => {
+        const step = context.stepIndex();
+        if (step === undefined || step !== safeguardsList) return;
+        const next = safeguardTab + direction;
+        if (next < 0 || next >= SAFEGUARD_TABS.length) return;
+        if (selected !== undefined) safeguardPositions.set(safeguardTab, selected.id);
+        safeguardTab = next;
+        context.setContent(step, sectionView('safeguards'), [SEARCH, PATH]);
+      },
       enter: (context, selected, entry) => {
         const step = context.stepIndex();
         if (selected?.id.startsWith(UNAVAILABLE_SETTING_PREFIX) === true) {
@@ -1314,7 +1367,13 @@ export function openOperatorSettings(
             false,
           );
           context.armReviewedChord();
-        } else if (step === maintenance && selected?.id === 'restore') openRestore(context);
+        } else if (
+          step === sectionSteps.get('catalog')?.list &&
+          selected?.id === 'signed-catalog' &&
+          port.catalog !== undefined
+        )
+          openCatalogSettings(context, origin, port.catalog, request.port.workOwner);
+        else if (step === maintenance && selected?.id === 'restore') openRestore(context);
         else if (
           step === maintenance &&
           port.history !== undefined &&
@@ -1348,7 +1407,7 @@ export function openOperatorSettings(
           step === draft.steps.money
         ) {
           const text = entry.trim();
-          const dollars = /^[0-9]{1,10}(?:\.[0-9]{1,8})?$/u.test(text) ? Number(text) : Number.NaN;
+          const dollars = /^\d{1,10}(?:\.\d{1,8})?$/u.test(text) ? Number(text) : Number.NaN;
           const microcents = Math.round(dollars * 100_000_000);
           if (
             Number.isSafeInteger(microcents) &&
@@ -1433,6 +1492,8 @@ export function openOperatorSettings(
       control: (context, key, selected) => {
         const steps = [...sectionSteps.values()].find(({ list }) => list === context.stepIndex());
         if (key === SEARCH.key) {
+          if (steps?.section === 'safeguards' && selected !== undefined)
+            safeguardPositions.set(safeguardTab, selected.id);
           searchedFrom = context.stepIndex() ?? 0;
           context.goToStep(1);
         } else if (key === PATH.key) context.goToStep(steps?.path ?? 2);

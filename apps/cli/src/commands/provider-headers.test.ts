@@ -114,7 +114,9 @@ describe('ADR-0108 provider-header command projections', () => {
         try {
           assertTrustedLegacy(store);
           const requests: Request[] = [];
-          const fetch: FetchLike = (input, init) => {
+          const fetch: FetchLike = (input, init, work) => {
+            work?.assertChatDispatch?.();
+            work?.markChatDispatched?.();
             requests.push(new Request(input, init));
             return Promise.resolve(
               outcome === 'refusal'
@@ -122,6 +124,7 @@ describe('ADR-0108 provider-header command projections', () => {
                 : offlineOpenAiReply(KNOWN_PROVIDERS.openai.starterModel),
             );
           };
+          store.setKeychainRef('openai', 'openai:default');
           const deps = commandDeps(
             store,
             json,
@@ -130,10 +133,28 @@ describe('ADR-0108 provider-header command projections', () => {
           );
           if (outcome !== 'no-key')
             expect(deps.resolver.keyFor('openai')).toBe(SYNTHETIC_PROVIDER_KEY);
+          const options = {
+            ...deps,
+            diagnostics: { db: client.db, requiresVerifiedPrice: () => false },
+          };
+          const preview = captureIo();
+          const verify = outcome !== 'offline';
+          if (verify)
+            await runProviderCommand({ action: 'list', verify }, { ...options, io: preview.io });
+          expect(requests).toHaveLength(0);
+          const scope = /--authorize-checks (v2-[a-f0-9]+)/u.exec(preview.err())?.[1];
           expect(
-            await runProviderCommand({ action: 'list', verify: outcome !== 'offline' }, deps),
+            await runProviderCommand(
+              {
+                action: 'list',
+                verify,
+                ...(scope === undefined ? {} : { authorizeChecks: scope }),
+              },
+              options,
+            ),
           ).toBe(0);
-          expect(deps.capture.err()).toBe('');
+          if (scope === undefined) expect(deps.capture.err()).toBe('');
+          else expect(deps.capture.err()).toContain('potentially paid');
           const output = deps.capture.out();
           expect(output.trimEnd().split('\n')).toHaveLength(1);
           assertNoLegacy(output + deps.capture.err(), 'FS_CAUSAL_PROVIDER_HEADER_PUBLIC');
@@ -157,7 +178,8 @@ describe('ADR-0108 provider-header command projections', () => {
               verified,
             });
             if (outcome === 'refusal')
-              expect(record['verifyDetail']).toBe('key test failed — 400 offline refusal');
+              expect(record['verifyDetail']).toContain('The request may have run');
+            else if (outcome === 'success') expect(record['verifyDetail']).toContain('key works');
             else expect(record['verifyDetail']).toBe(outcome === 'no-key' ? 'no key' : null);
           } else {
             const status =
@@ -167,8 +189,8 @@ describe('ADR-0108 provider-header command projections', () => {
                   ? 'verified'
                   : outcome === 'no-key'
                     ? 'no key'
-                    : 'failed — key test failed — 400 offline refusal';
-            expect(output).toBe(`openai\t${BASE_URL}\t[${status}]\n`);
+                    : 'failed — The request may have run';
+            expect(output).toContain(`openai\t${BASE_URL}\t[${status}`);
           }
           expect(requests).toHaveLength(outcome === 'success' || outcome === 'refusal' ? 1 : 0);
           for (const request of requests) {

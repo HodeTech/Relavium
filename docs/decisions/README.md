@@ -107,7 +107,7 @@ flowchart TD
 | 0061 | [CLI chat input-layer file-injection (`@`-mention) and shell-escape (`!`-shell) security model](0061-cli-input-layer-file-injection-and-shell-escape.md) | Accepted | 2026-07-03 |
 | 0062 | [Context compaction — append-only conversation summarization and the CLI history commands (`/clear` · `/trim` · `/compact`)](0062-context-compaction-and-cli-history-commands.md) | Accepted | 2026-07-04 |
 | 0063 | [CLI config-write contract — the first on-disk config writer, the global `[preferences].default_model` target, and the `resolveChat` global fallback](0063-cli-config-write-contract.md) | Accepted | 2026-07-05 |
-| 0064 | [Live model catalog — the `listModels?` seam capability, the `kind` protocol abstraction, the `model_catalog` live cache, the refresh lifecycle, and the static/live merge](0064-live-model-catalog.md) | Accepted | 2026-07-05 |
+| 0064 | [Live model catalog — the `listModels?` seam capability, the `kind` protocol abstraction, the `model_catalog` live cache, the refresh lifecycle, and the static/live merge](0064-live-model-catalog.md) | Accepted, amended by 0213 | 2026-07-05 |
 | 0065 | [Provider economics and extensibility — user-supplied pricing, the cost-path pricing-injection seam, pricing-reference capture, and custom OpenAI-compatible endpoints](0065-provider-economics-and-extensibility.md) | Accepted | 2026-07-05 |
 | 0066 | [Normalized reasoning-effort control — a provider-agnostic tier, per-adapter native mapping, and a per-model capability](0066-normalized-reasoning-effort-control.md) | Accepted | 2026-07-06 |
 | 0067 | [Node supported-floor `>=22` and re-affirmed `better-sqlite3` (supersedes ADR-0021)](0067-node-supported-floor-22-reaffirm-better-sqlite3.md) | Accepted | 2026-07-09 |
@@ -189,7 +189,7 @@ flowchart TD
 | 0143 | [A wide table keeps its grid, with each cell wrapped inside its column; records are the last resort](0143-a-wide-table-keeps-its-grid-and-records-are-the-last-resort.md) | Accepted | 2026-11-23 |
 | 0144 | [Fenced code is highlighted by an in-house lexical scanner](0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md) | Accepted | 2026-11-23 |
 | 0145 | [The CLI has one surface language: who started it decides the surface, one `Esc` grammar, one glyph table, and a registry that orders the palette](0145-the-cli-has-one-surface-language.md) | Accepted | 2026-11-24 |
-| 0146 | [The Home and the chat share one calm layout, and the first run has no dead end](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) | Accepted | 2026-11-24 |
+| 0146 | [The Home and the chat share one calm layout, and the first run has no dead end](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) | Accepted, first-run check superseded at cutover by [0212](0212-preserve-operator-intent-across-provider-refreshes.md) | 2026-11-24 |
 | 0147 | [A system-started question is a sheet with one frame and a wait clock that no guard reads](0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md) | Accepted | 2026-11-24 |
 | 0148 | [A report, setting or flow the user starts is a centred popup, closed by `Esc` and leaving nothing behind](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) | Accepted | 2026-11-24 |
 | 0149 | [The model request has a labelled context region, projected by the engine once a turn and never stored](0149-the-model-request-has-a-labelled-context-region.md) | Accepted | 2026-11-29 |
@@ -229,18 +229,18 @@ flowchart TD
 | 0183 | [macOS command qualification requires complete workload custody](0183-macos-command-qualification-requires-complete-workload-custody.md) | Accepted, amended by 0185 | 2026-12-04 |
 | 0184 | [Enable the first managed Node confinement profiles](0184-enable-the-first-managed-node-confinement-profiles.md) | Accepted | 2026-12-04 |
 | 0185 | [Confine eligible commands from the current project](0185-confine-eligible-commands-from-the-current-project.md) | Accepted, amended by 0189 | 2026-12-04 |
-| 0186 | [Provider identities resolve to approved routes](0186-provider-identities-resolve-to-approved-routes.md) | Proposed | 2026-12-04 |
+| 0186 | [Provider identities resolve to approved routes](0186-provider-identities-resolve-to-approved-routes.md) | Accepted | 2026-12-04 |
 | 0187 | [The model catalog is separately published and verified](0187-model-catalog-is-independently-published-and-verified.md) | Accepted | 2026-12-04 |
-| 0188 | [Model spend uses the approved route and records its basis](0188-model-spend-uses-the-approved-route-and-records-its-basis.md) | Proposed | 2026-12-04 |
+| 0188 | [Model spend uses the approved route and records its basis](0188-model-spend-uses-the-approved-route-and-records-its-basis.md) | Accepted, amended by [0208](0208-provider-account-limits-govern-uncapped-byok.md) | 2026-12-04 |
 | 0189 | [Enable the first current-project Node confinement profile](0189-enable-the-first-current-project-node-confinement-profile.md) | Accepted | 2026-12-04 |
 | 0190 | [Skills use the slash picker and reviewed imports](0190-skills-use-the-slash-picker-and-reviewed-imports.md) | Accepted | 2026-12-04 |
 | 0191 | [Settings controls automatic context compaction](0191-settings-controls-automatic-context-compaction.md) | Accepted | 2026-12-04 |
 | 0192 | [Skill imports can complete existing folders](0192-skill-imports-can-complete-existing-folders.md) | Accepted | 2026-12-04 |
-| 0193 | [MCP registration and default-agent authority are separate](0193-mcp-registration-and-default-agent-authority-are-separate.md) | Proposed | 2026-12-05 |
+| 0193 | [MCP registration and default-agent authority are separate](0193-mcp-registration-and-default-agent-authority-are-separate.md) | Accepted | 2026-12-05 |
 | 0194 | [Chat authoring prepares private run artifacts and an explicit library](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) | Accepted, amended by 0196, 0197 | 2026-12-05 |
 | 0195 | [Workflow resume retains the admitted execution contract](0195-workflow-resume-retains-the-admitted-catalog-contract.md) | Accepted, amended by 0196 | 2026-12-05 |
 | 0196 | [Qualify marked workflow admission by run profile](0196-qualify-marked-workflow-admission-by-run-profile.md) | Accepted | 2026-12-05 |
-| 0197 | [Explicit chat drafting does not need a choice popup](0197-explicit-chat-drafting-does-not-need-a-choice-popup.md) | Accepted, amended by 0198 | 2026-12-05 |
+| 0197 | [Explicit chat drafting does not need a choice popup](0197-explicit-chat-drafting-does-not-need-a-choice-popup.md) | Accepted, amended by 0198 and 0209 | 2026-12-05 |
 | 0198 | [Reviewed text drafts can be tested with supplied samples](0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md) | Accepted | 2026-12-05 |
 | 0199 | [Chat can request bounded independent text perspectives](0199-chat-can-request-bounded-independent-text-perspectives.md) | Accepted | 2026-12-05 |
 | 0200 | [Chat delegation runs on independent read-only child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) | Accepted; amends the single-activity clause of 0194 | 2026-12-05 |
@@ -250,6 +250,14 @@ flowchart TD
 | 0204 | [A model-authored workflow runs inline read-only, or as a saved run the person confirms](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md) | Accepted | 2026-12-06 |
 | 0205 | [Relavium ships a product-owned built-in skill library](0205-relavium-ships-a-product-owned-built-in-skill-library.md) | Accepted; amends 0152 | 2026-12-06 |
 | 0206 | [Node 22 compatibility is verified in two tiers](0206-node-22-compatibility-is-verified-in-two-tiers.md) | Accepted | 2026-12-06 |
+| 0207 | [Personal chats can use a bounded provider allowance](0207-personal-chats-can-use-a-bounded-provider-allowance.md) | Withdrawn in favor of [0208](0208-provider-account-limits-govern-uncapped-byok.md) | 2026-12-07 |
+| 0208 | [Provider account limits govern uncapped BYOK](0208-provider-account-limits-govern-uncapped-byok.md) | Accepted | 2026-12-07 |
+| 0209 | [Chat drafting can use a qualified catalog connection](0209-chat-drafting-can-use-a-qualified-catalog-connection.md) | Accepted; amends 0197 | 2026-12-08 |
+| 0210 | [Bind each plan entry to its selected deployment](0210-bind-each-plan-entry-to-its-selected-deployment.md) | Accepted | 2026-12-12 |
+| 0211 | [Send once and recover by operation outcome](0211-send-once-and-recover-by-operation-outcome.md) | Accepted | 2026-12-12 |
+| 0212 | [Preserve operator intent across provider refreshes](0212-preserve-operator-intent-across-provider-refreshes.md) | Accepted | 2026-12-12 |
+| 0213 | [Validate native model pages before publication](0213-validate-native-model-pages-before-publication.md) | Accepted, amends 0064 | 2026-12-12 |
+| 0214 | [Delegated attempts use the root chat ledger](0214-delegated-attempts-use-the-root-chat-ledger.md) | Accepted, amends 0200 and 0202 | 2026-12-12 |
 
 ## Creating a new ADR
 

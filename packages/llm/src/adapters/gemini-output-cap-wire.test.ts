@@ -63,6 +63,38 @@ async function call(
   }
 }
 
+describe('loading the native transport at first use', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('checks cancellation after loading, before the dispatch acknowledgement', async () => {
+    const bodies = captureHttp('generate');
+    const controller = new AbortController();
+    const started = vi.fn();
+    const work = createGeminiAdapter().generate(
+      { model, messages, signal: controller.signal },
+      'offline',
+      { nativeInvocationStarted: started, retainWork: (factory) => factory() },
+    );
+    controller.abort();
+    await expect(work).rejects.toMatchObject({ llmError: { kind: 'cancelled' } });
+    expect(started).not.toHaveBeenCalled();
+    expect(bodies).toEqual([]);
+  });
+
+  it('checks the same account before media submission after the import', async () => {
+    const bodies = captureHttp('generate');
+    let current = true;
+    const adapter: LlmProvider = { ...createGeminiAdapter(), credentialCurrent: () => current };
+    const work = adapter.generateMedia?.(
+      { model: 'imagen', prompt: 'test', modality: 'image' },
+      'offline',
+    );
+    current = false;
+    await expect(work).rejects.toMatchObject({ llmError: { kind: 'auth' } });
+    expect(bodies).toEqual([]);
+  });
+});
+
 describe('Gemini output reservation through actual SDK HTTP JSON (ADR-0101)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();

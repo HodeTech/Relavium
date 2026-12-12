@@ -5,11 +5,18 @@ import {
   type MediaSurface,
   type ModelCatalogSource,
 } from '@relavium/shared';
-import { and, asc, eq, isNull, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
-import { modelCatalog, type ModelCatalogRow, type NewModelCatalogRow } from './schema.js';
+import {
+  llmProviders,
+  modelCatalog,
+  nativeKeychainDiscovery,
+  nativeKeychainModels,
+  type ModelCatalogRow,
+  type NewModelCatalogRow,
+} from './schema.js';
 
 /**
  * Model-catalog reader (workstream **2.S**, ADR-0045 §1 / ADR-0044 §2-3) — the host source for the two
@@ -175,6 +182,22 @@ export interface ModelCatalogStoreDeps {
 }
 
 export interface ModelCatalogStore {
+  /** Allocate before egress. Only a current, published native keychain binding can publish. */
+  startKeychainDiscovery: (providerId: string, revision: number) => number | undefined;
+  publishKeychainDiscovery: (
+    providerId: string,
+    revision: number,
+    start: number,
+    rows: readonly ModelCatalogLiveModel[],
+    now: number,
+  ) => ReplaceProviderModelsResult | undefined;
+  keychainCheckedAt: (providerId: string, revision: number) => number | undefined;
+  /** Last completed check, including empty lists and positive IDs with independent pricing rows. */
+  keychainInventories: (
+    bindings: ReadonlyMap<string, number>,
+  ) => ReadonlyMap<string, { readonly checkedAt: number; readonly ids: ReadonlySet<string> }>;
+  /** Preserve pricing and seeds. Read only positive observations from the selected keychain bindings. */
+  listForBindings: (bindings: ReadonlyMap<string, number>) => ModelCatalogListing[];
   /** The `AgentRunnerDeps.resolveMediaSurface` projection: a model's media-output surface, or `undefined` when
    *  the model is not in the catalog (the host then defaults to `'chat'` — the safe inline path, never generative). */
   resolveMediaSurface: (modelId: string, providerId?: string) => MediaSurface | undefined;
@@ -211,6 +234,8 @@ export interface ModelCatalogStore {
    * Returns `false` when there was no active user row to clear (an honest no-op, never a lie).
    */
   clearUserPricing: (modelId: string, providerId: string) => boolean;
+  /** Retry a complete registration check and live-list write as one immediate local transaction. */
+  withRefreshWrite: <T>(write: () => T) => T;
   /**
    * Bulk live-upsert for one provider's discovered models ([ADR-0064] §5), in ONE transaction: each `rows` entry
    * is upserted as `source='live'` with `lastRefreshedAt=now` (reusing the existing (provider, model) row id so
@@ -370,6 +395,24 @@ function tokenRatesStatedPatch(input: ModelCatalogUpsert): { tokenRatesStated?: 
 
 /** Wire a {@link ModelCatalogStore} over a `@relavium/db` connection. */
 export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): ModelCatalogStore {
+  const currentBinding = (id: string, revision: number) =>
+    Number.isSafeInteger(revision) &&
+    revision > 0 &&
+    db
+      .select({ id: llmProviders.id })
+      .from(llmProviders)
+      .where(
+        and(
+          eq(llmProviders.id, id),
+          eq(llmProviders.nativeBindingRevision, revision),
+          eq(llmProviders.nativeBindingPending, false),
+          isNull(llmProviders.deletedAt),
+          eq(llmProviders.isActive, true),
+          sql`${llmProviders.apiKeyKeychainRef} = ${llmProviders.name} || ':default'`,
+        ),
+      )
+      .get() !== undefined;
+  const order = nativeKeychainDiscovery;
   // The authoritative active, non-deleted row for a (non-unique-alone) model id — `model_catalog` is unique on
   // (provider, model), so a model offered by two providers yields more than one active row. A SOURCE-RANK
   // tiebreaker orders FIRST: a `source='live'` row (rank 1) always loses to a non-live `source='static'`/
@@ -663,6 +706,23 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
         .all()
         .map(toListing),
 
+    listForBindings: (bindings) =>
+      db
+        .select({ row: modelCatalog, revision: order.bindingRevision, checked: order.checkedAt })
+        .from(modelCatalog)
+        .leftJoin(order, eq(order.providerId, modelCatalog.providerId))
+        .where(and(eq(modelCatalog.isActive, true), isNull(modelCatalog.deletedAt)))
+        .orderBy(asc(modelCatalog.modelId), asc(modelCatalog.id))
+        .all()
+        .filter(
+          ({ row, revision, checked }) =>
+            row.source !== 'live' ||
+            (checked !== null &&
+              checked === row.lastRefreshedAt &&
+              revision === bindings.get(row.providerId)),
+        )
+        .map(({ row }) => toListing(row)),
+
     listAll: () =>
       db
         .select()
@@ -720,6 +780,95 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
           .run();
         return result.changes > 0;
       }),
+
+    withRefreshWrite: (write) =>
+      withBusyRetry(() => db.transaction(write, { behavior: 'immediate' })),
+
+    startKeychainDiscovery: (providerId, revision) =>
+      withBusyRetry(() =>
+        db.transaction(
+          () => {
+            if (!currentBinding(providerId, revision)) return undefined;
+            return db
+              .insert(order)
+              .values({ providerId, bindingRevision: revision, lastStarted: 1, lastComplete: 0 })
+              .onConflictDoUpdate({
+                target: order.providerId,
+                set: { bindingRevision: revision, lastStarted: sql`${order.lastStarted} + 1` },
+              })
+              .returning({ start: order.lastStarted })
+              .get().start;
+          },
+          { behavior: 'immediate' },
+        ),
+      ),
+
+    publishKeychainDiscovery: (providerId, revision, start, rows, now) =>
+      withBusyRetry(() =>
+        db.transaction(
+          () => {
+            if (!Number.isSafeInteger(start) || start <= 0 || !currentBinding(providerId, revision))
+              return undefined;
+            const state = db.select().from(order).where(eq(order.providerId, providerId)).get();
+            if (
+              state?.bindingRevision !== revision ||
+              start > state.lastStarted ||
+              start <= state.lastComplete
+            )
+              return undefined;
+            // An older successful list may still improve the inventory after a newer failure.
+            // A newer completed list, including an empty one, always wins.
+            const tally = replaceProviderModelsTxn(providerId, rows, now);
+            // Live rows cannot replace operator prices. Keep the positive IDs separately
+            // so a priced ID and an empty list survive reopening with the same binding.
+            db.delete(nativeKeychainModels)
+              .where(eq(nativeKeychainModels.providerId, providerId))
+              .run();
+            const ids = [...new Set(rows.map((row) => row.modelId))];
+            for (let offset = 0; offset < ids.length; offset += 128) {
+              db.insert(nativeKeychainModels)
+                .values(ids.slice(offset, offset + 128).map((modelId) => ({ providerId, modelId })))
+                .run();
+            }
+            db.update(order)
+              .set({ lastComplete: start, checkedAt: now })
+              .where(eq(order.providerId, providerId))
+              .run();
+            return tally;
+          },
+          { behavior: 'immediate' },
+        ),
+      ),
+
+    keychainInventories: (bindings) => {
+      const inventories = new Map<string, { checkedAt: number; ids: Set<string> }>();
+      if (bindings.size === 0) return inventories;
+      const rows = db
+        .select({
+          id: order.providerId,
+          revision: order.bindingRevision,
+          checkedAt: order.checkedAt,
+          modelId: nativeKeychainModels.modelId,
+        })
+        .from(order)
+        .leftJoin(nativeKeychainModels, eq(nativeKeychainModels.providerId, order.providerId))
+        .where(inArray(order.providerId, [...bindings.keys()]))
+        .all();
+      for (const { id, revision, checkedAt, modelId } of rows) {
+        if (checkedAt === null || bindings.get(id) !== revision) continue;
+        const entry = inventories.get(id) ?? { checkedAt, ids: new Set<string>() };
+        if (modelId !== null) entry.ids.add(modelId);
+        inventories.set(id, entry);
+      }
+      return inventories;
+    },
+
+    keychainCheckedAt: (providerId, revision) =>
+      db
+        .select({ at: order.checkedAt })
+        .from(order)
+        .where(and(eq(order.providerId, providerId), eq(order.bindingRevision, revision)))
+        .get()?.at ?? undefined,
 
     replaceProviderModels: (providerId, rows, now) =>
       // `BEGIN IMMEDIATE` — this reads existing rows then writes, so a DEFERRED begin would hit the read→write

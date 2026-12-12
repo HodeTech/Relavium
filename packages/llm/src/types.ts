@@ -1,3 +1,4 @@
+import type { ProviderProtocol } from '@relavium/shared/provider-definition';
 import type { JSONSchema7 } from 'json-schema';
 import { z } from 'zod';
 
@@ -5,7 +6,8 @@ import {
   containsInlineMediaBytes,
   ContentPartSchema,
   DurableMediaPartSchema,
-  LLM_PROVIDERS,
+  BuiltInProviderSchema,
+  ProviderSchema,
   MEDIA_BILLED_MODALITIES,
   MEDIA_SURFACES,
   REASONING_EFFORTS,
@@ -18,7 +20,7 @@ import {
   StopReasonSchema,
   UsageEvidenceSchema,
 } from '@relavium/shared';
-import type { AbortSignalLike, LlmProviderId } from '@relavium/shared';
+import type { AbortSignalLike, BuiltInLlmProviderId, LlmProviderId } from '@relavium/shared';
 import { isPreparedOutputCapPlan, type PreparedOutputCapPlan } from './output-cap.js';
 import { PromptCacheHintSchema } from './request-cache.js';
 
@@ -39,8 +41,11 @@ import { PromptCacheHintSchema } from './request-cache.js';
 /** Non-empty string — `@relavium/shared` keeps its Zod primitives internal, so the seam owns one. */
 const nonEmptyString = z.string().min(1);
 
-/** The seam's closed provider-id set (`LLM_PROVIDERS`; additive per ADR-0011). */
-export const ProviderIdSchema = z.enum(LLM_PROVIDERS);
+export const BuiltInProviderIdSchema = BuiltInProviderSchema;
+export type BuiltInProviderId = BuiltInLlmProviderId;
+
+/** The seam accepts validated identities. Only the host installs a route for one. */
+export const ProviderIdSchema = ProviderSchema;
 export type ProviderId = LlmProviderId;
 
 /**
@@ -557,6 +562,8 @@ export interface LlmInvocationOptions {
  */
 export interface LlmProvider {
   readonly id: ProviderId;
+  /** Exact clip duration sent when a video request omits it. Leave absent for service-selected defaults. */
+  readonly defaultVideoDurationSeconds?: number;
   /**
    * True when this adapter targets a NON-official `base_url` (`CR-51` review).
    *
@@ -571,6 +578,14 @@ export interface LlmProvider {
    * must never withhold a capability a model actually has.
    */
   readonly customEndpoint?: boolean;
+  /** Exact official target verified by the adapter. Absence conveys no protocol evidence. */
+  readonly officialProtocol?: ProviderProtocol;
+  /** Opaque, non-secret quota/continuation scope. Never sent to a provider or written to history. */
+  readonly attemptBinding?: string;
+  /** Native host recheck at the last synchronous dispatch boundary. No key is retained by the chain. */
+  readonly credentialCurrent?: (key: string, lifetime?: object) => boolean;
+  /** Check an already observed recipient before accepting queued input. Cannot establish a new binding. */
+  readonly recipientCurrent?: (lifetime: object) => boolean;
   generate(req: LlmRequest, key: string, options?: LlmInvocationOptions): Promise<LlmResult>;
   stream(req: LlmRequest, key: string, options?: LlmInvocationOptions): AsyncIterable<StreamChunk>;
   readonly supports: CapabilityFlags;

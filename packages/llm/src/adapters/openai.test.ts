@@ -1,6 +1,6 @@
 import { knownUsage } from '../conformance/usage-test.js';
 import { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from 'openai';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AbortSignalLike, ReasoningEffort } from '@relavium/shared';
 
@@ -20,7 +20,6 @@ import {
 } from '../types.js';
 import { encodeMediaJobId } from './shared.js';
 import {
-  clearLearnedParamRejections,
   createOpenAiAdapter,
   deepseekAdapter,
   mapContent,
@@ -30,10 +29,6 @@ import {
   openaiErrorToLlmError,
   outputAudioMime,
 } from './openai.js';
-
-// The learned param-rejections are module state on the OpenAI adapter — reset after EVERY test so a rejection
-// one test teaches (e.g. via `createOpenAiAdapter`) never leaks into another that reuses the same (endpoint, model).
-afterEach(clearLearnedParamRejections);
 
 /** Call the adapter's optional `generateMedia` via `?.()` — a call (binds `this`), never an extraction, so the
  *  unbound-method lint stays happy; the `??` branch asserts the method is implemented. */
@@ -161,7 +156,17 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
   afterEach(clearCatalogRefresh);
   const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'selam' }] }];
 
-  it('STRIPS reasoning_effort and retries on a 400 naming it, then LEARNS it so later turns skip it up front', async () => {
+  it('keeps an explicit DeepSeek grade when the serving API refuses the parameter', async () => {
+    const fetch = vi.fn(() => Promise.resolve(badParamResponse('reasoning_effort')));
+    const adapter = createOpenAiAdapter({ providerId: 'deepseek', fetch, maxRetries: 0 });
+    const request = { model: 'deepseek-flash', messages, reasoningEffort: 'low' as const };
+    await expect(adapter.generate(request, 'k')).rejects.toBeInstanceOf(LlmProviderError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await collect(adapter.stream(request, 'k'))).at(-1)?.type).toBe('error');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('STRIPS reasoning_effort and retries on a 400 naming it, keeps authored controls on later turns', async () => {
     // The catalog CLAIMS `luna` accepts `high` (models.dev), but the live API 400s on it — the exact gpt-5.6-luna case.
     installCatalogRefresh({
       luna: catModel({ modelId: 'luna', reasoning: { effortValues: ['low', 'high'] } }),
@@ -171,7 +176,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
       fetch: (_input, init) => {
         const body = parseJsonBody(init);
         bodies.push(body);
-        // A request carrying reasoning_effort 400s; the stripped retry (and every learned later turn) succeeds.
+        // A request carrying reasoning_effort 400s; the stripped retry succeeds.
         return Promise.resolve(
           body['reasoning_effort'] === undefined
             ? okResponse()
@@ -186,17 +191,17 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     expect(bodies[0]?.['reasoning_effort']).toBe('high'); // first attempt carried it
     expect(bodies[1]).not.toHaveProperty('reasoning_effort'); // the retry dropped it
 
-    // Turn 2 on the SAME model: reasoning_effort is withheld UP FRONT (learned) — one call, no 400, no retry.
-    await oai.generate({ model: 'luna', messages, reasoningEffort: 'high' }, 'k');
-    expect(bodies).toHaveLength(3); // exactly one more fetch, not two
-    expect(bodies[2]).not.toHaveProperty('reasoning_effort');
+    await oai.generate({ model: 'luna', messages, reasoningEffort: 'high' }, 'another-key');
+    expect(bodies).toHaveLength(4);
+    expect(bodies[2]?.['reasoning_effort']).toBe('high');
+    expect(bodies[3]).not.toHaveProperty('reasoning_effort');
 
     // A fixed auxiliary call keeps its authored control and makes only one native attempt.
     await expect(
       oai.generate({ model: 'luna', messages, reasoningEffort: 'high', exactOneShot: true }, 'k'),
     ).rejects.toBeInstanceOf(LlmProviderError);
-    expect(bodies).toHaveLength(4);
-    expect(bodies[3]?.['reasoning_effort']).toBe('high');
+    expect(bodies).toHaveLength(5);
+    expect(bodies[4]?.['reasoning_effort']).toBe('high');
   });
 
   it('a 400 blaming a NON-droppable param (e.g. model) is NOT retried — it surfaces as a real error', async () => {
@@ -232,6 +237,136 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     // Self-healed: the create 400 was stripped-and-retried, so the stream yields content, NOT an error chunk.
     expect(chunks.some((c) => c.type === 'error')).toBe(false);
     expect(chunks.some((c) => c.type === 'stop')).toBe(true);
+  });
+
+  it('does not retry a control that was absent or remove explicit off from a sibling stream', async () => {
+    const efforts: unknown[] = [];
+    const adapter = createOpenAiAdapter({
+      fetch: (_input, init) => {
+        const effort = parseJsonBody(init)['reasoning_effort'];
+        efforts.push(effort);
+        return Promise.resolve(
+          effort === 'none'
+            ? sse([dchunk({ content: 'ok' }, 'stop')])
+            : badParamResponse('reasoning_effort'),
+        );
+      },
+    });
+    const request: LlmRequest = {
+      model: 'gpt-5.6-terra',
+      messages,
+      tools: [
+        {
+          name: 'read_fixture',
+          description: 'Read a synthetic fixture.',
+          parameters: { type: 'object' },
+        },
+      ],
+    };
+    // Only the parent set off. The worker's 400 names a field absent from its wire body.
+    expect((await collect(adapter.stream(request, 'k'))).at(-1)?.type).toBe('error');
+    expect(efforts).toEqual([undefined]);
+    // A separately rejected wire value also cannot teach the adapter to omit an accepted off value.
+    expect(
+      (await collect(adapter.stream({ ...request, reasoningEffort: 'max' }, 'k'))).at(-1)?.type,
+    ).toBe('error');
+    expect(efforts).toEqual([undefined, 'max', undefined]);
+    expect(
+      (await collect(adapter.stream({ ...request, reasoningEffort: 'off' }, 'k'))).at(-1)?.type,
+    ).toBe('stop');
+    expect(efforts).toEqual([undefined, 'max', undefined, 'none']);
+  });
+
+  it.each([undefined, 'off', 'medium'] as const)(
+    'refuses official Terra tool calls locally with effort %s',
+    async (effort) => {
+      const fetch = vi.fn(() => Promise.resolve(sse([dchunk({ content: 'ok' }, 'stop')])));
+      const adapter = createOpenAiAdapter({ baseURL: 'https://api.openai.com/v1/', fetch });
+      const req: LlmRequest = {
+        model: 'gpt-6.1-terra',
+        messages,
+        tools: [{ name: 'read_fixture', parameters: { type: 'object' } }],
+        ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      };
+      await expect(adapter.generate(req, 'k')).rejects.toThrow(/Responses/);
+      expect(() => adapter.stream(req, 'k')).toThrow(/Responses/);
+      expect(fetch).not.toHaveBeenCalled();
+      await collect(adapter.stream({ ...req, tools: [] }, 'k'));
+      expect(fetch).toHaveBeenCalledTimes(1);
+      for (const baseURL of ['https://gateway.example.org/v1', 'https://api.openai.com/custom']) {
+        const custom = createOpenAiAdapter({ baseURL, fetch });
+        expect((await collect(custom.stream(req, 'k'))).at(-1)?.type).toBe('stop');
+      }
+      expect(
+        (await collect(adapter.stream({ ...req, model: 'gpt-5.6-terra' }, 'k'))).at(-1)?.type,
+      ).toBe('stop');
+      expect(fetch).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  it('checks native function definitions with the same precedence as the final body', async () => {
+    const fetch = vi.fn(() => Promise.resolve(sse([dchunk({ content: 'ok' }, 'stop')])));
+    const adapter = createOpenAiAdapter({ fetch });
+    const fn = { name: 'read_fixture', parameters: { type: 'object' } };
+    const tools = [{ type: 'function', function: fn }];
+    const model = 'gpt-6.1-terra';
+    for (const req of [
+      { model, messages, providerOptions: { tools } },
+      { model, messages, providerOptions: { functions: [fn] } },
+      { model, messages, tools: [], providerOptions: { functions: [fn] } },
+    ]) {
+      await expect(adapter.generate(req, 'k')).rejects.toThrow(/Responses/);
+      expect(() => adapter.stream(req, 'k')).toThrow(/Responses/);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    for (const req of [
+      { model, messages, tools: [], providerOptions: { tools } },
+      { model, messages, providerOptions: { tools: [], functions: [] } },
+    ]) {
+      expect((await collect(adapter.stream(req, 'k'))).at(-1)?.type).toBe('stop');
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the chosen effort after a tools conflict on official Chat Completions', async () => {
+    const efforts: unknown[] = [];
+    const adapter = createOpenAiAdapter({
+      fetch: (_input, init) => {
+        const effort = parseJsonBody(init)['reasoning_effort'];
+        efforts.push(effort);
+        if (effort === 'none') return Promise.resolve(sse([dchunk({ content: 'ok' }, 'stop')]));
+        return Promise.resolve(
+          Response.json(
+            {
+              error: {
+                message:
+                  "Function tools with reasoning_effort are not supported for gpt-5.6-terra in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
+                type: 'invalid_request_error',
+                param: 'reasoning_effort',
+              },
+            },
+            { status: 400 },
+          ),
+        );
+      },
+    });
+    const request: LlmRequest = {
+      model: 'gpt-5.6-terra',
+      messages,
+      tools: [{ name: 'read_fixture', parameters: { type: 'object' } }],
+      reasoningEffort: 'medium',
+    };
+    for (const sent of [1, 2]) {
+      expect((await collect(adapter.stream(request, 'k'))).at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'chat_tools_reasoning_conflict', retryable: false, status: 400 },
+      });
+      expect(efforts).toHaveLength(sent);
+    }
+    expect(
+      (await collect(adapter.stream({ ...request, reasoningEffort: 'off' }, 'k'))).at(-1)?.type,
+    ).toBe('stop');
+    expect(efforts).toEqual(['medium', 'medium', 'none']);
   });
 
   it('STRIPS temperature on a 400 naming it (another droppable tuning param)', async () => {
@@ -300,7 +435,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     // A REGRESSION found by review. The retry guard used to consult the MODULE-WIDE learned set, which is also
     // written by the in-flight sibling: two turns fired together both send the param, both 400, the first learns
     // it — and the second then reads "already learned" and THROWS the very validation error the self-heal exists
-    // to prevent. Bounding the loop is per-INVOCATION work; learning stays global.
+    // to prevent. Bounding the loop is per-INVOCATION work.
     installCatalogRefresh({
       racer: catModel({ modelId: 'racer', reasoning: { effortValues: ['high'] } }),
     });
@@ -323,17 +458,16 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     expect(a).toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
     expect(b).toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
 
-    // …and the per-invocation bound did NOT cost us the global learning: a later turn skips the param up front.
-    // Without this, gutting `learnParamRejection` entirely would still pass the two assertions above.
     const before = bodies.length;
     await turn();
-    expect(bodies.length - before).toBe(1); // one call, no 400, no retry
+    expect(bodies.length - before).toBe(2);
+    expect(bodies[before]?.['reasoning_effort']).toBe('high');
     expect(bodies.at(-1)).not.toHaveProperty('reasoning_effort');
   });
 
-  it('a rejection learned on ONE custom gateway does not mute the param on ANOTHER — the key carries the host', async () => {
+  it('a rejection learned on ONE custom gateway does not mute the param on ANOTHER', async () => {
     // `EndpointKind` collapses every custom `base_url` to `'custom'`, so keying on it alone let one gateway's 400
-    // silently strip the param on an unrelated gateway serving the same model id. The scope carries the host.
+    // silently strip the param on an unrelated gateway serving the same model id.
     installCatalogRefresh({
       shared: catModel({ modelId: 'shared', reasoning: { effortValues: ['high'] } }),
     });
@@ -389,14 +523,15 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
       },
       'k',
     );
-    expect(bodies).toHaveLength(3); // one call, no 400, no retry
-    expect(bodies[2]).not.toHaveProperty('reasoning_effort');
+    expect(bodies).toHaveLength(4);
+    expect(bodies[2]?.['reasoning_effort']).toBe('high');
+    expect(bodies[3]).not.toHaveProperty('reasoning_effort');
 
     // …and an override of a DROPPABLE param that was never rejected ON THIS MODEL still wins, so this is a filter
     // and not a mute button. `temperature` is deliberate: a non-droppable key (`top_p`) would pass this assertion
     // even if the `hasLearnedRejection` guard were deleted outright, pinning nothing.
     await oai.generate({ model: 'picky', messages, providerOptions: { temperature: 0.9 } }, 'k');
-    expect(bodies[3]?.['temperature']).toBe(0.9);
+    expect(bodies[4]?.['temperature']).toBe(0.9);
   });
 });
 
@@ -928,9 +1063,7 @@ describe('OpenAI-compatible adapter', () => {
     await oai.generate({ model: 'gpt-5.6', messages: base.messages, reasoningEffort: 'high' }, 'k');
     expect(sent['reasoning_effort']).toBe('high'); // the intermediate tiers are unchanged
 
-    // DeepSeek (the other id this shared adapter serves) controls thinking via a `thinking` OBJECT, not the OpenAI
-    // `reasoning_effort` key (ADR-0066): off→disabled; DeepSeek has only two graded levels, so low/medium/high→high
-    // and max→max; unset ⇒ omitted.
+    // DeepSeek uses top-level grades and a separate documented mode switch.
     let dsSent: Record<string, unknown> = {};
     const ds = createOpenAiAdapter({
       providerId: 'deepseek',
@@ -945,14 +1078,25 @@ describe('OpenAI-compatible adapter', () => {
       ...(effort === undefined ? {} : { reasoningEffort: effort }),
     });
     await ds.generate(dsReq('high'), 'k');
-    expect('reasoning_effort' in dsSent).toBe(false); // never the OpenAI key
-    expect(dsSent['thinking']).toEqual({ type: 'enabled', reasoning_effort: 'high' });
+    expect(dsSent['reasoning_effort']).toBe('high');
+    expect('thinking' in dsSent).toBe(false);
     await ds.generate(dsReq('off'), 'k');
     expect(dsSent['thinking']).toEqual({ type: 'disabled' }); // off DISABLES thinking
     await ds.generate(dsReq('max'), 'k');
-    expect(dsSent['thinking']).toEqual({ type: 'enabled', reasoning_effort: 'max' }); // top graded level
+    expect(dsSent['reasoning_effort']).toBe('max');
     await ds.generate(dsReq('low'), 'k');
-    expect(dsSent['thinking']).toEqual({ type: 'enabled', reasoning_effort: 'high' }); // coarsened to high
+    expect(dsSent['reasoning_effort']).toBe('low');
+    await ds.generate(
+      {
+        ...dsReq('low'),
+        providerOptions: { thinking: { type: 'disabled' }, reasoning_effort: 'none' },
+      },
+      'k',
+    );
+    expect(dsSent['reasoning_effort']).toBe('low');
+    expect(dsSent['thinking']).toBeUndefined();
+    await ds.generate(dsReq('medium'), 'k');
+    expect(dsSent['reasoning_effort']).toBe('high');
     await ds.generate(dsReq(), 'k'); // unset ⇒ omitted (provider default)
     expect('thinking' in dsSent).toBe(false);
 
@@ -977,7 +1121,8 @@ describe('OpenAI-compatible adapter', () => {
       maxRetries: 0,
     });
     await collect(dsStream.stream(dsReq('max'), 'k'));
-    expect(dsStreamSent['thinking']).toEqual({ type: 'enabled', reasoning_effort: 'max' });
+    expect(dsStreamSent['reasoning_effort']).toBe('max');
+    expect('thinking' in dsStreamSent).toBe(false);
   });
 
   it('round-trips inline audio-out: lowers output_modalities → modalities+audio and parses the response (1.AG/ADR-0046)', async () => {
@@ -1150,13 +1295,15 @@ describe('OpenAI-compatible adapter', () => {
     expect(result.media?.mimeType).toBe('audio/opus');
   });
 
-  it('generateMedia (audio) maps an empty audio body to a typed bad_request LlmProviderError', async () => {
+  it('generateMedia (audio) maps an empty audio body to a typed outcome_unknown LlmProviderError', async () => {
     const adapter = createOpenAiAdapter({
       fetch: () => Promise.resolve(new Response('', { status: 200 })),
     });
     await expect(
       genMedia(adapter, { model: 'gpt-4o-mini-tts', prompt: 'x', modality: 'audio' }, 'k'),
-    ).rejects.toMatchObject({ llmError: { kind: 'bad_request', retryable: false } });
+    ).rejects.toMatchObject({
+      llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
+    });
   });
 
   it('generateMedia rejects DeepSeek any modality with a typed capability error (OpenAI video is the async Sora arm — tested separately)', async () => {
@@ -1172,7 +1319,7 @@ describe('OpenAI-compatible adapter', () => {
     ).rejects.toThrowError(UnsupportedCapabilityError);
   });
 
-  it('generateMedia maps a no-data image response to a typed bad_request LlmProviderError', async () => {
+  it('generateMedia maps a no-data image response to a typed outcome_unknown LlmProviderError', async () => {
     const adapter = createOpenAiAdapter({
       fetch: () =>
         Promise.resolve(
@@ -1184,7 +1331,9 @@ describe('OpenAI-compatible adapter', () => {
     });
     await expect(
       genMedia(adapter, { model: 'gpt-image-1', prompt: 'x', modality: 'image' }, 'k'),
-    ).rejects.toThrowError(LlmProviderError);
+    ).rejects.toMatchObject({
+      llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
+    });
   });
 
   it('generateMedia rejects count > 1 (single-artifact SYNC seam) with a typed bad_request before any egress', async () => {
@@ -2517,6 +2666,7 @@ describe('OpenAI-compatible adapter — Sora async video (generateMedia + pollMe
       },
       'k',
     );
+    expect(adapter.defaultVideoDurationSeconds).toBe(4);
     expect(fetch.capture.createBody).toMatchObject({ seconds: '4', size: '1280x720' });
   });
 
@@ -2744,3 +2894,20 @@ it.each([
     ).resolves.toMatchObject({ stopReason: expected });
   },
 );
+
+it('refuses a changed OpenAI credential before a paid media fetch', async () => {
+  let calls = 0;
+  const adapter: LlmProvider = {
+    ...createOpenAiAdapter({
+      fetch: () => {
+        calls++;
+        throw new Error('must stay local');
+      },
+    }),
+    credentialCurrent: () => false,
+  };
+  await expect(
+    adapter.generateMedia?.({ model: 'sora-2', modality: 'video', prompt: 'sea' }, 'synthetic'),
+  ).rejects.toMatchObject({ llmError: { kind: 'auth', retryable: false } });
+  expect(calls).toBe(0);
+});

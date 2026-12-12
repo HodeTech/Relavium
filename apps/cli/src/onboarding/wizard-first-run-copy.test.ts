@@ -113,6 +113,7 @@ async function run(options: {
         io,
         store: createProviderStore(client.db, { uuid: () => 'id', now: () => 1 }),
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: () => null,
           set: options.keychainSet ?? (() => {}),
           delete: () => false,
@@ -171,7 +172,7 @@ describe('the first-run sentence belongs to a genuine first run', () => {
     expect(FIRST_RUN_SENTENCE.toLowerCase()).not.toContain('connect a');
     // The provider list's note promises nothing about the key; the key step's, which follows it, does.
     expect(result.notes[0]?.toLowerCase()).not.toContain('keychain');
-    expect(result.notes[1]).toBe(keyStepNote('https://api.anthropic.com'));
+    expect(result.notes[1]).toBe(keyStepNote('https://api.anthropic.com', true));
   });
 
   it('is NOT shown when a key is added or replaced while another source already works (key maintenance)', async () => {

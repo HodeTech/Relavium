@@ -8,9 +8,10 @@ import { inertLegendText, keyToken } from '../render/tui/legend.js';
 import { authorLine } from '../render/tui/run-card-model.js';
 import { foldLineSeparators } from '../popups/frame-model.js';
 import type { ProviderStore } from '@relavium/db';
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 
 import { runProviderCommand } from '../commands/provider.js';
+import { ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import type { PreparedConfigWrite } from '../config/write.js';
 import {
   KNOWN_PROVIDERS,
@@ -18,7 +19,6 @@ import {
   providerDisplayName,
   providerEndpointOrigin,
   providerKeyEnvVar,
-  validateProviderKey,
   type ProviderKeyValidation,
   type ProviderResolver,
 } from '../engine/providers.js';
@@ -43,7 +43,7 @@ import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 
 /**
  * The first-run onboarding setup (workstream **2.5.G S8**): it turns a KEY-LESS Home into a working chat: pick a provider → paste a
- * **hidden** API key → check it with the provider once → store it in the OS keychain, with a keychain-write fallback that names the environment
+ * **hidden** API key → store it in the OS keychain, with a keychain-write fallback that names the environment
  * variable (the key is **NEVER** written to disk), then choose the provider's starter model as the default.
  *
  * It runs on the host's native prompt channel ({@link runNativeSetup}). On the Home its steps are the steps of the `/providers` popup
@@ -56,13 +56,7 @@ import type { SessionWorkOwner } from '../chat/session-work-owner.js';
  * SECURITY (this captures a live API key):
  *  - The key is read through a masked prompt (never an argv flag, never echoed) and held only in memory, in the channel's private editor, never
  *    in a snapshot, cleared on `Esc`, on a step back and on any resize.
- *  - Before it is stored, it is sent LIVE to the provider ONCE (the bounded, key-redacted {@link validateProviderKey} `maxTokens:1` ping against
- *    the provider's STARTER model) to verify it; the setup says so before the key is pasted and while the request runs, naming the host of the
- *    origin that receives it (G20). The key crosses the network only to its own provider, over the adapter's own transport. The pre-selected
- *    `Retry the check` (which sends it again) is GUARDED, on the popup and on the card, so a held `Enter` does not re-send it at the key's
- *    repeat rate.
- *  - It is then handed to the OS keychain. On a validation FAILURE the user may consciously "save it anyway": the key is then stored UNVERIFIED
- *    and the result says so (never claiming a verification we didn't do).
+ *  - Saving and replacing are local. Only the separately consented check can use the active binding.
  *  - No part of the key is ever shown. Nothing is written to a file, a log, an error or a report.
  *  - The keychain-unavailable fallback names the env var to set (as a variable name, no shell command), NEVER the key, and NEVER a plaintext
  *    file (the deliberate "no silent plaintext fallback" of `providerSetKey`).
@@ -131,7 +125,7 @@ export interface NativeOnboarding {
   readonly flow: NativePromptFlow;
   readonly signal: AbortSignal;
   readonly assertAdmitting: () => void;
-  readonly endpointContext: (id: ProviderId) => string;
+  readonly endpointContext: (id: BuiltInProviderId) => string;
   /** Only a first usable-source setup chooses a starter; key maintenance preserves model preferences. */
   readonly selectStarterDefault?: boolean;
   readonly surface?: SetupSurface;
@@ -142,7 +136,7 @@ export interface NativeOnboarding {
 /** The setup's ports besides its prompts ({@link NativeOnboarding}): the keychain-write path, the resolver, the default-model writer. */
 export interface OnboardingDeps {
   readonly workOwner?: SessionWorkOwner;
-  readonly initialProvider?: ProviderId;
+  readonly initialProvider?: BuiltInProviderId;
   readonly store: ProviderStore;
   readonly keychain: KeychainStore;
   readonly resolver: ProviderResolver;
@@ -152,7 +146,7 @@ export interface OnboardingDeps {
    *  model whose key was just stored, and persisting the provider means that first chat skips id inference. */
   readonly writeDefaultModel: (
     modelId: string,
-    provider: ProviderId,
+    provider: BuiltInProviderId,
     assertAdmitting?: () => void,
     /**
      * The setup run's own view of the write the host prepares (MVP-11 unit 6, W7 item 5): a global config this run created a moment before
@@ -161,15 +155,9 @@ export interface OnboardingDeps {
      */
     runWrite?: (prepared: PreparedConfigWrite) => PreparedConfigWrite,
   ) => unknown;
-  /**
-   * LIVE-validate a just-entered key (2.5.G S8) — injected for tests (no network). Absent ⇒ the real bounded,
-   * key-redacted {@link validateProviderKey} probe against the provider's `starterModel`. The setup uses the
-   * result's `reason` to branch the retry UX (auth → re-enter; network → retry the check). A resolver with no
-   * adapter (a test stub) validates as `ok` so the flow never blocks on an un-probeable provider. `signal` aborts when the check is
-   * abandoned (the person stepped back out of it with `Esc`, or left the setup): the check should stop, and its answer is never read.
-   */
+  /** Optional offline preflight supplied by an embedding. No production host transmits a draft credential. */
   readonly validate?: (
-    id: ProviderId,
+    id: BuiltInProviderId,
     key: string,
     signal?: AbortSignal,
   ) => Promise<ProviderKeyValidation>;
@@ -195,6 +183,7 @@ export async function runNativeSetup(
     return await runNative(deps, native);
   } catch (cause) {
     if (native.signal.aborted && cause === native.signal.reason) return { kind: 'cancelled' };
+    if (cause instanceof ProviderRouteAdmissionError) throw cause;
     throw new Error('Provider setup failed.');
   }
 }
@@ -227,7 +216,7 @@ function silentIo(io: CliIo): CliIo {
 
 /**
  * Distinguish the EXPECTED keychain-unavailable failure (recoverable → env-var guidance) from an UNEXPECTED fault (e.g. a db write).
- * `providerSetKey` writes to the keychain FIRST, so a keychain-unavailable failure persists NOTHING; mislabeling a *post*-`keychain.set` fault
+ * `providerSetKey` retires previous listing evidence before the OS write, then publishes the reference; mislabeling a *post*-`keychain.set` fault
  * as "keychain unavailable, key not saved" would LIE. `runProviderCommand` wraps `KeychainUnavailableError` in a `CliError(cause)`; the bare
  * `instanceof` is a DEFENSIVE fallback for a future direct caller. The raw error is never rendered.
  */
@@ -236,44 +225,6 @@ function isKeychainDown(err: unknown): boolean {
     err instanceof KeychainUnavailableError ||
     (err instanceof CliError && err.cause instanceof KeychainUnavailableError)
   );
-}
-
-/** The real key check: the bounded, key-redacted probe against the provider's starter model (a stub resolver with no adapter passes). */
-function defaultValidate(
-  deps: OnboardingDeps,
-): (id: ProviderId, key: string, signal?: AbortSignal) => Promise<ProviderKeyValidation> {
-  return async (id, k, signal) => {
-    const adapter = deps.resolver.resolveProvider(id);
-    // A NON-PRODUCTION path only: the real `createProviderResolver` returns an adapter for every `ProviderId`, so
-    // this `undefined` branch is reachable ONLY by a test stub (`resolveProvider: () => undefined`). There it
-    // can't probe, so it treats the key as ok to avoid blocking the scripted flow; in production every first-run
-    // key is genuinely probed, so the "Verified and stored" copy is never shown for an un-probed key.
-    if (adapter === undefined) return { ok: true, detail: 'skipped', reason: 'ok' };
-    const owner = deps.workOwner;
-    return validateProviderKey(
-      adapter,
-      k,
-      KNOWN_PROVIDERS[id].starterModel,
-      undefined,
-      checkLifecycle(owner, signal),
-    );
-  };
-}
-
-/**
- * The key check's lifecycle under the session's work owner: the request stops when the session's work does, and when the check is abandoned
- * (`signal`: `Esc` stepped back out of it, or the setup was left). None without an owner (an ownerless embedding keeps its own contract).
- */
-function checkLifecycle(
-  owner: SessionWorkOwner | undefined,
-  signal: AbortSignal | undefined,
-): Parameters<typeof validateProviderKey>[4] {
-  if (owner === undefined) return undefined;
-  return {
-    signal: signal === undefined ? owner.signal : AbortSignal.any([owner.signal, signal]),
-    work: owner.work,
-    assertAdmitting: owner.assertAdmitting,
-  };
 }
 
 /** The row after a failed check that keeps the key anyway ({@link SAVE_ANYWAY_HINT} says the rest). */
@@ -302,27 +253,54 @@ interface RetryPrompt {
  *   GUARDED on every surface (S5 on the popup; SE-L3 on the stand-alone chat's card, whose host acknowledges its frames as the popup's does): a
  *   held `Enter` (the one that submitted the key, still repeating) answers nothing, and a deliberate one counts after the lockout that runs
  *   from the moment the select appeared;
- * - any other failure (a rejected key, a billing or account issue, an unexpected fault) puts `Enter a different key` first and
- *   pre-selected. It sends nothing (it opens the key step again, empty, whose `Enter` on an empty field is refused), so it is not guarded.
- *   `detail` (the setup's fixed word) is the neutral evidence: we do NOT assert "the key is bad" for the non-network case, since a 402/400
- *   may mean billing or a stale model rather than a wrong key.
+ * - Other failures pre-select a return to the empty key field. When the
+ *   reason points to the account or test request, show what to check first.
  *
  * `Save it anyway` is never pre-selected and sits last but one, and `Skip setup` is last. Its hint says the key is kept unverified and names
  * how to verify it later: the doctor's deep tier (`/doctor`, then `[d]`), which checks the stored key with the same request.
  */
-function buildRetryPrompt(isTransient: boolean, displayName: string, detail: string): RetryPrompt {
+type FailedKeyCheckReason = Extract<ProviderKeyValidation, { ok: false }>['reason'];
+
+const CHECK_GUIDANCE: Readonly<Partial<Record<FailedKeyCheckReason, readonly [string, string]>>> = {
+  permission: ['denied access to the test request.', 'Check project and API key permissions.'],
+  account_limit: [
+    'blocked the test due to account limits.',
+    'Check API billing, credits, or limits.',
+  ],
+  test_target: [
+    'could not find the test model or endpoint.',
+    'Check model access and API address.',
+  ],
+  request_rejected: ['rejected the verification request.', 'Check the provider and API address.'],
+};
+
+function buildRetryPrompt(reason: FailedKeyCheckReason, displayName: string): RetryPrompt {
+  const canRetry = reason === 'network' || reason === 'rate_limit';
+  const guidance = CHECK_GUIDANCE[reason];
   const recheck: NativePromptOption = { value: 'recheck', label: 'Retry the check', guarded: true };
-  const enterDifferent = { value: 'retry', label: 'Enter a different key' };
+  const enterDifferent =
+    guidance === undefined
+      ? { value: 'retry', label: 'Enter a different key' }
+      : { value: 'retry', label: 'Back to API key', hint: guidance[1] };
   const saveAnyway = { value: 'continue', label: SAVE_ANYWAY_LABEL, hint: SAVE_ANYWAY_HINT };
   const skipSetup = { value: 'skip', label: 'Skip setup' };
+  const retryMessage =
+    reason === 'rate_limit'
+      ? `${displayName} limited the check. Wait a moment and retry.`
+      : `Couldn't reach ${displayName} to verify — you may be offline or it's busy (network unavailable).`;
+  const detail = reason === 'auth' ? 'authentication failed' : 'verification failed';
+  const message =
+    guidance !== undefined
+      ? `${displayName} ${guidance[0]}`
+      : canRetry
+        ? retryMessage
+        : `Couldn't verify your ${displayName} key (${detail}).`;
   return {
-    message: isTransient
-      ? `Couldn't reach ${displayName} to verify — you may be offline or it's busy (${detail}).`
-      : `Couldn't verify your ${displayName} key (${detail}).`,
-    options: isTransient
+    message,
+    options: canRetry
       ? [recheck, enterDifferent, saveAnyway, skipSetup]
       : [enterDifferent, saveAnyway, skipSetup],
-    initialValue: isTransient ? 'recheck' : 'retry',
+    initialValue: canRetry ? 'recheck' : 'retry',
   };
 }
 
@@ -331,13 +309,6 @@ function nativeSetupRemedy(surface: SetupSurface | undefined): string {
   return surface === 'standalone-chat'
     ? 'Restart this chat to open provider setup, or run /doctor to check your setup.'
     : 'Open /providers to connect a key, or run /doctor to check your setup.';
-}
-
-/** The fixed words the setup shows for a failed check (never the provider's own text, which can echo the request). */
-function failureWord(reason: ProviderKeyValidation['reason']): string {
-  if (reason === 'auth') return 'authentication failed';
-  if (reason === 'network') return 'network unavailable';
-  return 'verification failed';
 }
 
 /**
@@ -351,7 +322,7 @@ export const FIRST_RUN_SENTENCE = 'A model provider is needed to start chatting.
  * changes it; `providerEndpointOrigin`: an `https:` origin exactly, scheme and port included, the same words the doctor's deep-tier consent
  * uses), scrubbed, or a fixed phrase when the resolver cannot say (never the provider's known URL alone).
  */
-export function keyDestinationHost(resolver: ProviderResolver, id: ProviderId): string {
+export function keyDestinationHost(resolver: ProviderResolver, id: BuiltInProviderId): string {
   const origin = providerEndpointOrigin(resolver, id);
   const shown = origin === undefined ? '' : scrubSetupText(origin);
   return shown === '' ? UNKNOWN_KEY_HOST : shown;
@@ -397,8 +368,18 @@ async function runNative(
     noteProviderStep(run);
     const provider = deps.initialProvider ?? (await chooseProvider(run));
     if (typeof provider !== 'string') return provider;
+    const original = deps.store.get(provider);
     const keyed = await keyStep(run, provider);
-    if (keyed.kind === 'key') return await storeKey(run, provider, keyed.key, keyed.verified);
+    if (keyed.kind === 'key') {
+      const current = deps.store.get(provider);
+      if (
+        original?.id !== current?.id ||
+        original?.nativeBindingRevision !== current?.nativeBindingRevision ||
+        original?.baseUrl !== current?.baseUrl
+      )
+        throw new ProviderRouteAdmissionError('route_changed');
+      return await storeKey(run, provider, keyed.key, keyed.verified);
+    }
     // `Esc` on the key step goes back to the provider list, when the setup asked for the provider itself.
     if (keyed.kind !== 'back' || deps.initialProvider !== undefined) return keyed;
   }
@@ -433,7 +414,7 @@ function leaveSetup(
  */
 async function chooseProvider(
   run: NativeRun,
-): Promise<ProviderId | Extract<LeftSetup, { readonly kind: 'skipped' | 'cancelled' }>> {
+): Promise<BuiltInProviderId | Extract<LeftSetup, { readonly kind: 'skipped' | 'cancelled' }>> {
   const prompts = run.native.stages?.provider ?? run.native.flow;
   const picked = await prompts.select({
     message: 'Which provider?',
@@ -456,7 +437,7 @@ async function chooseProvider(
  */
 async function keyStep(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
 ): Promise<Exclude<KeyOutcome, { readonly kind: 'again' }>> {
   const prompts = run.native.stages?.key ?? run.native.flow;
   const words = {
@@ -465,7 +446,13 @@ async function keyStep(
   };
   for (;;) {
     run.admit();
-    run.native.flow.note(keyStepNote(words.host));
+    const preflight = run.deps.validate !== undefined;
+    const starter =
+      run.native.selectStarterDefault === false || preflight
+        ? ''
+        : ' Set ' + KNOWN_PROVIDERS[provider].starterModel + ' as the starter.';
+    const replacing = run.deps.store.get(provider)?.apiKeyKeychainRef !== undefined;
+    run.native.flow.note(keyStepNote(words.host, preflight, replacing) + starter);
     const raw = await (run.native.stages?.keyPrompt ?? prompts).password({
       message: `Paste your ${words.name} API key`,
       validate: keyRequired,
@@ -475,6 +462,7 @@ async function keyStep(
     if (raw === NATIVE_PROMPT_BACK) return { kind: 'back' };
     if (typeof raw === 'symbol') return leaveSetup(run);
     // Trim incidental paste whitespace before storing, as `provider set-key` does; `keyRequired` rejected a whitespace-only value.
+    if (run.deps.validate === undefined) return { kind: 'key', key: raw.trim(), verified: false };
     const checked = await checkKey(run, prompts, provider, raw.trim(), words);
     if (checked.kind !== 'again') return checked;
   }
@@ -487,7 +475,7 @@ const STEPPED_BACK = Symbol('the key check was stepped back out of');
 async function checkKey(
   run: NativeRun,
   prompts: SetupPrompts,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   key: string,
   words: { readonly name: string; readonly host: string },
 ): Promise<KeyOutcome> {
@@ -498,7 +486,7 @@ async function checkKey(
     run.admit();
     if (result.ok) return { kind: 'key', key, verified: true };
     const choice = await prompts.select({
-      ...buildRetryPrompt(result.reason === 'network', words.name, failureWord(result.reason)),
+      ...buildRetryPrompt(result.reason, words.name),
       escape: run.escape,
     });
     const answered = afterFailedCheck(run, choice, key);
@@ -516,7 +504,7 @@ async function checkKey(
 async function checkOnce(
   run: NativeRun,
   prompts: SetupPrompts,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   key: string,
   words: { readonly name: string; readonly host: string },
 ): Promise<ProviderKeyValidation | typeof STEPPED_BACK> {
@@ -537,14 +525,20 @@ async function checkOnce(
  */
 function runCheck(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   key: string,
   stop: AbortSignal,
 ): Promise<ProviderKeyValidation> {
-  const validate = run.deps.validate ?? defaultValidate(run.deps);
+  const validate = run.deps.validate;
+  if (validate === undefined) throw new CliError('cli_internal', 'Missing setup validation.');
   const owner = run.deps.workOwner;
   const abandoned = AbortSignal.any([run.native.signal, stop]);
-  const operation = () => validate(provider, key, abandoned);
+  const operation = () => {
+    run.admit();
+    if (run.deps.resolver.endpointCurrent?.(provider) === false)
+      throw new ProviderRouteAdmissionError('route_changed');
+    return validate(provider, key, abandoned);
+  };
   return observeValidation(
     owner === undefined ? operation() : owner.work.retainWork(operation),
     abandoned,
@@ -601,7 +595,7 @@ async function report(
 /** Store the key (the tested `provider set-key` path, unchanged), then choose the starter default and report. */
 async function storeKey(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   keyToStore: string,
   verified: boolean,
 ): Promise<NativeSetupResult> {
@@ -614,19 +608,25 @@ async function storeKey(
   (native.stages?.key ?? native.flow).busy(keySavingText(name));
   let keyStored = false;
   const keychain: KeychainStore = {
+    ...deps.keychain,
     get: (account) => deps.keychain.get(account),
     set: (account, value) => {
       deps.keychain.set(account, value);
-      keyStored = true;
+      keyStored = value === keyToStore;
     },
     delete: (account) => deps.keychain.delete(account),
   };
   const store: ProviderStore = {
+    restoreNativeBinding: (original) => deps.store.restoreNativeBinding?.(original),
     list: () => deps.store.list(),
     get: (rowName) => deps.store.get(rowName),
     upsert: (input) => {
       run.admit();
       return deps.store.upsert(input);
+    },
+    beginNativeKeyChange: (rowName) => {
+      run.admit();
+      deps.store.beginNativeKeyChange(rowName);
     },
     setKeychainRef: (rowName, ref) => {
       run.admit();
@@ -650,7 +650,11 @@ async function storeKey(
         keychain,
         resolver: deps.resolver,
         readSecret: () => Promise.resolve(keyToStore),
-        assertAdmitting: run.admit,
+        assertAdmitting: () => {
+          run.admit();
+          if (deps.resolver.endpointCurrent?.(provider) === false)
+            throw new ProviderRouteAdmissionError('route_changed');
+        },
         global: THROWAWAY_GLOBAL,
       },
     );
@@ -681,6 +685,24 @@ async function storeKey(
         true,
       );
     }
+    if (err instanceof ProviderRouteAdmissionError) {
+      if (!keyStored) throw err;
+      return report(
+        run,
+        {
+          card: {
+            message: 'The API key is saved. The catalog connection changed before setup finished.',
+            title: 'Setup paused',
+          },
+          done: {
+            message: 'API key saved',
+            lines: ['The catalog connection changed. Reopen this provider before use.'],
+          },
+          interrupted,
+        },
+        true,
+      );
+    }
     if (native.signal.aborted) throw err;
     if (deps.workOwner !== undefined) {
       deps.workOwner.failure(err);
@@ -694,7 +716,7 @@ async function storeKey(
 /** The key could not be stored: the keychain was unreachable (the variable is the way to use it anyway), or the store failed otherwise. */
 async function reportStoreFault(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   name: string,
   keychainDown: boolean,
 ): Promise<NativeSetupResult> {
@@ -746,7 +768,11 @@ interface StoredWords {
   readonly interrupted: string;
 }
 
-function storedWords(provider: ProviderId, verified: boolean): StoredWords {
+function storedWords(
+  provider: BuiltInProviderId,
+  verified: boolean,
+  unchecked: boolean,
+): StoredWords {
   const displayName = providerDisplayName(provider);
   const name = scrubSetupText(displayName);
   const starterModel = KNOWN_PROVIDERS[provider].starterModel;
@@ -758,10 +784,16 @@ function storedWords(provider: ProviderId, verified: boolean): StoredWords {
     title: verified ? 'Connected' : 'Saved',
     // Honest copy: a verified key is "Verified and stored"; a consciously-accepted key is "couldn't be verified", with the way to check it
     // that exists on both surfaces (the doctor's deep tier, as the `Save it anyway` hint says).
-    storedLine: verified
-      ? `Verified and stored your ${displayName} key in the OS keychain.`
-      : `Your ${displayName} key is in the OS keychain, but it couldn't be verified now. Check it later with /doctor, then ${keyToken('d')}.`,
-    unchecked: verified ? [] : [UNVERIFIED_KEY_LINE],
+    storedLine: unchecked
+      ? `Saved your ${displayName} key in the OS keychain. Access unchecked. No test request sent.`
+      : verified
+        ? `Verified and stored your ${displayName} key in the OS keychain.`
+        : `Your ${displayName} key is in the OS keychain, but it couldn't be verified now. Check it later with /doctor, then ${keyToken('d')}.`,
+    unchecked: unchecked
+      ? ['Access unchecked · no test request sent.']
+      : verified
+        ? []
+        : [UNVERIFIED_KEY_LINE],
     interrupted: `${name} key stored · the default was not saved`,
   };
 }
@@ -816,10 +848,10 @@ const STARTER_WORDS: Record<
  */
 async function chooseStarter(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   verified: boolean,
 ): Promise<NativeSetupResult> {
-  const words = storedWords(provider, verified);
+  const words = storedWords(provider, verified, run.deps.validate === undefined);
   const said = (card: string, withModel: boolean, lines: readonly string[]): Report => ({
     card: { message: `${words.storedLine}\n${card}`, title: words.title },
     done: { message: headline(words, withModel), lines: [...words.unchecked, ...lines] },
@@ -859,6 +891,22 @@ async function starterFault(
           title: words.title,
         },
         done: { message: headline(words, false), lines: ['The default model was not saved.'] },
+        interrupted: words.interrupted,
+      },
+      true,
+    );
+  if (cause instanceof ProviderRouteAdmissionError)
+    return report(
+      run,
+      {
+        card: {
+          message: 'The API key is saved. The catalog connection changed before setup finished.',
+          title: 'Setup paused',
+        },
+        done: {
+          message: 'API key saved',
+          lines: ['The catalog connection changed. Reopen this provider before use.'],
+        },
         interrupted: words.interrupted,
       },
       true,

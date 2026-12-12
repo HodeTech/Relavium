@@ -210,7 +210,7 @@ it('an expired media node refuses paid polling while retaining the existing job 
         calls += 1;
         return Promise.resolve({ kind: 'completed', output: undefined });
       },
-      pollMediaJob: () => {
+      bindMediaJobStatus: () => () => {
         polls += 1;
         return Promise.resolve({ state: 'pending' });
       },
@@ -227,9 +227,11 @@ it('an expired media node refuses paid polling while retaining the existing job 
     expect(polls).toBe(0);
     expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'run_timeout' } });
     expect(events.filter((event) => event.type === 'media_job:submitted')).toEqual([]);
-    expect(events.filter((event) => event.type === 'budget:estimate_committed')).toEqual([
-      expect.objectContaining({ estimateMicrocents: 7 }),
+    expect(events.filter((event) => event.type === 'budget:estimate_committed')).toEqual([]);
+    expect(events.filter((event) => event.type === 'cost:updated')).toMatchObject([
+      { costMicrocents: 7 },
     ]);
+    expect(events.at(-1)).toMatchObject({ cumulativeCostMicrocents: 9 }); // prior 2 plus the accepted 7
     expect((await handle.depart()).kind).toBe('closed');
     expect(await host.runLeases.read(handle.runId)).toBeUndefined();
     expect(host.armedCount() + host.deadlineCount() + host.livenessCount()).toBe(0);
@@ -409,7 +411,7 @@ it('a live reattachment polls the same job and can detach without another pause 
         calls += 1;
         return Promise.resolve({ kind: 'completed', output: undefined });
       },
-      pollMediaJob: (job) => {
+      bindMediaJobStatus: (_, job) => () => {
         jobs.push(job.jobId);
         return Promise.resolve({ state: 'pending' });
       },

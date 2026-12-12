@@ -1,0 +1,650 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ProviderDefinitionV1Schema,
+  resolveProviderProfile,
+} from '@relavium/shared/provider-definition';
+
+import type { CapabilityFlags, LlmRequest, StreamChunk } from '../types.js';
+import type { ProviderFetch } from './invocation-work.js';
+import { createOpenAiResponsesAdapter } from './openai-responses.js';
+
+const model = 'lab/model-v1';
+const baseUrl = 'https://relay.example.test/v1';
+const supports: CapabilityFlags = {
+  tools: true,
+  streaming: true,
+  parallelToolCalls: false,
+  vision: false,
+  promptCache: false,
+  reasoning: true,
+  media: {
+    input: { image: false, audio: false, video: false, document: false },
+    outputCombinations: [],
+  },
+};
+const request: LlmRequest = {
+  model,
+  system: 'Respond briefly.',
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+  maxTokens: 32,
+};
+const nativeUsage = {
+  input_tokens: 16,
+  input_tokens_details: { cached_tokens: 3 },
+  output_tokens: 4,
+  output_tokens_details: { reasoning_tokens: 1 },
+  total_tokens: 20,
+};
+const completed = {
+  id: 'resp_fixture',
+  model,
+  status: 'completed',
+  output: [{ type: 'message', content: [{ type: 'output_text', text: 'pong' }] }],
+  usage: nativeUsage,
+};
+
+function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
+  const definition = ProviderDefinitionV1Schema.parse({
+    schema_version: 1,
+    id: 'laboratory',
+    name: 'Laboratory',
+    protocol: 'openai-responses',
+    base_url: baseUrl,
+    auth: { mode: 'bearer' },
+    compat: { reasoning_continuation: 'responses-encrypted' },
+  });
+  const profile = resolveProviderProfile(definition, 'default', model);
+  if (profile === undefined) throw new Error('Fixture profile is invalid.');
+  return createOpenAiResponsesAdapter({
+    id: 'laboratory',
+    model,
+    baseUrl,
+    profile,
+    credentialMode: 'none',
+    support: supports,
+    structuredOutput: true,
+    effortValues: { low: 'low' },
+    ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
+    fetch,
+  });
+}
+
+const tool = {
+  id: 'fc_1',
+  call_id: 'call_1',
+  type: 'function_call',
+  name: 'echo',
+  arguments: '{"word":"çiçek"}',
+};
+const toolStart = {
+  type: 'response.output_item.added',
+  output_index: 1,
+  item: { ...tool, arguments: '' },
+};
+const responseStart = { type: 'response.created', response: { id: completed.id } };
+const definitions: NonNullable<LlmRequest['tools']> = [
+  { name: 'echo', description: 'Echo a synthetic word.', parameters: { type: 'object' } },
+];
+
+function wireEvents(events: readonly object[]): Response {
+  const encoder = new TextEncoder();
+  const source = events
+    .map(
+      (event, sequence_number) =>
+        'data: ' + JSON.stringify({ ...event, sequence_number }) + '\r\n\r\n',
+    )
+    .join('');
+  const bytes = encoder.encode(source);
+  let offset = 0;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.length) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(bytes.subarray(offset, offset + 7));
+        offset += 7;
+      },
+    }),
+    { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+  );
+}
+
+async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
+  const chunks: StreamChunk[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return chunks;
+}
+
+describe('route-bound stateless Responses', () => {
+  it.each([
+    { input_tokens: 17, output_tokens: 4, total_tokens: 21 },
+    { total_tokens: 999 },
+    { input_tokens: 1, total_tokens: 50 },
+    { input_tokens_details: { cached_tokens: 17 } },
+  ])('checks aggregate and subset limits before usage normalization (%j)', async (usage) => {
+    const excessive = { ...completed, usage };
+    const provider = adapter(() => Promise.resolve(Response.json(excessive)), 16);
+    await expect(provider.generate(request, '')).rejects.toMatchObject({
+      llmError: { code: 'route_usage_limit', kind: 'unknown', retryable: false },
+    });
+    const streaming = adapter(
+      () =>
+        Promise.resolve(
+          wireEvents([responseStart, { type: 'response.completed', response: excessive }]),
+        ),
+      16,
+    );
+    expect(await collect(streaming.stream(request, ''))).toMatchObject([
+      { type: 'error', error: { code: 'route_usage_limit', retryable: false } },
+    ]);
+  });
+
+  it.each([
+    { usage: ['invalid'] },
+    { usage: 'invalid' },
+    { usage: { input_tokens: 10, input_tokens_details: [] } },
+  ])('marks a present malformed receipt invalid (%j)', async ({ usage }) => {
+    const provider = adapter(() => Promise.resolve(Response.json({ ...completed, usage })), 16);
+    const output = await provider.generate(request, '');
+    expect(output.usage).toMatchObject({ kind: 'missing', reason: 'invalid_fields' });
+  });
+  it('sends typed inputs and the authorized cap and accounts for disjoint usage', async () => {
+    const fetch = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(completed)));
+    const provider = adapter(fetch);
+    const result = await provider.generate(
+      {
+        ...request,
+        reasoningEffort: 'low',
+        responseFormat: {
+          type: 'json',
+          name: 'short json',
+          schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+          strict: true,
+        },
+      },
+      'the-seam-key-is-never-sent',
+    );
+    expect(result).toEqual({
+      content: [{ type: 'text', text: 'pong' }],
+      stopReason: 'stop',
+      usage: {
+        kind: 'complete',
+        usage: {
+          inputTokens: 13,
+          cacheReadTokens: 3,
+          outputTokens: 4,
+          reasoningTokens: 1,
+        },
+      },
+      raw: undefined,
+    });
+    const [target, init] = fetch.mock.calls[0] ?? [];
+    expect(target).toBe(baseUrl + '/responses');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    const wire: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '');
+    expect(wire).toEqual({
+      model,
+      store: false,
+      stream: false,
+      instructions: request.system,
+      input: [{ role: 'user', content: 'ping' }],
+      max_output_tokens: 32,
+      text: {
+        format: {
+          type: 'json_schema',
+          name: 'short_json',
+          schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+          strict: true,
+        },
+      },
+      reasoning: { effort: 'low' },
+      include: ['reasoning.encrypted_content'],
+    });
+  });
+
+  it('refuses a mismatched model, a small cap and unowned options before fetch', async () => {
+    const fetch = vi.fn<ProviderFetch>();
+    const provider = adapter(fetch);
+    const mismatches = [
+      { ...request, model: 'lab/other' },
+      { ...request, maxTokens: 15 },
+      { ...request, providerOptions: { previous_response_id: 'foreign-response' } },
+      { ...request, reasoningEffort: 'max' as const },
+    ];
+    for (const invalid of mismatches)
+      await expect(provider.generate(invalid, '')).rejects.toMatchObject({
+        llmError: { kind: 'bad_request' },
+      });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('commits fragmented UTF-8 and a correlated tool call after its final result', async () => {
+    const stream = wireEvents([
+      responseStart,
+      { type: 'response.output_text.delta', delta: 'çiçek' },
+      toolStart,
+      {
+        type: 'response.function_call_arguments.delta',
+        output_index: 1,
+        item_id: 'fc_1',
+        delta: '{"word":',
+      },
+      {
+        type: 'response.function_call_arguments.delta',
+        output_index: 1,
+        item_id: 'fc_1',
+        delta: '"çiçek"}',
+      },
+      {
+        type: 'response.function_call_arguments.done',
+        output_index: 1,
+        item_id: 'fc_1',
+        arguments: tool.arguments,
+      },
+      { type: 'response.output_item.done', output_index: 1, item: tool },
+      {
+        type: 'response.completed',
+        response: {
+          ...completed,
+          output: [{ type: 'message', content: [{ type: 'output_text', text: 'çiçek' }] }, tool],
+        },
+      },
+    ]);
+    const provider = adapter(() => Promise.resolve(stream));
+    const chunks = await collect(
+      provider.stream(
+        {
+          ...request,
+          tools: [
+            { name: 'echo', description: 'Echo a synthetic word.', parameters: { type: 'object' } },
+          ],
+        },
+        '',
+      ),
+    );
+    expect(chunks).toEqual([
+      { type: 'text_delta', text: 'çiçek' },
+      { type: 'tool_call_start', id: 'call_1', name: 'echo' },
+      { type: 'tool_call_delta', id: 'call_1', argsJsonDelta: tool.arguments },
+      { type: 'tool_call_end', id: 'call_1' },
+      {
+        type: 'stop',
+        stopReason: 'tool_use',
+        usage: {
+          kind: 'complete',
+          usage: {
+            inputTokens: 13,
+            cacheReadTokens: 3,
+            outputTokens: 4,
+            reasoningTokens: 1,
+          },
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      'late event',
+      [
+        { type: 'response.completed', response: completed },
+        { type: 'response.output_text.delta', delta: 'late' },
+      ],
+    ],
+    ['unconfirmed stop', [{ type: 'response.output_text.delta', delta: 'pong' }]],
+    ['mismatched status', [{ type: 'response.incomplete', response: completed }]],
+    [
+      'mismatched model',
+      [{ type: 'response.completed', response: { ...completed, model: 'lab/other' } }],
+    ],
+    [
+      'mismatched tool arguments',
+      [
+        {
+          type: 'response.function_call_arguments.delta',
+          output_index: 1,
+          item_id: 'fc_1',
+          delta: '{}',
+        },
+        {
+          type: 'response.function_call_arguments.done',
+          item_id: 'fc_1',
+          arguments: '{"changed":true}',
+        },
+      ],
+    ],
+  ])('does not acknowledge an ambiguous result with %s', async (_, events) => {
+    const provider = adapter(() => Promise.resolve(wireEvents(events)));
+    const chunks = await collect(provider.stream(request, ''));
+    expect(chunks.some(({ type }) => type === 'stop' || type === 'tool_call_start')).toBe(false);
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'error',
+      error: { kind: 'unknown', retryable: false },
+    });
+  });
+
+  it('refuses a changed response or function identity even when the final tool is allowed', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          toolStart,
+          {
+            type: 'response.function_call_arguments.done',
+            item_id: tool.id,
+            output_index: 1,
+            arguments: tool.arguments,
+          },
+          { type: 'response.output_item.done', output_index: 1, item: tool },
+          {
+            type: 'response.completed',
+            response: {
+              ...completed,
+              output: [completed.output[0], { ...tool, call_id: 'changed' }],
+            },
+          },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+    expect(chunks).toMatchObject([
+      {
+        type: 'error',
+        error: { code: 'protocol_invalid' },
+      },
+    ]);
+  });
+
+  it('retains reasoning for long tool turns while another turn shares the adapter', async () => {
+    const reply = {
+      ...completed,
+      output: [
+        {
+          type: 'reasoning',
+          id: 'reasoning_fixture',
+          summary: [],
+          encrypted_content: 'opaque-fixture-value',
+        },
+        ...completed.output,
+      ],
+    };
+    const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(reply)));
+    const provider = adapter(send);
+    const session = new AbortController().signal;
+    const otherSession = new AbortController().signal;
+    const turns = await Promise.all(
+      Array.from({ length: 33 }, async () => {
+        const [first] = await Promise.all([
+          provider.generate({ ...request, signal: session }, ''),
+          provider.generate({ ...request, signal: otherSession }, ''),
+        ]);
+        return first;
+      }),
+    );
+    await provider.generate(
+      {
+        ...request,
+        signal: session,
+        messages: [
+          ...request.messages,
+          ...turns.map(({ content }) => ({ role: 'assistant' as const, content })),
+        ],
+      },
+      '',
+    );
+    const raw = send.mock.lastCall?.[1]?.body;
+    expect(typeof raw).toBe('string');
+    expect(typeof raw === 'string' && raw.match(/opaque-fixture-value/gu)?.length).toBe(33);
+  });
+
+  it('replays typed local functions and keeps encrypted continuation scoped to its original adapter', async () => {
+    const returned = {
+      ...completed,
+      output: [
+        {
+          type: 'reasoning',
+          id: 'reason_1',
+          summary: [],
+          encrypted_content: 'fixture-encrypted-state',
+        },
+        tool,
+      ],
+    };
+    const fetch = vi
+      .fn<ProviderFetch>()
+      .mockImplementationOnce(() => Promise.resolve(Response.json(returned)))
+      .mockImplementation(() => Promise.resolve(Response.json(completed)));
+    const provider = adapter(fetch);
+    const result = await provider.generate({ ...request, tools: definitions }, '');
+    const next: LlmRequest = {
+      ...request,
+      tools: definitions,
+      messages: [
+        ...request.messages,
+        { role: 'assistant', content: result.content },
+        {
+          role: 'tool',
+          content: [{ type: 'tool_result', toolCallId: tool.call_id, result: 'echoed' }],
+        },
+      ],
+    };
+    await provider.generate(next, '');
+    await adapter(fetch).generate(next, '');
+    const body = (index: number): unknown => {
+      const raw = fetch.mock.calls[index]?.[1]?.body;
+      return JSON.parse(typeof raw === 'string' ? raw : '');
+    };
+    expect(body(1)).toMatchObject({
+      input: [
+        { role: 'user', content: 'ping' },
+        { type: 'reasoning', id: 'reason_1', encrypted_content: 'fixture-encrypted-state' },
+        { type: 'function_call', call_id: tool.call_id },
+        { type: 'function_call_output', call_id: tool.call_id, output: 'echoed' },
+      ],
+    });
+    expect(body(2)).toMatchObject({
+      input: [
+        { role: 'user', content: 'ping' },
+        { type: 'function_call', call_id: tool.call_id },
+        { type: 'function_call_output', call_id: tool.call_id },
+      ],
+    });
+  });
+
+  it('rejects a schema the strict profile cannot honor before dispatch', async () => {
+    const send = vi.fn<ProviderFetch>();
+    await expect(
+      adapter(send).generate(
+        {
+          ...request,
+          responseFormat: { type: 'json', schema: { type: 'object' }, strict: true },
+        },
+        '',
+      ),
+    ).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('settles a large repeated terminal text without waiting for the connection to close', async () => {
+    const delta = 'x'.repeat(8192);
+    const text = delta.repeat(32);
+    const frames = [
+      ...Array.from({ length: 32 }, () => ({ type: 'response.output_text.delta', delta })),
+      {
+        type: 'response.completed',
+        response: {
+          ...completed,
+          output: [{ type: 'message', content: [{ type: 'output_text', text }] }],
+        },
+      },
+    ];
+    const cancel = vi.fn();
+    const wire = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const [sequence_number, frame] of frames.entries()) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              'data: ' + JSON.stringify({ ...frame, sequence_number }) + '\n\n',
+            ),
+          );
+        }
+      },
+      cancel,
+    });
+    const provider = adapter(() =>
+      Promise.resolve(new Response(wire, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    const chunks = await collect(provider.stream(request, ''));
+    expect(
+      chunks
+        .filter((chunk) => chunk.type === 'text_delta')
+        .map((chunk) => chunk.text)
+        .join(''),
+    ).toBe(text);
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'stop',
+      stopReason: 'stop',
+      usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } },
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('retains the terminal usage of a failed response only for the bound model', async () => {
+    const failure = { ...completed, status: 'failed', output: [] };
+    for (const deliveredModel of [model, 'lab/other']) {
+      const response = { ...failure, model: deliveredModel };
+      const kind = deliveredModel === model ? 'complete' : 'partial';
+      const provider = adapter(() => Promise.resolve(Response.json(response)));
+      await expect(provider.generate(request, '')).rejects.toMatchObject({
+        llmError: { usage: { kind } },
+      });
+      const stream = adapter(() =>
+        Promise.resolve(wireEvents([{ type: 'response.failed', response }])),
+      );
+      expect((await collect(stream.stream(request, ''))).at(-1)).toMatchObject({
+        type: 'error',
+        error: { usage: { kind } },
+      });
+    }
+  });
+
+  it('retains a complete usage receipt when the trailing wire is malformed', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          { type: 'response.completed', response: completed },
+          { type: 'response.output_text.delta', delta: 'late' },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream(request, ''));
+    expect(chunks).toMatchObject([
+      {
+        type: 'error',
+        error: { usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } } },
+      },
+    ]);
+  });
+
+  it('keeps a conflicting receipt for the same response from settling complete usage', async () => {
+    const alternate = {
+      ...completed,
+      usage: { ...nativeUsage, output_tokens: 7, total_tokens: 23 },
+    };
+    type NativeReply = Omit<typeof completed, 'usage'> & { readonly usage?: unknown };
+    const stream = (second: NativeReply, first: NativeReply = completed) =>
+      collect(
+        adapter(() =>
+          Promise.resolve(
+            wireEvents([
+              { type: 'response.completed', response: first },
+              { type: 'response.completed', response: second },
+            ]),
+          ),
+        ).stream(request, ''),
+      );
+    expect((await stream(alternate)).at(-1)).toMatchObject({
+      type: 'error',
+      error: {
+        usage: {
+          kind: 'partial',
+          reason: 'contradictory_fields',
+          known: { inputTokens: 13, outputTokens: 4 },
+        },
+      },
+    });
+    expect((await stream({ ...alternate, id: 'resp_other' })).at(-1)).toMatchObject({
+      type: 'error',
+      error: { usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } } },
+    });
+    for (const trailingUsage of [
+      undefined,
+      {},
+      'unusable',
+      { output_tokens: 7, input_tokens: 'invalid' },
+      { input_tokens_details: { cached_tokens: 5 }, total_tokens: 4 },
+      { input_tokens_details: { cached_tokens: 5 }, output_tokens: 4, total_tokens: 8 },
+      { output_tokens_details: { reasoning_tokens: 7 }, total_tokens: 6 },
+      { input_tokens: 8, output_tokens_details: { reasoning_tokens: 7 }, total_tokens: 14 },
+      { output_tokens: 4 },
+    ]) {
+      expect((await stream({ ...completed, usage: trailingUsage })).at(-1)).toMatchObject({
+        type: 'error',
+        error: { usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } } },
+      });
+    }
+    expect(
+      (await stream(completed, { ...completed, usage: { input_tokens: 17 } })).at(-1),
+    ).toMatchObject({
+      type: 'error',
+      error: { usage: { kind: 'missing', reason: 'contradictory_fields' } },
+    });
+    for (const usage of [
+      { output_tokens: 8 },
+      { input_tokens: 17 },
+      { input_tokens_details: { cached_tokens: 4 } },
+      { total_tokens: 21 },
+    ]) {
+      expect((await stream({ ...completed, usage })).at(-1)).toMatchObject({
+        type: 'error',
+        error: { usage: { kind: 'partial', reason: 'contradictory_fields' } },
+      });
+    }
+  });
+
+  it('rejects a credential reflected in opaque state or typed tool parameters', async () => {
+    const numeric = '640113';
+    const other = 'synthetic-private-opaque';
+    const bodies = [
+      { key: numeric, output: [{ ...tool, arguments: '{"n":16401130}' }] },
+      {
+        key: other,
+        output: [{ type: 'reasoning', id: 'reason_1', summary: [], encrypted_content: other }],
+      },
+    ];
+    for (const fixture of bodies) {
+      const provider = adapter((_url, _init, work) => {
+        work?.protectResponseCredential?.(fixture.key);
+        return Promise.resolve(Response.json({ ...completed, output: fixture.output }));
+      });
+      const failed: unknown = await provider
+        .generate({ ...request, tools: definitions }, '')
+        .catch((error: unknown) => error);
+      expect(failed).toMatchObject({ llmError: { code: 'protocol_invalid', retryable: false } });
+      expect(JSON.stringify(failed)).not.toContain(fixture.key);
+    }
+  });
+
+  it('preserves partial usage for contradictory totals', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        Response.json({ ...completed, usage: { ...nativeUsage, total_tokens: 400 } }),
+      ),
+    );
+    await expect(provider.generate(request, '')).resolves.toMatchObject({
+      usage: { kind: 'partial', reason: 'contradictory_fields' },
+    });
+  });
+});

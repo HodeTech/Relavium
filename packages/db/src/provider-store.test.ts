@@ -1,9 +1,18 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createClient, runMigrations, type DbClient } from './client.js';
+import { createModelCatalogStore } from './model-catalog-store.js';
 import { llmProviders } from './schema.js';
-import { createProviderStore, type ProviderStore } from './provider-store.js';
+import {
+  createProviderStore,
+  NativeProviderStateError,
+  type ProviderStore,
+} from './provider-store.js';
 
 const TS_MS = new Date('2026-06-23T12:00:00.000Z').getTime();
 
@@ -185,6 +194,26 @@ describe('createProviderStore', () => {
     expect(store.get('anthropic')).toBeDefined();
   });
 
+  it('upgrades only a saved canonical reference without inventing inventory, including on rerun', () => {
+    for (const name of ['openai', 'anthropic', 'deepseek', 'gemini']) {
+      store.upsert({ name, displayName: name, baseUrl: 'https://provider.invalid' });
+      store.setKeychainRef(name, name === 'gemini' ? 'gemini:other' : name + ':default');
+    }
+    client.sqlite.exec("UPDATE llm_providers SET native_binding_revision=0 WHERE name<>'deepseek'");
+    client.sqlite.exec("UPDATE llm_providers SET native_binding_pending=1 WHERE name='anthropic'");
+    const upgrade = readFileSync(
+      new URL('../drizzle/0057_native_reference_upgrade.sql', import.meta.url),
+      'utf8',
+    );
+    client.sqlite.exec(upgrade);
+    client.sqlite.exec(upgrade);
+    expect(store.get('openai')?.nativeBindingRevision).toBe(1);
+    expect(store.get('anthropic')?.nativeBindingRevision).toBe(0);
+    expect(store.get('gemini')?.nativeBindingRevision).toBe(0);
+    expect(store.get('deepseek')?.nativeBindingRevision).toBe(1);
+    expect(client.sqlite.prepare('SELECT * FROM native_keychain_discovery').all()).toEqual([]);
+  });
+
   it('lists active providers by name', () => {
     store.upsert({ name: 'openai', displayName: 'OpenAI', baseUrl: 'https://api.openai.com/v1' });
     store.upsert({
@@ -194,4 +223,137 @@ describe('createProviderStore', () => {
     });
     expect(store.list().map((p) => p.name)).toEqual(['anthropic', 'openai']); // sorted by name
   });
+
+  it('retires only the changed account’s live rows, including an old writer publishing the same ref', () => {
+    const catalog = createModelCatalogStore(client.db, { now: () => TS_MS, uuid: randomUUID });
+    const a = store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
+    const b = store.upsert({ name: 'gemini', displayName: 'B', baseUrl: 'https://b.invalid' });
+    expect(a.nativeBindingRevision).toBe(0);
+    store.setKeychainRef(a.name, 'openai:default');
+    const live = [{ modelId: 'seen', displayName: 'Seen' }];
+    catalog.replaceProviderModels(a.id, live, TS_MS);
+    catalog.replaceProviderModels(b.id, live, TS_MS);
+    catalog.upsert({ providerId: a.id, source: 'static', modelId: 'seed' });
+    catalog.upsert({
+      providerId: a.id,
+      source: 'user',
+      modelId: 'price',
+      inputCostPerMtokMicrocents: 25,
+    });
+    const observed = client.sqlite.prepare(
+      "SELECT id, is_active FROM model_catalog WHERE model_id = 'seen' AND provider_id = ?",
+    );
+    const original = observed.get(a.id);
+    expect(original).toMatchObject({ is_active: 1 });
+    client.sqlite.exec(
+      "UPDATE llm_providers SET api_key_keychain_ref = 'openai:default' WHERE name = 'openai'",
+    );
+    expect(store.get(a.name)).toMatchObject({ nativeBindingRevision: 2, updatedAt: a.updatedAt });
+    expect(catalog.providerRefreshedAt(a.id)).toBeUndefined();
+    expect(catalog.providerRefreshedAt(b.id)).toBe(TS_MS);
+    expect(observed.get(a.id)).toMatchObject({ is_active: 0 });
+    expect(catalog.listByProvider(a.id)).toMatchObject([
+      { modelId: 'price', inputCostPerMtokMicrocents: 25 },
+      { modelId: 'seed' },
+    ]);
+    catalog.replaceProviderModels(a.id, live, TS_MS);
+    expect(observed.get(a.id)).toEqual(original);
+    store.clearKeychainRef(a.name);
+    expect(store.get(a.name)?.nativeBindingRevision).toBe(3);
+    expect(catalog.providerRefreshedAt(a.id)).toBeUndefined();
+  });
+
+  it('commits first-key intent and publication at full durability, then restores the history settings', () => {
+    store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
+    const mode = () => client.sqlite.pragma('synchronous', { simple: true });
+    const before = mode();
+    const samples = () => client.sqlite.prepare('SELECT mode FROM sync_samples').pluck().all();
+    client.sqlite.exec(`
+      CREATE TEMP TABLE sync_samples(mode INTEGER);
+      CREATE TEMP TRIGGER sample_custody AFTER UPDATE OF native_binding_pending, api_key_keychain_ref
+      ON llm_providers BEGIN INSERT INTO sync_samples SELECT * FROM pragma_synchronous; END;`);
+    store.beginNativeKeyChange('openai');
+    expect(samples()).toEqual([2]);
+    expect(mode()).toBe(before);
+    expect(store.get('openai')?.nativeBindingPending).toBe(true);
+    expect(store.get('openai')?.apiKeyKeychainRef).toBeUndefined();
+    store.setKeychainRef('openai', 'openai:default');
+    expect(samples()).toEqual([2, 2, 2]);
+    expect(store.get('openai')?.nativeBindingPending).toBeUndefined();
+    expect(mode()).toBe(before);
+    expect(() => client.sqlite.transaction(() => store.beginNativeKeyChange('openai'))()).toThrow(
+      'own commit',
+    );
+  });
+
+  it('rolls back revision and evidence together if the writer cannot commit', () => {
+    const a = store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
+    const catalog = createModelCatalogStore(client.db, { now: () => TS_MS, uuid: randomUUID });
+    catalog.replaceProviderModels(a.id, [{ modelId: 'seen', displayName: 'Seen' }], TS_MS);
+    client.sqlite.exec(
+      "CREATE TRIGGER stop_invalidation BEFORE UPDATE ON model_catalog BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
+    );
+    expect(() => store.setKeychainRef(a.name, 'openai:default')).toThrow();
+    expect(store.get(a.name)).toEqual(a);
+    expect(catalog.providerRefreshedAt(a.id)).toBe(TS_MS);
+  });
+
+  it('refuses corrupt or exhausted publication counters instead of reusing a prior revision', () => {
+    store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
+    for (const corrupt of [
+      'native_binding_revision = -1',
+      'native_binding_revision = 1.5',
+      'native_binding_revision = 9007199254740992',
+      'native_binding_pending = 2',
+    ])
+      expect(() => client.sqlite.exec(`UPDATE llm_providers SET ${corrupt}`)).toThrow(
+        'Invalid native binding state',
+      );
+    // Simulate data from a pre-0059 database. Reads still validate the raw flag and revision.
+    client.sqlite.exec('DROP TRIGGER native_binding_integrity_update');
+    client.sqlite.exec('UPDATE llm_providers SET native_binding_pending = 2');
+    expect(() => store.list()).toThrow(NativeProviderStateError);
+    client.sqlite.exec(
+      'UPDATE llm_providers SET native_binding_pending = 0, native_binding_revision = -1',
+    );
+    expect(() => store.get('openai')).toThrow(NativeProviderStateError);
+    expect(() => store.setKeychainRef('openai', 'openai:default')).toThrow();
+    client.sqlite.exec('UPDATE llm_providers SET native_binding_revision = 9007199254740991');
+    expect(() => store.setKeychainRef('openai', 'openai:default')).toThrow();
+    expect(store.get('openai')?.nativeBindingRevision).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
+
+it('keeps publication order across a restart, remove and re-add with an unchanged clock', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relavium-native-revision-'));
+  const path = join(dir, 'history.db');
+  const deps = { now: () => TS_MS, uuid: randomUUID };
+  const first = createClient(path);
+  try {
+    runMigrations(first.db);
+    const store = createProviderStore(first.db, deps);
+    store.upsert({ name: 'openai', displayName: 'A', baseUrl: 'https://a.invalid' });
+    store.setKeychainRef('openai', 'openai:default');
+    store.clearKeychainRef('openai');
+    store.beginNativeKeyChange('openai');
+    first.sqlite.close();
+    const reopened = createClient(path);
+    try {
+      runMigrations(reopened.db);
+      const next = createProviderStore(reopened.db, deps);
+      expect(next.get('openai')?.nativeBindingPending).toBe(true);
+      expect(next.get('openai')?.nativeBindingRevision).toBe(0);
+      next.setKeychainRef('openai', 'openai:default');
+      expect(next.get('openai')?.nativeBindingRevision).toBe(3);
+      next.archive('openai');
+      expect(
+        reopened.sqlite.prepare('SELECT native_binding_revision FROM llm_providers').get(),
+      ).toEqual({ native_binding_revision: 4 });
+    } finally {
+      reopened.sqlite.close();
+    }
+  } finally {
+    if (first.sqlite.open) first.sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

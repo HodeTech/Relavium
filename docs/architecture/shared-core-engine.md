@@ -1,13 +1,6 @@
 # Shared core engine (`packages/core`)
 
-`packages/core` is the pure-TypeScript execution engine that every surface drives.
-It parses a workflow YAML file, compiles it into a directed acyclic graph (DAG),
-runs the nodes in dependency order, streams events as it goes, and checkpoints
-state so a run can be resumed or retried. It has **zero platform-specific
-imports**, which is the property that lets the desktop app, the VS Code extension,
-the CLI, and (Phase 2) a cloud worker all behave identically. This document
-explains how the engine is structured and why; the concrete contracts it consumes
-and emits live in [../reference/](../reference/).
+> Last updated: 2026-12-12
 
 ```mermaid
 flowchart LR
@@ -17,7 +10,7 @@ flowchart LR
     Chat["chat turn<br/>(CLI / desktop / VS Code)"] --> Session["AgentSession<br/>(conversational entry)"]
     Runner --> AR["AgentRunner<br/>(per node)"]
     Session --> AR
-    AR --> LLM["packages/llm<br/>ProviderAdapter"]
+    AR --> LLM["packages/llm<br/>LLMProvider"]
     AR --> Tools["ToolRegistry"]
     Runner --> CP["Checkpointer<br/>(SQLite)"]
     Session --> CP
@@ -27,6 +20,15 @@ flowchart LR
     Orchestrator["Orchestrator node<br/>(LLM-as-router)"] -.->|invoke_agent| AR
     Runner --> Orchestrator
 ```
+
+`packages/core` is the pure-TypeScript execution engine that every surface drives.
+It parses a workflow YAML file, compiles it into a directed acyclic graph (DAG),
+runs the nodes in dependency order, streams events as it goes, and checkpoints
+state so a run can be resumed or retried. It has **zero platform-specific
+imports**, which is the property that lets the desktop app, the VS Code extension,
+the CLI, and (Phase 2) a cloud worker all behave identically. This document
+explains how the engine is structured and why; the concrete contracts it consumes
+and emits live in [../reference/](../reference/).
 
 > Status: this document describes the engine design from the synthesis and
 > master-plan sources. Implementation-level interface signatures are the
@@ -426,16 +428,13 @@ The canonical resume contract is in [agent-runner.md](../reference/shared-core/a
 
 ## Retry and fallback
 
-Reliability is layered:
-
-- **Node-level retry** — each node carries a retry budget; on a transient failure
-  the engine retries with backoff, optionally adjusting inputs, and never silently
-  skips a failed required node.
-- **Provider fallback chains** — an agent can declare an ordered list of models
-  (e.g. a primary Claude model, then GPT, then Gemini). If the primary provider
-  errors or is rate-limited, `packages/llm` walks the chain. The fallback
-  mechanism and cost accounting live in
-  [multi-llm-providers.md](multi-llm-providers.md).
+An agent can select another eligible entry within the same node attempt.
+The engine separately applies the authored node retry budget. Both layers
+respect the [observed delivery outcome](../reference/shared-core/llm-provider-seam.md#fallback-lives-outside-the-adapter).
+A missing reply after dispatch can mean the provider already processed
+the request. Automatic repetition stops in that case. See the
+[provider flow](multi-llm-providers.md#fallback-chains) and
+[ADR-0211](../decisions/0211-send-once-and-recover-by-operation-outcome.md).
 
 Known failure modes (infinite retry, wrong-agent selection, context overflow,
 parallel deadlock, human-gate starvation) and their mitigations are catalogued in

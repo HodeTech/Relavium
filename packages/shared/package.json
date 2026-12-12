@@ -25,6 +25,36 @@
       "import": "./dist/fs-path-component.js",
       "default": "./dist/fs-path-component.js"
     },
+    "./provider-definition": {
+      "types": "./dist/provider-definition.d.ts",
+      "import": "./dist/provider-definition.js",
+      "default": "./dist/provider-definition.js"
+    },
+    "./route-price": {
+      "types": "./dist/route-price.d.ts",
+      "import": "./dist/route-price.js",
+      "default": "./dist/route-price.js"
+    },
+    "./route-price-admission": {
+      "types": "./dist/route-price-admission.d.ts",
+      "import": "./dist/route-price-admission.js",
+      "default": "./dist/route-price-admission.js"
+    },
+    "./route-spend": {
+      "types": "./dist/route-spend.d.ts",
+      "import": "./dist/route-spend.js",
+      "default": "./dist/route-spend.js"
+    },
+    "./route-spend-basis": {
+      "types": "./dist/route-spend-basis.d.ts",
+      "import": "./dist/route-spend-basis.js",
+      "default": "./dist/route-spend-basis.js"
+    },
+    "./signed-catalog": {
+      "types": "./dist/signed-catalog.d.ts",
+      "import": "./dist/signed-catalog.js",
+      "default": "./dist/signed-catalog.js"
+    },
     "./terminal-safe": {
       "types": "./dist/terminal-safe.d.ts",
       "import": "./dist/terminal-safe.js",

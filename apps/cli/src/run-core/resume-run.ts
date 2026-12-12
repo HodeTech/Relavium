@@ -23,6 +23,8 @@ import {
   type RunHistoryStore,
   type RunResumeSnapshot,
 } from '@relavium/db';
+import { prepareOutputCapPlan } from '@relavium/llm';
+import { quoteScopedSpend } from '@relavium/llm/scoped-spending';
 import {
   MaskedSecretSchema,
   WorkflowSnapshotSchema,
@@ -31,11 +33,23 @@ import {
   type RunStatus,
 } from '@relavium/shared';
 
+import { z } from 'zod';
+
 import { onceEffortNotice, unpricedModelNote } from '../chat/effort-notice.js';
+import {
+  addRecoveredExposure,
+  assertNoRunRouteRedispatch,
+  restoreRunRouteExposure,
+} from '../providers/route-spend-replay.js';
+import {
+  createReviewedModelResolver,
+  reviewedRouteOptions,
+} from '../providers/reviewed-model-resolver.js';
 import { assertWorkflowCatalogValid } from '../commands/drive.js';
 import type { ResolvedConfig } from '../config/resolve.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { projectRootOf, recordedProjectRoot } from '../history/project-root.js';
+import { readMcpRegistrations } from '../mcp/registrations.js';
 import {
   buildEngine as defaultBuildEngine,
   type BuildEngineOptions,
@@ -49,9 +63,16 @@ import {
   type StdioConsentGate,
   type WorkflowMcpRuntime,
 } from '../engine/mcp-servers.js';
+import { retainModelPlans } from '../engine/model-plan.js';
 import { buildMediaEngineWiring, type MediaEngineWiring } from '../engine/media-wiring.js';
 import { readBudgetPricingOverlay, readUserPricingOverlay } from '../engine/pricing-overlay.js';
-import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
+import {
+  createProviderResolver,
+  retainUnavailableProviders,
+  unavailableWorkflowProviderConnections,
+  unavailableWorkflowAgents,
+  type ProviderResolver,
+} from '../engine/providers.js';
 import { assertBudgetDecision, resumeCommandBase, selectBudgetGate } from '../gate/budget.js';
 import { assertDecisionFitsGateType } from '../gate/decision.js';
 import { acquireNativeResource } from '../process/acquire-native-resource.js';
@@ -66,6 +87,7 @@ import type { NoticeSurface } from '../render/notice-surface.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import type { RunLifetime } from './run-lifetime.js';
+import { canBindMediaJobs } from './media-status.js';
 import type { RunResources } from './run-resources.js';
 import { verifyResumeCatalogContract } from './resume-catalog-contract.js';
 
@@ -219,7 +241,7 @@ export interface ResumeRunDeps {
   readonly io: CliIo;
   /** Where the warnings a leg writes to {@link io} are READ: the shell names shell commands, a hosted leg names the Home's actions. REQUIRED (see `PrepareRunDeps`). */
   readonly noticeSurface: NoticeSurface;
-  readonly global: Pick<GlobalOptions, 'cwd'>;
+  readonly global: Pick<GlobalOptions, 'cwd'> & Partial<Pick<GlobalOptions, 'configPath'>>;
   readonly buildEngine?: (options?: BuildEngineOptions) => Promise<WorkflowEngine>;
   readonly providers?: ProviderResolver;
   /** After selection/amount refusal, production reads providers from the command's existing db. */
@@ -352,8 +374,18 @@ export async function resumeRun(
   };
   const parked = await loadParkedRun(ctx);
   const { db, workflow, snapshot } = parked;
-  const disposition = decideResume(parked, request);
+  const disposition = decideResume(parked, request, ctx);
   if (disposition.kind === 'settled') return disposition;
+
+  // Unmarked CLI history identifies the job, but cannot prove the account.
+  // Check before secret prompts, provider setup and opening any tool server.
+  // Core repeats the binding against the actual checkpoint under the lease.
+  if (!canBindMediaJobs(runId, parked.checkpoint.pendingMediaJobs, deps.providers)) {
+    throw new CliError(
+      'invalid_invocation',
+      'This run remains parked. Verify the original provider account and job status before starting a new run.',
+    );
+  }
 
   // From here on a request either decides one gate (`answer` is set) or continues the media park (it is not): everything below that is
   // about a gate, a decision or a budget approval is asked of `answer` alone, so a media continue passes none of it and adds none of it.
@@ -381,7 +413,16 @@ export async function resumeRun(
   // (it polls the job's provider and runs what follows), so it resolves exactly what a gate answer resolves.
   const keys = rejectsBudget ? undefined : deps.resolveKeys?.(db);
   lifetime.checkpoint();
-  const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  const resolver = retainModelPlans(
+    deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env),
+  );
+  const unavailable = rejectsBudget
+    ? undefined
+    : unavailableWorkflowProviderConnections(workflow, resolver);
+  const providers =
+    unavailable === undefined
+      ? resolver
+      : retainUnavailableProviders(resolver, unavailable.values());
   // Media host-wiring (2.S), the SAME helper `run` uses: a gate-resumed run that produces media must wire the
   // same CAS + retention + catalog as the original run (else it would be silently text-only). The checkpointer
   // stays. `save_to`'s scope root is the ORIGINAL run's project root when it still exists here (see
@@ -399,7 +440,8 @@ export async function resumeRun(
   // D15 catalog load-check on the resume path too (the SAME helper `run` uses) — re-validate the snapshot's
   // authored `output_modalities` against the CURRENT catalog, so a model that lost a capability between the
   // original run and this resume is rejected consistently (exit 2), not silently routed at runtime.
-  // Rejecting a budget dispatches no model; a catalog change must not obstruct that choice.
+  // Rejecting a budget dispatches no model. Recovery of accepted jobs checks
+  // status access on the recorded provider, independently of generation rights.
   if (!rejectsBudget)
     assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog, {
       legacyModalityAdmission: true,
@@ -413,10 +455,19 @@ export async function resumeRun(
       ),
       customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
     });
-  // A budget rejection is fatal and dispatches no agent. Do not spawn tools merely to reject it.
+  // A budget rejection dispatches no agent. On continuation keep the frozen
+  // grants for disconnected agents while acquiring tools only for viable plans.
+  const skipAgents =
+    unavailable === undefined ? undefined : unavailableWorkflowAgents(workflow, unavailable);
   const mcpRuntime =
-    workflowDeclaresMcp(workflow) && !rejectsBudget
-      ? await connectResumeMcp(ctx, { workflow, saveToRoot, keys })
+    skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
+      ? await connectResumeMcp(ctx, {
+          workflow,
+          saveToRoot,
+          keys,
+          skipAgents,
+          snapshot: parked.snapshot,
+        })
       : undefined;
 
   const engine = await buildResumeEngine(ctx, {
@@ -484,7 +535,7 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
     },
   });
   const rawCheckpointer = createHistoryCheckpointer(store);
-  let admittedSequence: number | undefined;
+  let admissionSequence: number | undefined;
   const checkpointer: Checkpointer = {
     load: async (id) => {
       const current = await rawCheckpointer.load(id);
@@ -496,7 +547,8 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
         row.inputJson !== snapshot.inputJson ||
         row.projectRoot !== snapshot.projectRoot ||
         row.catalogAdmissionVersion !== snapshot.catalogAdmissionVersion ||
-        row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson
+        row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson ||
+        row.triggerMetadata !== snapshot.triggerMetadata
       )
         throw new CliError(
           'invalid_invocation',
@@ -506,13 +558,23 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
       verifyResumeCatalogContract(row, current, true);
       // The first read selects the leg; the engine subsequently loads under its
       // lease. A changed checkpoint can change a budget rejection into ordinary
-      // continuation, so a marked leg must return to selection instead.
+      // continuation. A marked leg cannot switch to fresh dispatch.
       if (row.catalogAdmissionVersion !== null) {
-        if (admittedSequence !== undefined && admittedSequence !== current.lastSequenceNumber)
+        if (admissionSequence !== undefined && admissionSequence !== current.lastSequenceNumber)
           throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
-        admittedSequence = current.lastSequenceNumber;
+        admissionSequence = current.lastSequenceNumber;
       }
-      return current;
+      assertNoRunRouteRedispatch(opened.db, id, current);
+      const scopedExposure = restoreRunRouteExposure(opened.db, id, current.lastSequenceNumber);
+      return scopedExposure === 0
+        ? current
+        : {
+            ...current,
+            conservativeCostMicrocents: addRecoveredExposure(
+              current.conservativeCostMicrocents,
+              scopedExposure,
+            ),
+          };
     },
   };
   const checkpoint = await checkpointer.load(runId);
@@ -547,7 +609,11 @@ function answerFor(
  * Select the gate (or the media park) the request names and refuse what cannot proceed: an invalid selection, a media park another process
  * is working now, a decision that does not fit its gate, a stale budget quote. Every refusal here needs no secret, key or tool server.
  */
-function decideResume(parked: ParkedRun, request: ResumeRunRequest): ResumeDisposition {
+function decideResume(
+  parked: ParkedRun,
+  request: ResumeRunRequest,
+  ctx: ResumeContext,
+): ResumeDisposition {
   // The reconstructed `checkpoint.runStatus` is the authoritative run state (folded fresh from the event log
   // right here), so it drives the terminal/idempotency decision — not the `runs.status` column, which a
   // racing process could have advanced between the snapshot read and now (and which the engine would then
@@ -568,12 +634,12 @@ function decideResume(parked: ParkedRun, request: ResumeRunRequest): ResumeDispo
   if (request.kind === 'media') assertNoLiveLease(parked.db, request.runId, Date.now());
 
   const answer = answerFor(request, selection);
-  if (answer !== undefined) assertAnswerAdmissible(parked, answer);
+  if (answer !== undefined) assertAnswerAdmissible(parked, answer, ctx);
   return { kind: 'proceed', answer };
 }
 
 /** A decision must fit its gate's type, and an approved budget must still match the current prices the frozen quote was made from. */
-function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer): void {
+function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer, ctx: ResumeContext): void {
   const { request: given, gateId } = answer;
   const pending = parked.checkpoint.pendingGates.find((entry) => entry.gateId === gateId);
   if (given.kind !== 'budget') {
@@ -583,10 +649,43 @@ function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer): void {
   assertBudgetDecision(pending?.allowance, given.decision);
   // Recorded priced quantities let stale rates refuse before secrets/key-resolver construction/MCP.
   // A match grants nothing; the later full preparation reads a fresh price snapshot again.
+  const { env } = ctx.deps.io;
+  const cwd = resolveSaveToRoot(parked.snapshot.projectRoot, ctx.deps.global.cwd);
   if (
     given.decision.decision === 'approved' &&
     pending?.allowance?.kind === 'frozen' &&
-    !budgetAllowancePricesMatch(pending.allowance.quote, readBudgetPricingOverlay(parked.db))
+    !budgetAllowancePricesMatch(
+      pending.allowance.quote,
+      readBudgetPricingOverlay(parked.db),
+      (entry, frozen) => {
+        const resolve = createReviewedModelResolver({
+          ...reviewedRouteOptions(ctx.host.homeDir, cwd, env),
+          env,
+        });
+        const adapter = resolve(entry.provider, entry.model);
+        if (adapter === undefined) return false;
+        const plan = prepareOutputCapPlan({
+          provider: entry.provider,
+          model: entry.model,
+          endpoint: 'custom',
+          maxTokens: frozen.outputLimit,
+          providerOptions: undefined,
+        });
+        const scope = quoteScopedSpend(
+          adapter,
+          { model: entry.model, messages: [], maxTokens: frozen.outputLimit },
+          plan,
+          { kind: 'run', id: ctx.runId, runStartedAt: parked.checkpoint.startedAtMs },
+        );
+        return (
+          scope?.routeKey === frozen.routeKey &&
+          scope.priceSha256 === frozen.priceSha256 &&
+          scope.reserved === frozen.microcents &&
+          scope.inputLimit === frozen.inputLimit &&
+          scope.outputLimit === frozen.outputLimit
+        );
+      },
+    )
   )
     throw new CliError(
       'invalid_invocation',
@@ -604,6 +703,25 @@ function resumeInvocationFor(answer: GateAnswer | undefined, runId: string): str
   );
 }
 
+const runMcpNetworkBindings = z.object({
+  mcpNetworkBindingsV1: z
+    .array(z.tuple([z.string().min(1), z.string().regex(/^[a-f0-9]{64}$/u)]))
+    .min(1)
+    .max(512),
+});
+
+function readFrozenMcpNetworkBindings(metadata: string | undefined): ReadonlyMap<string, string> {
+  if (metadata === undefined) return new Map();
+  try {
+    const { mcpNetworkBindingsV1: entries } = runMcpNetworkBindings.parse(JSON.parse(metadata));
+    const bindings = new Map(entries);
+    if (bindings.size === entries.length) return bindings;
+  } catch {
+    // An absent, unknown or damaged record carries no authority.
+  }
+  return new Map();
+}
+
 /** Reconnect the workflow's MCP servers with the preserved grants; the runtime is registered in `resources` for the host to release. */
 async function connectResumeMcp(
   ctx: ResumeContext,
@@ -611,14 +729,30 @@ async function connectResumeMcp(
     readonly workflow: WorkflowDefinition;
     readonly saveToRoot: string;
     readonly keys: ResumeKeys | undefined;
+    readonly skipAgents: ReadonlySet<string>;
+    readonly snapshot: RunResumeSnapshot;
   },
 ): Promise<WorkflowMcpRuntime | undefined> {
   const { runId, deps, host, ports, lifetime, resources, nativeProcesses } = ctx;
+  const frozenNetworkBindings = readFrozenMcpNetworkBindings(input.snapshot.triggerMetadata);
+  const originalRoot = input.snapshot.projectRoot;
+  const canonical =
+    deps.global.configPath === undefined &&
+    frozenNetworkBindings.size > 0 &&
+    originalRoot !== null &&
+    isExistingDirectory(originalRoot) &&
+    projectRootOf(input.saveToRoot) === originalRoot;
+  const registrations = canonical
+    ? readMcpRegistrations({ cwd: input.saveToRoot, home: host.homeDir }).map(
+        ({ registration }) => registration,
+      )
+    : host.config.mcpServers;
   const mcpRuntime = await resources.connectMcp(() =>
     connectWorkflowMcp(input.workflow, {
       ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
       cwd: input.saveToRoot,
       preserveFrozenGrants: true,
+      skipAgents: input.skipAgents,
       connectSignal: lifetime.signal,
       assertAdmitting: () => lifetime.checkpoint(),
       onFailure: (cause) => {
@@ -627,7 +761,9 @@ async function connectResumeMcp(
       onCloseError: resources.reportMcpCloseFailure,
       budget: lifetime.invocation.registry.budget,
       work: resources.mcpWork,
-      registrations: host.config.mcpServers,
+      registrations,
+      frozenNetworkBindings,
+      ...(canonical ? { networkRegistrationHome: host.homeDir } : {}),
       resolveSecret:
         deps.mcpSecretResolver ??
         input.keys?.mcpSecretResolver ??

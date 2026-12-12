@@ -104,16 +104,54 @@ describe('finite lazy route boundary (ADR-0111)', () => {
     const advertised = COMMAND_DESCRIPTORS.flatMap((descriptor) =>
       descriptor.executorId === undefined ? [] : [descriptor.executorId],
     );
-    expect(LAZY_COMMAND_IDS).toHaveLength(27);
-    expect(new Set(LAZY_COMMAND_IDS).size).toBe(27);
+    expect(LAZY_COMMAND_IDS).toHaveLength(65);
+    expect(new Set(LAZY_COMMAND_IDS).size).toBe(65);
     expect([...LAZY_COMMAND_IDS].sort()).toEqual([...advertised].sort());
     expect([...LAZY_COMMAND_IDS].sort()).toEqual(
       [
         ...PRICED,
         ...UNPRICED,
+        'mcp.list',
+        'mcp.add',
+        'mcp.edit',
+        'mcp.enable',
+        'mcp.disable',
+        'mcp.remove',
+        'mcp.test',
+        'mcp.set-secret',
+        'mcp.remove-secret',
+        'mcp.attach',
+        'mcp.detach',
         'media.prune-temporaries',
         'permissions.list',
         'permissions.revoke',
+        'models.explain',
+        'models.add',
+        'models.alias',
+        'models.favorite',
+        'models.hide',
+        'models.show',
+        'models.default',
+        'provider.enable',
+        'provider.disable',
+        'provider.remove',
+        'catalog.status',
+        'catalog.verify',
+        'catalog.update',
+        'catalog.import',
+        'catalog.export',
+        'catalog.pin',
+        'catalog.unpin',
+        'catalog.diff',
+        'provider.validate',
+        'provider.import',
+        'provider.explain',
+        'provider.init',
+        'provider.export',
+        'provider.rebind',
+        'provider.refresh',
+        'provider.checks',
+        'provider.probe',
       ].sort(),
     );
     expect(events).toEqual([]);

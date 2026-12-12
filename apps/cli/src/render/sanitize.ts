@@ -115,18 +115,18 @@ function redactIncludingAcrossSeparators(normalized: string): string {
 /**
  * The code points `JSON.stringify` emits **raw** even though a terminal acts on them. Verified empirically, not
  * assumed: it escapes `U+0000`-`U+001F` (a 7-bit `ESC` becomes the six characters `\u001b`), the quote, the
- * backslash and lone surrogates — and nothing above that. Two families survive:
+ * backslash and lone surrogates — and nothing above that. These characters survive:
  *
  * - **`U+007F`-`U+009F`** — DEL plus the C1 controls. `U+009B` is the 8-bit CSI: a terminal with C1 support
  *   reads `U+009B` `2` `J` as "clear the screen", with no `ESC` anywhere for the JSON escaper to have caught.
  * - **The bidi family** {@link BIDI_CONTROLS} covers — Trojan Source (CVE-2021-42574), which reorders how a
  *   line renders without changing its bytes.
+ * - **`U+2028` and `U+2029`**, which some consumers treat as record separators.
  *
- * In sync with the human path by construction: this is exactly the part of {@link BARE_CONTROLS} +
- * {@link BIDI_CONTROLS} that `JSON.stringify` does not already handle. Written with `\u` escapes (never
- * literal bidi bytes), like {@link BIDI_CONTROLS}, so the source itself carries no Trojan-Source hazard.
+ * Written with `\u` escapes so the source carries no invisible controls.
  */
-const JSON_DISPLAY_UNSAFE = /[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const JSON_DISPLAY_UNSAFE =
+  /[\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
 /**
  * Serialize one `--json` record as a display-safe JSON line

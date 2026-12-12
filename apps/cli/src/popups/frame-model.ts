@@ -56,7 +56,7 @@ import {
   type SheetRole,
   type SheetSpan,
 } from '../render/tui/sheet-frame.js';
-import { displayWidth, padTo, wrapWords } from '../render/tui/viewport.js';
+import { displayWidth, padTo, sliceDisplayColumns, wrapWords } from '../render/tui/viewport.js';
 import {
   POPUP_FLOOR,
   POPUP_SIDE_MARGIN,
@@ -106,6 +106,9 @@ export interface PopupRowControl {
 
 /** One row of a list the body draws. */
 export interface PopupListRow {
+  readonly exactMatch?: string;
+  /** Inert replacement for a focused row that disappeared during a refresh. */
+  readonly withdrawn?: true;
   /** This row's Enter can publish and requires a fresh press. */
   readonly deliberateEnter?: true | undefined;
   /** What the row stands for: what an `Enter` on it is answered with. */
@@ -236,6 +239,8 @@ export type PopupContent =
   | { readonly kind: 'error'; readonly what: string; readonly next: string }
   | {
       readonly kind: 'list';
+      /** A refresh may reorder choices but cannot select a different one. */
+      readonly preserveChoice?: true;
       readonly rows: readonly PopupListRow[];
       /** One line above the rows that says what they add up to (`⚠ doctor: 1 warning`), its glyph by role and its word beside it. */
       readonly heading?: PopupHeading | undefined;
@@ -343,9 +348,21 @@ export interface PopupBodyState {
   /** The filter's text, when the step has a filter line (`undefined` ⇒ no filter line). */
   readonly filter?: string | undefined;
   readonly integerEntry?: true | undefined;
+  readonly entryLabel?: string | undefined;
+  readonly entryDisplay?: ((value: string) => string) | undefined;
   /** The chosen option of a form's tabs (absent ⇒ the first). */
   readonly tab?: number | undefined;
 }
+
+interface ListSearchIndex {
+  lastQuery?: string;
+  lastRows?: readonly PopupListRow[];
+}
+
+// A row can survive sorting, filtering and reopening. Retain its normalized
+// words once for as long as that row lives, independent of the viewport.
+const searchFields = new WeakMap<PopupListRow, readonly string[]>();
+const listSearch = new WeakMap<readonly PopupListRow[], ListSearchIndex>();
 
 /**
  * The rows of a list a filter leaves: the rows whose label, detail or match words contain it, case folded, and the rows pinned to the list
@@ -356,15 +373,34 @@ export function filterListRows(
   rows: readonly PopupListRow[],
   filter: string | undefined,
 ): readonly PopupListRow[] {
-  const query = (filter ?? '').trim().toLowerCase();
+  const exactQuery = (filter ?? '').trim();
+  const query = exactQuery.toLowerCase();
   if (query.length === 0) return rows;
-  return rows.filter(
-    (row) =>
-      row.pinned === true ||
-      row.label.toLowerCase().includes(query) ||
-      (row.detail?.toLowerCase().includes(query) ?? false) ||
-      (row.match?.toLowerCase().includes(query) ?? false),
-  );
+  let index = listSearch.get(rows);
+  if (index === undefined) {
+    index = {};
+    listSearch.set(rows, index);
+  }
+  if (index.lastQuery === exactQuery && index.lastRows !== undefined) return index.lastRows;
+  const exact: PopupListRow[] = [];
+  const matches: PopupListRow[] = [];
+  for (const row of rows) {
+    let fields = searchFields.get(row);
+    if (fields === undefined) {
+      fields = [
+        row.label.toLowerCase(),
+        row.detail?.toLowerCase() ?? '',
+        row.match?.toLowerCase() ?? '',
+      ];
+      searchFields.set(row, fields);
+    }
+    if (row.exactMatch === exactQuery) exact.push(row);
+    else if (row.pinned === true || fields.some((text) => text.includes(query))) matches.push(row);
+  }
+  const shown = exact.length === 0 ? matches : [...exact, ...matches];
+  index.lastQuery = exactQuery;
+  index.lastRows = shown;
+  return shown;
 }
 
 /** The columns a row is counted at when a caller gives none: the inner width of a standard popup at the floor (80 columns). */
@@ -385,8 +421,18 @@ function effectRows(row: PopupListRow | undefined, width: number): readonly stri
 }
 
 /** The rows the effect paragraph keeps under a list of `rows` at `width`: the longest effect's, or 0 when no row has one. */
+const listEffectRoom = new WeakMap<
+  readonly PopupListRow[],
+  { width: number; plain: boolean; rows: number }
+>();
+
 function effectRoom(rows: readonly PopupListRow[], width: number): number {
-  return rows.reduce((room, row) => Math.max(room, effectRows(row, width).length), 0);
+  const plain = plainFormInForce();
+  const cached = listEffectRoom.get(rows);
+  if (cached?.width === width && cached.plain === plain) return cached.rows;
+  const needed = rows.reduce((room, row) => Math.max(room, effectRows(row, width).length), 0);
+  listEffectRoom.set(rows, { width, plain, rows: needed });
+  return needed;
 }
 
 /**
@@ -970,6 +1016,22 @@ export function reportMaxOffset(total: number, height: number): number {
  * The body rows of `content` in a body of `bodyRows` rows, a list in at most `listRows` of them (fewer inline): what the frame draws between
  * its rail and its legend. `elapsed` is the loading clock's text (the host's display value; absent inline, where nothing ticks).
  */
+function inputRow(state: PopupBodyState, input: string, width: number): string {
+  const caret = glyph('caret');
+  const label = state.entryLabel;
+  const value = popupText(state.entryDisplay?.(input) ?? input);
+  if (label === undefined)
+    return `${state.integerEntry === true ? 'Value' : 'Filter'}: ${value}${caret}`;
+  const prefix = popupText(label) + ': ';
+  const available = width - displayWidth(prefix + caret);
+  const used = displayWidth(value);
+  const visible =
+    used <= available
+      ? value
+      : '…' + sliceDisplayColumns(value, Math.max(0, used - available + 2), used);
+  return prefix + visible + caret;
+}
+
 export function popupBody(
   content: PopupContent,
   state: PopupBodyState,
@@ -979,13 +1041,7 @@ export function popupBody(
   const width = geometry.innerWidth;
   const lines: SheetLine[] = [];
   if (state.filter !== undefined)
-    lines.push(
-      bodyLine(
-        'row',
-        `${state.integerEntry === true ? 'Value' : 'Filter'}: ${popupText(state.filter)}${glyph('caret')}`,
-        width,
-      ),
-    );
+    lines.push(bodyLine('row', inputRow(state, state.filter, width), width));
   const room = Math.max(1, geometry.bodyRows - lines.length);
   switch (content.kind) {
     case 'loading': {

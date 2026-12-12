@@ -28,7 +28,11 @@ import {
   createEffectResumePort,
   createRunLeasePort,
 } from '@relavium/db';
-import { CATALOG_ADMISSION_VERSIONS, type MediaBilledModality } from '@relavium/shared';
+import {
+  CATALOG_ADMISSION_VERSIONS,
+  isBuiltInLlmProviderId,
+  type MediaBilledModality,
+} from '@relavium/shared';
 
 import {
   advisoryLines,
@@ -56,12 +60,19 @@ import {
   connectWorkflowMcp,
   type StdioConsentGate,
   surfaceMcpSkipped,
+  workflowDeclaresMcp,
 } from '../engine/mcp-servers.js';
+import { retainModelPlans } from '../engine/model-plan.js';
 import { buildMediaEngineWiring } from '../engine/media-wiring.js';
 import { readUserPricingOverlay } from '../engine/pricing-overlay.js';
 import {
+  assertRequiredProviderConnections,
   createProviderResolver,
   neededProviderIds,
+  providerModelAvailable,
+  retainUnavailableProviders,
+  unavailableWorkflowProviderConnections,
+  unavailableWorkflowAgents,
   type ProviderResolver,
 } from '../engine/providers.js';
 import type { OpenedHistory } from '../history/open.js';
@@ -595,15 +606,25 @@ export async function prepareRun(
   const keys = privateSource === undefined ? deps.resolveKeys?.() : undefined;
   lifetime.checkpoint();
   // Preserve injected precedence, sharing the admitted run's resolver with provider preflight.
-  const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
-  for (const line of advisoryLines(
-    checkAuthoredWorkflow(
-      def,
-      homeDir,
-      (provider) => providers.endpointKind?.(provider) === 'custom',
-    ),
-  ))
-    deps.io.writeErr(line);
+  const resolver = retainModelPlans(
+    deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env),
+  );
+  const advisories = checkAuthoredWorkflow(
+    def,
+    homeDir,
+    (provider) => resolver.endpointKind?.(provider) === 'custom',
+    (provider, model) =>
+      !isBuiltInLlmProviderId(provider) && providerModelAvailable(resolver, provider, model),
+  );
+  const unavailable = unavailableWorkflowProviderConnections(def, resolver);
+  assertRequiredProviderConnections(
+    def,
+    unavailable,
+    advisories,
+    deps.noticeSurface === 'tui' ? 'home' : 'shell',
+  );
+  const providers = retainUnavailableProviders(resolver, unavailable.values());
+  for (const line of advisoryLines(advisories)) deps.io.writeErr(line);
   lifetime.checkpoint();
 
   // Pre-flight provider keys: surface a missing key for an inline agent's PRIMARY provider as a clean
@@ -621,10 +642,12 @@ export async function prepareRun(
   // them fail-loud (a connect/discovery failure is an exit-2 CliError, cause stripped), and rewrite the
   // workflow so each inline agent's grant includes ONLY its own servers' discovered tools. `undefined` ⇒ no
   // inline agent declared a server. The spawned children are torn down by the host's release.
+  const skipAgents = unavailableWorkflowAgents(def, unavailable);
   const mcpRuntime =
-    privateSource === undefined
+    privateSource === undefined && workflowDeclaresMcp(def, skipAgents)
       ? await resources.connectMcp(() =>
           connectWorkflowMcp(def, {
+            skipAgents,
             ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
             cwd: deps.global.cwd,
             connectSignal: lifetime.signal,
@@ -640,6 +663,7 @@ export async function prepareRun(
               keys?.mcpSecretResolver ??
               createMcpSecretResolver(deps.io.env),
             registrations: config.mcpServers,
+            ...(deps.global.configPath === undefined ? { networkRegistrationHome: homeDir } : {}),
             // The file that declared them, for the prompt — the imported-artifact case naming its own file (§7).
             artifact: source.path,
             // **Consent before any spawn** (ADR-0084 §1). Injectable so a fixture drives it without a terminal;
@@ -668,6 +692,8 @@ export async function prepareRun(
   // only be seen if what was frozen is what was executed.
   lifetime.checkpoint();
   const opened = openHistory(deps, lifetime, resources, runWorkflow, homeDir);
+  if (mcpRuntime !== undefined && mcpRuntime.networkBindings.size > 0)
+    opened?.store.armMcpNetworkBindings(mcpRuntime.networkBindings);
   if (privateSource !== undefined && opened === undefined)
     throw new CliError('invalid_invocation', 'A private run requires durable history.');
 
@@ -772,10 +798,9 @@ export async function prepareRun(
         );
       // The AUGMENTED workflow — the same one the store froze above, so the durable snapshot and the executed
       // graph are one thing rather than two that happen to be close.
-      // `toolGrantsFinal`: the MCP servers were connected and the workflow rewritten above, so every inline
-      // agent's `tools` already includes what its servers discovered. That makes the plan-build narrowing
-      // check correct here (ADR-0094) — a node listing a tool its agent lacks is refused before the run id
-      // exists, rather than partway through, after upstream nodes have spent money.
+      // Validate discovered tool grants before starting (ADR-0094). Agents
+      // with disconnected routes keep their pending grants and cannot dispatch
+      // through this host. A new host must resolve their connection and tools.
       lifetime.checkpoint();
       if (privateText !== undefined) {
         const current = refreshPrivateText(privateText);
@@ -796,7 +821,7 @@ export async function prepareRun(
         workflow: runWorkflow,
         eventConsumption: 'iterated',
         inputs,
-        planOptions: { toolGrantsFinal: true },
+        planOptions: { toolGrantsFinal: true, pendingMcpGrantAgentIds: skipAgents },
         ...(privateText === undefined
           ? {}
           : {

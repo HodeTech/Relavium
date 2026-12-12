@@ -65,18 +65,21 @@ function control(
     readonly interactive?: boolean;
     readonly modelOrigin?: 'operator' | 'repository' | 'omitted';
     readonly hasKey?: boolean | 'omitted';
+    readonly endpointKind?: 'official' | 'custom' | 'omitted';
   } = {},
 ) {
   const real = store();
   const notices: string[] = [];
   const origin = options.modelOrigin ?? 'operator';
   const hasKey = options.hasKey ?? true;
+  const endpointKind = options.endpointKind ?? 'official';
   const built: ReviewerControlInput['built'] = {
     session,
     agent,
     ...(settings === undefined ? {} : { reviewer: settings }),
     ...(origin === 'omitted' ? {} : { modelOrigin: origin }),
     ...(hasKey === 'omitted' ? {} : { providerHasKey: () => hasKey }),
+    ...(endpointKind === 'omitted' ? {} : { providerEndpointKind: () => endpointKind }),
     operatorHomeDir: '/Users/me',
   };
   return {
@@ -110,6 +113,36 @@ describe('the port a chat holds', () => {
   it('is there in shadow too', () => {
     expect(control(shadow).control.port?.mode).toBe('shadow');
   });
+
+  it.each(['custom', 'omitted'] as const)(
+    'leaves decisions with the person when the endpoint is %s',
+    (endpointKind) => {
+      const { control: c } = control(on, { endpointKind });
+      expect(c.model).toEqual({ ok: false, reason: 'route_unqualified' });
+      expect(c.facts()?.availability).toEqual({ ok: false, reason: 'route_unqualified' });
+      expect(c.port).toBeUndefined();
+    },
+  );
+
+  it.each([on, shadow])(
+    'announces the change and excludes unqualified messages after a switch ($mode)',
+    (mode) => {
+      const official = control(mode);
+      official.control.typedTurn([TYPED]);
+      const custom = control(mode, { endpointKind: 'custom' });
+      custom.control.state.adopt(official.control.state);
+      custom.control.typedTurn([TYPED]);
+      custom.control.typedTurn([TYPED]);
+      expect(custom.notices).toHaveLength(1);
+      expect(custom.notices[0]).toContain('Only a verified official endpoint');
+      expect(custom.control.state.window()).toEqual([]);
+      const back = control(mode);
+      back.control.state.adopt(custom.control.state);
+      back.control.typedTurn([{ text: 'new intent' }]);
+      expect(back.notices).toHaveLength(1);
+      expect(back.control.state.window()).toEqual(['new intent']);
+    },
+  );
 
   it('is not there while the reviewer is off: nothing is asked and nothing changes', () => {
     expect(control(resolveReviewerSettings({ mode: 'off' })).control.port).toBeUndefined();

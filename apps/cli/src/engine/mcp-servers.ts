@@ -3,6 +3,7 @@ import {
   MCP_DEADLINES,
   McpAbortedError,
   McpConnectError,
+  McpNoConnectionError,
   McpDeadlineError,
   McpError,
   openWindow,
@@ -25,14 +26,14 @@ import {
   type StdioServerSpec,
   type WebSocketServerSpec,
 } from '@relavium/mcp';
-import { nodeEgressDeps, type LocalEndpoint } from '@relavium/db';
+import { nodeEgressDeps } from '@relavium/db';
 import {
+  mcpServerNamespace,
   byCodeUnit,
   extractEgressAuthority,
   isForbiddenDeclaredEnvKey,
   isMetadataOrLinkLocal,
   isPrivateOrLocalHost,
-  urlHasCredentials,
   MCP_CONNECT_TIMEOUT_CEILING_MS,
   type AbortSignalLike,
   type Agent,
@@ -41,6 +42,10 @@ import {
   type McpServerRegistration,
 } from '@relavium/shared';
 
+import { authoredRegistrationChecks, liveAuthoredMcp } from '../mcp/authored-client.js';
+import { hasUnsafeMcpRegistrationFields } from '../mcp/registration-field-safety.js';
+import { assertSafeNetworkEndpoint } from '../mcp/endpoint.js';
+import type { McpBearerHopAuthorization } from '../mcp/network-custody.js';
 import { CLI_VERSION } from '../version.js';
 import { EgressWorkScope } from './egress-work.js';
 import { CliError } from '../process/errors.js';
@@ -115,6 +120,15 @@ export interface ConnectAgentMcpOptions {
    * `{ ref: <name> }` server entry to its self-contained connection. Absent ⇒ a `ref` entry fails loud.
    */
   readonly registrations?: readonly McpServerRegistration[];
+  /** The host may authorize only a resolved, approved network registration. */
+  readonly authorizeBearer?: (ref: ResolvedServerRef) => McpBearerHopAuthorization | undefined;
+  /** Enable existing operator custody only for explicit registered references. */
+  readonly authoredContext?: { readonly home: string; readonly configPath?: string };
+  readonly networkRegistrationHome?: string;
+  /** Retain complete live discovery evidence until the explicit check closes. */
+  readonly captureDiscovery?: boolean;
+  /** Check captured attachment authority at native stdio startup. */
+  readonly guardStdioStart?: (serverId: string, start: () => void) => void;
   /**
    * The consent gate ([ADR-0084](../../../docs/decisions/0084-consent-before-a-local-mcp-spawn.md) §1) —
    * called with the RESOLVED inline refs, before any `McpServerConfig` is built, so a refused server's
@@ -161,7 +175,7 @@ export type ResolvedServerRef = McpServerRef & {
  * names that collapse to the same segment fail closed at discovery (the manager's duplicate-id/collision guards).
  */
 function sanitizeServerSegment(name: string): string {
-  return name.replace(/[^A-Za-z0-9_-]/g, '_');
+  return mcpServerNamespace(name);
 }
 
 /**
@@ -186,6 +200,13 @@ export function resolveMcpServerRef(
       `MCP server ref '${entry.ref}' is not registered — add a [[mcp_servers]] entry named '${entry.ref}' to your config.`,
     );
   }
+  if (reg.disabled === true)
+    throw new CliError('invalid_invocation', 'This MCP registration is disabled.');
+  if (hasUnsafeMcpRegistrationFields(reg, { allowLiteralEnvironment: true }))
+    throw new CliError(
+      'invalid_invocation',
+      'Repair the MCP registration’s credential fields before connecting.',
+    );
   return {
     // The originating registration NAME, carried outside the schema because `McpServerRefSchema` is
     // `.strict()` and has nowhere for it — and this shape is host-internal and never re-parsed (see the note
@@ -197,6 +218,7 @@ export function resolveMcpServerRef(
     ...(reg.command === undefined ? {} : { command: reg.command }),
     ...(reg.args === undefined ? {} : { args: reg.args }),
     ...(reg.env === undefined ? {} : { env: reg.env }),
+    ...(reg.auth === undefined ? {} : { auth: reg.auth }),
     ...(reg.url === undefined ? {} : { url: reg.url }),
     ...(reg.allow_local_endpoint === undefined
       ? {}
@@ -314,6 +336,8 @@ export function resolveServerConfigs(
    */
   consented?: ReadonlyMap<string, ResolvedStdioSpawn>,
   nativeProcesses?: NativeProcessController,
+  authorizeBearer?: ConnectAgentMcpOptions['authorizeBearer'],
+  guardStdioStart?: ConnectAgentMcpOptions['guardStdioStart'],
 ): McpServerConfig[] {
   const openStdio = openers.stdio ?? openStdioConnection;
   const makeFetch = openers.makeFetch ?? createMcpFetch;
@@ -342,8 +366,17 @@ export function resolveServerConfigs(
             openStdio,
             consented?.get(ref.id),
             nativeProcesses,
+            guardStdioStart,
           )
-        : buildNetworkConfig(ref.id, ref.transport, ref, network, makeFetch, resolveHost),
+        : buildNetworkConfig(
+            ref.id,
+            ref.transport,
+            ref,
+            network,
+            makeFetch,
+            resolveHost,
+            ref.auth === undefined ? undefined : authorizeBearer?.(ref),
+          ),
     );
   }
   return configs;
@@ -365,6 +398,7 @@ function buildStdioConfig(
   openStdio: OpenStdioConnection,
   consented?: ResolvedStdioSpawn,
   nativeProcesses?: NativeProcessController,
+  guardStdioStart?: ConnectAgentMcpOptions['guardStdioStart'],
 ): McpServerConfig {
   // The schema's `superRefine` already guarantees `command` for a stdio transport; re-assert so the spawn spec
   // is total without a non-null assertion (a defensive, typed failure rather than an undefined spawn).
@@ -414,6 +448,9 @@ function buildStdioConfig(
             env,
             cwd,
             nativeObserver: observer,
+            ...(guardStdioStart === undefined
+              ? {}
+              : { guardStart: (start: () => void) => guardStdioStart(serverId, start) }),
             ...(args === undefined ? {} : { args }),
             ...(ref.connect_timeout_ms === undefined
               ? {}
@@ -440,6 +477,7 @@ function buildNetworkConfig(
   openers: NetworkOpeners,
   makeFetch: (config: McpFetchConfig) => McpFetch,
   resolveHost: (hostname: string) => Promise<readonly string[]>,
+  bearer?: McpBearerHopAuthorization,
 ): McpServerConfig {
   // The schema guarantees a `url` and forbids `env` on a network transport; re-assert both defensively so a
   // programmatic caller that bypassed the schema fails loud rather than silently dropping (an `env` secret).
@@ -455,6 +493,11 @@ function buildNetworkConfig(
       `MCP server '${serverId}': 'env' is not used by a network transport — it is injected only into a stdio child.`,
     );
   }
+  if (ref.auth !== undefined && (bearer === undefined || transport === 'websocket'))
+    throw new CliError(
+      'invalid_invocation',
+      'MCP Bearer authentication requires a reviewed destination and credential binding.',
+    );
   const url = ref.url;
   // Admission: scheme, credentials, the private-range rule, and — for `websocket` — the §2.3 narrowing.
   // Returns the authored `host:port` when the server opted into a local endpoint, which is the scope the
@@ -473,7 +516,11 @@ function buildNetworkConfig(
   const validatedFetch =
     transport === 'websocket'
       ? undefined
-      : makeFetch({ ...(localEndpoint === undefined ? {} : { localEndpoint }) });
+      : makeFetch({
+          transport,
+          ...(localEndpoint === undefined ? {} : { localEndpoint }),
+          ...(bearer === undefined ? {} : { bearer }),
+        });
   // **The check §2.3 promises and the first implementation omitted.** `websocket` cannot be pinned, but the
   // ADR still requires the pre-connect resolve-and-range-block — and without it the transport had NO address
   // check at all beyond the authored literal. That mattered because `isPrivateOrLocalHost` treats
@@ -484,6 +531,7 @@ function buildNetworkConfig(
   const needsPreflight = transport === 'websocket';
   return {
     id: serverId,
+    ...(bearer === undefined ? {} : { authenticated: true as const }),
     ...toolsAllowlistFields(ref),
     // A parameter, not a capture — see the stdio sibling for what a zero-argument closure silently costs.
     open: async (signal, parent) => {
@@ -596,85 +644,6 @@ async function assertResolvesLocal(
 }
 
 /**
- * **Admission** for a network MCP `url` — what may be declared at all
- * ([ADR-0088](../../../docs/decisions/0088-the-mcp-boundary-is-hostile.md) §2.2–§4,
- * [ADR-0053](../../../docs/decisions/0053-mcp-network-transport-egress-security.md)). Reuses the ONE shared
- * `isPrivateOrLocalHost` range-block primitive (never re-implemented), and returns the authored `host:port`
- * when the server opted into a local endpoint — the scope the dialer then enforces on every resolved address.
- *
- * It is no longer the whole story, and that is the point of §2.1: this checks the AUTHORED host, so a name
- * that DNS-resolves to a private IP is caught by the **dialer**, not here. What stays here is what can only be
- * decided from the declaration:
- *
- * - **no embedded credentials**, which the opt-in never relaxes;
- * - **the scheme family**, rejected before any relaxation so an opted-in local endpoint can never wave through
- *   a `file:`/`javascript:` scheme;
- * - **a remote endpoint is `https`/`wss`**, always — the rule two independent relaxation flags would have
- *   inverted (ADR-0088 §4);
- * - **a remote `websocket` is refused outright** (§2.3). `WebSocketClientTransport` takes a `URL` and nothing
- *   else and parses each frame before Relavium sees a byte, so on that transport there is neither a pin nor a
- *   byte bound to give a server the user never consented to run. A local opted-in one is permitted: an
- *   unbounded transport must be local and explicitly admitted, which is the same line `stdio` sits on.
- */
-function assertSafeNetworkEndpoint(
-  serverId: string,
-  url: string,
-  transport: NetworkTransport,
-  allowLocal: boolean,
-): LocalEndpoint | undefined {
-  const parsed = extractEgressAuthority(url);
-  if (parsed === null) {
-    // The ONE parser. `new URL` here would have been a second reading of the same bytes, and the dialer's
-    // `host:port` scope must be derived from the SAME parse the admission approved or the two can disagree.
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': malformed url or unsupported scheme (http/https/ws/wss only).`,
-    );
-  }
-  if (parsed.hasCredentials || urlHasCredentials(url)) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': the url must not embed credentials (user:pass@…) — use env/keychain auth.`,
-    );
-  }
-  if (isMetadataOrLinkLocal(parsed.host)) {
-    // Refused before the opt-in is even consulted. `169.254.169.254` is inside the private ranges, so it
-    // would otherwise satisfy every condition for an "authored local endpoint" — and ADR-0053's own Context
-    // names a registry pointing a server there as the motivating threat.
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': '${parsed.host}' is a link-local or cloud-metadata address, which no ` +
-        `'allow_local_endpoint' opt-in may name.`,
-    );
-  }
-  const isLocalHost = isPrivateOrLocalHost(parsed.host);
-  if (isLocalHost && !allowLocal) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': '${parsed.host}' is a private/loopback/link-local address. ` +
-        `Set 'allow_local_endpoint: true' on the server to permit a local MCP endpoint.`,
-    );
-  }
-  if (transport === 'websocket' && !isLocalHost) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': a remote 'websocket' MCP server is not supported — its transport cannot be ` +
-        `pinned to a validated address or byte-bounded, so it is refused rather than connected unsafely. ` +
-        `Use transport: 'http' (Streamable HTTP), which carries the same server safely.`,
-    );
-  }
-  if (!isLocalHost && parsed.scheme !== 'https' && parsed.scheme !== 'wss') {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': a remote MCP url must use https/wss (got '${parsed.scheme}').`,
-    );
-  }
-  // A local endpoint's scope: exactly this `host:port`, which is what lets the dialer refuse a sibling port
-  // on the same permitted host (`:6379`, `:5432`, `:22`, a container socket) — SEC-EGRESS-3's requirement.
-  return isLocalHost ? { host: parsed.host, port: parsed.port } : undefined;
-}
-
-/**
  * Refuse to reach a spawn when a stdio server is declared and NO consent gate was wired.
  *
  * [ADR-0084](../../../docs/decisions/0084-consent-before-a-local-mcp-spawn.md) §1 names these two functions
@@ -703,10 +672,32 @@ function requireGateForStdio(
  * the opaque `cause` chain is intentionally NOT attached, honoring the host-boundary cause-strip obligation
  * ([ADR-0052](../../../docs/decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §2 / errors.ts).
  */
+async function registeredNetworkAuthorization(
+  opts: {
+    readonly cwd: string;
+    readonly networkRegistrationHome?: string;
+    readonly registrations?: readonly McpServerRegistration[];
+  },
+  inline: readonly ResolvedServerRef[],
+): Promise<ConnectAgentMcpOptions['authorizeBearer']> {
+  if (
+    opts.networkRegistrationHome === undefined ||
+    !inline.some(
+      ({ auth, registrationName }) => auth !== undefined && registrationName !== undefined,
+    )
+  )
+    return undefined;
+  const { authorizeRegisteredMcpBearer } = await import('../mcp/network-custody.js');
+  return authorizeRegisteredMcpBearer(
+    { home: opts.networkRegistrationHome, cwd: opts.cwd },
+    opts.registrations ?? [],
+  );
+}
+
 export async function connectAgentMcp(
   mcpServers: readonly McpServerRef[] | undefined,
   opts: ConnectAgentMcpOptions,
-): Promise<McpClient | undefined> {
+): Promise<(McpClient & Partial<ReturnType<typeof liveAuthoredMcp>>) | undefined> {
   opts.assertAdmitting?.();
   // Resolve any by-name `ref` entries to inline against the config registrations (Step 4b) BEFORE building the
   // stdio configs — so the rest of the pipeline always sees a self-contained, inline server.
@@ -715,10 +706,19 @@ export async function connectAgentMcp(
   );
   // **The gate, before anything is built** (ADR-0084 §1). On the resolved INLINE refs, because an agent may
   // declare a server with no `[[mcp_servers]]` registration at all — the imported-artifact case.
+  const checks =
+    opts.authoredContext === undefined
+      ? undefined
+      : authoredRegistrationChecks(
+          { ...opts.authoredContext, cwd: opts.cwd },
+          opts.registrations ?? [],
+          mcpServers ?? [],
+        );
   requireGateForStdio(inline, opts.consentGate);
   const consented = await opts.consentGate?.(inline, opts.cwd, opts.artifact);
   opts.assertAdmitting?.();
   if (opts.connectSignal?.aborted) throw new CliError('internal', 'MCP connection was cancelled.');
+  checks?.assertCurrent();
   const configs = resolveServerConfigs(
     inline,
     opts.cwd,
@@ -726,11 +726,24 @@ export async function connectAgentMcp(
     {},
     consented,
     opts.nativeProcesses,
+    opts.authorizeBearer ?? (await registeredNetworkAuthorization(opts, inline)),
+    checks === undefined
+      ? opts.guardStdioStart
+      : (id, start) => {
+          checks.assertCurrent(id);
+          if (opts.guardStdioStart === undefined) start();
+          else opts.guardStdioStart(id, start);
+        },
   );
   if (configs.length === 0) return undefined;
+  const authenticated = new Set(
+    configs.filter((server) => server.authenticated === true).map((server) => server.id),
+  );
   opts.assertAdmitting?.();
   const client = await startMcpClientFailLoud(
-    configs,
+    opts.captureDiscovery === true
+      ? configs.map((config) => ({ ...config, captureDiscovery: true }))
+      : configs,
     opts.startMcpClient,
     opts.connectSignal,
     opts.work,
@@ -740,7 +753,16 @@ export async function connectAgentMcp(
   );
   try {
     opts.assertAdmitting?.();
-    return client;
+    if (checks === undefined) return client;
+    checks.assertCurrent();
+    for (const ref of inline) {
+      const id = ref.id;
+      if (ref.registrationName !== undefined && ref.transport === 'stdio' && id !== undefined)
+        client.installStdioToolAdmission?.(id, (_name, send) =>
+          checks.current(id) ? send() : Promise.reject(new McpNoConnectionError(id)),
+        );
+    }
+    return liveAuthoredMcp(client, checks.current, authenticated);
   } catch (cause) {
     opts.onFailure?.(cause);
     try {
@@ -796,6 +818,14 @@ export async function closePreparedMcp(
  * is never masked as `invalid_invocation`). Shared by the chat ({@link connectAgentMcp}) and run ({@link
  * connectWorkflowMcp}) host paths so both surface the same typed, secret-free failure.
  */
+export class McpConnectionFailedError extends CliError {
+  readonly timedOut: boolean;
+  constructor(timedOut: boolean, detail: string) {
+    super('invalid_invocation', detail);
+    this.timedOut = timedOut;
+  }
+}
+
 async function startMcpClientFailLoud(
   configs: readonly McpServerConfig[],
   custom: ConnectAgentMcpOptions['startMcpClient'],
@@ -827,8 +857,8 @@ async function startMcpClientFailLoud(
       throw new CliError('internal', WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
     }
     if (err instanceof McpError) {
-      throw new CliError(
-        'invalid_invocation',
+      throw new McpConnectionFailedError(
+        err instanceof McpDeadlineError,
         `MCP server connection failed: ${err.message}${deadlineHint(err)}`,
       );
     }
@@ -917,12 +947,17 @@ export interface WorkflowMcpRuntime {
   readonly client: McpClient;
   /** Fresh workflows union discovered ids; a frozen resume verifies its existing grant without rewriting it. */
   readonly workflow: WorkflowDefinition;
+  /** Exact network registration bindings admitted on this leg, with no credential values. */
+  readonly networkBindings: ReadonlyMap<string, string>;
 }
 
 /** Options for {@link connectWorkflowMcp} — the run cwd + an injectable client starter (tests). */
 export interface ConnectWorkflowMcpOptions {
   /** Resume compares the current discovered set with the frozen grant, without widening or reordering it. */
   readonly preserveFrozenGrants?: boolean;
+  readonly frozenNetworkBindings?: ReadonlyMap<string, string>;
+  /** Agents without a viable provider plan do not acquire a tool connection. */
+  readonly skipAgents?: ReadonlySet<string>;
   readonly cwd: string;
   /** Same invocation owner, checked again after consent and before resolving secrets/starting clients. */
   readonly assertAdmitting?: () => void;
@@ -947,6 +982,7 @@ export interface ConnectWorkflowMcpOptions {
   readonly resolveSecret?: McpSecretResolver;
   /** The merged config `[[mcp_servers]]` registrations (Step 4b) — resolves a by-name `ref` entry; see {@link ConnectAgentMcpOptions}. */
   readonly registrations?: readonly McpServerRegistration[];
+  readonly networkRegistrationHome?: string;
   /** The consent gate (ADR-0084 §1); see {@link ConnectAgentMcpOptions.consentGate}. */
   readonly consentGate?: StdioConsentGate;
   /** The workflow path, shown at the consent prompt so the imported-artifact case names its own file. */
@@ -967,10 +1003,13 @@ export interface ConnectWorkflowMcpOptions {
  * {@link connectWorkflowMcp}'s fail-loud, not this predicate's, and answering "yes, look closer" is the safe
  * direction for a look-ahead.
  */
-export function workflowDeclaresMcp(def: WorkflowDefinition): boolean {
+export function workflowDeclaresMcp(
+  def: WorkflowDefinition,
+  skipAgents?: ReadonlySet<string>,
+): boolean {
   return (def.workflow.agents ?? [])
     .filter(isInlineAgent)
-    .some((agent) => (agent.mcp_servers ?? []).length > 0);
+    .some((agent) => skipAgents?.has(agent.id) !== true && (agent.mcp_servers ?? []).length > 0);
 }
 
 /**
@@ -987,14 +1026,16 @@ export async function connectWorkflowMcp(
   def: WorkflowDefinition,
   opts: ConnectWorkflowMcpOptions,
 ): Promise<WorkflowMcpRuntime | undefined> {
-  const inlineAgents = (def.workflow.agents ?? []).filter(isInlineAgent);
+  const inlineAgents = (def.workflow.agents ?? [])
+    .filter(isInlineAgent)
+    .filter(({ id }) => opts.skipAgents?.has(id) !== true);
   const registrations = opts.registrations ?? [];
 
   // Resolve each entry's by-name `ref` to inline (Step 4b), then dedup the servers by id across agents: identical
   // spec ⇒ one shared connection; same id with a conflicting spec ⇒ fail loud (the namespaced tool ids would
   // otherwise collide across two different servers). The resolved id (a registration name for a `ref`) is also
   // the per-agent grant key below.
-  const byId = new Map<string, McpServerRef>();
+  const byId = new Map<string, ResolvedServerRef>();
   for (const agent of inlineAgents) {
     for (const entry of agent.mcp_servers ?? []) {
       const ref = resolveMcpServerRef(entry, registrations);
@@ -1016,17 +1057,42 @@ export async function connectWorkflowMcp(
   if (byId.size === 0) return undefined;
 
   opts.assertAdmitting?.();
-  requireGateForStdio([...byId.values()], opts.consentGate);
-  const consented = await opts.consentGate?.([...byId.values()], opts.cwd, opts.artifact);
+  const inline = [...byId.values()];
+  const authorize = await registeredNetworkAuthorization(opts, inline);
+  const networkBindings = new Map<string, string>();
+  const bearers = new Map<ResolvedServerRef, McpBearerHopAuthorization>();
+  for (const ref of inline) {
+    const name = ref.registrationName;
+    if (name === undefined) continue;
+    const bearer = ref.auth === undefined ? undefined : authorize?.(ref);
+    const frozen = opts.frozenNetworkBindings?.get(name);
+    if (
+      opts.preserveFrozenGrants === true &&
+      (ref.auth !== undefined || frozen !== undefined) &&
+      (frozen === undefined || bearer?.bindingVersion !== frozen)
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'The frozen run’s MCP route or credential is unavailable. Review the registration and start a new run.',
+      );
+    if (bearer !== undefined) {
+      bearers.set(ref, bearer);
+      networkBindings.set(name, bearer.bindingVersion);
+    }
+  }
+  opts.assertAdmitting?.();
+  requireGateForStdio(inline, opts.consentGate);
+  const consented = await opts.consentGate?.(inline, opts.cwd, opts.artifact);
   opts.assertAdmitting?.();
   if (opts.connectSignal?.aborted) throw new CliError('internal', 'MCP connection was cancelled.');
   const configs = resolveServerConfigs(
-    [...byId.values()],
+    inline,
     opts.cwd,
     opts.resolveSecret,
     {},
     consented,
     opts.nativeProcesses,
+    (ref) => bearers.get(ref),
   );
   opts.assertAdmitting?.();
   const client = await startMcpClientFailLoud(
@@ -1041,17 +1107,28 @@ export async function connectWorkflowMcp(
 
   try {
     opts.assertAdmitting?.();
+    // Authenticated namespaced tools are available only to an agent that selected their registration.
+    const authenticatedToolIds = new Set(
+      [...bearers.keys()].flatMap(({ id }) =>
+        id === undefined ? [] : (client.toolIdsByServer.get(id) ?? []),
+      ),
+    );
     // Augment each inline agent's grant with ONLY its own servers' discovered ids (a `$ref` entry passes through).
     const agents = (def.workflow.agents ?? []).map((entry) =>
-      isInlineAgent(entry)
-        ? withWorkflowMcpGrant(entry, client.toolIdsByServer, opts.preserveFrozenGrants === true)
+      isInlineAgent(entry) && opts.skipAgents?.has(entry.id) !== true
+        ? withWorkflowMcpGrant(
+            entry,
+            client.toolIdsByServer,
+            authenticatedToolIds,
+            opts.preserveFrozenGrants === true,
+          )
         : entry,
     );
     const workflow: WorkflowDefinition = {
       ...def,
       workflow: { ...def.workflow, agents },
     };
-    return { client, workflow };
+    return { client, workflow, networkBindings };
   } catch (err) {
     // A resumed workflow's frozen-grant check can refuse after discovery. Tear down the live
     // connection before forwarding that refusal, just as the chat builders do on assembly failure.
@@ -1086,7 +1163,8 @@ function isInlineAgent(entry: Agent | AgentRef): entry is Agent {
 function withWorkflowMcpGrant(
   agent: Agent,
   toolIdsByServer: ReadonlyMap<string, readonly string[]>,
-  preserveFrozen = false,
+  authenticatedToolIds: ReadonlySet<string>,
+  preserveFrozen: boolean,
 ): Agent {
   // The grant key is the entry's server id — its `ref` registration name (Step 4b) or inline `id` — which is the
   // same id `resolveMcpServerRef` assigned the connection, so `toolIdsByServer` is keyed by it.
@@ -1094,13 +1172,18 @@ function withWorkflowMcpGrant(
     const serverId = entryServerId(server);
     return serverId === undefined ? [] : (toolIdsByServer.get(serverId) ?? []);
   });
+  const current = new Set(ids);
+  if ((agent.tools ?? []).some((id) => authenticatedToolIds.has(id) && !current.has(id)))
+    throw new CliError(
+      'invalid_invocation',
+      'An agent’s authenticated MCP tool is outside its selected registrations.',
+    );
   if (preserveFrozen && (agent.mcp_servers?.length ?? 0) > 0) {
     // Namespace classification only: dispatch still uses the manager's captured origin closures.
     // mcp_call is the existing builtin; it is not a discovered namespaced tool.
     const frozen = new Set(
       (agent.tools ?? []).filter((id) => id.startsWith('mcp_') && id !== 'mcp_call'),
     );
-    const current = new Set(ids);
     if (frozen.size !== current.size || [...frozen].some((id) => !current.has(id))) {
       throw new CliError(
         'invalid_invocation',
@@ -1130,7 +1213,7 @@ function withWorkflowMcpGrant(
  * (ADR-0053 §3): a same-id pair where one opts into a local endpoint and the other does not would otherwise
  * collapse first-wins, silently granting (or denying) BOTH the SSRF relaxation — so it must fail loud.
  */
-function serverFingerprint(ref: McpServerRef): string {
+function serverFingerprint(ref: ResolvedServerRef): string {
   const env = Object.entries(ref.env ?? {}).sort(([a], [b]) => byCodeUnit(a, b));
   const allowlist =
     ref.tools_allowlist === undefined ? null : [...ref.tools_allowlist].sort(byCodeUnit);
@@ -1139,6 +1222,8 @@ function serverFingerprint(ref: McpServerRef): string {
     c: ref.command ?? null,
     a: ref.args ?? [],
     u: ref.url ?? null,
+    auth: ref.auth ?? null,
+    authRegistration: ref.auth === undefined ? null : (ref.registrationName ?? null),
     e: env,
     w: allowlist,
     l: ref.allow_local_endpoint ?? false,

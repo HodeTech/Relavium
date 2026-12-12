@@ -1284,7 +1284,10 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     expect(result.quote.amount).toEqual({ kind: 'representable', microcents: 2000 });
     expect(result.quote.provenance).toMatchObject({ route: 'generative', calls: 1, attempts: 1 });
     expect(result.quote.provenance.entries).toHaveLength(1);
-    expect(result.quote.provenance.entries[0]?.estimate.basis).toMatchObject({
+    const estimate = result.quote.provenance.entries[0]?.estimate;
+    if (estimate === undefined || estimate.kind === 'scoped_route')
+      throw new Error('expected model estimate');
+    expect(estimate.basis).toMatchObject({
       inputTokensEstimate: 0,
       outputTokensReservation: 0,
       media: [{ modality: 'image', units: 2, rateMicrocents: 1000 }],
@@ -1386,6 +1389,40 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     const outcome = await exec.execute(ctxFor(genVertex()).ctx);
     expect(outcome).toMatchObject({ kind: 'failed', error: { code: 'internal' } });
   });
+
+  it.each([
+    [undefined, 4],
+    [8, 8],
+  ] as const)(
+    'uses the same video seconds for admission, generation and settlement (duration=%s)',
+    async (duration, expected) => {
+      let sent: number | undefined;
+      let gate: import('./agent-turn.js').PreEgressInfo | undefined;
+      const provider: LlmProvider = {
+        ...generativeProvider(),
+        defaultVideoDurationSeconds: 4,
+        generateMedia: (request) => {
+          sent = request.durationSeconds;
+          return Promise.resolve({ jobId: 'clip', raw: {} });
+        },
+      };
+      const exec = createAgentNodeExecutor(
+        genDeps(provider, {
+          preEgress: (info) => {
+            gate = info;
+          },
+        }),
+      );
+      const target = genVertex({
+        output_modalities: ['video'],
+        ...(duration === undefined ? {} : { duration_seconds: duration }),
+      });
+      const outcome = await exec.execute(ctxFor(target).ctx);
+      expect(outcome).toMatchObject({ kind: 'media_job', job: { units: expected } });
+      expect(gate?.mediaUnitsEstimate).toEqual([{ modality: 'video', units: expected }]);
+      expect(sent).toBe(expected);
+    },
+  );
 
   it('hands a jobId off as a media_job outcome for the engine poll loop (1.AG Section D)', async () => {
     const jobExec = createAgentNodeExecutor(
@@ -1653,15 +1690,20 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     expect(captured?.count).toBeUndefined();
   });
 
-  it('fails internal on a neither-media-nor-jobId result (the unreachable-in-practice guard)', async () => {
+  it('reports unknown billing on a neither-media-nor-jobId result (the unreachable-in-practice guard)', async () => {
     const exec = createAgentNodeExecutor(genDeps(generativeProvider({ result: { raw: {} } })));
     expect(await exec.execute(ctxFor(genVertex()).ctx)).toMatchObject({
       kind: 'failed',
-      error: { code: 'internal' },
+      error: {
+        code: 'provider_unavailable',
+        retryable: false,
+        message:
+          'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+      },
     });
   });
 
-  it('fails internal on a BOTH-media-and-jobId result — the XOR is enforced, media is never silently discarded', async () => {
+  it('reports unknown billing on a BOTH-media-and-jobId result — the XOR is enforced, media is never silently discarded', async () => {
     // The seam refine (MediaGenResultSchema) forbids both, and capture at the
     // executor boundary enforces it; a hand-built result with both must fail loud (the async jobId branch would otherwise
     // win and silently DROP the media), not produce a handle-less media_job nor a discarded image.
@@ -1670,7 +1712,12 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     );
     expect(await exec.execute(ctxFor(genVertex()).ctx)).toMatchObject({
       kind: 'failed',
-      error: { code: 'internal' },
+      error: {
+        code: 'provider_unavailable',
+        retryable: false,
+        message:
+          'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+      },
     });
   });
 
@@ -1781,7 +1828,7 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     }
   });
 
-  it('fails validation when the produced media modality does not match the request (defense-in-depth)', async () => {
+  it('reports unknown billing when the produced media modality does not match the request (defense-in-depth)', async () => {
     const audio: Extract<ContentPart, { type: 'media' }> = {
       type: 'media',
       mimeType: 'audio/wav',
@@ -1790,10 +1837,15 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     const exec = createAgentNodeExecutor(
       genDeps(generativeProvider({ result: { media: audio, raw: {} } })),
     );
-    // node requests image, provider returns audio → validation
+    // node requests image, provider returns audio → unusable result
     expect(await exec.execute(ctxFor(genVertex()).ctx)).toMatchObject({
       kind: 'failed',
-      error: { code: 'validation' },
+      error: {
+        code: 'provider_unavailable',
+        retryable: false,
+        message:
+          'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+      },
     });
   });
 
@@ -1998,10 +2050,11 @@ describe('createAgentNodeExecutor — reasoning-effort gate (ADR-0066, the workf
   async function capturedReq(
     overrides: Partial<AgentRunnerDeps>,
     agent: Agent,
+    node = agentNode(),
   ): Promise<LlmRequest | undefined> {
     const cap = reqCapturingProvider();
     const exec = createAgentNodeExecutor(deps(cap.provider, overrides));
-    const { ctx } = ctxFor(vertexFor({ kind: 'agent', node: agentNode(), resolvedAgent: agent }));
+    const { ctx } = ctxFor(vertexFor({ kind: 'agent', node, resolvedAgent: agent }));
     await exec.execute(ctx);
     return cap.req();
   }
@@ -2014,6 +2067,35 @@ describe('createAgentNodeExecutor — reasoning-effort gate (ADR-0066, the workf
       reasoningAgent,
     );
     expect(req?.reasoningEffort).toBe('high');
+  });
+
+  it('uses the node override for both effort eligibility and the cap check', async () => {
+    const model = 'claude-opus-4-8';
+    const agent = { ...reasoningAgent, model: 'claude-haiku-4-5' };
+    const withhold = vi.fn(() => true);
+    const notice = vi.fn();
+    const lookup: NonNullable<AgentRunnerDeps['resolveEffortTiers']> = (id) =>
+      new Set<ReasoningEffort>(id === model ? ['high'] : []);
+    const overrides = { resolveEffortTiers: lookup, onEffortWithheld: notice };
+    const node = agentNode({ model, max_tokens: 512 });
+    const admitted = await capturedReq(overrides, agent, node);
+    expect(admitted).toMatchObject({ model, reasoningEffort: 'high' });
+    expect(notice).not.toHaveBeenCalled();
+
+    const capped = await capturedReq({ ...overrides, withheldByCap: withhold }, agent, node);
+    expect(capped).toMatchObject({ model, maxTokens: 512 });
+    expect(capped?.reasoningEffort).toBeUndefined();
+    expect(withhold).toHaveBeenCalledWith(
+      model,
+      'high',
+      512,
+      expect.objectContaining({ id: 'anthropic' }),
+    );
+    expect(notice).toHaveBeenCalledWith(
+      { kind: 'capped', requested: 'high', maxTokens: 512 },
+      model,
+      'anthropic',
+    );
   });
 
   it('WITHHOLDS the tier when the model is NOT reasoning-capable (a non-reasoning model would reject it)', async () => {

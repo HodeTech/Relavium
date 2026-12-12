@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { RunPrivateAuthorityBinding } from '@relavium/db';
 import { CATALOG_SNAPSHOT, catalogModel, type ProviderId } from '@relavium/llm';
+import { isBuiltInLlmProviderId } from '@relavium/shared';
 import { KNOWN_PROVIDERS, providerEndpointOrigin, type ProviderResolver } from './providers.js';
 
 type VerifiedRoute = RunPrivateAuthorityBinding['routes'][number];
@@ -15,11 +16,13 @@ export function verifiedOfficialTextRoute(
   provider: ProviderId,
   model: string,
 ): VerifiedRoute | undefined {
+  if (!isBuiltInLlmProviderId(provider) || !Object.hasOwn(CATALOG_SNAPSHOT, model))
+    return undefined;
   const shipped = CATALOG_SNAPSHOT[model];
-  const current = catalogModel(model);
+  const current = catalogModel(model, provider);
   if (
     shipped?.provider !== provider ||
-    current?.provider !== provider ||
+    current === undefined ||
     !shipped.inputModalities?.includes('text') ||
     !shipped.outputModalities?.includes('text') ||
     !current.inputModalities?.includes('text') ||

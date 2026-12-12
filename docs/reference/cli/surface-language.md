@@ -38,25 +38,26 @@ A command declares a class on **every placement**: `SurfaceClass = 'popup' | 'sc
 
 ### 1.3 Where each command lives
 
-The table holds **38 definitions**, one per name. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
+The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **39 definitions** and **87 placements**. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
 
 | Placement | Entries | Popup | Screen | Instant |
 | --- | --- | --- | --- | --- |
-| `home` (the bare Home) | 21 | 19 | 0 | 2 |
-| `standalone-chat` (`relavium chat`) | 30 | 19 | 0 | 11 |
-| `home-chat` (the chat the Home hosts) | 32 | 21 | 0 | 11 |
+| `home` (the bare Home) | 22 | 20 | 0 | 2 |
+| `standalone-chat` (`relavium chat`) | 32 | 21 | 0 | 11 |
+| `home-chat` (the chat the Home hosts) | 33 | 22 | 0 | 11 |
 
 | Class and where | Commands |
 | --- | --- |
-| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings`, `/create`, `/author`, `/library` |
+| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings`, `/mcp`, `/create`, `/author`, `/library` |
 | Popup, on the Home only | `/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents` |
 | Popup, on the Home and in the Home-hosted chat | `/resume` |
-| Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo` |
-| Popup, in the Home-hosted and stand-alone chat | `/activity` |
+| Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo`, `/activity` |
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
 | Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember` |
 
-A command is either `opener: 'home'` (`/providers`, `/init`, `/import`, `/pricing`, `/resume`, `/run`, `/agents`: no handler in the registry) or has a `run` over a chat's capabilities. The Home controller opens its own words, those seven and its `/workflows`, `/permissions` and `/mode`, from one record, `homeWords` in [`home-controller.ts`](../../../apps/cli/src/render/tui/home-controller.ts), and answers `/help`, `/exit`, `/doctor`, `/clear` and `/models` beside it. What a typed word gets at the landing is [home.md](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23)'s.
+The registry declares each command’s opener or chat handler.
+The [Home controller](../../../apps/cli/src/render/tui/home-controller.ts)
+routes landing actions locally. See [Home’s typed command behavior](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23).
 
 ### 1.4 The palette's order and rules
 
@@ -70,7 +71,7 @@ The order is **intent order, not alphabet** ([ADR-0145 §7](../../decisions/0145
 The exact order, command by command, is pinned by `HOME_ORDER`, `CHAT_ORDER` and `HOME_CHAT_ORDER` in [`repl-registry.test.ts`](../../../apps/cli/src/commands/repl-registry.test.ts) and is not copied here. The palette draws no group heading, only a blank row between groups where the rows allow; the Home's `/help` popup is the one place that writes the Home's four group names.
 
 - **The first row touches the prompt.** On the Home the list opens under the prompt and reads top to bottom; in a chat it opens above the prompt and reads bottom to top (`↑` is the next entry). `/exit`, last in every order, is the row **farthest** from the prompt. There is no wrap-around, and `Home`/`End` jump to the first and the last entry in list order.
-- **`/` then `Enter` never leaves.** The palette opens on the **first enabled row** (`openPalette`): `/resume` on a Home with a saved session, otherwise `/run`; `/providers` leads a Home with no usable key; `/models` in a chat. `/exit` runs only when selected on purpose.
+- **`/` then `Enter` never leaves.** The palette opens on the **first enabled row** (`openPalette`): `/resume` on a Home with a saved session, otherwise `/run`; `/providers` leads a Home with no usable connection; `/models` in a chat. `/exit` runs only when selected on purpose.
 - **`/exit` is last**, and `/clear` (Home) or `/cancel` (chats) stands just above it.
 - **A command that cannot act is dim, with its reason, never hidden.** Today that is `/clear` on the bare Home (`no conversation to clear`) and `/resume` with nothing saved (`nothing to resume`). The arrow keys skip a dim row, and `Enter` on one says `/<name> is unavailable: <reason>.` and runs nothing. Availability reads cached state only, and an unknown fact reads as enabled.
 - **A typed query** ranks an exact name, a name prefix, a name containing it, then a description containing it, each tier in declared order. `/clear`, `/cancel`, `/compact` and `/exit` come last inside a tier; with `/trim` they are never highlighted unless the query begins their name.
@@ -311,14 +312,8 @@ kinds of surface (popup and sheet) plus status segments and notifications, and e
 
 ### 1. The registry: counts and classes
 
-At the completion of MVP-11, the registry held **33 definitions** and **71 placements**. The current counts are in [§1.3](#13-where-each-command-lives). The registry rows, the three orders and the pinned counts are
-[commands.md](commands.md#the-orders-after-the-change); only the classes and counts are repeated here.
-
-| Placement | Entries | Popup | Screen | Instant |
-| --- | --- | --- | --- | --- |
-| `home` (the bare Home) | 18 | 16 | 0 | 2 |
-| `standalone-chat` (`relavium chat`) | 26 | 16 | 0 | 10 |
-| `home-chat` (the chat the Home hosts) | 27 | 17 | 0 | 10 |
+For current counts and classes see [§1.3](#13-where-each-command-lives).
+The following rows identify the commands introduced by this increment.
 
 | Class and where | Commands added to §1.3's table |
 | --- | --- |
@@ -501,7 +496,7 @@ A plain composer `Esc` advances waiting messages after the turn stops. An empty 
 
 ### 9. Pins (tests the build must carry)
 
-1. The three orders, their lengths (17, 25, 26) and the class table equal [commands.md](commands.md#the-orders-after-the-change); `/context` has no alias; none of the five commands is dim.
+1. The three orders, lengths and classes match the [registry tests](../../../apps/cli/src/commands/repl-registry.test.ts). `/context` has no alias. None of the five commands is dim.
 2. Every approval card's rule carries `· <mode> mode`; the widest label fits beside the clock at 80 columns; each reason row is at most 77 columns; with a card of ten rows no row is lost at 80×24.
 3. The instruction consent sheet: label, title, rows and the two legend lines byte-exact (`[Ctrl+Y] Approve`; `[Ctrl+N] Skip this session · [v] read the text · Esc skips this session`); a file that spells `[Ctrl+Y]` cannot forge a key (scrubbed); the exit class is `decide`.
 4. The status line: the ladder's new steps in order (`instrTokens`, `instr`, `notes`, then `turns` and `context` as built), the restore order, the states of the table above at 80, 100 and 120 columns (with the real widths), `instr` absent without a source and under `--no-instructions`,

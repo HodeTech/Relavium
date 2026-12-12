@@ -1,6 +1,10 @@
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { createSessionStore, type Db, type SessionStore } from '@relavium/db';
 
+import type { SessionPersisterDeps } from '../chat/persister.js';
+import { globalConfigDir } from '../config/paths.js';
+import { claimSessionWriter } from './session-writer.js';
+import { verifyAdoptedSessionSpend } from '../providers/route-spend-replay.js';
 import { openLocalDb } from '../db/open.js';
 import { storageBoundaryError } from '../process/owned-storage.js';
 import { terminalOutboxPath } from './open.js';
@@ -20,6 +24,38 @@ export interface OpenedSessionStore {
    */
   readonly reconcileInterruptedRuns?: () => Promise<void>;
   readonly close: () => void;
+  readonly claimSessionWriter?: (sessionId: string) => () => void;
+}
+
+export interface SessionWriterResume {
+  readonly spend: Parameters<typeof verifyAdoptedSessionSpend>[3];
+  readonly nextSequence: number;
+  readonly observed: Parameters<typeof verifyAdoptedSessionSpend>[5];
+}
+
+export function sessionWriterFor(
+  opened: OpenedSessionStore,
+  id: string,
+  resume?: SessionWriterResume,
+): Pick<SessionPersisterDeps, 'claimSessionWriter' | 'verifyAdoption'> {
+  const claim = opened.claimSessionWriter;
+  if (claim === undefined) return {};
+  return {
+    claimSessionWriter: () => claim(id),
+    ...(resume === undefined
+      ? {}
+      : {
+          verifyAdoption: () =>
+            verifyAdoptedSessionSpend(
+              opened.db,
+              opened.store,
+              id,
+              resume.spend,
+              resume.nextSequence,
+              resume.observed,
+            ),
+        }),
+  };
 }
 
 /**
@@ -50,5 +86,6 @@ export function openSessionStore(
     reconcileInterruptedRuns: () =>
       reconcileInterruptedRuns(opened.db, terminalOutboxPath(homeDir)),
     close: opened.close,
+    claimSessionWriter: (id) => claimSessionWriter(globalConfigDir(homeDir), id),
   };
 }

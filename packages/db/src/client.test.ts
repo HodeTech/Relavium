@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createClient,
   DbOpenError,
+  openExistingRegistryWriter,
   openReadOnlyClient,
   runMigrations,
   type DbClient,
@@ -98,6 +99,20 @@ describe('@relavium/db migrations + client', () => {
     } catch (error) {
       expect(error).toBeInstanceOf(DbOpenError);
       expect(isOwnedStorageFailure(error)).toBe(true);
+    }
+  });
+
+  it('classifies an absent registry directory at the actual driver open boundary', () => {
+    const missing = join(tmpDir, 'missing-parent', 'history.db');
+    for (const open of [openReadOnlyClient, openExistingRegistryWriter]) {
+      let problem: unknown;
+      try {
+        const opened = open(missing);
+        opened.sqlite.close();
+      } catch (cause) {
+        problem = cause;
+      }
+      expect(isOwnedStorageFailure(problem)).toBe(true);
     }
   });
 

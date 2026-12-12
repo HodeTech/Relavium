@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_MODEL_FALLBACKS, ProviderSchema } from './agent.js';
 import {
   UsageCoverageSchema,
   UsageInvocationSchema,
@@ -19,13 +20,13 @@ import {
   ERROR_CODES,
   EXECUTION_MODES,
   FS_SCOPE_TIERS,
-  LLM_PROVIDERS,
   MEDIA_BILLED_MODALITIES,
   SESSION_STOP_REASONS,
   STOP_REASONS,
   TOOL_ACTION_CLASSES,
 } from './constants.js';
 import { SessionToolHistorySchema } from './session-content.js';
+import { ReviewedModelDeploymentSchema } from './reviewed-model-deployment.js';
 import { GateTypeSchema, TimeoutActionSchema } from './node.js';
 
 /**
@@ -181,6 +182,8 @@ const eventErrorFields = {
  * would invert the package dependency.
  */
 export const SessionContextSchema = z.object({
+  /** Set by the CLI when it creates an interactive session from the built-in chat agent. */
+  builtInChat: z.literal(true).optional(),
   workingDir: nonEmptyString,
   activeFile: nonEmptyString.optional(),
   selection: z
@@ -192,6 +195,20 @@ export const SessionContextSchema = z.object({
     .optional(),
   gitRef: nonEmptyString.optional(),
   fsScopeTier: z.enum(FS_SCOPE_TIERS),
+  modelDeployment: ReviewedModelDeploymentSchema.optional(),
+  fallbackDestinations: z
+    .array(
+      z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('reviewed'), deployment: ReviewedModelDeploymentSchema }),
+        z.strictObject({
+          kind: z.literal('native'),
+          provider: z.enum(['openai', 'deepseek']),
+          endpointSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+        }),
+      ]),
+    )
+    .max(MAX_MODEL_FALLBACKS)
+    .optional(),
   // Legacy durable contexts remain readable; new invocation data is transient (ADR-0060).
   variables: z.record(z.string(), z.string()).optional(),
 });
@@ -391,6 +408,7 @@ export const AgentFilePatchProposedEventSchema = z.object({
 
 export const CostUpdatedEventSchema = z.object({
   type: z.literal('cost:updated'),
+  delegated: z.literal(true).optional(),
   invocation: UsageInvocationSchema.optional(),
   ...dualBase,
   nodeId: nonEmptyString,
@@ -587,7 +605,7 @@ export const MediaJobSubmittedEventSchema = z.object({
   ...runBase,
   nodeId: nonEmptyString,
   jobId: nonEmptyString, // the Relavium-opaque job id the engine polls (never the vendor op-name)
-  provider: z.enum(LLM_PROVIDERS),
+  provider: ProviderSchema,
   model: nonEmptyString, // canonical model id
   modality: z.enum(MEDIA_BILLED_MODALITIES), // image | audio | video
   startedAt: z.string().datetime({ offset: true }), // ISO-8601 job-SUBMIT time (when generateMedia returned the jobId; the deadlineAt anchor), not the node-start time
@@ -778,6 +796,8 @@ export const BudgetPausedEventSchema = z.object({
 export const BudgetEstimateCommittedEventSchema = z.object({
   type: z.literal('budget:estimate_committed'),
   ...dualBase,
+  /** The inline run forwards this amount to the session whose route receipt already owns durability. */
+  routeLedgerOwnsCommitment: z.literal(true).optional(),
   /**
    * The agent node that owned the attempt. On a SESSION turn this is the agent ref — the same thing
    * `cost:updated` carries there — so realized and conservative money are attributable the same way on both
@@ -935,6 +955,7 @@ export const CostCoverageStartedEventSchema = UsageCoverageStartedPayloadSchema.
 }).strict();
 export const CostUsagePendingEventSchema = UsagePendingPayloadSchema.extend({
   type: z.literal('cost:usage_pending'),
+  mediaSubmission: z.literal(true).optional(),
   ...dualBase,
   nodeId: nonEmptyString,
 }).strict();
@@ -1256,6 +1277,8 @@ export const SessionTurnCompletedEventSchema = z.object({
   // turn ends but the session stays alive, ADR-0057). `aborted` carries NO `error` (it is user-initiated,
   // not a failure); a failed turn uses `stopReason: 'error'` + the `error` field.
   stopReason: SessionStopReasonSchema,
+  // ADR-0211: a composer stop still pauses automatic follow-ups if a send may have run.
+  deliveryUncertain: z.literal(true).optional(),
   tokensUsed: TokensUsedSchema,
   toolHistory: SessionToolHistorySchema.optional(),
   // ADR-0119: present exactly when the engine RETAINED this aborted/failed/denied/turn_limit turn in the session. The
@@ -1338,6 +1361,8 @@ export const SessionCompactedEventSchema = z.object({
 export const SessionCompactionFailedEventSchema = z.object({
   type: z.literal('session:compaction_failed'),
   ...sessionBase,
+  // An idle summary has no following turn terminal to hold automatic work (ADR-0211).
+  deliveryUncertain: z.literal(true).optional(),
   reason: SessionCompactionReasonSchema,
   error: z.object(eventErrorFields),
 });

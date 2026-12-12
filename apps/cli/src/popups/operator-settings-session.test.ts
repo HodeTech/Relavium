@@ -36,6 +36,7 @@ import { popupGeometry, popupInnerWidth } from './geometry.js';
 import {
   createOperatorSettingsPort,
   type HistoryMaintenancePort,
+  type OperatorSettingsPort,
   type SettingsSection,
 } from './operator-settings-port.js';
 import { openOperatorSettings } from './operator-settings-session.js';
@@ -62,6 +63,7 @@ describe('operator Settings', () => {
       surface?: SettingsPort['surface'];
       openDoctor?: () => Promise<void>;
       history?: HistoryMaintenancePort;
+      catalog?: NonNullable<OperatorSettingsPort['catalog']>;
       permissions?: SettingsPort['permissions'];
     } = {},
   ) => {
@@ -73,6 +75,7 @@ describe('operator Settings', () => {
     const port = {
       ...createOperatorSettingsPort(runtime, cwd, { configPath: options.configPath }, () => {}),
       ...(options.history === undefined ? {} : { history: options.history }),
+      ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     };
     const opened = openOperatorSettings(
       {
@@ -139,6 +142,115 @@ describe('operator Settings', () => {
     expect(
       [...OPERATOR_SETTINGS.map(settingId), ...Object.keys(OTHER_OPERATOR_SETTINGS)].sort(),
     ).toEqual(paths.sort());
+  });
+
+  it.each(['home', 'standalone-chat', 'home-chat'] as const)(
+    '%s opens /mcp on local records without testing a connection',
+    async (surface) => {
+      const target = globalConfigPath(home);
+      mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+      writeFileSync(
+        target,
+        '[[mcp_servers]]\nname = "registered-tool"\ntransport = "stdio"\ncommand = "fixture"\n',
+        { mode: 0o600 },
+      );
+      const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), true);
+      const mcpTest = vi.fn();
+      const operator = {
+        ...createOperatorSettingsPort(runtime, cwd, { configPath: undefined }, () => {}),
+        mcpTest,
+      };
+      const settings = { surface, operator, announce: () => {} };
+      expect(routePopupLine('/mcp', { doctor: false, settings })).toEqual({
+        kind: 'settings',
+        command: 'mcp',
+      });
+
+      const popup = settingsRig();
+      expect(popup.open({ operator }, 'mcp', surface).opened).toBe(true);
+      await vi.waitFor(() => {
+        expect(popup.rows().all).toContain('registered-tool operator · stdio');
+      });
+      expect(popup.host.getSnapshot().frame?.spec.id).toBe('mcp-management');
+      expect(mcpTest).not.toHaveBeenCalled();
+      expect(readdirSync(join(home, '.relavium'))).toEqual(['config.toml']);
+    },
+  );
+
+  it('shows the shipped catalog in Settings without opening storage or a network connection', async () => {
+    const settings = rig('catalog');
+    expect(settings.step().state.content.kind).toBe('list');
+    settings.key('', ENTER);
+    await vi.waitFor(() => {
+      const content = settings.step().state.content;
+      expect(content.kind === 'list' ? content.lead : undefined).toContain('Shipped model list');
+    });
+    const content = settings.step().state.content;
+    if (content.kind !== 'list') throw new Error('Expected catalog actions.');
+    expect(content.rows.map(({ id }) => id)).toEqual(['status']);
+    settings.key('', ENTER);
+    await vi.waitFor(() => expect(settings.lines().join(' ')).toContain('available offline'));
+    expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
+    settings.key('', ESC);
+    settings.key('', ESC);
+    expect(settings.step().spec.name).toBe('Catalog');
+  });
+
+  it('runs a signed update only after the review and confirmation, then rereads current status', async () => {
+    let generation = 4;
+    const operations: string[] = [];
+    const settings = rig('catalog', {
+      catalog: (action) => {
+        operations.push(action);
+        if (action === 'update') generation += 1;
+        return Promise.resolve({
+          record: {},
+          message: `Generation ${String(generation)}`,
+          exit: 0,
+        });
+      },
+    });
+    settings.key('', ENTER);
+    await vi.waitFor(() => expect(settings.rows().all).toContain('Check for updates'));
+    expect(operations).toEqual(['status']);
+    for (let index = 0; index < 3; index += 1) settings.key('', DOWN);
+    settings.key('', ENTER);
+    expect(settings.lines().join(' ')).toContain('configured public publisher');
+    expect(operations).toEqual(['status']);
+    settings.key('', ENTER);
+    expect(operations).toEqual(['status']);
+    settings.answer();
+    await vi.waitFor(() => expect(settings.lines().join(' ')).toBe('Generation 5'));
+    expect(operations).toEqual(['status', 'update', 'status']);
+  });
+
+  it('switches safeguard tabs and restores their selected setting', () => {
+    const settings = rig('safeguards');
+    const content = () => {
+      const { content: value } = settings.step().state;
+      if (value.kind !== 'list') throw new Error('Expected safeguards list.');
+      return value;
+    };
+    expect(content().tabs).toMatchObject({
+      labels: ['All', 'Auto', 'Confinement', 'Reviewer'],
+      selected: 0,
+    });
+    for (let index = 0; index < 3; index += 1) settings.key('', { rightArrow: true });
+    expect(content().tabs?.selected).toBe(3);
+    expect(content().rows.map(({ id }) => id)).toEqual([
+      'reviewer.mode',
+      'reviewer.model',
+      'reviewer.timeout_ms',
+      'reviewer.max_calls_per_session',
+    ]);
+    settings.key('', DOWN);
+    const focused = visibleRows(settings.step().state)[settings.step().state.selected]?.id;
+    settings.key('', { leftArrow: true });
+    expect(content().tabs?.selected).toBe(2);
+    expect(content().rows.some(({ id }) => id.includes('node_test_confinement'))).toBe(true);
+    settings.key('', { rightArrow: true });
+    expect(visibleRows(settings.step().state)[settings.step().state.selected]?.id).toBe(focused);
+    expect(existsSync(globalConfigPath(home))).toBe(false);
   });
 
   it('offers the Node confinement opt-in after the managed profile check settles', async () => {
@@ -583,7 +695,7 @@ describe('operator Settings', () => {
   });
 
   it('does not confirm catalog egress with Enter, a paste, or a sheet displacing the popup', () => {
-    const test = rig('requests');
+    const test = rig('catalog');
     test.key('', DOWN);
     test.key('', ENTER);
     expect(test.step().spec.chord).toBeDefined();

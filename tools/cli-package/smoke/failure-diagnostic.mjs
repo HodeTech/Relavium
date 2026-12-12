@@ -76,6 +76,7 @@ export const NATIVE_LOAD_STAGES = new Set([
 ]);
 export const WORKFLOW_STAGES = new Set([
   'start',
+  'model-preferences',
   'sequential',
   'human-gate',
   'budget-pause',

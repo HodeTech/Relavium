@@ -87,7 +87,9 @@ export async function assertInstalledChat(context) {
       const guarded = calls()
         .slice(beforeRun)
         .filter((call) => call.operation === 'keyring.Entry' || call.operation === 'sdk-fetch');
-      assert.equal(guarded.length, index === 0 ? 3 : 4);
+      // Admission, resolution and the final custody check all precede the single send.
+      // Resume also checks the restored selection before rebuilding the session.
+      assert.equal(guarded.length, index === 0 ? 4 : 5);
       assert.equal(guarded.at(-1)?.operation, 'sdk-fetch');
       assert.ok(guarded.slice(0, -1).every((call) => call.operation === 'keyring.Entry'));
       runs.push({

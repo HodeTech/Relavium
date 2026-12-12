@@ -1556,10 +1556,12 @@ export function createChatStore(
           queue = settleQueueTurn(
             queue,
             !managedCommandNeedsAttention &&
+              event.deliveryUncertain !== true &&
               event.stopReason === 'stop' &&
               event.error === undefined &&
               event.interruption === undefined,
             !managedCommandNeedsAttention &&
+              event.deliveryUncertain !== true &&
               state.status === 'running' &&
               event.stopReason === 'aborted' &&
               event.error === undefined &&
@@ -1600,7 +1602,25 @@ export function createChatStore(
                 (event.type === 'cost:updated' && event.priced === false ? 1 : 0),
           }
         : next;
+      if (
+        fresh &&
+        event.type === 'session:compaction_failed' &&
+        event.deliveryUncertain === true &&
+        (event.reason === 'auto-threshold' || event.reason === 'manual')
+      )
+        state = appendNotice(
+          state,
+          'The summary request may have run. Check provider usage before sending again.',
+        );
       if (fresh && event.type === 'session:turn_completed') {
+        if (event.deliveryUncertain === true) {
+          state = appendNotice(
+            state,
+            queue.items.length > 0
+              ? 'The request may have run. Waiting messages are paused. Check usage and the selected model before sending.'
+              : 'The request may have run. Check provider usage before sending it again.',
+          );
+        }
         const cap = readReachedCap?.();
         if (cap !== undefined) state = { ...state, sessionTurnCap: cap };
       }

@@ -9,6 +9,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./provider-keys": {
+      "types": "./dist/provider-key-store.d.ts",
+      "import": "./dist/provider-key-store.js",
+      "default": "./dist/provider-key-store.js"
+    },
+    "./provider-drafts": {
+      "types": "./dist/provider-draft-store.d.ts",
+      "import": "./dist/provider-draft-store.js",
+      "default": "./dist/provider-draft-store.js"
     }
   },
   "main": "./dist/index.js",

@@ -1,0 +1,90 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { createClient, runMigrations, type DbClient } from './client.js';
+import { createSignedCatalogStore, SignedCatalogStateError } from './signed-catalog-store.js';
+
+const channel = 'stable';
+const key = { channel, version: 1, sha256: 'a'.repeat(64), envelope: '{}' } as const;
+const manifest = {
+  channel,
+  epoch: 1,
+  sequence: 1,
+  signedAgainstVersion: 1,
+  sha256: 'b'.repeat(64),
+  bundleSha256: 'c'.repeat(64),
+  envelope: '{}',
+  admittedAt: 1,
+} as const;
+let client: DbClient;
+beforeEach(() => {
+  client = createClient();
+  runMigrations(client.db);
+});
+afterEach(() => client.sqlite.close());
+
+it('requires a head and rolls back the receipt when head publication is suppressed', () => {
+  const store = createSignedCatalogStore(client.db);
+  expect(() =>
+    store.acceptManifest(manifest, {
+      keySetVersion: key.version,
+      keySetSha256: key.sha256,
+      latestSha256: null,
+    }),
+  ).toThrow(SignedCatalogStateError);
+  const anchor = store.acceptKeys(channel, [key], undefined, 1);
+  client.sqlite.exec(
+    'CREATE TEMP TRIGGER skip_publication BEFORE UPDATE ON signed_catalog_heads BEGIN SELECT RAISE(IGNORE); END;',
+  );
+  expect(() => store.acceptManifest(manifest, anchor)).toThrow(SignedCatalogStateError);
+  expect(store.generation(channel, manifest.sha256)).toBeUndefined();
+  expect(store.head(channel)?.latestSha256).toBeNull();
+});
+
+it('retains the 32-key wire limit and refuses mismatched identities without advancing the head', () => {
+  const store = createSignedCatalogStore(client.db);
+  const keys = Array.from({ length: 33 }, (_, index) => ({
+    ...key,
+    version: index + 1,
+    sha256: (index + 1).toString(16).padStart(64, '0'),
+  }));
+  expect(() => store.acceptKeys(channel, keys, undefined, 1)).toThrow(SignedCatalogStateError);
+  for (const invalid of [
+    { ...key, sha256: 'invalid' },
+    { ...key, envelope: 'x'.repeat(65537) },
+  ])
+    expect(() => store.acceptKeys(channel, [invalid], undefined, 1)).toThrow(
+      SignedCatalogStateError,
+    );
+  expect(store.head(channel)).toBeUndefined();
+  const anchor = store.acceptKeys(channel, keys.slice(0, 32), undefined, 1);
+  const first = { ...manifest, signedAgainstVersion: 32 };
+  const current = store.acceptManifest(first, anchor);
+  expect(store.acceptManifest({ ...first, admittedAt: 2 }, current)).toEqual(current);
+  for (const change of [
+    { sequence: 2 },
+    { epoch: 0 },
+    { sequence: Number.MAX_SAFE_INTEGER + 1 },
+    { bundleSha256: 'd'.repeat(64) },
+    { envelope: 'x'.repeat(65537) },
+  ])
+    expect(() => store.acceptManifest({ ...first, ...change }, current)).toThrow(
+      SignedCatalogStateError,
+    );
+  expect(store.snapshot(channel).latest).toMatchObject(first);
+  client.sqlite.exec('UPDATE signed_catalog_receipts SET provider_scope_recorded = 2');
+  expect(() => store.providerScopeRecorded(channel, first.sha256)).toThrow(SignedCatalogStateError);
+});
+
+it('classifies malformed retained prices as unavailable without exposing stored text', () => {
+  const store = createSignedCatalogStore(client.db);
+  const keys = store.acceptKeys(channel, [key], undefined, 1);
+  const admitted = store.acceptManifest(manifest, keys);
+  store.activate(channel, admitted, 2);
+  const insert = client.sqlite.prepare(
+    "INSERT INTO catalog_price_admissions VALUES ('stable','deployment',?,'route','price',2,2,NULL,?,NULL,0,1)",
+  );
+  for (const document of ['private input', '{"invalid":"private input"}']) {
+    insert.run(manifest.sha256, document);
+    expect(() => store.price(channel, 'deployment', 'route', 3)).toThrow(SignedCatalogStateError);
+    client.sqlite.exec('DELETE FROM catalog_price_admissions');
+  }
+});

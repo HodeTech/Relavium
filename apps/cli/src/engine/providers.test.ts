@@ -10,10 +10,15 @@ import {
   KNOWN_PROVIDER_IDS,
   KNOWN_PROVIDERS,
   neededProviderIds,
+  unavailableWorkflowProviderConnections,
+  retainUnavailableProviders,
   providerDisplayName,
   providerHasKey,
   providerKeyEnvVar,
+  providerKeyAvailabilityMessage,
+  providerEndpointOrigin,
   providerRowHint,
+  retainConnection,
   validateProviderKey,
   type ProviderKeyAvailability,
 } from './providers.js';
@@ -51,6 +56,57 @@ const INPUT = '    - { id: start, type: input }';
 const OUTPUT = '    - { id: out, type: output }';
 
 describe('neededProviderIds', () => {
+  it('checks an ordered override and its repeated fallback before any primary credential probe', () => {
+    const def = parse(
+      `  agents:
+    - id: scanner
+      model: original
+      provider: anthropic
+      system_prompt: inspect
+      fallback_chain: [{provider: anthropic, model: repeated, max_attempts: 3}]`,
+      `${INPUT}
+    - { id: a, type: agent, agent_ref: scanner, model: repeated, prompt_template: 'go' }
+${OUTPUT}`,
+      `    - { from: start, to: a }
+    - { from: a, to: out }`,
+    );
+    const legacy = vi.fn(() => undefined);
+    const keyFor = vi.fn(() => 'stub');
+    const adapter = fakeProvider(() => {
+      throw new Error('unexpected send');
+    });
+    const seen: number[] = [];
+    const resolver: import('./providers.js').ProviderResolver = {
+      resolveProvider: legacy,
+      keyFor,
+      resolveModelEntry: ({ entry, owner }) => {
+        expect(entry.model).toBe('repeated');
+        seen.push(entry.maxAttempts);
+        return owner === 'a' && entry.index === 1 ? undefined : adapter;
+      },
+    };
+    const unavailable = unavailableWorkflowProviderConnections(def, resolver);
+    expect(unavailable.get('a')).toMatchObject({ owner: 'a', fallbackIndex: 0, model: 'repeated' });
+    expect(seen).toEqual([2, 3]);
+    expect(neededProviderIds(def, def, resolver)).toEqual([]);
+    const retained = retainUnavailableProviders(
+      { ...resolver, resolveModelEntry: () => adapter },
+      unavailable.values(),
+    );
+    expect(neededProviderIds(def, def, retained)).toEqual([]);
+    const entry = { provider: 'anthropic', model: 'repeated', maxAttempts: 3, index: 1 } as const;
+    expect(retained.resolveModelEntry?.({ entry, owner: 'b', entries: [entry] })).toBe(adapter);
+    expect(
+      retained.resolveModelEntry?.({
+        entry,
+        owner: 'a',
+        operation: 'job-status',
+        entries: [entry],
+      }),
+    ).toBe(adapter);
+    expect(legacy).not.toHaveBeenCalled();
+    expect(keyFor).not.toHaveBeenCalled();
+  });
   it('returns the provider of an inline agent referenced by an agent node', () => {
     const def = parse(
       `  agents:
@@ -315,6 +371,49 @@ describe('KNOWN_PROVIDER_IDS ↔ LLM_PROVIDERS lock-step (2.5.G Step-A latent co
   });
 });
 
+describe('inactive provider identities', () => {
+  it('offers repair actions in the surface showing the refusal', () => {
+    const status = { status: 'missing', keychainHealth: 'unknown' } as const;
+    expect(providerKeyAvailabilityMessage('example-relay', status)).toContain(
+      'relavium provider explain',
+    );
+    for (const surface of ['home', 'home-chat', 'standalone-chat'] as const) {
+      const message = providerKeyAvailabilityMessage('example-relay', status, surface);
+      expect(message).toContain('/models');
+      expect(message).not.toContain('relavium provider');
+    }
+    expect(providerKeyAvailabilityMessage('example-relay', status, 'standalone-chat')).toContain(
+      'Start Relavium without arguments',
+    );
+    expect(providerKeyAvailabilityMessage('example-relay', status, 'home-chat')).toContain(
+      'Return to the Home',
+    );
+  });
+
+  it.each(['example-relay', 'constructor'])(
+    'keeps %s outside the built-in credential lane',
+    (id) => {
+      const get = vi.fn(() => TEST_KEY);
+      const resolver = createProviderResolver(
+        { RELAVIUM_OPENAI_API_KEY: TEST_KEY },
+        { get, set: vi.fn(), delete: vi.fn(() => false) },
+      );
+
+      expect(resolver.resolveProvider(id)).toBeUndefined();
+      expect(resolver.endpointKind?.(id)).toBe('custom');
+      expect(resolver.endpointBaseIdentity?.(id)).toBeUndefined();
+      expect(providerEndpointOrigin(resolver, id)).toBeUndefined();
+      expect(resolver.hasKey?.(id)).toBe(false);
+      expect(resolver.availability?.(id)).toEqual({
+        status: 'missing',
+        keychainHealth: 'unknown',
+      });
+      expect(() => resolver.keyFor(id)).toThrow(/no active runtime connection/iu);
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('resolver.hasKey / providerHasKey (2.5.G key-awareness)', () => {
   it('createProviderResolver.hasKey is true for a provider with an env key, false otherwise (never throws)', () => {
     // Env-only (no keychain) — a key for openai, nothing for the others.
@@ -396,7 +495,65 @@ describe('validateProviderKey', () => {
     const generate = vi.fn().mockResolvedValue({});
     const result = await validateProviderKey(fakeProvider(generate), TEST_KEY, 'm-test');
     expect(result).toEqual({ ok: true, detail: 'key works (m-test)', reason: 'ok' });
-    expect(generate).toHaveBeenCalledWith(expect.anything(), TEST_KEY); // the key reached generate, not the detail
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 1 }), TEST_KEY);
+  });
+
+  it('sends a single bounded OpenAI probe that satisfies the completion token minimum', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe('https://api.openai.com/v1/chat/completions');
+      expect(request.method).toBe('POST');
+      const body: unknown = await request.json();
+      expect(body).toMatchObject({ model: KNOWN_PROVIDERS.openai.starterModel, stream: false });
+      const cap =
+        typeof body === 'object' && body !== null && 'max_completion_tokens' in body
+          ? body.max_completion_tokens
+          : undefined;
+      if (typeof cap !== 'number' || cap < 16) {
+        return Response.json(
+          {
+            error: {
+              message: 'Invalid max_completion_tokens. Expected a value >= 16.',
+              type: 'invalid_request_error',
+              param: 'max_completion_tokens',
+              code: 'integer_below_min_value',
+            },
+          },
+          { status: 400 },
+        );
+      }
+      expect(cap).toBe(16);
+      return Response.json({
+        choices: [
+          { index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } },
+        ],
+      });
+    });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const provider = createProviderResolver({}).resolveProvider('openai');
+      if (provider === undefined) throw new Error('Expected the official OpenAI adapter');
+      const checked = await validateProviderKey(
+        provider,
+        TEST_KEY,
+        KNOWN_PROVIDERS.openai.starterModel,
+      );
+      expect(checked).toEqual({
+        ok: true,
+        reason: 'ok',
+        detail: `key works (${KNOWN_PROVIDERS.openai.starterModel})`,
+      });
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the custom OpenAI-compatible probe at one token', async () => {
+    const generate = vi.fn().mockResolvedValue({});
+    const provider: LlmProvider = { ...fakeProvider(generate), id: 'openai', customEndpoint: true };
+    await validateProviderKey(provider, TEST_KEY, 'proxy-model');
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 1 }), TEST_KEY);
   });
 
   it('classifies the failure CAUSE from the seam error kind — auth vs network vs other (2.5.G S8)', async () => {
@@ -433,6 +590,35 @@ describe('validateProviderKey', () => {
     );
     expect(plain.reason).toBe('other'); // a non-LlmProviderError throw → other
   });
+
+  it.each([
+    { status: 401, kind: 'auth', code: 'invalid_api_key', reason: 'auth' },
+    { status: 403, kind: 'auth', code: 'insufficient_permissions', reason: 'permission' },
+    { status: 402, kind: 'auth', code: 'billing', reason: 'account_limit' },
+    { status: 429, kind: 'rate_limit', code: 'insufficient_quota', reason: 'account_limit' },
+    { status: 429, kind: 'rate_limit', code: 'rate_limit_exceeded', reason: 'rate_limit' },
+    { status: 404, kind: 'bad_request', code: 'model_not_found', reason: 'test_target' },
+    { status: 400, kind: 'bad_request', code: 'model_not_found', reason: 'test_target' },
+    { status: 400, kind: 'bad_request', code: 'unsupported_parameter', reason: 'request_rejected' },
+  ] as const)(
+    'distinguishes $status $code during OpenAI setup',
+    async ({ status, kind, code, reason }) => {
+      const failure = new LlmProviderError({
+        provider: 'openai',
+        status,
+        kind,
+        code,
+        retryable: kind === 'rate_limit',
+        message: 'fixture error',
+      });
+      const result = await validateProviderKey(
+        fakeProvider(vi.fn().mockRejectedValue(failure)),
+        TEST_KEY,
+        KNOWN_PROVIDERS.openai.starterModel,
+      );
+      expect(result).toMatchObject({ ok: false, reason });
+    },
+  );
 
   it('says a transport failure in ONE sentence for every provider, whatever words its SDK used, and keeps the words of a failure that has a status or a code', async () => {
     const transport = (
@@ -531,6 +717,74 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     };
   }
 
+  it('retains the reviewed key during a host replacement and through the first dispatch', () => {
+    const env = { RELAVIUM_OPENAI_API_KEY: 'original' };
+    const resolver = createProviderResolver(env);
+    const current = resolver.captureConnection?.('openai');
+    if (!current) throw new Error('No native witness');
+    const bound = retainConnection(resolver, 'openai', current);
+    const provider = bound.resolveProvider('openai');
+    expect(provider?.credentialCurrent?.('original', {})).toBe(true);
+    env.RELAVIUM_OPENAI_API_KEY = 'new';
+    expect(current()).toBe(false);
+    expect(provider?.credentialCurrent?.('new', {})).toBe(false);
+    expect(bound.resolveProvider('openai')).toBeUndefined();
+    expect(resolver.resolveProvider('openai')?.credentialCurrent?.('new', {})).toBe(true);
+  });
+
+  it('rechecks native binding revision and source before every tool round', () => {
+    const original = { ...row('openai', 'https://api.openai.com/v1'), nativeBindingRevision: 1 };
+    let current = original;
+    const env = { RELAVIUM_OPENAI_API_KEY: 'synthetic' };
+    const resolver = createProviderResolver(env, undefined, {
+      providerStore: { list: () => [original], get: () => current },
+    });
+    const provider = resolver.resolveProvider('openai', 'primary');
+    const loop = {};
+    expect(provider?.credentialCurrent?.('synthetic', loop)).toBe(true);
+    env.RELAVIUM_OPENAI_API_KEY = 'new';
+    expect(provider?.credentialCurrent?.('synthetic', loop)).toBe(false);
+    expect(provider?.credentialCurrent?.('new', loop)).toBe(false);
+    expect(provider?.credentialCurrent?.('new', {})).toBe(true);
+    current = { ...current, nativeBindingRevision: 2 };
+    expect(provider?.credentialCurrent?.('new')).toBe(false);
+    const replacement = resolver.resolveProvider('openai', 'primary');
+    expect(replacement?.attemptBinding).not.toBe(provider?.attemptBinding);
+    env.RELAVIUM_OPENAI_API_KEY = 'synthetic';
+    expect(replacement?.recipientCurrent?.(loop)).toBe(false);
+    expect(replacement?.credentialCurrent?.('synthetic', loop)).toBe(false);
+    expect(replacement?.credentialCurrent?.('synthetic', {})).toBe(true);
+    env.RELAVIUM_OPENAI_API_KEY = 'new';
+    expect(replacement?.credentialCurrent?.('new')).toBe(true);
+    current = { ...current, isActive: false };
+    expect(replacement?.credentialCurrent?.('new')).toBe(false);
+    expect(resolver.resolveProvider('openai')?.credentialCurrent?.('new')).toBe(false);
+  });
+
+  it.each(['openai', 'deepseek'] as const)(
+    'fences key reads when the %s API path changes within the same registry row',
+    (id) => {
+      const original = row(id, 'https://mock-gateway.example/first');
+      let current = original;
+      const get = vi.fn(() => 'synthetic-test-key');
+      const resolver = createProviderResolver(
+        {},
+        { get, set: vi.fn(), delete: vi.fn(() => true) },
+        {
+          providerStore: { list: () => [original], get: () => current },
+        },
+      );
+      expect(resolver.endpointCurrent?.(id)).toBe(true);
+      const endpoint = resolver.endpointSha256?.(id);
+      expect(endpoint).toMatch(/^[a-f0-9]{64}$/u);
+      current = { ...original, baseUrl: 'https://mock-gateway.example/second' };
+      expect(resolver.endpointCurrent?.(id)).toBe(false);
+      expect(resolver.endpointSha256?.(id)).toBeUndefined();
+      expect(resolver.availability?.(id).status).toBe('missing');
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
   it('captures the exact normalized official API base, not just the host', () => {
     const make = (baseUrl: string) =>
       createProviderResolver({}, undefined, {
@@ -567,7 +821,7 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
 
   it('routes a CUSTOM openai-compatible base_url through the injected validated fetch', async () => {
     const { fetch, urls } = recordingFetch();
-    const resolver = createProviderResolver({}, undefined, {
+    const resolver = createProviderResolver({ RELAVIUM_OPENAI_API_KEY: TEST_KEY }, undefined, {
       providerStore: { list: () => [row('openai', 'https://my-proxy.example/v1')] },
       validatedFetch: fetch,
     });
@@ -575,7 +829,13 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     // `typeof` (not a bare `expect(openai?.listModels)`) keeps the specific assertion without an unbound-method ref.
     expect(typeof openai?.listModels).toBe('function'); // the openai-compatible adapter carries the live-list capability
     // The listModels egress hits the CUSTOM endpoint (the dead-base_url bug is fixed) — via the validated fetch.
-    await openai?.listModels?.('sk-test')?.catch(() => undefined); // the ROUTING is the assertion, not the parse result
+    await expect(openai?.listModels?.('obsolete')).rejects.toMatchObject({
+      llmError: { kind: 'auth' },
+    });
+    expect(urls).toHaveLength(0);
+    await expect(openai?.listModels?.(resolver.keyFor('openai'))).resolves.toMatchObject([
+      { id: 'gpt-5.4-mini' },
+    ]);
     expect(urls.some((url) => url.startsWith('https://my-proxy.example/v1'))).toBe(true);
     expect(urls.every((url) => !url.startsWith('https://api.openai.com'))).toBe(true); // NOT the default endpoint
   });

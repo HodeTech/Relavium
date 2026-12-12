@@ -119,6 +119,10 @@ export interface CheckpointPendingMediaJob {
 export interface CheckpointState {
   readonly cumulativeUnpricedCalls?: number;
   readonly usageCoverage?: UsageCoverageSnapshot;
+  /** Unfinished vertices whose prior provider-managed calls cannot safely be repeated. */
+  readonly providerManagedDispatches?: readonly string[];
+  /** Incomplete or unacknowledged provider calls on an unfinished node (ADR-0211). */
+  readonly unresolvedDispatches?: readonly string[];
   readonly schemaVersion: number;
   readonly runStatus: RunStatus;
   /** The surrogate `workflows.id` UUID from `run:started` — resume refuses a different workflow (identity guard). */
@@ -487,6 +491,8 @@ export function createCheckpointReconstructor(): {
   readonly finish: () => CheckpointState | undefined;
 } {
   const coverage = new UsageCoverageFold();
+  const providerManagedByNode = new Map<string, Set<string>>();
+  const unresolvedByNode = new Map<string, Set<string>>();
   const acc: ReconAccumulator = {
     started: false,
     runId: '',
@@ -522,7 +528,48 @@ export function createCheckpointReconstructor(): {
     eventCount++;
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
-    coverage.apply(event);
+    // Only the coverage fold can accept a disposition for a live invocation. Its
+    // identity includes model, dispatch, round and chain attempt. A stale refusal
+    // after a settlement (or an incomplete disposition) cannot clear the fence.
+    const dispositionMatched =
+      event.type === 'cost:usage_disposition'
+        ? coverage.disposition(
+            event.model,
+            event.invocation,
+            event.disposition,
+            event.receiptPending,
+          )
+        : false;
+    if (event.type !== 'cost:usage_disposition') coverage.apply(event);
+    if (event.type === 'cost:usage_pending') {
+      const key = JSON.stringify([event.invocation.producerId, event.invocation.ordinal]);
+      const pending = event.providerManaged === true ? providerManagedByNode : unresolvedByNode;
+      const attempts = pending.get(event.nodeId) ?? new Set<string>();
+      attempts.add(key);
+      pending.set(event.nodeId, attempts);
+    } else if (
+      event.type === 'cost:usage_disposition' &&
+      dispositionMatched &&
+      (event.disposition.kind === 'not_invoked' || event.disposition.kind === 'official_refusal')
+    ) {
+      // A charge acknowledges money, not delivery of a result. Restarting a paid
+      // node after settlement but before its durable terminal would pay twice.
+      const key = JSON.stringify([event.invocation.producerId, event.invocation.ordinal]);
+      for (const pending of [unresolvedByNode, providerManagedByNode]) {
+        const attempts = pending.get(event.nodeId);
+        attempts?.delete(key);
+        if (attempts?.size === 0) pending.delete(event.nodeId);
+      }
+    } else if (
+      event.type === 'media_job:submitted' ||
+      event.type === 'node:completed' ||
+      event.type === 'node:failed' ||
+      event.type === 'node:skipped'
+    ) {
+      // A durable accepted job now owns this node. Only its status may be read.
+      providerManagedByNode.delete(event.nodeId);
+      unresolvedByNode.delete(event.nodeId);
+    }
     acc.lastSequenceNumber = Math.max(acc.lastSequenceNumber, event.sequenceNumber);
     if (event.type === 'cost:updated') {
       acc.cumulativeCostMicrocents = event.cumulativeCostMicrocents; // already a running total
@@ -614,6 +661,12 @@ export function createCheckpointReconstructor(): {
       .map(([id]) => id);
     return {
       usageCoverage: coverage.snapshot(),
+      ...(unresolvedByNode.size === 0
+        ? {}
+        : { unresolvedDispatches: [...unresolvedByNode.keys()] }),
+      ...(providerManagedByNode.size === 0
+        ? {}
+        : { providerManagedDispatches: [...providerManagedByNode.keys()] }),
       // Legacy rows carry explicit price gaps without an envelope; native media may have only a snapshot.
       // A queued snapshot may already include later ledger rows, so never add these two counts.
       cumulativeUnpricedCalls: Math.max(ledgerUnpricedCalls, snapshotUnpricedCalls),

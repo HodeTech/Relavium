@@ -3,10 +3,10 @@ import type { CompactionResult, RequestComposition, TrimResult } from '@relavium
 import type { CatalogEntry } from '../workflows/catalog.js';
 import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
-import type { SessionCostRow } from '@relavium/db';
+import type { createRouteSpendStore, NativeCreditSpending, SessionCostRow } from '@relavium/db';
 import { isUsageCoverageComplete, type UsageCoverage } from '@relavium/shared';
 
-import { formatUsdExact } from '../render/notation.js';
+import { formatNativeCreditSpending, formatUsdExact } from '../render/notation.js';
 import type { Surface } from '../render/surface.js';
 import { formatReportedCost } from '../render/tui/format.js';
 import { blankMarkerGlyphs, glyph } from '../render/tui/glyphs.js';
@@ -45,6 +45,11 @@ export interface CostParts {
 
 export interface CostPresentation {
   readonly durabilityBroken?: boolean;
+  readonly nativeCredits?: readonly NativeCreditSpending[];
+  readonly routeHeldMicrocents?: number;
+  readonly receipts?: ReturnType<
+    ReturnType<typeof createRouteSpendStore>['reviewSessionUsdReceipts']
+  >;
   readonly released?: number;
   readonly coverage?: UsageCoverage;
   readonly models?: readonly { readonly model: string; readonly coverage: UsageCoverage }[];
@@ -54,6 +59,39 @@ export interface CostPresentation {
   readonly longCacheTtlRequested?: boolean;
   /** The reviewer's line (ADR-0158 section 12), built by the host from counts: absent while it is off or has made no call. */
   readonly reviewerLine?: string;
+}
+
+/** An inspection has no write capability. A locally generated reference is
+ * never claimed to be a provider invoice number. */
+export function receiptReviewLines(options: CostPresentation = {}): readonly string[] {
+  const receipts = options.receipts ?? [];
+  if (receipts.length === 0)
+    return [
+      (options.routeHeldMicrocents ?? 0) > 0
+        ? 'A live hold remains. Wait for the session to finish accounting and check /cost again.'
+        : 'No open USD receipts for this conversation.',
+    ];
+  return [
+    'Compare the UTC time, route, model and amount with the original provider account’s billing history.',
+    'An estimate is not a confirmed charge. If the result is unclear, contact the provider before sending again.',
+    'These local references are read-only. /cost --release cannot clear provider receipts.',
+    ...receipts.flatMap((row) => {
+      const status =
+        row.status === 'settled'
+          ? 'Measured, awaiting session accounting'
+          : row.status === 'reserved'
+            ? 'Reserved, dispatch unconfirmed'
+            : row.status === 'pending_dispatch'
+              ? 'Dispatch pending or interrupted'
+              : 'Outcome unknown';
+      const field = (value: string) => sanitizeUntrustedInline(value).slice(0, 256);
+      return [
+        `${new Date(row.at).toISOString()} · ${field(row.provider)} / ${field(row.route)} / ${field(row.model)}`,
+        `${status} · ${row.status === 'settled' ? '' : 'estimate '}${formatUsdExact(row.amount)}`,
+        `Local reference ${field(row.localId)}`,
+      ];
+    }),
+  ];
 }
 
 function percentOf(part: number, whole: number): string {
@@ -121,7 +159,8 @@ export function costParts(
   rows: readonly SessionCostRow[],
   opts: CostPresentation = {},
 ): CostParts {
-  const total = `Session cost: ${formatReportedCost(
+  const label = (opts.nativeCredits?.length ?? 0) === 0 ? 'Session cost' : 'Session USD cost';
+  const total = `${label}: ${formatReportedCost(
     totalCostMicrocents,
     opts.coverage,
     rows.reduce((sum, row) => sum + row.unpricedCalls, 0),
@@ -129,7 +168,18 @@ export function costParts(
   const modelCoverage = new Map(opts.models?.map((entry) => [entry.model, entry.coverage]));
   // ADR-0074 §1 requires the surface that RENDERS the committed amount to also expose clearing it, and to say
   // when the record behind it is no longer durable (#W15-3). Both were reachable in code and invisible here.
-  const notes: CostLine[] = [];
+  const notes: CostLine[] = (opts.nativeCredits ?? []).map((row) => ({
+    head: formatNativeCreditSpending(row),
+    tail: '',
+  }));
+  const receiptTotal = opts.receipts?.reduce((sum, receipt) => sum + receipt.amount, 0) ?? 0;
+  const routeHeld = Math.max(receiptTotal, opts.routeHeldMicrocents ?? 0);
+  if (routeHeld > 0) {
+    notes.push({
+      head: `Provider receipts hold ${formatUsdExact(routeHeld)} of USD capacity. Review /cost --receipts against provider billing. /cost --release leaves these holds in place.`,
+      tail: '',
+    });
+  }
   if (opts.released !== undefined && opts.released > 0) {
     notes.push({
       head: `Released ~${formatUsdExact(opts.released)} of estimated-but-unconfirmed spend back to the cap.`,
@@ -444,7 +494,12 @@ export function clearedNotice(surface: ClearedNoticeSurface = 'home'): string {
  * host's own `⇄` leads this sentence and an id must not be able to draw a second one, here or in the inline intro, which is written to the
  * terminal and never passes the transcript's row guard.
  */
-export function modelSwitchNotice(oldModel: string, newModel: string): string {
+export function modelSwitchNotice(
+  oldModel: string,
+  newModel: string,
+  reapplyConnection = false,
+): string {
+  if (reapplyConnection) return 'Model connection updated. Your conversation is still here.';
   return (
     `${glyph('modelSwitch')} model changed ${blankMarkerGlyphs(sanitizeInline(oldModel))} → ${blankMarkerGlyphs(sanitizeInline(newModel))} — the new model sees the text ` +
     `transcript plus content-free records of earlier tool calls (tool name and outcome), and for the question tool ` +

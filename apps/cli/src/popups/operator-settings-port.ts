@@ -1,11 +1,27 @@
 import type { ChatLimitKey, ChatMode } from '@relavium/shared';
-import type { HistoryArchiveStore } from '@relavium/db';
+import type { EgressWorkOptions, HistoryArchiveStore } from '@relavium/db';
 
 import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
 import type { LoadedConfig } from '../config/load.js';
+import { globalConfigDir } from '../config/paths.js';
+import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
 import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
+import type { McpManagementPageRequest, readMcpManagementView } from '../mcp/management-view.js';
+import { CliError } from '../process/cli-error.js';
+import type {
+  McpRegistrationDraftRequest,
+  prepareMcpRegistrationReview,
+} from '../mcp/registration-review.js';
+import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import type { prepareMcpCredentialReview } from '../mcp/credential-review.js';
+import type { NativeProcessController } from '../process/native-process-owner.js';
+import type { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
+import type { prepareMcpConnectionReview } from '../mcp/connection-review.js';
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import type { McpAttachmentScope } from '../mcp/attachment-target.js';
+import type { PopupOrigin } from './frame-model.js';
 import type { GlobalOptions } from '../process/options.js';
 import {
   prepareOperatorSetting,
@@ -34,6 +50,45 @@ export interface OperatorSettingsPort {
   readonly prepare: (id: string, value: SettingValue | null) => PreparedOperatorSetting;
   readonly prepareRestore: () => PreparedPreferenceRestore;
   readonly history?: HistoryMaintenancePort | undefined;
+  readonly catalog?: (
+    action: Parameters<typeof runCatalogOperation>[0],
+    value: string | undefined,
+    signal: AbortSignal,
+  ) => ReturnType<typeof runCatalogOperation>;
+  readonly mcp?: (
+    signal: AbortSignal,
+    page?: McpManagementPageRequest,
+  ) => ReturnType<typeof readMcpManagementView>;
+  readonly mcpTest?: (
+    selection: McpRegistrationSelection,
+    signal: AbortSignal,
+  ) => ReturnType<typeof prepareMcpConnectionReview>;
+  readonly mcpAttach?: (
+    selection: McpRegistrationSelection,
+    scope: McpAttachmentScope,
+    signal: AbortSignal,
+  ) => ReturnType<typeof prepareMcpAttachmentReview>;
+  readonly mcpCredential?: (
+    selection: McpRegistrationSelection,
+    name: string,
+    remove: boolean,
+    origin: PopupOrigin,
+    signal: AbortSignal,
+    continuationPath?: string,
+  ) => Promise<ReturnType<typeof prepareMcpCredentialReview>>;
+  readonly mcpPrepare?: (
+    request: McpRegistrationDraftRequest,
+    signal: AbortSignal,
+  ) => Promise<ReturnType<typeof prepareMcpRegistrationReview>>;
+  readonly mcpDetach?: (
+    selection: {
+      readonly namespace: string;
+      readonly source: string;
+      readonly scope: McpAttachmentScope;
+      readonly revision: string;
+    },
+    signal: AbortSignal,
+  ) => Promise<void>;
   readonly assertAdmitting: () => void;
   readonly assertMaintenanceAdmitting?: () => void;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
@@ -49,6 +104,11 @@ export function createOperatorSettingsPort(
   assertAdmitting: () => void,
   /** The chat in front moves out of `auto` now when the acceptance is withdrawn (its per-turn step); other chats follow before their next action. */
   afterWithdrawn?: () => void,
+  catalogOptions?: Pick<CatalogOperationAccess, 'db'> & {
+    readonly work?: EgressWorkOptions;
+    readonly nativeProcesses?: NativeProcessController;
+    readonly mcpPrompts?: NativePromptFlow;
+  },
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
   const explicit = global.configPath !== undefined;
@@ -70,6 +130,132 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     assertAdmitting,
+    mcp: async (signal, page) => {
+      const [{ readMcpManagementView }, { preparePermissionState }] = await Promise.all([
+        import('../mcp/management-view.js'),
+        import('../engine/tool-host/fs-native-metadata.js'),
+      ]);
+      await preparePermissionState();
+      signal.throwIfAborted();
+      assertAdmitting();
+      return readMcpManagementView(
+        {
+          home: runtime.homeDir,
+          cwd,
+          ...(explicit ? { configPath: runtime.configPath } : {}),
+        },
+        page,
+      );
+    },
+    ...(explicit
+      ? {}
+      : {
+          mcpTest: async (selection, signal) => {
+            const { prepareMcpConnectionReview } = await import('../mcp/connection-review.js');
+            signal.throwIfAborted();
+            return prepareMcpConnectionReview({ home: runtime.homeDir, cwd }, selection, {
+              assertAdmitting,
+              ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
+              ...(catalogOptions?.nativeProcesses === undefined
+                ? {}
+                : { native: catalogOptions.nativeProcesses }),
+            });
+          },
+          mcpAttach: async (selection, scope, signal) => {
+            const { prepareMcpAttachmentReview } = await import('../mcp/attachment-review.js');
+            signal.throwIfAborted();
+            return prepareMcpAttachmentReview({ home: runtime.homeDir, cwd }, selection, scope, {
+              assertAdmitting,
+              ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
+              ...(catalogOptions?.nativeProcesses === undefined
+                ? {}
+                : { native: catalogOptions.nativeProcesses }),
+            });
+          },
+          ...(catalogOptions?.mcpPrompts === undefined
+            ? {}
+            : {
+                mcpCredential: async (
+                  selection: McpRegistrationSelection,
+                  name: string,
+                  remove: boolean,
+                  origin: PopupOrigin,
+                  signal: AbortSignal,
+                  continuationPath?: string,
+                ) => {
+                  const flow = catalogOptions.mcpPrompts;
+                  if (flow === undefined) throw new Error('Masked input unavailable.');
+                  const { prepareMcpCredentialReview } =
+                    await import('../mcp/credential-review.js');
+                  signal.throwIfAborted();
+                  return prepareMcpCredentialReview(
+                    { home: runtime.homeDir, cwd },
+                    selection,
+                    name,
+                    remove,
+                    flow,
+                    origin,
+                    assertAdmitting,
+                    continuationPath,
+                  );
+                },
+              }),
+          mcpPrepare: async (request, signal) => {
+            const { prepareMcpRegistrationReview } = await import('../mcp/registration-review.js');
+            signal.throwIfAborted();
+            assertAdmitting();
+            const prepared = prepareMcpRegistrationReview({ home: runtime.homeDir, cwd }, request);
+            return {
+              ...prepared,
+              publish(admit) {
+                signal.throwIfAborted();
+                assertAdmitting();
+                return prepared.publish(admit);
+              },
+            };
+          },
+          mcpDetach: async (selection, signal) => {
+            const [{ findMcpSelection }, { withdrawMcpAttachment }] = await Promise.all([
+              import('../mcp/registration-review.js'),
+              import('../mcp/attachment-authority.js'),
+            ]);
+            const admitted = () => {
+              signal.throwIfAborted();
+              assertAdmitting();
+            };
+            admitted();
+            const context = { home: runtime.homeDir, cwd };
+            const record = findMcpSelection(context, selection);
+            if (record === undefined)
+              throw new CliError('invalid_invocation', 'MCP registration changed.');
+            withdrawMcpAttachment(
+              context,
+              record.registration.name,
+              selection.scope,
+              selection.revision,
+              admitted,
+            );
+          },
+        }),
+    catalog: async (action, value, signal) => {
+      const [{ runCatalogOperation }, { catalogChannelProfile }] = await Promise.all([
+        import('../commands/signed-catalog.js'),
+        import('../engine/signed-catalog/catalog-profile.js'),
+      ]);
+      signal.throwIfAborted();
+      assertAdmitting();
+      const profile = catalogChannelProfile(
+        'stable',
+        runtime.read(cwd).globalConfig?.catalog?.mirror_url,
+      );
+      return runCatalogOperation(action, value, {
+        directory: globalConfigDir(runtime.homeDir),
+        cwd,
+        signal,
+        ...catalogOptions,
+        ...(profile === undefined ? {} : { profile }),
+      });
+    },
     autoRisks: {
       accepted: runtime.authority.acceptance.reread,
       stored: runtime.authority.acceptance.stored,

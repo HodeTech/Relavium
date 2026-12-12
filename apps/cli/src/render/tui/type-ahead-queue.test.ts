@@ -32,6 +32,27 @@ function add(state: QueueState, text: string): QueueState {
 }
 
 describe('type-ahead ownership', () => {
+  it('holds the complete batch after an ambiguous dispatch, even after composer Esc', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const stamp = { sessionId: 'session', timestamp: '2026-12-12T00:00:00.000Z' };
+    store.apply({ ...stamp, sequenceNumber: 0, type: 'session:turn_started' });
+    store.updateQueue((queue) => add(add(queue, 'first'), 'second'));
+    store.updateQueue(stopAndContinueQueue);
+    store.apply({
+      ...stamp,
+      sequenceNumber: 1,
+      type: 'session:turn_completed',
+      stopReason: 'aborted',
+      deliveryUncertain: true,
+      tokensUsed: { input: 0, output: 0 },
+    });
+    const { queue } = store.getSnapshot();
+    expect(queue.items.map((draft) => draft.text)).toEqual(['first', 'second']);
+    expect(queue.paused).toBe(true);
+    expect(claimQueued(queue, false).release).toBeUndefined();
+    expect(claimQueued(queue, true).release?.messages).toEqual(queue.items);
+  });
+
   it('keeps the queued batch paused after a stop with unverified managed effects', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const stamp = { sessionId: 'session', timestamp: '2026-12-04T00:00:00.000Z' };

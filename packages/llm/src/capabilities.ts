@@ -2,7 +2,7 @@ import { mediaModalityOf } from '@relavium/shared';
 
 import { modelAccepts } from './catalog/lookup.js';
 import { UnsupportedCapabilityError } from './errors.js';
-import type { CapabilityFlags, LlmRequest, ProviderId } from './types.js';
+import type { CapabilityFlags, LlmProvider, LlmRequest, ProviderId } from './types.js';
 
 /**
  * Capability gating (1.D, per-modality at 1.AF) — keeps the common path narrow and honest. A request
@@ -15,7 +15,10 @@ import type { CapabilityFlags, LlmRequest, ProviderId } from './types.js';
 /** One capability flag name. */
 export type Capability = keyof CapabilityFlags;
 
-type CapabilityRequest = Pick<LlmRequest, 'model' | 'tools' | 'outputModalities'> & {
+type CapabilityRequest = Pick<
+  LlmRequest,
+  'model' | 'tools' | 'outputModalities' | 'providerOptions'
+> & {
   readonly messages: Readonly<LlmRequest['messages']>;
 };
 
@@ -148,11 +151,26 @@ function outputCombinationReason(
     : `output modalities [${outputModalities.join(', ')}] not a supported output combination`;
 }
 
+export const RESPONSES_TOOLS_REQUIRED = 'This model requires the Responses API for tool calls.';
+
+/** Negative evidence for the exact official transport only. A published route cannot supply it. */
+export function toolProtocolRestriction(
+  provider: ProviderId,
+  model: string,
+  officialProtocol: LlmProvider['officialProtocol'],
+): string | undefined {
+  return provider === 'openai' && officialProtocol === 'openai-chat' && model === 'gpt-6.1-terra'
+    ? RESPONSES_TOOLS_REQUIRED
+    : undefined;
+}
+
 /**
  * Whether the shipped catalog's per-model verdicts govern this provider's models. `catalogAuthoritative:
  * false` for a custom `base_url` — see `LlmProvider.customEndpoint`.
  */
 export interface CatalogAuthority {
+  readonly provider?: ProviderId;
+  readonly officialProtocol?: LlmProvider['officialProtocol'];
   readonly catalogAuthoritative?: boolean;
 }
 
@@ -170,6 +188,24 @@ export interface CatalogAuthority {
  * brand-new id), so missing metadata never withholds a capability a model actually has.
  */
 function toolCallReason(req: CapabilityRequest, catalog: CatalogAuthority): string | null {
+  if (catalog.provider !== undefined && catalog.catalogAuthoritative !== false) {
+    const restriction = toolProtocolRestriction(
+      catalog.provider,
+      req.model,
+      catalog.officialProtocol,
+    );
+    if (restriction !== undefined) {
+      // Match the Chat Completions body spread. An explicit [] overrides native
+      // tools. The legacy functions field is independent of that override.
+      const tools = req.tools ?? req.providerOptions?.['tools'];
+      const functions = req.providerOptions?.['functions'];
+      if (
+        (Array.isArray(tools) && tools.length > 0) ||
+        (Array.isArray(functions) && functions.length > 0)
+      )
+        return restriction;
+    }
+  }
   if (req.tools === undefined || req.tools.length === 0) return null;
   return modelAccepts(req.model, 'toolCall', catalog)
     ? null

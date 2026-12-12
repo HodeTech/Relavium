@@ -16,6 +16,17 @@ import type { ProviderResolver } from '../engine/providers.js';
  * `scriptedProvider`. NOT shipped: imported only by `*.test.ts`, so it stays out of the engine-inlined bundle.
  */
 
+/** When preserving real host metadata and key policy, replace both adapter paths together. */
+export function offlineResolution(
+  resolveProvider: ProviderResolver['resolveProvider'],
+): Pick<ProviderResolver, 'resolveProvider' | 'resolveModelEntry'> {
+  return {
+    resolveProvider,
+    resolveModelEntry: ({ entry, selected }) =>
+      resolveProvider(entry.provider, entry.model, selected),
+  };
+}
+
 const FIXED_USAGE = { inputTokens: 10, outputTokens: 5 } as const;
 
 /** A terminal stream chunk — `stop` ends a plain turn, `tool_use` hands control to the tool loop. */

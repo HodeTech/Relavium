@@ -107,6 +107,15 @@ accepted final wave evidence is tracked by the [closing register](../../roadmap/
 
 ## The core interface
 
+The optional `LlmProvider.officialProtocol` qualifies a transport restriction
+only when the adapter has established the exact official API base. Omission
+carries no proof either way. It is independent of host-level catalog authority
+and grants no capability. `toolProtocolRestriction` is shared by the adapter,
+candidate checks and host projection. It applies only to non-empty tool
+requests. A skip precedes credential lookup and transport and leaves the
+authorized fallback order intact. The fixed `tools_require_responses` error
+survives private-context redaction without upstream text.
+
 The interface in `packages/llm/src/types.ts` is deliberately small: a
 normalized request in, either a normalized result or a normalized chunk stream
 out.
@@ -253,7 +262,7 @@ interface LlmInvocationOptions {
 }
 
 interface LlmProvider {
-  readonly id: 'anthropic' | 'openai' | 'gemini' | 'deepseek';
+  readonly id: ProviderId; // validated provider identity
   readonly customEndpoint?: boolean; // actual adapter-factory identity; absent means official
   generate(req: LlmRequest, key: string, options?: LlmInvocationOptions): Promise<LlmResult>;
   stream(req: LlmRequest, key: string, options?: LlmInvocationOptions): AsyncIterable<StreamChunk>;
@@ -262,6 +271,7 @@ interface LlmProvider {
   // is landed and the SHAPE is final (the additive pollMediaJob `signal` param, 1.AG Section A); the BEHAVIOR
   // is WIRED — `generateMedia` SYNC de-inline (1.AG Section C) + the engine-owned async poll/checkpoint/
   // resume/cancel loop (1.AG Section D). The Sora/Veo/Imagen/TTS ADAPTER impls are 1.AH host-wiring.
+  readonly defaultVideoDurationSeconds?: number; // exact adapter default, resolved once before quoting
   generateMedia?(req: MediaGenRequest, key: string, options?: LlmInvocationOptions): Promise<MediaGenResult>;  // sync → { media }; async → { jobId } (Relavium-opaque — never a vendor operation name)
   pollMediaJob?(jobId: string, key: string, signal?: AbortSignalLike, options?: LlmInvocationOptions): Promise<MediaJobStatus>; // pending(progress?) | done(media) | failed(LlmError); signal aborts the in-flight poll (1.AG/ADR-0045 §4)
   // ADR-0062 context-compaction: per-provider token/context vocabulary, in Relavium/Zod seam types only (no vendor type crosses).
@@ -492,6 +502,7 @@ interface LlmError {
   retryable: boolean;        // the classification the fallback runner acts on
   code?: string;             // provider/transport code, normalized where possible (e.g. 'rate_limit', 'overloaded')
   status?: number;           // upstream HTTP status when there was one (429, 5xx, 401, 400, …)
+  retryAfterMs?: number;     // normalized provider delay, a nonnegative integer in milliseconds
   provider: LlmProvider['id']; // which adapter produced it
   message: string;           // human-readable, already redacted of any secret material
   cause?: unknown;           // original error, for debugging/escape hatch only — never re-thrown across the seam
@@ -553,9 +564,9 @@ Anthropic hands off the first native streamed stop and its final usage immediate
 its SDK iterator; later vendor deltas, content or teardown errors cannot replace that observation.
 The grammar verifier retains valid terminal usage in attempt-local state before its confirming
 read. If cancellation or the attempt deadline wins that read, the existing grammar/deadline
-verdict still applies and the owned usage is settled once. An unconfirmed pre-content terminal
-can therefore time out and retry under ADR-0082, with each fresh response accounted separately;
-usage alone does not invent streamed content commitment. Iterator cleanup remains best effort
+verdict still applies and the owned usage is settled once. A timeout while confirming a
+terminal after dispatch leaves a possible delivery. The [send outcome](#fallback-lives-outside-the-adapter)
+stops automatic replay even if the user saw no content. Iterator cleanup remains best effort
 under that deadline and does not certify host-safe resource release.
 
 `customEndpoint === true` downgrades `context_overflow` to fatal `bad_request` in the chain
@@ -577,8 +588,8 @@ provider — the adapters we wrote, a cassette, a test double, and Phase 2's man
 4. Two `stop`, `stop` + `error`, or two `error` are violations.
 5. A clean EOF with no terminal is an error, never a success.
 6. An empty stream — EOF with no chunks at all — is an error.
-7. A pre-content failure may fail over; a **content-committed** failure must not fail over and must not be
-   node-retried. It is surfaced.
+7. A pre-content failure can advance only when the [send outcome](#fallback-lives-outside-the-adapter)
+   permits it. A content-committed failure stops both failover and node retry.
 
 **Content-committed means any chunk other than `stop` or `error` has been yielded.** Not "text": a
 `reasoning_start`, a `tool_call_start`, a `media_start` and a provider-executed `tool_result` all commit the
@@ -712,9 +723,12 @@ lifetime-only completion cannot charge or refund. This boundary does not certify
 SDK/network/MCP work or safe host departure; those
 remaining obligations are recorded in [ADR-0103](../../decisions/0103-a-paused-run-hands-off-its-local-producers-before-its-host-closes.md).
 
-A deadline abort is `timeout`; a caller abort is `cancelled`, and **a caller abort wins a same-tick tie** —
-resolved at classification time so the answer is a contract rather than a listener ordering. Rule 7 governs
-both: a pre-content timeout may fail over, a content-committed one is surfaced.
+A caller abort is `cancelled` and wins a same-tick tie. A deadline after
+an acknowledged dispatch returns `unknown` with code `outcome_unknown`.
+It stops automatic replay even before the first visible chunk. Before the
+dispatch marker, or for an adapter without that marker, the deadline
+classification is `timeout`. The [outcome rules](#fallback-lives-outside-the-adapter)
+still apply to the classified error.
 
 The window opens immediately before the seam call — after the pre-egress hook, after media
 re-materialization, after credential resolution. Those are Relavium's own work and must not consume the
@@ -732,11 +746,10 @@ iterator closure remains best-effort. These controls concern supported custom tr
 first-party native timer/listener cleanup has not been shown to throw, and resource termination
 remains outside the caller-liveness guarantee.
 
-**`protocol` is fatal but still fails over pre-content.** A provider that cannot keep the grammar will not
-keep it on the second call, so the node-retry budget must not re-dispatch — but a DIFFERENT provider may be
-well-behaved, and before any content has been shown there is nothing to lose by trying one. It maps to the
-`provider_unavailable` `ErrorCode`; no new code was added, because no surface would act on the distinction
-differently.
+**Protocol errors.** A broken stream after a marked dispatch leaves the outcome
+unknown. A pre-content `protocol` failure that remains eligible for failover
+skips the broken target's remaining attempts. It grants no node retry. A
+surfaced protocol error maps to `provider_unavailable`.
 
 > **The internal-diagnostics rule (`cause` and the `raw` passthroughs).** `LlmError.cause`,
 > `LlmResult.raw`, and `MediaGenResult.raw` are internal diagnostics only: **never logged,
@@ -746,9 +759,9 @@ differently.
 > `b64_json` / `inlineData`), and vendor shapes inside it are invisible to the canonical-shape
 > backstop scans — stripping at the sink is the only guarantee.
 
-The fallback runner reads both classification and commitment state: a retryable failure
-can advance to another provider only before content commits; a pre-content `protocol` failure
-can also fail over despite being fatal to node retry. Every attempt is reported. Available attempt usage is
+The [fallback runner](#fallback-lives-outside-the-adapter) checks dispatch,
+outcome and commitment before applying the retry classification. Every attempt
+is reported. Available attempt usage is
 recorded independently of whether it can be fully priced. Unpriced records are marked
 `priced: false`: their amount may be an unknown-price placeholder or a token-only cost floor,
 rather than a complete charge. If an attempt holds a bounded reservation, missing usage or
@@ -761,19 +774,14 @@ conformance suite; the runner never inspects a provider code directly.
 
 ### Adding a provider id is an additive, backwards-compatible amendment
 
-The `LlmProvider.id` union (`'anthropic' | 'openai' | 'gemini' | 'deepseek'`) is
-part of the seam, but **extending it with a new id is an *additive* amendment, not
-a change to the immovable contract.** Adding a value to the union does not alter
-any existing type, method signature, or normalization rule, so it does **not**
-require a superseding ADR — it is recorded as an additive note under
-[ADR-0011](../../decisions/0011-internal-llm-abstraction.md) (the seam ADR). This
-is what lets the add-llm-adapter workflow ship a new adapter (a new `LlmProvider`
-implementation plus its `id`) **without** "changing the immovable seam": the seam's
-*shape* (request/result/stream types, the normalization contract) is what is
-frozen — the *set* of conforming implementations behind it is meant to grow. What
-would require a real (superseding) ADR is changing the seam shape itself: the
-request/result/stream types, the normalization rules, or the `LlmError` contract
-above.
+The seam and its durable readers use a validated [provider identity](provider-and-model-resolution.md#identity-and-lookup).
+A new identity can be read before the host has an active connection for it.
+The host admits the route and supplies the keyless adapter. The set of
+built-in factories uses the finite `BuiltInProviderId` type. An additional
+conforming implementation uses the same request, result, stream and error
+types under [ADR-0011](../../decisions/0011-internal-llm-abstraction.md) and
+[ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md).
+Changes to those seam shapes or normalization rules require their own decision.
 
 ### Seam-shape amendments ([ADR-0030](../../decisions/0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md))
 
@@ -1245,9 +1253,11 @@ acceptance remain required; implementation of this contract alone does not close
 `listModels?(key, signal?, options?): Promise<ModelListing[]>` is an **optional, capability-varying** method (the same
 pattern as `generateMedia?` / `contextLimit?`): a provider without a live list endpoint omits it and the host
 degrades to the generated catalog snapshot ([catalog/snapshot.ts](../../../packages/llm/src/catalog/snapshot.ts)) for that provider. It
-returns **live discovery** — which model ids a given `key` can actually reach (tier/allowlist-gated). The live
-tier decides **availability**; the shipped catalog snapshot stays the **pricing** authority (ADR-0064 §6, ADR-0071 §5), so
-`ModelListing` deliberately carries **no price**. Each adapter maps its vendor `models.list()` row to
+returns **live discovery** for a particular connection. The result supplies
+account observations. A native list can omit models and inclusion alone
+cannot authorize a request. The shipped catalog snapshot stays the
+**pricing** authority for built-ins (ADR-0064 §6, ADR-0071 §5), so
+`ModelListing` deliberately carries **no price**. Each adapter maps its native listing row to
 `ModelListing` **inside `src/adapters/*`** — **no vendor SDK type crosses this seam** (ADR-0011).
 
 ```ts
@@ -1262,13 +1272,13 @@ interface ModelListing {
 }
 ```
 
-**The `kind` protocol axis.** A provider's **`ProviderKind`** ∈ `{ anthropic, openai-compatible, gemini }`
-(owned by `@relavium/shared` as `PROVIDER_KINDS`; derived from a `ProviderId` by `@relavium/llm`'s
-`providerKind(id)`) selects — **once per protocol rather than per provider** — the adapter factory, the
-list-models endpoint, the auth style, and the response mapper: `anthropic → anthropic`, `gemini → gemini`,
-`openai`/`deepseek → openai-compatible`. This is a **separate axis** from the provider **id** enum
-(`LLM_PROVIDERS`), which stays the closed persisted-contract set; the `kind` enum stays closed too
-(ADR-0064 §6). No vendor type crosses either axis.
+**The built-in protocol axis.** `providerKind(id)` maps a `BuiltInProviderId`
+to `anthropic`, `openai-compatible` or `gemini` (ADR-0064 §6).
+The built-in model-listing factories use this mapping to choose their
+endpoint, authentication and response normalization. Provider identities
+in authored and retained data follow the shared
+[identity rules](provider-and-model-resolution.md#identity-and-lookup).
+Both axes use Relavium types.
 
 **Behaviour every implementation shares** (ADR-0064 §3/§8): the call is **bounded + abortable + secret-free**,
 mirroring `validateProviderKey` — `signal` (or a hard internal timeout) aborts the in-flight request, the
@@ -1278,6 +1288,21 @@ inbound / strict outbound**: unknown vendor fields are ignored (additive drift i
 that yields no `id` is **dropped** at the mapper boundary, never throwing (one malformed row degrades a single
 model, not the whole provider); a breaking endpoint/shape change throws, which the host's per-provider refresh
 isolation catches. A per-provider filter keeps only **chat-capable text models**.
+
+**Native discovery limits** ([ADR-0213](../../decisions/0213-validate-native-model-pages-before-publication.md)).
+Allow ten page requests and 5,000 raw rows per listing. Check at most
+2 MiB of decoded bytes for each page before parsing and apply a ten
+second deadline across the collection. Require an explicit collection
+on each successful page. Validate pagination before requesting more.
+A missing or repeated required cursor, a continuation the adapter cannot
+follow, an invalid envelope, an excessive response or a changed account
+invalidates the whole refresh. Only a complete explicit empty array can
+establish that zero rows were returned. A filtered result can also
+be empty. Neither case alone proves account access or denial. Keep the
+last good list when collection fails. Follow the [account refresh rules](provider-and-model-resolution.md#account-discovery)
+for atomic publication. Check both cancellation and connection authority at
+each request and before returning data. Injected fixture transports must
+honor the same contract for any private I/O they perform.
 
 **Original-invocation lifetime.** The optional third argument reuses
 `LlmInvocationOptions.retainWork`; existing two-argument implementations remain
@@ -1292,12 +1317,10 @@ actual completion.
 OpenAI-compatible (including DeepSeek and custom endpoints) and Anthropic clients
 bind the same aggregate into their fetch closures. An explicitly transferred
 transport/native-close child can outlive the SDK response and still holds the
-original owner. Gemini forwards the same authority into its transport; its
-default SDK list operation and pager are retained. The installed Gemini SDK has
-no supported per-client fetch hook for this API: these observable SDK operations
-do not certify opaque native undici socket-close acknowledgement or descendants
-an arbitrary foreign implementation fails to transfer. No global fetch override
-is installed by the product.
+original owner. Gemini forwards that authority into its
+transport. Its fixed-host GET uses the same lifecycle for fetch and body
+consumption. No global fetch override is installed by the product. An
+unreported descendant of a foreign transport cannot be tracked.
 
 Management and the shared Home/chat catalog port pass their original owner to
 every explicit/TTL refresh, separately retaining mapping and cache publication.
@@ -1314,7 +1337,7 @@ Per-provider list-models endpoint contracts:
 | Provider (`kind`) | Endpoint | Shape | Mapping + filter |
 | --- | --- | --- | --- |
 | Anthropic (`anthropic`) | `/v1/models` (SDK `models.list()`, auto-paginating `has_more`/`last_id`) | **Rich** | `id`, `display_name`→`displayName`, `max_input_tokens`→`contextWindowTokens` (omit if 0), `max_tokens`→`maxOutputTokens` (omit if 0). The list is clean — no filter (the rich `capabilities` object is ignored). |
-| Gemini (`gemini`) | `/v1beta/models` (SDK `models.list()`) | **Rich** | `name` (strip `models/`)→`id`, `displayName`, `inputTokenLimit`→`contextWindowTokens`, `outputTokenLimit`→`maxOutputTokens`. **Filter:** keep only rows whose `supportedActions` (the SDK's projection of REST `supportedGenerationMethods`) includes `generateContent`. Key sent as the `x-goog-api-key` header, never a `?key=` query param (ADR-0064 §9). |
+| Gemini (`gemini`) | `/v1beta/models` (bounded REST GET, `nextPageToken` → `pageToken`) | **Rich** | `name` (strip `models/`)→`id`, `displayName`, `inputTokenLimit`→`contextWindowTokens`, `outputTokenLimit`→`maxOutputTokens`. **Filter:** keep only rows whose `supportedGenerationMethods` (mapped internally to `supportedActions`) includes `generateContent`. Key sent as the `x-goog-api-key` header, never a `?key=` query param (ADR-0064 §9). |
 | OpenAI / DeepSeek (`openai-compatible`) | `/v1/models` (SDK `models.list()`) | **Id-only** | `id`→`id`, no context/price. **Filter:** keep the `gpt` / `o<digit>` / `*chat*` / `deepseek` families; DENY `embedding`/`tts`/`whisper`/`image`/`moderation`/`realtime`/`audio`/`dall-e`/`transcribe`/`search`/`instruct`/`ocr`/`davinci`/`babbage`/`ft:` — each matched on a `-`/`_` **segment boundary** (so `search` denies `gpt-4o-search-preview` but NOT `o3-deep-research`); **union-in** any id the generated catalog prices for that provider (ADR-0071 — cost-eligibility always wins; the deny-list still applies, so a priced embedding stays out). |
 
 ## What must be normalized
@@ -1544,8 +1567,9 @@ An explicit `missing` usage arm supplies no processed-content evidence, just lik
 error usage field. Generate and native-repair failure accounting preserve this distinction:
 partial or complete quantities, including explicit zero, and actual content still establish
 processing. Without such proof, an official enumerated pre-content refusal can release its
-reservation and a retryable pre-content failure can fail over. A custom endpoint retains its
-existing uncertainty; the mere presence of a missing-evidence object cannot change either policy.
+reservation. Whether another send is allowed depends on the
+[dispatch and refusal evidence](#fallback-lives-outside-the-adapter).
+Missing usage alone proves neither a refusal nor a right to repeat the request.
 `AttemptRecord.preAttemptInfo` carries the exact fresh frozen admission-info object for each native
 call. It is ephemeral correlation, never durable data or billing authority, and prevents late cleanup
 from releasing a newer fallback admission. `nativeInvocationStarted` marks the repaired call only
@@ -1588,6 +1612,39 @@ interruption cannot be converted into actual complete usage through estimation. 
 future gateway reconciliation must remain separate from reported actual charges. W8 makes no
 claim of compatibility with an older gateway or a new runtime version-negotiation protocol.
 
+## Interaction ownership across tool rounds
+
+The core creates a `ModelInteraction` per tool loop and closes it on every
+exit. Each attempt keeps its own deadline. A continuation belongs to one
+adapter instance, model and binding within that interaction. Switching
+recipient releases the previous state. A turn waiting on a required Responses
+tool result cannot switch recipients or resume its in-memory continuation.
+Final stream item order reconstructs interleaved text, reasoning and calls
+before replay. Only the adapter holds encrypted bytes. The engine sees opaque
+handles, and durable tool history contains neither the handle nor the result.
+
+A bound media destination requests a current reference for each use. The
+legacy byte-free sidecar clears on model or adapter change, including a
+failed preparation. A handle does not authorize an upload.
+
+The [Responses pilot](../../roadmap/phases/mvp-9/provider-model-redesign.md#6-prove-one-official-named-route-end-to-end--v1v6)
+uses a closed exchange port. There is no ambient transport, key, configurable
+endpoint or production activation. Only two exact offline occurrences have
+wire fixtures. A missing occurrence stays unsupported even if its family,
+base URL or model spelling matches. Production built-ins retain their existing
+protocol and consumer gates.
+
+A pinned continuation selects the issuing candidate even when a higher
+priority candidate becomes available between rounds. A changed issuer
+binding retires that interaction. A summary whose delivery is uncertain
+also stops automatic overflow recovery and holds queued work.
+
+The Gemini adapter loads its SDK on first use. Generation and streaming
+check cancellation after the import and before the dispatch acknowledgement.
+Media dispatch and polling recheck the live credential when the host supplies
+one. The shared transport holds no client or key. The CLI bundle check
+rejects an eager SDK import.
+
 ## Fallback lives outside the adapter
 
 Adapters stay **dumb**: they normalize one provider and nothing more. Fallback
@@ -1599,19 +1656,28 @@ non-streaming case. It exposes `generate(req)` and `stream(req)`, and the engine
 (1.O) builds the plan from the agent's primary `model`/`provider` (+ `retry`)
 followed by each authored `fallback_chain` entry:
 
-- Try each entry in order; on a **classified-retryable** `LlmError` (rate limit,
-  5xx/overload, timeout, transport) exhaust the entry's `maxAttempts` with
-  backoff, then advance to the next entry. On a **fatal** `LlmError` stop
-  immediately. The advance/stop decision is a pure function of the classified
-  `kind`/`retryable` (1.I) — never content/string-sentinel inspection.
-- **No blind auth retry:** an `auth` failure is never re-attempted on the same
-  entry; an optional out-of-band credential refresh (`onAuthError`) may grant
-  exactly one more attempt, otherwise it is fatal.
-- **Rate-limit cooldown:** a rate-limited entry is parked in a per-provider
-  cooldown so an immediately-following call on the same chain skips it.
-- **No failover after the first streamed content chunk:** once `stream` has
-  forwarded content, a mid-stream error surfaces to the node-retry layer (1.S)
-  rather than re-issuing on the next provider.
+- **Dispatch and outcome come first.** Under [ADR-0211](../../decisions/0211-send-once-and-recover-by-operation-outcome.md),
+  a marked send followed by a timeout, transport failure, retryable server
+  failure or broken stream can have reached the provider. The chain records
+  `outcome_unknown` and stops. A committed response also stops automatic
+  failover and node retry. Neither a blank display nor missing usage proves
+  non-delivery. The caller must inspect the outcome before sending again.
+- **Eligible failures.** Apply the entry's attempt budget and backoff only
+  after those checks. An official, pre-content rate-limit refusal with
+  status 429 and no processed usage can permit another attempt. Recognized
+  exhausted quota stops the chain. A custom endpoint's 429 alone cannot
+  establish a safe retry. An eligible pre-content protocol failure skips
+  the broken target. Injected adapters without a dispatch marker retain
+  their legacy classification behavior. That compatibility path supplies
+  no new delivery proof.
+- **Credential refresh.** An official pre-content 401 without processed
+  usage may use `onAuthError` once for the binding on this chain. A custom
+  endpoint cannot use that exception. An unbound legacy adapter without
+  a marked method can still report an authentication refusal without status.
+- **Cooldown.** The chain keys rate-limit cooldown by provider, attempt
+  binding, endpoint kind and official protocol. Changing just the model
+  cannot reset it. The delay respects the larger of the configured cooldown
+  and the provider's retry hint. See the [outcome tests](../../../packages/llm/src/attempt-disposition.test.ts).
 - **Strip-on-failover (ADR-0030, extended by [ADR-0090](../../decisions/0090-a-continuation-token-rides-the-part-it-belongs-to.md)):**
   crossing to a *different* provider drops every `reasoning` part (and its
   ephemeral `signature`) from the request before re-issuing. A `tool_call`'s
@@ -1620,9 +1686,10 @@ followed by each authored `fallback_chain` entry:
   part is optional — but the **call itself survives**: it is the conversation the
   next model still needs, so only the token goes.
 - `AttemptRecord` carries chain-owned `providerInvoked`, `contentReceived` and `customEndpoint`
-  independently of `LlmError`. `providerInvoked` becomes true immediately before calling the
-  already-resolved and receiver-bound `generate` or `stream` method, after a final cancellation check
-  following method lookup and request setup. Local cap preparation, pre-attempt
+  independently of `LlmError`. For a tracked method, `providerInvoked` becomes true
+  at `acknowledgeDispatch`. An unmarked legacy method sets the flag immediately
+  before entering `generate` or `stream` after the final cancellation check.
+  Local cap preparation, pre-attempt
   hooks, credential resolution, cancellation before invocation, deadline setup and method lookup
   failures keep it false. Core uses
   this boundary with or without a budget governor; a failed record alone does not prove invocation.

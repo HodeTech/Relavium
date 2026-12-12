@@ -1,6 +1,7 @@
 import { STALLED_REASON, type ActiveRow } from '../../history/active-model.js';
 import type { ActiveRead } from '../../history/active-source.js';
 import { RUN_STATUS_ROLE } from '../../history/history-model.js';
+import { MEDIA_ACCOUNT_REVIEW } from '../../run-core/media-status.js';
 import type { ChatKey } from './chat-input.js';
 import { glyph, statusCell } from './glyphs.js';
 import { keyToken, type LegendItem, type LegendKey } from './legend.js';
@@ -26,7 +27,7 @@ import {
  *   paused run says what it waits for (a gate here, a media job, another project, or `gate state not read`, which a damaged log gets and
  *   never "media job").
  * - **Three kinds of row act.** `Enter` on the leg this Home hosts asks the host to reopen its view; `Enter` on a run paused at a gate in THIS
- *   project asks it to open the gate card; `Enter` on a run paused only on media jobs in THIS project asks it to ask whether to continue
+ *   project asks it to open the gate card; `Enter` on verified media jobs in THIS project asks whether to continue
  *   the run here. Every other row is read-only: `Enter` says why, and nothing here cancels, retries or edits a run.
  *   A step carries the run id of the row the model classified; the host re-reads the run before it opens anything, so a stale or crafted id
  *   opens no card.
@@ -60,6 +61,7 @@ export function activeGroupOf(row: ActiveRow): ActiveGroup {
     case 'other-paused-here':
     case 'other-paused-admission':
     case 'other-paused-media':
+    case 'media-unverified':
     case 'paused-gate-unknown':
     case 'other-paused-elsewhere':
       return 'paused';
@@ -108,6 +110,7 @@ export type ActiveStep =
 export const ACTIVE_KEYS = {
   select: { keys: '↑/↓', verb: 'select' },
   open: { keys: 'Enter', verb: 'open' },
+  why: { keys: 'Enter', verb: 'why' },
   /** Shown while the scope is this directory; the toggle back says `here`. */
   widen: { keys: 'a', verb: 'all' },
   narrow: { keys: 'a', verb: 'here' },
@@ -239,6 +242,8 @@ function explain(row: ActiveRow): string {
         : 'Running in another process: read-only. There is no cross-process cancel.';
     case 'other-paused-admission':
       return `Model admission needs review. ${keyToken('Enter')} reviews closure of retained work.`;
+    case 'media-unverified':
+      return `The original account is unverified. ${keyToken('Enter')} shows what to check.`;
     case 'other-paused-media':
       return row.actionable
         ? `Waiting for a media job. ${keyToken('Enter')} asks whether to continue it here.`
@@ -257,6 +262,7 @@ function explain(row: ActiveRow): string {
 
 /** What `Enter` says on a row it cannot act on: the model's own reason, short, so the sentence under the list is not repeated. */
 function readOnlyMessage(row: ActiveRow): string {
+  if (row.class === 'media-unverified') return MEDIA_ACCOUNT_REVIEW;
   if (row.stalled) return `Read-only: no live owner (${STALLED_REASON}).`;
   return `Read-only: ${row.reason ?? 'this run cannot be answered here'}.`;
 }
@@ -427,5 +433,9 @@ export function activeLegendItems(
   if (state.phase !== 'ready') return tabItems;
   const scope = state.scope === 'project' ? ACTIVE_KEYS.widen : ACTIVE_KEYS.narrow;
   if (state.rows.length === 0) return [...tabItems, scope];
-  return [...tabItems, ACTIVE_KEYS.select, ACTIVE_KEYS.open, scope];
+  const enter =
+    state.focus !== undefined && state.rows[state.cursor]?.class === 'media-unverified'
+      ? ACTIVE_KEYS.why
+      : ACTIVE_KEYS.open;
+  return [...tabItems, ACTIVE_KEYS.select, enter, scope];
 }

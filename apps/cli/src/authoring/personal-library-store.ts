@@ -205,6 +205,7 @@ export class PersonalDraftLibrary {
       if (
         receipt.draft.reviewOnly !== true ||
         !receipt.draft.generated ||
+        receipt.draft.catalogBindings !== undefined ||
         receipt.draft.tools.length !== 0
       )
         unavailable();

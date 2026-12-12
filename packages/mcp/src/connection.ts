@@ -17,6 +17,20 @@ export interface DiscoveredTool {
   readonly inputSchema: JsonSchema;
 }
 
+export interface McpToolListing {
+  readonly tools: readonly DiscoveredTool[];
+  readonly complete: boolean;
+}
+
+export interface McpDiscoveryIdentity {
+  readonly protocolVersion: string;
+  readonly peerVersion: string;
+  readonly toolListRevision: number;
+}
+
+/** A host can narrow stdio tool sends at native transport entry. */
+export type McpStdioToolAdmission = (name: string, send: () => Promise<void>) => Promise<void>;
+
 /** A text content part of a `tools/call` result. */
 export interface McpTextContent {
   readonly type: 'text';
@@ -48,6 +62,16 @@ export interface McpToolResult {
 export interface McpConnection {
   /** List the server's tools (the `tools/list` round-trip), bounded and cancellable. */
   listTools(signal?: AbortSignalLike): Promise<readonly DiscoveredTool[]>;
+  /** Whether initialization advertised the protocol’s tools capability. */
+  hasToolsCapability?(): boolean;
+  /** SDK pagination evidence, even if the admitted count lands exactly on the limit. */
+  discoverTools?(signal?: AbortSignalLike): Promise<McpToolListing>;
+  /** Live initialization and change-notification state. Absent on synthetic connections. */
+  discoveryIdentity?(): McpDiscoveryIdentity | undefined;
+  onToolListChanged?(invalidate: () => void): void;
+  installStdioToolAdmission?(admission: McpStdioToolAdmission): boolean;
+  /** Recheck this exact discovered tool at authenticated network send entry. */
+  installNetworkToolAdmission?(assertCurrent: (name: string) => void): boolean;
   /** Invoke one tool by its ORIGINAL (server) name with already-validated arguments. */
   callTool(
     name: string,

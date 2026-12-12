@@ -11,7 +11,7 @@ import { catalogModelFixture } from './conformance/fixtures/catalog.js';
 import { catalogPricing } from './catalog/pricing.js';
 import { CATALOG_SNAPSHOT } from './catalog/snapshot.js';
 import type { ModelPricing } from './pricing.js';
-import type { ModelListing, ProviderId } from './types.js';
+import type { BuiltInProviderId, ModelListing, ProviderId } from './types.js';
 
 // The alias↔pin negative tests below install SYNTHETIC catalog rows (additive overlay) — clear it after each so a
 // leaked refresh never poisons a later test in the process.
@@ -19,7 +19,7 @@ afterEach(clearCatalogRefresh);
 
 /** A minimal well-formed refreshed catalog row for the synthetic alias/pin pairs the scoping tests need — the ONE
  *  shared fixture, keeping this suite's positional call shape. */
-const catModel = (modelId: string, provider: ProviderId): CatalogModel =>
+const catModel = (modelId: string, provider: BuiltInProviderId): CatalogModel =>
   catalogModelFixture({ modelId, provider });
 
 // A fixed clock so the deprecation check is deterministic. deepseek-chat/-reasoner deprecate 2026-07-24 15:59Z.
@@ -57,13 +57,18 @@ describe('collapseAliasDatedPinPairs — one row per model in the picker (ADR-00
   });
 
   it('drops the dated pin when its rolling alias is ALSO present, keeping the alias', () => {
-    const out = collapseAliasDatedPinPairs([e('claude-opus-4-1'), e('claude-opus-4-1-20250805')]);
-    expect(out.map((x) => x.modelId)).toEqual(['claude-opus-4-1']);
+    const out = collapseAliasDatedPinPairs([e('claude-haiku-4-5'), e('claude-haiku-4-5-20251001')]);
+    expect(out.map((x) => x.modelId)).toEqual(['claude-haiku-4-5']);
+  });
+
+  it('keeps both rows when one is an unshipped model with a similar name', () => {
+    const rows = [e('claude-haiku-4-5'), e('claude-haiku-4-5-20990101')];
+    expect(collapseAliasDatedPinPairs(rows)).toEqual(rows);
   });
 
   it('KEEPS a lone dated pin with no alias sibling — hiding it would leave the model unpickable', () => {
-    const out = collapseAliasDatedPinPairs([e('claude-opus-4-1-20250805')]);
-    expect(out.map((x) => x.modelId)).toEqual(['claude-opus-4-1-20250805']);
+    const out = collapseAliasDatedPinPairs([e('claude-haiku-4-5-20251001')]);
+    expect(out.map((x) => x.modelId)).toEqual(['claude-haiku-4-5-20251001']);
   });
 
   it('KEEPS a non-anthropic dated variant — OpenAI YYYY-MM-DD is a different shape, out of scope', () => {

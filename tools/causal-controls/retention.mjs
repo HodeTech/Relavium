@@ -25,6 +25,9 @@ const maxFiles = 2000,
   // step-5 head, past the old shared 2,000 once the pull request's own files were added (PR #102). The byte caps stay fixed.
   maxSourceFiles = 4096,
   maxBytes = 64 * 1024 * 1024,
+  // 47 controls × 3 phases × 4,096 source pins × 224 bytes per typical pin.
+  // Only the combined uncompressed phase archive has a separate expansion budget.
+  maxRawManifestBytes = 128 * 1024 * 1024,
   maxReceiptPathBytes = 1024;
 // UTF-8 takes at most three bytes per UTF-16 code unit. The process cap remains
 // exactly 8,388,608 decoded code units.
@@ -400,7 +403,10 @@ export function exportMetadata({ directory, scratch, repository, evidenceKind, s
           assert.ok(!manifestPaths.has(portable), 'Duplicate phase manifest');
           manifestPaths.add(portable);
           assert.ok(manifests.length < maxFiles, 'Raw phase manifest file bound');
-          assert.ok(size > 0 && size <= maxBytes - rawManifestBytes, 'Raw phase manifest bound');
+          assert.ok(
+            size > 0 && size <= maxBytes && size <= maxRawManifestBytes - rawManifestBytes,
+            'Raw phase manifest bound',
+          );
           manifestIndexBytes += Buffer.byteLength(portable) + 180;
           assert.ok(manifestIndexBytes <= maxBytes, 'Phase manifest index bound');
         } else assert.ok(size <= maxBytes - bytes, 'Metadata export bound');
@@ -666,7 +672,9 @@ export function verifyRetainedSourceManifests(destination) {
   exactKeys(index, ['version', 'rawBytes', 'archive', 'segments']);
   assert.equal(index.version, 1);
   assert.ok(
-    Number.isSafeInteger(index.rawBytes) && index.rawBytes > 0 && index.rawBytes <= maxBytes,
+    Number.isSafeInteger(index.rawBytes) &&
+      index.rawBytes > 0 &&
+      index.rawBytes <= maxRawManifestBytes,
     'Phase manifest raw bound',
   );
   assert.ok(
@@ -716,6 +724,7 @@ export function verifyRetainedSourceManifests(destination) {
     exactKeys(segment, ['source', 'offset', 'bytes', 'sha256']);
     const source = portableManifestPath(segment.source);
     assert.ok(!decoded.has(source), 'Duplicate phase manifest');
+    assert.ok(segment.bytes <= maxBytes, 'Individual phase manifest bound');
     assert.ok(
       Number.isSafeInteger(segment.offset) &&
         Number.isSafeInteger(segment.bytes) &&

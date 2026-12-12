@@ -1,9 +1,10 @@
 import { RelaviumError, PROVIDER_KINDS, type ProviderKind } from '@relavium/shared';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
 import { llmProviders, type LlmProviderRow, type NewLlmProviderRow } from './schema.js';
+import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
 import { epochMsToIso } from './time.js';
 
 /**
@@ -24,6 +25,10 @@ export interface ProviderRecord {
   readonly baseUrl: string;
   /** The OS-keychain `account` holding this provider's key, or `undefined` when no key is set. NEVER the key. */
   readonly apiKeyKeychainRef?: string;
+  /** Local native key publication order. Zero means untracked or publication interrupted. Never proof of a remote account. */
+  readonly nativeBindingRevision?: number;
+  /** An OS mutation started but has not yet been published, including a first installation. */
+  readonly nativeBindingPending?: true;
   /** Sensitive legacy data for trusted readers only; never consumed as HTTP headers or publicly projected. */
   readonly defaultHeaders: Record<string, string>;
   /** The provider's protocol `kind` (ADR-0065 §5) — a custom OpenAI-compatible `base_url` reuses it. `undefined`
@@ -59,6 +64,10 @@ export interface ProviderStore {
   get: (name: string) => ProviderRecord | undefined;
   /** Create/update by name. New nonempty headers are refused; trusted returned legacy headers remain sensitive. */
   upsert: (input: ProviderUpsert) => ProviderRecord;
+  /** Retire previous evidence before changing the OS account. */
+  beginNativeKeyChange: (name: string) => void;
+  /** Publish the restored OS account after a failed replacement, under the same custody claim. */
+  restoreNativeBinding?: (original: ProviderRecord) => void;
   /** Record that a key is stored (the keychain `account` ref) — never the key value. */
   setKeychainRef: (name: string, ref: string) => void;
   /** Clear the keychain ref (the key was removed); the provider row stays registered. */
@@ -159,7 +168,31 @@ function coerceProviderKind(value: string | null): ProviderKind | undefined {
   return PROVIDER_KINDS.find((kind) => kind === value);
 }
 
+const nativeStateMessages = {
+  invalid_binding: 'Stored native binding revision is invalid.',
+  nested_write: 'Key custody requires its own commit.',
+  durability_unknown: 'Unknown SQLite durability setting.',
+  publication_missing: 'The saved provider was unavailable after publication.',
+};
+
+export class NativeProviderStateError extends RelaviumError {
+  constructor(readonly reason: keyof typeof nativeStateMessages) {
+    super(nativeStateMessages[reason]);
+    this.name = 'NativeProviderStateError';
+  }
+}
+
+const providerColumns = {
+  ...getTableColumns(llmProviders),
+  nativeBindingPending: sql`${llmProviders.nativeBindingPending}`.mapWith((value: unknown) => {
+    if (value !== 0 && value !== 1) throw new NativeProviderStateError('invalid_binding');
+    return value === 1;
+  }),
+};
+
 function fromRow(row: LlmProviderRow): ProviderRecord {
+  if (!Number.isSafeInteger(row.nativeBindingRevision) || row.nativeBindingRevision < 0)
+    throw new NativeProviderStateError('invalid_binding');
   const kind = coerceProviderKind(row.kind);
   return {
     id: row.id,
@@ -167,6 +200,8 @@ function fromRow(row: LlmProviderRow): ProviderRecord {
     displayName: row.displayName,
     baseUrl: row.baseUrl,
     ...(row.apiKeyKeychainRef === null ? {} : { apiKeyKeychainRef: row.apiKeyKeychainRef }),
+    nativeBindingRevision: row.nativeBindingPending ? 0 : row.nativeBindingRevision,
+    ...(row.nativeBindingPending ? { nativeBindingPending: true } : {}),
     defaultHeaders: parseStringRecord(row.defaultHeaders),
     ...(kind === undefined ? {} : { kind }),
     ...(row.pricingReferenceUrl === null ? {} : { pricingReferenceUrl: row.pricingReferenceUrl }),
@@ -177,18 +212,43 @@ function fromRow(row: LlmProviderRow): ProviderRecord {
 }
 
 /** Wire a {@link ProviderStore} over a `@relavium/db` connection. */
-export function createProviderStore(db: Db, deps: ProviderStoreDeps): ProviderStore {
+export function createProviderStore(
+  db: Db,
+  deps: ProviderStoreDeps,
+): ProviderStore & { readonly archive: (name: string) => void } {
   const activeRow = (name: string): LlmProviderRow | undefined =>
     db
-      .select()
+      .select(providerColumns)
       .from(llmProviders)
       .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
       .get();
 
+  // The history writer normally uses NORMAL. A keychain effect can outlive that
+  // commit on power loss. Sync both the intent and its publication on this connection.
+  const writeOwned = <T>(operation: () => T): T => {
+    const durable = () => {
+      const sqlite = db.$client;
+      if (sqlite.inTransaction) throw new NativeProviderStateError('nested_write');
+      const previous: unknown = sqlite.pragma('synchronous', { simple: true });
+      const fullSync: unknown = sqlite.pragma('fullfsync', { simple: true });
+      if (typeof previous !== 'number') throw new NativeProviderStateError('durability_unknown');
+      const useFullSync = process.platform === 'darwin' && fullSync === 0;
+      try {
+        if (previous < 2) sqlite.pragma('synchronous = FULL');
+        if (useFullSync) sqlite.pragma('fullfsync = ON');
+        return operation();
+      } finally {
+        if (useFullSync) sqlite.pragma('fullfsync = OFF');
+        if (previous < 2) sqlite.pragma('synchronous = ' + String(previous));
+      }
+    };
+    return hasOwnedClient(db) ? withOwnedSqlite(durable) : durable();
+  };
+
   return {
     list: () =>
       db
-        .select()
+        .select(providerColumns)
         .from(llmProviders)
         .where(isNull(llmProviders.deletedAt))
         .orderBy(asc(llmProviders.name))
@@ -246,7 +306,7 @@ export function createProviderStore(db: Db, deps: ProviderStoreDeps): ProviderSt
             }
             const row = activeRow(input.name);
             if (row === undefined) {
-              throw new Error(`provider '${input.name}' not found after upsert`); // unreachable — just inserted/updated
+              throw new NativeProviderStateError('publication_missing');
             }
             return fromRow(row);
           },
@@ -255,18 +315,66 @@ export function createProviderStore(db: Db, deps: ProviderStoreDeps): ProviderSt
       );
     },
 
+    beginNativeKeyChange: (name) => {
+      writeOwned(() =>
+        db
+          .update(llmProviders)
+          .set({ nativeBindingPending: true })
+          .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
+          .run(),
+      );
+    },
+
+    restoreNativeBinding: (original) => {
+      const revision = original.nativeBindingRevision;
+      if (revision === undefined || revision < 1 || !Number.isSafeInteger(revision + 1)) return;
+      writeOwned(() =>
+        db
+          .update(llmProviders)
+          .set({ nativeBindingRevision: revision + 1, updatedAt: deps.now() })
+          .where(
+            and(
+              eq(llmProviders.id, original.id),
+              eq(llmProviders.name, original.name),
+              isNull(llmProviders.deletedAt),
+              eq(llmProviders.apiKeyKeychainRef, original.name + ':default'),
+              eq(llmProviders.nativeBindingRevision, revision),
+              eq(llmProviders.nativeBindingPending, true),
+            ),
+          )
+          .run(),
+      );
+    },
+
     setKeychainRef: (name, ref) => {
-      db.update(llmProviders)
-        .set({ apiKeyKeychainRef: ref, updatedAt: deps.now() })
-        .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
-        .run();
+      writeOwned(() =>
+        db
+          .update(llmProviders)
+          .set({ apiKeyKeychainRef: ref, updatedAt: deps.now() })
+          .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
+          .run(),
+      );
+    },
+
+    archive: (name) => {
+      const time = deps.now();
+      const write = () =>
+        db
+          .update(llmProviders)
+          .set({ apiKeyKeychainRef: null, deletedAt: time, updatedAt: time })
+          .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
+          .run();
+      writeOwned(write);
     },
 
     clearKeychainRef: (name) => {
-      db.update(llmProviders)
-        .set({ apiKeyKeychainRef: null, updatedAt: deps.now() })
-        .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
-        .run();
+      writeOwned(() =>
+        db
+          .update(llmProviders)
+          .set({ apiKeyKeychainRef: null, updatedAt: deps.now() })
+          .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
+          .run(),
+      );
     },
   };
 }

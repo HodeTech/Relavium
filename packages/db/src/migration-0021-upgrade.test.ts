@@ -81,7 +81,7 @@ describe('migration 0021 — interruption rows (ADR-0119)', () => {
     const schemaOf = () =>
       opened.sqlite
         .prepare(
-          "SELECT type, name, rootpage FROM sqlite_master WHERE tbl_name = 'session_messages' ORDER BY type, name",
+          "SELECT type, name, rootpage FROM sqlite_master WHERE tbl_name = 'session_messages' AND name NOT IN ('session_messages_admission_insert','session_messages_admission_update','session_messages_admission_delete') ORDER BY type, name",
         )
         .all();
     const before = schemaOf();

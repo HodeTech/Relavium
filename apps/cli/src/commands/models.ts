@@ -5,6 +5,7 @@ import type {
   RefreshProviderResult,
   RefreshReport,
 } from '../engine/model-refresh.js';
+import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import type { CatalogRefreshResult } from '../engine/catalog-refresh.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -55,6 +56,12 @@ export interface ModelsCommandDeps {
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly catalog: ModelsCatalogReader;
+  readonly inventory?: () => {
+    readonly published: readonly ModelPickerEntry[];
+    readonly reviewed: readonly ModelPickerEntry[];
+  };
+  readonly publishedModels?: () => readonly ModelPickerEntry[];
+  readonly reviewedModels?: () => readonly ModelPickerEntry[];
   readonly refreshService: ModelRefreshService;
   /**
    * Fetch models.dev and install it (ADR-0071 §4a). Injected so the command stays testable without a network — and
@@ -188,19 +195,48 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
   // point 4). Visibility is a PICKER-display preference — it scopes what the interactive `/models` chooser shows
   // (applied in `buildMergedCatalog`), not what this scripting/inventory surface reports; a hidden model is still a
   // real, callable model that a `--json` consumer must see.
-  let listings = deps.catalog.listAll();
+  const inventory = deps.inventory?.();
+  const published = inventory?.published ?? deps.publishedModels?.();
+  let listings = published === undefined ? deps.catalog.listAll() : [];
+  const reviewed = inventory?.reviewed ?? deps.reviewedModels?.() ?? [];
   let firstRunReport: RefreshReport | undefined;
-  if (listings.length === 0) {
+  if (published === undefined && listings.length === 0 && reviewed.length === 0) {
     // First-run: a minimal blocking refresh so the very first `models` shows a real catalog, then re-read. A
     // provider with no key is skipped inside `refresh`, so this stays a no-op (still exit 0) when no key is set.
     firstRunReport = await deps.refreshService.refresh();
     listings = deps.catalog.listAll();
   }
   if (deps.global.json) {
-    writeRecordLines(
-      deps.io,
-      listings.map((m) => toModelJson(m, deps.providerSlug)),
-    );
+    writeRecordLines(deps.io, [
+      ...listings.map((m) => toModelJson(m, deps.providerSlug)),
+      ...(published?.map((model) => ({
+        provider: model.provider,
+        modelId: model.modelId,
+        displayName: model.displayName,
+        contextWindowTokens: model.contextWindowTokens ?? null,
+        maxOutputTokens: model.maxOutputTokens ?? null,
+        source: 'static',
+        lastRefreshedAt: null,
+        deprecationDate: null,
+        ...(model.catalogRouteId === undefined ? {} : { catalogRoute: model.catalogRouteId }),
+        ...publishedFacts(model),
+      })) ?? []),
+      ...reviewed.map((model) => ({
+        provider: model.provider,
+        modelId: model.modelId,
+        displayName: model.displayName,
+        route: model.routeId,
+        status: modelAvailability(model),
+        contextWindowTokens: model.contextWindowTokens ?? null,
+        maxOutputTokens: model.maxOutputTokens ?? null,
+        source: model.metadataSource ?? 'operator-definition',
+        lastRefreshedAt: model.observedAt ?? null,
+        deprecationDate: null,
+        ...(model.accountListing === undefined ? {} : { accountListing: model.accountListing }),
+        ...publishedFacts(model),
+        ...(model.creditVerificationRequired === true ? { creditBillingVerified: false } : {}),
+      })),
+    ]);
     return EXIT_CODES.success;
   }
   // Human mode only (FIX 4/6): when the catalog is STILL empty after a first-run refresh because a CONNECTED
@@ -226,20 +262,77 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
       return EXIT_CODES.success;
     }
   }
-  renderModelList(deps.io, listings, deps.providerSlug);
+  for (const model of published ?? []) {
+    const facts = [`${oneLine(model.provider)}/${oneLine(model.modelId)}`, 'Published catalog'];
+    if (model.catalogRouteId !== undefined)
+      facts.push('Catalog route ' + oneLine(model.catalogRouteId));
+    if (model.nativeApi !== undefined) facts.push('Native API ' + oneLine(model.nativeApi));
+    if (model.toolRestriction !== undefined) facts.push(oneLine(model.toolRestriction));
+    deps.io.writeOut(facts.join(' · ') + '\n');
+  }
+  if (listings.length > 0 || (published === undefined && reviewed.length === 0))
+    renderModelList(deps.io, listings, deps.providerSlug);
+  for (const model of reviewed) {
+    const route = oneLine(model.routeId ?? 'default');
+    const status = modelAvailability(model);
+    const details =
+      model.creditVerificationRequired === true
+        ? 'Credit billing unverified'
+        : status === 'reviewed'
+          ? 'Route reviewed'
+          : status.replaceAll('_', ' ');
+    deps.io.writeOut(
+      `${oneLine(model.provider)}/${oneLine(model.modelId)} · ${route} · ${details}\n`,
+    );
+  }
   return EXIT_CODES.success;
+}
+
+function publishedFacts(model: ModelPickerEntry) {
+  return {
+    ...(model.features === undefined ? {} : { features: model.features }),
+    ...(model.effortTiers === undefined ? {} : { effortTiers: model.effortTiers }),
+    ...(model.promptCacheSupported === undefined
+      ? {}
+      : { promptCacheSupported: model.promptCacheSupported }),
+  };
+}
+
+function modelAvailability(model: ModelPickerEntry): string {
+  if (model.unavailableReason === 'not-on-key') return 'not_on_account';
+  return model.connectionStatus ?? 'reviewed';
 }
 
 // ── --json records (key-free; `null` for an absent optional, the read-command convention) ──────────────
 
+const ACCOUNT_REFRESH_REMEDY = {
+  'credential-refused':
+    'The provider rejected the key. Replace it in /providers, then check again.',
+  'connection-changed': 'The connection changed. Reopen Relavium before checking again.',
+  'registration-changed': 'The registration changed. Review it in /providers, then check again.',
+  'unsupported-endpoint': 'This connection has no supported model-list endpoint.',
+} as const;
+
+function refreshFailureMessage(result: RefreshProviderResult): string | undefined {
+  if (result.status !== 'failed') return undefined;
+  return (
+    result.error ??
+    (result.reason === undefined
+      ? 'Could not check account models.'
+      : ACCOUNT_REFRESH_REMEDY[result.reason])
+  );
+}
+
 function toRefreshJson(p: RefreshProviderResult): unknown {
   return {
     provider: p.provider,
+    ...(p.route === undefined ? {} : { route: p.route }),
     status: p.status,
+    ...(p.invocationCount === undefined ? {} : { scope: 'invocation', checked: p.invocationCount }),
     added: p.added ?? null,
     updated: p.updated ?? null,
     deactivated: p.deactivated ?? null,
-    error: p.error ?? null,
+    error: refreshFailureMessage(p) ?? null,
   };
 }
 
@@ -275,7 +368,8 @@ function oneLine(text: string): string {
 function renderRefreshReport(io: CliIo, report: RefreshReport): void {
   io.writeOut('Model catalog refresh:\n');
   for (const p of report.providers) {
-    io.writeOut(`  ${p.provider}\t${refreshDetail(p)}\n`);
+    const connection = p.route === undefined ? p.provider : `${p.provider} / ${p.route}`;
+    io.writeOut(`  ${connection}\t${refreshDetail(p)}\n`);
   }
 }
 
@@ -283,13 +377,18 @@ function renderRefreshReport(io: CliIo, report: RefreshReport): void {
 function refreshDetail(p: RefreshProviderResult): string {
   switch (p.status) {
     case 'refreshed':
+      if (p.invocationCount !== undefined)
+        return `refreshed\t${p.invocationCount} checked for this invocation only`;
+      if (p.route !== undefined) return 'refreshed\taccount list checked';
       return `refreshed\t+${p.added ?? 0} ~${p.updated ?? 0} -${p.deactivated ?? 0}`;
+    case 'superseded':
+      return 'skipped\tnewer account check already saved';
     case 'skipped-no-key':
       return 'skipped\tno key';
     case 'skipped-unsupported':
       return 'skipped\tno model-list endpoint';
     case 'failed':
-      return `failed\t${oneLine(p.error ?? 'refresh failed')}`;
+      return `failed\t${oneLine(refreshFailureMessage(p) ?? 'Could not check account models.')}`;
   }
 }
 

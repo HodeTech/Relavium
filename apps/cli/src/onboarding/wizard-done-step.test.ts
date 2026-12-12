@@ -12,7 +12,7 @@
 import { Readable } from 'node:stream';
 
 import { createClient, createProviderStore, runMigrations, type DbClient } from '@relavium/db';
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigError } from '../config/errors.js';
@@ -64,7 +64,7 @@ const ENTER = {
 const DOWN = { ...ENTER, return: false, downArrow: true };
 const REJECTED: ProviderKeyValidation = { ok: false, reason: 'auth', detail: 'rejected' };
 const OK: ProviderKeyValidation = { ok: true, reason: 'ok', detail: 'ok' };
-const PROVIDER: ProviderId = 'anthropic';
+const PROVIDER: BuiltInProviderId = 'anthropic';
 const NAME = KNOWN_PROVIDERS.anthropic.displayName;
 const MODEL = KNOWN_PROVIDERS.anthropic.starterModel;
 const KEY = 'sk-done-step-0000';
@@ -73,6 +73,7 @@ function memKeychain(): KeychainStore & { readonly stored: Map<string, string> }
   const stored = new Map<string, string>();
   return {
     stored,
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => stored.get(account) ?? null,
     set: (account, secret) => {
       stored.set(account, secret);
@@ -356,6 +357,7 @@ describe('what a store fault says', () => {
 
   it('the keychain’s own refusal names the variable and says the key was not saved', async () => {
     const keychain: KeychainStore = {
+      claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
       get: () => null,
       set: () => {
         throw new KeychainUnavailableError('locked');
@@ -371,7 +373,7 @@ describe('what a store fault says', () => {
 });
 
 describe('the check', () => {
-  it('a resolver with no adapter to probe counts the key as checked: it is stored and the Done step says Connected', async () => {
+  it('saving without a generation is always labelled access unchecked', async () => {
     const keychain = memKeychain();
     const { result, dones } = await run({
       deps: { keychain },
@@ -380,7 +382,8 @@ describe('the check', () => {
     });
     expect(result).toEqual({ kind: 'finished', stored: true });
     expect(keychain.stored.get(keychainAccount(PROVIDER))).toBe(KEY);
-    expect(dones[0]?.message).toBe(`Connected · ${NAME} · ${MODEL}`);
+    expect(dones[0]?.lines).toContain('Access unchecked · no test request sent.');
+    expect(dones[0]?.message).toBe(`Saved · ${NAME} · ${MODEL}`);
   });
 
   it('a network failure says so in the fixed words, never in the provider’s own', async () => {
@@ -415,6 +418,7 @@ describe('a flow stopped around the key itself', () => {
     const { result, dones } = await run({
       around: ({ flow, signal }) => ({
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: () => null,
           set: () => {
             flow.cancel();
@@ -450,6 +454,7 @@ describe('a flow stopped around the key itself', () => {
     const { result, dones } = await run({
       around: ({ flow }) => ({
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: (account) => stored.get(account) ?? null,
           set: (account, secret) => {
             stored.set(account, secret);
@@ -496,6 +501,7 @@ describe('a flow stopped around the key itself', () => {
       run({
         around: ({ flow }) => ({
           keychain: {
+            claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
             get: () => null,
             set: () => {
               flow.cancel();
@@ -614,6 +620,7 @@ describe('on a card (no popup steps) the setup’s last word is its note, commit
       wrapFlow: r.wrapFlow,
       around: ({ flow }) => ({
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: (account) => stored.get(account) ?? null,
           set: (account, secret) => {
             stored.set(account, secret);

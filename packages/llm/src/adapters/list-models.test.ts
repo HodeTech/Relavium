@@ -342,22 +342,8 @@ function geminiListTransport(rows: unknown): GeminiTransport {
   };
 }
 
-/** Assert the ONLY two acceptable outcomes for a malformed top-level envelope (ADR-0064 §8, T5): a genuine
- *  `[]`, or a rejection that is a CLASSIFIED `LlmProviderError` — never a raw TypeError, an unclassified
- *  throw, or a hang (a hang trips vitest's per-test timeout). */
-async function expectEmptyOrClassifiedReject(run: () => Promise<ModelListing[]>): Promise<void> {
-  let result: ModelListing[] | undefined;
-  let caught: unknown;
-  try {
-    result = await run();
-  } catch (err) {
-    caught = err;
-  }
-  if (caught !== undefined) {
-    expect(caught).toBeInstanceOf(LlmProviderError);
-  } else {
-    expect(result).toEqual([]);
-  }
+async function expectClassifiedReject(run: () => Promise<ModelListing[]>): Promise<void> {
+  await expect(run()).rejects.toBeInstanceOf(LlmProviderError);
 }
 
 describe('listModels — MIXED content-filter + one shape-broken row resolves [] (ADR-0064 §8, guard-fix)', () => {
@@ -486,15 +472,15 @@ describe('listModels — a duplicate id is deduped to a single ModelListing (ADR
   });
 });
 
-describe('listModels — a broken top-level envelope resolves [] or a classified error, never a raw throw (ADR-0064 §8, T5)', () => {
-  it('Anthropic: an empty-object body and a non-array data are each classified or empty', async () => {
+describe('listModels — a broken top-level envelope returns a classified error, never a raw throw (ADR-0064 §8, T5)', () => {
+  it('Anthropic: an empty-object body and a non-array data are each classified', async () => {
     for (const body of [{}, { data: 'not-an-array' }]) {
       const adapter = createAnthropicAdapter({ fetch: jsonResponseFetch(body), maxRetries: 0 });
-      await expectEmptyOrClassifiedReject(() => adapter.listModels?.('key') ?? Promise.resolve([]));
+      await expectClassifiedReject(() => adapter.listModels?.('key') ?? Promise.resolve([]));
     }
   });
 
-  it('OpenAI + DeepSeek: an empty-object body and a non-array data are each classified or empty', async () => {
+  it('OpenAI + DeepSeek: an empty-object body and a non-array data are each classified', async () => {
     for (const providerId of ['openai', 'deepseek'] as const) {
       for (const body of [{}, { data: 'not-an-array' }]) {
         const adapter = createOpenAiAdapter({
@@ -502,16 +488,14 @@ describe('listModels — a broken top-level envelope resolves [] or a classified
           fetch: jsonResponseFetch(body),
           maxRetries: 0,
         });
-        await expectEmptyOrClassifiedReject(
-          () => adapter.listModels?.('key') ?? Promise.resolve([]),
-        );
+        await expectClassifiedReject(() => adapter.listModels?.('key') ?? Promise.resolve([]));
       }
     }
   });
 
-  it('Gemini: a transport resolving a non-array is classified or empty', async () => {
+  it('Gemini: a transport resolving a non-array is classified', async () => {
     const adapter = createGeminiAdapter({ transport: geminiListTransport({}) });
-    await expectEmptyOrClassifiedReject(() => adapter.listModels?.('key') ?? Promise.resolve([]));
+    await expectClassifiedReject(() => adapter.listModels?.('key') ?? Promise.resolve([]));
   });
 });
 

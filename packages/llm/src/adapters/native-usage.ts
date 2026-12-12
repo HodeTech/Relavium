@@ -13,6 +13,40 @@ function field(value: unknown, key: string): unknown {
   return descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
 }
 
+/** These bounds are independent of the split into disjoint billing categories. */
+export function reportedOpenAiTokenBounds(raw: unknown, protocol: 'chat' | 'responses') {
+  const input = protocol === 'chat' ? 'prompt' : 'input';
+  const output = protocol === 'chat' ? 'completion' : 'output';
+  const observation = new Observation();
+  const inputDetails = field(raw, input + '_tokens_details');
+  const outputDetails = field(raw, output + '_tokens_details');
+  const cache = observation.count(field(inputDetails, 'cached_tokens'));
+  const hit =
+    protocol === 'chat' ? observation.count(field(raw, 'prompt_cache_hit_tokens')) : undefined;
+  const miss =
+    protocol === 'chat' ? observation.count(field(raw, 'prompt_cache_miss_tokens')) : undefined;
+  const reportedInput = observation.count(field(raw, input + '_tokens'));
+  return {
+    input:
+      reportedInput ??
+      (miss !== undefined && (hit ?? cache) !== undefined
+        ? observation.sum(miss, hit ?? cache ?? 0)
+        : undefined),
+    inputMinimum: Math.max(
+      cache ?? 0,
+      hit ?? 0,
+      miss ?? 0,
+      observation.count(field(inputDetails, 'audio_tokens')) ?? 0,
+    ),
+    output: observation.count(field(raw, output + '_tokens')),
+    outputMinimum: Math.max(
+      observation.count(field(outputDetails, 'reasoning_tokens')) ?? 0,
+      observation.count(field(outputDetails, 'audio_tokens')) ?? 0,
+    ),
+    total: observation.count(field(raw, 'total_tokens')),
+  };
+}
+
 class Observation {
   readonly known: KnownUsageQuantities = {};
   reason: UsageEvidenceReason | undefined;
@@ -23,6 +57,10 @@ class Observation {
       return undefined;
     }
     return value;
+  }
+  checkContainer(value: unknown): void {
+    if (value != null && (typeof value !== 'object' || Array.isArray(value)))
+      this.reason = 'invalid_fields';
   }
   contradiction(): void {
     this.reason = 'contradictory_fields';
@@ -66,6 +104,142 @@ export function interruptedUsage(evidence: UsageEvidence, authoritative: boolean
   const known = { ...evidence.usage };
   delete known.costMicrocents;
   return ownUsageEvidence({ kind: 'partial', known, reason: 'interrupted' });
+}
+
+export function contradictoryTerminalUsage(evidence: UsageEvidence): UsageEvidence {
+  if (evidence.kind !== 'complete') return { ...evidence, reason: 'contradictory_fields' };
+  const known = { ...evidence.usage };
+  delete known.costMicrocents;
+  return ownUsageEvidence({ kind: 'partial', known, reason: 'contradictory_fields' });
+}
+
+type TerminalUsageReport = KnownUsageQuantities & {
+  readonly grossInput?: number;
+  readonly totalTokens?: number;
+};
+
+function verifyOpenAiTotal(
+  observation: Observation,
+  counters: {
+    readonly total: number | undefined;
+    readonly gross: number | undefined;
+    readonly cache: number | undefined;
+    readonly regular: number | undefined;
+    readonly output: number | undefined;
+    readonly inputSubset: number;
+    readonly outputSubset: number;
+  },
+): void {
+  const { total, gross, cache, regular, output, inputSubset, outputSubset } = counters;
+  const splitMinimum = observation.sum(cache ?? 0, regular ?? 0);
+  if (splitMinimum === undefined) return;
+  const fullSplit = cache !== undefined && regular !== undefined;
+  const exactInput = gross ?? (fullSplit ? splitMinimum : undefined);
+  if (
+    (gross !== undefined && (splitMinimum > gross || (fullSplit && splitMinimum !== gross))) ||
+    (exactInput !== undefined && inputSubset > exactInput) ||
+    (output !== undefined && outputSubset > output)
+  ) {
+    observation.contradiction();
+    return;
+  }
+  if (total === undefined) return;
+  const input = exactInput ?? Math.max(splitMinimum, inputSubset);
+  const minimum = observation.sum(input, output ?? outputSubset);
+  if (
+    minimum !== undefined &&
+    (total < minimum || (exactInput !== undefined && output !== undefined && total !== minimum))
+  )
+    observation.contradiction();
+}
+
+/** Keep aggregate counters separate from the disjoint quantities used for charging. */
+export function terminalOpenAiUsage(
+  evidence: UsageEvidence,
+  raw: unknown,
+  protocol: 'chat' | 'responses',
+): TerminalUsageReport | undefined {
+  if (
+    evidence.kind !== 'complete' &&
+    (evidence.reason === 'invalid_fields' || evidence.reason === 'contradictory_fields')
+  )
+    return undefined;
+  const prefix = protocol === 'responses' ? 'input' : 'prompt';
+  const count = new Observation();
+  const gross = count.count(field(raw, prefix + '_tokens'));
+  const declaredCache = count.count(field(field(raw, prefix + '_tokens_details'), 'cached_tokens'));
+  const output = count.count(
+    field(raw, protocol === 'responses' ? 'output_tokens' : 'completion_tokens'),
+  );
+  const total = count.count(field(raw, 'total_tokens'));
+  const known =
+    evidence.kind === 'complete'
+      ? evidence.usage
+      : evidence.kind === 'partial'
+        ? evidence.known
+        : {};
+  const cache = known.cacheReadTokens ?? declaredCache;
+  const inputAudio = known.mediaUnits?.find(
+    (entry) => entry.modality === 'audio' && entry.direction === 'input',
+  )?.units;
+  const outputAudio = known.mediaUnits?.find(
+    (entry) => entry.modality === 'audio' && entry.direction === 'output',
+  )?.units;
+  verifyOpenAiTotal(count, {
+    total,
+    gross,
+    cache,
+    regular: known.inputTokens,
+    output,
+    inputSubset: inputAudio ?? 0,
+    outputSubset: Math.max(known.reasoningTokens ?? 0, outputAudio ?? 0),
+  });
+  const grossInput =
+    gross ??
+    (known.inputTokens === undefined || cache === undefined
+      ? undefined
+      : count.sum(known.inputTokens, cache));
+  const totalTokens =
+    total ??
+    (grossInput === undefined || output === undefined ? undefined : count.sum(grossInput, output));
+  if (count.reason !== undefined) return undefined;
+  const report = {
+    ...known,
+    ...(cache === undefined ? {} : { cacheReadTokens: cache }),
+    ...(grossInput === undefined ? {} : { grossInput }),
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+  };
+  return Object.keys(report).length === 0 ? undefined : report;
+}
+
+/** A competing receipt needs at least one independently valid, disagreeing quantity. */
+export function terminalUsageConflicts(
+  before: TerminalUsageReport | undefined,
+  after: TerminalUsageReport | undefined,
+): boolean {
+  if (before === undefined || after === undefined) return false;
+  for (const meter of [
+    'inputTokens',
+    'outputTokens',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'reasoningTokens',
+    'grossInput',
+    'totalTokens',
+  ] as const) {
+    if (before[meter] !== undefined && after[meter] !== undefined && before[meter] !== after[meter])
+      return true;
+  }
+  return (
+    before.mediaUnits?.some((prior) =>
+      after.mediaUnits?.some(
+        (current) =>
+          current.modality === prior.modality &&
+          current.direction === prior.direction &&
+          (current.unit !== prior.unit || current.units !== prior.units),
+      ),
+    ) ?? false
+  );
 }
 
 /** Cumulative frames replace reported quantities, but incomplete frames cannot erase earlier observations. */
@@ -163,12 +337,18 @@ export function openAiUsage(
   raw: unknown,
   deepseek = false,
   applicable: UsageApplicability = {},
+  validateNativeTotal = false,
 ): UsageEvidence {
   if (raw === undefined || raw === null) return missingUsage();
   const o = new Observation();
   const gross = o.count(field(raw, 'prompt_tokens'));
   const details = field(raw, 'prompt_tokens_details');
   const outputDetails = field(raw, 'completion_tokens_details');
+  if (validateNativeTotal) {
+    o.checkContainer(raw);
+    o.checkContainer(details);
+    o.checkContainer(outputDetails);
+  }
   const alias = o.count(field(details, 'cached_tokens'));
   let hit = deepseek ? o.count(field(raw, 'prompt_cache_hit_tokens')) : alias;
   let miss = deepseek ? o.count(field(raw, 'prompt_cache_miss_tokens')) : undefined;
@@ -219,10 +399,21 @@ export function openAiUsage(
       unit: 'count' as const,
     });
   if (media.length > 0) o.known.mediaUnits = media;
+  if (validateNativeTotal)
+    verifyOpenAiTotal(o, {
+      total: o.count(field(raw, 'total_tokens')),
+      gross,
+      cache: hit,
+      regular: miss,
+      output,
+      inputSubset: inputAudio ?? 0,
+      outputSubset: Math.max(reasoning ?? 0, outputAudio ?? 0),
+    });
   return o.finish(
     validSplit &&
       hit !== undefined &&
       miss !== undefined &&
+      (!validateNativeTotal || !applicable.thinking || reasoning !== undefined) &&
       (!applicable.inputAudio || inputAudio !== undefined) &&
       (!applicable.outputAudio || outputAudio !== undefined) &&
       !applicable.unreportedMedia,
@@ -265,6 +456,55 @@ export class AnthropicUsageAccumulator {
     return ownUsageEvidence({ kind: 'partial', known, reason: 'invalid_fields' });
   }
 }
+/** OpenAI Responses reports cache and reasoning as subsets of its gross totals. */
+export function responsesUsage(
+  raw: unknown,
+  authoritative = true,
+  applicable: UsageApplicability = {},
+): UsageEvidence {
+  if (raw === undefined || raw === null) return missingUsage();
+  const observation = new Observation();
+  const input = observation.count(field(raw, 'input_tokens'));
+  const output = observation.count(field(raw, 'output_tokens'));
+  const inputDetails = field(raw, 'input_tokens_details');
+  const outputDetails = field(raw, 'output_tokens_details');
+  observation.checkContainer(raw);
+  observation.checkContainer(inputDetails);
+  observation.checkContainer(outputDetails);
+  const cache = observation.count(field(inputDetails, 'cached_tokens'));
+  const reasoning = observation.count(field(outputDetails, 'reasoning_tokens'));
+  const total = observation.count(field(raw, 'total_tokens'));
+  if (output !== undefined) observation.known.outputTokens = output;
+  if (reasoning !== undefined) observation.known.reasoningTokens = reasoning;
+  let disjoint = false;
+  if (input === undefined && cache !== undefined) observation.known.cacheReadTokens = cache;
+  if (input !== undefined && cache !== undefined) {
+    if (cache > input) observation.contradiction();
+    else {
+      observation.known.inputTokens = input - cache;
+      observation.known.cacheReadTokens = cache;
+      disjoint = true;
+    }
+  }
+  verifyOpenAiTotal(observation, {
+    total,
+    gross: input,
+    cache,
+    regular: observation.known.inputTokens,
+    output,
+    inputSubset: 0,
+    outputSubset: reasoning ?? 0,
+  });
+  return observation.finish(
+    disjoint &&
+      (!applicable.thinking || reasoning !== undefined) &&
+      !applicable.inputAudio &&
+      !applicable.outputAudio &&
+      !applicable.unreportedMedia,
+    authoritative,
+  );
+}
+
 export function anthropicUsage(raw: unknown, authoritative = true): UsageEvidence {
   if (raw === undefined || raw === null) return missingUsage();
   const o = new Observation();

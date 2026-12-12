@@ -94,7 +94,8 @@ describe('one row per paused run of this project', () => {
     inProject('run-budget', HERE);
     await seedRun(client.db, { slug: 'wf', runId: 'run-media', state: 'paused', atMs: T0 + 2 });
     inProject('run-media', HERE);
-    const rows = readParkedRuns(reader, HERE);
+    expect(readParkedRuns(reader, HERE)[0]?.kind).toBe('media-unverified');
+    const rows = readParkedRuns(reader, HERE, (id) => id === 'run-media');
     expect(rows.map((row) => [row.runId, row.kind, row.gates])).toEqual([
       ['run-media', 'media', 0],
       ['run-budget', 'budget', 1],

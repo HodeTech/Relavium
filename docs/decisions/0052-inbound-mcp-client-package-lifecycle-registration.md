@@ -84,3 +84,7 @@ We add a **reference branch** to `McpServerRefSchema`: an agent entry may be `{ 
 
 - This ADR is the authoritative record for the inbound MCP client's structure; ADR-0034 remains the record for the dependency-and-slot decision. A future reader implementing or extending MCP should read [ADR-0034](0034-mcp-client-sdk-dependency.md), this ADR, and [ADR-0053](0053-mcp-network-transport-egress-security.md) together.
 - The outbound direction (workflow-as-MCP-server) is untouched and remains a later workstream, exactly as ADR-0034 scoped it.
+
+## MCP management amendment — 2026-12-07
+
+MVP-9 adds bounded local discovery evidence and a reviewed HTTPS Bearer reference under [ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md). Its built-in chat attachment is an explicit operator decision. The registry stays immutable after assembly, and separately authored agents keep their existing declaration and consent policy.

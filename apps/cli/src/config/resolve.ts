@@ -6,6 +6,7 @@ import {
   NOTE_DEFAULTS,
   SKILL_DEFAULTS,
   UNDO_DEFAULTS,
+  mcpServerNamespace,
   resolveReviewerSettings,
   type ChatLimitKey,
   type ChatMode,
@@ -14,7 +15,7 @@ import {
   type ReviewerSettings,
 } from '@relavium/shared';
 
-import { CliError } from '../process/errors.js';
+import { CliError } from '../process/cli-error.js';
 
 /**
  * The **pure** config-resolution merge — no file IO, so it is unit-testable in isolation. (It was
@@ -30,6 +31,12 @@ type FsScope = ProjectDefaults['fs_scope'];
 type McpServerRegistration = NonNullable<GlobalConfig['mcp_servers']>[number];
 type ChatConfig = NonNullable<ProjectConfig['chat']>;
 export type CompactionPreference = 'auto_compact' | 'compact_threshold';
+
+export class McpRegistrationCollisionError extends CliError {
+  constructor(message: string) {
+    super('invalid_invocation', message);
+  }
+}
 
 /** Existing repository values precede the operator defaults (ADR-0191). */
 export function describeCompactionPreference<K extends CompactionPreference>(
@@ -73,10 +80,17 @@ export interface ResolvedChatConfig {
    *  built-in default chat agent skips id inference. Resolves like `default_model` (project → workspace → global
    *  `[preferences].default_provider`). Absent ⇒ inference from the id. */
   readonly defaultProvider: ChatConfig['default_provider'];
+  readonly defaultDeployment?: NonNullable<GlobalConfig['preferences']>['default_model_deployment'];
   /** `[reviewer]` (ADR-0158 §9), global-only: the optional second model that may approve what `auto` would ask about. Off by default; absent keys take their defaults here, in code. Optional only so a hand-built config of a test stays constructible; the resolver always sets it. */
   readonly reviewer?: ReviewerSettings | undefined;
   /** Which layer set {@link ResolvedChatConfig.defaultModel}: a repository layer (`project`, `workspace`) or the operator's own (`global`); `none` when no layer sets one. The reviewer reads it (ADR-0158 §9). */
-  readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
+  readonly defaultModelSource?:
+    | 'project'
+    | 'workspace'
+    | 'global'
+    | 'operator-project'
+    | 'none'
+    | undefined;
   /** `[chat].fs_scope` — the filesystem permission tier for chat tool dispatch (same tiers as workflows). */
   readonly fsScope: ChatConfig['fs_scope'];
   /** Optional selectors inside the invocation's independently admitted grants (ADR-0105). */
@@ -129,6 +143,12 @@ export interface ResolvedChatConfig {
   /** `[chat].reasoning_effort` — the default reasoning-effort tier for a chat whose agent authors none (ADR-0066).
    *  Applied to the built-in default chat agent (only sent to a reasoning-capable model). Absent ⇒ provider default. */
   readonly reasoningEffort: ChatConfig['reasoning_effort'];
+}
+
+export function requiresVerifiedChatPricing(
+  chat: Pick<ResolvedChatConfig, 'maxCostMicrocents' | 'strictCostCap'>,
+): boolean {
+  return chat.strictCostCap || (chat.maxCostMicrocents ?? 0) > 0;
 }
 
 export function resolveChatStartingMode(
@@ -392,6 +412,9 @@ export function describeChatLimit(
  */
 export function chatDriverPreferenceFields(chat: ResolvedChatConfig) {
   return {
+    maxCostMicrocents: chat.maxCostMicrocents,
+    strictCostCap: chat.strictCostCap,
+    onExceed: chat.onExceed,
     maxTurns: chat.maxTurns,
     maxToolTurns: chat.maxToolTurns,
     checkpointToolTurns: chat.checkpointToolTurns,
@@ -460,6 +483,10 @@ function resolveChat(
   return {
     defaultModel,
     defaultProvider,
+    ...(defaultModelSource === 'global' &&
+    global?.preferences?.default_model_deployment !== undefined
+      ? { defaultDeployment: global.preferences.default_model_deployment }
+      : {}),
     defaultModelSource,
     reviewer: resolveReviewerSettings(global?.reviewer),
     defaultMode: resolveChatStartingMode(p, w, global),
@@ -562,21 +589,27 @@ function mergeMcpServers(
 ): readonly McpServerRegistration[] {
   const byName = new Map<string, McpServerRegistration>();
   const layerOf = new Map<string, number>();
+  const namespaces = new Set<string>();
   lists.forEach((list, layer) => {
     for (const server of list ?? []) {
       const previous = layerOf.get(server.name);
       if (previous !== undefined) {
-        throw new CliError(
-          'invalid_invocation',
+        throw new McpRegistrationCollisionError(
           previous === layer
-            ? `MCP server '${server.name}' is registered twice in the same config file. A registration ` +
+            ? 'An MCP server name is registered twice in the same config file. A registration ' +
                 `names a program to run and a secret to inject, so the duplicate is refused rather than ` +
                 `silently overridden — remove one of them.`
-            : `MCP server '${server.name}' is registered in more than one config layer. A registration ` +
+            : 'An MCP server name is registered in more than one config layer. A registration ' +
                 `names a program to run and a secret to inject, so a lower-trust layer may not redefine one ` +
                 `from a higher-trust layer — rename it, or remove the duplicate.`,
         );
       }
+      const namespace = mcpServerNamespace(server.name);
+      if (namespaces.has(namespace))
+        throw new McpRegistrationCollisionError(
+          'Two MCP registrations use the same tool namespace. Rename one of them.',
+        );
+      namespaces.add(namespace);
       byName.set(server.name, server);
       layerOf.set(server.name, layer);
     }

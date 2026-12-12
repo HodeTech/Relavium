@@ -2,6 +2,7 @@ import type { ToolDisplay } from './tool-display.js';
 import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
   looksLikeContextOverflow,
+  scopedRefusalNotice,
   type ManagedCommandProgress,
   type Memory,
 } from '@relavium/shared';
@@ -107,8 +108,8 @@ const SAFE_MESSAGE_CODES: ReadonlySet<string> = new Set([
 /**
  * Error codes whose `errorMessage` is a PROVIDER-authored, already-redacted status line safe to render in-chat —
  * distinct from {@link SAFE_MESSAGE_CODES} and justified separately.
- * These carry the upstream provider's own error text (`provider_auth` → "402 Insufficient Balance" / "401
- * Invalid API key", `provider_rate_limit` → "429 …", `provider_unavailable` → "503 …", `content_filter` → the
+ * These carry the upstream provider's own error text (`provider_auth` → "401 Invalid API key",
+ * `provider_unavailable` → "503 …", `content_filter` → the
  * moderation reason). Surfacing it is safe because the seam already scrubs secret material at the single
  * `makeLlmError` choke point (packages/llm/src/llm-error.ts `scrubSecrets`) and the run-event carries only
  * `{ code, message, retryable }` — never a raw vendor object — so the message is a provider STATUS line, not a
@@ -117,16 +118,39 @@ const SAFE_MESSAGE_CODES: ReadonlySet<string> = new Set([
  */
 const PROVIDER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   'provider_auth',
-  'provider_rate_limit',
   'provider_unavailable',
   'content_filter',
 ]);
+
+/** Quota diagnostics can come from more than one engine path. Print only host-authored facts. */
+export function providerLimitNotice(message?: string): string {
+  if (message === 'The provider reported a credit or account usage limit.')
+    return 'The provider reported a credit or account usage limit.';
+  if (
+    message === 'The provider reported a request limit. The request outcome could not be confirmed.'
+  )
+    return 'The provider reported a request limit. The request outcome could not be confirmed.';
+  return 'The provider reported a usage limit.';
+}
+
+function hasUnconfirmedProviderOutcome(code: string | undefined, message?: string): boolean {
+  return (
+    (code === 'provider_unavailable' &&
+      message === 'The provider did not confirm the request outcome.') ||
+    (code === 'provider_rate_limit' &&
+      message ===
+        'The provider reported a request limit. The request outcome could not be confirmed.')
+  );
+}
 
 /**
  * A one-line per-turn summary: counts/codes and selected diagnostic families, with tool denials protected
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
  */
 export function formatTurnSummary(summary: TurnSummary): string {
+  const refusal = scopedRefusalNotice(summary.errorMessage);
+  const unconfirmed =
+    refusal !== undefined || hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
   let reason = '';
   if (summary.errorMessage !== undefined) {
     reason =
@@ -140,6 +164,15 @@ export function formatTurnSummary(summary: TurnSummary): string {
   } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
     // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
     head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
+  } else if (refusal !== undefined) {
+    head = refusal;
+  } else if (unconfirmed) {
+    head =
+      summary.errorCode === 'provider_rate_limit'
+        ? 'Provider rate limit · request outcome unconfirmed'
+        : 'Provider request outcome unconfirmed';
+  } else if (summary.errorCode === 'provider_rate_limit') {
+    head = `error: provider_rate_limit — ${providerLimitNotice(summary.errorMessage)}`;
   } else if (
     reason.length > 0 &&
     (SAFE_MESSAGE_CODES.has(summary.errorCode) || PROVIDER_MESSAGE_CODES.has(summary.errorCode))
@@ -178,7 +211,12 @@ export function formatTurnSummary(summary: TurnSummary): string {
     // The producing model (2.5.H) — present ONLY on a within-turn failover (the view-model omits it when it equals
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
-    formatTokens(summary.tokensUsed),
+    unconfirmed && summary.tokensUsed.input === 0 && summary.tokensUsed.output === 0
+      ? 'token usage unconfirmed'
+      : formatTokens(summary.tokensUsed),
+    unconfirmed && (summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
+      ? 'usage incomplete'
+      : undefined,
     // `↑` is net of cache, so a turn that reused a cached prefix would read as a tiny request; say what share came from it.
     summary.cache === undefined ? undefined : formatCacheShare(summary.cache),
     // The time the SYSTEM took: a wait on an approval card is the person's, shown on its own.
@@ -228,11 +266,17 @@ export function errorRecoveryHint(
     'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap'
   >,
 ): string | undefined {
+  if (scopedRefusalNotice(message) !== undefined)
+    return 'Review open receipts with /cost --receipts.';
+  if (hasUnconfirmedProviderOutcome(code, message))
+    return 'The provider may have processed the request. Check its request history if available before sending again.';
   switch (code) {
     case 'provider_rate_limit':
-      return 'Rate-limited by the provider — Relavium already retried with backoff + failover. The session is still active; resend if the turn did not finish.';
+      if (message === 'The provider reported a credit or account usage limit.')
+        return 'Check Account usage under Providers on the Home. Add credit, wait for the provider’s reset, or switch model with /models.';
+      return 'Check the provider’s usage limit, credit balance or reset time. The session is still active.';
     case 'provider_unavailable':
-      return 'The provider was unavailable — Relavium tried the fallback chain. The session is still active; try again.';
+      return 'Check the provider connection or choose another model in /models. The session is still active.';
     case 'provider_auth':
       return 'Provider authentication failed — check the API key, or unlock the OS keychain if it locked mid-session. The session is still active; fix the key from the Home (/providers) and resend.';
     case 'content_filter':
@@ -240,7 +284,11 @@ export function errorRecoveryHint(
     case 'context_overflow':
       return undefined; // The visible engine fact and the same policy-aware remedy are in the summary.
     case 'validation':
-      // Only the context-overflow shape gets an actionable hint — a generic validation error has no chat-side remedy.
+      if (
+        message === 'OpenAI Chat Completions rejected the combination of tools and reasoning.' ||
+        message === 'This model requires the Responses API for tool calls.'
+      )
+        return 'Open /models and select a model that supports tools on this connection. Your session and effort setting are unchanged.';
       return looksLikeContextOverflow(message)
         ? `The request exceeded the model context window. ${contextOverflowRemedy(context?.memoryPolicy, context?.toolsRan ?? true)}`
         : undefined;

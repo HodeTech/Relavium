@@ -1043,6 +1043,29 @@ describe('frozen workflow structural compatibility', () => {
     },
   };
 
+  it('keeps a historical inline model spelling and validates newly authored overrides', () => {
+    const makeDocument = (model: string) => ({
+      schema_version: '1.0',
+      workflow: {
+        id: 'model-override',
+        nodes: [{ id: 'a', type: 'agent', agent_ref: 'selected-agent', model }],
+        edges: [],
+      },
+    });
+    const permitted = makeDocument('vendor/Exact-Name:v2');
+    expect(WorkflowSchema.parse(permitted)).toEqual(permitted);
+
+    const old = makeDocument('vendor/../legacy');
+    const authored = WorkflowSchema.safeParse(old);
+    expect(authored.success ? [] : authored.error.issues.map(({ path }) => path)).toContainEqual([
+      'workflow',
+      'nodes',
+      0,
+      'model',
+    ]);
+    expect(WorkflowSnapshotSchema.parse(old)).toEqual(old);
+  });
+
   it('preserves all newly author-only fields in a historical document', () => {
     expect(WorkflowSchema.safeParse(historical).success).toBe(false);
     expect(WorkflowSnapshotSchema.parse(historical)).toEqual(historical);

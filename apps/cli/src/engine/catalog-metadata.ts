@@ -12,7 +12,7 @@ import {
   CATALOG_SHA256,
   CATALOG_SNAPSHOT,
   installCatalogRefresh,
-  ProviderIdSchema,
+  BuiltInProviderIdSchema,
   type CatalogModel,
   type CatalogPriceTier,
   type ReasoningControls,
@@ -90,7 +90,7 @@ function parseJson<Out>(text: string | null, schema: z.ZodType<Out>): Out | unde
  *  a NULL cache rate becomes `undefined`, NEVER `0` (ADR-0071 §10). The row's `origin`/`catalog_schema_version`
  *  bookkeeping is not part of the shape — the caller filters on version before projecting. */
 export function rowToCatalogModel(row: ModelMetadataRow): CatalogModel | undefined {
-  const provider = ProviderIdSchema.safeParse(row.provider);
+  const provider = BuiltInProviderIdSchema.safeParse(row.provider);
   if (!provider.success) return undefined;
   const cachedInput = row.cachedInputCostPerMtokMicrocents;
   const cacheWrite = row.cacheWriteCostPerMtokMicrocents;
@@ -222,7 +222,7 @@ export function seedShippedCatalog(store: ModelMetadataStore, now: number): bool
  * only the priced long tail becomes the overlay. Returns the count admitted.
  */
 export function installCatalogFromDb(store: ModelMetadataStore): number {
-  const models: Record<string, CatalogModel> = {};
+  const models = new Map<string, CatalogModel>();
   for (const row of store.readAll()) {
     // Only 'refreshed' long-tail rows can ever become the overlay — a shipped id is excluded by the gate on
     // snapshot membership regardless, so parsing its JSON columns on every priced command is pure waste. Filtering
@@ -232,7 +232,7 @@ export function installCatalogFromDb(store: ModelMetadataStore): number {
     if (row.origin !== 'refreshed') continue;
     if (row.catalogSchemaVersion !== CATALOG_SCHEMA_VERSION) continue; // stale shape ⇒ absent, fall to the snapshot
     const model = rowToCatalogModel(row);
-    if (model !== undefined) models[row.modelId] = model;
+    if (model !== undefined) models.set(row.modelId, model);
   }
   // SINGLE AUTHORITATIVE BACKING (ADR-0072 point 7): install from the DB ONLY when it actually contributes admitted
   // long-tail rows. `installCatalogRefresh` is a WHOLESALE REPLACE, so installing an empty set would WIPE whatever
@@ -241,9 +241,10 @@ export function installCatalogFromDb(store: ModelMetadataStore): number {
   // boot file-cache overlay and silently UNPRICE its long tail (the cap degrades to `allow` — "a missing price does
   // not engage the cap"). So: gate on non-emptiness, and leave the existing (file-cache/snapshot) overlay untouched
   // when the DB has nothing current to add. Once a P4 refresh has populated `model_metadata`, the DB wins.
-  const admitted = admitRefreshedModels(models);
+  const entries = Object.fromEntries(models);
+  const admitted = admitRefreshedModels(entries);
   if (Object.keys(admitted).length === 0) return 0;
-  return installCatalogRefresh(models);
+  return installCatalogRefresh(entries);
 }
 
 /**

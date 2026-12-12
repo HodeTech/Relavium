@@ -5,7 +5,7 @@
  * and change is named in one place. The coordinator (`provider-setup.ts`) keeps the list, the order of the steps, the key step and the endings.
  */
 
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 
 import { ConfigError } from '../config/errors.js';
 import {
@@ -49,7 +49,7 @@ export interface ProviderSetupOutcome {
 
 /** One provider's key, as the setup sampled it. */
 export interface Observation {
-  readonly id: ProviderId;
+  readonly id: BuiltInProviderId;
   readonly availability: ProviderKeyAvailability;
 }
 
@@ -84,8 +84,8 @@ const SYMLINK_NOTE =
 export interface SetupRun {
   /** `automatic`: the first run that opened by itself; `explicit`: a `/providers` the person opened. */
   readonly mode: 'automatic' | 'explicit';
-  /** No source was usable before this run: a granted source chooses the starter default. */
-  readonly firstUsable: boolean;
+  /** The first usable connection can initialize an unset model default. */
+  readonly selectStarterDefault: boolean;
   /** The automatic first run: the one that says how it ended (`Not now` says it opens again). */
   readonly firstRun: boolean;
   /** Drawn as the Home's popup (the guarded `Use it`, the popup's words); a card otherwise. */
@@ -107,7 +107,7 @@ export interface SetupRun {
   readonly policy: StandardEnvKeyPolicy;
   /** The global config writes of these steps, prepared against the host's target and published through the host's visible path. */
   readonly writes: {
-    readonly consent: (id: ProviderId) => PreparedConfigWrite;
+    readonly consent: (id: BuiltInProviderId) => PreparedConfigWrite;
     readonly keychainAcknowledged: () => PreparedConfigWrite;
     readonly publish: (prepared: PreparedConfigWrite) => Promise<ConfigWriteResult>;
     readonly writeDefaultModel: OnboardingDeps['writeDefaultModel'];
@@ -122,7 +122,10 @@ export interface SetupRun {
     interrupted: string,
   ) => Promise<ProviderSetupOutcome>;
   /** The key step (the native setup), for one provider or the list; `exit` is how the step it opens is left (default: back to this one). */
-  readonly manual: (id?: ProviderId, exit?: StepExit) => Promise<ProviderSetupOutcome | Back>;
+  readonly manual: (
+    id?: BuiltInProviderId,
+    exit?: StepExit,
+  ) => Promise<ProviderSetupOutcome | Back>;
   /** Whether the keychain was found unavailable in the latest sample. */
   readonly keychainDown: () => boolean;
   /** Sample every provider's key again (`Retry keychain`), and keep the sample for the run. */
@@ -141,10 +144,12 @@ export function consentMessage(variable: string, provider: string, model?: strin
 }
 
 /** What the consent asks: the popup's sentence of scrubbed parts (naming the model only where one will be chosen), or the card's question. */
-function consentText(run: SetupRun, id: ProviderId, source: string): string {
+function consentText(run: SetupRun, id: BuiltInProviderId, source: string): string {
   if (!run.popup)
     return `${source} is available for ${KNOWN_PROVIDERS[id].displayName}. Allow this source?`;
-  const model = run.firstUsable ? scrubSetupText(KNOWN_PROVIDERS[id].starterModel) : undefined;
+  const model = run.selectStarterDefault
+    ? scrubSetupText(KNOWN_PROVIDERS[id].starterModel)
+    : undefined;
   return consentMessage(
     scrubSetupText(source),
     scrubSetupText(KNOWN_PROVIDERS[id].displayName),
@@ -159,7 +164,7 @@ function consentText(run: SetupRun, id: ProviderId, source: string): string {
  */
 export async function consent(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   source: string,
   exit: StepExit,
 ): Promise<ProviderSetupOutcome | Back> {
@@ -188,7 +193,7 @@ export async function consent(
 /** Every answer to the consent but `Enter a different key`: a step back, a way out, `Not now`, or `Use it`. */
 async function settleConsent(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   source: string,
   answer: string | symbol,
 ): Promise<ProviderSetupOutcome | Back> {
@@ -221,7 +226,7 @@ function isConfigFault(err: unknown): err is ConfigError | ConfigWriteRefusedErr
 /** Publish a granted consent; a write failure keeps the recovery choices it always had. */
 async function publishConsent(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   source: string,
 ): Promise<ProviderSetupOutcome> {
   for (;;) {
@@ -246,7 +251,7 @@ async function publishConsent(
 /** The consent's publication threw: a cancellation declines the source; a config fault asks how to continue; anything else is rethrown. */
 async function recoverConsent(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   source: string,
   err: unknown,
 ): Promise<ProviderSetupOutcome | 'retry'> {
@@ -279,7 +284,7 @@ async function recoverConsent(
 /** The answer to the recovery after a failed consent write: decline, the source for this invocation only, or try the write again. */
 async function afterRecovery(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   source: string,
   recovery: string | symbol,
 ): Promise<ProviderSetupOutcome | 'retry'> {
@@ -375,7 +380,7 @@ const STARTER_GRANT: Record<
 /** The starter default after a granted source, and what the setup says about both. */
 async function grantOutcome(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   source: string,
   granted: Granted,
 ): Promise<ProviderSetupOutcome> {
@@ -399,7 +404,7 @@ async function grantOutcome(
       interrupted,
     );
   };
-  if (!run.firstUsable || run.signal.aborted) return end();
+  if (!run.selectStarterDefault || run.signal.aborted) return end();
   try {
     run.admit();
     const result: unknown = await run.writes.writeDefaultModel(
@@ -421,7 +426,7 @@ async function grantOutcome(
  */
 export async function unavailable(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   exit: StepExit,
 ): Promise<ProviderSetupOutcome | Back> {
   for (;;) {
@@ -457,7 +462,7 @@ function keychainOptions(acknowledged: boolean): readonly NativePromptOption[] {
 /** What one answer to the keychain step comes to; `undefined` to ask it again. */
 async function afterKeychainAnswer(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   answer: string | symbol,
   exit: StepExit,
 ): Promise<ProviderSetupOutcome | Back | undefined> {
@@ -471,7 +476,7 @@ async function afterKeychainAnswer(
 /** `Retry keychain`: sample again; what the keychain step does next, or `undefined` to ask it again. */
 async function retryKeychain(
   run: SetupRun,
-  id: ProviderId,
+  id: BuiltInProviderId,
   exit: StepExit,
 ): Promise<ProviderSetupOutcome | Back | undefined> {
   run.admit();

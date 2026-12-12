@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from '@relavium/shared';
+import type { LlmProviderId, ReasoningEffort } from '@relavium/shared';
 
 import { acceptedTiers } from '../reasoning-wire.js';
 
@@ -39,7 +39,7 @@ let refreshed: Readonly<Record<string, CatalogModel>> = {};
 export function admitRefreshedModels(
   models: Readonly<Record<string, CatalogModel>>,
 ): Readonly<Record<string, CatalogModel>> {
-  const kept: Record<string, CatalogModel> = {};
+  const kept = new Map<string, CatalogModel>();
   for (const [id, model] of Object.entries(models)) {
     // (a) SNAPSHOT-MEMBERSHIP EXCLUSION — a model the SHIPPED snapshot pins is NEVER touched, and the exclusion keys
     // on COMPILE-TIME `CATALOG_SNAPSHOT` membership, NOT a mutable DB `origin` column (ADR-0072 point 3a). The
@@ -54,7 +54,7 @@ export function admitRefreshedModels(
     // (lower) price, a dropped context tier, fewer reasoning tiers all sailed through. A hostile — or simply
     // typo'd — upstream `output: 0.00000001` on `gpt-5.5` recorded $14.50 of real spend as $0.00, and a cost cap of
     // any value never tripped. The safety control the ADR exists to build, defeated by the code that builds it.
-    if (CATALOG_SNAPSHOT[id] !== undefined) continue;
+    if (Object.hasOwn(CATALOG_SNAPSHOT, id)) continue;
     // (b) FINITE-AND-POSITIVE base price. A NEW model — the long tail the snapshot does not carry — is admitted only
     // if it carries a real price on BOTH sides: an unpriceable row is not an enrichment, and a priced-maybe-wrong
     // new model is still strictly better than an unknown one (which degrades the cap to `allow` entirely). The
@@ -63,9 +63,9 @@ export function admitRefreshedModels(
     // governor. Guarding only OUTPUT (the original bug) let an `input: 0` model in with input billed FREE.
     const { inputPerMtokMicrocents: input, outputPerMtokMicrocents: output } = model;
     if (!Number.isFinite(input) || input <= 0 || !Number.isFinite(output) || output <= 0) continue;
-    kept[id] = model;
+    kept.set(id, model);
   }
-  return kept;
+  return Object.fromEntries(kept);
 }
 
 /**
@@ -95,11 +95,21 @@ export function clearCatalogRefresh(): void {
  * **supported** state, not an error: such a model is simply unpriced and un-described, and every consumer degrades
  * the same way (the cost cap flags it; the reasoning field is withheld rather than guessed at).
  *
+ * A supplied provider must own the entry. An unqualified lookup is for legacy
+ * paths or source inspection.
+ *
  * The adapters read this directly, which is not a new coupling: they already imported `MODEL_PRICING` for the same
  * purpose. What changes is only that the answer is generated and per-model, instead of hand-typed and per-provider.
  */
-export function catalogModel(modelId: string): CatalogModel | undefined {
-  return refreshed[modelId] ?? CATALOG_SNAPSHOT[modelId];
+export function catalogModel(modelId: string, provider?: LlmProviderId): CatalogModel | undefined {
+  const entry = Object.hasOwn(refreshed, modelId)
+    ? refreshed[modelId]
+    : Object.hasOwn(CATALOG_SNAPSHOT, modelId)
+      ? CATALOG_SNAPSHOT[modelId]
+      : undefined;
+  if (entry === undefined || (provider !== undefined && entry.provider !== provider))
+    return undefined;
+  return entry;
 }
 
 /** Every model id we can describe — the snapshot, plus whatever a refresh added. */

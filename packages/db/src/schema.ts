@@ -24,12 +24,14 @@ import {
   type MediaSurface,
   type ModelCatalogSource,
   type ProviderKind,
+  type ReasoningEffort,
   type RunStatus,
   type SessionStatus,
 } from '@relavium/shared';
-import { desc, sql } from 'drizzle-orm';
+import { desc, sql, type SQLWrapper } from 'drizzle-orm';
 import {
   check,
+  foreignKey,
   index,
   integer,
   primaryKey,
@@ -99,6 +101,11 @@ export const llmProviders = sqliteTable(
     baseUrl: text('base_url').notNull(),
     // keychain `account` identifier — NEVER the key itself (ADR-0006).
     apiKeyKeychainRef: text('api_key_keychain_ref'),
+    // Local publication counter, including writes by older clients to the same account (0053).
+    nativeBindingRevision: integer('native_binding_revision').notNull().default(0),
+    nativeBindingPending: integer('native_binding_pending', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     defaultHeaders: jsonText('default_headers').notNull().default('{}'),
     // ADR-0065 §5: the provider's protocol `kind` (a custom OpenAI-compatible `base_url` reuses it) + a pricing
     // page `pricing_reference_url` (a UX pointer for user-supplied pricing, S10). Both NULLABLE — populated for
@@ -118,7 +125,716 @@ export const llmProviders = sqliteTable(
   ],
 );
 
+/** Positive native inventory is durable only for the registered OS keychain binding. */
+export const nativeKeychainDiscovery = sqliteTable(
+  'native_keychain_discovery',
+  {
+    providerId: text('provider_id')
+      .primaryKey()
+      .notNull()
+      .references(() => llmProviders.id),
+    bindingRevision: integer('binding_revision').notNull(),
+    lastStarted: integer('last_started').notNull(),
+    lastComplete: integer('last_complete').notNull(),
+    checkedAt: epochMs('checked_at'),
+  },
+  (t) => [
+    check(
+      'native_keychain_discovery_order',
+      sql`${t.bindingRevision} BETWEEN 1 AND 9007199254740991 AND ${t.lastStarted} BETWEEN 1 AND 9007199254740991 AND ${t.lastComplete} BETWEEN 0 AND ${t.lastStarted} AND (${t.checkedAt} IS NULL OR ${t.lastComplete} > 0)`,
+    ),
+  ],
+);
+
+/** Membership is independent of whether a static seed or an operator price owns the catalog row. */
+export const nativeKeychainModels = sqliteTable(
+  'native_keychain_models',
+  {
+    providerId: text('provider_id')
+      .notNull()
+      .references(() => nativeKeychainDiscovery.providerId),
+    modelId: text('model_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.providerId, t.modelId] })],
+);
+
+/** Imported proposals have their own namespace and carry no connection authority. */
+export const providerDefinitionDrafts = sqliteTable(
+  'provider_definition_drafts',
+  {
+    providerId: text('provider_id').primaryKey().notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    revision: integer('revision').notNull(),
+    definitionJson: jsonText('definition_json').notNull(),
+    definitionSha256: text('definition_sha256').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    catalogManaged: integer('catalog_managed', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    check('provider_definition_drafts_schema_v1', sql`${t.schemaVersion} = 1`),
+    check('provider_definition_drafts_revision', sql`${t.revision} > 0`),
+    check('provider_definition_drafts_digest_length', sql`length(${t.definitionSha256}) = 64`),
+  ],
+);
+
+/** Restrictive lifecycle transitions fence reviewed routes while retaining their evidence. */
+export const operatorProviderLifecycle = sqliteTable(
+  'operator_provider_lifecycle',
+  {
+    providerId: text('provider_id')
+      .primaryKey()
+      .notNull()
+      .references(() => providerDefinitionDrafts.providerId),
+    state: text('state').$type<'enabled' | 'disabled' | 'removed'>().notNull(),
+    revision: integer('revision').notNull(),
+    changedAt: epochMs('changed_at').notNull(),
+  },
+  (t) => [
+    check(
+      'operator_provider_lifecycle_state',
+      sql`${t.state} IN ('enabled', 'disabled', 'removed')`,
+    ),
+    check('operator_provider_lifecycle_revision', sql`${t.revision} > 0`),
+  ],
+);
+
+/** The stable local identity of a reviewed portable provider. */
+export const operatorProviderIdentities = sqliteTable(
+  'operator_provider_identities',
+  {
+    id: uuidPk().notNull(),
+    providerSlug: text('provider_slug')
+      .notNull()
+      .references(() => providerDefinitionDrafts.providerId),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_operator_provider_identities_slug').on(t.providerSlug),
+    check('operator_provider_identities_uuid_length', sql`length(${t.id}) = 36`),
+  ],
+);
+
+/** Operator review evidence for a portable draft, independent of a live credential binding. */
+export const providerRouteApprovals = sqliteTable(
+  'provider_route_approvals',
+  {
+    providerId: text('provider_id')
+      .notNull()
+      .references(() => providerDefinitionDrafts.providerId),
+    routeId: text('route_id').notNull(),
+    revision: integer('revision').notNull(),
+    draftRevision: integer('draft_revision').notNull(),
+    definitionSha256: text('definition_sha256').notNull(),
+    routeKey: text('route_key').notNull(),
+    authorityJson: jsonText('authority_json').notNull(),
+    approvedAt: epochMs('approved_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerId, t.routeId, t.revision] }),
+    check('provider_route_approvals_revision', sql`${t.revision} > 0 AND ${t.draftRevision} > 0`),
+    check(
+      'provider_route_approvals_digests',
+      sql`length(${t.definitionSha256}) = 64 AND length(${t.routeKey}) = 64`,
+    ),
+    check(
+      'provider_route_approvals_authority_bytes',
+      sql`length(CAST(${t.authorityJson} AS BLOB)) <= 4096`,
+    ),
+  ],
+);
+
+/** A row survives clear so an older compare-and-set cannot recreate a choice. */
+export const localModelSelections = sqliteTable(
+  'local_model_selections',
+  {
+    scope: text('scope', { enum: ['session', 'project', 'plan'] }).notNull(),
+    ownerId: text('owner_id').notNull(),
+    revision: integer('revision').notNull(),
+    value: jsonText('value'),
+    writing: integer('writing', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.scope, t.ownerId] }),
+    check('model_selection_revision', sql`${t.revision} BETWEEN 1 AND 9007199254740991`),
+    check('model_selection_scope', sql`${t.scope} IN ('session','project','plan')`),
+    check('model_selection_live_session', sql`${t.scope} != 'session' OR ${t.value} IS NOT NULL`),
+  ],
+);
+
+/** Revision-specific evidence, absent on predecessor-written drafts. */
+export const providerDraftOrigins = sqliteTable('provider_draft_origins', {
+  providerId: text('provider_id').primaryKey().notNull(),
+  draftRevision: integer('draft_revision').notNull(),
+  definitionSha256: text('definition_sha256').notNull(),
+  origin: text('origin', { enum: ['operator', 'catalog'] }).notNull(),
+});
+
+// The partial index and its readers must use the same literal predicate. A bound
+// status list cannot prove membership in a SQLite partial index at prepare time.
+export const unresolvedDiagnostic = (status: SQLWrapper) => sql`${status} IN ('unknown','pending')`;
+
+const safeCount = (column: SQLWrapper) =>
+  sql`typeof(${column}) = 'integer' AND ${column} BETWEEN 0 AND 9007199254740991`;
+
+/** A diagnostic owns exactly one chargeable operation, independent of a run or session. */
+export const modelDiagnostics = sqliteTable(
+  'model_diagnostics',
+  {
+    id: uuidPk(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    routeKey: text('route_key').notNull(),
+    billing: text('billing', { enum: ['priced', 'provider-managed'] }).notNull(),
+    operation: text('operation', { enum: ['test', 'probe', 'verify', 'doctor'] }).notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    status: text('status', { enum: ['pending', 'complete', 'refused', 'unknown'] }).notNull(),
+    startedAt: epochMs('started_at').notNull(),
+    finishedAt: epochMs('finished_at'),
+    usage: jsonText('usage'),
+  },
+  (t) => [
+    index('idx_model_diagnostic_recent').on(t.startedAt, t.id),
+    index('idx_model_diagnostic_unresolved')
+      .on(t.provider, t.model, t.routeKey, t.bindingRevision)
+      .where(unresolvedDiagnostic(t.status)),
+    check(
+      'model_diagnostic_identity',
+      sql`${t.billing} IN ('priced','provider-managed')
+        AND ${t.operation} IN ('test','probe','verify','doctor')
+        AND ${t.status} IN ('pending','complete','refused','unknown')`,
+    ),
+    check(
+      'model_diagnostic_bounds',
+      sql`${safeCount(t.bindingRevision)} AND ${safeCount(t.startedAt)}
+        AND (${t.finishedAt} IS NULL OR (${safeCount(t.finishedAt)} AND ${t.finishedAt} >= ${t.startedAt}))`,
+    ),
+    check(
+      'model_diagnostic_completion',
+      sql`(${t.status} = 'pending') = (${t.finishedAt} IS NULL)`,
+    ),
+  ],
+);
+
+/** A reviewed route has one bounded list scope per approved physical binding (ADR-0212). */
+export const providerDiscoveryOrder = sqliteTable(
+  'provider_discovery_order',
+  {
+    providerUuid: text('provider_uuid')
+      .notNull()
+      .references(() => operatorProviderIdentities.id),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    lastStarted: integer('last_started').notNull(),
+    lastAttempt: integer('last_attempt').notNull(),
+    lastComplete: integer('last_complete').notNull(),
+    committingStart: integer('committing_start'),
+    formatVersion: integer('format_version').notNull(),
+    listScope: text('list_scope', { enum: ['route-models'] }).notNull(),
+    coverage: text('coverage', { enum: ['legacy-filtered', 'inventory'] }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision] }),
+    check(
+      'provider_discovery_order_revisions',
+      sql`${t.approvalRevision} > 0 AND ${t.bindingRevision} >= 0`,
+    ),
+    check(
+      'provider_discovery_order_starts',
+      sql`${t.lastStarted} BETWEEN 1 AND 9007199254740991 AND ${t.lastAttempt} BETWEEN 0 AND ${t.lastStarted} AND ${t.lastComplete} BETWEEN 0 AND ${t.lastAttempt} AND (${t.committingStart} IS NULL OR ${t.committingStart} BETWEEN 1 AND ${t.lastStarted})`,
+    ),
+    check(
+      'provider_discovery_order_scope',
+      sql`${t.formatVersion} = 1 AND ${t.listScope} = 'route-models' AND ((${t.coverage} = 'legacy-filtered' AND ${t.lastComplete} = 0) OR (${t.coverage} = 'inventory' AND ${t.lastComplete} > 0))`,
+    ),
+  ],
+);
+
+/** Discovery status is independent of the last complete model observation. */
+export const providerDiscoveryRefreshes = sqliteTable(
+  'provider_discovery_refreshes',
+  {
+    providerUuid: text('provider_uuid')
+      .notNull()
+      .references(() => operatorProviderIdentities.id),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    checkedAt: integer('checked_at').notNull(),
+    status: text('status', { enum: ['complete', 'partial', 'failed', 'unsupported'] }).notNull(),
+    reason: text('reason'),
+    lastCompleteAt: integer('last_complete_at'),
+    lastCompleteFinishedAt: integer('last_complete_finished_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision] }),
+    check(
+      'provider_discovery_refreshes_revisions',
+      sql`${t.approvalRevision} > 0 AND ${t.bindingRevision} >= 0`,
+    ),
+    check(
+      'provider_discovery_refreshes_status',
+      sql`${t.status} IN ('complete', 'partial', 'failed', 'unsupported')`,
+    ),
+  ],
+);
+
+/** An exact model ID observed through an approved route and physical credential binding. */
+export const providerModelObservations = sqliteTable(
+  'provider_model_observations',
+  {
+    providerUuid: text('provider_uuid').notNull(),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    modelId: text('model_id').notNull(),
+    observationJson: jsonText('observation_json').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision, t.modelId],
+    }),
+    foreignKey({
+      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision],
+      foreignColumns: [
+        providerDiscoveryRefreshes.providerUuid,
+        providerDiscoveryRefreshes.routeId,
+        providerDiscoveryRefreshes.approvalRevision,
+        providerDiscoveryRefreshes.bindingRevision,
+      ],
+    }),
+    check(
+      'provider_model_observations_bytes',
+      sql`length(CAST(${t.observationJson} AS BLOB)) <= 4096`,
+    ),
+  ],
+);
+
+const signedCatalogChannel = () => text('channel', { enum: ['stable', 'staging'] }).notNull();
+
+/** Original signed envelopes retained for local verification and offline export. */
+export const signedCatalogKeySets = sqliteTable(
+  'signed_catalog_key_sets',
+  {
+    channel: signedCatalogChannel(),
+    version: integer('version').notNull(),
+    sha256: text('sha256').notNull(),
+    envelope: text('envelope').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channel, t.version] }),
+    check('signed_catalog_keys_channel', sql`${t.channel} IN ('stable', 'staging')`),
+    check('signed_catalog_keys_version', sql`${t.version} > 0`),
+    check('signed_catalog_keys_digest', sql`length(${t.sha256}) = 64`),
+    check('signed_catalog_keys_bytes', sql`length(CAST(${t.envelope} AS BLOB)) <= 65536`),
+  ],
+);
+
+/** Signature admission and content installation are separate checkpoints. */
+export const signedCatalogReceipts = sqliteTable(
+  'signed_catalog_receipts',
+  {
+    channel: signedCatalogChannel(),
+    sha256: text('sha256').notNull(),
+    epoch: integer('epoch').notNull(),
+    sequence: integer('sequence').notNull(),
+    signedAgainstVersion: integer('signed_against_version').notNull(),
+    envelope: text('envelope').notNull(),
+    bundleSha256: text('bundle_sha256').notNull(),
+    admittedAt: epochMs('admitted_at').notNull(),
+    installedAt: epochMs('installed_at'),
+    providerScopeRecorded: integer('provider_scope_recorded', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channel, t.sha256] }),
+    uniqueIndex('idx_signed_catalog_generation').on(t.channel, t.epoch, t.sequence),
+    check('signed_catalog_receipts_channel', sql`${t.channel} IN ('stable', 'staging')`),
+    check(
+      'signed_catalog_receipts_identity',
+      sql`${t.epoch} > 0 AND ${t.sequence} > 0 AND ${t.signedAgainstVersion} > 0`,
+    ),
+    check(
+      'signed_catalog_receipts_digest',
+      sql`length(${t.sha256}) = 64 AND length(${t.bundleSha256}) = 64`,
+    ),
+    check('signed_catalog_receipts_bytes', sql`length(CAST(${t.envelope} AS BLOB)) <= 65536`),
+  ],
+);
+
+/** Latest signed trust can advance before a complete public data installation. */
+export const signedCatalogHeads = sqliteTable(
+  'signed_catalog_heads',
+  {
+    channel: signedCatalogChannel().primaryKey(),
+    keySetVersion: integer('key_set_version').notNull(),
+    keySetSha256: text('key_set_sha256').notNull(),
+    latestSha256: text('latest_sha256'),
+    latestVerifiedAgainstVersion: integer('latest_verified_against_version'),
+    activeSha256: text('active_sha256'),
+    pinnedSha256: text('pinned_sha256'),
+    observedAt: epochMs('observed_at').notNull(),
+    clockWallAt: epochMs('clock_wall_at'),
+    clockUptimeMs: epochMs('clock_uptime_ms'),
+    lastFullCheckAt: epochMs('last_full_check_at'),
+    etag: text('etag'),
+  },
+  (t) => [
+    check('signed_catalog_heads_channel', sql`${t.channel} IN ('stable', 'staging')`),
+    check(
+      'signed_catalog_heads_trust',
+      sql`${t.keySetVersion} > 0 AND length(${t.keySetSha256}) = 64`,
+    ),
+    foreignKey({
+      columns: [t.channel, t.keySetVersion],
+      foreignColumns: [signedCatalogKeySets.channel, signedCatalogKeySets.version],
+    }),
+    ...[t.latestSha256, t.activeSha256, t.pinnedSha256].map((digest) =>
+      foreignKey({
+        columns: [t.channel, digest],
+        foreignColumns: [signedCatalogReceipts.channel, signedCatalogReceipts.sha256],
+      }),
+    ),
+  ],
+);
+
+/** A provider ID verified in an installed catalog cannot be claimed by an operator draft. */
+export const signedCatalogProviderIds = sqliteTable('signed_catalog_provider_ids', {
+  providerId: text('provider_id').primaryKey(),
+});
+
+/** A verified withdrawal persists through incomplete successor installations. */
+export const signedCatalogWithdrawals = sqliteTable(
+  'signed_catalog_withdrawals',
+  {
+    channel: signedCatalogChannel().notNull(),
+    epoch: integer('epoch').notNull(),
+    kind: text('kind', { enum: ['provider', 'route', 'model'] }).notNull(),
+    identity: text('identity').notNull(),
+    reason: text('reason', { enum: ['security', 'integrity', 'safety'] }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.channel, t.epoch, t.kind, t.identity] })],
+);
+
+/** An anonymous origin can tell clients when to request the next update. */
+export const catalogRetryWindows = sqliteTable(
+  'catalog_retry_windows',
+  {
+    channel: text('channel').notNull(),
+    originSha256: text('origin_sha256').notNull(),
+    retryAt: epochMs('retry_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.channel, t.originSha256] })],
+);
+
+/** Installed effective-rate candidates are keyed independently of the browsed catalog pin. */
+export const catalogPriceAdmissions = sqliteTable(
+  'catalog_price_admissions',
+  {
+    channel: signedCatalogChannel(),
+    deployment: text('deployment').notNull(),
+    manifestSha256: text('manifest_sha256').notNull(),
+    routeKey: text('route_key').notNull(),
+    candidateSha256: text('candidate_sha256').notNull(),
+    firstSeenAt: epochMs('first_seen_at').notNull(),
+    effectiveFrom: epochMs('effective_from').notNull(),
+    effectiveUntil: epochMs('effective_until'),
+    priceJson: text('price_json').notNull(),
+    baselineJson: text('baseline_json'),
+    meteredBuiltIn: integer('metered_built_in', { mode: 'boolean' }).notNull(),
+    bootstrapQualified: integer('bootstrap_qualified', { mode: 'boolean' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channel, t.deployment, t.effectiveFrom] }),
+    check(
+      'catalog_price_admission_flags',
+      sql`${t.meteredBuiltIn} IN (0,1) AND ${t.bootstrapQualified} IN (0,1)`,
+    ),
+    foreignKey({
+      columns: [t.channel, t.manifestSha256],
+      foreignColumns: [signedCatalogReceipts.channel, signedCatalogReceipts.sha256],
+    }),
+  ],
+);
+
+export const catalogPriceHistory = sqliteTable(
+  'catalog_price_history',
+  {
+    channel: signedCatalogChannel(),
+    deployment: text('deployment').notNull(),
+    routeKey: text('route_key').notNull(),
+    priceSha256: text('price_sha256').notNull(),
+    lastEffectiveAt: epochMs('last_effective_at').notNull(),
+    priceJson: text('price_json').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channel, t.deployment, t.routeKey, t.priceSha256] }),
+    index('idx_catalog_price_history_recent').on(
+      t.channel,
+      t.deployment,
+      t.routeKey,
+      t.lastEffectiveAt,
+    ),
+  ],
+);
+
+/** One immutable request basis with an idempotent reservation and terminal charge. */
+export const routeSpendAttempts = sqliteTable(
+  'route_spend_attempts',
+  {
+    invocationId: uuidPk().notNull(),
+    ownerScopeSha256: text('owner_scope_sha256').notNull(),
+    usageSha256: text('usage_sha256'),
+    runNodeId: text('run_node_id'),
+    viewScopeSha256: text('view_scope_sha256'),
+    parentSessionScopeSha256: text('parent_session_scope_sha256'),
+    viewRouteKey: text('view_route_key'),
+    viewSha256: text('view_sha256'),
+    viewSessionTurn: integer('view_session_turn'),
+    sessionCostAcknowledgedAt: epochMs('session_cost_acknowledged_at'),
+    billingScopeSha256: text('billing_scope_sha256').notNull(),
+    provider: text('provider').notNull(),
+    route: text('route').notNull(),
+    model: text('model').notNull(),
+    unit: text('unit').notNull(),
+    scale: integer('scale').notNull(),
+    basisSha256: text('basis_sha256').notNull(),
+    basisJson: text('basis_json').notNull(),
+    cap: integer('cap'),
+    reserved: integer('reserved').notNull(),
+    realized: integer('realized'),
+    outcomeJson: text('outcome_json'),
+    status: text('status', {
+      enum: ['reserved', 'pending_dispatch', 'released', 'settled', 'uncertain'],
+    }).notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    dispatchAt: epochMs('dispatch_at'),
+    finishedAt: epochMs('finished_at'),
+  },
+  (t) => [
+    index('idx_route_spend_cap').on(t.unit, t.billingScopeSha256, t.status),
+    index('idx_route_spend_owner').on(t.ownerScopeSha256, t.createdAt, t.invocationId),
+    uniqueIndex('idx_route_spend_usage').on(t.ownerScopeSha256, t.usageSha256),
+    index('idx_route_spend_parent').on(t.parentSessionScopeSha256),
+    index('idx_route_spend_view').on(
+      t.viewScopeSha256,
+      t.viewRouteKey,
+      t.model,
+      t.viewSessionTurn,
+      t.createdAt,
+    ),
+    check(
+      'route_spend_hash_lengths',
+      sql`length(${t.ownerScopeSha256}) = 64 AND length(${t.billingScopeSha256}) = 64 AND length(${t.basisSha256}) = 64`,
+    ),
+    check('route_spend_basis_bytes', sql`length(CAST(${t.basisJson} AS BLOB)) <= 65536`),
+    check(
+      'route_spend_outcome_bytes',
+      sql`${t.outcomeJson} IS NULL OR length(CAST(${t.outcomeJson} AS BLOB)) <= 8192`,
+    ),
+    check(
+      'route_spend_amounts',
+      sql`${t.scale} BETWEEN 0 AND 8 AND ${t.reserved} BETWEEN 0 AND 9007199254740991 AND
+        (${t.cap} IS NULL OR ${t.cap} BETWEEN 0 AND 9007199254740991) AND
+        (${t.realized} IS NULL OR ${t.realized} BETWEEN 0 AND 9007199254740991)`,
+    ),
+    check(
+      'route_spend_state',
+      sql`(${t.status} = 'reserved' AND ${t.dispatchAt} IS NULL AND ${t.realized} IS NULL AND ${t.finishedAt} IS NULL AND ${t.outcomeJson} IS NULL)
+        OR (${t.status} = 'pending_dispatch' AND ${t.dispatchAt} IS NOT NULL AND ${t.realized} IS NULL AND ${t.finishedAt} IS NULL AND ${t.outcomeJson} IS NULL)
+        OR (${t.status} = 'released' AND ${t.realized} IS NULL AND ${t.finishedAt} IS NOT NULL AND ${t.outcomeJson} IS NOT NULL)
+        OR (${t.status} = 'uncertain' AND ${t.dispatchAt} IS NOT NULL AND ${t.realized} IS NULL AND ${t.finishedAt} IS NOT NULL AND ${t.outcomeJson} IS NOT NULL)
+        OR (${t.status} = 'settled' AND ${t.dispatchAt} IS NOT NULL AND ${t.realized} IS NOT NULL AND ${t.finishedAt} IS NOT NULL AND ${t.outcomeJson} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/** A single possible charge permitted under an explicit unpriced exception. */
+export const routeUnpricedGrants = sqliteTable(
+  'route_unpriced_grants',
+  {
+    grantSha256: text('grant_sha256').primaryKey(),
+    invocationId: text('invocation_id').notNull(),
+    routeKey: text('route_key').notNull(),
+    provider: text('provider').notNull(),
+    route: text('route').notNull(),
+    model: text('model').notNull(),
+    maxInputTokens: integer('max_input_tokens').notNull(),
+    maxOutputTokens: integer('max_output_tokens').notNull(),
+    expiresAt: epochMs('expires_at').notNull(),
+    claimedAt: epochMs('claimed_at').notNull(),
+    ownerScopeSha256: text('owner_scope_sha256'),
+    runNodeId: text('run_node_id'),
+    status: text('status', { enum: ['claimed', 'released', 'uncertain'] }).notNull(),
+  },
+  (t) => [
+    check(
+      'route_unpriced_grant_identity',
+      sql`length(${t.grantSha256}) = 64 AND length(${t.routeKey}) = 64`,
+    ),
+    check(
+      'route_unpriced_grant_limits',
+      sql`${t.maxInputTokens} BETWEEN 1 AND 32768 AND ${t.maxOutputTokens} BETWEEN 1 AND 4096 AND ${t.expiresAt} > ${t.claimedAt}`,
+    ),
+    index('idx_route_unpriced_owner').on(t.ownerScopeSha256),
+    check('route_unpriced_grant_status', sql`${t.status} IN ('claimed', 'released', 'uncertain')`),
+  ],
+);
+
+/** Explicit local price intent, bound to one approval and never rewritten by the catalog. */
+export const routePriceOverrides = sqliteTable(
+  'route_price_overrides',
+  {
+    providerUuid: text('provider_uuid')
+      .notNull()
+      .references(() => operatorProviderIdentities.id),
+    routeId: text('route_id').notNull(),
+    model: text('model').notNull(),
+    revision: integer('revision').notNull(),
+    routeKey: text('route_key').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    priceJson: text('price_json'),
+    sha256: text('sha256').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerUuid, t.routeId, t.model, t.revision] }),
+    check(
+      'route_price_override_revisions',
+      sql`${t.revision} > 0 AND ${t.approvalRevision} > 0 AND ${t.bindingRevision} >= 0 AND length(${t.routeKey}) = 64 AND length(${t.sha256}) = 64`,
+    ),
+    check(
+      'route_price_override_bytes',
+      sql`${t.priceJson} IS NULL OR length(CAST(${t.priceJson} AS BLOB)) <= 65536`,
+    ),
+  ],
+);
+
+/** A credential stored for one exact review. The route still needs runtime qualification. */
+export const providerRouteBindings = sqliteTable(
+  'provider_route_bindings',
+  {
+    providerId: text('provider_id').notNull(),
+    routeId: text('route_id').notNull(),
+    revision: integer('revision').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    source: text('source', { enum: ['keychain', 'environment', 'none'] }).notNull(),
+    // A host-generated UUID selects the account in the keychain namespace.
+    keyId: text('key_id'),
+    registryScope: text('registry_scope'),
+    createdAt: epochMs('created_at').notNull(),
+    retiredAt: epochMs('retired_at'),
+    cleanedAt: epochMs('cleaned_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerId, t.routeId, t.revision] }),
+    foreignKey({
+      columns: [t.providerId, t.routeId, t.approvalRevision],
+      foreignColumns: [
+        providerRouteApprovals.providerId,
+        providerRouteApprovals.routeId,
+        providerRouteApprovals.revision,
+      ],
+    }),
+    uniqueIndex('idx_provider_route_bindings_key_id').on(t.keyId),
+    uniqueIndex('idx_provider_route_bindings_current')
+      .on(t.providerId, t.routeId)
+      .where(sql`${t.retiredAt} is null`),
+    check(
+      'provider_route_bindings_revisions',
+      sql`${t.revision} > 0 and ${t.approvalRevision} > 0`,
+    ),
+    check(
+      'provider_route_bindings_source',
+      sql`(${t.source} = 'keychain' and ${t.keyId} is not null)
+        or (${t.source} in ('environment', 'none') and ${t.keyId} is null)`,
+    ),
+    check(
+      'provider_route_bindings_cleanup',
+      sql`${t.cleanedAt} is null or ${t.retiredAt} is not null`,
+    ),
+  ],
+);
+
+/** Durable edit intent exists before entering the platform keychain. */
+export const providerMutations = sqliteTable(
+  'provider_mutations',
+  {
+    id: uuidPk(),
+    providerId: text('provider_id').notNull(),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    expectedBindingRevision: integer('expected_binding_revision'),
+    ownerPid: integer('owner_pid').notNull(),
+    registryScope: text('registry_scope'),
+    state: text('state', { enum: ['writing', 'cleanup'] }).notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.providerId, t.routeId, t.approvalRevision],
+      foreignColumns: [
+        providerRouteApprovals.providerId,
+        providerRouteApprovals.routeId,
+        providerRouteApprovals.revision,
+      ],
+    }),
+    uniqueIndex('idx_provider_mutations_one_writer')
+      .on(t.providerId, t.routeId)
+      .where(sql`${t.state} = 'writing'`),
+    index('idx_provider_mutations_route').on(t.providerId, t.routeId, t.state, t.createdAt),
+    check('provider_mutations_owner', sql`${t.ownerPid} > 0 and ${t.approvalRevision} > 0`),
+    check('provider_mutations_state', sql`${t.state} in ('writing', 'cleanup')`),
+  ],
+);
+
 // --- 2. model_catalog (-> llm_providers) ---
+
+/** Operator presentation preferences are separate from model and route authority. */
+export const modelPickerPreferences = sqliteTable(
+  'model_picker_preferences',
+  {
+    provider: text('provider').notNull(),
+    route: text('route').notNull(),
+    model: text('model').notNull(),
+    alias: text('alias'),
+    aliasKey: text('alias_key'),
+    favorite: integer('favorite', { mode: 'boolean' }).notNull().default(false),
+    hidden: integer('hidden', { mode: 'boolean' }).notNull().default(false),
+    lastSelectedAt: integer('last_selected_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.provider, t.route, t.model] }),
+    uniqueIndex('idx_model_picker_preferences_alias').on(t.provider, t.aliasKey),
+    check(
+      'model_picker_preferences_alias_pair',
+      sql`(${t.alias} IS NULL) = (${t.aliasKey} IS NULL)`,
+    ),
+    check('model_picker_preferences_flags', sql`${t.favorite} IN (0, 1) AND ${t.hidden} IN (0, 1)`),
+  ],
+);
+
+/** Project choices are written in operator state against the admitted local project identity. */
+export const projectChatModelDefaults = sqliteTable(
+  'project_chat_model_defaults',
+  {
+    projectKey: text('project_key').primaryKey().notNull(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    route: text('route'),
+    routeKey: text('route_key'),
+    reasoningEffort: text('reasoning_effort').$type<ReasoningEffort>(),
+  },
+  (t) => [
+    check('project_chat_model_defaults_project_key', sql`length(${t.projectKey}) = 64`),
+    check(
+      'project_chat_model_defaults_route_pair',
+      sql`(${t.route} IS NULL) = (${t.routeKey} IS NULL)`,
+    ),
+  ],
+);
 
 export const modelCatalog = sqliteTable(
   'model_catalog',
@@ -877,6 +1593,45 @@ export const sessionUsageCoverage = sqliteTable(
     check(
       'session_usage_coverage_unknown_check',
       sql`typeof(${t.unknownCalls}) = 'integer' and ${t.unknownCalls} between 0 and 9007199254740991`,
+    ),
+  ],
+);
+
+/** Selection identity copied at admission. Totals remain in the existing usage ledger. */
+export const sessionModelAttempts = sqliteTable(
+  'session_model_attempts',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    ordinal: integer('ordinal').notNull(),
+    producerId: text('producer_id').notNull(),
+    selectionRevision: integer('selection_revision').notNull(),
+    slot: integer('slot').notNull(),
+    deployment: jsonText('deployment').notNull(),
+    model: text('model').notNull(),
+    state: text('state', {
+      enum: ['pending', 'not_invoked', 'official_refusal', 'incomplete', 'complete'],
+    }).notNull(),
+    inputTokens: integer('input_tokens'),
+    outputTokens: integer('output_tokens'),
+    costMicrocents: integer('cost_microcents'),
+    priced: integer('priced', { mode: 'boolean' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.ordinal] }),
+    check(
+      'session_model_attempt_identity',
+      sql`${safeCount(t.ordinal)} AND ${t.ordinal} > 0
+        AND ${safeCount(t.selectionRevision)} AND ${t.selectionRevision} > 0
+        AND ${safeCount(t.slot)}`,
+    ),
+    check(
+      'session_model_attempt_outcome',
+      sql`(${t.state} IN ('pending','not_invoked','official_refusal','incomplete')
+        AND ${t.inputTokens} IS NULL AND ${t.outputTokens} IS NULL AND ${t.priced} IS NULL AND ${t.costMicrocents} IS NULL)
+        OR (${t.state} = 'complete' AND ${safeCount(t.inputTokens)} AND ${safeCount(t.outputTokens)}
+          AND ${t.priced} IS NOT NULL AND ${t.priced} IN (0,1) AND ${safeCount(t.costMicrocents)})`,
     ),
   ],
 );

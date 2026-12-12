@@ -16,6 +16,7 @@
  */
 
 import {
+  workflowPrimaryAttempts,
   MEDIA_BILLED_MODALITIES,
   mediaModalityOf,
   type AbortSignalLike,
@@ -28,6 +29,8 @@ import {
   type MediaSurface,
   type OutputModality,
   type ReasoningEffort,
+  type UsageDisposition,
+  type UsageInvocation,
   unwiredEffectJournal,
   openDeadline,
   type DeadlineScope,
@@ -36,6 +39,8 @@ import {
 import {
   LlmConfigError,
   ProviderInvocationWork,
+  dispatchedFailure,
+  invokeMediaWithDispatch,
   LlmProviderError,
   MediaGenResultSchema,
   MediaJobStatusSchema,
@@ -83,16 +88,18 @@ import {
 } from './agent-turn.js';
 import { BudgetExceededError, BudgetPauseError, type BudgetAdmission } from './budget-governor.js';
 import { HostWorkRegistry } from './host-work-registry.js';
+import {
+  resolveModelPlan,
+  type ModelPlanResolver,
+  resolveSingleModel,
+} from './provider-resolution.js';
 import type { TurnMoneyPort } from './money-durability.js';
 import { quoteBudgetAllowance } from './budget-allowance.js';
 import { effortToSend, gateReasoningEffort } from './reasoning-effort.js';
-import type {
-  EffortGateResult,
-  ReasoningCapCheck,
-  ResolveEffortTiers,
-} from './reasoning-effort.js';
+import type { EffortGateResult, ResolveEffortTiers } from './reasoning-effort.js';
 import type {
   MediaJobSubmission,
+  MediaStatusReader,
   NodeExecContext,
   NodeExecutor,
   NodeOutcome,
@@ -109,6 +116,14 @@ type AgentNode = AgentPlanConfig['node'];
  * from durable model/modality/units instead.
  */
 const mediaJobAdmissions = new WeakMap<MediaJobSubmission, BudgetAdmission>();
+const liveMediaReaders = new WeakMap<MediaJobSubmission, MediaStatusReader>();
+
+/** Process-local authority never crosses a checkpoint. */
+export function takeLiveMediaReader(job: MediaJobSubmission): MediaStatusReader | undefined {
+  const reader = liveMediaReaders.get(job);
+  liveMediaReaders.delete(job);
+  return reader;
+}
 
 function retainMediaJobAdmission(
   job: MediaJobSubmission,
@@ -132,7 +147,10 @@ export function takeMediaJobAdmission(job: MediaJobSubmission): BudgetAdmission 
  */
 export interface AgentRunnerDeps {
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
-  readonly resolveProvider: (providerId: ProviderId) => LlmProvider | undefined;
+  readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
+  readonly resolveModelEntry?: ModelPlanResolver;
+  /** Separate, host-proven status capability. Neither provider resolution nor keyFor can supply it. */
+  readonly bindMediaJobStatus?: NonNullable<NodeExecutor['bindMediaJobStatus']>;
   /**
    * Resolve a canonical model id to its `media_surface` (1.AG Section C, ADR-0045 §1) — the inline-vs-generative
    * routing discriminator, projected from `model_catalog.media_surface`. `'generative'` routes the agent node to
@@ -153,13 +171,21 @@ export interface AgentRunnerDeps {
    * asks. `gpt-5.4-pro` reasons and rejects `low`. Absent / `undefined` / an empty set ⇒ the field is withheld —
    * safe, and never a guess.
    */
-  readonly resolveEffortTiers?: ResolveEffortTiers;
+  readonly resolveEffortTiers?: (
+    model: string,
+    provider: LlmProvider,
+  ) => ReturnType<ResolveEffortTiers>;
   /**
    * Does a budget-shaped model withhold the accepted tier because this node's `max_tokens` leaves no room for its
    * minimum thinking budget (review M6)? Host-injected (reads the catalog's budget range); absent ⇒ unchecked, and
    * a tight `max_tokens` drops thinking silently, as before. Surfaces as a `capped` verdict through onEffortWithheld.
    */
-  readonly withheldByCap?: ReasoningCapCheck;
+  readonly withheldByCap?: (
+    model: string,
+    tier: ReasoningEffort,
+    maxTokens: number,
+    provider: LlmProvider,
+  ) => boolean;
   /**
    * Called when an authored `reasoning_effort` is WITHHELD — the tier the agent asked for is not one the bound
    * model takes ([ADR-0071](../../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §6).
@@ -170,7 +196,11 @@ export interface AgentRunnerDeps {
    * way to learn that the knob they set does nothing. The engine cannot print, so the host is handed the gate's
    * own verdict (which carries what the model WOULD accept) and decides where it goes.
    */
-  readonly onEffortWithheld?: (result: EffortGateResult, model: string) => void;
+  readonly onEffortWithheld?: (
+    result: EffortGateResult,
+    model: string,
+    provider: ProviderId,
+  ) => void;
   /** The shared tool registry (1.T) the agent dispatches through (ADR-0037). */
   readonly registry: ToolRegistry;
   /** The registry's tool defs — the source of the LLM-visible schema + descriptions for granted tools. */
@@ -284,6 +314,9 @@ export function createAgentNodeExecutor(deps: AgentRunnerDeps): NodeExecutor {
     // The engine owns the async media-job poll loop (1.AG Section D), but provider + credential resolution
     // lives here (the AgentRunnerDeps), so the engine delegates the actual poll back through the executor.
     pollMediaJob: (job, signal, options) => pollMediaJobThroughDeps(deps, job, signal, options),
+    ...(deps.bindMediaJobStatus === undefined
+      ? {}
+      : { bindMediaJobStatus: deps.bindMediaJobStatus.bind(deps) }),
   };
 }
 
@@ -301,8 +334,11 @@ async function pollMediaJobThroughDeps(
   job: MediaJobSubmission,
   signal: AbortSignalLike,
   options?: LlmInvocationOptions,
+  original?: { provider: LlmProvider; lifetime: object },
 ): Promise<MediaJobStatus> {
-  const provider = deps.resolveProvider(job.provider);
+  const provider =
+    original?.provider ??
+    resolveSingleModel(deps, job.jobId, 'job-status', job.provider, job.model);
   const poll = provider?.pollMediaJob?.bind(provider);
   if (provider === undefined || poll === undefined) {
     return {
@@ -317,7 +353,10 @@ async function pollMediaJobThroughDeps(
   let key: string;
   try {
     key = await deps.keyFor(job.provider);
+    if (original !== undefined && provider.credentialCurrent?.(key, original.lifetime) !== true)
+      throw new Error('The media account changed.');
   } catch {
+    if (original !== undefined) throw new Error('The original media account is unavailable.');
     return {
       state: 'failed',
       error: makeLlmError({
@@ -504,10 +543,7 @@ async function prepareAgentDispatch(
   // than here — intentional: a declared-but-unresolvable fallback is a workflow misconfig regardless of which
   // surface the primary uses. The generative dispatch then consumes only `primary` (plan.entries[0]).
   const primary = plan.entries[0];
-  if (
-    primary !== undefined &&
-    (deps.resolveMediaSurface?.(primary.model, primary.provider.id) ?? 'chat') === 'generative'
-  ) {
+  if (deps.resolveMediaSurface?.(primary.model, primary.provider.id) === 'generative') {
     if (grantedToolIds.size > 0)
       return failed(
         'validation',
@@ -528,7 +564,17 @@ async function prepareAgentDispatch(
         `agent node '${node.id}': model '${primary.model}' is media_surface 'generative' but provider '${primary.provider.id}' implements no generateMedia (host-wiring gap)`,
         false,
       );
-    const frozenNode = { ...node };
+    // Resolve a known wire default once, before quoting. The request and any parked job retain that value.
+    const duration =
+      modality.modality === 'video'
+        ? (node.duration_seconds ?? primary.provider.defaultVideoDurationSeconds)
+        : node.duration_seconds;
+    if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0))
+      return failed('validation', 'Media duration must be positive and finite.', false);
+    const frozenNode = {
+      ...node,
+      ...(duration === undefined ? {} : { duration_seconds: duration }),
+    };
     const units = generativeUnits(modality.modality, frozenNode);
     return {
       kind: 'prepared',
@@ -553,7 +599,7 @@ async function prepareAgentDispatch(
 
   const previewDispatch = makeAgentDispatchContext(ctx, node.id, grantedToolIds, deps);
   const llmTools = buildLlmTools(deps.tools, grantedToolIds, previewDispatch);
-  const generation = prepareGenKnobs(agent, node, deps);
+  const generation = prepareGenKnobs(agent, node, primary, deps);
   const maxTokensEstimate = ctx.maxTokensEstimate ?? deps.maxTokensEstimate;
   const limits = withAgentTurnLimits(deps.limits ?? DEFAULT_AGENT_TURN_LIMITS, agent.limits);
   const mediaUnitsEstimate =
@@ -567,6 +613,11 @@ async function prepareAgentDispatch(
     planEntries: plan.entries,
     ...(responseFormat === undefined ? {} : { responseFormat }),
     ...generation.fields,
+    ...(plan.entries.length > 1 &&
+    generation.fields.reasoningEffort === undefined &&
+    agent.reasoning_effort !== undefined
+      ? { reasoningEffort: agent.reasoning_effort, withholdPrimaryEffort: true }
+      : {}),
     ...(maxTokensEstimate === undefined ? {} : { maxTokensEstimate }),
     ...(node.output_modalities === undefined ? {} : { outputModalities: node.output_modalities }),
     ...(mediaUnitsEstimate === undefined ? {} : { mediaUnitsEstimate }),
@@ -585,6 +636,9 @@ async function prepareAgentDispatch(
         quoteBudgetAllowance({
           route: 'text',
           entries: plan.entries,
+          ...(context.scopedSpendOwner === undefined
+            ? {}
+            : { scopedSpendOwner: context.scopedSpendOwner }),
           request: first.request,
           inputTokensEstimate: first.inputTokensEstimate,
           maxTokensEstimate,
@@ -601,6 +655,9 @@ async function prepareAgentDispatch(
             ...fields,
             preparedRequest: first.request,
             chainCapabilities: chainCapabilities(deps),
+            ...(execution.scopedSpendOwner === undefined
+              ? {}
+              : { scopedSpendOwner: execution.scopedSpendOwner }),
             ...(retainWork === undefined ? {} : { retainWork }),
             nodeId: node.id,
             emit: execution.emit,
@@ -852,9 +909,7 @@ async function executeGenerativeMedia(
     );
   }
 
-  // The authored output volume → the per-modality unit count (count for image; duration_seconds for
-  // audio/video, × count when both are authored — ADR-0045 §5). The SAME number drives the pre-egress estimate
-  // (gate only) and the realized fold (§5).
+  // Image count or audio/video duration drives both the gate and the realized fold (ADR-0045 `5).
   const units = generativeUnits(modality.modality, node);
 
   // Pre-egress budget gate (1.AC): the authored media volume, NEVER added to cumulative (gate only). A
@@ -875,7 +930,10 @@ async function executeGenerativeMedia(
     return gated.outcome;
   }
   let admission = gated.admission;
-  let egressStarted = false;
+  const submission = { entered: false, dispatched: false };
+  const lifetime = {};
+  let invocation: UsageInvocation | undefined;
+  let disposition: UsageDisposition | undefined;
   try {
     // A cancel landing inside the (async) budget check costs no egress: re-check before engaging the provider.
     if (ctx.signal.aborted) {
@@ -919,6 +977,27 @@ async function executeGenerativeMedia(
       );
     }
 
+    // A crash during the call leaves the same non-replayable fence as a text
+    // request. The owner must acknowledge this precise attempt before any I/O.
+    invocation = await ctx.money?.beginUsageInvocation?.({
+      nodeId: node.id,
+      model: primary.model,
+      round: 0,
+      chainAttempt: 1,
+      mediaSubmission: true,
+    });
+    try {
+      if (provider.credentialCurrent?.(key, lifetime) === false)
+        throw new Error('The media account changed.');
+    } catch {
+      disposition = { kind: 'not_invoked', reason: 'credentials' };
+      return failed(
+        'provider_auth',
+        'The provider account changed before media generation.',
+        false,
+      );
+    }
+
     let result: MediaGenResult;
     // **The submission gets the same hard race a chain attempt gets (`CR-21b`).** ADR-0082 §10 named this
     // gap rather than absorbing it: this call is not a poll, so ADR-0045's job deadline does not cover it,
@@ -940,9 +1019,8 @@ async function executeGenerativeMedia(
     const deadline = openGenerativeDeadline(deps, ctx.signal);
     let cleanupFailure: { readonly error: unknown } | undefined;
     try {
-      // From this call onward the provider may have accepted/billed the generation even if its SDK throws or omits
-      // a terminal payload. Preserve the bounded reservation in those uncertain paths; only credential resolution
-      // above is proven pre-egress and may release it.
+      // An owned adapter can still refuse locally after entry (for example after a lazy import).
+      // Once dispatch is possible, keep the estimate even if the transport never returns a payload.
       const submitted = await submitGenerativeMedia(
         provider,
         req,
@@ -950,21 +1028,20 @@ async function executeGenerativeMedia(
         deadline,
         node.id,
         executionRetainer(ctx),
-        () => {
-          egressStarted = true;
-        },
+        submission,
       );
       if (submitted.kind === 'refused') {
-        if (egressStarted) admission?.settleAtReservedEstimate({ nodeId: node.id });
+        if (submission.dispatched) admission?.settleAtReservedEstimate({ nodeId: node.id });
         return submitted.outcome;
       }
       result = submitted.result;
     } catch (err) {
       const retentionFailure = mediaRetentionFailure(err);
       if (retentionFailure !== undefined) throw retentionFailure.error;
-      if (!egressStarted) throw err;
-      admission?.settleAtReservedEstimate({ nodeId: node.id });
-      return mapGenerateMediaError(err, primary);
+      if (!submission.entered) throw err;
+      if (submission.dispatched && isOfficialMediaRefusal(err, primary))
+        disposition = { kind: 'official_refusal', reason: 'pre_content_refusal' };
+      return mapGenerateMediaError(err, primary, submission.dispatched);
     } finally {
       try {
         deadline?.dispose();
@@ -997,22 +1074,67 @@ async function executeGenerativeMedia(
       },
     });
     if (outcome.kind === 'media_job') {
+      if (provider.credentialCurrent !== undefined) {
+        const original = { provider, lifetime };
+        liveMediaReaders.set(outcome.job, (signal, options) =>
+          pollMediaJobThroughDeps(deps, outcome.job, signal, options, original),
+        );
+      }
       retainMediaJobAdmission(outcome.job, admission);
       admission = undefined; // ownership moved to the engine-owned parked-job lifecycle
-    } else if (outcome.kind !== 'completed' && egressStarted) {
+    } else if (outcome.kind !== 'completed' && submission.dispatched) {
       // A malformed/mismatched provider result is still evidence that the provider processed a request. No exact
       // charge is trustworthy, so retain the bounded estimate instead of treating an internal validation failure as
       // a free call.
       admission?.settleAtReservedEstimate({ nodeId: node.id });
     }
+    // Only the durable job handoff or synchronous node completion can close
+    // this receipt. A crash before either event keeps the pending marker.
+    if (outcome.kind === 'media_job' || outcome.kind === 'completed') invocation = undefined;
     return outcome;
   } finally {
     // Pricing/outcome construction can throw after the provider accepted the request. Retain E unless actual
     // settlement already consumed the lease; idempotence also prevents a throwing event sink from double billing.
     // Only proven pre-egress failures refund. An async job's admission was transferred and cleared above.
-    if (egressStarted) admission?.settleAtReservedEstimate({ nodeId: node.id });
+    if (submission.dispatched && disposition?.kind !== 'official_refusal')
+      admission?.settleAtReservedEstimate({ nodeId: node.id });
     else admission?.release();
+    if (invocation !== undefined) {
+      disposition ??= submission.dispatched
+        ? { kind: 'incomplete', evidence: { kind: 'missing', reason: 'interrupted' } }
+        : { kind: 'not_invoked', reason: ctx.signal.aborted ? 'cancelled' : 'preflight_refused' };
+      if (
+        ctx.money?.claimUsage?.(
+          invocation,
+          disposition.kind === 'incomplete' ? 'retired' : 'released',
+        )
+      )
+        ctx.money.usageDisposition?.({
+          nodeId: node.id,
+          model: primary.model,
+          invocation,
+          disposition,
+        });
+    }
   }
+}
+
+function isOfficialMediaRefusal(err: unknown, primary: FallbackPlanEntry): boolean {
+  if (!(err instanceof LlmProviderError) || primary.provider.customEndpoint === true) return false;
+  const { kind, status, usage } = err.llmError;
+  return (
+    (usage === undefined || usage.kind === 'missing') &&
+    ((status === 429 && kind === 'rate_limit') ||
+      (kind === 'auth' && (status === 401 || status === 403)))
+  );
+}
+
+function unknownMediaResult(): NodeOutcome {
+  return failed(
+    'provider_unavailable',
+    'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+    false,
+  );
 }
 
 /**
@@ -1021,7 +1143,11 @@ async function executeGenerativeMedia(
  * `UnsupportedCapabilityError` for a non-image modality / DeepSeek) → `validation` with its secret-free
  * message (never let the engine catch-all flatten it to opaque `internal`); anything else → `turnOutcomeForError`.
  */
-function mapGenerateMediaError(err: unknown, primary: FallbackPlanEntry): NodeOutcome {
+function mapGenerateMediaError(
+  err: unknown,
+  primary: FallbackPlanEntry,
+  dispatched: boolean,
+): NodeOutcome {
   if (err instanceof LlmProviderError) {
     if (err.llmError.kind === 'context_overflow') {
       return failed(
@@ -1030,11 +1156,17 @@ function mapGenerateMediaError(err: unknown, primary: FallbackPlanEntry): NodeOu
         false,
       );
     }
-    return failed(codeForLlmError(err.llmError), err.llmError.message, err.llmError.retryable);
+    // Retry policy cannot prove whether a dispatched media request was processed.
+    // Use the same refusal evidence as text, including official empty 429s.
+    const error = dispatched
+      ? dispatchedFailure(err.llmError, primary.provider.customEndpoint === true)
+      : err.llmError;
+    return failed(codeForLlmError(error), error.message, error.retryable);
   }
   if (err instanceof LlmConfigError) {
     return failed('validation', err.message, false);
   }
+  if (dispatched && err instanceof AgentTurnError) return failed(err.code, err.message, false);
   return turnOutcomeForError(err);
 }
 
@@ -1061,11 +1193,7 @@ function buildGenerativeOutcome(
 ): NodeOutcome {
   const { resolvePrice, onRealizedCost } = costing;
   if (result.jobId !== undefined && result.media !== undefined) {
-    return failed(
-      'internal',
-      `agent node '${node.id}': generateMedia returned BOTH media and jobId (exactly one required)`,
-      false,
-    );
+    return unknownMediaResult();
   }
   if (result.jobId !== undefined) {
     // ASYNC LRO (Sora/Veo, 1.AG Section D, ADR-0045): the provider accepted a minute-scale job and returned an
@@ -1083,21 +1211,13 @@ function buildGenerativeOutcome(
     };
   }
   if (result.media === undefined) {
-    return failed(
-      'internal',
-      `agent node '${node.id}': generateMedia resolved neither media nor jobId`,
-      false,
-    );
+    return unknownMediaResult();
   }
   // Defense-in-depth: the produced media's modality must match what the node requested (and was budgeted for) —
   // a misbehaving adapter returning an audio part for an image request is a validation failure, not a silent
   // mis-billed handle. mediaModalityOf derives the modality from the bare MIME.
   if (mediaModalityOf(result.media.mimeType) !== modality) {
-    return failed(
-      'validation',
-      `agent node '${node.id}': generative model returned ${result.media.mimeType} but the node requested '${modality}'`,
-      false,
-    );
+    return unknownMediaResult();
   }
   // Exactly ONE realized cost:updated (ADR-0045 §5) — derived from the request volume × the per-model media
   // rate (best-effort: an unknown/unrated model degrades to 0, H4). The engine folds it into the run cumulative.
@@ -1154,7 +1274,7 @@ function singleBilledModality(
  * ({@link DEFAULT_MEDIA_UNIT_ESTIMATE}).
  *
  * NOTE: unlike the chat path's {@link buildMediaUnitsEstimate} (which reads `[defaults].media_cost_estimate`),
- * the generative path uses the AUTHOR-DECLARED volume (`count`/`duration_seconds`) directly — the realized fold
+ * the generative path uses the prepared request volume (`count`/`duration_seconds`) directly — the realized fold
  * must reflect the actual requested volume, and the same number gates the pre-egress estimate (no host default).
  */
 export function generativeUnits(modality: MediaBilledModality, node: AgentNode): number {
@@ -1214,22 +1334,14 @@ export function realizedMediaCost(
 }
 
 /** Build the ordered fallback plan: primary (node-over-agent model) + each authored fallback entry. */
-/**
- * The primary chain entry's attempt budget on a workflow node with NO authored `retry:` block — the only case
- * where the chain is the sole retry, because the engine's above-chain loop needs an authored budget to run.
- * Mirrors `SESSION_PRIMARY_MAX_ATTEMPTS` in `agent-session.ts`; ADR-0040 carries the dated amendment.
- */
-const UNAUTHORED_PRIMARY_MAX_ATTEMPTS = 2;
-
 function buildPlanEntries(
   agent: Agent,
   node: AgentNode,
   deps: AgentRunnerDeps,
-): { ok: true; entries: FallbackPlanEntry[] } | { ok: false; code: ErrorCode; message: string } {
-  const primary = deps.resolveProvider(agent.provider);
-  if (primary === undefined) {
-    return { ok: false, code: 'internal', message: `no provider wired for '${agent.provider}'` };
-  }
+):
+  | { ok: true; entries: [FallbackPlanEntry, ...FallbackPlanEntry[]] }
+  | { ok: false; code: ErrorCode; message: string } {
+  const model = node.model ?? agent.model;
   // The primary entry does NOT consume `node.retry`: ADR-0040 (amending ADR-0038) makes `node.retry` the
   // engine's ABOVE-chain node-retry budget (applied around the whole chain), not the primary provider's
   // within-chain same-model retry. A within-chain primary retry, if ever wanted, is a future primary
@@ -1246,26 +1358,7 @@ function buildPlanEntries(
   // "Authored" is `node.retry ?? agent.retry`, matching `Engine#retryConfig` EXACTLY (ADR-0040 A.8). Checking
   // only `node.retry` looked right and was wrong: an AGENT-level `retry:` also gives the engine a budget, so
   // that reading double-counted it. Two e2e tests caught it, which is what they are for.
-  const aboveChainBudgetExists = (node.retry ?? agent.retry) !== undefined;
-  const entries: FallbackPlanEntry[] = [
-    {
-      provider: primary,
-      model: node.model ?? agent.model,
-      maxAttempts: aboveChainBudgetExists ? 1 : UNAUTHORED_PRIMARY_MAX_ATTEMPTS,
-    },
-  ];
-  for (const entry of agent.fallback_chain ?? []) {
-    const provider = deps.resolveProvider(entry.provider);
-    if (provider === undefined) {
-      return {
-        ok: false,
-        code: 'internal',
-        message: `no provider wired for fallback '${entry.provider}'`,
-      };
-    }
-    entries.push({ provider, model: entry.model, maxAttempts: entry.max_attempts });
-  }
-  return { ok: true, entries };
+  return resolveModelPlan(deps, node.id, agent, model, workflowPrimaryAttempts(agent, node));
 }
 
 /** Resolve the node's tool grant: `node.tools` NARROWS `agent.tools` and may never widen it (ADR-0029). */
@@ -1372,6 +1465,7 @@ function buildLlmTools(
 function prepareGenKnobs(
   agent: Agent,
   node: AgentNode,
+  { model, provider }: FallbackPlanEntry,
   deps: AgentRunnerDeps,
 ): {
   readonly fields: { temperature?: number; maxTokens?: number; reasoningEffort?: ReasoningEffort };
@@ -1379,6 +1473,7 @@ function prepareGenKnobs(
 } {
   const temperature = node.temperature ?? agent.temperature;
   const maxTokens = node.max_tokens ?? agent.max_tokens;
+  const withheldByCap = deps.withheldByCap;
   // ADR-0066/0071: send the tier ONLY when the model is on record as ACCEPTING it — not merely as reasoning.
   // `gpt-5.4-pro` reasons and rejects `low`; a boolean capability said `true` and let that straight through.
   // A rejected tier is WITHHELD, never promoted to a neighbour (that would change behaviour and raise spend
@@ -1386,10 +1481,10 @@ function prepareGenKnobs(
   // never carries a field it does not take.
   const gate = gateReasoningEffort(
     agent.reasoning_effort,
-    agent.model,
-    deps.resolveEffortTiers,
-    deps.withheldByCap !== undefined && maxTokens !== undefined
-      ? { maxTokens, withheldByCap: deps.withheldByCap }
+    model,
+    (id) => deps.resolveEffortTiers?.(id, provider),
+    withheldByCap !== undefined && maxTokens !== undefined
+      ? { maxTokens, withheldByCap: (id, tier, limit) => withheldByCap(id, tier, limit, provider) }
       : undefined,
   );
   // …and TELL the host when it withheld. The gate turned a loud 400 into a quiet no-op, and a quiet no-op on a
@@ -1398,7 +1493,7 @@ function prepareGenKnobs(
   // tier this node's `max_tokens` withholds (review M6) — is the same silent no-op and rides the same channel.
   const notify = (): void => {
     if (gate.kind === 'rejected' || gate.kind === 'uncontrollable' || gate.kind === 'capped') {
-      deps.onEffortWithheld?.(gate, agent.model);
+      deps.onEffortWithheld?.(gate, model, provider.id);
     }
   };
   const reasoningEffort = effortToSend(gate);
@@ -1443,12 +1538,13 @@ async function submitGenerativeMedia(
   deadline: DeadlineScope | undefined,
   nodeId: string,
   retainWork: import('@relavium/llm').FallbackChainOptions['retainWork'],
-  onInvoke: () => void,
+  submission: { entered: boolean; dispatched: boolean },
 ): Promise<{ kind: 'ok'; result: MediaGenResult } | { kind: 'refused'; outcome: NodeOutcome }> {
-  if (provider.generateMedia === undefined) {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Compare exact method identity, then invoke with its receiver.
+  const generateMedia = provider.generateMedia;
+  if (generateMedia === undefined) {
     throw new Error('generateMedia is absent — the caller checks this before reaching here');
   }
-  const generateMedia = provider.generateMedia.bind(provider);
   const retain = <T>(factory: () => Promise<T>): Promise<T> => {
     if (retainWork === undefined) return factory();
     let factoryFailure: { readonly error: unknown } | undefined;
@@ -1469,6 +1565,7 @@ async function submitGenerativeMedia(
   let invocation: ProviderInvocationWork | undefined;
   let primaryFailure = false;
   let stopped: { readonly error: Error; readonly outcome: NodeOutcome } | undefined;
+  let closed = false;
   const invoke = (): Promise<MediaGenResult> => {
     invocation =
       retainWork === undefined
@@ -1493,10 +1590,11 @@ async function submitGenerativeMedia(
       };
       throw stopped.error;
     }
-    onInvoke();
-    return invocation === undefined
-      ? generateMedia(request, key)
-      : generateMedia(request, key, invocation);
+    submission.entered = true;
+    return invokeMediaWithDispatch(provider, generateMedia, request, key, invocation, () => {
+      if (closed || submission.dispatched) throw new Error('media submission is no longer open');
+      submission.dispatched = true;
+    });
   };
   const captureResult = (
     result: MediaGenResult,
@@ -1506,7 +1604,7 @@ async function submitGenerativeMedia(
     primaryFailure = true;
     return {
       kind: 'refused',
-      outcome: failed('internal', 'generateMedia returned an invalid media/job result', false),
+      outcome: unknownMediaResult(),
     };
   };
   try {
@@ -1530,8 +1628,11 @@ async function submitGenerativeMedia(
             )
           : failed(
               'provider_unavailable',
-              `agent node '${nodeId}': the provider did not respond within the ${String(MEDIA_GEN_SUBMIT_TIMEOUT_MS)}ms media-submission deadline`,
-              true,
+              `agent node '${nodeId}': the provider did not respond within the ${String(MEDIA_GEN_SUBMIT_TIMEOUT_MS)}ms media-submission deadline` +
+                (submission.dispatched
+                  ? '. The provider may have processed the request. Check usage before sending again.'
+                  : ''),
+              !submission.dispatched,
             ),
     };
   } catch (error) {
@@ -1540,6 +1641,7 @@ async function submitGenerativeMedia(
       return { kind: 'refused', outcome: stopped.outcome };
     throw captureProviderFailure(error);
   } finally {
+    closed = true;
     retireProviderInvocation(invocation, primaryFailure);
   }
 }

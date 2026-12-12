@@ -55,6 +55,45 @@ export async function assertInstalledWorkflows(context) {
     );
     return result;
   };
+  checkpoint('model-preferences');
+  // Assert both process channels and the exit together, with no keyring or network.
+  const modelHome = join(root, 'model-preference-home');
+  mkdirSync(modelHome);
+  for (const [args, exit, expected] of [
+    [['favorite', 'not-qualified'], 2, { reason: 'invalid_invocation' }],
+    [['favorite', 'openai/gpt-5.4-mini'], 0, { favorite: true }],
+    [['favorite', 'openai/gpt-5.4-mini', '--remove'], 0, { favorite: false }],
+    [['alias', 'openai/gpt-5.4-mini', 'work'], 0, { alias: 'work' }],
+    [['alias', 'openai/other', 'work'], 2, { reason: 'alias_in_use' }],
+    [
+      ['add', 'unknown-fixture/model', '--context-tokens', '1000', '--max-output-tokens', '100'],
+      2,
+      { reason: 'provider_not_found' },
+    ],
+  ]) {
+    const before = calls().length;
+    context.workflowCheckpoint?.(stage, undefined, 'invoke');
+    const result = await invoke(cli(['models', ...args, '--json']), {
+      cwd: modelHome,
+      env: environment(modelHome),
+    });
+    context.workflowCheckpoint?.(stage, result.code, 'exit');
+    assertExit(result, exit);
+    context.workflowCheckpoint?.(stage, result.code, 'guard');
+    assert.equal(result.stderr, '');
+    assert.equal(result.stdout.trimEnd().split('\n').length, 1);
+    const record = JSON.parse(result.stdout);
+    assert.equal(record.schemaVersion, 1);
+    assert.equal(record.action, 'models ' + args[0]);
+    assert.equal(record.status, exit === 0 ? 'ok' : 'refused');
+    for (const [field, value] of Object.entries(expected)) assert.equal(record[field], value);
+    assert.equal(
+      calls()
+        .slice(before)
+        .some((call) => call.denied || call.operation === 'sdk-fetch'),
+      false,
+    );
+  }
   const dbPath = join(home, '.relavium/history.db');
   const query = (sql, ...params) => {
     const db = new Database(dbPath, { readonly: true, fileMustExist: true });
@@ -408,7 +447,14 @@ export async function assertInstalledWorkflows(context) {
     );
     checkpoint('native-observations');
     const observed = calls().slice(nativeCallsBefore);
-    assert.equal(observed.filter((call) => call.operation === 'keyring.Entry').length, 3);
+    // One preflight plus resolution and a dispatch-time custody check on both sends.
+    const attempts = observed.filter((call) => call.operation === 'keyring.Entry');
+    assert.equal(attempts.length, 5);
+    for (const attempt of attempts)
+      assert.deepEqual(
+        [attempt.service, attempt.account, attempt.denied],
+        ['relavium', 'openai:default', true],
+      );
     assert.equal(
       observed.filter((call) => call.denied && call.operation !== 'keyring.Entry').length,
       0,

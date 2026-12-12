@@ -110,6 +110,7 @@ interface HomeViewProps {
   readonly status?: HomeStatusFacts | undefined;
   /** Cached key availability, sampled by the host on opening and changes. */
   readonly keyless?: boolean;
+  readonly modelSetupRequired?: boolean | undefined;
   readonly noticePage?: number;
   /** The interrupt keymap is armed (ADR-0115 §1): a second `Ctrl+C` exits the Home, and the hint says so. */
   readonly interruptArmed?: boolean | undefined;
@@ -204,6 +205,8 @@ const KEYLESS_SETUP_LINE_ENTER_TAKEN = 'No provider key yet · /providers connec
  * else the facts of the next chat when the controller holds them, else nothing.
  */
 function landingStatusOf(view: HomeViewProps, enterIsTaken: boolean): LandingStatus {
+  if (view.modelSetupRequired === true)
+    return { kind: 'keyless', line: 'Provider configured · Choose a chat model · /models' };
   if (view.keyless === true)
     return {
       kind: 'keyless',
@@ -376,6 +379,7 @@ function landingHintOf(input: PageInput, editor: EditorState): HintRow {
       interruptArmed: view.interruptArmed === true,
       draft: editor,
       keyless: view.keyless === true,
+      modelSetupRequired: view.modelSetupRequired,
       runCanBeShown: input.runCanBeShown,
       counts: input.counts,
       urgent: urgentOf(input),
@@ -559,6 +563,7 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
             row: cue,
             draft: view.editor,
             keyless: view.keyless === true,
+            modelSetupRequired: view.modelSetupRequired,
             runCanBeShown: input.runCanBeShown,
             hasRows: stripRows(parked, view.snapshot).length > 0,
             columns: homeContentColumns(cols),

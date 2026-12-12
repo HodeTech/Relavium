@@ -34,6 +34,7 @@ interface AuthoredOption extends OptionDescriptor {
   /** Internal projections only; neither field is serialized in CLI discovery. */
   readonly compatibility?: boolean;
   readonly model?: boolean;
+  readonly modelRequired?: boolean;
 }
 export interface CommandDescriptor {
   readonly path: readonly string[];
@@ -79,6 +80,62 @@ function freezeData<T>(value: T): T {
   }
   return value;
 }
+
+const PROVIDER_ROUTE_OPTION: AuthoredOption = {
+  binding: 'route',
+  spellings: ['--route'],
+  deprecatedSpellings: [],
+  arity: 'required',
+  type: 'string',
+  repetition: 'single',
+  negated: false,
+  required: false,
+  description: 'declared route of the imported provider (defaults to default)',
+  conflicts: [],
+  placeholder: 'id',
+};
+const PROVIDER_BINDING_POLICY_OPTION: AuthoredOption = {
+  binding: 'bindingPolicy',
+  spellings: ['--binding-policy'],
+  deprecatedSpellings: [],
+  arity: 'required',
+  type: 'string',
+  repetition: 'single',
+  negated: false,
+  required: false,
+  description: 'private operator-owned TOML route policy',
+  conflicts: [],
+  placeholder: 'file',
+};
+
+const PORTABLE_PROVIDER_OUTPUT_OPTIONS: readonly AuthoredOption[] = [
+  {
+    binding: 'format',
+    spellings: ['--format'],
+    deprecatedSpellings: [],
+    arity: 'required',
+    type: 'string',
+    repetition: 'single',
+    negated: false,
+    required: false,
+    description: 'definition format (toml or yaml)',
+    conflicts: [],
+    placeholder: 'format',
+  },
+  {
+    binding: 'output',
+    spellings: ['--output'],
+    deprecatedSpellings: [],
+    arity: 'required',
+    type: 'string',
+    repetition: 'single',
+    negated: false,
+    required: false,
+    description: 'new file to write (otherwise stdout)',
+    conflicts: [],
+    placeholder: 'file',
+  },
+];
 
 const CHAT_INSTRUCTION_OPTIONS: readonly AuthoredOption[] = [
   {
@@ -129,6 +186,238 @@ function managedOption(
     conflicts: [],
     model: false,
   };
+}
+
+export const MCP_REGISTRATION_ACTIONS = [
+  {
+    action: 'list',
+    label: 'List MCP registrations',
+    effect: 'read',
+    description: 'Read local MCP registrations.',
+  },
+  {
+    action: 'add',
+    label: 'Add MCP registration',
+    effect: 'write',
+    description: 'Preview and save an operator MCP registration.',
+  },
+  {
+    action: 'edit',
+    label: 'Edit MCP registration',
+    effect: 'write',
+    description: 'Preview and edit an operator MCP registration.',
+  },
+  {
+    action: 'enable',
+    label: 'Enable MCP registration',
+    effect: 'write',
+    description: 'Enable an operator registration for a new review.',
+  },
+  {
+    action: 'disable',
+    label: 'Disable MCP registration',
+    effect: 'destructive',
+    description: 'Suspend an operator registration.',
+  },
+  {
+    action: 'remove',
+    label: 'Remove MCP registration',
+    effect: 'destructive',
+    description: 'Remove an operator registration.',
+  },
+] as const;
+
+export type McpRegistrationAction = (typeof MCP_REGISTRATION_ACTIONS)[number]['action'];
+export const MCP_SECRET_ACTIONS = ['set-secret', 'remove-secret'] as const;
+export type McpSecretAction = (typeof MCP_SECRET_ACTIONS)[number];
+export const MCP_ATTACHMENT_ACTIONS = ['attach', 'detach'] as const;
+export type McpAttachmentAction = (typeof MCP_ATTACHMENT_ACTIONS)[number];
+
+function managedFlag(binding: string, spelling: string, description: string): AuthoredOption {
+  return {
+    binding,
+    spellings: [spelling],
+    deprecatedSpellings: [],
+    arity: 'none',
+    type: 'boolean',
+    repetition: 'single',
+    negated: false,
+    required: false,
+    description,
+    conflicts: [],
+    model: false,
+  };
+}
+
+const MCP_MUTATION_OPTIONS = [
+  managedOption(
+    'ifRevision',
+    '--if-revision',
+    'revision',
+    'publish only against this operator file revision',
+  ),
+  managedFlag('dryRun', '--dry-run', 'show a safe preview without writing'),
+];
+
+const MCP_CONNECTION_OPTIONS: readonly AuthoredOption[] = [
+  managedOption('transport', '--transport', 'transport', 'stdio, http, sse or websocket'),
+  managedOption('command', '--command', 'path', 'stdio executable'),
+  { ...managedOption('arg', '--arg', 'value', 'stdio argument'), repetition: 'repeatable' },
+  {
+    ...managedOption(
+      'envSecret',
+      '--env-secret',
+      'variable=name',
+      'reference a named stdio secret',
+    ),
+    repetition: 'repeatable',
+  },
+  managedOption('url', '--url', 'https://host/path', 'network endpoint'),
+  managedOption('bearerSecret', '--bearer-secret', 'name', 'reference a named HTTPS credential'),
+  managedOption('connectTimeoutMs', '--connect-timeout-ms', 'ms', 'bounded connection deadline'),
+  managedFlag(
+    'allowLocalEndpoint',
+    '--allow-local-endpoint',
+    'allow the supported unauthenticated local endpoint',
+  ),
+];
+
+export const CATALOG_COMMANDS = [
+  {
+    action: 'status',
+    label: 'Catalog status',
+    effect: 'read',
+    description: 'Show the current local catalog and signing state.',
+  },
+  {
+    action: 'verify',
+    label: 'Verify catalog',
+    effect: 'read',
+    description: 'Verify the installed catalog and its current trust.',
+  },
+  {
+    action: 'update',
+    label: 'Update catalog',
+    effect: 'write',
+    description: 'Verify and install a signed catalog from the configured publisher.',
+  },
+  {
+    action: 'import',
+    label: 'Import catalog',
+    effect: 'write',
+    description: 'Install a portable signed catalog without network access.',
+    argument: 'file',
+    required: true,
+  },
+  {
+    action: 'export',
+    label: 'Export catalog',
+    effect: 'write',
+    description: 'Export the verified local catalog as a portable signed package.',
+    argument: 'file',
+    required: true,
+  },
+  {
+    action: 'pin',
+    label: 'Pin catalog',
+    effect: 'write',
+    description: 'Pin a locally verified catalog by manifest digest.',
+    argument: 'generation',
+    required: true,
+  },
+  {
+    action: 'unpin',
+    label: 'Unpin catalog',
+    effect: 'write',
+    description: 'Clear the explicit local catalog pin.',
+  },
+  {
+    action: 'diff',
+    label: 'Catalog changes',
+    effect: 'read',
+    description: 'Show published changes for a local generation.',
+    argument: 'generation',
+    required: false,
+  },
+] as const;
+export type CatalogOperation = (typeof CATALOG_COMMANDS)[number]['action'];
+
+export const MODEL_PREFERENCE_COMMANDS = [
+  { action: 'alias', description: 'Set or clear the local label of a model.' },
+  { action: 'favorite', description: 'Add or remove a model from Favorites.' },
+  { action: 'hide', description: 'Hide a model from the default picker view.' },
+  { action: 'show', description: 'Restore a hidden model to the picker.' },
+  {
+    action: 'default',
+    description:
+      'Choose a default model. Use inherit --scope project to remove the project override.',
+  },
+] as const;
+
+export const PROVIDER_LIFECYCLE_COMMANDS = [
+  { action: 'enable', state: 'enabled', label: 'Enable a reviewed provider' },
+  { action: 'disable', state: 'disabled', label: 'Disable a provider' },
+  { action: 'remove', state: 'removed', label: 'Remove a provider' },
+] as const;
+export type ProviderLifecycleOperation = (typeof PROVIDER_LIFECYCLE_COMMANDS)[number];
+
+function modelPreferenceDescriptors(): readonly CommandDescriptor[] {
+  return MODEL_PREFERENCE_COMMANDS.map(
+    ({ action, description }, index): CommandDescriptor => ({
+      path: ['models', action],
+      label: description,
+      description,
+      effect: 'write',
+      availability: 'implemented',
+      aliases: [],
+      positionals: [
+        {
+          name: 'model',
+          binding: 'model',
+          type: 'string',
+          required: true,
+          variadic: false,
+          description: 'exact provider/model reference',
+        },
+        ...(action === 'alias'
+          ? [
+              {
+                name: 'alias',
+                binding: 'alias',
+                type: 'string' as const,
+                required: true,
+                variadic: false,
+                description: 'local label, or an empty string to clear',
+              },
+            ]
+          : []),
+      ],
+      options: [
+        managedOption('route', '--route', 'id', 'an exact declared custom route'),
+        ...(action === 'default'
+          ? [managedOption('scope', '--scope', 'user|project', 'default scope')]
+          : []),
+        ...(action === 'favorite'
+          ? [
+              {
+                binding: 'remove',
+                spellings: ['--remove'],
+                deprecatedSpellings: [],
+                arity: 'none' as const,
+                type: 'boolean' as const,
+                repetition: 'single' as const,
+                negated: false,
+                required: false,
+                description: 'remove from Favorites',
+                conflicts: [],
+              },
+            ]
+          : []),
+      ],
+      executorId: 'models.' + action,
+      legacyModelOrder: 36 + CATALOG_COMMANDS.length + index,
+    }),
+  );
 }
 
 /** Single authored authority. Future canonical aliases/options are staged until Step 10 integration. */
@@ -241,7 +530,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'select a model for this fresh built-in chat',
+        description: 'select a model by exact ID or provider/model',
         conflicts: ['agent', 'continue'],
         placeholder: 'id',
         model: false,
@@ -256,6 +545,20 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         negated: false,
         required: false,
         description: 'select the provider for this fresh built-in chat',
+        conflicts: ['agent', 'continue'],
+        placeholder: 'id',
+        model: false,
+      },
+      {
+        binding: 'route',
+        spellings: ['--route'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        description: 'choose an approved custom route for --provider and --model',
         conflicts: ['agent', 'continue'],
         placeholder: 'id',
         model: false,
@@ -820,7 +1123,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['models'],
     label: 'List models',
-    description: 'List the cached model catalog (refreshes on first run if empty).',
+    description: 'List the local model catalog. Run models refresh to check connected lists.',
     effect: 'read',
     availability: 'implemented',
     aliases: [],
@@ -829,11 +1132,112 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     executorId: 'models',
     legacyModelOrder: 15,
   },
+  ...modelPreferenceDescriptors(),
+  {
+    path: ['models', 'add'],
+    label: 'Add a model',
+    description: 'Declare an exact chat model on an imported provider route.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'model',
+        binding: 'model',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'exact provider/model reference',
+      },
+    ],
+    options: [
+      managedFlag('streaming', '--streaming', 'declare verified streaming chat support'),
+      managedFlag(
+        'localExecution',
+        '--local-execution',
+        'confirm this model runs on device without upstream charges',
+      ),
+      managedOption('route', '--route', 'id', 'an exact declared custom route'),
+      {
+        ...managedOption(
+          'contextTokens',
+          '--context-tokens',
+          'tokens',
+          'verified model context limit',
+        ),
+        required: true,
+        model: true,
+      },
+      {
+        ...managedOption(
+          'maxOutputTokens',
+          '--max-output-tokens',
+          'tokens',
+          'verified model output limit',
+        ),
+        required: true,
+        model: true,
+      },
+    ],
+    executorId: 'models.add',
+    legacyModelOrder:
+      36 +
+      CATALOG_COMMANDS.length +
+      MODEL_PREFERENCE_COMMANDS.length +
+      PROVIDER_LIFECYCLE_COMMANDS.length,
+  },
+  {
+    path: ['models', 'explain'],
+    label: 'Inspect model',
+    description: 'Inspect an exact provider and model in the local catalog or an imported draft.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'model',
+        binding: 'model',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'provider/model, or the exact upstream ID with --provider',
+      },
+    ],
+    options: [
+      {
+        binding: 'provider',
+        spellings: ['--provider'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        placeholder: 'id',
+        description: 'use the model argument as the upstream ID for this provider',
+        conflicts: [],
+      },
+      {
+        binding: 'route',
+        spellings: ['--route'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        placeholder: 'id',
+        description: 'select a route when the draft lists the model on several routes',
+        conflicts: [],
+      },
+    ],
+    executorId: 'models.explain',
+    legacyModelOrder: 33,
+  },
   {
     path: ['models', 'refresh'],
     label: 'Refresh models',
-    description:
-      "Re-fetch what we know about models: each connected provider's live list, and the models.dev catalog.",
+    description: 'Check connected model lists and refresh built-in model metadata.',
     effect: 'write',
     availability: 'implemented',
     aliases: [],
@@ -860,7 +1264,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'metadata only — prices, ceilings and reasoning tiers from models.dev',
+        description: 'built-in model metadata only. Use catalog update for the signed catalog.',
         conflicts: [],
       },
     ],
@@ -899,6 +1303,26 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         conflicts: [],
         placeholder: 'slug',
       },
+      managedOption('route', '--route', 'id', 'declared route of the imported provider'),
+      managedOption(
+        'bindingPolicy',
+        '--binding-policy',
+        'file',
+        'private operator-owned TOML route policy',
+      ),
+      managedOption(
+        'rateFile',
+        '--rate-file',
+        'file',
+        'dated rate schedule for an exact approved route',
+      ),
+      managedFlag('dryRun', '--dry-run', 'preview an approved route price change without saving'),
+      managedOption(
+        'ifRevision',
+        '--if-revision',
+        'revision',
+        'require the previewed route price revision (zero if absent)',
+      ),
       {
         binding: 'input',
         spellings: ['--input-price'],
@@ -997,6 +1421,275 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     legacyModelOrder: 17,
   },
   {
+    path: ['mcp'],
+    label: 'MCP',
+    description: 'Manage Model Context Protocol registrations and access.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [],
+    options: [],
+  },
+  ...MCP_REGISTRATION_ACTIONS.map(
+    (command, index): CommandDescriptor => ({
+      path: ['mcp', command.action],
+      label: command.label,
+      description: command.description,
+      effect: command.effect,
+      availability: 'implemented',
+      aliases: [],
+      positionals:
+        command.action === 'list'
+          ? []
+          : [
+              {
+                name: 'name',
+                binding: 'name',
+                type: 'string',
+                required: true,
+                variadic: false,
+                description: 'registered MCP server name',
+              },
+            ],
+      options:
+        command.action === 'list'
+          ? [managedOption('offset', '--offset', 'offset', 'start at the reported MCP page offset')]
+          : [
+              ...MCP_MUTATION_OPTIONS.map((option) => ({
+                ...option,
+                model: true,
+                modelRequired: option.binding === 'ifRevision',
+              })),
+              ...(command.action === 'add' || command.action === 'edit'
+                ? MCP_CONNECTION_OPTIONS
+                : []),
+              ...(command.action === 'edit'
+                ? [
+                    {
+                      ...managedOption(
+                        'clear',
+                        '--clear',
+                        'field',
+                        'clear an optional connection field',
+                      ),
+                      repetition: 'repeatable' as const,
+                    },
+                  ]
+                : []),
+              ...(command.action === 'remove'
+                ? [
+                    {
+                      ...managedFlag('force', '--force', 'confirm removal in non-TTY use'),
+                      model: true,
+                      modelRequired: true,
+                    },
+                  ]
+                : []),
+            ],
+      executorId: 'mcp.' + command.action,
+      legacyModelOrder:
+        36 +
+        CATALOG_COMMANDS.length +
+        MODEL_PREFERENCE_COMMANDS.length +
+        PROVIDER_LIFECYCLE_COMMANDS.length +
+        1 +
+        index,
+    }),
+  ),
+  {
+    path: ['mcp', 'test'],
+    label: 'Test MCP connection',
+    description: 'Connect once and discover MCP tools without running them.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'name',
+        binding: 'name',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'registered MCP server name',
+      },
+    ],
+    options: [
+      {
+        ...managedOption(
+          'allowMcpStdio',
+          '--allow-mcp-stdio',
+          'digest',
+          'approve the exact local program for this test',
+        ),
+        repetition: 'repeatable',
+      },
+    ],
+    executorId: 'mcp.test',
+    legacyModelOrder:
+      37 +
+      CATALOG_COMMANDS.length +
+      MODEL_PREFERENCE_COMMANDS.length +
+      PROVIDER_LIFECYCLE_COMMANDS.length +
+      MCP_REGISTRATION_ACTIONS.length,
+  },
+  ...MCP_SECRET_ACTIONS.map(
+    (action, index): CommandDescriptor => ({
+      path: ['mcp', action],
+      label: action === 'set-secret' ? 'Store MCP credential' : 'Remove MCP credential',
+      description:
+        action === 'set-secret'
+          ? 'Store an MCP secret using masked input or bounded stdin.'
+          : 'Withdraw and remove a stored MCP credential.',
+      effect: action === 'set-secret' ? 'write' : 'destructive',
+      availability: 'implemented',
+      aliases: [],
+      positionals: [
+        {
+          name: 'name',
+          binding: 'name',
+          type: 'string',
+          required: true,
+          variadic: false,
+          description: 'MCP secret reference name',
+        },
+      ],
+      options: [
+        managedOption('server', '--server', 'name', 'address a registered HTTPS server'),
+        managedOption(
+          'ifRevision',
+          '--if-revision',
+          'revision',
+          'compare the current credential revision',
+        ),
+        ...(action === 'remove-secret'
+          ? [
+              managedOption(
+                'scope',
+                '--scope',
+                'source',
+                'address operator, workspace, or project custody',
+              ),
+              managedFlag('force', '--force', 'confirm credential removal in non-TTY use'),
+            ]
+          : [
+              managedOption(
+                'sseContinuationPath',
+                '--sse-continuation-path',
+                'path',
+                'review an exact same-origin SSE continuation path',
+              ),
+            ]),
+      ],
+      executorId: 'mcp.' + action,
+      legacyModelOrder:
+        38 +
+        CATALOG_COMMANDS.length +
+        MODEL_PREFERENCE_COMMANDS.length +
+        PROVIDER_LIFECYCLE_COMMANDS.length +
+        MCP_REGISTRATION_ACTIONS.length +
+        index,
+    }),
+  ),
+  ...MCP_ATTACHMENT_ACTIONS.map(
+    (action, index): CommandDescriptor => ({
+      path: ['mcp', action],
+      label: action === 'attach' ? 'Attach MCP tools' : 'Detach MCP tools',
+      description:
+        action === 'attach'
+          ? 'Review an exact tool selection for the built-in chat agent.'
+          : 'Withdraw an existing scoped MCP attachment.',
+      effect: action === 'attach' ? 'write' : 'destructive',
+      availability: 'implemented',
+      aliases: [],
+      positionals: [
+        {
+          name: 'name',
+          binding: 'name',
+          type: 'string',
+          required: true,
+          variadic: false,
+          description: 'registered MCP server name',
+        },
+      ],
+      options: [
+        managedOption('scope', '--scope', 'scope', 'choose operator or project scope'),
+        ...(action === 'attach'
+          ? [
+              {
+                ...managedOption('tool', '--tool', 'id', 'choose one exact tool ID'),
+                repetition: 'repeatable' as const,
+              },
+              {
+                ...managedOption(
+                  'allowMcpStdio',
+                  '--allow-mcp-stdio',
+                  'digest',
+                  'approve the exact stdio program for this invocation',
+                ),
+                repetition: 'repeatable' as const,
+              },
+            ]
+          : [
+              managedOption(
+                'ifRevision',
+                '--if-revision',
+                'revision',
+                'compare the current attachment revision',
+              ),
+              managedFlag('force', '--force', 'confirm attachment withdrawal in non-TTY use'),
+            ]),
+      ],
+      executorId: 'mcp.' + action,
+      legacyModelOrder:
+        38 +
+        CATALOG_COMMANDS.length +
+        MODEL_PREFERENCE_COMMANDS.length +
+        PROVIDER_LIFECYCLE_COMMANDS.length +
+        MCP_REGISTRATION_ACTIONS.length +
+        MCP_SECRET_ACTIONS.length +
+        index,
+    }),
+  ),
+  {
+    path: ['catalog'],
+    label: 'Catalog',
+    description: 'Inspect and manage the local signed model catalog.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [],
+    options: [],
+  },
+  ...CATALOG_COMMANDS.map(
+    (command, index): CommandDescriptor => ({
+      path: ['catalog', command.action],
+      label: command.label,
+      description: command.description,
+      effect: command.effect,
+      availability: 'implemented',
+      aliases: [],
+      positionals:
+        'argument' in command
+          ? [
+              {
+                name: command.argument,
+                binding: command.argument,
+                type: 'string',
+                required: command.required,
+                variadic: false,
+                description:
+                  command.argument === 'file'
+                    ? 'portable signed catalog file'
+                    : 'full manifest digest',
+              },
+            ]
+          : [],
+      options: [],
+      executorId: 'catalog.' + command.action,
+      legacyModelOrder: 36 + index,
+    }),
+  ),
+  {
     path: ['provider'],
     label: 'Provider',
     description: 'Manage providers and API keys in the OS keychain.',
@@ -1006,11 +1699,76 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     positionals: [],
     options: [],
   },
+  ...PROVIDER_LIFECYCLE_COMMANDS.map(
+    (operation, index): CommandDescriptor => ({
+      path: ['provider', operation.action],
+      label: operation.label,
+      description: operation.label + '.',
+      effect: operation.action === 'enable' ? 'write' : 'destructive',
+      availability: 'implemented',
+      aliases: [],
+      positionals: [
+        {
+          name: 'provider',
+          binding: 'provider',
+          type: 'string',
+          required: true,
+          variadic: false,
+          description: 'exact imported provider ID',
+        },
+      ],
+      options:
+        operation.action === 'enable'
+          ? []
+          : [
+              {
+                binding: 'force',
+                spellings: ['--force'],
+                deprecatedSpellings: [],
+                arity: 'none',
+                type: 'boolean',
+                negated: false,
+                required: false,
+                repetition: 'single',
+                description: 'confirm the connection change in an unattended command',
+                conflicts: [],
+              },
+            ],
+      executorId: 'provider.' + operation.action,
+      legacyModelOrder: 36 + CATALOG_COMMANDS.length + MODEL_PREFERENCE_COMMANDS.length + index,
+    }),
+  ),
+  {
+    path: ['provider', 'checks'],
+    label: 'Provider checks',
+    description: 'Read local model check history without contacting providers.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [],
+    options: [
+      managedOption(
+        'page',
+        '--page',
+        'number',
+        'page of 50 checks, starting at 1 with uncertain outcomes first',
+      ),
+    ],
+    executorId: 'provider.checks',
+    legacyModelOrder:
+      38 +
+      CATALOG_COMMANDS.length +
+      MODEL_PREFERENCE_COMMANDS.length +
+      PROVIDER_LIFECYCLE_COMMANDS.length +
+      MCP_REGISTRATION_ACTIONS.length +
+      MCP_SECRET_ACTIONS.length +
+      MCP_ATTACHMENT_ACTIONS.length,
+  },
   {
     path: ['provider', 'list'],
     label: 'List providers',
-    description: 'List registered providers and whether a key is set.',
-    effect: 'read',
+    description: 'List providers locally. Authorized verification can send paid requests.',
+    effect: 'write',
     availability: 'implemented',
     aliases: [],
     positionals: [],
@@ -1024,9 +1782,15 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'additionally run a live key-verification probe per provider',
+        description: 'preview potentially paid tests on registered provider models',
         conflicts: [],
       },
+      managedOption(
+        'authorizeChecks',
+        '--authorize-checks',
+        'scope',
+        'run the exact paid batch previewed by --verify',
+      ),
     ],
     executorId: 'provider.list',
     legacyModelOrder: 18,
@@ -1049,6 +1813,20 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
       },
     ],
     options: [
+      {
+        ...managedOption('protocol', '--protocol', 'protocol', 'required with a custom base URL'),
+        model: true,
+      },
+      {
+        ...managedOption(
+          'authMode',
+          '--auth-mode',
+          'mode',
+          'authentication header mode for a custom provider',
+        ),
+        model: true,
+      },
+
       {
         binding: 'baseUrl',
         spellings: ['--base-url'],
@@ -1096,7 +1874,10 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         description: 'provider name (e.g. anthropic)',
       },
     ],
-    options: [],
+    options: [
+      { ...PROVIDER_ROUTE_OPTION, model: false },
+      { ...PROVIDER_BINDING_POLICY_OPTION, model: false },
+    ],
     executorId: 'provider.set-key',
     legacyModelOrder: 20,
   },
@@ -1127,9 +1908,23 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'remove the key without an interactive confirmation',
+        description: 'skip removal confirmation for an imported custom route',
         conflicts: [],
-        compatibility: false,
+        model: false,
+      },
+      { ...PROVIDER_ROUTE_OPTION, model: false },
+      {
+        binding: 'ifDraft',
+        spellings: ['--if-draft'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        description: 'refuse removal unless the custom draft matches this saved version',
+        conflicts: [],
+        placeholder: 'revision:sha256',
         model: false,
       },
     ],
@@ -1139,8 +1934,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['provider', 'test'],
     label: 'Test provider key',
-    description: 'Verify a provider key with a minimal live request.',
-    effect: 'read',
+    description: 'Test a connection live. A text check may incur charges.',
+    effect: 'write',
     availability: 'implemented',
     aliases: [],
     positionals: [
@@ -1154,6 +1949,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
       },
     ],
     options: [
+      { ...PROVIDER_ROUTE_OPTION, model: false },
+      { ...PROVIDER_BINDING_POLICY_OPTION, model: false },
       {
         binding: 'model',
         spellings: ['--model'],
@@ -1163,13 +1960,232 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'model to test with (defaults to a cheap known model)',
+        description: 'model for one potentially paid text check (defaults to the starter)',
         conflicts: [],
         placeholder: 'id',
       },
     ],
     executorId: 'provider.test',
     legacyModelOrder: 23,
+  },
+  {
+    path: ['provider', 'refresh'],
+    label: 'Refresh provider models',
+    description: 'Refresh model availability for one approved custom provider route.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'name',
+        binding: 'name',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'imported provider ID',
+      },
+    ],
+    options: [
+      { ...PROVIDER_ROUTE_OPTION, model: false },
+      { ...PROVIDER_BINDING_POLICY_OPTION, model: false },
+    ],
+    executorId: 'provider.refresh',
+    legacyModelOrder: 34,
+  },
+  {
+    path: ['provider', 'probe'],
+    label: 'Probe provider model',
+    description: 'Send a potentially paid synthetic request on an approved model route.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'name',
+        binding: 'name',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'imported provider ID',
+      },
+    ],
+    options: [
+      { ...PROVIDER_ROUTE_OPTION, model: false },
+      { ...PROVIDER_BINDING_POLICY_OPTION, model: false },
+      {
+        binding: 'model',
+        spellings: ['--model'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: true,
+        description: 'exact model ID on the reviewed route',
+        conflicts: [],
+        placeholder: 'id',
+      },
+    ],
+    executorId: 'provider.probe',
+    legacyModelOrder: 35,
+  },
+  {
+    path: ['provider', 'validate'],
+    label: 'Validate provider definition',
+    description: 'Check a TOML or YAML provider definition offline.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'file',
+        binding: 'file',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'path to the provider definition',
+      },
+    ],
+    options: [],
+    executorId: 'provider.validate',
+    legacyModelOrder: 27,
+  },
+  {
+    path: ['provider', 'import'],
+    label: 'Import provider draft',
+    description: 'Save a TOML or YAML provider definition as an inactive draft.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'file',
+        binding: 'file',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'path to the provider definition',
+      },
+    ],
+    options: [
+      {
+        binding: 'replace',
+        spellings: ['--replace'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        placeholder: 'revision:sha256',
+        description: 'replace only the exact saved draft revision shown by provider explain',
+        conflicts: [],
+        model: false,
+      },
+    ],
+    executorId: 'provider.import',
+    legacyModelOrder: 28,
+  },
+  {
+    path: ['provider', 'explain'],
+    label: 'Inspect provider draft',
+    description: 'Show the status and identity of an imported provider draft.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'id',
+        binding: 'id',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'provider ID',
+      },
+    ],
+    options: [
+      {
+        binding: 'route',
+        spellings: ['--route'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        description: 'route ID to inspect (defaults to default)',
+        conflicts: [],
+        placeholder: 'id',
+      },
+    ],
+    executorId: 'provider.explain',
+    legacyModelOrder: 29,
+  },
+  {
+    path: ['provider', 'init'],
+    label: 'Scaffold provider definition',
+    description: 'Generate an editable TOML or YAML provider definition.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'id',
+        binding: 'id',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'custom provider ID',
+      },
+    ],
+    options: PORTABLE_PROVIDER_OUTPUT_OPTIONS,
+    executorId: 'provider.init',
+    legacyModelOrder: 30,
+  },
+  {
+    path: ['provider', 'export'],
+    label: 'Export provider draft',
+    description: 'Export the portable definition of an imported provider draft.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'id',
+        binding: 'id',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'provider ID',
+      },
+    ],
+    options: PORTABLE_PROVIDER_OUTPUT_OPTIONS,
+    executorId: 'provider.export',
+    legacyModelOrder: 31,
+  },
+  {
+    path: ['provider', 'rebind'],
+    label: 'Review and approve provider route',
+    description: 'Record approval of one imported provider route and credential source.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'id',
+        binding: 'id',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'custom provider ID',
+      },
+    ],
+    options: [
+      { ...PROVIDER_ROUTE_OPTION, description: 'route ID to approve (defaults to default)' },
+      PROVIDER_BINDING_POLICY_OPTION,
+    ],
+    executorId: 'provider.rebind',
+    legacyModelOrder: 32,
   },
   {
     path: ['media'],
@@ -1535,7 +2551,7 @@ export function legacyManifestEntries(): CommandManifestEntry[] {
           .map((arg) => ({
             name: arg.binding,
             type: arg.type,
-            ...(arg.required ? { required: true } : {}),
+            ...((arg.modelRequired ?? arg.required) ? { required: true } : {}),
             description: arg.description,
           })),
       ];

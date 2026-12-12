@@ -287,7 +287,7 @@ describe('atomic resumed session display after first subsequent attempt', () => 
         expect(original.store.getSnapshot().state.cumulativeCostMicrocents).toBe(0);
         receipt = f.begin(original.sessionId);
         // The `/models` popup's `This chat` on opus (its form opens on the tier ADR-0066 offers): the Home's reseat.
-        await answerModelsPopup(props, 'claude-opus-4-8');
+        await answerModelsPopup(props, 'claude-opus-5-5');
         await vi.waitFor(() => {
           expect(resumed).toBe(true);
           expect(props.controller.getSnapshot().session).not.toBe(original);
@@ -318,7 +318,7 @@ describe('atomic resumed session display after first subsequent attempt', () => 
           ),
         ).toBe(true);
         expect(f.store.loadSessionCostBreakdown(current.sessionId).totalCostMicrocents).toBe(
-          (outcome === 'positive' ? 100000000 : 0) + tokens * 3000,
+          (outcome === 'positive' ? 100000000 : 0) + tokens * 2400,
         );
         assertPublished(observed, f.store.loadSessionCostBreakdown(current.sessionId));
         expect(formatSessionFooter(current.store.getSnapshot().state)).not.toContain(

@@ -38,6 +38,24 @@ function model(partial: Partial<CatalogModel> & Pick<CatalogModel, 'modelId'>): 
   };
 }
 
+describe('qualified catalog lookup', () => {
+  it('scopes exact built-in metadata to its owner', () => {
+    expect(catalogModel('gpt-5.5', 'openai')).toBe(CATALOG_SNAPSHOT['gpt-5.5']);
+    expect(catalogModel('gpt-5.5', 'example-relay')).toBeUndefined();
+    expect(catalogModel('GPT-5.5', 'openai')).toBeUndefined();
+  });
+
+  it('reads opaque own records without accepting inherited properties', () => {
+    expect(catalogModel('constructor')).toBeUndefined();
+    expect(catalogModel('__proto__')).toBeUndefined();
+
+    const registered = model({ modelId: '__proto__' });
+    expect(installCatalogRefresh({ ['__proto__']: registered })).toBe(1);
+    expect(catalogModel('__proto__', 'openai')).toBe(registered);
+    expect(catalogModel('constructor')).toBeUndefined();
+  });
+});
+
 describe('modelAccepts — per-model request-capability, default accepted (ADR-0071 amendment)', () => {
   it('returns false ONLY for a parameter the catalog explicitly marks unsupported', () => {
     installCatalogRefresh({

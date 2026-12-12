@@ -238,9 +238,12 @@ Frozen archive/supplement identities and the portable/native provenance limits a
 The loader admits the exact supported shared/LLM/core pure leaves as well as the
 existing root/adapters entries. Every alias still requires membership in its own
 producer or frozen manifest; recognizing a name never borrows the other mode's
-bytes. The actual producer worker checks all five leaves and root/leaf constructor
-or function identities. The predecessor checks its historical terminal-safe leaf,
-refuses the four later absent leaves, and both workers refuse an unknown subpath.
+bytes. The producer worker checks the five original leaves and their shared
+constructor or function identities. It also loads the six producer-only shared
+leaves for provider definitions, route pricing, admission, spend, spend basis
+and the signed catalog. The predecessor checks its historical terminal-safe leaf,
+refuses the four later absent leaves and rejects all six producer-only names.
+Both workers refuse an unknown subpath.
 Required module-body witnesses include the loaded leaves. These controls add no
 replay prefix or positive-control count and do not replace the actual old-engine
 refusal cohort.

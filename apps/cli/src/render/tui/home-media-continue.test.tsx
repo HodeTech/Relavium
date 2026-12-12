@@ -91,6 +91,7 @@ const GATE_RUN: RunGates = {
 };
 
 interface Options {
+  readonly canReadParkedMedia?: (runId: string) => boolean;
   readonly row?: ParkedRunRow;
   readonly run?: RunGates;
   /** The question's answer: absent means no question is wired. */
@@ -111,6 +112,7 @@ function mount(options: Options = {}) {
     startChat: () => new Promise(() => {}),
     homeStore: { read: () => EMPTY },
     hostedRuns: {
+      canReadParkedMedia: options.canReadParkedMedia ?? (() => false),
       snapshot: options.host ?? ((): RunHostSnapshot => IDLE),
       cancel: () => false,
       close: () => Promise.resolve(),
@@ -158,6 +160,17 @@ async function focusRow(m: Mounted, cue: string): Promise<void> {
 }
 
 describe('the row of a media park', () => {
+  it('explains an unverified media account without offering a gate or continuation', async () => {
+    const m = mount({ row: { ...MEDIA_ROW, kind: 'media-unverified' }, run: GATE_RUN });
+    await focusRow(m, 'Enter why');
+    expect(m.frame()).toContain('media account unverified');
+    expect(m.frame()).not.toContain('ask to continue');
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('Check job status with the provider.'));
+    expect(m.controller.getSnapshot().screen).toBeUndefined();
+    expect(m.controller.getSnapshot().nativeActionBusy).toBe(false);
+  });
+
   it('says it waits for media, and its focused key says it asks: not "no gate", not "Enter say why"', async () => {
     const m = mount();
     await settleFrames();
@@ -336,7 +349,12 @@ describe('from the run view of a leg that ended parked on media jobs', () => {
 describe('what stays as it was', () => {
   it('a run with a gate opens its gate card, even when a job is in flight beside it, and asks nothing', async () => {
     const ask = vi.fn<MediaQuestion>(() => Promise.resolve<string | undefined>(undefined));
-    const m = mount({ row: GATE_ROW, run: GATE_RUN, continueMedia: ask });
+    const m = mount({
+      row: GATE_ROW,
+      run: GATE_RUN,
+      continueMedia: ask,
+      canReadParkedMedia: (runId) => runId === RUN,
+    });
     await focusRow(m, 'Enter open');
     m.harness.stdin.write(ENTER);
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card', 'the card');

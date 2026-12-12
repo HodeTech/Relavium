@@ -33,6 +33,7 @@ import {
   settleWork,
   stubProbes,
   stubResolver,
+  diagnosticFixture,
 } from './doctor.test-support.js';
 import { fakeCost, reportRig, type ReportRig } from './report.test-support.js';
 
@@ -126,6 +127,7 @@ describe('a Ctrl+Y held through the step that arms the line answers nothing (H1)
     r.show();
     r.clock.advance(900);
     r.press('y', CTRL);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 });
@@ -141,6 +143,7 @@ describe('a control letter resolves nothing; a key that resolved something does 
     r.show();
     r.clock.advance(900);
     r.press('y', CTRL);
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -234,6 +237,7 @@ describe('a popup that opens on its line: the last key before the open starts it
     r.clock.advance(last + 2100 - r.clock.now());
     r.press('y', CTRL);
     await settleWork();
+    await settleWork();
     expect(anthropic.requests).toHaveLength(1);
   });
 
@@ -277,6 +281,7 @@ describe('typed `/doctor --deep` in a real chat, then Ctrl+Y (MVP-11 step 4 roun
       const anthropic = recordingProvider('anthropic');
       const seam = stubResolver({ keys: { anthropic: MOUNTED_KEY }, providers: { anthropic } });
       const port: DoctorPort = {
+        diagnostics: diagnosticFixture(),
         scope: {},
         surface: 'standalone-chat',
         resultKey: 'session',
@@ -309,6 +314,7 @@ describe('the Home: its landing and its chat’s lists stamp their keys too, so 
     const anthropic = recordingProvider('anthropic');
     const seam = stubResolver({ keys: { anthropic: HOME_KEY }, providers: { anthropic } });
     const port: DoctorPort = {
+      diagnostics: diagnosticFixture(),
       scope: {},
       surface,
       resultKey: surface === 'home' ? 'home' : 'session',

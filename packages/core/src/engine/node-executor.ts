@@ -30,6 +30,7 @@ import type {
 
 import type { LlmInvocationOptions, MediaJobStatus } from '@relavium/llm';
 
+import type { CheckpointPendingMediaJob } from './checkpoint.js';
 import type { RunEventDraft } from './event-bus.js';
 import type { PlanVertex } from '../run-plan.js';
 
@@ -112,10 +113,9 @@ export interface GateRequest {
  * minute-scale LROs — 1.AG Section D, [ADR-0045](../../../../docs/decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md)).
  * The executor resolved the provider + submitted the job (`generateMedia` → `{ jobId }`); the ENGINE then
  * owns the poll/checkpoint/resume/cancel loop. The opaque `jobId` is re-polled (never re-submitted), so the
- * record carries everything the loop needs to poll + price the result without the executor: `provider` +
- * `model` re-resolve the adapter + credential (the key is NEVER persisted — re-resolved on resume), `modality`
- * de-inlines + prices the `done` media, and `units` is the authored volume for the lone realized cost addend
- * (ADR-0045 §5). `units` is recomputed from the node config on cross-process resume (it is not persisted).
+ * record identifies the adapter and result modality. Reopening a persisted job requires proof of
+ * the original provider account. The key is never persisted. The engine freezes the billed volume
+ * and accepted cost when recording the job (ADR-0074 §3).
  */
 export interface MediaJobSubmission {
   readonly jobId: string;
@@ -164,6 +164,9 @@ export interface NodeReceiptContext {
 
 /** The context handed to a node executor for one dispatch of one vertex. */
 export interface NodeExecContext {
+  readonly scopedSpendOwner?: NonNullable<
+    import('./agent-turn.js').AgentTurnParams['scopedSpendOwner']
+  >;
   /**
    * Register a child before invoking it. Raw execute settlement ends this context's future receipt entry;
    * transferred children keep their own authority. Supplied by WorkflowEngine; absent on context doubles.
@@ -272,6 +275,7 @@ export type NodePreparationContext = Pick<
 export interface BudgetDispatchPreparation {
   quote(context: {
     readonly strictCostCap: boolean;
+    readonly scopedSpendOwner?: NonNullable<NodeExecContext['scopedSpendOwner']>;
     readonly resolvePrice?: import('@relavium/llm').PricingOverlay;
   }): import('@relavium/shared').AllowanceQuoteResult;
   execute(ctx: NodeExecContext): Promise<NodeOutcome>;
@@ -280,6 +284,12 @@ export interface BudgetDispatchPreparation {
 export type BudgetDispatchPreparationResult =
   | { readonly kind: 'prepared'; readonly preparation: BudgetDispatchPreparation }
   | Extract<NodeOutcome, { kind: 'failed' }>;
+
+/** A status capability scoped to one accepted submission, with no generation authority. */
+export type MediaStatusReader = (
+  signal: AbortSignalLike,
+  options: LlmInvocationOptions,
+) => Promise<MediaJobStatus>;
 
 /** The injected per-vertex executor. 1.O (`AgentRunner`) and 1.P (node handlers) implement it. */
 export interface NodeExecutor {
@@ -319,4 +329,15 @@ export interface NodeExecutor {
     signal: AbortSignalLike,
     options?: LlmInvocationOptions,
   ): Promise<MediaJobStatus>;
+  /**
+   * ADR-0211, required for every restored job. Bind without I/O from immutable host evidence
+   * matching the run, node, submission, original target and account. Return
+   * undefined if proof or status authority is missing. Each read must recheck
+   * access and reject on a lookup fault. A fulfilled failed status is a
+   * conclusive result of the job. Never delegate to the current default route.
+   */
+  bindMediaJobStatus?(
+    runId: string,
+    job: Required<CheckpointPendingMediaJob>,
+  ): MediaStatusReader | undefined;
 }

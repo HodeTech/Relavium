@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -140,6 +148,7 @@ async function fixture(
   let tick = 0;
   const fresh: BuildRecord[] = [];
   const restored: BuildRecord[] = [];
+  const resumedOptions: Parameters<typeof buildResumedChatSession>[0][] = [];
   const freshOptions: Parameters<typeof buildChatSession>[0][] = [];
   const publications: {
     session: HomeChatSession;
@@ -216,6 +225,7 @@ async function fixture(
       return built;
     },
     buildResumedSession: async (buildOptions) => {
+      resumedOptions.push(buildOptions);
       const built = await buildResumedChatSession(buildOptions);
       restored.push(observe(built));
       return built;
@@ -335,6 +345,7 @@ async function fixture(
     fresh,
     restored,
     freshOptions,
+    resumedOptions,
     publications,
     firstFrames,
     hintFrames,
@@ -401,6 +412,28 @@ describe('Home configured starting modes and frozen clear binding', () => {
       }
     },
   );
+  it('reads MCP registrations added or disabled after Home opened on start and resume', async () => {
+    const f = await fixture({ mode: 'ask' });
+    try {
+      appendFileSync(
+        f.configPath,
+        '\n[[mcp_servers]]\nname="fixture"\ntransport="stdio"\ncommand="fixture"\n',
+      );
+      f.command('first');
+      await f.ready();
+      expect(f.freshOptions[0]?.mcpRegistrations).toMatchObject([{ name: 'fixture' }]);
+      f.command('/exit');
+      await vi.waitFor(() => expect(f.props.controller.getSnapshot().mode).toBe('home'));
+      appendFileSync(f.configPath, 'disabled=true\n');
+      await f.resume();
+      expect(f.resumedOptions[0]?.mcpRegistrations).toMatchObject([
+        { name: 'fixture', disabled: true },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('binds first publication/frame and policy together for fresh, clear, resume and reseat', async () => {
     const f = await fixture({ mode: 'auto' });
     try {
@@ -446,7 +479,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
 
       f.writeMode('ask');
       // The `/models` popup's `This chat` on opus (a real Home root is mounted: its slot acknowledges the popup's frames).
-      await answerModelsPopup(f.props, 'claude-opus-4-8', { live: true });
+      await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
       const reseated = await f.ready(resumed);
       expect(reseated.sessionId).toBe(resumed.sessionId);
       expect(f.publications[3]?.mode).toBe('ask');
@@ -565,40 +598,22 @@ describe('Home configured starting modes and frozen clear binding', () => {
         const selection = f.fresh[0]?.built.startingMode;
         const hook = f.fresh[0]?.policy()?.confirm;
         writeFileSync(f.configPath, '[preferences]\ndefault_mode="PRIVATE_INVALID_MODE"\n');
-        if (retained) {
-          // The live popup shows the chat's own bound model and tier. Switching to a replacement is
-          // the strict settings read (the reseat's build); a file change alone is not an observed revocation.
-          await answerModelsPopup(f.props, 'claude-opus-4-8', { live: true });
-          await vi.waitFor(() => expect(f.props.controller.getSnapshot().submitBusy).toBe(false));
-          // Said on the Home's channel, never into the transcript (ADR-0148 §6).
-          expect(prior?.store.getSnapshot().state.warnings.join(' ')).not.toContain(
-            'could not be switched',
-          );
-          await vi.waitFor(() =>
-            expect(
-              f.stdout.frames.some((frame) =>
-                plain(frame).includes('The model could not be switched'),
-              ),
-            ).toBe(true),
-          );
-        } else {
-          // The bare Home's popup reads the effective default as it opens: the config that does not parse is its error state, drawn in
-          // the popup and never as the Home's notice.
-          const popups = await openModelsPopup(f.props, { live: true });
-          expect(popups.getSnapshot().frame?.steps[0]?.content).toMatchObject({
-            kind: 'error',
-            what: 'Could not read the chat settings.',
-          });
-          await vi.waitFor(() =>
-            expect(
-              f.stdout.frames.some((frame) =>
-                plain(frame).includes('Could not read the chat settings.'),
-              ),
-            ).toBe(true),
-          );
-          expect(f.props.controller.getSnapshot().notice).toBeUndefined();
-          popups.input('', { escape: true });
-        }
+        // Both scopes now read all defaults on open. A failed read stops
+        // selection before the form, including in a retained live chat.
+        const popups = await openModelsPopup(f.props, { live: true });
+        expect(popups.getSnapshot().frame?.steps[0]?.content).toMatchObject({
+          kind: 'error',
+          what: 'Could not read the chat settings.',
+        });
+        await vi.waitFor(() =>
+          expect(
+            f.stdout.frames.some((frame) =>
+              plain(frame).includes('Could not read the chat settings.'),
+            ),
+          ).toBe(true),
+        );
+        expect(f.props.controller.getSnapshot().notice).toBeUndefined();
+        popups.input('', { escape: true });
         expect(f.props.popups?.getSnapshot().open).toBe(false);
         expect(f.props.controller.getSnapshot().session).toBe(prior);
         expect(f.error()).toBeUndefined();

@@ -326,7 +326,7 @@ for (const kind of [
             calls++;
             return Promise.resolve({ kind: 'completed', output: 'ok' });
           },
-          pollMediaJob: () => {
+          bindMediaJobStatus: () => () => {
             polls++;
             return Promise.resolve({
               state: 'failed',

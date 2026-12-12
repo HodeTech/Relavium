@@ -122,7 +122,7 @@ describe('parseAgent', () => {
   });
 
   it('explains missing and invalid fields without echoing the received value', () => {
-    const secret = 'private-provider-sentinel';
+    const secret = 'Private/Provider-Sentinel';
     try {
       parseAgent(`id: tiny\nmodel: m\nprovider: ${secret}\n`);
       expect.unreachable('must reject');
@@ -130,7 +130,7 @@ describe('parseAgent', () => {
       if (!(error instanceof AgentParseError)) throw error;
       expect(error.fields).toContain('provider');
       expect(error.fields).toContain('system_prompt');
-      expect(error.message).toContain('expected one of:');
+      expect(error.message).toContain('Use 2–32 lowercase ASCII letters, digits or hyphens.');
       expect(error.message).toContain('system_prompt: missing — expected string');
       expect(error.message).not.toContain(secret);
       expect(error.cause).toBeUndefined();

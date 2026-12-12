@@ -2,7 +2,14 @@ import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import type { RunEvent, RunStatus } from '@relavium/shared';
 
-import type { Db, RunHistoryReader, RunRecord, RunStateEventsRead, StepRecord } from '@relavium/db';
+import type {
+  Db,
+  NativeCreditSpending,
+  RunHistoryReader,
+  RunRecord,
+  RunStateEventsRead,
+  StepRecord,
+} from '@relavium/db';
 
 import { loadResolvedConfig } from '../config/load.js';
 import {
@@ -32,6 +39,8 @@ import { readPerRunOrDegrade } from '../history/per-run-read.js';
 import { readRunUsageCoverage, UNVERIFIED_USAGE } from '../history/usage-coverage.js';
 import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
 import { terminalOutboxPath } from '../history/open.js';
+import { readNativeCreditSpending } from '../providers/route-spend-replay.js';
+import { formatNativeCreditSpending } from '../render/notation.js';
 
 /** `relavium status [runId]` — one run, active or finished, instead of every active run (MVP-1). */
 export interface StatusCommandArgs {
@@ -86,6 +95,7 @@ const defaultReadTerminalOutbox = (homeDir: string): Promise<readonly RunEvent[]
   createFileTerminalOutbox(terminalOutboxPath(homeDir)).list();
 
 interface ActiveRunStatus {
+  readonly nativeCredits: readonly NativeCreditSpending[];
   readonly run: RunRecord;
   readonly usage: ReturnType<typeof readRunUsageCoverage>;
   readonly usageUnavailable: boolean;
@@ -116,7 +126,7 @@ export async function statusCommand(
     cwd: deps.global.cwd,
     configPath: deps.global.configPath,
   });
-  const { reader, close } = acquireCommandResource(deps.commandLifetime, (captureClose) =>
+  const { db, reader, close } = acquireCommandResource(deps.commandLifetime, (captureClose) =>
     openHistoryReader(homeDir, deps.openDb, captureClose, {
       io: deps.io,
       invocation: deps.commandLifetime?.invocation,
@@ -169,6 +179,7 @@ export async function statusCommand(
       return {
         run,
         usage: usage.value,
+        nativeCredits: readNativeCreditSpending(db, 'run', run.id),
         usageUnavailable: usage.degraded,
         terminalHeld: held.has(run.id) && !TERMINAL_STATUSES.has(run.status),
         steps,
@@ -254,6 +265,7 @@ function toJson(status: ActiveRunStatus): unknown {
     workflowId: status.run.workflowId,
     status: status.run.status,
     totalCostMicrocents: status.usage.totalCostMicrocents,
+    ...(status.nativeCredits.length === 0 ? {} : { nativeCredits: status.nativeCredits }),
     usageCoverage: status.usage.usageCoverage,
     unpricedCalls: status.usage.unpricedCalls,
     ...(status.usageUnavailable
@@ -324,6 +336,8 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
       `  ${glyph('warning')} usage coverage unavailable — this run's event log could not be read\n`,
     );
   }
+  for (const credit of status.nativeCredits)
+    io.writeOut('  ' + formatNativeCreditSpending(credit) + '\n');
   renderSteps(io, status, finished);
   if (status.terminalHeld) {
     // The run reads `running` because its terminal never became durable; without this line the exit-5

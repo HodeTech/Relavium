@@ -176,12 +176,12 @@ The command set below is the confirmed surface. Commands ship **per workstream**
 | `relavium budget resume <runId> [--gate <gateId>] --approve-amount <microcents> \| --abort` | Resolve a recorded budget gate with its exact frozen amount, or reject it. See [`budget resume`](#relavium-budget-resume). |
 | `relavium init` | Initialize a `.relavium/` directory in the current project. |
 | `relavium agent <subcommand>` _(planned)_ | Manage agents (list / create / test). |
-| `relavium models` | List the cached model catalog (refreshes on first run if the cache is empty). See [`relavium models`](#relavium-models). |
+| `relavium models` | List published and reviewed models locally. Even an empty inventory triggers no account lookup. An opt-in metadata refresh is separate. See [`relavium models`](#relavium-models). |
 | `relavium models refresh` | Re-fetch **both axes**: each connected provider's live model list (availability) **and** the models.dev catalog (price, ceilings, reasoning tiers). Reports per-source outcomes. |
-| `relavium models refresh --providers` | Availability only — the provider lists. ADR-0064's original behaviour. |
+| `relavium models refresh --providers` | Check model access on connected native accounts and approved catalog, custom and local routes with discovery. |
 | `relavium models refresh --catalog` | Metadata only — the models.dev catalog. **Needs no provider key.** |
-| `relavium models pricing <model>` | Hand-enter a user price for a model the registry does not know, so the cost cap enforces it. See [`relavium models`](#relavium-models). |
-| `relavium provider <subcommand>` | Manage providers and API keys in the OS keychain (`list` / `add` / `set-key` / `remove-key` / `test`). |
+| `relavium models pricing <model>` | Set or clear a built-in USD override or an approved route’s rate schedule. See [`relavium models`](#relavium-models). |
+| `relavium provider <subcommand>` | Manage providers and OS keychain entries, run explicit checks and read local [check history](#relavium-provider). |
 | `relavium permissions list` / `revoke <number>\|--all` | Review the commands remembered for this project and take one back (`revoke <number>`), or take back **every project's** (`revoke --all`, which removes the whole file, its write marks and the digest key). See [`relavium permissions`](#relavium-permissions). |
 
 ## Command manifest
@@ -194,16 +194,25 @@ The **command manifest** is a derived, alias-free projection of the CLI descript
 {
   id          // stable id; a subcommand is dotted — `provider.set-key`, `agent.run`, `gate.list`
   label       // a short human label — "Run workflow", "Set provider key"
-  description // the one-line help; MUST match commander's .description() (the --help --json text)
+  description // one-line help shared with the command descriptor
   args?       // [{ name, type: 'string'|'number'|'boolean', required?, description? }]; name is the camelCase CommandInput key
   effect      // 'read' | 'write' | 'destructive'  (see below)
   modeScope?  // chat modes a command is available in; omit ⇒ all modes
 }
 ```
 
-- **`effect`** is a forward-looking annotation: `read` never mutates, `write` creates/modifies, `destructive` irreversibly removes (`provider.remove-key`, `media.prune-temporaries` and `permissions.revoke`). It is **marked** for agent discoverability now; approval **enforcement** of a `destructive` entry is owned by [ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md) (workstream 2.5.E), not here.
+- **`effect`** describes the strongest supported operation. `read` is for inspection.
+  `write` includes external execution, persistent checks and potentially paid requests.
+  This includes `provider.test`, `provider.probe`, `provider.list` (the authorized
+  verification batch) and `mcp.test`. Ordinary `provider list` stays local.
+  `destructive` covers removals such as `provider.remove-key`. This metadata
+  grants no permission to run a command or spend money.
+- **`required`** identifies arguments required for headless execution. Check
+  the command's conditions too. For example, `models add` needs both token
+  limits, a new custom provider with an explicit base needs a protocol, and
+  scripted `mcp remove` requires the revision and `--force`.
 - **`modeScope`** lists the chat modes a command appears in (omit ⇒ all). The mode values (`ask` / `plan` / `accept-edits` / `auto`) are defined in [ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md) (2.5.E); 2.5.C ships the field with `omit = all`.
-- A `manifest ↔ commander` drift guard (a unit test) asserts every real `commander` command has an entry with the **same description** (command + each option), so `commander`, the `executeCommand` table, and `--help --json` stay byte-consistent.
+- Tests compare command and option descriptions across `commander` and the manifest, and check that each command ID has an executor.
 
 | Example entry | `effect` |
 |---------------|----------|
@@ -214,7 +223,28 @@ The **command manifest** is a derived, alias-free projection of the CLI descript
 
 ### In-REPL slash commands
 
-The interactive `/` palette + slash commands inside the **Home and chat** are a SEPARATE, **curated** surface ([ADR-0056](../../decisions/0056-cli-in-app-slash-command-system-and-manifest.md) amendment, 2.5.C) — the runtime registry is `apps/cli/src/commands/repl-commands.ts`: **one table** of 38 command definitions, each with a placement per surface (the bare Home, a stand-alone chat and the chat the Home hosts: 83 placements in all) that carries its group, rank, words, availability and a **required surface class**, `popup` or `instant` ([ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §1, §7; a command cannot be added without declaring one). The palette's order on each surface is fixed by that table and pinned by `apps/cli/src/commands/repl-registry.test.ts`; the palette, the `/help` list, the unknown-slash hint and the typed dispatch are all derived from it (the exported `REPL_COMMANDS` is only the stand-alone chat's derived list, not a source). Every command except the instants (`/exit`, `/cancel`, `/thinking`, `/compact`, `/trim`, `/clear`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember`) is a **popup** on an interactive surface ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1, §10; a typed argument that changes only the session, such as `/mode plan` or `/effort high`, applies directly and opens none, §6). It surfaces only the commands that make sense in a live REPL: lifecycle (`/exit`, `/cancel`, `/export`, `/clear`), info/discovery (`/help`, `/workflows`, `/cost`, `/doctor`), and — in a chat — `/agent` (the agent this chat is bound to, with the session's current reasoning effort, the declared tools this chat's host does not wire marked `(not available in this chat)`, and the catalog-relative `File` it was read from, read-only: a **report popup** in an interactive chat (it replaced a docked sheet during MVP-11) and a notice with the same fields on a plain, `--json` or one-shot chat, [chat-session.md](chat-session.md#the-multi-turn-loop); it takes no argument, and at the Home's landing it answers that it works in a chat), `/mode`, `/permissions` ([command-permissions.md](command-permissions.md#the-command-card)), `/effort`, `/thinking` (also `Ctrl+T`), `/details` (the [inspection popup](chat-session.md#the-full-view-and-the-tool-details) of recent tool calls), the ADR-0062 context commands (`/compact`, `/trim`), `/models`, and the [ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) §e copy-and-search hatches `/scrollback`, `/edit`, `/copy` and `/copy-last`. **Their in-chat behavior is spec'd in [chat-session.md](chat-session.md) and its ADRs** — the `/models` live-reseat vs bare-Home write-default and its reasoning-effort sub-step + picker UX ([ADR-0059](../../decisions/0059-cli-mid-session-model-reseat.md) reseat, [ADR-0064](../../decisions/0064-live-model-catalog.md)/[ADR-0063](../../decisions/0063-cli-config-write-contract.md) catalog+write), `/effort`'s per-turn override ([ADR-0066](../../decisions/0066-normalized-reasoning-effort-control.md)), and `/thinking`'s panel toggle (2.5.H) — this reference does not restate them. A slash command **never** spawns a shell subcommand (`relavium <cmd> …`). Under [ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) every routine task gets an in-TUI form that re-hosts the same core as its subcommand, with the subcommand's contract unchanged; the tasks that have one today are the ones listed here, and the rest are reached through their subcommands until their milestone lands ([current.md](../../roadmap/current.md#next-work--the-cli-mvp)). A bare `/` at an **empty** prompt opens the filterable palette (the footer hint-bar surfaces `/ for commands` there, 2.5.C S6); an unknown slash — or an undeclared argument on a known command (`/exit now`) — prints a sanitized, secret-free hint.  The first word of a command line selects its command. A prompt beginning with an absolute path such as `/Users/x/docs/guide.md#setup` stays a message and retains its Markdown anchor. The picker returns a typed or pasted path to the editor as soon as a path segment or filename suffix identifies it. A single bare slash word such as `/tmp` still uses command lookup. Use `/tmp/` or add a request before it to enter that directory as prompt text. [Home and chat routing](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23). A command may declare flags (`/doctor --deep`) or a single positional value (`/mode plan`); the palette runs the bare form, so a flag/value is opt-in by typing it. There is no separate `/shortcuts` command — the palette's own nav hints (`↑/↓ · Enter · Esc`) + the footer keep keys discoverable in context.
+The interactive palette and typed slash commands share the
+[command registry](../../../apps/cli/src/commands/repl-commands.ts).
+Each definition declares its placements on the Home, in standalone chat
+and in the Home’s chat. Each placement gives its group, rank, words,
+availability and class. See the [surface table](surface-language.md#13-where-each-command-lives)
+for the current commands and the [registry tests](../../../apps/cli/src/commands/repl-registry.test.ts)
+for their exact order. The palette, `/help`, unknown-command hints and typed
+dispatch use the same entries. A slash command runs within the current host
+and never starts a shell subcommand.
+
+Type `/` at an empty prompt to filter the palette. The palette runs the bare
+command. Type a flag or argument for a different action, such as `/doctor --deep`
+or `/mode plan` in a chat. The first word selects the command. An absolute path
+such as `/Users/x/docs/guide.md#setup` stays a message, including its anchor.
+A single slash word like `/tmp` goes through command lookup. Use `/tmp/` or
+add a request before it to enter a directory as prompt text. See
+[Home routing](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23)
+and [chat commands](chat-session.md#the-multi-turn-loop).
+
+[`/mcp`](mcp-management.md) opens server management on the Home and in both
+interactive chats. [`/models`](provider-and-model-management.md#model-picker-and-preferences)
+offers different scopes on the Home and in a chat.
 
 [`/settings`](settings.md) opens operator preferences on the Home and both idle chats. The bare command opens its sections and a known section argument opens that section.
 
@@ -229,9 +259,10 @@ in the chats’ Inspect group. Home opens a read-only catalog. In a chat, `/skil
 approved skill and an optional argument submits a user turn once the skill fits its request.
 
 Bare `/mode` is available in idle Home as startup-default settings, a one-step popup ([home.md](home.md#mode-on-the-bare-home-mvp-11-unit-8-2026-11-27)); its behavior in a chat belongs to [chat-session.md](chat-session.md#the-mode-popup-mvp-11-unit-8-2026-11-27).
-The Home-tree palettes additionally expose `/providers`, `/init` and `/resume` in the
-landing and its live chat, and the landing also offers `/permissions` (the project's remembered commands, [ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §3 and [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)), `/workflows` and `/agents`: on the Home these and `/help` and `/mode` are **popups** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10 and its 2026-11-27 note; [home.md](home.md#the-homes-management-popups-mvp-11-unit-8-2026-11-27)): [`/workflows`](home.md#workflows-the-workflows-popup-mvp-11-unit-8-2026-11-27) lists the project's workflows and runs, exports or pins one, and [`/agents`](home.md#agents-the-agents-popup-mvp-8-step-5-2026-11-23-a-popup-since-mvp-11-unit-8-2026-11-27) lists its agents, where `[c] chat` on an agent's detail starts a chat bound to it through the path `relavium chat --agent` uses. They take no argument, and a line typed in a chat reaches the chat unchanged (but a near miss of a Home or chat word is answered locally with `Unknown command. Did you mean /x?`, which never runs the command it names: `/model` suggests `/models`, and `/agents` typed in a chat suggests the chat's own `/agent`). They rehost shared cores; they never spawn a shell
-subcommand. Standalone chat keeps its existing palette. See [Home](home.md).
+Open `/providers` and `/init` at the Home landing. `/resume` is available
+there and in the Home’s chat. The [management popups](home.md#the-homes-management-popups-mvp-11-unit-8-2026-11-27)
+include `/permissions`, `/workflows` and `/agents`. These share their operations
+with the corresponding shell subcommand. Standalone chat keeps its existing palette. See [Home](home.md).
 
 ### `relavium run`
 
@@ -253,6 +284,12 @@ printf 'api_key=%s\n' "$API_KEY" | relavium run ./workflows/code-review.relavium
 - Run admission rejects forbidden ordinary secret arguments before reading the secret pipe, constructing credential/provider resolvers, connecting MCP or opening run history. The CLI then coerces ordinary values, merges stdin secrets, and runs the pure core input contract (including length, format, pattern, enum and numeric bounds) before those effects. A rejected invocation creates no run. After unknown CLI keys are refused, core contract refusals identify a bounded set of already-declared inputs with sanitized labels and value-free reasons. Unknown, duplicate and malformed ordinary argument diagnostics keep raw argv names and values opaque. The engine validates again at start; admitted secret input slots and input-node results are [masked](../contracts/workflow-yaml-spec.md#inputs) in run events/history, while the authored workflow snapshot is kept faithful. This does not redact arbitrary authored literals, tool output or other content.
 - Consuming the secret pipe removes interactive prompt authority for this invocation. A later unresolved human gate pauses with exit `3` for a fresh `relavium gate` call; an unapproved local MCP program refuses instead of prompting. An existing exact consent grant or explicit `--allow-mcp-stdio <digest>` remains the authorization path. The flag itself grants no tool or transport authority.
 - `--json` switches to NDJSON [RunEvent](../contracts/sse-event-schema.md) output.
+- The CLI keeps checking a submitted media job with its original account.
+  A `run:paused` event naming a media job records the wait. Keep the process
+  running. If a parallel gate still needs an answer after the job finishes,
+  the CLI can hand off that gate as usual. If the status check fails or
+  the account changes, the run stays paused. Check the job and usage in the
+  original account before starting another run. See [media recovery](home.md#a-run-parked-on-media-jobs-alone-hostlife-1-2026-11-23).
 - A workflow or agent file that is not valid UTF-8 is refused (exit `2`, `<kind> file '<label>' is not valid UTF-8.`, `kind` being `workflow` or `agent`), never read with replacement characters: a run does not start on text that is not the file's.
 - **The human output ends with the workflow's outputs (MVP-A1).** On a completed run, the TUI's final summary and the plain (no-TTY) renderer list `run:completed.outputs` under `outputs:`: a one-line value beside its key, a multi-line value indented beneath it, anything that is not a string as compact JSON, and a secret input the engine masked as that masked object. Every value is untrusted text: the shared scrubber masks the [secret shapes it recognizes](../shared-core/diagnostic-secret-backstop.md) in the original text — a finite list, so a token family it does not know (a `ghp_` or `glpat-` token, an AWS key id, a JWT) is shown — field by field for a value that is not a string (before it is serialized, so an escaped newline cannot hide a key), and terminal controls are stripped after it. A field with a plain value, a top-level output included, also has its name read, on its own, as it appears in serialized JSON, and the value is masked whole, even with no secret shape of its own, when the scrubber reads that name as a credential's label: an API-key header name (`x-api-key`, `api-key`, `x-goog-api-key`), or a name that ends in a credential's own prefix (a URL ending in `?token=`, say). A name the scrubber masks up to its own end (`Basic plan`, `Bearer token`, a URL ending in `?token=abc`) is a secret shape itself, not a label: its value is kept, and as a member's name it is shown masked. A name the scrubber has no rule for, because an opaque value has no shape of its own, masks its value only when it is one of an exact list, compared after it is lower-cased and its `-`, `_`, `.` and whitespace are removed (so `apiKey`, `API_KEY` and `api-key` are one name): `apikey`, `apisecret`, `xapikey`, `xgoogapikey`, `secret`, `secretkey`, `clientsecret`, `privatekey`, `accesskey`, `password`, `passwd`, `passphrase`, `authorization`, `credential`, `credentials`, `token`, `accesstoken`, `authtoken`, `bearertoken`, `idtoken`, `refreshtoken` and `sessiontoken`. A listed name masks a string or a number whole; a boolean or `null` stays, because the engine's masked-input marker `{ secret: true, ref }` must stay readable. The list only adds to what the scrubber's own rules already mask, and it is exact on purpose: `key`, `tokens`, `max_tokens`, `author`, `passwordless`, `api_key_id`, `secrets`, `auth` and `public_key` stay visible, and so does any other name. A value's text is never read together with its name. The scrubber is fail-closed for its non-query shapes, so a value whose text forms one once whitespace is removed — a bare `https://host` and a later `@`, for one — is masked whole; a query name split by whitespace (`?access_ token=`) is not joined. Values are bounded: 40 lines and 4,000 characters per value, 12,000 characters of value text per run (an output's id is not counted, and an id the budget has no room for is still listed, with `…`). A value is masked whole before it is cut, and a cut never splits a character; a value that is empty, or only newlines, prints `(empty)` beside its key. Anything cut is marked `…`, and a cut or masked block says so and where the exact record is: ``(outputs shortened — the full record: `relavium logs <runId> --json`)``, with `masked` or `shortened and masked` in place of `shortened` when that is what happened. A failed or cancelled run shows no outputs block, and `--json` is unchanged.
 - `Ctrl-C` (SIGINT) requests a cooperative cancel; the run drains to `run:cancelled` and exits non-zero (`1`). This is unchanged when the workflow declares `mcp_servers`: the spawned servers are torn down alongside the drain, and the MCP teardown deliberately does **not** take the exit code — a signalled run still records its terminal and releases its lease ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §1.3).
@@ -409,31 +446,87 @@ Shows the currently active/paused runs (from `runs` + `step_executions`) and eac
 
 ### `relavium models`
 
-The live model catalog (2.5.G, [ADR-0064](../../decisions/0064-live-model-catalog.md)). The catalog is a **local cache** in `history.db` (`model_catalog`) that records which model ids each connected provider key can currently reach; the static registry ([pricing.ts](../../../packages/llm/src/pricing.ts)) stays the pricing authority, so the cache holds **no price** and **no API key**.
+The CLI lists the published built-in roster and reviewed connections.
+Listing is local by default, including on first use. A listing is neither a
+live access test nor a quote. [Account observations](../shared-core/provider-and-model-resolution.md#account-discovery)
+are specific to the connection and credential. A native API can differ
+from the route named by a published catalog entry.
 
 ```bash
-relavium models              # list the cached catalog
-relavium models refresh      # force a live re-fetch of every connected provider
-relavium models pricing my-custom-model --provider openai --input 3 --output 9   # hand-enter a price
+relavium models
+relavium models refresh --providers
+relavium models refresh --catalog
 ```
 
-- **`relavium models`** (no subcommand) lists the cached catalog (read-only). On the **very first run** — when the cache is empty — it does one minimal **blocking** refresh, then lists; an empty result stays a clean exit `0` (an empty catalog is not a fault, like `relavium list`). Human output is one line per model (`<modelId>  <provider>  ctx=<n>  [<source>]`).
-- **`relavium models refresh`** re-fetches **two axes**, because *"refresh what I know about models"* is one intent, not two ([ADR-0071](../../decisions/0071-models-dev-as-the-model-metadata-source.md) §4a): the **provider lists** say which models a key can reach, and the **catalog** says what they cost and which reasoning tiers they take. `--providers` and `--catalog` address one axis each; neither flag (or both) means both.
+- **`models`** reports the inventory even when entries are hidden in the
+  picker. It never starts an account refresh. The operator setting
+  [`[catalog].auto_refresh`](../contracts/config-spec.md#mvp-9-provider-and-catalog-configuration)
+  optionally refreshes legacy metadata first. Its default is `false`.
+- **`models refresh --providers`** requests supported model listings from
+  connected accounts, including approved routes with discovery. A failed
+  listing preserves the last complete observation. Each account gets a
+  separate outcome. This operation sends no generation.
+- **`models refresh --catalog`** refreshes legacy models.dev metadata
+  without a provider key. The embedded snapshot remains available offline.
+  A failed fetch gives a diagnostic and a report. This operation is independent
+  of both provider discovery and [signed publication](#signed-catalog-commands).
+- **`models refresh`** runs both operations, as does passing both flags.
+  A report with individual failures exits `0`. If the provider axis ran
+  and all accounts were skipped for lack of a key, the command exits `2`
+  unless the catalog refresh succeeded.
 
-  The provider half is **per-provider isolated**: one provider's failure (bad key, network, endpoint drift) or a provider without a list endpoint **never** fails the whole command — that provider is reported `failed` / `skipped` and the others still refresh. A per-provider failure is therefore **not** a command failure (exit `0` with the report). An explicit `--providers` refresh with **zero** providers connected (no key at all) is a clean exit `2` naming how to add a key, because nothing could be fetched.
+The following USD flags apply to registered built-in provider IDs, including
+the legacy OpenAI-compatible base URL path. For an independently registered
+provider use [route pricing](#pricing-an-approved-route). Account discovery
+never supplies an authoritative price.
 
-  The catalog half needs **no key at all** — which is what makes `--catalog` the form a user with no provider configured yet can still run to see what things cost. A failed catalog fetch is a **note on stderr, never an error**: the shipped snapshot still answers, so a refresh can never leave Relavium knowing less than it shipped knowing. Under `--json`, each source emits its own record (`{ provider, … }` per provider, then `{ source: 'catalog', status, models, added }`).
+```bash
+relavium provider add openai
+relavium models pricing my-custom-model --provider openai --input 3 --output 9
+relavium models pricing my-custom-model --provider openai --clear
+```
 
-- **The catalog is EMBEDDED and answers offline.** Relavium ships a generated models.dev snapshot — every price, ceiling and reasoning control — so a fresh install with no network prices every model it ships. `[catalog] auto_refresh` (**default `false`**) governs whether a bare `relavium models` refreshes it first; an explicit `models refresh` fetches regardless, because a command the user typed **is** consent. A local-first tool does not contact a third party unless asked.
-- **`relavium models pricing <model> --provider <slug> [--input <usd> --output <usd>] [--cached <usd>] [--image <usd-per-image>] [--audio <usd-per-second>] [--video <usd-per-second>]`** hand-enters the price of a model. It MAY be a model the generated catalog (`packages/llm/src/catalog/`) already prices — **the USER outranks the catalog** ([ADR-0071](../../decisions/0071-models-dev-as-the-model-metadata-source.md) §5): a negotiated rate, an enterprise discount, or a price the snapshot has not caught up with wins over the shipped one (2.5.G S10, [ADR-0065](../../decisions/0065-provider-economics-and-extensibility.md) §1–2). Token prices are **USD per million tokens** (`--input` prompt, `--output` completion, `--cached` cache-read); **media prices are per BILLED UNIT** — `--image` per *image*, `--audio` and `--video` per *second* ([ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md) §3's canonical units; [ADR-0089](../../decisions/0089-media-correctness-four-boundaries.md) §4). All are stored as integer micro-cents (`usd × 1e8`, never a float), and the two denominators carry **separate implausibility ceilings** — $1000 per image is already absurd where $1000/Mtok is merely expensive. **`--input`/`--output` are given together or not at all**, and a **media-only** invocation is legitimate: it is how you satisfy a `strict_cost_cap` refusal on a model the catalog already prices for tokens, without writing a user row that would then outrank the catalog for tokens too. An omitted flag leaves its column alone (the store preserves it); a stated `0` is believed and recorded as *free*, which for the media columns is distinct from *unpriced*. The row is written as `source='user'` and a live `models refresh` **never** clobbers it. Overriding a catalog price is **not silent**: the command echoes the catalog price it replaces, so the divergence is stated at set-time (ADR-0071 §5). Every human line that names a price prints the **stored** value (the integer micro-cents written out as USD), never the digits that were typed, so no sentence says a price the database does not hold. Before it checks a price the command reads the database's own model catalog, as the Home's form does, so a model that only a refresh has seen is anchored to its provider and priced for tokens here as everywhere else (best effort: a database fault leaves the snapshot answering). This also **closes the cost-cap gap** ([ADR-0064](../../decisions/0064-live-model-catalog.md) §6) for a model the catalog does NOT price: before, an unknown model had no price, so `budget.max_cost_microcents` / `[chat].max_cost_microcents` **degraded to allow** for it; once user-priced, the cap is enforced (pre-egress **and** realized) on `run`, a `run` resumed via [`relavium gate`](#relavium-gate), `chat` / `chat-resume` (incl. a `/clear` rebuild, re-read fresh), the Home chat, and one-shot `agent run`. `--clear` retires the override; the model falls back to the catalog price, or to unpriced if the catalog has none. Guards (each a clean exit `2`, nothing written): an **unregistered provider** is refused (register it first with `relavium provider add`); a **negative / non-finite / implausibly-large** price is refused (per-unit and per-Mtok have their own ceilings); a price is read as the exact decimal that was typed (a sign, digits with an optional point and an optional exponent; no floating-point multiplication), so a **positive price below $0.00000001** per million tokens or per billed unit, the smallest step that can be stored, and a price with **more than eight decimal places** are refused (a fixed sentence that names the smallest price or the step), never rounded and never stored as the `0` that means *free*; hex, binary, octal and separated numbers are refused; `0`, in any spelling, is still believed as *free*; on a SET a model id that is **empty, has invisible or formatting characters, or starts or ends with a space** is refused, because it would be recorded as one id and shown as another (a `--clear` is never refused by this rule, so an id stored before it stays removable); an invocation with **no price at all**, or a **half-stated** `--input`/`--output` pair, is refused; `--clear` beside **any** price flag — media included — is refused rather than half-applied; a price under a provider the catalog does **not** anchor the model to is refused (it would never apply); and the **same model id already user-priced under a *different* provider** is refused (the overlay keys by model id, so a second provider's price could not be distinguished — use a distinct id or re-price under that provider).
-- **In the Home.** The Home's `/pricing` ([home.md](home.md#import-and-pricing-the-homes-forms-for-two-shell-commands-mvp-8-step-5-2026-11-23)) is a form over the same core: it offers **set a price** and **clear the override**, asks the model (the catalog `/models` lists, or an id you type and a registered provider) and one prompt per price flag above (an empty answer leaves that price unset), shows exactly what will be recorded and that it is the operator's own override, and records it only on `Ctrl+Y`. The pairing rule and every ceiling above are the core's, so the form and the shell refuse the same invocations. `models pricing` on the shell is unchanged: the same flags, output and exit codes.
-- **Security.** A provider key is read only to make the live request (over the bounded, abortable, secret-free `listModels` seam) and is **never** logged, persisted (the cache holds no key), or placed in the report / `--json` payload / any error message. A failing provider surfaces only the seam's already-redacted message (or a generic `refresh failed`), never a raw cause. `models pricing` writes only a model id + provider + integer prices — no key, ever.
+- Give `--input` and `--output` together. Those flags and optional `--cached`
+  (cache read) are USD per million tokens. Media rates are per billed unit,
+  `--image` per image and `--audio` or `--video` per second. Supply at least one
+  price or use `--clear` alone. A media-only or cache-only change can keep
+  existing token prices. Omitted fields keep their earlier values.
+- A user price overrides the built-in catalog for those fields and survives
+  refresh. The CLI reports the stored amounts and any token price replaced.
+  `--clear` restores catalog pricing where available. A missing price stays
+  unknown. [Billing admission](../shared-core/provider-and-model-resolution.md#budget-and-billing-admission)
+  governs work with strict caps.
+- The CLI stores whole microcents (USD × 10⁸). Zero means free. It refuses
+  negative, non-finite, implausibly large or inexact values, including a
+  positive rate below $0.00000001. Use decimal notation with an optional
+  exponent. Hexadecimal, binary, octal and digit separators are invalid.
+  The per-unit and per-million ceilings differ.
+- A set requires a registered provider and a visible, nonempty ID with no
+  surrounding spaces or formatting characters. The compatibility store
+  rejects an ID anchored to or already user-priced under another provider.
+  An old ID that fails the display rules can still be cleared.
+- Home’s [`/pricing` form](home.md#import-and-pricing-the-homes-forms-for-two-shell-commands-mvp-8-step-5-2026-11-23)
+  reviews these USD changes before `Ctrl+Y`. The shell writes directly.
+- **Security.** A provider key is read only to make the live request (over the bounded, abortable, secret-free `listModels` seam) and is **never** logged, persisted (the cache holds no key), or placed in the report / `--json` payload / any error message. A failing provider surfaces only the seam's already-redacted message (or a generic `refresh failed`), never a raw cause. A built-in USD override stores the model ID, provider and integer prices. Route schedules follow the [billing record](../shared-core/provider-and-model-resolution.md#billing-record-and-arithmetic).
 - **`--json`** ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)) emits **one NDJSON record per line**, stdout-pure, key-free:
-  - `relavium models --json` — one record per model: `{ provider, modelId, displayName, contextWindowTokens, maxOutputTokens, source, lastRefreshedAt, deprecationDate }` (`null` for an absent optional; `source` ∈ `static | live | user`; `lastRefreshedAt` is epoch-ms).
-  - `relavium models refresh --json` — the **two axes** each emit their own record (§4a). A per-**provider** record: `{ provider, status, added, updated, deactivated, error }`, where `status` ∈ `refreshed | skipped-no-key | skipped-unsupported | failed`, the three counts are the model ids added / refreshed-in-place / soft-deactivated (`null` unless `status` is `refreshed`), and `error` is a short, secret-free reason (`null` unless `failed`). And, when the catalog axis ran, exactly one **catalog** record: `{ source, status, models, added, reason? }` — `source` is always the literal `'catalog'`; `status` ∈ `refreshed | failed`; `models` is the total the refreshed catalog describes and `added` the count the shipped snapshot did **not** carry (both `0` on a failure — the snapshot still answers); `reason` is present **only** on `failed` and is a short, secret-free sentence (never a raw fetch error, which can carry a URL).
-  - `relavium models pricing --json` — one record: `{ model, provider, source, inputCostPerMtokMicrocents, outputCostPerMtokMicrocents, cachedInputCostPerMtokMicrocents, mediaImageCostMicrocents, mediaAudioCostMicrocents, mediaVideoCostMicrocents, overriddenCatalogPrice }` (the stored integer micro-cents; `source` is always `user`). A field is **omitted** when that flag was not given — the columns were preserved, not written, and reporting a `0` would claim a price nobody set. `overriddenCatalogPrice` is `null` when the catalog does not price the model.
+  - `relavium models --json` — one record per model: `{ provider, modelId, displayName, contextWindowTokens, maxOutputTokens, source, lastRefreshedAt, deprecationDate }` (`null` for absent limits and dates, and epoch milliseconds for an observed `lastRefreshedAt`). The published built-in roster uses `source: 'static'`. Reviewed routes use `source: 'published-catalog'` or `'operator-definition'` and add `route`, availability `status` and `accountListing` when known.
+  - `relavium models refresh --json` — the **two axes** each emit their own record (§4a). A per-**provider** record: `{ provider, status, added, updated, deactivated, error }`, where `status` ∈ `refreshed | superseded | skipped-no-key | skipped-unsupported | failed`. The three counts describe persisted live rows added, updated or deactivated. An invocation-only native result adds `scope: "invocation"` and `checked` with the number of IDs inspected and leaves all three saved counts null. A superseded completion leaves the newer inventory intact. `error` contains a short, secret-free failure reason when available. And, when the catalog axis ran, exactly one **catalog** record: `{ source, status, models, added, reason? }` — `source` is always the literal `'catalog'`; `status` ∈ `refreshed | failed`; `models` is the total the refreshed catalog describes and `added` the count the shipped snapshot did **not** carry (both `0` on a failure — the snapshot still answers); `reason` is present **only** on `failed` and is a short, secret-free sentence (never a raw fetch error, which can carry a URL).
+  - A successful built-in `relavium models pricing` set with `--json` emits one record: `{ model, provider, source, inputCostPerMtokMicrocents, outputCostPerMtokMicrocents, cachedInputCostPerMtokMicrocents, mediaImageCostMicrocents, mediaAudioCostMicrocents, mediaVideoCostMicrocents, overriddenCatalogPrice }` (the stored integer micro-cents; `source` is always `user`). A field is **omitted** when that flag was not given — the columns were preserved, not written, and reporting a `0` would claim a price nobody set. `overriddenCatalogPrice` is `null` for an unknown token price and omitted for a media-only update. A clear emits `{ model, provider, cleared, source }`, with source `"catalog"` or `null`.
 
 ### Read-command `--json` output
+
+`provider checks --json` emits one record per check. An empty page or absent
+history returns zero lines and exit `0`. Each line contains the check `id`, `operation`,
+`provider`, `model`, short `routeFingerprint`, `bindingRevision`, epoch times
+`startedAt` and `finishedAt` in milliseconds, `status`, `billing`, `usage`,
+`charge` and `nextPage`. An empty page emits no records. Pages reflect the
+current state. Use the check ID when comparing successive reads.
+`usage` exposes the evidence kind and known input and output tokens.
+A missing receipt or count is null. A priced `charge` includes the ledger
+status, unit, decimal scale, original reservation and realized amount.
+Divide integer amounts by ten to the power of the scale. A null charge
+or realized amount gives no proof of zero cost. Check the provider account
+before repeating a pending or unknown request.
 
 The non-streaming read commands (`list` / `status` / `gate list` / `chat-list` / `models` / `provider list`, and `logs`) keep the CLI to **one machine-output idiom**: `--json` emits **one result record per line** (NDJSON, `jq`-friendly, stdout-pure with diagnostics on stderr) — the same line-oriented shape `relavium run --json` uses for its `RunEvent` stream ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)). For `logs --json` the records ARE raw `RunEvent`s — the same `RunEvent` data the run streamed (re-serialized from the persisted log, so the field order may differ from the live `run --json` bytes); for the others they are the per-command result records documented above. An unknown `runId` (`logs` / `gate list` / `status <runId>`) is the structured pre-run fault on stderr with exit `2`, stdout empty — exactly as for `run`. (`chat-export --json` is **not** a read command — it emits a single `session:exported` **event**, not a result record, since the export is a session-lifecycle action.)
 
@@ -640,28 +733,58 @@ only the keychain `account` ref; provider displays expose a hint, not the key va
 the credential into process memory for provider requests, including verification/model discovery;
 key custody does not mean the adapter can call a provider without reading its credential. See
 [the keychain/secret contract](../desktop/keychain-and-secrets.md).
-Known providers: `anthropic`, `openai`, `gemini`, `deepseek`.
+The commands below cover the built-in providers `anthropic`, `openai`,
+`gemini` and `deepseek`. For imported providers, use the
+[route-aware commands](#mvp-9-provider-model-and-catalog-commands).
 
 ```bash
 relavium provider list                                  # registered providers + whether a key is set
+relavium provider checks                               # local model check history
+relavium provider checks --page 2 --json               # older checks as NDJSON
 relavium provider add anthropic                         # register a provider (its default base URL + pricing page)
 relavium provider add openai --pricing-url https://example.com/prices   # override the pricing reference page
-echo "$ANTHROPIC_API_KEY" | relavium provider set-key anthropic   # store a key (read from STDIN, never argv)
-relavium provider test anthropic                        # verify the key with a minimal live request
+printf '%s' "$ANTHROPIC_API_KEY" | relavium provider set-key anthropic   # store from stdin
+relavium provider test anthropic                        # optional live generation, may incur charges
 relavium provider remove-key anthropic                  # delete the key from the keychain
-relavium provider list --verify                         # + a live key-verification probe per provider
+relavium provider list --verify                         # preview the paid batch
+relavium provider list --verify --authorize-checks "$scope"  # run the exact previewed batch
 ```
 
 - **`set-key` reads the key from stdin**, never a CLI argument (argv leaks into `ps`, shell history, and CI
   logs); pipe it or use a heredoc. The key is stored in the OS keychain under the canonical entry-naming
   scheme ([keychain-and-secrets.md](../desktop/keychain-and-secrets.md#entry-naming)). The
   [common secret-stdin limit](#secret-stdin-limits) applies before key storage.
-- **`list`** shows each registered provider, its base URL, and whether a key is set — a fast, **offline** read (no
-  key is read; the status is derived from the stored keychain ref). **`--verify`** (2.5.G S11, [ADR-0065](../../decisions/0065-provider-economics-and-extensibility.md) §6) additionally runs a **bounded, key-redacted live probe** per provider — the SAME `validateProviderKey` seam `provider test` + `/doctor --deep` use — and reports `verified` / `failed — <redacted reason>` / `no key` in the status column. A provider with **no resolvable key** (keychain → env both empty) is reported `no key` and **never probed** (so `--verify` never hangs on a keyless provider); the key is **never** echoed. `list` honors **`--json`** ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)): one key-free NDJSON record per provider — `{ name, baseUrl, keySet, verified, verifyDetail }`, where `verified` is `null` without `--verify` (else `true`/`false`) and `verifyDetail` is a short reason — a **redacted** failure message, or `"no key"` when a probed provider has no resolvable key, else `null` (so a `verified: null` record with `verifyDetail: "no key"` is a probed-keyless provider, distinct from the un-probed `verifyDetail: null`). The `--verify` probes run **concurrently** (each timeout-bounded), so verifying N providers costs one timeout, not N.
-- **`add` / `set-key`** auto-register the provider row. `--base-url <url>` on `add` records a custom endpoint that **is now actually used at request routing** (2.5.G S9, [ADR-0065](../../decisions/0065-provider-economics-and-extensibility.md) §3–4 — the earlier "dead-config" gap is closed): the resolver rebinds that provider's adapter to the custom endpoint and routes **all** its egress (streaming `generate`/`stream` + the `models.list` refresh) through the shared **SSRF-validated** hop (`connectValidated` — HTTPS-only, no embedded credentials, every resolved IP range-blocked, connect pinned to the validated IP for DNS-rebinding safety). Custom endpoints are **OpenAI-compatible only** this round (`openai` / `deepseek`); a `--base-url` on `anthropic` / `gemini` is **refused** with a clear message (exit `2`), as is a non-HTTPS / private-loopback / credential-bearing URL, or one carrying **terminal-control / bidirectional characters** (fail-fast at `add`, so the stored value is terminal-safe on every surface). The provider-id set stays **closed** — a custom endpoint reuses the `openai` / `deepseek` id (ADR-0065 §6).
+  Initial and replacement writes mark the credential change pending before
+  updating the keychain. Reconnect after an interrupted change. A completed
+  save leaves account access unchecked.
+- **`list`** shows each built-in registration, its base URL and whether it
+  holds a keychain reference. This offline read makes no claim about the
+  current keychain value or account access. Adding `--verify` previews the eligible built-in targets and
+  prints the count, model, destination, protocol, output limit and a command
+  on stderr. Review that command before running it. A changed scope requires
+  a fresh preview. Only published keychain registrations qualify for this
+  cross-process batch. For an environment credential, use `provider test`
+  on one named model. Each authorized test may incur charges. Unavailable
+  connections stay unchecked. Imported providers retain their separate checks.
+  With `--json` the provider rows remain on stdout. A null `verified` value
+  means there is no test verdict. Read `verifyDetail` for the reason.
+- **`add` / `set-key`** register the built-in provider row. Only `openai`
+  and `deepseek` accept a custom `--base-url <url>` on `add`. This legacy
+  option keeps the built-in ID. The adapter uses the new destination for
+  generation and account discovery under the
+  [endpoint rules](../../decisions/0065-provider-economics-and-extensibility.md).
+  Supply a public HTTPS API base without credentials or control characters.
+  An [independent provider](#mvp-9-provider-model-and-catalog-commands)
+  has its own ID, definition, reviewed routes and credentials.
 - **`--pricing-url <url>`** on `add` overrides the seeded `pricing_reference_url` — the public pricing page where you find a model's price to hand-enter via [`relavium models pricing`](#relavium-models) (2.5.G S10, ADR-0065 §1). Each known provider is seeded with its default pricing page; the `add` confirmation echoes it. It is a **display-only pointer**, **never fetched** (not an egress target), so — unlike `--base-url` — it needs no SSRF gate; it is validated as an HTTPS URL with no embedded credentials and stored normalized (control bytes percent-encoded, so it is terminal-safe). Omitting the flag on a re-`add` preserves a previously-set custom pointer.
-- **`test`** does a 1-token `generate` through `@relavium/llm`; `--model <id>` overrides the cheap default. A bad
-  key fails cleanly (exit `2`) without echoing the key.
+- **`test`** selects the operation by provider ID. For `anthropic`, `openai`,
+  `gemini` and `deepseek` it authorizes a potentially billable short generation.
+  A custom `--base-url` on `openai` or `deepseek` still uses generation.
+  A separately registered provider ID uses reviewed listing where supported.
+  For a built-in ID, use `--model <id>` to choose a different model. The
+  check describes the target and output limit before sending. Saving a key
+  alone does not authorize generation. Review diagnostic usage in `/providers`
+  before retrying an interrupted check. A provider-managed amount can be unknown.
 - **Key resolution** (used by `run` + `test`): **OS keychain → `RELAVIUM_<PROVIDER>_API_KEY` → eligible standard env → error**.
   The env var is the headless/CI source; the `secrets.enc` encrypted-file fallback is deferred past v1.0
   ([keychain-and-secrets.md](../desktop/keychain-and-secrets.md)). Keychain writes and deletion surface a
@@ -1087,7 +1210,7 @@ Model discovery preserves the distinction between its bounded public report and
 actual SDK/transport completion. The management refresh and shared Home/chat
 catalog port transfer their original work authority through the
 [provider seam](../shared-core/llm-provider-seam.md#model-discovery--the-listmodels-capability-adr-0064),
-as does the key-validation probe. A completed or timed-out report cannot release
+as does each explicitly authorized model test. A completed or timed-out report cannot release
 the database or signal custody while an admitted descendant remains pending.
 Normal cleanup may still wait after reporting a timeout; no new deadline or
 safe-close acknowledgement is invented.
@@ -1164,8 +1287,9 @@ publication. Every new final write checks the original remaining budget.
 
 Home onboarding binds informational output and each select/password prompt to
 captured streams. The installed spinner's ambient-input path is excluded; a fixed
-verification notice supplies progress. Actual provider validation remains retained
-after its UX timeout or cancellation result. Every continuation rechecks admission,
+notice supplies progress. Onboarding stores the key without sending a generation.
+The host retains any separately authorized model check
+after a visible timeout or cancellation. Every continuation rechecks admission,
 including the provider command's internal post-secret-read boundary before keychain
 and database mutation. Catalog discovery is joined before database cleanup and
 checks admission before publication; unexpected local clock/key/publication faults
@@ -1649,52 +1773,18 @@ placement (chat-only), so `homeOnlyPointer` is unchanged: none of them is a Home
 
 #### The orders after the change
 
-```ts
-// Proposed pins for repl-registry.test.ts (the arrays that today read 15, 20 and 21 long).
-const HOME_ORDER = [
-  'resume', 'run', 'workflows', 'agents', 'skills', 'notes',                       // work
-  'providers', 'models', 'mode', 'permissions', 'pricing', 'init', 'import',       // setup
-  'doctor', 'help',                                                                // check
-  'clear', 'exit',                                                                 // end
-] as const;                                                                        // 17
-const CHAT_ORDER = [
-  'models', 'mode', 'effort', 'thinking', 'permissions',                           // model
-  'context', 'remember', 'notes', 'trim', 'compact',                               // context
-  'cost', 'details', 'undo', 'agent', 'skills', 'workflows', 'doctor', 'help',     // inspect
-  'copy', 'export', 'edit', 'scrollback',                                          // takeaway
-  'clear', 'cancel', 'exit',                                                       // end
-] as const;                                                                        // 25
-const HOME_CHAT_ORDER = [...CHAT_ORDER.slice(0, CHAT_ORDER.indexOf('clear')), 'resume', 'clear', 'cancel', 'exit'] as const; // 26
-```
-
-| Count | Before | After |
-|-------|--------|-------|
-| Command definitions (one per name) | 27 | **32** |
-| Placements | 56 | **68** |
-| `home` entries (popup / instant) | 15 (13 / 2) | **17** (15 / 2) |
-| `standalone-chat` entries (popup / instant) | 20 (11 / 9) | **25** (15 / 10) |
-| `home-chat` entries (popup / instant) | 21 (12 / 9) | **26** (16 / 10) |
-| Commands the Home opens (`opener: 'home'`) | 7 | 7 (`/notes` and `/skills` have a `run` in chats, as `/workflows` has) |
-
-`/exit` stays last on every surface; `/clear` and `/cancel` stay just above it; the default row of each surface is unchanged
-(`/resume` or `/run` on the Home, `/models` in a chat). The first-run rule that leads a keyless Home with `/providers` is unchanged.
-
-**Pins and tables that must change with the rows** (a missing one fails a test): `repl-registry.test.ts` (the three orders and their
-lengths, `CLASSES`: `context` and `undo` popup in chats, `remember` instant in chats, `notes` and `skills` popup on the Home and in
-chats; the popup bookkeeping, where each new popup placement is in exactly one of `POPUP_NOT_BUILT_YET` and `POPUP_MODULES`, and
-`BUILT_BY` gains the new commands with the unit that builds each: the type of its values grows with them);
-`repl-commands.test.ts` (`STAND_ALONE_HELP`); `palette-entries.test.ts`; `chat-palette-direction.test.tsx`;
-`home-registry-dispatch.test.ts` (an outcome for `/skills` and `/notes` on the Home, and `/context`, `/undo`, `/remember` as chat words);
-`commands/chat.test.ts` (the typed dispatch and the list in the unknown-slash hint); `no-shell-remedy.test.ts` (no new string names a
-shell command or a `/command` the surface lacks); the legend golden (`UPDATE_LEGEND_GOLDEN=1` after the new legends are final);
-the surface matrix (`PRODUCT_SURFACES` rows for the new popups); [surface-language.md](surface-language.md#proposed-surface-additions--mvp-5)'s counts; and
-this page's own paragraph on the registry ("27 command definitions … 56 placements"), updated when the first unit lands.
+The [registry tests](../../../apps/cli/src/commands/repl-registry.test.ts)
+pin all three palette orders and each command’s class.
+[Surface placements](surface-language.md#13-where-each-command-lives)
+lists the current totals. `/exit` is last on every surface.
+The Home’s first enabled row depends on the available connections and
+saved sessions. In a chat the first row is `/models`.
 
 ### `relavium chat`: model, provider, one-shot
 
 ```text
 relavium chat [--agent <ref> | --continue]
-              [--model <id>] [--provider <id>]
+              [--model <id>] [--provider <id>] [--route <id>]
               [-p, --print <prompt|->]
               [--trust-instructions | --no-instructions]
               [--allow-fs-root <dir>]... [--json]
@@ -1706,18 +1796,31 @@ These options follow the usual placement and positional-argument rules for `chat
 The Home, the `resume`, `list` and `export` subcommands, and their flat aliases reject them regardless of option placement.
 `-p` composes with `--agent` or the model selection flags, and conflicts with `--continue`. See [the instruction flags](#the-instruction-flags).
 
+For a reviewed connection, use `--route <id>` with the exact `--provider`
+and `--model`. The route selector belongs to fresh chat, including `-p`.
+Placing it before or after a chat subcommand is an invocation error.
+
 `--model` and `--provider` select the model/provider pair for a fresh built-in agent for one invocation. The pair takes precedence over
-`[chat].default_model`, `[chat].default_provider`, `[preferences].default_model` and key-aware starter selection. A single flag selects both
-parts of the pair by the rules below. Configuration writes and Home defaults are outside this selection. `--agent` preserves the model
+the local project preference, `[chat].default_model`, `[chat].default_provider`, `[preferences].default_model` and key-aware starter selection. The table below covers single-flag selections. Configuration writes and Home defaults are outside this selection. `--agent` preserves the model
 and provider in the authored definition. To move a saved chat to another model, resume it and use `/models`, which discloses a provider
 change before sending the conversation to the new provider.
 
-Model selection uses the merged local catalog sources shared with `/models`. Membership is by provider and model id, with a
-case-insensitive model lookup. Locally cached provider discovery can supply models absent from the static catalog. Selection
-performs no refresh or live availability probe. Admitted refreshed metadata in the local database takes precedence over the
-file cache. When a model has catalog metadata, its provider owns the model's wire capabilities and catalog price. Live-only IDs
-can identify multiple providers. An authored price and history attribution apply to the selected provider's entry. A custom
-endpoint can back a known provider.
+Model selection uses the merged local catalog sources shared with `/models`. With an explicit `--provider`, the model
+argument is an opaque upstream ID, including internal slashes. The exact case-sensitive spelling takes precedence.
+
+In `--model` alone, `provider/model` can qualify a selection. Relavium checks whether the full spelling is an existing
+upstream ID. If both interpretations exist in the catalog, retained registry or an imported draft, pass the intended `--provider`
+and exact upstream ID separately. Inactive entries can still establish ambiguity. A stored exact spelling that is unavailable
+asks for a new selection. Legacy case-insensitive lookup can supply a single stored spelling only when neither exact
+interpretation exists. The same compatibility rule applies within the explicit provider. The portable grammar governs the qualified short
+form. A stored full upstream ID can use the legacy spelling accepted by the built-in model inventory.
+
+Retained native IDs can resolve under the compatibility rules. Reviewed connections require a declared or published model on the selected route. Selection performs no refresh or live
+availability probe. Admitted refreshed metadata in the local database takes precedence over the file cache. When a model
+has catalog metadata, its provider owns the model's wire capabilities and catalog price. Live-only IDs can identify multiple
+providers. An authored price and history attribution apply to the selected provider's entry. A custom endpoint can back a
+known provider. A saved default without `default_provider` checks retained provider
+identities for ambiguity before falling back to the legacy name inference.
 
 Each refusal exits `2` and sends a message to stderr. In `--json` that message is in the error envelope. The fixed semantic
 diagnostics omit supplied values. The parser can reject invalid grammar before semantic validation, using its normal
@@ -1726,17 +1829,22 @@ invocation diagnostic under [ADR-0110](../../decisions/0110-cli-diagnostics-and-
 | Invocation or result | Resolution or diagnostic |
 |----------------------|--------------------------|
 | `--model` or `--provider` with `--agent` or `--continue` | Declared parser conflict |
-| `--model` or `--provider` passed to a chat subcommand or the Home | Unsupported-option diagnostic |
+| `--route`, `--model` or `--provider` passed to a chat subcommand or the Home | Unsupported-option diagnostic |
 | `--model` has an empty or whitespace-only value | `chat: --model needs a model id.` |
 | `--provider` has an empty or whitespace-only value | `chat: --provider needs a provider id.` |
-| `--provider` names an id outside the CLI's known providers | `chat: unknown provider. List providers with relavium provider list.` |
-| Both flags are given and the catalog has no entry for that provider and model, or `--model` alone matches no known provider | `chat: no model matches this selection. List models with relavium models.` |
-| Both flags match a catalog pair | Select that pair and require a usable key for its provider |
-| `--provider` alone | Select that provider's first-run starter model and require a usable key for the provider |
-| `--model` alone matches one provider | Select that pair and require a usable key for its provider |
-| `--model` alone matches multiple providers, exactly one with a usable key | Select the pair for that provider |
-| `--model` alone matches multiple providers with usable keys | `chat: that model is offered by more than one provider with a usable key. Add --provider.` |
-| `--model` alone matches multiple providers, none with a usable key | `chat: no provider with a usable key offers that model. Connect a provider key or add --provider.` |
+| `--provider` names a provider outside the currently executable set | List provider connections or inspect the draft with `relavium provider explain <id>`. |
+| Both flags are given and this provider has no matching entry | Check case and spelling in `relavium models`. |
+| A slash-containing input has both a full upstream ID and a qualified pair in active or retained data | Pass the intended provider with `--provider` and its exact upstream model ID. |
+| Bare input case-folds to more than one stored spelling | Use the exact ID and `--provider`. |
+| A qualified provider has no active connection and there is no legacy match | Check `relavium provider explain` or `relavium provider list`. |
+| `--model` alone has no model match | `chat: no model matches this selection. List models with relavium models.` |
+| Both flags match a catalog pair | Select that pair and check the connection. A reviewed keyless local route can qualify. |
+| `--provider` alone names a built-in provider | Select the starter model and require a usable key. |
+| `--provider` alone names an independent provider | Supply the exact upstream model with `--model`. Use `--route` to select an exact deployment. |
+| `--model` alone matches one provider | Select that pair and require an available connection. |
+| `--model` alone matches multiple providers, exactly one available | Select the pair for that provider |
+| `--model` alone matches multiple available providers | `chat: that model is offered by more than one provider with a usable key. Add --provider.` |
+| `--model` alone matches multiple providers, none available | `chat: no provider with a usable key offers that model. Connect a provider key or add --provider.` |
 | A selected provider has no usable key | Use the existing [provider key diagnostic](chat-session.md#agent-and-model-selection) for that provider and surface |
 | The catalog changes the selected model's provider during startup | `chat: the model catalogue changed during startup. Retry your selection.` |
 | Neither flag is given | Use ordinary chat agent and default-model selection |
@@ -1930,33 +2038,42 @@ The other ids that appear (`OD-U3-10`, `OD-U9-11`) are defined in [unit 3](../..
 7. The two new events are accepted by the lenient session schema and ignored by a consumer that does not know them; they never reach `history.db`; `agent run --json` emits neither.
 8. The reviewer adds no command, flag or status segment: the registry pins are those of the counts above, no descriptor names it, and the `/doctor` row is in the fast tier.
 
-## MVP-9 provider, model and catalog commands (proposed)
+## MVP-9 provider, model and catalog commands
 
 The [MVP-9 plan](../../roadmap/phases/mvp-9.md) owns delivery and acceptance.
 The [provider and model experience](provider-and-model-management.md)
-owns the corresponding interactive flows. Existing command forms continue
-under their documented compatibility contract until the new implementation
-lands. The descriptor registry owns discovery and supplied-argument checks.
+owns the corresponding interactive flows. The descriptor registry owns
+discovery and supplied-argument checks. The built-in command forms above
+cover official endpoints and their existing compatibility paths.
 The accepted [signed catalog publication contract](../shared-core/signed-model-catalog.md)
-defines the verification and install path that both catalog command forms
-will use after migration.
+defines verification and installation. Production signed activation requires
+the release trust profile and qualification recorded in the MVP-9 plan.
 
-| Proposed operation | TTY and headless behavior |
+| Operation | TTY and headless behavior |
 |---|---|
-| `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. A legacy custom route uses `provider claim-legacy <built-in-id> --as <new-id>` for the reviewed migration. |
-| `provider init <id> [--format toml\|yaml]`, `provider validate <file>` | Generate a secret-free scaffold or check syntax, shape and policy without network or keychain reads. Emit source-location diagnostics. |
-| `provider import <file>`, `provider export <id> [--format toml\|yaml]` | Preview a definition as a draft or export portable data. An import does not inherit route or credential approval. Non-TTY add/import can stage; activation requires the operator's qualified binding. |
-| `provider list [--verify]`, `provider explain <id> [<model>]` | Inspect local state or request explicit verification. Explain the effective route, provenance, availability and applicable spend rules. |
-| `provider set-key <id>`, `provider remove-key <id>` | Use masked input on a TTY and the documented bounded stdin path for a pipe. Confirm removal under the existing force/TTY contract. The command publishes no credential in its output. |
-| `provider refresh <id> [--route <route>]`, `provider test <id> [--model <model>]`, `provider probe <id> [--model <model>] [--deep]` | Refresh one account's model list, do a minimal connection/model check, or do an explicitly bounded capability test. Network use follows the current approved route. Headless testing with possible charges requires an admitted operator policy and never prompts. |
-| `provider rebind <id> [--route <route>] [--binding-policy <file>]`, `provider enable <id>`, `provider disable <id>`, `provider remove <id>` | Review the exact destination or connection effect. Explicit confirmation is required for destructive actions. Re-enable revalidates the previous binding before it becomes usable. Headless rebind needs a valid operator policy for the exact new route. |
-| `models`, `models refresh [--providers] [--catalog]` | Keep the existing output families and two refresh axes under migration. Background catalog checks follow operator policy. `catalog update` is the explicit verification/install entry with its own result. |
-| `models add <qualified-model>`, `models hide <qualified-model>`, `models show <qualified-model>` | Declare a manual model or change local visibility. These commands do not change catalog or provider availability. |
-| `models alias <qualified-model> <alias>`, `models favorite <qualified-model> [--remove]`, `models default <qualified-model> [--scope user\|project]` | Manage local labels, favorites and explicit defaults. Scope changes follow operator config admission. |
-| `models pricing <model> --provider <id> …`, `models explain <qualified-model>` | Keep USD override flags, adding `--route <route>` when deployment affects the rate. `--rate-file <file>` proposes a dated rate schedule in its explicit unit. Show the effective rate and divergence. |
-| `catalog status`, `catalog diff [<generation>]`, `catalog verify` | Read locally by default. Report the active and seed generations, age, pending/rejected changes and the current trust state. |
-| `catalog update`, `catalog import <bundle>`, `catalog export <file>` | Verify and install, import or export a portable signed bundle. Catalog fetch has no provider credentials. A configurable mirror comes from operator/organization policy. |
-| `catalog pin <generation>`, `catalog unpin` | Activate or leave an explicit pin to a verified, locally available generation. A repo can carry a suggested lock for operator/CI admission. It cannot make an untrusted policy authoritative. |
+| `provider add <id>` | Stage a connection-ready bundled offer in this build or a current signed offer on a qualified build. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Omitting `--auth-mode` uses the protocol default. Use `--auth-mode none` for a keyless loopback API. To use a legacy custom endpoint in the new registry, import a separate provider ID and supply its credential through the reviewed source. |
+| `provider init <id> [--format toml\|yaml] [--output <file>]` | Generate an editable scaffold with a documentation-only example API base. |
+| `provider validate <file>` | Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
+| `provider import <file> [--replace <revision:sha256>]` | Validate and save a local draft. An identical import returns the saved revision. A different definition replaces the saved draft only with its current version. Existing registered connections keep their record. The draft requires explicit route approval before it becomes a connection. |
+| `provider export <id> [--format toml\|yaml] [--output <file>]` | Export the saved portable definition of an imported draft. |
+| `provider checks [--page <number>]` | Read up to 50 retained checks without a key, generation or network call. Start at page 1. Pending and unknown results come first, including checks for removed connections. |
+| `provider list [--verify [--authorize-checks <scope>]]` | Read built-in registrations and imported connections. Imported NDJSON records include the draft revision and per-route review state. Inspect an imported account with `provider test <id> --route <id>`. Unchecked key and verification facts are `null`. |
+| `provider explain <id> [--route <route>]` | Read an imported draft's state, revision, definition digest and counts from the operator database. Inspect the default or named route's protocol and fingerprint. A reviewed registration includes its stable local `providerUuid` in JSON when assigned. Each route remains a proposal until the operator approves it. |
+| `provider set-key <id> [--route <id>] [--binding-policy <file>]` | Store a fresh API key for an approved custom route. Select a declared route or omit the flag for `default`. Use a masked terminal prompt or the bounded stdin path for automation. For a policy-approved route, supply the same private policy file. |
+| `provider remove-key <id> [--route <id>] [--force] [--if-draft <revision:sha256>]` | Remove custody for the selected imported route. The optional draft version binds removal to a reviewed revision. The terminal defaults to Cancel. Headless removal requires `--force`. |
+| `provider refresh <id> [--route <route>] [--binding-policy <file>]` | Discover models on one reviewed custom route. Complete keychain and no-key route listings update local account observations. `--json` shows the entire bounded result and whether the refresh was saved. An incomplete listing preserves the last complete batch. An applicable retained withdrawal blocks catalog discovery even if the bundle is unavailable. An operator-owned provider keeps its own identity. |
+| `provider test <id> [--model <model>]` | Built-in IDs request potentially paid generation, including at a configured base URL. A separate imported ID accepts `--route` and `--binding-policy` to verify a listing without generation. See [operation by ID](#relavium-provider). |
+| `provider probe <id> --model <model> [--route <route>] [--binding-policy <file>]` | Check an exact custom route and model for a bounded synthetic text probe. An admitted probe uses one fixed prompt and a separately authorized spending basis. This can incur charges. A spending refusal can return `evidence.text.status: "skipped_budget"`. |
+| `provider rebind <id> [--route <route>] [--binding-policy <file>]` | Review the exact destination and choose a credential source on a TTY, or supply a private operator policy for the exact route. Save or return the current approval revision while the draft awaits connection activation. |
+| `provider enable <id>`, `provider disable <id> [--force]`, `provider remove <id> [--force]` | Change the lifecycle of an imported provider. Disable and remove default to Cancel in a terminal and require `--force` for automation. Enable checks for a current reviewed route. Every request still checks its approval and credentials. Removal revokes every local key binding on the connection and queues OS keychain cleanup. Removal preserves history. Use [the guarded reconnection flow](provider-and-model-management.md#connection-state-and-focus) for the same identity. |
+| `models`, `models refresh [--providers] [--catalog]` | See [listing and refresh](#relavium-models) for account discovery and the separate legacy metadata operation. |
+| `models add <qualified-model> --context-tokens <count> --max-output-tokens <count> [--streaming] [--local-execution] [--route <id>]`, `models hide <qualified-model> [--route <id>]`, `models show <qualified-model> [--route <id>]` | Add a new ID to an operator-defined route with positive token limits and output at most context. For changed limits on an existing ID, edit and replace the definition. Built-in and catalog-managed providers use their published rosters. Hide and show change picker visibility only. Choose `--streaming` for a model with verified streaming chat support. Use `--local-execution` only for an exact model that executes on the device without upstream charges through a keyless loopback API. A new declaration revises the provider draft and requires renewed route approval. |
+| `models alias <qualified-model> <alias>`, `models favorite <qualified-model> [--remove]`, `models default <qualified-model> [--scope user\|project]` | Manage local labels, favorites and explicit defaults. These three commands also accept `--route <id>` for custom deployments. Pass an empty quoted alias to clear a label. Use `--remove` to unfavorite or `models show` to unhide. These cleanup actions can still target an exact saved preference after its deployment disappears. Choose an available model. Built-in defaults must support chat tools. A reviewed route may offer text-only chat and needs verified USD pricing when a chat cost cap or strict pricing is active. The default scope is `user`. |
+| `models default inherit --scope project` | Clear the local project override without changing operator settings or saved chats. Future chats resume [normal selection](../shared-core/provider-and-model-resolution.md#selection-order). Omit `--route`. A protected selection requires a compatible client. |
+| `models explain <qualified-model> [--route <id>]` | Read an exact published built-in model or a local model declaration offline. Catalog connections use the published model roster. Multiple exact routes require an explicit choice. Alternatively pass the upstream model ID and `--provider <id>`. Missing token limits are unknown. |
+| `chat --provider <id> --model <id> --route <id>` | Choose an approved custom deployment for a fresh chat or a one-shot request. The model ID is opaque and case-sensitive. A persisted chat retains its reviewed route fingerprint. |
+| `models pricing <model> --provider <id>` | Use the [built-in USD flags](#relavium-models) or the [approved route form](#pricing-an-approved-route) according to provider identity. |
+| `catalog status` and other `catalog` subcommands | See [signed catalog commands](#signed-catalog-commands) for the shipped-only result and the operations that require a trust profile. |
 
 `--model <provider/model>` is qualified where supported by the entry grammar.
 With an explicit `--provider` the `--model` value is an opaque model id. Prefer
@@ -1974,110 +2091,309 @@ Local inspection, `--help`, `--version` and machine command discovery are
 network-free. Scripts can provision an exact host-owned policy before
 binding a credential as described in
 [headless provisioning](../shared-core/provider-and-model-resolution.md#headless-provisioning).
-Define stable reason codes and output fixtures with
-the descriptor and parser compatibility checks below before publishing the
-command manifest.
+See [machine outcomes](#machine-outcomes-and-exits) for result formats.
 
 ### Arguments and local policy
 
 - The legacy `provider add <name> --base-url <url>` keeps its documented
-  interpretation when no novel arguments are supplied. If the stored id and
-  address require review, `provider claim-legacy …` stages a new id and shows
-  the existing connection. It transfers a legacy binding only when its
-  custody and destination are proved; otherwise it asks for a key on the
-  independently approved new route. A project file supplies no legacy proof.
+  interpretation when no novel arguments are supplied. An operator can import
+  a definition for the same endpoint under an independent custom ID and use
+  the newly approved credential source for the new route.
 - In provider commands `--route <route>` selects an admitted route by its
-  local route id. Unspecified route chooses the exact model's route or the
-  provider default when unique. Allow this selector on route-bearing
+  local route id. An omitted route in these provider commands means `default`. Allow this selector on route-bearing
   explanation, key, refresh and probe operations. A matching route id alone
   confers no approval. `--binding-policy` on rebind selects an admitted
   operator file, and on charged headless probes selects or revalidates the
   applicable policy. Command-line arguments contain no credential values.
 - `provider init` and `provider export` write portable data to stdout or
-  to `--output <file>` through the safe writer. Refuse to overwrite a file.
-  `provider import` always creates a draft. `provider validate` and
+  to a new `--output <file>` in an existing directory. The file extension
+  selects the format unless a matching `--format` is supplied. Without a
+  file or format, use TOML. The writer publishes the complete file
+  exclusively and preserves any existing destination.
+  `provider import` creates or explicitly revises an inactive draft.
+  `provider validate` and
   `provider explain` need no credential reads to report definition errors,
   route and definition digests, and known availability. Provider enable,
   disable and removal are explicit on TTY. Preserve the existing
   `remove-key --force` path. Headless disable/remove require `--force`,
   and still validate required ownership and route or custody preconditions.
-- Preserve `models refresh`. One axis flag selects that axis. Both flags
-  or neither select both axes. `catalog status`, `catalog verify` and `catalog diff` read
-  the verified local store. `catalog update` contacts the configured catalog
-  unless offline policy prevents it. `--catalog-offline` and
-  `--catalog-lock <file>` use the [configuration contract](../contracts/config-spec.md#local-catalog-policy-and-credit-caps).
-  The lock selects a verified generation for the invocation. An absent
-  local generation can be fetched only by an explicit catalog update
-  under the current network policy.
-- `models pricing --rate-file` accepts one UTF-8 JSON
-  [billing record](../shared-core/provider-and-model-resolution.md#billing-record-and-arithmetic)
-  for the explicitly selected model, route and unit. Use a bounded operator
-  file and the same preview, admission and revision check as the Home pricing
-  form. Exclude it from legacy price flags or `--clear` on the same invocation.
-  A rate override can become effective only for that approved deployment.
-  It cannot change the billing class or authorize credit spending.
+  A removal with outstanding keychain cleanup includes `cleanupPending: true`
+  in its JSON record. Repeat removal after restoring keychain access.
+- A USD text probe can use the current operator price for its approved
+  deployment. The probe records a reservation before dispatch and a receipt
+  when the provider returns usage. A changed approval, credential binding or
+  price revision needs a current review. To refresh one account, open
+  `/providers`, select the connection and choose **Refresh account models**.
+  `models refresh --providers` checks all supported connected accounts.
+  See the [test behavior by ID](#relavium-provider) before using `provider test`.
 
-An operator can validate and import a definition before providing a key.
-The following steps prepare a candidate without contacting the provider.
-The final explanation step gives the reviewed digests needed for a policy file.
+An operator can create an editable definition and use the draft commands
+without contacting the provider.
 
 ```bash
 relavium provider init example-ai --output ./example-ai.toml
-# Fill in the provider's approved API base and any model ids.
+# Fill in the provider API base and model IDs before validation.
 relavium provider validate ./example-ai.toml --json
 relavium provider import ./example-ai.toml
 relavium provider explain example-ai --json
+relavium provider export example-ai --output ./example-ai.yaml
+relavium provider rebind example-ai
 ```
 
-After admitting the route with
-`provider rebind example-ai` in a TTY, use `provider set-key example-ai`
-for a keychain binding and `provider refresh example-ai` for an explicit
-account list. A headless operator supplies the reviewed policy to rebind.
-Provide the key through the bound source where required.
+This sequence returns a definition digest, the default route fingerprint and
+the draft state. To inspect a named route in a multi-route definition, pass
+its declared ID to `provider explain <id> --route <route>`. In a terminal,
+`provider rebind example-ai` records an approval and its credential source.
+For a pipe or `--json`, pass `--binding-policy <file>` with the exact digests.
+To save an edit to an imported draft, copy its current
+`replaceVersion` from `provider explain --json` or the **Replace version**
+line in the terminal and run `provider import <file> --replace <revision:sha256>`.
+The registry compares the revision and digest together before saving the edit.
+Review the new revision before using any of its routes. An identical re-import
+keeps the existing revision. If a removed route had a stored key, its
+earlier binding remains dormant. Use the suggested `provider remove-key`
+command with `--if-draft <revision:sha256>` to remove that binding for the
+reviewed draft revision. A stale token refuses removal.
+
+Long API paths are shown over review pages that keep the origin in view.
+Run the review again if the terminal changes size before confirmation.
+Re-import an existing definition if the registry reports
+`registry_upgrade_required` or if ordinary registry modes need to be
+restored. A registry with missing committed schema or inconsistent approval
+evidence needs inspection or restoration from a verified backup.
+After selecting the OS keychain source, run `relavium provider set-key
+example-ai`. Pass the same route ID for named routes. For a policy-approved
+route, pipe the key from a secret source and pass its exact policy again.
+
+```bash
+printf '%s' "$PROVIDER_API_KEY" | relavium provider set-key example-ai \
+  --route production --binding-policy "$HOME/relavium-bindings.toml" --json
+```
+
+`provider explain` shows local credential custody when recorded. The
+masked prompt verifies paired input and output and the terminal's
+bracketed-paste mode before accepting a key. It bounds pasted input,
+requires a separate submission after a paste and stays disabled under
+CI and `--json`. During a cooperative
+stop, the prompt keeps input hidden until an arriving paste frame closes.
+For a terminal that cannot reliably close a paste frame, use bounded
+stdin. Forced process termination follows the CLI's finite shutdown
+deadline.
+Cancelling custom key removal in the terminal exits successfully with the
+binding intact. A copy of the registry needs a fresh credential. For
+qualified local storage profiles, see the
+[credential lifecycle](../shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle).
+Account checks and runtime qualification follow in connection activation.
+
+### Pricing an approved route
+
+Use an independently registered provider ID and the exact upstream model
+ID. Pass either `--rate-file <file>` to set a rate or `--clear` to remove
+it. Both target `default` unless `--route <id>` selects another declared
+route. For a policy-bound connection add `--binding-policy <file>`. The
+built-in USD flags cannot be combined with route options.
+
+The rate file is one UTF-8 JSON [billing record](../shared-core/provider-and-model-resolution.md#billing-record-and-arithmetic)
+of at most 65,536 bytes. Its provider, route, model and unit must match the
+approved deployment. An override cannot authorize credit spending or change
+the billing class.
+
+For the example provider and JSON record in that reference, save the record
+as `rates.json`. After reviewing the connection, preview its first override.
+
+```bash
+relavium models pricing example/chat-v1 --provider example-ai --route default \
+  --rate-file ./rates.json --dry-run --json
+```
+
+Review the deployment, previous and proposed override, effective rates
+before and after, and `revision`. A null effective rate means no schedule
+was established. The following write assumes the preview reported revision
+`0` (no prior row). Use the number from your own preview and the same file.
+
+```bash
+relavium models pricing example/chat-v1 --provider example-ai --route default \
+  --rate-file ./rates.json --if-revision 0 --json
+relavium models pricing example/chat-v1 --provider example-ai --clear --dry-run --json
+```
+
+The second command previews removal. To commit it, replace `--dry-run` with
+`--if-revision <revision>` from the removal preview. A changed override
+returns `override_changed`. The revision protects the stored override only.
+Review again if the file or rate conditions change. Without `--dry-run` the
+command writes immediately, including when `--if-revision` is omitted.
+
+### Signed catalog commands
+
+This build has **no embedded signed channel profile**. `relavium catalog status --json`
+exits `0` with `status: "partial"`, `reason: "unconfigured"`,
+`channel: "stable"`, `source: "shipped_seed"` and `seedSha256`. The other
+valid `catalog` invocations below return `refused` with `unconfigured`
+and exit `2`. A mirror URL cannot enable verification. Neither the public
+provider directory nor `models refresh --catalog` installs a signed generation.
+The [configuration contract](../contracts/config-spec.md#local-catalog-policy-and-credit-caps)
+distinguishes proposed offline and lock options from accepted input.
+
+With a qualified trust profile, the commands have these additional behaviors.
+
+| Command | Result |
+|---|---|
+| `catalog status` | Read the selected generation locally. Report `generation`, `source`, `bundledModelsSha256`, `pinned`, `ageDays` since admission, `onlineExpired`, `verified`, `clockRewound`, `installedAt`, `admittedAt` and provider, price and withdrawal counts when available. A local receipt can supply `latestManifestSha256`, `activeManifestSha256`, `pinnedManifestSha256` and recovery information even if the bundle is missing. Inspect `verified` before relying on a generation. `bundledModelsSha256` identifies the built-in model snapshot. `generation.manifestSha256` identifies the selected signed release. A named diff includes known withdrawals from both the active and pinned releases. |
+| `catalog verify` | Verify the selected local generation. A withdrawn selection that can no longer support new work returns `revoked`. |
+| `catalog diff [<manifest-sha256>]` | Read the selected or specified installed generation’s published `changes` and `revocations`. Human output shows up to 20 of each. JSON includes the complete bounded lists. |
+| `catalog update`, `catalog import <bundle>` | Verify and install via the configured channel or a local exchange file. Return `generation` and, if different, `pinnedManifestSha256`. An update leaves an existing pin in place. |
+| `catalog export <file>` | Write a portable signed exchange to a new path. |
+| `catalog pin <manifest-sha256>`, `catalog unpin` | Select an eligible installed generation by its full manifest digest, or clear the selection. `pinned` is the digest on pin and `null` on unpin. A pin cannot override withdrawals. |
 
 ### Machine outcomes and exits
 
 Legacy invocations keep field keys, nullability and record order. In
 particular `provider list --json` retains one record per provider with
 `name`, `baseUrl`, `keySet`, `verified` and `verifyDetail`. A local list
-leaves both verification fields null. `models refresh --json` emits
-`{ provider, status, added, updated, deactivated, error }` per provider
+leaves both verification fields null. Reviewed connections add custody
+metadata from the current physical registry. Key and cleanup facts are null
+when that registry could not be checked. `models refresh --json` emits
+`{ provider, status, added, updated, deactivated, error }` per native provider,
+and includes `route` for each reviewed connection. A reviewed account check
+reports its status with null change counts. Provider records come
 before any `{ source: "catalog", status, models, added, reason? }` record.
 Retain the legacy partial-result and no-provider exit rules. New public
 catalog data reaches this compatibility view after verification.
 
-New `--json` commands emit one terminal NDJSON object on stdout at
-completion when delivery is possible. It has `schemaVersion: 1`,
-`action` (canonical words such as `provider rebind`), `status`
-(`ok`, `partial`, `refused` or `failed`), and a stable `reason`
-on non-success. Include `provider`, `model`, `route`, and
-`generation` only where they apply. Model is the original id.
-Generation uses the verified tuple with `channel`, `epoch`, `sequence`
-and `manifestSha256`. No absent value stands in for free or verified.
+The following management commands emit **one terminal NDJSON object** on
+stdout for a completed `--json` action, including a handled refusal.
+The envelope has `schemaVersion: 1`, canonical `action` (for example
+`"models favorite"`), `status` (`ok`, `partial`, `refused` or `failed`)
+and a stable `reason` on non-success. Identity fields appear where known.
+Parser errors, startup failures, interruption and output failure can occur
+before a command result. Keep stderr and the process exit separate.
+The legacy lists, refresh report, built-in commands and
+[`provider checks`](#read-command---json-output) retain their own formats.
+In particular, an empty check history produces zero stdout lines.
 
-| Action family | Additional whitelisted result |
+| Action family | Result fields |
 |---|---|
-| Definition init/export | `format` and a portable normalized definition or the explicit output file outcome. Preserve exact bytes when exporting without `--json`. |
-| Definition validation/import/rebind | `valid`, bounded `diagnostics[]` from the definition schema, and the candidate's `routeKey` and `definitionSha256` when available. Import/rebind adds `state` (`draft`, `active`, `suspended`). |
-| Provider connection/test/probe/explain | `state` and typed evidence for authentication, discovery, compatibility and usage, when evaluated. Probe evidence reports each check's verdict and reason. It contains neither payload nor prompts. |
-| Model mutation/explain | `scope` when relevant, new preference state, or typed availability and price evidence with unit and provenance. |
-| Catalog operations | `installed`, `retained` or `pinned` generation as applicable. Status includes `ageSeconds`, `trustState` and last-attempt outcome. Diff includes bounded counts and typed change items; a truncated result gives a visible count. |
+| Definition init/export | `format` (`toml` or `yaml`) and normalized `definition`, or `output: "written"` for a file. Plain stdout without a file contains only the portable text. |
+| Definition validation, import, custom add and rebind | `valid` and bounded `diagnostics` when applicable. Successful validation adds `localImportIdAllowed`. Draft and approval details follow below. `models add` returns the updated draft. |
+| Custom provider lifecycle | `provider`, lifecycle state and revision on success. A removal can add `cleanupPending`. |
+| Custom `provider refresh` and `provider test` | `provider`, `route`, `evidence.discovery.status`, `modelCount` and `models` for a discovery result. Refresh adds `saved`. Test and environment-source reads do not persist an account observation. |
+| `provider probe` | `evidence.text` gives the individual check verdict and usage or reason when available. A skipped check is a top-level refusal. |
+| `models favorite`, `hide`, `show`, `alias` | `provider`, `route`, `model` and the changed `favorite` or `hidden` boolean, or `alias` (string or `null`). Removing a favorite returns `favorite: false`. |
+| `models default` | The selected deployment and `scope`, or `scope: "project"` with `inherited: true` when clearing the project override. |
+| `models explain` | `reference`, `provider`, `model`, `route`, `source` and known limits, lifecycle or replacement. This offline inspection makes no claim about live access or cost. |
+| Route pricing | `preview`, deployment, `source` (`operator` or `cleared`), `previousRevision`, `revision`, `previous`, `proposed`, `effective.before` and `effective.after`. A set includes `unit`, `scale` and `evidenceRef`. |
+| `catalog` | `channel` and the [operation-specific fields](#signed-catalog-commands). A generation identity includes `channel`, `epoch`, `sequence` and `manifestSha256`. |
 
-Use `0` for completed or useful partial read/check results, `2` for
-invalid invocation or an unmet local admission precondition, and `1` for
-an operational failure, rejected update integrity or failed durable commit.
-Preserve run/session exit families for actual execution. Exit families for
-existing provider commands keep their old meaning. Stderr can carry a
-human repair diagnostic. Never put a raw provider error, key, env value
-or an unvalidated server URL in the machine record.
+Successful draft import and inspection return `provider` (the slug),
+`state: "draft"`, `revision` (positive integer), `createdAt` (ISO UTC),
+`definitionSha256` (hex SHA-256), `replaceVersion` (the guarded update token),
+`routeCount` (including the default)
+and `modelCount` (declared model entries, including distinct route memberships).
+Validation, import and inspection return `route`, `protocol` and `routeKey`
+for the proposed deployment when known. An accessible SQLite registry in
+an invalid format gets a storage or saved-draft reason. Unexpected driver
+or cleanup faults follow the existing infrastructure exit family.
+Successful `provider rebind` adds `approvalRevision` and `credentialSource`.
+A replacement includes `removedRoutes`. If a prior identifier is unsafe to
+display, the result omits it and adds `removedRouteIdentifiersOmitted: true`.
+`models explain` reads exact local model metadata. Logical registry contents
+stay read-only. SQLite can open WAL sidecars when reading an existing database.
+Known storage failures report status `failed` and exit 1.
+Draft inspection includes `routeApproval` for the current definition with
+`state` (`approved`, `expired` or the applicable `catalogBlock`), `revision`, `credentialSource` and
+`approvedAt`. If a keychain binding was recorded for that approval,
+`keyCustody` reports `state: "recorded"` and its `revision` without opening
+the keychain.
 
-Stable reason families include `invalid_definition`, `ambiguous_model`,
-`route_review_required`, `binding_policy_required`,
-`credential_missing`, `credential_unavailable`, `credential_rejected`,
-`discovery_incomplete`, `provider_rate_limited`, `unsupported_profile`,
-`price_unavailable`, `credit_cap_required`, `outcome_unknown`,
-`catalog_offline`, `catalog_stale`, `catalog_revoked`,
-`catalog_integrity_failed`, `conflict`, `cancelled` and `commit_failed`.
-For an operational failure, prefer the narrow cause already known at the
-operation boundary. In-process UI actions use the same reasons and never
-derive eligibility from formatted stderr.
+Custom `provider set-key` and `provider remove-key` return `state: "draft"`
+with `credentialState` of `stored`, `removed` or `unchanged`. A stored
+key adds `bindingRevision`. `cleanupPending: true` means the local change
+committed and a keychain cleanup remains outstanding. Neither key values nor
+keychain account identifiers appear in these records.
+
+Check the process exit and status together. A partial observation can be
+useful even when the command fails.
+
+| Operation | Exit and example reasons |
+|---|---|
+| Accepted changes and complete reads | `0`. For `catalog status` a partial local view such as `unconfigured` or `empty` also exits `0`. |
+| Model preferences, additions and explanation | Refused input exits `2`. Examples include `invalid_invocation`, `route_not_declared`, `alias_in_use`, `tools_unsupported`, `verified_price_required`, `provider_not_found`, `model_not_found` and `ambiguous_route`. A classified storage failure exits `1`. |
+| Single custom route discovery | Incomplete or failed discovery exits `1`, including `partial` with observed rows. A failed cache write (`cache_unavailable`) or superseded result also exits `1`. Local refusals including `unsupported`, `route_not_approved` and `policy_required` exit `2`. |
+| Paid route probe | A failed check such as `outcome_unknown` exits `1`. A refusal before sending, including `price_admission_unavailable`, exits `2`. |
+| Definition and credential operations | Invalid input or unmet local preconditions exit `2`, for example `invalid_definition`, `route_not_found`, `binding_policy_required` or `confirmation_required`. Classified registry and commit failures exit `1`. |
+| Provider lifecycle and route pricing | Local refusals, including a stale override, exit `2`. Lifecycle `unavailable` and pricing `storage_unavailable` exit `1`. |
+| Signed catalog operations other than status | `storage_unavailable`, `verification_failed`, `rate_limited`, `clock_changed` and `concurrent_change` exit `1`. Unmet prerequisites such as `unconfigured`, `invalid_generation` and `upgrade_required` exit `2`. |
+
+These examples are action-specific. Handle unknown reasons without parsing
+a human diagnostic. Existing process signal, infrastructure, run and session
+exit families still apply. Records omit keys, environment values and raw
+provider errors.
+
+## MVP-9 MCP commands
+
+The commands use the same host operations as [Home and chat management](mcp-management.md).
+Activation follows [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md).
+Local reads and dry runs require no credential access or connection. Shell
+flags confer neither spawn consent nor tool authority except through the
+specific consent input documented below.
+
+| Command | Contract |
+|---|---|
+| `relavium mcp list [--offset <offset>]` | List local registrations, source, transport, saved revision, last check, credential and attachment state, unattended decision and next eligible actions. Pass a reported page offset to read another page. Opening the list does not test a connection. |
+| `relavium mcp add <name> …`, `relavium mcp edit <name> …` | Build a typed candidate for the verified operator file. Edit only the fields supplied. `--dry-run` shows a safe preview and its revision. A non-TTY write requires `--if-revision <revision>`. The first add uses `--if-revision absent` only when the target file is absent. An existing file uses the token from its own preview. |
+| `relavium mcp test <name> [--allow-mcp-stdio <digest>]` | Connect and discover explicitly, within existing consent and bounded transport policy. Runs no tool. A TTY can ask for a missing stdio spawn approval. Non-TTY uses an existing grant or the exact invocation-scoped digest under ADR-0084. Network credentials require an already approved exact binding in non-TTY. |
+| `relavium mcp attach <name> --scope <operator\|project>`, `relavium mcp detach <name> --scope <operator\|project>` | Review or withdraw an exact tool selection. `--tool <id>` is repeatable for attach. A TTY can choose by form. Attach may perform bounded discovery with the same `--allow-mcp-stdio <digest>` as test. Non-TTY attach requires an already approved exact attachment and repeats it idempotently. It cannot create authority or permit unattended use. Non-TTY detach requires `--force` and the current attachment revision via `--if-revision`. |
+| `relavium mcp enable <name>`, `relavium mcp disable <name>`, `relavium mcp remove <name>` | Change an operator registration through the conditional config writer. Non-TTY uses `--if-revision`. Non-TTY removal additionally requires `--force`. Enable prompts for applicable revalidation through management. |
+| `relavium mcp set-secret <name> [--server <name>]`, `relavium mcp remove-secret <name> [--server <name>]` | With `--server`, address the reviewed network binding. Without it, address existing stdio custody. Input uses a masked prompt or the bounded stdin convention. A non-TTY network set requires current local destination approval. Non-TTY remove requires `--force` and the current binding or credential revision via `--if-revision`. Key material never appears in argv. |
+
+Add accepts `--transport <stdio|http|sse|websocket>`. Prefer `http` for
+Streamable HTTP. `sse` is a deprecated compatibility transport. Remote
+WebSocket is refused before publication. An unauthenticated local WebSocket
+requires the explicit supported local endpoint opt-in. Stdio uses
+`--command <path>`, repeatable `--arg <value>` and repeatable
+`--env-secret <variable>=<name>`. Network uses `--url <url>` and the existing
+transport limits. `--connect-timeout-ms <ms>` is bounded by the
+[connect deadlines](../shared-core/mcp-integration.md#connect-and-call-deadlines).
+`--bearer-secret <name>` writes the typed HTTPS authentication reference.
+It conflicts with `--allow-local-endpoint`. Replacing or clearing confirmed
+fields keeps the same publication and fresh-consent rules. When the list
+withholds an operator registration name, pass its `legacy/<digest>` identifier
+to `disable` or `remove`. Enable and disable never change authored project files.
+Unattended permission is available from
+the management surface after the network policy gate and has its own TTY
+confirmation.
+
+For legacy SSE with a separate POST destination, include
+`--sse-continuation-path /messages` when reviewing the credential with
+`mcp set-secret`. The review shows the entry URL and exact same-origin POST
+path. The transport accepts the live continuation query on that path.
+Reusing a reviewed binding headlessly cannot change its continuation path.
+For historical credentials with the same registration name, use
+`mcp remove-secret … --scope operator|workspace|project` to select the
+source. Read the scoped attachment revision in `mcp list --json` before
+scripted withdrawal. A completed connection test reports `bearer_sent`
+when the host used the approved token. A successfully initialized server
+without the tools capability returns `discovery: not_supported` and exit 0.
+
+### MCP machine outcomes
+
+Use [the new management envelope](#machine-outcomes-and-exits) with
+`schemaVersion: 1`, canonical `action`, `status` and a stable `reason` on
+non-success. Include the relevant `serverId`, `scope`, `transport`, and
+opaque revision when known. The list returns one envelope with a bounded
+`registrations[]`, including an empty array on a successful empty read.
+Each page holds up to 512 registrations. A paged response includes
+`offset`, `total` and the available `previousOffset` or `nextOffset`.
+An inventory with a configuration collision sets `registrationCollision` to
+`true` and shows the saved declarations by source. Use the identifier from
+the operator row for restrictive repair. Duplicate names within one file
+require manual repair.
+Mutations put `draft`, `committed`, `conflict`, `cancelled` or `failed` in
+`outcome`. Keep `status` in `ok|partial|refused|failed`. A dry-run draft,
+completed mutation or cancellation before publication returns status `ok`
+and exit 0. A conflict or missing authority returns `refused` and exit 2.
+A classified storage, transport or ambiguous effect failure returns
+`failed` and exit 1. A partial completed discovery returns `partial` and
+exit 1. A cancellation after commit reports the committed outcome when
+output is deliverable. Existing process signal and infrastructure exits apply.
+Projection never includes credential values, account identifiers or server payloads.

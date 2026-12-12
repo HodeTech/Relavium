@@ -55,7 +55,7 @@ export interface ReplCommandContext {
   readonly showAgent: () => void | Promise<void>;
   /** Show the session's cumulative cost as a notice (2.5.C S4; the per-model breakdown is 2.6.C). */
   /** `/cost`, and `/cost --release` — ADR-0074 §1's escape hatch, on the surface that renders the amount. */
-  readonly showCost: (release?: boolean) => void | Promise<void>;
+  readonly showCost: (release?: boolean, receipts?: boolean) => void | Promise<void>;
   /** Run the `/doctor` health check (2.5.C S5); `deep` adds the network/process tier (key + MCP validation). */
   readonly runDoctor: (deep: boolean) => void | Promise<void>;
   /** Set the reasoning-effort tier (ADR-0066). Receives the raw tier token (empty ⇒ show the current tier + options).
@@ -536,12 +536,20 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     effect: 'read',
     args: [
       {
+        flag: '--receipts',
+        description:
+          'Review USD holds against the original provider account without changing them.',
+      },
+      {
         flag: '--release',
         description:
           'Clear conservative commitments — estimates held against the cap for calls that returned no usage.',
       },
     ],
-    run: (ctx, args) => ctx.showCost(args.includes('--release')),
+    run: (ctx, args) =>
+      args.includes('--receipts')
+        ? ctx.showCost(false, true)
+        : ctx.showCost(args.includes('--release')),
     placements: inChats({
       group: 'inspect',
       rank: 10,
@@ -612,6 +620,26 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       description: 'Set the reasoning-effort tier: off / low / medium / high / max.',
       surface: 'popup',
     }),
+  },
+  {
+    name: 'mcp',
+    label: 'MCP servers',
+    effect: 'read',
+    run: (ctx) => ctx.settingsUnavailable?.(),
+    placements: {
+      home: {
+        group: 'setup',
+        rank: 57,
+        description: 'View local MCP servers and discovery status.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'model',
+        rank: 62,
+        description: 'View local MCP servers and discovery status.',
+        surface: 'popup',
+      }),
+    },
   },
   {
     name: 'settings',

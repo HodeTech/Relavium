@@ -68,7 +68,12 @@ export function liveProviderPopupBox(variant: Variant): PopupBox {
   return pinnedNativePopupBox(current, current.ui.getSnapshot(), variant);
 }
 
-const EMPTY_KEYCHAIN: KeychainStore = { get: () => null, set: () => {}, delete: () => false };
+const EMPTY_KEYCHAIN: KeychainStore = {
+  claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+  get: () => null,
+  set: () => {},
+  delete: () => false,
+};
 const DOWN_KEYCHAIN: KeychainStore = {
   ...EMPTY_KEYCHAIN,
   get: () => {

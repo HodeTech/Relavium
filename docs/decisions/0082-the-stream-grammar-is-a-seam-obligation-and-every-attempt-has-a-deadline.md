@@ -15,6 +15,8 @@
   - [security-review.md](../standards/security-review.md) — the outbound-request rule that forbids letting a vendor default become our liveness semantics.
 - **Closes**: **Decides** `CR-14` and `CR-21` of [phase 2.6.5](../roadmap/phases/phase-2.6.5-core-reliability-remediation.md). Accepted 2026-08-18 after two review rounds; the maintainer's two blockers (rule 7's missing node-retry half, and a cooperative signal mistaken for a deadline) and the second round's correction — that the chain ALREADY tracks commitment — are all folded into the text above. The §13 obligations land with the implementation.
 
+> Amended 2026-12-12 by [ADR-0211](0211-send-once-and-recover-by-operation-outcome.md). For routed calls, resolve dispatch certainty before applying the pre-content advancement rule.
+
 ## Context
 
 Two gaps that share one question.

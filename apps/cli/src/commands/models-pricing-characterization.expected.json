@@ -386,7 +386,7 @@
   "override a catalog price": {
     "exit": 0,
     "refusal": null,
-    "stdout": "Set user pricing for gpt-5.5 (openai): input $3 per M, output $9 per M. It applies to your next run/chat and survives `relavium models refresh`.\n  Overrides the catalog price for this model: input $5 per M, output $30 per M. Yours wins. Run `relavium models pricing 'gpt-5.5' --clear` to go back to the catalog's.\n",
+    "stdout": "Set user pricing for gpt-5.5 (openai): input $3 per M, output $9 per M. It applies to your next run/chat and survives `relavium models refresh`.\n  Overrides the catalog price for this model: input $5 per M, output $30 per M. Yours wins. Run `relavium models pricing 'gpt-5.5' --provider 'openai' --clear` to go back to the catalog's.\n",
     "stderr": "",
     "rows": [
       {

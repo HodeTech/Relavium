@@ -1,0 +1,363 @@
+import type { UsageInvocation } from '@relavium/shared';
+import type { ProviderCreditCap } from '@relavium/shared/provider-definition';
+
+import {
+  chatDispatchObserver,
+  trackNativeInvocation,
+  withChatDispatchObserver,
+} from './adapters/invocation-work.js';
+import { LlmProviderError, makeLlmError } from './llm-error.js';
+import type { PreparedOutputCapPlan } from './output-cap.js';
+import { transferReviewedEfforts } from './reasoning-wire.js';
+import type {
+  LlmError,
+  LlmInvocationOptions,
+  LlmProvider,
+  LlmRequest,
+  LlmResult,
+  StreamChunk,
+  ProviderId,
+  UsageEvidence,
+} from './types.js';
+
+export interface ScopedSpendEstimate {
+  readonly unit: string;
+  /** The provider governs the account while the engine records usage evidence. */
+  readonly providerManaged?: true;
+  readonly scale: number;
+  readonly reserved: number;
+  readonly routeKey: string;
+  readonly priceSha256: string;
+  readonly inputLimit: number;
+  readonly outputLimit: number;
+}
+
+export interface ScopedSpendReceipt {
+  readonly kind: 'unsent' | 'uncertain' | 'settled' | 'unpriced';
+  readonly amount?: number;
+}
+
+export interface ScopedSpendOwner {
+  readonly kind: 'run' | 'session';
+  readonly id: string;
+  readonly runNodeId?: string;
+  readonly inlineSessionId?: string;
+  readonly runStartedAt?: number;
+  readonly sessionTurn?: number;
+  readonly sessionUsdMaximum?: number;
+  readonly requiresVerifiedPricing?: true;
+  readonly creditCaps?: readonly ProviderCreditCap[];
+}
+
+interface ScopedSpendContext {
+  readonly owner?: ScopedSpendOwner;
+  readonly invocation?: UsageInvocation;
+}
+
+export interface ScopedSpendQuote {
+  /** A metered Chat profile without stream usage needs one non-streaming response. */
+  readonly requireUsageResponse?: true;
+  readonly estimate: ScopedSpendEstimate;
+  readonly open: (context: ScopedSpendContext) => {
+    readonly beforeDispatch: () => void;
+    readonly finish: (
+      outcome:
+        | { readonly kind: 'unsent' | 'uncertain' }
+        | { readonly kind: 'measured'; readonly usage: UsageEvidence },
+    ) => ScopedSpendReceipt;
+  };
+}
+
+export interface ScopedAttempt {
+  readonly provider: LlmProvider;
+  readonly quote: ScopedSpendQuote;
+  consumed: boolean;
+  receipt?: ScopedSpendReceipt;
+  refusalStatus?: ScopedRefusalStatus;
+}
+
+type ScopedRefusalStatus = 401 | 402 | 403 | 404;
+
+type Preparation = (
+  request: LlmRequest,
+  plan: PreparedOutputCapPlan,
+  owner?: ScopedSpendOwner,
+) => ScopedSpendQuote;
+const scopedProviders = new WeakMap<LlmProvider, Preparation>();
+const scopedCalls = new WeakMap<
+  LlmInvocationOptions,
+  { readonly attempt: ScopedAttempt; readonly context: ScopedSpendContext }
+>();
+const unconfirmedCharges = new WeakMap<
+  LlmError,
+  { readonly refusalStatus?: ScopedRefusalStatus }
+>();
+
+/** Display-only evidence from a governed request whose charge remains uncertain. */
+export function scopedChargeUncertainty(
+  error: LlmError,
+): { readonly refusalStatus?: ScopedRefusalStatus } | undefined {
+  return unconfirmedCharges.get(error);
+}
+
+export function copyScopedChargeUncertainty(source: LlmError, target: LlmError): void {
+  const uncertainty = unconfirmedCharges.get(source);
+  if (uncertainty !== undefined) unconfirmedCharges.set(target, uncertainty);
+}
+
+function providerRefusalStatus(error: LlmError | undefined): ScopedRefusalStatus | undefined {
+  if (error === undefined) return undefined;
+  try {
+    const status: unknown = Object.getOwnPropertyDescriptor(error, 'status')?.value;
+    if (status === 401 || status === 402 || status === 403 || status === 404) return status;
+  } catch {
+    // The diagnostic is ancillary. A hostile status descriptor has no effect on settlement.
+  }
+  return undefined;
+}
+
+export function hasScopedSpending(provider: LlmProvider): boolean {
+  return scopedProviders.has(provider);
+}
+
+export function prepareScopedSpend(
+  provider: LlmProvider,
+  request: LlmRequest,
+  plan: PreparedOutputCapPlan,
+  owner?: ScopedSpendOwner,
+): ScopedAttempt | undefined {
+  const quote = scopedQuote(provider, request, plan, owner);
+  return quote === undefined ? undefined : { provider, quote, consumed: false };
+}
+
+function scopedQuote(
+  provider: LlmProvider,
+  request: LlmRequest,
+  plan: PreparedOutputCapPlan,
+  owner?: ScopedSpendOwner,
+) {
+  const quote = scopedProviders.get(provider)?.(request, plan, owner);
+  if (quote === undefined) return undefined;
+  const { unit, reserved, scale } = quote.estimate;
+  if (
+    !Number.isSafeInteger(reserved) ||
+    reserved < 0 ||
+    !Number.isSafeInteger(scale) ||
+    scale < 0 ||
+    scale > 8 ||
+    (quote.estimate.providerManaged === true && (unit !== 'UNPRICED' || reserved !== 0)) ||
+    (unit === 'USD' && scale !== 8)
+  )
+    throw scopeRefused(provider);
+  return {
+    estimate: Object.freeze({ ...quote.estimate }),
+    open: quote.open,
+    ...(quote.requireUsageResponse === true ? { requireUsageResponse: true as const } : {}),
+  };
+}
+
+export function quoteScopedSpend(
+  provider: LlmProvider,
+  request: LlmRequest,
+  plan: PreparedOutputCapPlan,
+  owner?: ScopedSpendOwner,
+): ScopedSpendEstimate | undefined {
+  return scopedQuote(provider, request, plan, owner)?.estimate;
+}
+
+export function bindScopedSpend(
+  options: LlmInvocationOptions,
+  attempt: ScopedAttempt | undefined,
+  context: ScopedSpendContext,
+): LlmInvocationOptions {
+  if (attempt !== undefined) scopedCalls.set(options, { attempt, context });
+  return options;
+}
+
+function scopeRefused(provider: LlmProvider) {
+  return new LlmProviderError(
+    makeLlmError({
+      provider: provider.id,
+      kind: 'bad_request',
+      message: 'The approved route needs a current spending reservation before dispatch.',
+    }),
+  );
+}
+
+export function scopeUncertain(
+  provider: ProviderId,
+  refusalStatus?: ScopedRefusalStatus,
+  evidence?: UsageEvidence,
+) {
+  let usage: UsageEvidence = evidence ?? { kind: 'missing', reason: 'not_reported' };
+  if (evidence?.kind === 'complete') {
+    const known = { ...evidence.usage };
+    delete known.costMicrocents;
+    usage = { kind: 'partial', known, reason: 'missing_fields' };
+  }
+  const error: LlmError = {
+    ...makeLlmError({
+      provider,
+      kind: 'bad_request',
+      code: 'route_spend_uncertain',
+      message: 'The provider charge could not be confirmed. The reservation remains held.',
+    }),
+    usage,
+  };
+  unconfirmedCharges.set(
+    error,
+    Object.freeze(refusalStatus === undefined ? {} : { refusalStatus }),
+  );
+  return new LlmProviderError(error);
+}
+
+function* chatResponseChunks(result: LlmResult): Iterable<StreamChunk> {
+  for (const part of result.content) {
+    if (part.type === 'reasoning') {
+      const id = 'reasoning';
+      yield { type: 'reasoning_start', id };
+      yield { type: 'reasoning_delta', id, text: part.text };
+      yield { type: 'reasoning_end', id };
+    } else if (part.type === 'text') yield { type: 'text_delta', text: part.text };
+    else if (part.type === 'tool_call') {
+      yield { type: 'tool_call_start', id: part.id, name: part.name };
+      yield { type: 'tool_call_delta', id: part.id, argsJsonDelta: JSON.stringify(part.args) };
+      yield { type: 'tool_call_end', id: part.id };
+    }
+  }
+  yield { type: 'stop', stopReason: result.stopReason, usage: result.usage };
+}
+
+/** A governed route accepts only the locally admitted single-use call from the chain. */
+export function protectScopedProvider(
+  provider: LlmProvider,
+  prepare: Preparation,
+  assertDispatch: () => void,
+  attemptBinding?: string,
+): LlmProvider {
+  function begin(options: LlmInvocationOptions | undefined) {
+    const scoped = options === undefined ? undefined : scopedCalls.get(options);
+    if (options === undefined || scoped?.attempt.provider !== adapter || scoped.attempt.consumed)
+      throw scopeRefused(provider);
+    const { attempt, context } = scoped;
+    attempt.consumed = true;
+    const lease = attempt.quote.open(context);
+    const upstream = chatDispatchObserver(options);
+    let dispatched = false;
+    return {
+      requireUsageResponse: attempt.quote.requireUsageResponse,
+      providerManaged: attempt.quote.estimate.providerManaged === true,
+      options: withChatDispatchObserver(options, () => {
+        lease.beforeDispatch();
+        assertDispatch();
+        upstream?.();
+        dispatched = true;
+      }),
+      finish: (usage?: UsageEvidence, refusal?: LlmError) => {
+        if (attempt.receipt !== undefined) return attempt.receipt;
+        try {
+          attempt.receipt = lease.finish(
+            !dispatched
+              ? { kind: 'unsent' }
+              : usage === undefined
+                ? { kind: 'uncertain' }
+                : { kind: 'measured', usage },
+          );
+        } catch {
+          attempt.receipt = { kind: 'uncertain' };
+        }
+        if (dispatched && attempt.receipt.kind === 'uncertain') {
+          const status = providerRefusalStatus(refusal);
+          if (status !== undefined) attempt.refusalStatus = status;
+        }
+        return attempt.receipt;
+      },
+    };
+  }
+  const adapter = trackNativeInvocation(
+    {
+      ...provider,
+      ...(attemptBinding === undefined ? {} : { attemptBinding }),
+      async generate(request, key, options) {
+        const scoped = begin(options);
+        let result;
+        try {
+          result = await provider.generate(request, key, scoped.options);
+        } catch (error) {
+          const refusal = error instanceof LlmProviderError ? error.llmError : undefined;
+          if (
+            scoped.finish(refusal?.usage, refusal).kind === 'uncertain' &&
+            !scoped.providerManaged
+          )
+            throw scopeUncertain(provider.id, providerRefusalStatus(refusal), refusal?.usage);
+          throw error;
+        }
+        const receipt = scoped.finish(result.usage);
+        if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced')
+          throw scopeUncertain(provider.id, undefined, result.usage);
+        return result;
+      },
+      async *stream(request, key, options) {
+        const scoped = begin(options);
+        try {
+          // Decide before dispatch. Never send a second request to retrieve a missing receipt.
+          if (scoped.requireUsageResponse) {
+            const result = await provider.generate(request, key, scoped.options);
+            const receipt = scoped.finish(result.usage);
+            if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced') {
+              yield {
+                type: 'error',
+                error: scopeUncertain(provider.id, undefined, result.usage).llmError,
+              };
+              return;
+            }
+            yield* chatResponseChunks(result);
+            return;
+          }
+          for await (const chunk of provider.stream(request, key, scoped.options)) {
+            if (chunk.type === 'stop') {
+              const receipt = scoped.finish(chunk.usage);
+              if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced') {
+                yield {
+                  type: 'error',
+                  error: scopeUncertain(provider.id, undefined, chunk.usage).llmError,
+                };
+                return;
+              }
+            }
+            if (
+              chunk.type === 'error' &&
+              scoped.finish(chunk.error.usage, chunk.error).kind === 'uncertain' &&
+              !scoped.providerManaged
+            ) {
+              yield {
+                type: 'error',
+                error: scopeUncertain(
+                  provider.id,
+                  providerRefusalStatus(chunk.error),
+                  chunk.error.usage,
+                ).llmError,
+              };
+              return;
+            }
+            yield chunk;
+          }
+        } catch (error) {
+          const refusal = error instanceof LlmProviderError ? error.llmError : undefined;
+          if (
+            scoped.finish(refusal?.usage, refusal).kind === 'uncertain' &&
+            !scoped.providerManaged
+          )
+            throw scopeUncertain(provider.id, providerRefusalStatus(refusal), refusal?.usage);
+          throw error;
+        } finally {
+          scoped.finish();
+        }
+      },
+    },
+    true,
+  );
+  scopedProviders.set(adapter, prepare);
+  transferReviewedEfforts(provider, adapter);
+  return adapter;
+}

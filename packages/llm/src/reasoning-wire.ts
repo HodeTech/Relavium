@@ -1,7 +1,39 @@
-import { REASONING_EFFORTS, type ReasoningEffort } from '@relavium/shared';
+import { isBuiltInLlmProviderId, REASONING_EFFORTS, type ReasoningEffort } from '@relavium/shared';
 
 import type { ReasoningControls } from './catalog/catalog-model.js';
-import type { ProviderId } from './types.js';
+import type { LlmProvider, ProviderId } from './types.js';
+
+const reviewedEfforts = new WeakMap<
+  LlmProvider,
+  { readonly model: string; readonly tiers: ReadonlySet<ReasoningEffort> }
+>();
+
+export function bindReviewedEfforts(
+  provider: LlmProvider,
+  model: string,
+  values: Readonly<Partial<Record<ReasoningEffort, string>>> | undefined,
+): LlmProvider {
+  const tiers = new Set(REASONING_EFFORTS.filter((tier) => values?.[tier] !== undefined));
+  reviewedEfforts.set(provider, { model, tiers });
+  return provider;
+}
+
+export function transferReviewedEfforts(source: LlmProvider, wrapper: LlmProvider): void {
+  const reviewed = reviewedEfforts.get(source);
+  if (reviewed !== undefined) reviewedEfforts.set(wrapper, reviewed);
+}
+
+/** A reviewed adapter is authoritative even for an empty ladder or a mismatched model id. */
+export function acceptsReviewedEffort(
+  provider: LlmProvider,
+  model: string,
+  effort: ReasoningEffort,
+): boolean | undefined {
+  const reviewed = reviewedEfforts.get(provider);
+  return reviewed === undefined
+    ? undefined
+    : reviewed.model === model && reviewed.tiers.has(effort);
+}
 
 /**
  * How Relavium's normalized reasoning tier becomes a PROVIDER-WIRE value — the one canonical home of that
@@ -14,19 +46,14 @@ import type { ProviderId } from './types.js';
  * accepts `{medium, high, xhigh}` and rejects `low` — and it is only possible if the map and the catalog are
  * read together. Two copies of this map would be two chances to disagree about what we send to a provider.
  *
- * **The `off` tier is NOT an effort value on three of the four providers**, and that asymmetry is the reason a
- * literal read of the catalog's `effortValues` is actively wrong (it would drop `off` from every Claude model):
+ * The picker checks the model's controls before offering `off`. See {@link canDisableReasoning}.
  *
- * | provider  | `off` is expressed as                     | so `off` is available when…                          |
- * |-----------|-------------------------------------------|------------------------------------------------------|
- * | anthropic | `thinking: { type: 'disabled' }`          | always — an independent switch, not an effort value   |
- * | deepseek  | `thinking: { type: 'disabled' }`          | always — likewise                                     |
- * | openai    | `reasoning_effort: 'none'`                | **only if `'none'` is in the model's effort values**   |
- * | gemini    | `thinkingConfig.thinkingBudget: 0`        | **only if the model takes a budget whose min is 0**    |
- *
- * That last row is what Google's docs say in prose and what the catalog says in one field: `gemini-2.5-pro` has
- * `budgetTokens.min = 128`, so it **cannot disable thinking at all** — and `off` must therefore not be offered
- * for it. `gemini-2.5-flash` has `min = 0`, so it can.
+ * | Provider | Wire setting | Required model evidence |
+ * |---|---|---|
+ * | Anthropic | `thinking: { type: 'disabled' }` | Explicit toggle |
+ * | DeepSeek | `thinking: { type: 'disabled' }` | Toggle or `none` in the effort values |
+ * | OpenAI | `reasoning_effort: 'none'` | `none` in the effort values |
+ * | Gemini | `thinkingConfig.thinkingBudget: 0` | Toggle or a budget with minimum zero |
  */
 
 /**
@@ -66,21 +93,24 @@ export const ANTHROPIC_WIRE: Record<
   max: 'max', // Anthropic has a native `max`, so all four non-`off` tiers map 1:1.
 };
 
-/**
- * Gemini's `thinkingConfig.thinkingLevel`. `off` is absent: `MINIMAL` is the *lowest* level, **not** off — a
- * model set to MINIMAL still thinks. Disabling is `thinkingBudget: 0`, a different field entirely, which is why
- * mapping `off → MINIMAL` (as the shipped adapter does today) both fails to disable thinking and bills the user
- * for reasoning they asked not to have.
- */
-/** Gemini's thinking ladder, in the CATALOG's (lowercase) vocabulary — the one name for the three levels it takes. */
-export type GeminiWireLevel = 'low' | 'medium' | 'high';
+/** Gemini's catalog levels. MINIMAL still enables thinking, so disabling uses a zero budget. */
+export type GeminiWireLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
-export const GEMINI_WIRE: Record<Exclude<ReasoningEffort, 'off'>, GeminiWireLevel> = {
+const GEMINI_WIRE: Record<Exclude<ReasoningEffort, 'off'>, GeminiWireLevel> = {
   low: 'low',
   medium: 'medium',
   high: 'high',
-  max: 'high', // Gemini's ladder stops at HIGH; `max` coarsens onto it, honestly and documentedly.
+  max: 'high', // Models that publish XHIGH override this through geminiWireValue.
 };
+
+export function geminiWireValue(
+  tier: Exclude<ReasoningEffort, 'off'>,
+  controls: ReasoningControls | undefined,
+): GeminiWireLevel {
+  return tier === 'max' && controls?.effortValues?.includes('xhigh') === true
+    ? 'xhigh'
+    : GEMINI_WIRE[tier];
+}
 
 /**
  * Every map above is spelled in the CATALOG's vocabulary — lowercase — because its first job is to be compared
@@ -88,20 +118,23 @@ export const GEMINI_WIRE: Record<Exclude<ReasoningEffort, 'off'>, GeminiWireLeve
  * is the **uppercase** form of the same tokens (`HIGH`, not `high`), so its adapter upper-cases at the wire and
  * nowhere else. One map, two spellings of the same token — never two maps that can drift.
  */
-const GEMINI_THINKING_LEVEL: Record<GeminiWireLevel, 'LOW' | 'MEDIUM' | 'HIGH'> = {
+const GEMINI_THINKING_LEVEL: Record<GeminiWireLevel, 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH'> = {
   low: 'LOW',
   medium: 'MEDIUM',
   high: 'HIGH',
+  xhigh: 'XHIGH',
 };
-export const toGeminiThinkingLevel = (wire: GeminiWireLevel): 'LOW' | 'MEDIUM' | 'HIGH' =>
+export const toGeminiThinkingLevel = (wire: GeminiWireLevel): 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH' =>
   GEMINI_THINKING_LEVEL[wire];
 
 /**
- * DeepSeek's `thinking.reasoning_effort`. v4 exposes only two graded levels, so `low`/`medium`/`high` all
- * coarsen to `high` and `max` → `max`. `off` is `thinking: {type:'disabled'}`, an independent switch.
+ * DeepSeek's top-level `reasoning_effort` ladder. `medium` is an alias for `high` on the wire.
+ * The UI deduplicates the alias. `off` uses the documented mode switch when present.
  */
-export const DEEPSEEK_WIRE: Record<Exclude<ReasoningEffort, 'off'>, 'high' | 'max'> = {
-  low: 'high',
+export const DEEPSEEK_WIRE: Readonly<
+  Record<Exclude<ReasoningEffort, 'off'>, 'low' | 'high' | 'max'>
+> = {
+  low: 'low',
   medium: 'high',
   high: 'high',
   max: 'max',
@@ -110,22 +143,22 @@ export const DEEPSEEK_WIRE: Record<Exclude<ReasoningEffort, 'off'>, 'high' | 'ma
 /**
  * The wire value a provider would send for a NON-`off` tier, or `undefined` if the provider has no such map.
  *
- * `controls` is consulted only for OpenAI's top tier (the model's own `'max'` vs the static `'xhigh'`, review M1);
- * omit it (the picker's dedup/projection path) and OpenAI's `max` falls to the default `'xhigh'` — which never
- * collides with another tier, so a dedup is unaffected. The gate/adapter path passes it for wire-exact truth.
+ * Pass model controls for the provider's exact top tier. OpenAI may accept `max` above `xhigh`;
+ * Gemini may accept `xhigh` above `high`. Without controls the provider's default map applies.
  */
 export function wireValueFor(
   provider: ProviderId,
   tier: Exclude<ReasoningEffort, 'off'>,
   controls?: ReasoningControls,
 ): string | undefined {
+  if (!isBuiltInLlmProviderId(provider)) return undefined;
   switch (provider) {
     case 'openai':
       return openAiWireValue(tier, controls ?? {});
     case 'anthropic':
       return ANTHROPIC_WIRE[tier];
     case 'gemini':
-      return GEMINI_WIRE[tier];
+      return geminiWireValue(tier, controls);
     case 'deepseek':
       return DEEPSEEK_WIRE[tier];
   }
@@ -151,7 +184,7 @@ function hasAnyControl(controls: ReasoningControls): boolean {
  *
  * Only two of the four can. Anthropic takes `thinking.budget_tokens` and Gemini takes `thinkingBudget`, so for
  * those a budget axis genuinely widens what the model accepts. OpenAI's `reasoning_effort` and DeepSeek's
- * `thinking.reasoning_effort` are effort-shaped and nothing else: a budget in the catalog is a fact about the
+ * `reasoning_effort` are effort-shaped and nothing else: a budget in the catalog is a fact about the
  * MODEL that our request for it cannot use.
  *
  * This is why {@link acceptedTiers} cannot simply union the two axes. A blind union would have the picker offer
@@ -175,11 +208,12 @@ export function canDisableReasoning(provider: ProviderId, controls: ReasoningCon
   // relying on every caller to pre-gate — is what stops the next adapter from sending `thinking: {disabled}` to
   // `deepseek-reasoner` on the strength of "well, the PROVIDER can usually disable it".
   if (!hasAnyControl(controls)) return false;
+  if (!isBuiltInLlmProviderId(provider)) return false;
   switch (provider) {
-    case 'anthropic':
     case 'deepseek':
-      // An independent `thinking: {type:'disabled'}` switch — available on any model that has a knob at all.
-      return true;
+      return controls.toggle === true || controls.effortValues?.includes('none') === true;
+    case 'anthropic':
+      return controls.toggle === true;
     case 'openai':
       // `off` IS an effort value here, so the model must actually accept `'none'`.
       return controls.effortValues?.includes(OPENAI_WIRE.off) === true;
@@ -367,7 +401,7 @@ export function reasoningBudgetFor(
   // enabled under this cap, so the caller WITHHOLDS the field. The tempting alternative — quietly raising
   // `max_tokens` to make room — would change what the user asked for and what they pay, without telling them.
   // `hi === range.min` is NOT degenerate: the floor itself is a valid budget, and it still sits strictly below the
-  // caller's cap (the caller passes `maxTokens - 1` as the ceiling). Only `hi < min` means no budget exists at all.
+  // caller's cap (the caller uses `thinkingCeiling(maxTokens)`). Only `hi < min` means no budget exists at all.
   if (hi < range.min) return undefined;
   return Math.round(range.min + (hi - range.min) * BUDGET_FRACTION[tier]);
 }

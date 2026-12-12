@@ -1,16 +1,65 @@
 import type { AbortSignalLike } from '@relavium/shared';
-import type { LlmInvocationOptions, LlmProvider } from '../types.js';
+import type {
+  LlmInvocationOptions,
+  LlmProvider,
+  MediaGenRequest,
+  MediaGenResult,
+} from '../types.js';
 
 const observePromise: unknown = Object.getOwnPropertyDescriptor(Promise.prototype, 'then')?.value;
 const cancellations = new WeakSet<object>();
 const nativeInvocationReporters = new WeakSet<object>();
+const conservativeOutcomes = new WeakSet<object>();
 const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
+const chatDispatchGuards = new WeakMap<LlmInvocationOptions, () => void>();
+
+type MediaMethod = NonNullable<LlmProvider['generateMedia']>;
+const nativeMediaReporters = new WeakSet<object>();
+
+/** Only owned methods that acknowledge every submission after local preparation may defer accounting. */
+export function trackNativeMediaInvocation(provider: LlmProvider): LlmProvider {
+  const method: unknown = Object.getOwnPropertyDescriptor(provider, 'generateMedia')?.value;
+  if (typeof method === 'function') nativeMediaReporters.add(method);
+  return provider;
+}
+
+/** Capture one exact method and receiver. A replacement or wrapper may send as soon as it is called. */
+export function invokeMediaWithDispatch(
+  provider: LlmProvider,
+  method: MediaMethod,
+  request: MediaGenRequest,
+  key: string,
+  options: LlmInvocationOptions | undefined,
+  onDispatch: () => void,
+): Promise<MediaGenResult> {
+  if (!nativeMediaReporters.has(method)) {
+    onDispatch();
+    return Reflect.apply(
+      method,
+      provider,
+      options === undefined ? [request, key] : [request, key, options],
+    );
+  }
+  let dispatched = false;
+  const authority: LlmInvocationOptions = {
+    retainWork: options === undefined ? (factory) => factory() : options.retainWork.bind(options),
+    nativeInvocationStarted: () => {
+      if (dispatched || request.signal?.aborted) throw new ProviderInvocationCancelledError();
+      dispatched = true;
+      onDispatch();
+    },
+  };
+  return Reflect.apply(method, provider, [request, key, authority]);
+}
 
 /** Native chat adapters acknowledge dispatch after their local request checks. */
-export function trackNativeInvocation(provider: LlmProvider): LlmProvider {
+export function trackNativeInvocation(provider: LlmProvider, conservative = true): LlmProvider {
   for (const method of ['generate', 'stream'] as const) {
     const entry: unknown = Object.getOwnPropertyDescriptor(provider, method)?.value;
-    if (typeof entry === 'function') nativeInvocationReporters.add(entry);
+    if (typeof entry === 'function') {
+      nativeInvocationReporters.add(entry);
+      if (conservative) conservativeOutcomes.add(entry);
+    }
   }
   return provider;
 }
@@ -21,12 +70,20 @@ export function reportsNativeInvocation(
   return nativeInvocationReporters.has(method);
 }
 
+export function requiresConfirmedOutcome(
+  method: LlmProvider['generate'] | LlmProvider['stream'],
+): boolean {
+  return conservativeOutcomes.has(method);
+}
+
 /** Only the chain's exact invocation options carry a dispatch observer. */
 export function withChatDispatchObserver(
   options: LlmInvocationOptions,
   observer: (() => void) | undefined,
+  guard?: () => void,
 ): LlmInvocationOptions {
   if (observer !== undefined) chatDispatchObservers.set(options, observer);
+  if (guard !== undefined) chatDispatchGuards.set(options, guard);
   return options;
 }
 
@@ -63,6 +120,8 @@ export function isProviderInvocationCancelled(error: unknown): boolean {
 export interface ProviderFetchWorkOptions extends LlmInvocationOptions {
   readonly signal: AbortSignal;
   readonly markChatDispatched?: () => void;
+  readonly assertChatDispatch?: () => void;
+  readonly protectResponseCredential?: (value: string) => void;
 }
 
 export type ProviderFetch = (
@@ -87,6 +146,7 @@ export function captureInvocationOptions(
         : { beforeNativeRetry: options.beforeNativeRetry.bind(options) }),
     }),
     chatDispatchObserver(options),
+    chatDispatchGuards.get(options),
   );
 }
 
@@ -95,7 +155,8 @@ export class ProviderInvocationWork {
   readonly #done: Promise<void>;
   readonly #controller = new AbortController();
   readonly #caller: AbortSignalLike | undefined;
-  #chatDispatched: (() => void) | undefined;
+  readonly #chatDispatched: (() => void) | undefined;
+  readonly #guardChatDispatch: (() => void) | undefined;
   #acknowledge: () => void = () => {};
   #pending = 0;
   #sealed = false;
@@ -105,6 +166,7 @@ export class ProviderInvocationWork {
   constructor(options: LlmInvocationOptions | undefined, caller: AbortSignalLike | undefined) {
     this.#caller = caller;
     this.#chatDispatched = chatDispatchObserver(options);
+    this.#guardChatDispatch = options === undefined ? undefined : chatDispatchGuards.get(options);
     this.#done = new Promise<void>((resolve) => {
       this.#acknowledge = resolve;
     });
@@ -164,20 +226,60 @@ export class ProviderInvocationWork {
     return raw;
   };
 
-  /** Record the first admitted connection or a confirmed response for this invocation. */
-  readonly markChatDispatched = (): void => {
-    const observer = this.#chatDispatched;
-    this.#chatDispatched = undefined;
-    observer?.();
+  readonly assertChatDispatch = (): void => {
+    this.assertActive();
+    // A repeated observer notification is harmless. A second transport start is not.
+    if (this.#chatDispatched !== undefined && this.#dispatched)
+      throw new ProviderInvocationCancelledError();
+    this.#guardChatDispatch?.();
   };
 
+  /** Record the first admitted connection or a confirmed response for this invocation. */
+  readonly markChatDispatched = (): void => {
+    if (this.#dispatched) return;
+    this.#chatDispatched?.();
+    this.#dispatched = true;
+  };
+
+  /** Only after the chain has settled the previous refusal and admitted a new attempt. */
+  prepareRepair(): void {
+    this.assertActive();
+    this.#dispatched = false;
+  }
+
+  #dispatched = false;
+  get dispatched(): boolean {
+    return this.#dispatched;
+  }
+
   /** Closure-bound to exactly one SDK client/invocation, including delayed request preparation. */
-  bindFetch(fetcher: ProviderFetch, deferDispatch = false): ProviderFetch {
+  bindFetch(
+    fetcher: ProviderFetch,
+    deferDispatch = false,
+    protectResponseCredential?: (value: string) => void,
+  ): ProviderFetch {
     return (input, init) => {
       this.assertActive();
       return this.retainWork(() => {
-        if (!deferDispatch && init?.signal?.aborted !== true) this.markChatDispatched();
-        return fetcher(input, init, this);
+        if ((init?.signal ?? (input instanceof Request ? input.signal : undefined))?.aborted)
+          throw new ProviderInvocationCancelledError();
+        if (!deferDispatch) {
+          this.assertChatDispatch();
+          this.markChatDispatched();
+        }
+        return fetcher(
+          input,
+          init,
+          protectResponseCredential === undefined
+            ? this
+            : {
+                signal: this.signal,
+                retainWork: this.retainWork,
+                markChatDispatched: this.markChatDispatched,
+                assertChatDispatch: this.assertChatDispatch,
+                protectResponseCredential,
+              },
+        );
       });
     };
   }

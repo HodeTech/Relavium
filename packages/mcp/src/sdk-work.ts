@@ -16,6 +16,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { McpLifetimeError, McpWorkScope } from './work-scope.js';
 import type { McpFetch } from './sdk-http.js';
+import type { McpStdioToolAdmission } from './connection.js';
 
 /** SDK-fenced delegation only: the actual transport and protocol remain the installed SDK's. */
 type Target = Omit<Transport, 'sessionId'> & { readonly sessionId?: string | undefined };
@@ -28,6 +29,7 @@ export interface SdkLaneLifetime {
   readonly work: McpWorkScope;
   readonly signal: AbortSignal;
   readonly retired: boolean;
+  readonly assertDispatch?: (() => void) | undefined;
   assertActive(): void;
 }
 export type SdkLaneFactory = (lifetime: SdkLaneLifetime) => Target;
@@ -36,12 +38,14 @@ export type SdkLaneFactory = (lifetime: SdkLaneLifetime) => Target;
 export interface SdkNativeClose {
   /** Synchronous admission immediately before actual native start entry. */
   readonly beforeStart?: () => void;
+  readonly guardStart?: (start: () => void) => void;
   readonly onStartEntered?: () => void;
   readonly onAcknowledged?: () => void;
 }
 
 class RequestLane implements SdkLaneLifetime {
   readonly work: McpWorkScope;
+  readonly assertDispatch: (() => void) | undefined;
   readonly #controller = new AbortController();
   readonly #target: Target;
   readonly #started: Promise<void>;
@@ -55,8 +59,10 @@ class RequestLane implements SdkLaneLifetime {
     onmessage: NonNullable<Transport['onmessage']>,
     onerror: NonNullable<Transport['onerror']>,
     onCleanupError: (error: unknown) => void,
+    assertDispatch?: () => void,
   ) {
     this.work = parent.fork();
+    this.assertDispatch = assertDispatch;
     this.#onCleanupError = onCleanupError;
     let target: Target | undefined;
     try {
@@ -258,6 +264,20 @@ export interface SdkRequestInvocation<T> {
  * Frames NEVER survive an await; incoming server IDs cannot mint outgoing request authority.
  */
 export class SdkTransportOwner {
+  #stdioToolAdmission: McpStdioToolAdmission | undefined;
+  #networkToolAdmission: ((name: string) => void) | undefined;
+
+  installNetworkToolAdmission(assertCurrent: (name: string) => void): boolean {
+    if (this.#closed || this.#networkToolAdmission !== undefined) return false;
+    this.#networkToolAdmission = assertCurrent;
+    return true;
+  }
+
+  installStdioToolAdmission(admission: McpStdioToolAdmission): boolean {
+    if (this.#closed || this.#stdioToolAdmission !== undefined) return false;
+    this.#stdioToolAdmission = admission;
+    return true;
+  }
   onclose?: Transport['onclose'];
   onerror?: Transport['onerror'];
   onmessage?: Transport['onmessage'];
@@ -326,6 +346,9 @@ export class SdkTransportOwner {
   get sessionId(): string | undefined {
     return this.#base.sessionId;
   }
+  get protocolVersion(): string | undefined {
+    return this.#protocolVersion;
+  }
   get retired(): boolean {
     return this.#closed;
   }
@@ -348,27 +371,35 @@ export class SdkTransportOwner {
   }
   start(): Promise<void> {
     this.#assertOpen();
-    let raw: Promise<void>;
-    try /* NOSONAR — S4822: only sync entry proves no native resource; raw.catch below owns async start failure. */ {
+    const entered: { raw?: Promise<void> } = {};
+    let admissionOpen = true;
+    const enter = () => {
+      if (!admissionOpen || this.#startEntered) throw new McpLifetimeError('observer_unavailable');
       this.#nativeClose?.beforeStart?.();
-      // Admission can synchronously request close. No resource may be created after that retirement.
+      // Admission may synchronously close the owner before a resource exists.
       this.#assertOpen();
       this.#startEntered = true;
-      raw = this.work.retainWork(() => this.#base.start());
+      const raw = this.work.retainWork(() => this.#base.start());
+      entered.raw = raw;
+      void raw.catch(() => {
+        // The SDK reports native errors before rejecting start. They still owe actual onclose.
+        if (!this.#nativeErrorSeen) this.#acknowledgeNativeClose();
+      });
+      this.#nativeClose?.onStartEntered?.();
+    };
+    try {
+      const guard = this.#nativeClose?.guardStart;
+      if (guard === undefined) enter();
+      else guard(enter);
+      if (entered.raw === undefined) throw new McpLifetimeError('observer_unavailable');
+      return entered.raw;
     } catch (error) {
-      // The installed native transports throw synchronously only before native construction.
-      this.#acknowledgeNativeClose();
+      // Admission and synchronous pre-construction refusal prove there is no native resource.
+      if (entered.raw === undefined) this.#acknowledgeNativeClose();
       throw error;
+    } finally {
+      admissionOpen = false;
     }
-    void raw.catch(() => {
-      // In SDK 1.29, async spawn/socket failure invokes onerror before rejecting start.
-      // Rejection with no native error callback instead proves constructor/start entry failed
-      // before a native resource existed. A native error always still owes actual onclose.
-      if (!this.#nativeErrorSeen) this.#acknowledgeNativeClose();
-    });
-    // Observe raw start BEFORE a post-entry callback can throw and abandon the caller's join.
-    this.#nativeClose?.onStartEntered?.();
-    return raw;
   }
 
   invoke<T>(
@@ -483,7 +514,7 @@ export class SdkTransportOwner {
     state.ids.add(message.id);
     if (this.#laneFactory === undefined)
       return this.#sendBase(state.work, message, options, state, true);
-    state.lane = this.#newLane(state);
+    state.lane = this.#newLane(state, state.work, this.#dispatchGuard(message));
     return state.lane.send(message, options);
   }
 
@@ -512,10 +543,12 @@ export class SdkTransportOwner {
     const send = this.#baseSends.get(this.#sendKey(message));
     if (send === undefined) throw new McpLifetimeError('unowned');
     send.assertActive();
+    const assertDispatch = this.#dispatchGuard(message);
     return send.work.retainWork(() =>
       fetcher(url, init, {
         retainWork: send.work.retainWork,
         signal: send.signal,
+        ...(assertDispatch === undefined ? {} : { assertDispatch }),
       }),
     );
   }
@@ -540,7 +573,20 @@ export class SdkTransportOwner {
     });
     let raw: Promise<void>;
     try /* NOSONAR — S4822: sync base-send entry; both raw settlement arms below retire this exact child. */ {
-      raw = send.work.retainWork(() => this.#base.send(message, options));
+      raw = send.work.retainWork(() => {
+        const dispatch = () => this.#base.send(message, options);
+        const admission = this.#stdioToolAdmission;
+        if (
+          admission === undefined ||
+          !ordinary ||
+          !isJSONRPCRequest(message) ||
+          message.method !== 'tools/call'
+        )
+          return dispatch();
+        const name = message.params?.['name'];
+        if (typeof name !== 'string') throw new McpLifetimeError('unreadable');
+        return admission(name, dispatch);
+      });
     } catch (error) {
       send.retire();
       throw error;
@@ -589,7 +635,20 @@ export class SdkTransportOwner {
     return raw;
   }
 
-  #newLane(state: RequestWork, parent = state.work): RequestLane {
+  #dispatchGuard(message: JSONRPCMessage): (() => void) | undefined {
+    const assertCurrent = this.#networkToolAdmission;
+    if (
+      assertCurrent === undefined ||
+      !isJSONRPCRequest(message) ||
+      message.method !== 'tools/call'
+    )
+      return undefined;
+    const name = message.params?.['name'];
+    if (typeof name !== 'string') throw new McpLifetimeError('unreadable');
+    return () => assertCurrent(name);
+  }
+
+  #newLane(state: RequestWork, parent: McpWorkScope, assertDispatch?: () => void): RequestLane {
     const factory = this.#laneFactory;
     if (factory === undefined) throw new McpLifetimeError('unavailable');
     return new RequestLane(
@@ -605,6 +664,7 @@ export class SdkTransportOwner {
       (error) => {
         this.#cleanupFault ??= { error };
       },
+      assertDispatch,
     );
   }
   #observeServerMessage(message: JSONRPCMessage, owner: RequestWork | 'infrastructure'): boolean {

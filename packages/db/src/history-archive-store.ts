@@ -17,7 +17,7 @@ import {
   runs,
   sessionUsageInvocations,
 } from './schema.js';
-import { withSessionUsageWrite } from './session-usage-write.js';
+import { withSessionMaintenance } from './session-usage-write.js';
 
 export class HistoryArchiveError extends RelaviumError {
   constructor(
@@ -312,7 +312,7 @@ export function createHistoryArchiveStore(
               sessionIds.some((id) => heldSessions?.has(id) === true)
             )
               throw new HistoryArchiveError('changed');
-            return withSessionUsageWrite(db, sessionIds, (tx) => {
+            return withSessionMaintenance(db, sessionIds, (tx) => {
               assertDatabase();
               for (let index = 0; index < runIds.length; index += OWNER_BATCH_SIZE) {
                 if (
@@ -405,7 +405,7 @@ export function createHistoryArchiveStore(
           .where(sessionScope)
           .all()
           .map(({ id: sessionId }) => sessionId);
-        return withSessionUsageWrite(db, sessionIds, (tx) => {
+        return withSessionMaintenance(db, sessionIds, (tx) => {
           const sessions = tx
             .update(agentSessions)
             .set({ deletedAt: null, historyArchiveId: null })

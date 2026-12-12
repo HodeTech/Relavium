@@ -43,6 +43,8 @@ import {
 } from './frame-model.js';
 import type { OpeningKey } from './opening-guard.js';
 
+export const TEXT_ENTRY_LIMIT = 4096;
+
 /** A letter key the step lists, and what it does (`[r] again`). */
 export interface PopupControl {
   /** One lower-case letter or digit. */
@@ -87,10 +89,15 @@ export interface PopupStep {
   readonly integerEntry?: true | undefined;
   /** A bounded text entry uses the text line and discards its draft on Esc. */
   readonly textEntry?: true | undefined;
+  /** A visible label for an input serving as a field. */
+  readonly entryLabel?: string | undefined;
+  /** A text-entry display projection. The edit value remains available to validation. */
+  readonly entryDisplay?: ((value: string) => string) | undefined;
   /** A deliberate selection may write. Ignore Enter repeated through step transitions. */
   readonly deliberateEnter?: true | undefined;
   /** The row a list step opens on: the CURRENT value, so a bare `Enter` changes nothing (§3). Absent ⇒ the first row that can act. */
   readonly initialRow?: string | undefined;
+  readonly initialFilter?: string;
   /**
    * The step holds a chord answer or a secret: a sheet that arrives, or a resize below the floor, closes it unanswered and clears what it
    * holds (§2, §4), and the notification channel is held while it is shown. The doctor's and `/cost`'s confirmation lines set `holds: 'chord'`
@@ -174,6 +181,8 @@ export interface PopupSpec {
 /** The state of one step while the popup is open. */
 export interface PopupStepState {
   readonly content: PopupContent;
+  /** The refreshed list before temporarily retaining a choice for the current query. */
+  readonly unpinnedContent?: PopupContent | undefined;
   readonly chordArmed?: true | undefined;
   /** The highlighted row, an index into the rows the filter leaves. */
   readonly selected: number;
@@ -346,7 +355,15 @@ function formChoices(
 
 /** The state a step opens in: on its current value when it names one, else on the first row that can act; a form on its fields' initial options. */
 export function initialStepState(step: PopupStep): PopupStepState {
-  const base: PopupStepState = { content: step.content, selected: 0, offset: 0, filter: '' };
+  const base: PopupStepState = {
+    content: step.content,
+    selected: 0,
+    offset: 0,
+    filter:
+      step.filter === true
+        ? (step.initialFilter ?? '').slice(0, step.integerEntry === true ? 32 : TEXT_ENTRY_LIMIT)
+        : '',
+  };
   if (step.content.kind === 'form') return { ...base, ...formChoices(step.content, undefined) };
   const rows = visibleRows(base);
   const current =
@@ -380,13 +397,14 @@ export interface PopupNumericEntry {
 }
 
 export function withEntry(frame: PopupFrame, index: number, entry: PopupNumericEntry): PopupFrame {
+  const limit = frame.spec.steps[index]?.integerEntry === true ? 32 : TEXT_ENTRY_LIMIT;
   return {
     ...frame,
     steps: frame.steps.map((state, at) =>
       at === index
         ? {
             ...state,
-            filter: entry.value.slice(0, 32),
+            filter: entry.value.slice(0, limit),
             replaceEntry: true,
             ...(entry.min === undefined || entry.max === undefined
               ? {}
@@ -743,6 +761,8 @@ export type PopupFold =
   | { readonly kind: 'apply'; readonly values: PopupFormValues }
   /** A control letter the step lists. */
   | { readonly kind: 'control'; readonly key: string }
+  /** A text field refuses an append that would lose part of the value. */
+  | { readonly kind: 'entry-overflow' }
   /** `Ctrl+Y` on a confirmation line that is drawn: the host's chord guard decides whether it answers. */
   | { readonly kind: 'chord' }
   /** A key the popup has no use for. */
@@ -898,6 +918,9 @@ function edited(frame: PopupFrame, state: PopupStepState, filter: string): Popup
   const next = {
     ...state,
     filter,
+    ...(filter !== state.filter && state.unpinnedContent !== undefined
+      ? { content: state.unpinnedContent, unpinnedContent: undefined }
+      : {}),
     ...(state.replaceEntry === true ? { replaceEntry: undefined } : {}),
   };
   return {
@@ -1013,15 +1036,15 @@ export function foldPopupAction(
     case 'append': {
       const input = spec.integerEntry === true ? action.text.trim() : action.text;
       const text = (state.replaceEntry === true ? '' : state.filter) + input;
-      return edited(
-        frame,
-        state,
-        spec.integerEntry === true && (text.length > 32 || /[^0-9]/u.test(text))
-          ? 'Invalid input'
-          : spec.textEntry === true
-            ? text.slice(0, 4096)
-            : text,
-      );
+      if (spec.integerEntry === true)
+        return edited(
+          frame,
+          state,
+          text.length > 32 || /[^0-9]/u.test(text) ? 'Invalid input' : text,
+        );
+      if (text.length > TEXT_ENTRY_LIMIT)
+        return spec.textEntry === true ? { kind: 'entry-overflow' } : { kind: 'unchanged' };
+      return edited(frame, state, text);
     }
     case 'backspace':
       return state.filter.length === 0
@@ -1334,6 +1357,37 @@ function legendPriority(items: readonly LegendItem[], keep: readonly string[]): 
   });
 }
 
+function keepRenderedChoice(state: PopupStepState, content: PopupContent): PopupContent {
+  if (content.kind !== 'list' || !content.preserveChoice || state.content.kind !== 'list')
+    return content;
+  const held = visibleRows(state)[state.selected];
+  if (!held || held.section || (held.pinned && !held.withdrawn && held.exactMatch === undefined))
+    return content;
+  const replacement = content.rows.find((row) => row.id === held.id);
+  // A renamed alias may no longer match the search. Keep the same choice visible.
+  if (replacement !== undefined && replacement.enabled !== false) {
+    if (state.filter === '' || filterListRows(content.rows, state.filter).includes(replacement))
+      return content;
+    return {
+      ...content,
+      rows: content.rows.map((row) => (row === replacement ? { ...row, pinned: true } : row)),
+    };
+  }
+  const rows = content.rows.filter((row) => row.id !== held.id);
+  // Search indexes immutable arrays. Never mutate an already indexed list.
+  const next = filterListRows([...rows], state.filter)[state.selected];
+  rows.splice(next === undefined ? rows.length : rows.indexOf(next), 0, {
+    id: held.id,
+    label: 'No longer available',
+    ...(held.exactMatch === undefined ? {} : { exactMatch: held.exactMatch }),
+    reason: held.withdrawn ? held.reason : held.label,
+    enabled: false,
+    withdrawn: true,
+    pinned: true,
+  });
+  return { ...content, rows };
+}
+
 /**
  * The frame with one step's content replaced (an asynchronous result landing): its selection is kept inside the new rows. `controls`, when
  * given, replaces the letters the step answers to from now on (`[]` takes them away); when absent the step keeps the ones it has. `enter`,
@@ -1350,9 +1404,12 @@ export function withContent(
     ...frame,
     steps: frame.steps.map((state, index) => {
       if (index !== stepIndex) return state;
+      const refreshed = content;
+      content = keepRenderedChoice(state, refreshed);
       const next = {
         ...state,
         content,
+        unpinnedContent: content === refreshed ? undefined : refreshed,
         ...(frame.spec.steps[index]?.chordOnDemand === true ? { chordArmed: undefined } : {}),
         ...(controls === undefined ? {} : { controls }),
         ...(enter === undefined ? {} : { enter }),
@@ -1396,7 +1453,7 @@ function selectionAfter(
     (state.content.kind !== 'list' && content.kind === 'list' ? content.initialRow : undefined);
   const rows = visibleRows(next);
   const sameRow = heldId === undefined ? -1 : rows.findIndex((row) => row.id === heldId);
-  if (sameRow >= 0 && can(rows[sameRow])) return sameRow;
+  if (sameRow >= 0 && (can(rows[sameRow]) || rows[sameRow]?.withdrawn === true)) return sameRow;
   if (switchedTab) return firstEnabled(rows, can);
   if (content.kind === 'list' && content.page === true && state.content.kind !== 'list') return 0;
   // The row it was on is gone (a withdrawn command): the nearest row that can act at or after its place, else the one before it, never the top.
