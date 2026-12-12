@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import {
+  createModelDiagnosticStore,
   isOwnedStorageFailure,
   openExistingRegistryWriter,
   RouteSpendStateError,
@@ -17,7 +18,7 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
-import { diagnosticUsage } from '../providers/model-diagnostic.js';
+import { diagnosticUsage, PRIOR_CHECK } from '../providers/model-diagnostic.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { runProviderTextProbe } from '../providers/route-adapter.js';
 import { authorizeProviderProbeSpend } from '../providers/route-spending.js';
@@ -99,19 +100,35 @@ export async function providerRouteProbeCommand(
         ...(owner === undefined ? {} : { signal: owner.signal, work: owner.work }),
         authorize: async (request) => {
           const target = route.route;
-          await owned.io.writeErrAcknowledged(
-            `One potentially paid text generation · ${target.scheme}://${target.host}:${target.port} · ${target.protocol} · ${selected.model} · up to ${request.maxInputTokens} input and ${request.maxOutputTokens} output tokens · 30 s.\n`,
-          );
-          request.signal.throwIfAborted();
           owner?.assertAdmitting();
-          if (capped()) return { reason: 'diagnostic_cap_unavailable' };
+          request.signal.throwIfAborted();
           const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
             const opened = openExistingRegistryWriter(join(directory, 'history.db'), captureClose);
             return { db: opened.db, close: () => opened.sqlite.close() };
           });
           let closeHere = owned.commandLifetime === undefined;
           try {
-            const grant = await authorizeProviderProbeSpend(route, request, resource.db, directory);
+            const unresolved = createModelDiagnosticStore(resource.db).latestUnresolved({
+              provider: target.provider,
+              model: selected.model,
+              routeKey: route.routeKey,
+              bindingRevision: route.keyBindingRevision ?? 0,
+            });
+            await owned.io.writeErrAcknowledged(
+              `One potentially paid text generation · ${target.scheme}://${target.host}:${target.port} · ${target.protocol} · ${selected.model} · up to ${request.maxInputTokens} input and ${request.maxOutputTokens} output tokens · 30 s.\n` +
+                (unresolved === null ? '' : PRIOR_CHECK + '\n'),
+            );
+            request.signal.throwIfAborted();
+            owner?.assertAdmitting();
+            if (capped()) return { reason: 'diagnostic_cap_unavailable' };
+            const grant = await authorizeProviderProbeSpend(
+              route,
+              request,
+              resource.db,
+              directory,
+              Date.now,
+              { unresolved },
+            );
             if (typeof grant === 'boolean' || 'reason' in grant) return grant;
             const closeOnFinish = closeHere;
             closeHere = false;

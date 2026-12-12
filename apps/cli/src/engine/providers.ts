@@ -111,6 +111,11 @@ export interface ProviderResolver {
   ) => ReviewedModelDeployment | undefined;
   readonly endpointCurrent?: (id: BuiltInProviderId) => boolean;
   readonly endpointSha256?: (id: BuiltInProviderId) => string | undefined;
+  /** Bind a confirmed choice across asynchronous host teardown and replacement. */
+  readonly captureConnection?: (
+    id: ProviderId,
+    deployment?: ReviewedModelDeployment,
+  ) => (() => boolean) | undefined;
   /** Process-local witness. The value, key and digest stay inside the resolver. */
   readonly captureCredential?: (
     id: BuiltInProviderId,
@@ -251,7 +256,7 @@ export type KeychainHealth = 'available' | 'unavailable' | 'not-configured' | 'u
 type StandardEnvKeySource = Extract<ProviderKeySource, { readonly kind: 'standard-env' }>;
 export type ProviderKeyAvailability = { readonly keychainHealth: KeychainHealth } & (
   | { readonly status: 'usable'; readonly source: ProviderKeySource }
-  | { readonly status: 'missing' | 'unavailable' }
+  | { readonly status: 'missing' | 'unavailable' | 'repair-required' }
   | {
       readonly status: 'present-standard-not-allowed' | 'ineligible-custom-endpoint';
       readonly source: StandardEnvKeySource;
@@ -322,6 +327,10 @@ export function providerKeyAvailabilityMessage(
       return `${availability.source.name} cannot be used with this provider's custom endpoint — ${remedy}`;
     case 'unavailable':
       return `the OS keychain is unavailable and no usable API key exists for provider '${id}' — ${remedy}`;
+    case 'repair-required':
+      return surface === 'shell'
+        ? `The key change for '${id}' is incomplete. Run \`relavium provider set-key ${id}\` to reconnect.`
+        : `The key change for '${id}' is incomplete. Reconnect from /providers on the Home.`;
     case 'missing':
       return `no API key for provider '${id}' — ${remedy}`;
     case 'usable':
@@ -348,6 +357,8 @@ export function providerRowHint(availability: ProviderKeyAvailability): string {
       return enter('custom endpoint', 'add a key');
     case 'unavailable':
       return enter('the OS keychain is unavailable', 'show options');
+    case 'repair-required':
+      return enter('unfinished key change', 'reconnect');
     case 'missing':
       return enter('no key yet', 'add one');
     case 'usable':
@@ -1021,6 +1032,14 @@ export function createProviderResolver(
       originalBase === currentBase && (original?.id === current?.id || originalBase === official)
     );
   };
+  const registration = (id: BuiltInProviderId) =>
+    options.providerStore?.get === undefined
+      ? configuredRows.get(id)
+      : options.providerStore.get(id);
+  const interrupted = (id: BuiltInProviderId) => {
+    const row = registration(id);
+    return row?.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision === 0;
+  };
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
   const resolveKey = (
@@ -1032,6 +1051,9 @@ export function createProviderResolver(
     if (!isBuiltInLlmProviderId(id) || !endpointCurrent(id)) {
       return { observation: { status: 'missing', keychainHealth: 'unknown' } };
     }
+    // No environment fallback may disguise a pending OS key replacement.
+    if (interrupted(id))
+      return { observation: { status: 'repair-required', keychainHealth: 'unknown' } };
     let keychainHealth: KeychainHealth = keychain === undefined ? 'not-configured' : 'available';
     if (keychain !== undefined) {
       let fromKeychain: string | null = null;
@@ -1043,6 +1065,7 @@ export function createProviderResolver(
         keychainHealth = 'unavailable';
       }
       if (!endpointCurrent(id)) return { observation: { status: 'missing', keychainHealth } };
+      if (interrupted(id)) return { observation: { status: 'repair-required', keychainHealth } };
       if (fromKeychain !== null && fromKeychain !== '') {
         return {
           key: fromKeychain,
@@ -1097,8 +1120,7 @@ export function createProviderResolver(
   const matches = (source: ProviderKeySource['kind'], proof: string) => (key: string) =>
     fingerprint(source, key) === proof;
   const binding = (id: BuiltInProviderId) => {
-    const store = options.providerStore;
-    const row = store?.get === undefined ? configuredRows.get(id) : store.get(id);
+    const row = registration(id);
     return {
       identity: JSON.stringify([id, row?.id, row?.nativeBindingRevision, row?.isActive]),
       active:
@@ -1107,11 +1129,17 @@ export function createProviderResolver(
           (row.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision !== 0)),
     };
   };
+  // A fresh adapter (for example an auxiliary call after reconfiguration)
+  // still belongs to the original session and cannot establish a new account.
+  const sessions = new Map<BuiltInProviderId, WeakMap<object, string>>();
   const resolveNative = (id: BuiltInProviderId): LlmProvider => {
     const { identity: attemptBinding, active } = binding(id);
     const previous = bound.get(id);
     if (previous?.attemptBinding === attemptBinding) return previous;
-    const observed = new WeakMap<object, string>();
+    const observed = sessions.get(id) ?? new WeakMap<object, string>();
+    sessions.set(id, observed);
+    const recipient = (source: ProviderKeySource['kind'], key: string) =>
+      JSON.stringify([attemptBinding, fingerprint(source, key)]);
     const adapter: LlmProvider = {
       ...adapters[id],
       attemptBinding,
@@ -1124,7 +1152,7 @@ export function createProviderResolver(
         return (
           live.observation.status === 'usable' &&
           live.key !== undefined &&
-          fingerprint(live.observation.source.kind, live.key) === before
+          recipient(live.observation.source.kind, live.key) === before
         );
       },
       credentialCurrent: (key, lifetime) => {
@@ -1135,7 +1163,7 @@ export function createProviderResolver(
         if (lifetime !== undefined) {
           // Unpublished environment changes and external OS edits do not advance the DB revision.
           // A weak, process-private comparison never enters adapter metadata or diagnostics.
-          const identity = fingerprint(live.observation.source.kind, key);
+          const identity = recipient(live.observation.source.kind, key);
           const before = observed.get(lifetime);
           if (before !== undefined && before !== identity) return false;
           observed.set(lifetime, identity);
@@ -1175,6 +1203,42 @@ export function createProviderResolver(
       isBuiltInLlmProviderId(id) ? endpointContexts[id] : 'Endpoint unavailable.',
     endpointBaseIdentity: (id) => (isBuiltInLlmProviderId(id) ? endpointBases[id] : undefined),
     discoveryBaseUrl: (id) => discoveryBases[id] ?? KNOWN_PROVIDERS[id].baseUrl,
+    captureConnection: (id, deployment) => {
+      const read = () => {
+        if (isBuiltInLlmProviderId(id)) {
+          if (deployment !== undefined) return undefined;
+          const live = resolveKey(id);
+          const current = binding(id);
+          if (!current.active || live.key === undefined || live.observation.status !== 'usable')
+            return undefined;
+          return JSON.stringify([
+            current.identity,
+            fingerprint(live.observation.source.kind, live.key),
+          ]);
+        }
+        if (deployment === undefined || deployment.provider !== id) return undefined;
+        const current = reviewed?.inspectRoute(id, deployment.route);
+        if (current?.routeKey !== deployment.routeKey) return undefined;
+        return JSON.stringify([
+          current.providerUuid,
+          current.routeId,
+          current.routeKey,
+          current.definitionSha256,
+          current.draftRevision,
+          current.approvalRevision,
+          current.bindingRevision,
+        ]);
+      };
+      const expected = read();
+      if (expected === undefined) return undefined;
+      return () => {
+        try {
+          return read() === expected;
+        } catch {
+          return false;
+        }
+      };
+    },
     captureCredential: (id, source) => {
       const live = resolveKey(id);
       if (
@@ -1207,6 +1271,37 @@ export function createProviderResolver(
     ...(options.credentialSurface === undefined
       ? {}
       : { credentialSurface: options.credentialSurface }),
+  };
+}
+
+/** A confirmed recipient must survive a rebuild and the asynchronous wait
+ * for a credential. Reviewed routes enforce their own scoped spend check. */
+export function retainConnection(
+  resolver: ProviderResolver,
+  id: ProviderId,
+  current: () => boolean,
+): ProviderResolver {
+  const guard = (provider: LlmProvider | undefined): LlmProvider | undefined => {
+    if (provider?.id !== id) return provider;
+    if (!current()) return undefined;
+    if (!isBuiltInLlmProviderId(id)) return provider;
+    return {
+      ...provider,
+      credentialCurrent: (key, lifetime) =>
+        current() && provider.credentialCurrent?.(key, lifetime) !== false,
+      recipientCurrent: (lifetime) => current() && provider.recipientCurrent?.(lifetime) !== false,
+    };
+  };
+  return {
+    ...resolver,
+    resolveProvider: (provider, model, selected) =>
+      guard(resolver.resolveProvider(provider, model, selected)),
+    ...(resolver.resolveModelEntry === undefined
+      ? {}
+      : {
+          resolveModelEntry: (intent: Parameters<ModelPlanResolver>[0]) =>
+            guard(resolver.resolveModelEntry?.(intent)),
+        }),
   };
 }
 

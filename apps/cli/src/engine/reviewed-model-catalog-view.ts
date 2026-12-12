@@ -234,6 +234,7 @@ function projectReviewed(
             isProviderModelRetired(model, now) ||
             (declared !== undefined && isProviderModelRetired(declared, now));
           const pricing = !qualified || retired ? undefined : prices?.(model.id);
+          if (pricing?.recheckAt !== undefined) expires = Math.min(expires, pricing.recheckAt);
           const needsCatalogUpdate =
             routeChanged ||
             (published !== undefined &&

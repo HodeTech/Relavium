@@ -1,6 +1,16 @@
-import { createClient, createProviderObservationStore, runMigrations } from '@relavium/db';
+import {
+  createClient,
+  createProviderObservationStore,
+  createRoutePriceOverrideStore,
+  runMigrations,
+} from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
-import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
+import { reviewedModelRateReader } from '../providers/route-spending.js';
+import { PROVIDER_ROUTE_DEADLINE_MS } from '../providers/route-transport.js';
+import {
+  providerRouteCoordinates,
+  type ProviderDefinitionV1,
+} from '@relavium/shared/provider-definition';
 import { expect, it, vi } from 'vitest';
 
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
@@ -140,6 +150,90 @@ it.each(['operator', 'catalog'] as const)(
         const changed = roster([{ ...definition, models: [{ ...model, id: 'Added' }] }]);
         expect(cached(changed)?.modelId).toBe('Added');
         expect(cached()?.modelId).toBe(model.id);
+      }
+      if (origin === 'operator') {
+        const coordinates = providerRouteCoordinates(definition, 'default');
+        if (!coordinates) throw new Error('Missing coordinates');
+        const from = '2026-12-10T00:00:00Z';
+        const until = '2026-12-11T00:00:00Z';
+        createRoutePriceOverrideStore(db).replace(
+          {
+            providerUuid,
+            provider: definition.id,
+            route: 'default',
+            model: model.id,
+            routeKey: route.routeKey,
+            approvalRevision: key.approvalRevision,
+            bindingRevision: 1,
+          },
+          {
+            provider: definition.id,
+            route: 'default',
+            model: model.id,
+            unit: 'USD',
+            scale: 8,
+            effectiveFrom: from,
+            effectiveUntil: until,
+            evidenceRef: 'manual',
+            contextTiers: [],
+            rates: [
+              { meter: 'input_tokens', quantityUnit: 'tokens', amount: '0.5', per: 1000000 },
+              { meter: 'output_tokens', quantityUnit: 'tokens', amount: '2', per: 1000000 },
+            ],
+          },
+          undefined,
+          100,
+          () => undefined,
+        );
+        const actual = () => ({
+          ...inspectReviewedRoute(),
+          modelPrices: (database: typeof db, at: number) =>
+            reviewedModelRateReader(
+              {
+                providerUuid,
+                definition,
+                definitionSha256: facts.definitionSha256,
+                route: coordinates,
+                routeKey: route.routeKey,
+                catalogManaged: false,
+                approvalRevision: key.approvalRevision,
+                keyBindingRevision: 1,
+                credentialSource: 'keychain',
+                operation: 'generate',
+              },
+              database,
+              '/offline',
+              at,
+            ),
+        });
+        const retained = {};
+        const at = (now: number) =>
+          readReviewedModelChoices(
+            db,
+            { inspectReviewedRoute: actual, inspectReviewedInventory: () => actual },
+            now,
+            true,
+            undefined,
+            true,
+            retained,
+          )[0];
+        const start = Date.parse(from),
+          end = Date.parse(until);
+        const cutoff = end - 30000 - PROVIDER_ROUTE_DEADLINE_MS;
+        const writes = () => sqlite.prepare('SELECT total_changes() AS count').get();
+        const before = writes();
+        expect(at(start - 1)).toMatchObject({ available: false, priceKnown: false });
+        const active = at(start);
+        expect(active).toMatchObject({
+          available: true,
+          priceKnown: true,
+          routePriceSource: 'operator',
+        });
+        expect(at(cutoff - 1)).toBe(active);
+        expect(at(cutoff)).toMatchObject({ available: false, priceKnown: false });
+        expect(at(end)).toMatchObject({ available: false, priceKnown: false });
+        expect(at(start)).toMatchObject({ available: true, priceKnown: true });
+        expect(writes()).toEqual(before);
       }
       const empty = account.start(key, current);
       account.record(

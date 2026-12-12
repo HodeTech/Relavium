@@ -22,6 +22,7 @@ import {
   KEY_GONE_DETAIL,
   type ConsentTarget,
 } from '../chat/doctor-deep.js';
+import { PRIOR_CHECK } from '../providers/model-diagnostic.js';
 import { doctorAppearance, type DoctorCheck } from '../chat/doctor.js';
 import { KNOWN_PROVIDER_IDS, providerDisplayName } from '../engine/providers.js';
 import { formatElapsed } from '../render/notation.js';
@@ -404,6 +405,8 @@ export function consentContent(
         : `${origin} · ${check.protocol} · ${check.model} · max ${check.maxTokens} out`;
     lines.push(...wrapPopupText(row, POPUP_TEXT_COLUMNS - 2).map((part) => `  ${part}`));
   }
+  if (targets.some(({ check }) => check !== undefined && check.unresolved !== null))
+    lines.push(...wrapPopupText(PRIOR_CHECK));
   lines.push(...wrapPopupText(CONSENT_MCP));
   if (unknownOrigin.length > 0)
     lines.push(

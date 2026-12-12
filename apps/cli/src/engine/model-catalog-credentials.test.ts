@@ -208,10 +208,17 @@ describe('retained catalog credential changes', () => {
         f.keychain.set('openai:default', second);
         const reopened = f.makePort();
         expect(reopened.load().refreshedAt).toBeUndefined();
-        expect((await reopened.refreshIfStale())?.providers).toContainEqual(
-          expect.objectContaining({ provider: 'openai', invocationCount: 2 }),
+        f.env['RELAVIUM_OPENAI_API_KEY'] = first;
+        expect(f.resolver.availability?.('openai')?.status).toBe('repair-required');
+        expect(() => f.resolver.keyFor('openai')).toThrow('provider set-key openai');
+        expect(reopened.load('connected').entries.some((row) => row.provider === 'openai')).toBe(
+          false,
         );
-        expect(reopened.load().refreshedAt).toBe(1000);
+        const count = f.authorizations.length;
+        expect(await reopened.refreshIfStale()).toBeUndefined();
+        await reopened.refresh();
+        expect(f.authorizations).toHaveLength(count);
+        expect(reopened.load().refreshedAt).toBeUndefined();
         expect(f.makePort().load().refreshedAt).toBeUndefined();
       }
       const reopened = f.makePort();

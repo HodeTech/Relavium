@@ -1,3 +1,4 @@
+import { hostDeadlineTimer } from '../process/sleep.js';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -216,6 +217,7 @@ export function start(
       keyFor: options.keyFor ?? (() => Promise.resolve('')),
       sleep: () => Promise.resolve(),
       newAbortController: createAbortController,
+      setTimer: hostDeadlineTimer,
       tools: [tool],
       registry: createToolRegistry({ tools: [tool], host: {} }),
       requestContext: noRequestContext,

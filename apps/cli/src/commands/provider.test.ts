@@ -509,6 +509,12 @@ describe('relavium provider commands (2.C)', () => {
       const rows = createModelDiagnosticStore(client.db).recent();
       expect(rows.map((row) => row.status)).toEqual([custom ? 'unknown' : 'refused']);
       expect(JSON.stringify(rows) + io.out() + io.err()).not.toContain(RAW_KEY);
+      const next = captureIo();
+      await expect(
+        runProviderCommand({ action: 'test', name: 'openai' }, deps({ resolver, io: next.io })),
+      ).rejects.toThrow();
+      expect(next.err().includes('previous check may have run')).toBe(custom);
+      expect(fetch).toHaveBeenCalledTimes(2);
     },
   );
 

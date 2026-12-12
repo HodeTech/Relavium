@@ -75,8 +75,18 @@ export function nativeCheckTarget(
   model?: string,
   knownSource?: ProviderKeySource['kind'],
 ) {
-  const facts = checkFacts(host, resolver, providerId, model, knownSource);
-  if (facts !== undefined && resolver.captureCredential !== undefined) {
+  const live = checkFacts(host, resolver, providerId, model, knownSource);
+  if (live === undefined) return undefined;
+  const facts = Object.freeze({
+    ...live,
+    unresolved: createModelDiagnosticStore(host.db).latestUnresolved({
+      provider: providerId,
+      model: live.model,
+      routeKey: live.routeKey,
+      bindingRevision: live.bindingRevision,
+    }),
+  });
+  if (resolver.captureCredential !== undefined) {
     const matches = resolver.captureCredential(providerId, facts.source);
     if (matches === undefined) return undefined;
     witnessed.set(facts, matches);
@@ -161,8 +171,10 @@ function batchMemberId(scope: string, provider: BuiltInProviderId) {
   ].join('-');
 }
 
+export const PRIOR_CHECK = 'A previous check may have run. Check usage before sending again.';
+
 export function checkDescription(target: NativeCheckTarget): string {
-  return `${target.providerId} · ${target.origin} · ${target.protocol} · ${target.model} · up to ${target.maxTokens} output token${target.maxTokens === 1 ? '' : 's'}`;
+  return `${target.providerId} · ${target.origin} · ${target.protocol} · ${target.model} · up to ${target.maxTokens} output token${target.maxTokens === 1 ? '' : 's'}${target.unresolved === null ? '' : '\n' + PRIOR_CHECK}`;
 }
 
 export const UNBOUNDED_CHECK =
@@ -304,16 +316,19 @@ export async function runNativeCheck(
         refused = true;
         return false;
       }
-      receipt ??= store.begin({
-        id,
-        operation: typeof operation === 'string' ? operation : 'verify',
-        provider: providerId,
-        model,
-        routeKey,
-        bindingRevision,
-        startedAt: Date.now(),
-        billing: 'provider-managed',
-      });
+      receipt ??= store.begin(
+        {
+          id,
+          operation: typeof operation === 'string' ? operation : 'verify',
+          provider: providerId,
+          model,
+          routeKey,
+          bindingRevision,
+          startedAt: Date.now(),
+          billing: 'provider-managed',
+        },
+        target,
+      );
       return true;
     },
     onAttempt: record,

@@ -177,7 +177,8 @@ describe('ADR-0108 provider-header command projections', () => {
               keySet: true,
               verified,
             });
-            if (outcome === 'refusal') expect(record['verifyDetail']).toContain('Request rejected');
+            if (outcome === 'refusal')
+              expect(record['verifyDetail']).toContain('The request may have run');
             else if (outcome === 'success') expect(record['verifyDetail']).toContain('key works');
             else expect(record['verifyDetail']).toBe(outcome === 'no-key' ? 'no key' : null);
           } else {
@@ -188,7 +189,7 @@ describe('ADR-0108 provider-header command projections', () => {
                   ? 'verified'
                   : outcome === 'no-key'
                     ? 'no key'
-                    : 'failed — Request rejected';
+                    : 'failed — The request may have run';
             expect(output).toContain(`openai\t${BASE_URL}\t[${status}`);
           }
           expect(requests).toHaveLength(outcome === 'success' || outcome === 'refusal' ? 1 : 0);

@@ -18,6 +18,7 @@ import {
   providerKeyAvailabilityMessage,
   providerEndpointOrigin,
   providerRowHint,
+  retainConnection,
   validateProviderKey,
   type ProviderKeyAvailability,
 } from './providers.js';
@@ -716,6 +717,21 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     };
   }
 
+  it('retains the reviewed key during a host replacement and through the first dispatch', () => {
+    const env = { RELAVIUM_OPENAI_API_KEY: 'original' };
+    const resolver = createProviderResolver(env);
+    const current = resolver.captureConnection?.('openai');
+    if (!current) throw new Error('No native witness');
+    const bound = retainConnection(resolver, 'openai', current);
+    const provider = bound.resolveProvider('openai');
+    expect(provider?.credentialCurrent?.('original', {})).toBe(true);
+    env.RELAVIUM_OPENAI_API_KEY = 'new';
+    expect(current()).toBe(false);
+    expect(provider?.credentialCurrent?.('new', {})).toBe(false);
+    expect(bound.resolveProvider('openai')).toBeUndefined();
+    expect(resolver.resolveProvider('openai')?.credentialCurrent?.('new', {})).toBe(true);
+  });
+
   it('rechecks native binding revision and source before every tool round', () => {
     const original = { ...row('openai', 'https://api.openai.com/v1'), nativeBindingRevision: 1 };
     let current = original;
@@ -734,6 +750,11 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     expect(provider?.credentialCurrent?.('new')).toBe(false);
     const replacement = resolver.resolveProvider('openai', 'primary');
     expect(replacement?.attemptBinding).not.toBe(provider?.attemptBinding);
+    env.RELAVIUM_OPENAI_API_KEY = 'synthetic';
+    expect(replacement?.recipientCurrent?.(loop)).toBe(false);
+    expect(replacement?.credentialCurrent?.('synthetic', loop)).toBe(false);
+    expect(replacement?.credentialCurrent?.('synthetic', {})).toBe(true);
+    env.RELAVIUM_OPENAI_API_KEY = 'new';
     expect(replacement?.credentialCurrent?.('new')).toBe(true);
     current = { ...current, isActive: false };
     expect(replacement?.credentialCurrent?.('new')).toBe(false);

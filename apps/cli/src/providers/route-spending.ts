@@ -30,7 +30,11 @@ import {
   NON_METERED_ROUTE_EVIDENCE,
   type RouteSpendBasis,
 } from '@relavium/shared/route-spend-basis';
-import { reserveRouteSpend, routeUsageWithinLimits } from '@relavium/shared/route-spend';
+import {
+  reserveRouteSpend,
+  routePriceCoversWindow,
+  routeUsageWithinLimits,
+} from '@relavium/shared/route-spend';
 import {
   protectScopedProvider,
   type ScopedSpendOwner,
@@ -780,7 +784,12 @@ function resolveCurrentRoutePrice(
   if (approved?.status === 'review_required') return undefined;
   const ordinary = approved?.status === 'present' ? approved.value : signed?.price;
   const price = ordinary ?? nonMeteredPrice(connection, model);
-  if (price === undefined || !supportedTextRate(connection, price)) return undefined;
+  if (
+    price === undefined ||
+    !supportedTextRate(connection, price) ||
+    !routePriceCoversWindow(price, { from: now, to: now })
+  )
+    return undefined;
   if (approved?.status === 'present')
     return {
       price,
@@ -817,6 +826,8 @@ function resolveCurrentRoutePrice(
 }
 
 export interface ReviewedModelPrice {
+  /** Exclusive local cache boundary, even when the current answer is unpriced. */
+  readonly recheckAt?: number;
   readonly rateRevision?: string;
   readonly selectable: boolean;
   readonly label: string;
@@ -857,9 +868,35 @@ export function reviewedModelRateReader(
       )
       .map(({ id }) => id),
   );
+  const declared =
+    connection.route.route === 'default'
+      ? connection.definition
+      : connection.definition.routes?.find(({ id }) => id === connection.route.route);
+  const horizon =
+    ROUTE_QUOTE_ADMISSION_WINDOW_MS +
+    Math.min(
+      declared?.limits?.request_timeout_ms ?? PROVIDER_ROUTE_DEADLINE_MS,
+      PROVIDER_ROUTE_DEADLINE_MS,
+    );
   return (model) => {
-    const current = resolveCurrentRoutePrice(connection, model, db, now, trust, overrides);
-    if (current !== undefined) {
+    const override = overrides(model);
+    const current = resolveCurrentRoutePrice(connection, model, db, now, trust, () => override);
+    const dated = override?.status === 'present' ? override.value : current?.price;
+    // Reservation covers both admission and the request deadline. The end of a
+    // tariff is exclusive, so eligibility changes before the calendar expiry.
+    const boundary =
+      dated === undefined
+        ? undefined
+        : now < Date.parse(dated.effectiveFrom)
+          ? Date.parse(dated.effectiveFrom)
+          : dated.effectiveUntil === undefined
+            ? undefined
+            : Date.parse(dated.effectiveUntil) - horizon;
+    const timing = boundary !== undefined && boundary > now ? { recheckAt: boundary } : {};
+    if (
+      current !== undefined &&
+      routePriceCoversWindow(current.price, { from: now, to: now + horizon })
+    ) {
       const { price } = current;
       if (
         current.recordedAt === 0 &&
@@ -889,6 +926,7 @@ export function reviewedModelRateReader(
       return {
         selectable: true,
         kind: 'metered',
+        ...timing,
         rateRevision: fingerprint(price),
         label,
         effectiveFrom: price.effectiveFrom,
@@ -903,6 +941,7 @@ export function reviewedModelRateReader(
       connection.policyAuthority?.creditCap === undefined &&
       !blocksCatalogDependentRoute(connection, model, trust, now);
     return {
+      ...timing,
       selectable: allowed,
       kind: 'unpriced',
       label: allowed
@@ -1072,6 +1111,7 @@ export async function authorizeProviderProbeSpend(
   db: Db,
   directory: string,
   clock: () => number = Date.now,
+  disclosed?: { readonly unresolved: string | null },
 ): Promise<ProbeSpendLease | ProbeSpendRefusal | false> {
   const { provider, route } = connection.route;
   const profile = resolveProviderProfile(connection.definition, route, request.model);
@@ -1128,18 +1168,21 @@ export async function authorizeProviderProbeSpend(
   const accountLimit = accountCreditLimit(connection, effective.price);
   let receipt: ReturnType<typeof store.begin>;
   try {
-    receipt = store.begin({
-      id: invocationId,
-      operation: 'probe',
-      provider,
-      model: request.model,
-      routeKey: connection.routeKey,
-      bindingRevision: connection.keyBindingRevision ?? 0,
-      startedAt: clock(),
-      billing: 'priced',
-      basis,
-      ...(accountLimit === undefined ? {} : { cap: accountLimit }),
-    });
+    receipt = store.begin(
+      {
+        id: invocationId,
+        operation: 'probe',
+        provider,
+        model: request.model,
+        routeKey: connection.routeKey,
+        bindingRevision: connection.keyBindingRevision ?? 0,
+        startedAt: clock(),
+        billing: 'priced',
+        basis,
+        ...(accountLimit === undefined ? {} : { cap: accountLimit }),
+      },
+      disclosed,
+    );
   } catch (cause) {
     if (cause instanceof RouteSpendStateError && cause.reason === 'incomplete_price') return false;
     if (cause instanceof RouteSpendStateError && cause.reason === 'cap_exhausted')
