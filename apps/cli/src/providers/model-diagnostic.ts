@@ -65,8 +65,26 @@ function hash(input: unknown) {
   return createHash('sha256').update(JSON.stringify(input)).digest('hex');
 }
 
+const witnessed = new WeakMap<object, (key: string) => boolean>();
+
 /** Bind only public facts. No credential or credential-derived digest can enter a receipt or a command. */
 export function nativeCheckTarget(
+  host: DiagnosticHost,
+  resolver: ProviderResolver,
+  providerId: BuiltInProviderId,
+  model?: string,
+  knownSource?: ProviderKeySource['kind'],
+) {
+  const facts = checkFacts(host, resolver, providerId, model, knownSource);
+  if (facts !== undefined && resolver.captureCredential !== undefined) {
+    const matches = resolver.captureCredential(providerId, facts.source);
+    if (matches === undefined) return undefined;
+    witnessed.set(facts, matches);
+  }
+  return facts;
+}
+
+function checkFacts(
   host: DiagnosticHost,
   resolver: ProviderResolver,
   providerId: BuiltInProviderId,
@@ -185,7 +203,7 @@ export async function runNativeCheck(
   if (provider === undefined || provider.id !== providerId)
     return fail('No adapter for this provider.');
   const current = () => {
-    const live = nativeCheckTarget(host, resolver, providerId, model, target.source);
+    const live = checkFacts(host, resolver, providerId, model, target.source);
     return (
       live?.routeKey === routeKey &&
       live.bindingRevision === bindingRevision &&
@@ -207,7 +225,10 @@ export async function runNativeCheck(
   const record = (attempt: AttemptRecord) => {
     if (attempt.error?.kind === 'timeout') timedOut = true;
     if (receipt === undefined || attempt.receiptPending) return;
-    const reason = failure(attempt);
+    const reason =
+      attempt.deliveryUncertain === true || attempt.error?.code === 'outcome_unknown'
+        ? undefined
+        : failure(attempt);
     const complete = attempt.outcome === 'succeeded';
     const saved = store.finish(
       receipt,
@@ -234,9 +255,14 @@ export async function runNativeCheck(
             throw new Error('Unpublished binding');
         });
         if (key.length === 0) throw new Error('No key');
+        const matches = witnessed.get(target);
+        if (resolver.captureCredential !== undefined && matches?.(key) !== true) {
+          refused = true;
+          throw new Error('Connection changed');
+        }
         return key;
       } catch {
-        missingKey = true;
+        missingKey = !refused;
         throw new Error('Credential unavailable');
       }
     },

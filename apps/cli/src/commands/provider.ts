@@ -154,6 +154,11 @@ async function verifyProviders(
     }
     if (target === undefined)
       outcomes.set(id, { verified: null, detail: 'review the saved connection' });
+    else if (target.source !== 'keychain' || target.bindingRevision === 0)
+      outcomes.set(id, {
+        verified: null,
+        detail: 'skipped · choose provider test for a single check with this credential source',
+      });
     else targets.push(target);
   }
   const expected = checkScope(host, targets);

@@ -262,6 +262,28 @@ describe('retained catalog credential changes', () => {
     ]);
   });
 
+  it('suppresses stale observations after an external OS edit at the same revision until a successful check', async () => {
+    const f = fixture();
+    f.keychain.set('openai:default', first);
+    f.providerStore.setKeychainRef('openai', 'openai:default');
+    await f.port.refresh();
+    const peer = f.makePort();
+    const seen = (port: typeof peer) =>
+      port.load().entries.find((row) => row.modelId === 'gpt-5.4-mini')?.observedAt;
+    expect(seen(f.port)).toBe(1000);
+    f.advance();
+    f.keychain.set('openai:default', second);
+    expect(seen(f.port)).toBeUndefined();
+    expect(seen(peer)).toBeUndefined();
+    expect(peer.load().refreshedAt).toBeUndefined();
+    expect(f.providerStore.get('openai')?.nativeBindingRevision).toBe(1);
+    await peer.refreshIfStale();
+    expect(f.authorizations).toEqual([`Bearer ${first}`, `Bearer ${second}`]);
+    expect(seen(f.port)).toBe(2000);
+    expect(seen(peer)).toBe(2000);
+    expect(await peer.refreshIfStale()).toBeUndefined();
+  });
+
   it('separates keychain history from a fallback with identical bytes in both directions', async () => {
     const f = fixture();
     f.policy.allowForInvocation('openai');

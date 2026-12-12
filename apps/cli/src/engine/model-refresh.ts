@@ -276,6 +276,16 @@ function registrationConflict(
   return undefined;
 }
 
+// Retained pickers can share one database handle. Only that owner may compare
+// keychain observations. No credential-derived identifier is persisted.
+const keychainObservations = new WeakMap<
+  object,
+  {
+    salt: Uint8Array;
+    published: Map<BuiltInProviderId, { registration: string; revision: number; identity: string }>;
+  }
+>();
+
 /** Create the refresh orchestrator over its injected deps. Pure of platform I/O beyond the injected ports. */
 export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshService & {
   readNative: (
@@ -301,6 +311,15 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
   // Per-service comparison only. Keep neither credentials nor a reusable digest
   // in the cache. No comparison material reaches SQLite, a report or a view.
   const salt = randomBytes(32);
+  const owner = deps.accountOwner ?? deps;
+  const observations = keychainObservations.get(owner) ?? {
+    salt: randomBytes(32),
+    published: new Map<
+      BuiltInProviderId,
+      { registration: string; revision: number; identity: string }
+    >(),
+  };
+  keychainObservations.set(owner, observations);
   const tag = (key: string, source: Source, registration: RefreshRegistration | undefined) =>
     createHmac('sha256', salt)
       .update(
@@ -313,6 +332,21 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       )
       .update(key, 'utf16le')
       .digest('hex');
+  const observedBinding = (
+    id: BuiltInProviderId,
+    registration: RefreshRegistration | undefined,
+    revision: number | undefined,
+    key: string,
+    completed = false,
+  ): boolean => {
+    if (registration === undefined || revision === undefined) return false;
+    const identity = createHmac('sha256', observations.salt).update(key, 'utf16le').digest('hex');
+    const previous = observations.published.get(id);
+    if (!completed && previous?.registration === registration.id && previous.revision === revision)
+      return previous.identity === identity;
+    observations.published.set(id, { registration: registration.id, revision, identity });
+    return true;
+  };
   const publishedRevision = (
     source: Source,
     id: BuiltInProviderId,
@@ -361,7 +395,10 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       const generation =
         previous?.identity === identity ? previous.generation : (previous?.generation ?? 0) + 1;
       generations.set(id, { identity, generation });
-      if (revision !== undefined) return { revision, generation };
+      if (revision !== undefined)
+        return observedBinding(id, registration, revision, key)
+          ? { revision, generation }
+          : { generation };
       const local = localLists.get(id);
       if (local?.tag !== identity) return { generation };
       return { generation, local: { checkedAt: local.checkedAt, ids: local.ids } };
@@ -456,6 +493,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         deps.assertAdmitting?.();
       }
       const revision = publishedRevision(source, id, registration);
+      observedBinding(id, registration, revision, key);
       let start = ++localSequence;
       if (revision !== undefined && registration !== undefined) {
         try {
@@ -535,7 +573,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
             invocationCount: ids.size,
           };
         }
-        return deps.atomically(() => {
+        const result = deps.atomically<RefreshProviderResult>(() => {
           deps.assertAdmitting?.();
           if (signal?.aborted === true) {
             return { provider: id, status: 'failed', error: 'Model refresh was cancelled.' };
@@ -574,6 +612,8 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
           attempt.registrationId = providerUuid;
           return { provider: id, status: 'refreshed', checkedAt, ...tally };
         });
+        if (result.status === 'refreshed') observedBinding(id, registration, revision, key, true);
+        return result;
       } catch (cause) {
         deps.onHostFailure?.(cause);
         throw cause;
@@ -702,7 +742,9 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         record === undefined
           ? undefined
           : revision !== undefined
-            ? deps.catalogStore.keychainCheckedAt?.(record.id, revision)
+            ? observedBinding(id, record, revision, key)
+              ? deps.catalogStore.keychainCheckedAt?.(record.id, revision)
+              : undefined
             : source === 'injected'
               ? deps.catalogStore.providerRefreshedAt(record.id)
               : undefined;

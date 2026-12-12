@@ -663,7 +663,9 @@ relavium provider list --verify --authorize-checks "$scope"  # run the exact pre
   key is read). Adding `--verify` previews the eligible built-in targets and
   prints the count, model, destination, protocol, output limit and a command
   on stderr. Review that command before running it. A changed scope requires
-  a fresh preview. Each authorized test may incur charges. Unavailable
+  a fresh preview. Only published keychain registrations qualify for this
+  cross-process batch. For an environment credential, use `provider test`
+  on one named model. Each authorized test may incur charges. Unavailable
   connections stay unchecked. Imported providers retain their separate checks.
   With `--json` the provider rows remain on stdout. A null `verified` value
   means there is no test verdict. Read `verifyDetail` for the reason.

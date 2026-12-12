@@ -32,6 +32,25 @@ import {
 } from './popup-host.js';
 import { currentStep, type PopupKey } from './popup-reducer.js';
 
+/** Shared by mounted and headless tests so both exercise the real accounting path. */
+export function diagnosticFixture() {
+  const client = createClient(':memory:');
+  onTestFinished(() => {
+    client.sqlite.close();
+  });
+  runMigrations(client.db);
+  const store = createProviderStore(client.db, {
+    uuid: crypto.randomUUID.bind(crypto),
+    now: Date.now,
+  });
+  for (const id of KNOWN_PROVIDER_IDS) {
+    const { displayName, baseUrl } = KNOWN_PROVIDERS[id];
+    store.upsert({ name: id, displayName, baseUrl });
+    store.setKeychainRef(id, id + ':default');
+  }
+  return { db: client.db, requiresVerifiedPrice: () => false };
+}
+
 /** A manual timer and clock: `advance` runs what falls due, in order. */
 export function manualClock() {
   const pending: { at: number; run: () => void; cancelled: boolean }[] = [];
@@ -178,20 +197,7 @@ export function stubProbes(
 export function doctorRig(
   options: { readonly settleMs?: number; readonly placement?: PopupPlacement } = {},
 ) {
-  const client = createClient(':memory:');
-  runMigrations(client.db);
-  const store = createProviderStore(client.db, {
-    uuid: crypto.randomUUID.bind(crypto),
-    now: Date.now,
-  });
-  for (const id of KNOWN_PROVIDER_IDS) {
-    const { displayName, baseUrl } = KNOWN_PROVIDERS[id];
-    store.upsert({ name: id, displayName, baseUrl });
-    store.setKeychainRef(id, id + ':default');
-  }
-  onTestFinished(() => {
-    client.sqlite.close();
-  });
+  const diagnostics = diagnosticFixture();
   const clock = manualClock();
   const notifications = createNotificationChannel({ schedule: clock.schedule });
   const history = createChordHistory();
@@ -232,7 +238,7 @@ export function doctorRig(
         scope,
         surface: 'home',
         resultKey: 'home',
-        diagnostics: { db: client.db, requiresVerifiedPrice: () => false },
+        diagnostics,
         ...port,
       },
       deep,

@@ -111,6 +111,11 @@ export interface ProviderResolver {
   ) => ReviewedModelDeployment | undefined;
   readonly endpointCurrent?: (id: BuiltInProviderId) => boolean;
   readonly endpointSha256?: (id: BuiltInProviderId) => string | undefined;
+  /** Process-local witness. The value, key and digest stay inside the resolver. */
+  readonly captureCredential?: (
+    id: BuiltInProviderId,
+    source: ProviderKeySource['kind'],
+  ) => ((key: string) => boolean) | undefined;
   /** Discovery may sample the selected source in the very same lookup as the credential. */
   readonly keyFor: (
     id: ProviderId,
@@ -1087,6 +1092,10 @@ export function createProviderResolver(
   // an existing tool interaction must never silently acquire the replacement account.
   const bound = new Map<BuiltInProviderId, LlmProvider>();
   const salt = randomBytes(32);
+  const fingerprint = (source: ProviderKeySource['kind'], key: string) =>
+    createHmac('sha256', salt).update(source).update('\0').update(key).digest('hex');
+  const matches = (source: ProviderKeySource['kind'], proof: string) => (key: string) =>
+    fingerprint(source, key) === proof;
   const binding = (id: BuiltInProviderId) => {
     const store = options.providerStore;
     const row = store?.get === undefined ? configuredRows.get(id) : store.get(id);
@@ -1106,6 +1115,18 @@ export function createProviderResolver(
     const adapter: LlmProvider = {
       ...adapters[id],
       attemptBinding,
+      recipientCurrent: (lifetime) => {
+        const before = observed.get(lifetime);
+        if (before === undefined) return true;
+        const current = binding(id);
+        if (!current.active || current.identity !== attemptBinding) return false;
+        const live = resolveKey(id);
+        return (
+          live.observation.status === 'usable' &&
+          live.key !== undefined &&
+          fingerprint(live.observation.source.kind, live.key) === before
+        );
+      },
       credentialCurrent: (key, lifetime) => {
         const live = resolveKey(id);
         if (!active || live.key !== key || live.observation.status !== 'usable') return false;
@@ -1114,11 +1135,7 @@ export function createProviderResolver(
         if (lifetime !== undefined) {
           // Unpublished environment changes and external OS edits do not advance the DB revision.
           // A weak, process-private comparison never enters adapter metadata or diagnostics.
-          const identity = createHmac('sha256', salt)
-            .update(live.observation.source.kind)
-            .update('\0')
-            .update(key)
-            .digest('hex');
+          const identity = fingerprint(live.observation.source.kind, key);
           const before = observed.get(lifetime);
           if (before !== undefined && before !== identity) return false;
           observed.set(lifetime, identity);
@@ -1158,6 +1175,16 @@ export function createProviderResolver(
       isBuiltInLlmProviderId(id) ? endpointContexts[id] : 'Endpoint unavailable.',
     endpointBaseIdentity: (id) => (isBuiltInLlmProviderId(id) ? endpointBases[id] : undefined),
     discoveryBaseUrl: (id) => discoveryBases[id] ?? KNOWN_PROVIDERS[id].baseUrl,
+    captureCredential: (id, source) => {
+      const live = resolveKey(id);
+      if (
+        live.observation.status !== 'usable' ||
+        live.observation.source.kind !== source ||
+        live.key === undefined
+      )
+        return undefined;
+      return matches(source, fingerprint(source, live.key));
+    },
     keyFor: (id, observeSource) => {
       if (isBuiltInLlmProviderId(id) && !endpointCurrent(id))
         throw new CliError(

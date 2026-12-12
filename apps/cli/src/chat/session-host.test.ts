@@ -4455,8 +4455,8 @@ describe('the default model follows the stored key (MVP-A4)', () => {
         );
       });
       try {
-        const resolver = createProviderResolver({});
-        const providers = { ...resolver, hasKey: () => true, keyFor: () => 'fixture' };
+        const env = { RELAVIUM_OPENAI_API_KEY: 'fixture' };
+        const providers = createProviderResolver(env);
         const agent: Agent = {
           id: 'fixture-text',
           provider: 'openai',
@@ -4476,6 +4476,14 @@ describe('the default model follows the stored key (MVP-A4)', () => {
             outputTokens: 3,
             attemptNumber: 1,
           });
+          expect(built.session.canContinueRecipient()).toBe(true);
+          env.RELAVIUM_OPENAI_API_KEY = 'replacement';
+          expect(built.session.canContinueRecipient()).toBe(false);
+          const first = built.session.lastRequestComposition();
+          await built.session.sendMessage('another message');
+          expect(built.session.lastRequestComposition()).toBe(first);
+          expect(paths).toEqual(['/v1/chat/completions']);
+          expect(built.receipts).toHaveLength(1);
         } finally {
           built.session.cancel();
           await built.whenHostSafeToClose();

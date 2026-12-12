@@ -401,7 +401,7 @@ export function consentContent(
     const row =
       check === undefined
         ? origin
-        : `${origin} · ${check.protocol} · ${check.model} · ≤${check.maxTokens} out`;
+        : `${origin} · ${check.protocol} · ${check.model} · max ${check.maxTokens} out`;
     lines.push(...wrapPopupText(row, POPUP_TEXT_COLUMNS - 2).map((part) => `  ${part}`));
   }
   lines.push(...wrapPopupText(CONSENT_MCP));

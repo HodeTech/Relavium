@@ -6,6 +6,7 @@ import {
   type DbClient,
 } from '@relavium/db';
 import type { LlmProvider } from '@relavium/llm';
+import { createOpenAiAdapter } from '@relavium/llm/adapters';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -54,6 +55,21 @@ function stubResolver(generate: LlmProvider['generate']): ProviderResolver {
     supports: CHAT_TEXT_CAPABILITY_FLAGS,
   };
   return { resolveProvider: (id) => ({ ...provider, id }), keyFor: () => RAW_KEY };
+}
+
+function publishedStub(generate: LlmProvider['generate']): ProviderResolver {
+  return {
+    ...stubResolver(generate),
+    availability: () => ({
+      status: 'usable',
+      source: { kind: 'keychain', label: 'OS keychain' },
+      keychainHealth: 'available',
+    }),
+    keyFor: (_id, observe) => {
+      observe?.('keychain');
+      return RAW_KEY;
+    },
+  };
 }
 
 const pong: Awaited<ReturnType<LlmProvider['generate']>> = {
@@ -172,9 +188,51 @@ describe('relavium provider commands (2.C)', () => {
     expect(text).not.toContain(RAW_KEY);
   });
 
+  it('withholds cross-process batches for an environment-only account', async () => {
+    const generate = vi.fn(() => Promise.resolve(pong));
+    const make = (value: string) =>
+      deps({
+        resolver: {
+          ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: value }),
+          resolveProvider: stubResolver(generate).resolveProvider,
+        },
+      });
+    const a = make('test-first');
+    await runProviderCommand({ action: 'add', name: 'anthropic' }, a);
+    const preview = await previewBatch(a);
+    expect(preview.authorizeChecks).toBeUndefined();
+    await expect(
+      runProviderCommand(
+        { ...preview, authorizeChecks: 'v2-' + 'e'.repeat(64) },
+        make('test-second'),
+      ),
+    ).rejects.toThrow('scope changed');
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('stops an explicitly confirmed check if the key changes while displaying its target', async () => {
+    const generate = vi.fn(() => Promise.resolve(pong));
+    const env = { RELAVIUM_ANTHROPIC_API_KEY: 'test-first' };
+    const d = deps({
+      resolver: {
+        ...createProviderResolver(env),
+        resolveProvider: stubResolver(generate).resolveProvider,
+      },
+      io: {
+        ...io.io,
+        writeErrAcknowledged: () => {
+          env.RELAVIUM_ANTHROPIC_API_KEY = 'test-second';
+          return Promise.resolve();
+        },
+      },
+    });
+    await expect(runProviderCommand({ action: 'test', name: 'anthropic' }, d)).rejects.toThrow();
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it('expires a preview after a key change and consumes the authorized scope before sending', async () => {
     const generate = vi.fn(() => Promise.resolve(pong));
-    const d = deps({ resolver: stubResolver(generate) });
+    const d = deps({ resolver: publishedStub(generate) });
     const save = { action: 'set-key', name: 'anthropic' } as const;
     await runProviderCommand(save, d);
     const stale = await previewBatch(d);
@@ -196,7 +254,7 @@ describe('relavium provider commands (2.C)', () => {
 
   it('leaves an uncertain receipt after a lost acknowledgement and never resends that batch', async () => {
     const generate = vi.fn(() => Promise.resolve(pong));
-    const d = deps({ resolver: stubResolver(generate) });
+    const d = deps({ resolver: publishedStub(generate) });
     await runProviderCommand({ action: 'set-key', name: 'anthropic' }, d);
     const selection = await previewBatch(d);
     client.sqlite.exec(`CREATE TRIGGER lose_receipt BEFORE UPDATE ON model_diagnostics
@@ -249,16 +307,16 @@ describe('relavium provider commands (2.C)', () => {
   });
 
   it('list --verify reports "verified" when a provider live probe succeeds (2.5.G S11)', async () => {
-    const d = deps({}); // the default stub resolver resolves generate ⇒ probe ok
-    await runProviderCommand({ action: 'add', name: 'openai' }, d);
+    const d = deps({ resolver: publishedStub(() => Promise.resolve(pong)) }); // the default stub resolver resolves generate ⇒ probe ok
+    await runProviderCommand({ action: 'set-key', name: 'openai' }, d);
     io.out();
     await authorizedBatch(d);
     expect(io.out()).toContain('[verified · key works');
   });
 
   it('list --verify reports "failed — <redacted>" on a probe failure, NEVER echoing the key', async () => {
-    const d = deps({ resolver: stubResolver(() => Promise.reject(new Error(`boom ${RAW_KEY}`))) });
-    await runProviderCommand({ action: 'add', name: 'openai' }, d);
+    const d = deps({ resolver: publishedStub(() => Promise.reject(new Error(`boom ${RAW_KEY}`))) });
+    await runProviderCommand({ action: 'set-key', name: 'openai' }, d);
     io.out();
     await authorizedBatch(d);
     const text = io.out();
@@ -287,7 +345,13 @@ describe('relavium provider commands (2.C)', () => {
     await runProviderCommand({ action: 'set-key', name: 'anthropic' }, setup);
     await runProviderCommand({ action: 'set-key', name: 'openai' }, setup);
     const listIo = captureIo();
-    await authorizedBatch(deps({ io: listIo.io, global: jsonGlobal }));
+    await authorizedBatch(
+      deps({
+        io: listIo.io,
+        global: jsonGlobal,
+        resolver: publishedStub(() => Promise.resolve(pong)),
+      }),
+    );
     const records = parseNdjson(listIo.out());
     expect(records).toHaveLength(2);
     const anthropic = records.find((r) => r['name'] === 'anthropic');
@@ -313,13 +377,13 @@ describe('relavium provider commands (2.C)', () => {
   });
 
   it('list --json --verify records a probe FAILURE as { verified: false, verifyDetail: <redacted> } (no key)', async () => {
-    await runProviderCommand({ action: 'add', name: 'openai' }, deps({}));
+    await runProviderCommand({ action: 'set-key', name: 'openai' }, deps({}));
     const listIo = captureIo();
     await authorizedBatch(
       deps({
         io: listIo.io,
         global: jsonGlobal,
-        resolver: stubResolver(() => Promise.reject(new Error(`boom ${RAW_KEY}`))),
+        resolver: publishedStub(() => Promise.reject(new Error(`boom ${RAW_KEY}`))),
       }),
     );
     const [rec] = parseNdjson(listIo.out());
@@ -347,9 +411,9 @@ describe('relavium provider commands (2.C)', () => {
   it('list --verify strips terminal-control bytes from a crafted provider error on the human line', async () => {
     const d = deps({
       // A rogue provider error carrying an ANSI screen-clear (ESC) + a bare CR line-overwrite.
-      resolver: stubResolver(() => Promise.reject(new Error('bad \x1b[2J\r end'))),
+      resolver: publishedStub(() => Promise.reject(new Error('bad \x1b[2J\r end'))),
     });
-    await runProviderCommand({ action: 'add', name: 'openai' }, d);
+    await runProviderCommand({ action: 'set-key', name: 'openai' }, d);
     io.out();
     await authorizedBatch(d);
     const text = io.out();
@@ -388,7 +452,7 @@ describe('relavium provider commands (2.C)', () => {
       await barrier;
       return pong;
     };
-    const d = deps({ resolver: stubResolver(concurrentGen) });
+    const d = deps({ resolver: publishedStub(concurrentGen) });
     await runProviderCommand({ action: 'set-key', name: 'anthropic' }, d);
     await runProviderCommand({ action: 'set-key', name: 'openai' }, d);
     io.out();
@@ -423,6 +487,30 @@ describe('relavium provider commands (2.C)', () => {
     expect(keychain.get('anthropic:default')).toBeNull();
     expect(d.store.get('anthropic')?.apiKeyKeychainRef).toBeUndefined();
   });
+
+  it.each([true, false])(
+    'retains uncertainty for an unverified 429 (custom=%s)',
+    async (custom) => {
+      const fetch = vi.fn(() =>
+        Promise.resolve(Response.json({ error: { message: RAW_KEY } }, { status: 429 })),
+      );
+      const baseURL = custom ? 'https://gateway.example/v1' : 'https://api.openai.com/v1';
+      const provider = createOpenAiAdapter({ fetch, baseURL });
+      const resolver: ProviderResolver = {
+        resolveProvider: () => provider,
+        keyFor: () => RAW_KEY,
+        endpointKind: () => (custom ? 'custom' : 'official'),
+        endpointContext: () =>
+          (custom ? 'Custom' : 'Official') + ' endpoint: ' + new URL(baseURL).origin,
+      };
+      const result = runProviderCommand({ action: 'test', name: 'openai' }, deps({ resolver }));
+      await expect(result).rejects.toThrow(custom ? 'may have run' : 'request limits');
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const rows = createModelDiagnosticStore(client.db).recent();
+      expect(rows.map((row) => row.status)).toEqual([custom ? 'unknown' : 'refused']);
+      expect(JSON.stringify(rows) + io.out() + io.err()).not.toContain(RAW_KEY);
+    },
+  );
 
   it('test reports success when the provider generate resolves', async () => {
     const d = deps({
@@ -463,8 +551,8 @@ describe('relavium provider commands (2.C)', () => {
     '`provider list --verify` probes %s with its own starter model, the table entry and no other',
     async (id) => {
       const generate = vi.fn(() => Promise.resolve(pong));
-      const d = deps({ resolver: stubResolver(generate) });
-      await runProviderCommand({ action: 'add', name: id }, d);
+      const d = deps({ resolver: publishedStub(generate) });
+      await runProviderCommand({ action: 'set-key', name: id }, d);
       await authorizedBatch(d);
       expect(generate).toHaveBeenCalledWith(
         expect.objectContaining({ model: KNOWN_PROVIDERS[id].starterModel }),
