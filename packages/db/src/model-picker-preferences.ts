@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { REASONING_EFFORTS, type ReasoningEffort } from '@relavium/shared';
 import {
   CustomProviderIdentitySchema,
@@ -9,6 +10,7 @@ import {
 } from '@relavium/shared/provider-definition';
 import { eq, sql } from 'drizzle-orm';
 
+import { createModelSelectionStore } from './model-selection-store.js';
 import type { Db } from './client.js';
 import { modelPickerPreferences, projectChatModelDefaults } from './schema.js';
 
@@ -44,6 +46,45 @@ export function modelPickerPreferenceIdentity(key: ModelPickerPreferenceKey): st
 }
 
 export function createModelPickerPreferenceStore(db: Db) {
+  function readProject(projectKey: string): ProjectChatModelDefault | undefined {
+    if (
+      db.get(
+        sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_chat_model_defaults'`,
+      ) === undefined
+    )
+      return undefined;
+    const row = db
+      .select()
+      .from(projectChatModelDefaults)
+      .where(eq(projectChatModelDefaults.projectKey, projectKey))
+      .get();
+    if (row === undefined) return undefined;
+    const { provider, model, route, routeKey, reasoningEffort } = row;
+    if (
+      !validProviderModel(provider, model) ||
+      (reasoningEffort !== null && !REASONING_EFFORTS.includes(reasoningEffort))
+    )
+      throw new Error('Invalid saved project model.');
+    const selection = {
+      provider,
+      model,
+      ...(reasoningEffort === null ? {} : { reasoningEffort }),
+    };
+    if (route === null && routeKey === null) return selection;
+    const checkedRoute = ProviderRouteIdSchema.safeParse(route);
+    const checkedKey = ProviderDigestSchema.safeParse(routeKey);
+    if (
+      !checkedRoute.success ||
+      !checkedKey.success ||
+      !CustomProviderIdentitySchema.safeParse(provider).success
+    )
+      throw new Error('Invalid saved project model route.');
+    return {
+      ...selection,
+      deployment: { provider, model, route: checkedRoute.data, routeKey: checkedKey.data },
+    };
+  }
+
   return {
     list() {
       return db.select().from(modelPickerPreferences).all();
@@ -96,45 +137,16 @@ export function createModelPickerPreferenceStore(db: Db) {
       }
       return 'saved' as const;
     },
-    readProject(projectKey: string): ProjectChatModelDefault | undefined {
-      if (
-        db.get(
-          sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_chat_model_defaults'`,
-        ) === undefined
-      )
-        return undefined;
-      const row = db
-        .select()
-        .from(projectChatModelDefaults)
-        .where(eq(projectChatModelDefaults.projectKey, projectKey))
-        .get();
-      if (row === undefined) return undefined;
-      const { provider, model, route, routeKey, reasoningEffort } = row;
-      if (
-        !validProviderModel(provider, model) ||
-        (reasoningEffort !== null && !REASONING_EFFORTS.includes(reasoningEffort))
-      )
-        throw new Error('Invalid saved project model.');
-      const selection = {
-        provider,
-        model,
-        ...(reasoningEffort === null ? {} : { reasoningEffort }),
-      };
-      if (route === null && routeKey === null) return selection;
-      const checkedRoute = ProviderRouteIdSchema.safeParse(route);
-      const checkedKey = ProviderDigestSchema.safeParse(routeKey);
-      if (
-        !checkedRoute.success ||
-        !checkedKey.success ||
-        !CustomProviderIdentitySchema.safeParse(provider).success
-      )
-        throw new Error('Invalid saved project model route.');
-      return {
-        ...selection,
-        deployment: { provider, model, route: checkedRoute.data, routeKey: checkedKey.data },
-      };
-    },
-    setProject(projectKey: string, choice: ProjectChatModelDefault): boolean {
+    readProject,
+    setProject(
+      projectKey: string,
+      choice: ProjectChatModelDefault,
+      expected?: {
+        readonly key: string;
+        readonly revision: number;
+        readonly choice: ProjectChatModelDefault | undefined;
+      },
+    ): boolean {
       const { provider, model, deployment, reasoningEffort } = choice;
       if (
         !ProviderDigestSchema.safeParse(projectKey).success ||
@@ -158,14 +170,35 @@ export function createModelPickerPreferenceStore(db: Db) {
         routeKey: deployment?.routeKey ?? null,
         reasoningEffort: reasoningEffort ?? null,
       };
-      db.insert(projectChatModelDefaults)
-        .values({ projectKey, ...fields })
-        .onConflictDoUpdate({
-          target: projectChatModelDefaults.projectKey,
-          set: fields,
-        })
-        .run();
-      return true;
+      // The legacy table has no generation. Compare every saved field and
+      // the protected store's revision, including a cleared selection. Take
+      // the lock only for SQLite work, after the host checks the directory.
+      return db.transaction(
+        (tx) => {
+          if (expected !== undefined) {
+            if (expected.key !== projectKey) return false;
+            const current = createModelSelectionStore(db).read({
+              scope: 'project',
+              ownerId: projectKey,
+            });
+            if (
+              current.selection !== null ||
+              current.revision !== expected.revision ||
+              !isDeepStrictEqual(readProject(projectKey), expected.choice)
+            )
+              return false;
+          }
+          tx.insert(projectChatModelDefaults)
+            .values({ projectKey, ...fields })
+            .onConflictDoUpdate({
+              target: projectChatModelDefaults.projectKey,
+              set: fields,
+            })
+            .run();
+          return true;
+        },
+        { behavior: 'immediate' },
+      );
     },
   };
 }

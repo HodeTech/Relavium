@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 
+import { createModelSelectionStore } from './model-selection-store.js';
 import { createClient, runMigrations } from './client.js';
 import { createModelPickerPreferenceStore } from './model-picker-preferences.js';
 
@@ -33,6 +34,32 @@ it('keeps presentation data route-scoped and project defaults isolated', () => {
     expect(store.readProject(projectKey)).toEqual(choice);
     expect(store.readProject('c'.repeat(64))).toBeUndefined();
     expect(store.setProject(projectKey, { ...choice, model: 'Lab/Other' })).toBe(false);
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('compares the project, every prior choice field and the protected revision in the write transaction', () => {
+  const client = createClient(':memory:');
+  try {
+    runMigrations(client.db);
+    const store = createModelPickerPreferenceStore(client.db);
+    const key = 'a'.repeat(64);
+    const empty = { key, revision: 0, choice: undefined };
+    const before = { provider: 'openai', model: 'gpt-5', reasoningEffort: 'low' as const };
+    const after = { ...before, reasoningEffort: 'high' as const };
+    expect(store.setProject('b'.repeat(64), before, empty)).toBe(false);
+    expect(store.setProject(key, before, empty)).toBe(true);
+    expect(store.setProject(key, after, empty)).toBe(false);
+    const observed = { ...empty, choice: store.readProject(key) };
+    expect(store.setProject(key, after, observed)).toBe(true);
+    expect(store.setProject(key, before, observed)).toBe(false);
+    expect(store.readProject(key)).toEqual(after);
+    const owner = { scope: 'project' as const, ownerId: 'c'.repeat(64) };
+    const selections = createModelSelectionStore(client.db);
+    selections.compareAndSet(owner, 0, null);
+    expect(store.setProject(owner.ownerId, before, { ...empty, key: owner.ownerId })).toBe(false);
+    expect(store.readProject(owner.ownerId)).toBeUndefined();
   } finally {
     client.sqlite.close();
   }
