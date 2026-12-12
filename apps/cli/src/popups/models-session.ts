@@ -32,6 +32,7 @@ import type { RefreshReport } from '../engine/model-refresh.js';
 import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { wrapRows, type PopupContent, type PopupForm } from './frame-model.js';
+import { selectableForChat } from '../engine/model-catalog-view.js';
 import { ModelViewFilters, modelViewFeatures } from './model-view-filters.js';
 import {
   alreadyDefaultAnnouncement,
@@ -152,7 +153,9 @@ function readCatalog(
     return {
       ...view,
       entries: view.entries.map((row) =>
-        row.toolRestriction === undefined ? row : { ...row, available: false },
+        selectableForChat(row, models.scope === 'chat' && models.toolFreeReseat === true)
+          ? row
+          : { ...row, available: false },
       ),
     };
   } catch {
@@ -519,7 +522,7 @@ export function openModels(
       : 'Return to the Home and open /providers.';
   const canRepair = (entry: ModelPickerEntry): boolean =>
     !entry.available &&
-    entry.toolRestriction === undefined &&
+    (entry.toolRestriction === undefined || entry.unavailableReason === 'no-key') &&
     entry.connectionStatus !== 'retired' &&
     entry.connectionStatus !== 'unsupported' &&
     entry.connectionStatus !== 'usd_rate_required' &&
@@ -541,6 +544,7 @@ export function openModels(
               candidate.available &&
               !candidate.hidden &&
               candidate.toolRestriction === undefined &&
+              candidate.toolsQualified === true &&
               candidate.connectionCapabilities?.tools === true &&
               candidate.connectionCapabilities.streaming === true,
           );
@@ -554,7 +558,9 @@ export function openModels(
         ? []
         : [
             entry.toolRestriction,
-            'This chat includes tools even for a plain message.',
+            models.scope === 'chat' && models.toolFreeReseat === true
+              ? 'Text only for This chat. New chats include tools.'
+              : 'This chat includes tools even for a plain message.',
             alternative === undefined
               ? 'No connected model has verified tool support. Check /providers.'
               : 'Tool-capable connection · ' +
@@ -825,9 +831,10 @@ export function openModels(
           ? currentProvider
           : defaultProviderOf(models, view, currentProvider),
       currentEffort: inForce.effort,
-      canSaveDefault: models.saveDefault !== undefined,
-      canSaveProject: models.saveProjectDefault !== undefined,
-      canUseNext: models.useNext !== undefined,
+      canSaveDefault: entry.toolRestriction === undefined && models.saveDefault !== undefined,
+      canSaveProject:
+        entry.toolRestriction === undefined && models.saveProjectDefault !== undefined,
+      canUseNext: entry.toolRestriction === undefined && models.useNext !== undefined,
       providerName: models.providerName,
       notesForThisChat: models.notesForThisChat?.(),
       notesForNewChats: notesForNewChatsOf(models),
@@ -944,6 +951,8 @@ export function openModels(
         const choice = current === undefined ? undefined : choiceOf(current, values);
         if (
           current?.available !== true ||
+          (current.toolRestriction !== undefined &&
+            scopeOfValues(models.scope, values) !== 'this-chat') ||
           current.hidden === true ||
           current.deployment?.routeKey !== picked.entry.deployment?.routeKey ||
           choice === undefined ||

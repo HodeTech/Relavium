@@ -465,7 +465,7 @@ function chatModelsSettings(
   picker: ChatModelsPort | undefined,
   built: Pick<
     BuiltChatSession,
-    'agent' | 'notes' | 'context' | 'boundToolSupport' | 'connectionNotice'
+    'agent' | 'notes' | 'context' | 'boundToolSupport' | 'connectionNotice' | 'wiredTools'
   >,
   store: Pick<ChatStoreController, 'getSnapshot'>,
   setEffort: (effort: ReasoningEffort) => void,
@@ -489,6 +489,7 @@ function chatModelsSettings(
     currentProvider: () => built.agent.provider,
     endpointKind: picker.endpointKind,
     currentDeployment: () => built.context.modelDeployment,
+    toolFreeReseat: built.context.builtInChat !== true && built.wiredTools?.length === 0,
     boundToolSupport: built.boundToolSupport,
     connectionNeedsReapply: built.connectionNotice !== undefined,
     currentEffort: () => store.getSnapshot().reasoningEffort,

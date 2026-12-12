@@ -222,6 +222,9 @@ export function readReviewedModelChoices(
             : { rateEffectiveFrom: pricing.effectiveFrom }),
           ...(pricing?.source === undefined ? {} : { routePriceSource: pricing.source }),
           features,
+          ...(tools === true && key?.catalogToolQualification === true
+            ? { toolsQualified: true }
+            : {}),
           connectionCapabilities: { streaming, tools, reasoning },
           ...(model.capabilities?.prompt_cache === undefined
             ? {}

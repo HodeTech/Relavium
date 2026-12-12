@@ -103,7 +103,8 @@ describe('operator and project model scopes', () => {
       };
       const other = {
         ...model('fixture', 'evren'),
-        connectionCapabilities: { tools: hasAlternative, streaming: true, reasoning: undefined },
+        toolsQualified: hasAlternative,
+        connectionCapabilities: { tools: true, streaming: true, reasoning: undefined },
       };
       const fake = fakeModels({ scope: 'home', entries: [entry, other] });
       const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
@@ -119,6 +120,29 @@ describe('operator and project model scopes', () => {
       expect(fake.saved).toEqual([]);
     },
   );
+
+  it('offers only This chat on a tool-free authored reseat', () => {
+    const entry = {
+      ...model('gpt-6.1-terra', 'openai'),
+      catalogRouteId: 'responses',
+      toolRestriction: 'Tools need Responses',
+    };
+    const fake = fakeModels({ scope: 'chat', entries: [entry], current: OPENAI });
+    const rig = modelsRig({
+      ...fake.member,
+      toolFreeReseat: true,
+      changePreference: () => 'saved',
+    });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    highlight(rig, modelRowId(entry));
+    rig.press('', ENTER);
+    rig.settle();
+    expect(formOf(rig).radio).toBeUndefined();
+    rig.press('', ENTER);
+    expect(fake.saved).toEqual([]);
+    expect(fake.switched).toHaveLength(1);
+  });
 
   it('shows the reason an unavailable catalog model cannot be selected and returns to its row', () => {
     const entry = {

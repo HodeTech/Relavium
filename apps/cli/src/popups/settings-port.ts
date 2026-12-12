@@ -194,6 +194,8 @@ export interface ModelsSettingsPort {
   readonly operatorDefault?: () => ModelChoice | undefined;
   readonly currentDeployment?: () => ModelChoice['deployment'];
   readonly boundToolSupport?: boolean | undefined;
+  /** A tool-free authored chat retains its grant on This chat only. */
+  readonly toolFreeReseat?: boolean | undefined;
   readonly connectionNeedsReapply?: boolean | undefined;
   readonly defaultDeployment?: () => ModelChoice['deployment'];
   readonly repairConnection?: (

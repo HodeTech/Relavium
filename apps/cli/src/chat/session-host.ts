@@ -448,6 +448,8 @@ export interface BuiltChatSession {
   readonly contextWindowTokens?: number | undefined;
   readonly boundEffortTiers?: readonly ReasoningEffort[];
   readonly boundToolSupport?: boolean;
+  /** Check the effective turn target on the session's own pinned resolver. */
+  readonly hasTurnCredential?: () => boolean;
 
   readonly session: AgentSession;
   readonly handle: SessionHandle;
@@ -1908,18 +1910,37 @@ function bindChatAgent(
   });
 }
 
-/** A known-incompatible primary will not be sent a tool grant. Only the first
- * eligible fallback can then require a key. Never probe other candidates. */
+/** Defer only when the post-wiring grant can change which key is required. */
+export function deferChatKeyProbe(
+  provider: ProviderId,
+  model: string,
+  providers: ProviderResolver,
+): boolean {
+  return (
+    provider === 'openai' &&
+    toolProtocolRestriction(
+      provider,
+      model,
+      providers.resolveProvider(provider, model)?.officialProtocol,
+    ) !== undefined
+  );
+}
+
+/** Select using the grant that survives MCP discovery and host narrowing.
+ * A wholly skipped plan needs no credential. The chain owns its diagnosis. */
 function chatKeyTarget(
   agent: AgentDefinition,
   providers: ProviderResolver,
-): Pick<AgentDefinition, 'provider' | 'model'> {
-  if (agent.provider !== 'openai' || !agent.tools?.length || !agent.fallback_chain?.length)
+  definitions: readonly ToolDef[],
+): Pick<AgentDefinition, 'provider' | 'model'> | undefined {
+  if (!agent.tools?.length || !deferChatKeyProbe(agent.provider, agent.model, providers))
     return agent;
-  const primary = providers.resolveProvider(agent.provider, agent.model);
-  if (toolProtocolRestriction(agent.provider, agent.model, primary?.officialProtocol) === undefined)
-    return agent;
-  for (const entry of agent.fallback_chain) {
+  // A per-turn mode may hide every governed tool. Discovery can also change
+  // an MCP-only grant. Only the actual chain can choose a key in those cases.
+  const governed = governedToolIds(definitions);
+  if (!agent.tools.some((id) => !governed.has(id) && BUILTIN_TOOLS.some((tool) => tool.id === id)))
+    return undefined;
+  for (const entry of agent.fallback_chain ?? []) {
     const candidate = providers.resolveProvider(entry.provider, entry.model);
     if (
       candidate?.supports.streaming &&
@@ -1928,7 +1949,7 @@ function chatKeyTarget(
         {
           model: entry.model,
           messages: [],
-          tools: [{ name: 'check', parameters: { type: 'object' } }],
+          tools: agent.tools.map((name) => ({ name, parameters: { type: 'object' } })),
         },
         {
           provider: candidate.id,
@@ -1939,7 +1960,14 @@ function chatKeyTarget(
     )
       return entry;
   }
-  return agent;
+  return undefined;
+}
+
+function hasTurnCredential(
+  providers: ProviderResolver,
+  target: ReturnType<typeof chatKeyTarget>,
+): boolean {
+  return target === undefined || providerModelAvailable(providers, target.provider, target.model);
 }
 
 /**
@@ -2321,7 +2349,8 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         providers.credentialSurface ?? (opts.noticeSurface === 'tui' ? 'standalone-chat' : 'shell'),
       ),
     );
-  assertProviderKey(chatKeyTarget(agent, providers), hasKey, providers.credentialSurface);
+  const deferredKey = deferChatKeyProbe(agent.provider, agent.model, providers);
+  if (!deferredKey) assertProviderKey(agent, hasKey, providers.credentialSurface);
   if (
     requiresVerifiedChatPricing(opts.chat) &&
     !reviewedModelSatisfiesChatCap(providers, deployment)
@@ -2496,6 +2525,9 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? wired
         : withChatOutputDefault(wired, chatOutputSettings(opts.chat), officialEndpointOf(deps));
     parentOfferedTools = visibleToolGrants(sessionAgent.tools ?? [], skills);
+    const keyTarget = deferredKey ? chatKeyTarget(sessionAgent, providers, deps.tools) : agent;
+    if (deferredKey && keyTarget !== undefined)
+      assertProviderKey(keyTarget, hasKey, providers.credentialSurface);
     const contextWindowTokens = sessionContextWindow(agent, deps);
     instructions?.bindWindow(contextWindowTokens);
     const session = new AgentSession({
@@ -2529,6 +2561,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         : { inlineWorkflows: workflow.inlineActivity }),
       agent,
       ...freshSessionFeatures(runtime),
+      hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...(runtime.boundEffortTiers === undefined
         ? {}
@@ -2998,18 +3031,18 @@ export async function buildResumedChatSession(
     resolver,
     unavailable === undefined ? [] : [unavailable],
   );
-  const keyTarget = chatKeyTarget(agent, providers);
-  const missingKeyProvider =
-    unavailable !== undefined ||
-    providerModelAvailable(providers, keyTarget.provider, keyTarget.model)
-      ? undefined
-      : keyTarget.provider;
-  if (missingKeyProvider !== undefined && opts.deferMissingKey !== true) {
-    throw new CliError(
-      'invalid_invocation',
-      missingKeyMessage(missingKeyProvider, providers.credentialSurface),
-    );
+  const deferredKey = deferChatKeyProbe(agent.provider, agent.model, providers);
+  function checkKey(target: ReturnType<typeof chatKeyTarget>): ProviderId | undefined {
+    if (unavailable !== undefined || target === undefined || hasTurnCredential(providers, target))
+      return undefined;
+    if (opts.deferMissingKey !== true)
+      throw new CliError(
+        'invalid_invocation',
+        missingKeyMessage(target.provider, providers.credentialSurface),
+      );
+    return target.provider;
   }
+  let missingKeyProvider = deferredKey ? undefined : checkKey(agent);
   // Clamp the restored fs-scope tier to the host-allowed ceiling (full→project for the chat surface),
   // mirroring buildChatSession — so a PRE-2.5.A session persisted with a broader `full` scope resumes at the tier
   // the host actually jails to, keeping the dispatch context, the host jail, and the persisted record consistent.
@@ -3192,6 +3225,8 @@ export async function buildResumedChatSession(
       officialEndpointOf(deps),
     );
     parentOfferedTools = visibleToolGrants(sessionAgent.tools ?? [], skills);
+    const keyTarget = deferredKey ? chatKeyTarget(sessionAgent, providers, deps.tools) : agent;
+    if (deferredKey) missingKeyProvider = checkKey(keyTarget);
     const contextWindowTokens = sessionContextWindow(agent, deps);
     instructions?.bindWindow(contextWindowTokens);
     const session = AgentSession.resume(
@@ -3248,6 +3283,7 @@ export async function buildResumedChatSession(
       },
       context,
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
+      hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...sessionBuildMetadata(
         opts,

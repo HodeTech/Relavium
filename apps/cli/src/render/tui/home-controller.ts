@@ -324,6 +324,7 @@ export interface HomeChatSession {
    */
   readonly provider?: string;
   readonly modelDeployment?: ReseatTarget['deployment'];
+  readonly toolFreeReseat?: boolean | undefined;
   readonly boundToolSupport?: boolean | undefined;
   readonly connectionNeedsReapply?: boolean | undefined;
   /** Set the reasoning-effort tier (ADR-0066 §5) — the in-Home `/models` effort sub-step calls it on a SAME-model
@@ -4292,6 +4293,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         current: () => active.store.getSnapshot().state.model,
         currentProvider: () => active.provider,
         currentDeployment: () => active.modelDeployment,
+        toolFreeReseat: active.toolFreeReseat,
         boundToolSupport: active.boundToolSupport,
         connectionNeedsReapply: active.connectionNeedsReapply,
         notesForThisChat: () => active.reports?.notes?.notes.modelContextEnabled === true,

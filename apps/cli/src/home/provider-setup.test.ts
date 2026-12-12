@@ -167,6 +167,16 @@ describe('provider setup coordinator', () => {
           entries: [
             {
               provider: 'openai',
+              modelId: 'gpt-6.1-terra',
+              displayName: 'Terra fixture',
+              available: true,
+              priceKnown: false,
+              pricingSource: 'none',
+              deprecated: false,
+              toolRestriction: 'Tools need Responses',
+            },
+            {
+              provider: 'openai',
               modelId: 'gpt-5',
               displayName: 'GPT-5',
               available: true,
@@ -183,6 +193,7 @@ describe('provider setup coordinator', () => {
     expect(refreshNative).toHaveBeenCalledWith('openai', expect.any(AbortSignal));
     expect(saveDefault).toHaveBeenCalledWith('gpt-5', 'openai', expect.any(Function));
     expect(f.messages).toContain('Account model check completed.');
+    expect(f.messages.join(' ')).not.toContain('Terra fixture');
     expect(f.messages.join('\n')).not.toContain('fixture-key');
   });
 

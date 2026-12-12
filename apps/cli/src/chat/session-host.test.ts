@@ -4275,8 +4275,25 @@ describe('the default model follows the stored key (MVP-A4)', () => {
       fallback_chain: [{ provider: 'anthropic', model: 'claude-haiku-4-5', max_attempts: 1 }],
     };
     const hasKey = vi.fn((id: string) => id === 'anthropic');
-    const providers = { ...createProviderResolver({}), hasKey };
+    const native = createProviderResolver({});
+    const fallback = capturingResolver([textTurn('fallback')]);
+    const providers: ProviderResolver = {
+      ...native,
+      hasKey,
+      resolveProvider: (id, model) =>
+        id === 'anthropic'
+          ? fallback.providers.resolveProvider(id, model)
+          : native.resolveProvider(id, model),
+      keyFor: (id) => {
+        if (id !== 'anthropic') throw new Error('Unexpected key');
+        return 'fixture';
+      },
+    };
     const fresh = await build({ providers, agent });
+    expect(fresh.hasTurnCredential?.()).toBe(true);
+    fresh.session.start();
+    await fresh.session.sendMessage('hello');
+    expect(fallback.requests.map((r) => r.model)).toEqual(['claude-haiku-4-5']);
     fresh.session.cancel();
     await fresh.whenHostSafeToClose();
     const iso = '2026-12-12T09:00:00.000Z';
@@ -4301,12 +4318,46 @@ describe('the default model follows the stored key (MVP-A4)', () => {
       messages: [],
       now: () => Date.parse(iso),
     });
+    expect(resumed.hasTurnCredential?.()).toBe(true);
     resumed.session.cancel();
     await resumed.whenHostSafeToClose();
     expect(hasKey).not.toHaveBeenCalledWith('openai');
     expect(await refusalOf(build({ providers, agent: { ...agent, tools: [] } }))).toContain(
       'set-key openai',
     );
+  });
+
+  it('keeps a narrowed text grant on its primary and avoids key lookup for a wholly ineligible plan', async () => {
+    const hasKey = vi.fn((id: string) => id === 'openai');
+    const providers = { ...createProviderResolver({}), hasKey };
+    const agent: Agent = {
+      id: 'fixture-key',
+      provider: 'openai',
+      model: 'gpt-6.1-terra',
+      system_prompt: 'Fixture',
+      tools: ['ask_user'],
+    };
+    const text = await build({
+      providers,
+      agent: {
+        ...agent,
+        fallback_chain: [{ provider: 'anthropic', model: 'claude-haiku-4-5', max_attempts: 1 }],
+      },
+    });
+    expect(text.wiredTools).toEqual([]);
+    expect(hasKey.mock.calls).toEqual([['openai']]);
+    text.session.cancel();
+    await text.whenHostSafeToClose();
+    hasKey.mockClear();
+    const blocked = await build({ providers, agent: { ...agent, tools: ['read_file'] } });
+    expect(blocked.hasTurnCredential?.()).toBe(true);
+    blocked.session.start();
+    await blocked.session.sendMessage('hello');
+    blocked.session.cancel();
+    await blocked.whenHostSafeToClose();
+    expect(JSON.stringify(await blocked.recordedEvents)).toContain('Responses API');
+    expect(hasKey).not.toHaveBeenCalled();
+    expect(blocked.receipts).toEqual([]);
   });
 
   it.each(['gpt-6.1-terra', 'gpt-5.4-mini'])(

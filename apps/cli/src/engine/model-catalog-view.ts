@@ -20,6 +20,7 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   /** Current built-in transport, independent of the published deployment. */
   readonly nativeApi?: string;
   readonly toolRestriction?: string;
+  readonly toolsQualified?: boolean;
   readonly accountListing?: 'listed' | 'not-listed';
   readonly metadataSource?: 'published-catalog';
   readonly promptCacheSupported?: boolean;
@@ -76,6 +77,11 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
  * catalog price the override replaces (§5), a partial override inherits every dimension it does not state, and a row
  * whose provider contradicts the catalog's is refused rather than stored and quietly ignored.
  */
+
+/** New-chat defaults always advertise tools. Only a current authored grant may be tool-free. */
+export function selectableForChat(entry: ModelPickerEntry, toolFreeReseat = false): boolean {
+  return entry.available && (entry.toolRestriction === undefined || toolFreeReseat);
+}
 
 /** The merged catalog for the picker + the newest live-refresh stamp (the "last updated" freshness badge). */
 export interface MergedCatalogView {

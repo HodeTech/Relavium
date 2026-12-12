@@ -67,3 +67,22 @@ build completed with seven. The CLI reported 32,962 passing tests and 83
 skips on the initial implementation. An earlier overlapping run picked up
 a partially updated picker fixture and failed a timing ratio. Both passed
 on a clean repeat with unchanged assertions.
+
+### Second review
+
+Two new reviewers and a new D64 sitting traced the same eligibility rule
+through Home, startup, resume, send and the default picker in `/providers`.
+Using raw authored tools was insufficient. Examples included an unwired
+`ask_user` delegate, an MCP-only grant and a tool-bearing plan without
+an eligible fallback. Check a stable grant after host wiring. Leave a
+mode-dependent or MCP-only choice to the chain. Home uses the built
+session's bound resolver. An authored text-only reseat stays available
+under This chat. Neither new-chat default picker can save the restricted
+row, and local declarations do not qualify an alternative. Missing credentials
+and protocol restrictions are reported separately.
+
+The three control suites for the session host, account setup and picker
+passed 264 tests with one skip. The LLM and core runs after the first
+review passed 2,771 and 6,477 tests respectively. Tests use synthetic
+keys and transports. The legacy receipt confirms the model and token
+counts but carries no independent deployment proof.

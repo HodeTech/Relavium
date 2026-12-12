@@ -23,6 +23,7 @@ import {
   providerRowHint,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { selectableForChat } from '../engine/model-catalog-view.js';
 import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { StandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import {
@@ -732,7 +733,9 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       const choices = () =>
         models
           .load('connected')
-          .entries.filter((row) => row.provider === id && row.available && row.hidden !== true);
+          .entries.filter(
+            (row) => row.provider === id && selectableForChat(row) && row.hidden !== true,
+          );
       const ready = choices();
       if (ready.length === 0) {
         flow.note('No model is ready for this account. Open /models for availability.');

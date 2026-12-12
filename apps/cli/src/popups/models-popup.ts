@@ -233,7 +233,9 @@ export function unavailableModelReason(
 ): string {
   const provider = scrubPopupText(providerName(entry.provider));
   if (entry.toolRestriction !== undefined)
-    return 'Tools need Responses · text-only requests still work';
+    return entry.unavailableReason === 'no-key'
+      ? `no key for ${provider} · tools need Responses`
+      : 'Tools need Responses · Chat Completions supports text only';
   if (entry.creditVerificationRequired === true)
     return `${provider} · credit tariff and usage verification required`;
   switch (entry.connectionStatus) {

@@ -84,6 +84,7 @@ import { createConsentGate } from '../engine/mcp-consent-gate.js';
 import { createConsentPrompter } from '../mcp/consent-prompt.js';
 import {
   ABORTED_EFFECT_ATTENTION_NOTICE,
+  deferChatKeyProbe,
   buildChatSession,
   buildResumedChatSession,
   swapAgentModel,
@@ -1302,6 +1303,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
           if (built.connectionNotice !== undefined) return built.connectionNotice;
+          if (built.hasTurnCredential !== undefined)
+            return built.hasTurnCredential() ? undefined : NO_USABLE_KEY_NOTICE;
           return providerModelAvailable(
             bindSessionModelDeployment(providers, built.context.modelDeployment),
             built.agent.provider,
@@ -1608,6 +1611,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           ...(built.context.modelDeployment === undefined
             ? {}
             : { modelDeployment: built.context.modelDeployment }),
+          toolFreeReseat: built.context.builtInChat !== true && built.wiredTools?.length === 0,
           boundToolSupport: built.boundToolSupport,
           connectionNeedsReapply: built.connectionNotice !== undefined,
           teardown,
@@ -1784,7 +1788,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 cwd,
                 projectConfigDir: currentProjectConfigDir(),
                 homeDir,
-                hasKey: (id, model) => providerModelAvailable(providers, id, model),
+                hasKey: (id, model) =>
+                  deferChatKeyProbe(id, model, providers) ||
+                  providerModelAvailable(providers, id, model),
               });
         const start = startingModes.resolve(cwd);
         // `altScreenActive` is assigned when the render mode resolves, BEFORE the first submit that calls this. The

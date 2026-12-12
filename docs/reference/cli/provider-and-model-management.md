@@ -358,7 +358,10 @@ On the official OpenAI Chat Completions connection, `gpt-6.1-terra` remains
 usable for text-only authored requests. The built-in chat advertises tools
 even on a greeting. Its picker shows the restriction before applying a choice,
 suggests a connected tool-capable alternative when verified and explains an
-empty result otherwise. Tool calls [require Responses](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
+empty result otherwise. The same check applies to new-chat defaults in
+`/providers`. A tool-free authored session can select the model for
+`This chat` without writing a default. A local tool declaration alone
+does not qualify a suggested alternative. Tool calls [require Responses](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
 A tool request skips that candidate locally. If there is no usable authorized
 fallback, choose a tool-capable model in `/models`. A custom endpoint has its
 own capabilities. Changing reasoning effort cannot change the API.
