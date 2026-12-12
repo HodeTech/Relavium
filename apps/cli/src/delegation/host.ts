@@ -206,6 +206,11 @@ interface PendingQuestion {
   readonly cleanup: () => void;
 }
 
+interface ChildFrame {
+  readonly delivery: DelegatedOutcome | DelegatedQuestion;
+  readonly text: string;
+}
+
 interface Worker {
   readonly id: string;
   readonly name: string;
@@ -243,7 +248,7 @@ interface Worker {
   /** A stop asked for the tree slot only once the provider call actually ends. */
   releaseWhenRunEnds?: boolean;
   /** Frames from this worker's own workers, waiting to be delivered at its next turn boundary. */
-  readonly childFrames: string[];
+  childFrames: ChildFrame[];
   /** Frames evicted from the bounded queue; reported to the lead as a readable loss notice. */
   childFramesDropped: number;
   /** The operator-only chat flow, bounded; never model-facing and never durable. */
@@ -260,6 +265,8 @@ interface Worker {
   run?: Promise<void>;
   /** The parent MODEL has already received this result through `delegation_status`/`_control`. */
   modelRead: boolean;
+  /** An id survives a follow-up. Only the current question or result may still reach the parent. */
+  currentDelivery?: DelegatedOutcome | DelegatedQuestion;
   settledOnce: boolean;
   treeReleased: boolean;
   settled: Promise<void>;
@@ -457,6 +464,11 @@ export class DelegationHost {
     return this.#workers.get(id)?.modelRead === true;
   }
 
+  /** Recheck the original callback object at the turn boundary, even if the worker reopened. */
+  isDeliveryPending(delivery: DelegatedOutcome | DelegatedQuestion): boolean {
+    return this.#workers.get(delivery.worker.id)?.currentDelivery === delivery;
+  }
+
   /** Stop one worker without closing the host; an operator action, not a model authority. */
   stop(id: string): boolean {
     const worker = this.#workers.get(id);
@@ -588,9 +600,7 @@ export class DelegationHost {
         : ids.map((id) => this.#workers.get(id)).filter((w): w is Worker => w !== undefined);
     const missing = ids === undefined ? [] : ids.filter((id) => !this.#workers.has(id));
     if (waitMs !== undefined && waitMs > 0 && selected.length > 0) {
-      const pending = selected.filter(
-        (worker) => !isSettled(worker.status) || worker.settling === true,
-      );
+      const pending = selected.filter((worker) => !worker.settledOnce);
       if (pending.length > 0) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
@@ -680,6 +690,7 @@ export class DelegationHost {
       delete worker.error;
       worker.truncated = false;
       worker.modelRead = false;
+      delete worker.currentDelivery;
       const next = deferred();
       worker.settled = next.promise;
       worker.resolveSettled = next.resolve;
@@ -875,13 +886,8 @@ export class DelegationHost {
       parentReasoningEffort: () => worker.agent.reasoning_effort,
       parentDeployment: built.context?.modelDeployment,
       parentTools: built.wiredTools ?? worker.agent.tools ?? [],
-      onSettled: (outcome) => {
-        if (nested.resultWasRead(outcome.worker.id)) return;
-        this.#postChildFrame(worker, renderNestedOutcome(outcome));
-      },
-      onQuestion: (question) => {
-        this.#postChildFrame(worker, renderNestedQuestion(question));
-      },
+      onSettled: (outcome) => this.#postChildFrame(worker, outcome),
+      onQuestion: (question) => this.#postChildFrame(worker, question),
       onStateChange: () => this.#wakeChild(worker),
       onProgress: (notice) => this.#options.onProgress(`${worker.name}: ${notice}`),
     });
@@ -1071,7 +1077,9 @@ export class DelegationHost {
       // REMAINING time after the answer instead of granting a fresh window.
       this.#pauseTimeout(worker);
       try {
-        this.#options.onQuestion({ worker: this.#snapshot(worker), request });
+        const question = { worker: this.#snapshot(worker), request };
+        worker.currentDelivery = question;
+        this.#options.onQuestion(question);
         this.#appendTranscript(worker, {
           role: 'question',
           text: questionText,
@@ -1090,6 +1098,7 @@ export class DelegationHost {
     const pending = worker.question;
     if (pending === undefined) return;
     worker.question = undefined;
+    delete worker.currentDelivery;
     pending.cleanup();
     if (disposition === 'answered') {
       this.#appendTranscript(worker, {
@@ -1118,15 +1127,23 @@ export class DelegationHost {
     if (!isSettled(worker.status)) this.#armTimeout(worker, worker.timeoutRemainingMs);
   }
 
-  #postChildFrame(worker: Worker, frame: string): void {
+  #postChildFrame(worker: Worker, delivery: DelegatedOutcome | DelegatedQuestion): void {
+    const nested = worker.nested;
+    if (nested === undefined || !nested.isDeliveryPending(delivery)) return;
+    // A consumed result or answered question must not evict an unread sibling.
+    worker.childFrames = worker.childFrames.filter((frame) =>
+      nested.isDeliveryPending(frame.delivery),
+    );
     // A worker's descendant frames are a delivery queue, not a transcript. Bound it so a long-lived lead
     // cannot grow the parent's memory without limit; the full dispositions stay readable via its nested host.
     if (worker.childFrames.length >= DELEGATION_MAX_CHILD_FRAMES) {
       worker.childFrames.shift();
       worker.childFramesDropped += 1;
     }
-    worker.childFrames.push(frame);
-    this.#appendTranscript(worker, { role: 'notice', text: frame });
+    const text =
+      'request' in delivery ? renderNestedQuestion(delivery) : renderNestedOutcome(delivery);
+    worker.childFrames.push({ delivery, text });
+    this.#appendTranscript(worker, { role: 'notice', text });
     this.#wakeChild(worker);
   }
 
@@ -1169,7 +1186,12 @@ export class DelegationHost {
       }
       const dropped = worker.childFramesDropped;
       worker.childFramesDropped = 0;
-      const frames = worker.childFrames.splice(0, 8);
+      // A delegation_status call waiting on settlement can consume the result after it was posted.
+      const frames = worker.childFrames
+        .splice(0, 8)
+        .filter((frame) => nested.isDeliveryPending(frame.delivery))
+        .map((frame) => frame.text);
+      if (frames.length === 0 && dropped === 0) continue;
       const ok = await this.#sendChildTurn(
         worker,
         [...this.#childLossNotice(dropped), ...frames].join('\n\n'),
@@ -1415,6 +1437,7 @@ export class DelegationHost {
     worker.endedAt ??= this.#options.now();
     worker.resolveSettled();
     const outcome = this.#outcome(worker);
+    if (!worker.modelRead) worker.currentDelivery = outcome;
     if (this.#depth === 0) this.#options.onSettledActivity?.(outcome);
     this.#options.onSettled(outcome);
     this.#options.onProgress(
@@ -1467,7 +1490,7 @@ export class DelegationHost {
     const now = this.#options.now();
     const endedAt = worker.endedAt;
     const elapsedMs = Math.max(0, (endedAt ?? now) - worker.startedAt);
-    const settling = worker.settling === true;
+    const settling = !worker.settledOnce && isSettled(worker.status);
     return {
       id: worker.id,
       name: worker.name,
@@ -1481,7 +1504,7 @@ export class DelegationHost {
       costMicrocents: worker.costMicrocents,
       tokens: { ...worker.tokens },
       pendingMessages: worker.pending.length,
-      resultAvailable: !settling && worker.result !== undefined,
+      resultAvailable: worker.settledOnce && worker.result !== undefined,
       ...(worker.agent.tools === undefined || worker.agent.tools.length === 0
         ? {}
         : { tools: [...worker.agent.tools] }),
@@ -1502,10 +1525,15 @@ export class DelegationHost {
 
   #read(worker: Worker, forModel = false): DelegationResult {
     const snapshot = this.#snapshot(worker);
-    if (worker.settling === true || worker.result === undefined)
-      return { status: 'ok', worker: snapshot };
+    // A queued follow-up retains the previous answer in case the worker is stopped. Reading
+    // the live worker must not expose that answer or consume the result still in progress.
+    if (!worker.settledOnce) return { status: 'ok', worker: snapshot };
     // Only a MODEL-facing read consumes the automatic delivery; an operator reading /activity does not.
-    if (forModel) worker.modelRead = true;
+    if (forModel) {
+      worker.modelRead = true;
+      delete worker.currentDelivery;
+    }
+    if (worker.result === undefined) return { status: 'ok', worker: snapshot };
     return {
       status: 'ok',
       worker: snapshot,

@@ -411,6 +411,31 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
+  it('does not consume the next result while a queued follow-up is running', async () => {
+    const { host, children, outcomes } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+      if (launch.status !== 'accepted') throw new Error('launch refused');
+      const id = launch.worker.id;
+      await host.control({ action: 'send', id, message: 'second' });
+      children[0]?.release();
+      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+      const [during] = await host.status([id], 0);
+      expect(during).toMatchObject({ worker: { status: 'running', resultAvailable: false } });
+      expect(during).not.toHaveProperty('result');
+      children[0]?.release();
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      const [outcome] = outcomes;
+      if (outcome === undefined) throw new Error('worker did not settle');
+      expect(host.result(id)).toMatchObject({ result: 'found 3 issues' });
+      expect(host.isDeliveryPending(outcome)).toBe(true);
+      await host.status([id], 0);
+      expect(host.isDeliveryPending(outcome)).toBe(false);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('queues a follow-up on a completed worker and settles the second turn', async () => {
     const { host, children, outcomes } = rig();
     const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
@@ -685,6 +710,62 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it.each([false, true])(
+    'skips a nested result returned by delegation_status (delayed=%s)',
+    async (delayed) => {
+      const { host, children, built } = rig({
+        hangFirstOnly: true,
+        hangNestedOnly: delayed,
+        maxDepth: 2,
+      });
+      try {
+        const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+        const nested = built[0]?.options.delegation;
+        if (lead.status !== 'accepted' || nested === undefined) throw new Error('lead refused');
+        const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+        if (child.status !== 'accepted') throw new Error('child refused');
+        const waiting = nested.delegationStatus([child.worker.id], 1_000);
+        if (delayed) {
+          await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+          children[1]?.release();
+        }
+        expect((await waiting)[0]).toMatchObject({ status: 'ok', result: 'found 3 issues' });
+        children[0]?.release();
+        const [settled] = await host.status([lead.worker.id], 1_000);
+        expect(children[0]?.sent).toHaveLength(1);
+        expect(settled).toMatchObject({ worker: { status: 'completed' } });
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('delivers only the current result when the same child reopens before delivery', async () => {
+    const { host, children, built } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    try {
+      const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || nested === undefined) throw new Error('lead refused');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error('child refused');
+      const posted = () =>
+        host
+          .transcript(lead.worker.id)
+          .filter((entry) => entry.text.includes('Result from a worker'));
+      await vi.waitFor(() => expect(posted()).toHaveLength(1));
+      await nested.delegationStatus([child.worker.id], 0);
+      await nested.delegationControl({ action: 'send', id: child.worker.id, message: 'again' });
+      await vi.waitFor(() => expect(posted()).toHaveLength(2));
+      children[0]?.release();
+      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+      expect(children[0]?.sent[1]?.match(/Result from a worker/gu)).toHaveLength(1);
+      children[0]?.release();
+      await host.status([lead.worker.id], 1_000);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('wakes a parent drain when a nested worker is stopped, so the lead can settle', async () => {
     const { host, children, built } = rig({ hang: true, maxDepth: 2 });
     const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
@@ -718,7 +799,7 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
-  it('relays every question from a nested worker to the lead frame', async () => {
+  it('relays every current question from a nested worker and skips an answered copy', async () => {
     const { host, children, built } = rig({
       hangFirstOnly: true,
       hangNestedOnly: true,
@@ -732,7 +813,7 @@ describe('the delegation host (2.6.N)', () => {
     const grandchild = await nested.delegateTask({ name: 'asker', task: 'decide' });
     if (grandchild.status !== 'accepted') throw new Error('grandchild refused');
     await vi.waitFor(() => expect(built[1]?.options.askUser).toBeDefined());
-    const asked = built[1]?.options.askUser?.({
+    const request: AskUserRequest = {
       questions: [
         {
           header: 'Environment',
@@ -747,11 +828,19 @@ describe('the delegation host (2.6.N)', () => {
           options: [{ label: 'Diff', description: 'The diff.' }],
         },
       ],
+    };
+    const first = built[1]?.options.askUser?.(request);
+    await nested.delegationControl({
+      action: 'answer',
+      id: grandchild.worker.id,
+      message: 'Staging, diff only.',
     });
+    await expect(first).resolves.toMatchObject({ kind: 'answered' });
+    const asked = built[1]?.options.askUser?.(request);
     children[0]?.release();
     await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
     const frame = children[0]?.sent[1] ?? '';
-    expect(frame).toContain('1. Environment: Which environment?');
+    expect(frame.match(/1\. Environment: Which environment\?/gu)).toHaveLength(1);
     expect(frame).toContain('2. Scope: Which scope?');
     await host.control({ action: 'stop', id: lead.worker.id });
     await expect(asked).resolves.toEqual({ kind: 'skipped' });
