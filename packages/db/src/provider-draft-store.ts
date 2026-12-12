@@ -470,6 +470,7 @@ export function inspectProviderDraftSnapshot(
   return {
     draft,
     ...(draft.origin !== 'catalog' &&
+    draft.origin !== 'operator' &&
     (draft.catalogManaged || hasCatalogProviderScope(db, provider))
       ? { catalogConflict: true as const }
       : {}),
@@ -584,8 +585,23 @@ function prepareDraftWrite(
           return { ...draft, origin };
         };
         if (catalogManaged && table !== 'current') throw new ProviderDraftStorageError();
-        if (!catalogManaged && hasCatalogProviderScope(tx, providerId)) return { kind: 'conflict' };
         const existing = currentDraftRow(tx, providerId, table);
+        if (!catalogManaged && hasCatalogProviderScope(tx, providerId)) {
+          // A later public name reservation cannot transfer or expand a private registration.
+          const prior = existing === undefined ? undefined : readDraft(existing);
+          if (prior?.origin !== 'operator') return { kind: 'conflict' };
+          for (const id of ['default', ...(definition.data.routes ?? []).map((item) => item.id)]) {
+            const before = providerRouteCoordinates(prior.definition, id);
+            const after = providerRouteCoordinates(definition.data, id);
+            if (
+              before === undefined ||
+              after === undefined ||
+              canonicalJson(providerRouteIdentity(before)) !==
+                canonicalJson(providerRouteIdentity(after))
+            )
+              return { kind: 'conflict' };
+          }
+        }
         if (existing === undefined && expected !== undefined) return { kind: 'draft_not_found' };
         requireTableColumns(tx, 'llm_providers', ['id', 'name']);
         const legacy = tx

@@ -86,6 +86,30 @@ describe('provider draft registry', () => {
     });
   });
 
+  it('retains a proven private recipient across publication without allowing a transfer', async () => {
+    await withRegistry(async (left, right) => {
+      const store = createProviderDraftStore(left.db, now);
+      const staged = store.stage(proposal);
+      if (staged.kind !== 'created') throw new Error('Missing draft');
+      left.sqlite.prepare('INSERT INTO signed_catalog_provider_ids VALUES (?)').run(proposal.id);
+      const reopened = createProviderDraftStore(right.db, now);
+      expect(reopened.inspect(proposal.id)?.catalogConflict).toBeUndefined();
+      const guards = { verifyRegistry: () => true };
+      expect(
+        await reopened.replace(
+          { ...proposal, base_url: 'https://public.example.org/v1' },
+          staged.draft,
+          guards,
+        ),
+      ).toEqual({ kind: 'conflict' });
+      expect(
+        await reopened.replace({ ...proposal, name: 'New name' }, staged.draft, guards),
+      ).toMatchObject({ kind: 'updated', draft: { origin: 'operator' } });
+      left.sqlite.exec('DELETE FROM provider_draft_origins');
+      expect(reopened.inspect(proposal.id)?.catalogConflict).toBe(true);
+    });
+  });
+
   it('keeps the older ownership bit restrictive until a fresh reviewed revision', async () => {
     await withRegistry(async (left, right) => {
       const first = createProviderDraftStore(left.db, now);
