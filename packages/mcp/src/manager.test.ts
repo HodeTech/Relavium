@@ -91,6 +91,62 @@ describe('startMcpClient', () => {
     }
   });
 
+  it('renews authenticated dispatch only for matching original definitions', async () => {
+    let revision = 0;
+    let tools = [t('same'), t('changed'), t('removed')];
+    let guard: ((name: string) => void) | undefined;
+    const connection: McpConnection = {
+      ...fakeConnection([]),
+      listTools: () => Promise.resolve(tools),
+      discoveryIdentity: () => ({
+        protocolVersion: '2025-11-25',
+        peerVersion: 'fixture',
+        toolListRevision: revision,
+      }),
+      installNetworkToolAdmission(assertCurrent) {
+        guard = assertCurrent;
+        return true;
+      },
+    };
+    const client = await startMcpClient([
+      { id: 'fixture', authenticated: true, open: () => Promise.resolve(connection) },
+    ]);
+    try {
+      const invoke = (name: string) => {
+        const definition = client.toolDefs.find(({ id }) => id === 'mcp_fixture_' + name);
+        if (!definition) throw new Error('Definition missing');
+        return client.capability.callDiscovered?.(definition, {
+          server: 'fixture',
+          tool: name,
+          args: {},
+        });
+      };
+      await expect(invoke('same')).resolves.toBeDefined();
+      revision++;
+      expect(() => guard?.('same')).toThrow();
+      await expect(invoke('same')).rejects.toThrow();
+      tools = [
+        t('same'),
+        { name: 'changed', inputSchema: { type: 'object', properties: { x: { type: 'string' } } } },
+        t('new'),
+      ];
+      expect((await client.refreshDiscovery?.('fixture'))?.tools).toEqual([t('same')]);
+      expect(() => guard?.('same')).not.toThrow();
+      await expect(invoke('same')).resolves.toBeDefined();
+      await expect(invoke('changed')).rejects.toThrow();
+      expect(() => guard?.('removed')).toThrow();
+      expect(() => guard?.('new')).toThrow();
+      revision++;
+      tools = [t('same'), t('changed'), t('removed')];
+      expect((await client.refreshDiscovery?.('fixture'))?.tools).toEqual([t('same')]);
+      await expect(
+        client.capability.call({ server: 'fixture', tool: 'same', args: {} }),
+      ).rejects.toThrow();
+    } finally {
+      await client.close();
+    }
+  });
+
   it('connects a live SDK resource-only server without requesting a tool listing', async () => {
     const script = fileURLToPath(
       new URL('../test-fixtures/resource-only-mcp-server.mjs', import.meta.url),
@@ -113,7 +169,7 @@ describe('startMcpClient', () => {
     ]);
     try {
       expect(client.hasToolsCapability?.('resources')).toBe(false);
-      expect(client.readDiscovery?.('resources')).toBeUndefined();
+      expect(client.readDiscovery?.('resources')?.tools).toEqual([]);
       expect(client.toolIdsByServer.get('resources')).toEqual([]);
     } finally {
       await client.close();

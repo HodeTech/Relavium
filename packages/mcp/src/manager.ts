@@ -1,5 +1,5 @@
 import type { McpCallInput, McpCapability, ToolDef, ToolHostCallOptions } from '@relavium/core';
-import type { AbortSignalLike } from '@relavium/shared';
+import { canonicalJson, type AbortSignalLike } from '@relavium/shared';
 
 import { McpWorkScope } from './work-scope.js';
 import type {
@@ -121,12 +121,11 @@ async function readToolListing(
   connection: McpConnection,
   signal?: AbortSignalLike,
 ) {
-  if (connection.hasToolsCapability?.() === false)
-    return { server, tools: [], identity: undefined };
   const before =
     server.captureDiscovery === true || server.authenticated === true
       ? connection.discoveryIdentity?.()
       : undefined;
+  if (connection.hasToolsCapability?.() === false) return { server, tools: [], identity: before };
   const listing =
     connection.discoverTools === undefined
       ? { tools: await connection.listTools(signal), complete: true }
@@ -175,6 +174,7 @@ export async function startMcpClient(
     servers.filter((server) => server.authenticated).map(({ id }) => id),
   );
   const verified = new Map<string, ReadonlyMap<ToolDef, DiscoveredTool>>();
+  const verifiedNames = new Map<string, Map<string, string>>();
   // Shared ACROSS servers so a namespaced id colliding across two servers (e.g. server `a`+tool `b_x` and
   // server `a_b`+tool `x` both → `mcp_a_b_x`) fails closed — never a duplicate id reaching `createToolRegistry`.
   const seenToolIds = new Set<string>();
@@ -306,20 +306,31 @@ export async function startMcpClient(
     const { server, tools, identity } = result.value;
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
     const discovery = completeDiscovery(tools, identity, shaped);
-    if (server.captureDiscovery === true && discovery !== undefined)
+    if (
+      (server.captureDiscovery === true || server.authenticated === true) &&
+      discovery !== undefined
+    )
       discoveries.set(server.id, discovery);
     const connection = connections.get(server.id);
     let admitted = shaped.defs;
     if (server.authenticated === true) {
-      const approvedNames = new Set([...shaped.admitted.values()].map(({ name }) => name));
+      const approvedNames = new Map(
+        [...shaped.admitted.values()].map(({ name, inputSchema }) => [
+          name,
+          canonicalJson(inputSchema),
+        ]),
+      );
+      verifiedNames.set(server.id, approvedNames);
       const accepts =
         identity !== undefined &&
         connection?.installNetworkToolAdmission?.((name) => {
           const current = connection.discoveryIdentity?.();
+          const proof = discoveries.get(server.id)?.identity;
           if (
             !approvedNames.has(name) ||
             closing !== undefined ||
-            current?.toolListRevision !== identity.toolListRevision ||
+            proof === undefined ||
+            current?.toolListRevision !== proof.toolListRevision ||
             current.protocolVersion !== identity.protocolVersion ||
             current.peerVersion !== identity.peerVersion
           )
@@ -367,7 +378,11 @@ export async function startMcpClient(
     },
     callDiscovered(definition, input, signal, options) {
       if (!authenticated.has(input.server)) return call(input, signal, options);
-      if (verified.get(input.server)?.get(definition)?.name !== input.tool)
+      if (
+        verified.get(input.server)?.get(definition)?.name !== input.tool ||
+        !verifiedNames.get(input.server)?.has(input.tool) ||
+        readDiscovery(input.server) === undefined
+      )
         return Promise.reject(new McpNoConnectionError(input.server));
       try {
         return call({ ...input, args: definition.parseArgs(input.args) }, signal, options);
@@ -383,6 +398,8 @@ export async function startMcpClient(
     return discovery !== undefined &&
       current !== undefined &&
       closing === undefined &&
+      current.peerVersion === discovery.identity.peerVersion &&
+      current.protocolVersion === discovery.identity.protocolVersion &&
       current.toolListRevision === discovery.identity.toolListRevision
       ? discovery
       : undefined;
@@ -413,7 +430,8 @@ export async function startMcpClient(
       const revision = connection?.discoveryIdentity?.()?.toolListRevision;
       const attempted = attemptedRefresh.get(serverId);
       if (
-        server?.captureDiscovery !== true ||
+        server === undefined ||
+        (server.captureDiscovery !== true && server.authenticated !== true) ||
         connection === undefined ||
         revision === undefined ||
         closing !== undefined ||
@@ -431,8 +449,25 @@ export async function startMcpClient(
             identity,
             buildServerToolDefs(server.id, tools, server.toolsAllowlist),
           );
-          if (discovery === undefined) discoveries.delete(serverId);
-          else discoveries.set(serverId, discovery);
+          if (discovery === undefined) return undefined;
+          const approved = verifiedNames.get(serverId);
+          if (approved === undefined) discoveries.set(serverId, discovery);
+          else {
+            // A refresh renews proof for the original definitions only. Changed or missing
+            // tools stay retired for this client even if a later listing restores them.
+            const previous = discoveries.get(serverId)?.identity;
+            if (
+              previous?.peerVersion !== discovery.identity.peerVersion ||
+              previous.protocolVersion !== discovery.identity.protocolVersion
+            )
+              return undefined;
+            const retained = discovery.tools.filter(
+              ({ name, inputSchema }) => approved.get(name) === canonicalJson(inputSchema),
+            );
+            const names = new Set(retained.map(({ name }) => name));
+            for (const name of approved.keys()) if (!names.has(name)) approved.delete(name);
+            discoveries.set(serverId, { ...discovery, tools: retained });
+          }
           return readDiscovery(serverId);
         })
         .finally(() => refreshes.delete(serverId));
