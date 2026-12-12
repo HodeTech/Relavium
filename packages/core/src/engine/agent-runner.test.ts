@@ -1390,6 +1390,40 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     expect(outcome).toMatchObject({ kind: 'failed', error: { code: 'internal' } });
   });
 
+  it.each([
+    [undefined, 4],
+    [8, 8],
+  ] as const)(
+    'uses the same video seconds for admission, generation and settlement (duration=%s)',
+    async (duration, expected) => {
+      let sent: number | undefined;
+      let gate: import('./agent-turn.js').PreEgressInfo | undefined;
+      const provider: LlmProvider = {
+        ...generativeProvider(),
+        defaultVideoDurationSeconds: 4,
+        generateMedia: (request) => {
+          sent = request.durationSeconds;
+          return Promise.resolve({ jobId: 'clip', raw: {} });
+        },
+      };
+      const exec = createAgentNodeExecutor(
+        genDeps(provider, {
+          preEgress: (info) => {
+            gate = info;
+          },
+        }),
+      );
+      const target = genVertex({
+        output_modalities: ['video'],
+        ...(duration === undefined ? {} : { duration_seconds: duration }),
+      });
+      const outcome = await exec.execute(ctxFor(target).ctx);
+      expect(outcome).toMatchObject({ kind: 'media_job', job: { units: expected } });
+      expect(gate?.mediaUnitsEstimate).toEqual([{ modality: 'video', units: expected }]);
+      expect(sent).toBe(expected);
+    },
+  );
+
   it('hands a jobId off as a media_job outcome for the engine poll loop (1.AG Section D)', async () => {
     const jobExec = createAgentNodeExecutor(
       genDeps(generativeProvider({ result: { jobId: 'job-1', raw: {} } })),

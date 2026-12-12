@@ -271,6 +271,7 @@ interface LlmProvider {
   // is landed and the SHAPE is final (the additive pollMediaJob `signal` param, 1.AG Section A); the BEHAVIOR
   // is WIRED — `generateMedia` SYNC de-inline (1.AG Section C) + the engine-owned async poll/checkpoint/
   // resume/cancel loop (1.AG Section D). The Sora/Veo/Imagen/TTS ADAPTER impls are 1.AH host-wiring.
+  readonly defaultVideoDurationSeconds?: number; // exact adapter default, resolved once before quoting
   generateMedia?(req: MediaGenRequest, key: string, options?: LlmInvocationOptions): Promise<MediaGenResult>;  // sync → { media }; async → { jobId } (Relavium-opaque — never a vendor operation name)
   pollMediaJob?(jobId: string, key: string, signal?: AbortSignalLike, options?: LlmInvocationOptions): Promise<MediaJobStatus>; // pending(progress?) | done(media) | failed(LlmError); signal aborts the in-flight poll (1.AG/ADR-0045 §4)
   // ADR-0062 context-compaction: per-provider token/context vocabulary, in Relavium/Zod seam types only (no vendor type crosses).

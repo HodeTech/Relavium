@@ -564,7 +564,17 @@ async function prepareAgentDispatch(
         `agent node '${node.id}': model '${primary.model}' is media_surface 'generative' but provider '${primary.provider.id}' implements no generateMedia (host-wiring gap)`,
         false,
       );
-    const frozenNode = { ...node };
+    // Resolve a known wire default once, before quoting. The request and any parked job retain that value.
+    const duration =
+      modality.modality === 'video'
+        ? (node.duration_seconds ?? primary.provider.defaultVideoDurationSeconds)
+        : node.duration_seconds;
+    if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0))
+      return failed('validation', 'Media duration must be positive and finite.', false);
+    const frozenNode = {
+      ...node,
+      ...(duration === undefined ? {} : { duration_seconds: duration }),
+    };
     const units = generativeUnits(modality.modality, frozenNode);
     return {
       kind: 'prepared',
@@ -899,9 +909,7 @@ async function executeGenerativeMedia(
     );
   }
 
-  // The authored output volume → the per-modality unit count (count for image; duration_seconds for
-  // audio/video, × count when both are authored — ADR-0045 §5). The SAME number drives the pre-egress estimate
-  // (gate only) and the realized fold (§5).
+  // Image count or audio/video duration drives both the gate and the realized fold (ADR-0045 `5).
   const units = generativeUnits(modality.modality, node);
 
   // Pre-egress budget gate (1.AC): the authored media volume, NEVER added to cumulative (gate only). A
@@ -1266,7 +1274,7 @@ function singleBilledModality(
  * ({@link DEFAULT_MEDIA_UNIT_ESTIMATE}).
  *
  * NOTE: unlike the chat path's {@link buildMediaUnitsEstimate} (which reads `[defaults].media_cost_estimate`),
- * the generative path uses the AUTHOR-DECLARED volume (`count`/`duration_seconds`) directly — the realized fold
+ * the generative path uses the prepared request volume (`count`/`duration_seconds`) directly — the realized fold
  * must reflect the actual requested volume, and the same number gates the pre-egress estimate (no host default).
  */
 export function generativeUnits(modality: MediaBilledModality, node: AgentNode): number {

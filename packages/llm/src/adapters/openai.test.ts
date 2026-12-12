@@ -2666,6 +2666,7 @@ describe('OpenAI-compatible adapter — Sora async video (generateMedia + pollMe
       },
       'k',
     );
+    expect(adapter.defaultVideoDurationSeconds).toBe(4);
     expect(fetch.capture.createBody).toMatchObject({ seconds: '4', size: '1280x720' });
   });
 

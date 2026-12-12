@@ -562,6 +562,8 @@ export interface LlmInvocationOptions {
  */
 export interface LlmProvider {
   readonly id: ProviderId;
+  /** Exact clip duration sent when a video request omits it. Leave absent for service-selected defaults. */
+  readonly defaultVideoDurationSeconds?: number;
   /**
    * True when this adapter targets a NON-official `base_url` (`CR-51` review).
    *

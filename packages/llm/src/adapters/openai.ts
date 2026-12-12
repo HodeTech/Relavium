@@ -1612,6 +1612,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
   const adapter = trackNativeInvocation({
     id: providerId,
     customEndpoint: endpoint === 'custom',
+    ...(providerId === 'openai' ? { defaultVideoDurationSeconds: SORA_DEFAULT_SECONDS } : {}),
     ...official,
     supports,
     async generate(
@@ -2056,13 +2057,14 @@ async function openAiGenerateSpeech(
 // The opaque-jobId encode/decode bijection (ADR-0045 §7) is provider-agnostic and lives in ./shared.ts
 // (encodeMediaJobId/decodeMediaJobId), shared with the Gemini/Veo adapter (1.AH A4).
 
+const SORA_DEFAULT_SECONDS = 4;
 /** Sora accepts only 4/8/12s clips — reject anything else loud (never round; cost-integrity, ADR-0045 §5). */
 const SORA_SECONDS: Readonly<Record<number, OpenAI.VideoSeconds>> = { 4: '4', 8: '8', 12: '12' };
 function soraSeconds(
   durationSeconds: number | undefined,
   providerId: ProviderId,
 ): OpenAI.VideoSeconds {
-  const n = durationSeconds ?? 4; // Sora's default clip length
+  const n = durationSeconds ?? SORA_DEFAULT_SECONDS;
   const seconds = SORA_SECONDS[n];
   if (seconds === undefined) {
     throw new LlmProviderError(
