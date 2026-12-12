@@ -628,6 +628,7 @@ async function createWithParamFallback<T>(
   model: string,
   assertActive?: () => void,
   beforeNativeRetry?: (error: unknown) => Promise<void>,
+  work?: ProviderInvocationWork,
 ): Promise<T> {
   // Params THIS invocation has already stripped — deliberately SEPARATE from the module-wide learned set. Gating the
   // retry on the global set would hard-fail a CONCURRENT request that merely lost the race: another in-flight call
@@ -671,6 +672,8 @@ async function createWithParamFallback<T>(
       if (
         param === undefined ||
         key === undefined ||
+        (work !== undefined &&
+          (param !== 'temperature' || !(err instanceof APIError) || err.param !== param)) ||
         (provider === 'deepseek' && param === 'reasoning_effort') ||
         strippedHere.has(param) ||
         strippedHere.size >= DROPPABLE_PARAMS.length
@@ -678,6 +681,7 @@ async function createWithParamFallback<T>(
         throw err;
       }
       await beforeNativeRetry?.(err);
+      work?.prepareRepair();
       assertActive?.();
       strippedHere.add(param);
       learnedParamRejections.add(key);
@@ -963,6 +967,7 @@ function buildCommonBody(
   provider: ProviderId,
   capPlan: PreparedOutputCapPlan,
   scope: string,
+  preserveEffort = false,
 ): OpenAiCompatibleBody {
   const messages: OpenAI.ChatCompletionMessageParam[] = [];
   if (req.system !== undefined) {
@@ -1000,7 +1005,7 @@ function buildCommonBody(
       body.max_completion_tokens = capPlan.mappedValue;
     else body.max_tokens = capPlan.mappedValue;
   }
-  applyReasoningControl(body, req, provider, scope);
+  applyReasoningControl(body, req, provider, scope, preserveEffort);
   if (req.stopSequences !== undefined) {
     body.stop = req.stopSequences;
   }
@@ -1071,6 +1076,7 @@ function applyReasoningControl(
   req: LlmRequest,
   provider: ProviderId,
   scope: string,
+  preserveEffort: boolean,
 ): void {
   const reasoningControls = catalogModel(req.model)?.reasoning;
   if (req.reasoningEffort === undefined || reasoningControls === undefined) return;
@@ -1078,6 +1084,7 @@ function applyReasoningControl(
   if (provider === 'openai') {
     const wireEffort = openAiWireValue(req.reasoningEffort, reasoningControls);
     if (
+      !preserveEffort &&
       req.exactOneShot !== true &&
       hasLearnedRejection(provider, scope, req.model, 'reasoning_effort', wireEffort)
     )
@@ -1371,7 +1378,7 @@ async function* streamChunks(
           // A learned-parameter retry must never reuse an SDK-mutated envelope.
           const working = mutableOwnedRequest(req);
           const body = {
-            ...buildCommonBody(working, provider, capPlan, scope),
+            ...buildCommonBody(working, provider, capPlan, scope, work !== undefined),
             stream: true as const,
             stream_options: { include_usage: true },
           };
@@ -1389,6 +1396,7 @@ async function* streamChunks(
         (error) =>
           options?.beforeNativeRetry?.(openaiErrorToLlmError(error, provider, key)) ??
           Promise.resolve(),
+        work,
       );
     sdkStream = await (work === undefined ? open() : work.retainWork(open));
     work?.markChatDispatched();
@@ -1589,11 +1597,15 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       let result: LlmResult;
       let cleanupFailure: { readonly cause: unknown } | undefined;
       try {
-        const client = createClient(key, req.exactOneShot === true ? 0 : undefined, work);
+        const client = createClient(
+          key,
+          work !== undefined || req.exactOneShot === true ? 0 : undefined,
+          work,
+        );
         const create = (captureTuning?: (body: OpenAiCompatibleBody) => void) => {
           const working = mutableOwnedRequest(req);
           const body = {
-            ...buildCommonBody(working, providerId, owned.plan, rejectionScope),
+            ...buildCommonBody(working, providerId, owned.plan, rejectionScope, work !== undefined),
             stream: false as const,
           };
           applicable = billingApplicability(req, body);
@@ -1616,6 +1628,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
                 (error) =>
                   options?.beforeNativeRetry?.(openaiErrorToLlmError(error, providerId, key)) ??
                   Promise.resolve(),
+                work,
               );
         const completion = await (work === undefined ? invoke() : work.retainWork(invoke));
         work?.markChatDispatched();
@@ -1713,7 +1726,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         setWork(work);
         try {
           yield* streamChunks(
-            createClient(key, undefined, work),
+            createClient(key, 0, work),
             req,
             providerId,
             owned.plan,

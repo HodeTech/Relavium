@@ -573,45 +573,48 @@ it.each(paths)(
   },
 );
 
-it.each(paths)('ignores a Gemini %s reply returned after the attempt expired', async (path) => {
-  let resolveFetch: (value: Response) => void = () => {};
-  const response = new Promise<Response>((resolve) => {
-    resolveFetch = resolve;
-  });
-  const fetch = vi.fn(() => response);
-  vi.stubGlobal('fetch', fetch);
-  const { request } = fixture('gemini');
-  const mark = vi.fn(() => undefined);
-  let expire = (): void => {};
-  const chain = new FallbackChain(
-    [{ provider: createGeminiAdapter(), model: request.model, maxAttempts: 1 }],
-    {
-      keyFor: () => key,
-      sleep: () => Promise.resolve(),
-      onProviderInvoked: mark,
-      newAbortController: () => new AbortController(),
-      setTimer: (_ms, callback) => {
-        expire = callback;
-        return () => undefined;
+it.each(paths)(
+  'accounts one Gemini %s dispatch even if the reply arrives after the attempt expired',
+  async (path) => {
+    let resolveFetch: (value: Response) => void = () => {};
+    const response = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    const fetch = vi.fn(() => response);
+    vi.stubGlobal('fetch', fetch);
+    const { request } = fixture('gemini');
+    const mark = vi.fn(() => undefined);
+    let expire = (): void => {};
+    const chain = new FallbackChain(
+      [{ provider: createGeminiAdapter(), model: request.model, maxAttempts: 1 }],
+      {
+        keyFor: () => key,
+        sleep: () => Promise.resolve(),
+        onProviderInvoked: mark,
+        newAbortController: () => new AbortController(),
+        setTimer: (_ms, callback) => {
+          expire = callback;
+          return () => undefined;
+        },
       },
-    },
-  );
-  const settled =
-    path === 'generate'
-      ? expect(chain.generate(request)).rejects.toThrow()
-      : collect(chain.stream(request)).then((chunks) => {
-          expect(chunks).toHaveLength(1);
-          const terminal = chunks[0];
-          if (terminal?.type !== 'error') throw new Error('Expected the timeout terminal');
-          expect(terminal.error.kind).toBe('timeout');
-        });
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
-  expire();
-  await settled;
-  resolveFetch(reply('gemini', path));
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(mark).not.toHaveBeenCalled();
-});
+    );
+    const settled =
+      path === 'generate'
+        ? expect(chain.generate(request)).rejects.toThrow()
+        : collect(chain.stream(request)).then((chunks) => {
+            expect(chunks).toHaveLength(1);
+            const terminal = chunks[0];
+            if (terminal?.type !== 'error') throw new Error('Expected the timeout terminal');
+            expect(terminal.error).toMatchObject({ code: 'outcome_unknown', retryable: false });
+          });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expire();
+    await settled;
+    resolveFetch(reply('gemini', path));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mark).toHaveBeenCalledOnce();
+  },
+);
 
 it.each(['openai', 'deepseek', 'anthropic'] as const)(
   '%s sends a Notes lookup within the provider request while ambient SDK debug keeps its body private',

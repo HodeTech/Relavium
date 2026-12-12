@@ -58,7 +58,7 @@ describe('native repair admission and acknowledgement lifetime', () => {
             fetch,
           });
           const chain = new FallbackChain(
-            [{ provider, model: 'repair-lifecycle', maxAttempts: 1 }],
+            [{ provider, model: 'repair-lifecycle', maxAttempts: 2 }],
             {
               keyFor: () => 'offline',
               sleep: () => Promise.resolve(),

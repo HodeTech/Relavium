@@ -440,8 +440,7 @@ describe('first native overflow owns its final evidence before another SDK read'
         const provider = createAnthropicAdapter({ fetch });
         const records: AttemptRecord[] = [];
         let folds = 0;
-        // One attempt isolates the accounting race. A genuine pre-content timeout may retry;
-        // the separate fresh-response control below verifies that preserved ADR-0082 rule.
+        // One attempt isolates the accounting race. ADR-0211 prohibits resending an unconfirmed request.
         const chain = new FallbackChain([{ provider, model: capture.model, maxAttempts: 1 }], {
           keyFor: () => 'offline-key',
           sleep: () => Promise.resolve(),
@@ -471,7 +470,7 @@ describe('first native overflow owns its final evidence before another SDK read'
           ending === 'cancel'
             ? 'cancelled'
             : ending === 'deadline'
-              ? 'timeout'
+              ? 'unknown'
               : 'context_overflow';
         expect(out).toMatchObject([{ type: 'error', error: { kind } }]);
         expect(out).toHaveLength(1);
@@ -496,7 +495,7 @@ describe('first native overflow owns its final evidence before another SDK read'
     }
   }
 
-  it('an unconfirmed pre-content native terminal may time out, accounting both fresh attempts once', async () => {
+  it('an unconfirmed native terminal retains its accounting and stops a second paid start', async () => {
     const capture = native();
     const first = nativeStream(capture.response, [], false);
     const prefix = first.body.slice(0, first.body.indexOf('event: message_stop'));
@@ -564,39 +563,22 @@ describe('first native overflow owns its final evidence before another SDK read'
     });
     const out = await chunks(chain.stream(request(capture.model)));
     expect(out).toMatchObject([
-      {
-        type: 'stop',
-        usage: {
-          kind: 'partial',
-          reason: 'missing_fields',
-          known: { inputTokens: 1, outputTokens: 1 },
-        },
-      },
+      { type: 'error', error: { code: 'outcome_unknown', retryable: false } },
     ]);
-    expect(fetches).toBe(2);
+    expect(fetches).toBe(1);
     expect(cancellations).toBe(1);
     expect(records).toMatchObject([
       {
         outcome: 'failed',
         contentReceived: false,
-        error: { kind: 'timeout' },
-        usage: { kind: 'complete' as const, usage: { inputTokens: 199885, outputTokens: 12792 } },
-      },
-      {
-        outcome: 'succeeded',
-        contentReceived: false,
-        usage: {
-          kind: 'partial',
-          reason: 'missing_fields',
-          known: { inputTokens: 1, outputTokens: 1 },
-        },
+        error: { code: 'outcome_unknown', retryable: false },
+        usage: { kind: 'complete', usage: { inputTokens: 199885, outputTokens: 12792 } },
       },
     ]);
-    expect(records).toHaveLength(2);
     expect(quantities).toEqual([{ inputTokens: 199885, outputTokens: 12792 }]);
     release();
     await cleanupSettled;
-    expect(records).toHaveLength(2);
+    expect(records).toHaveLength(1);
     expect(quantities).toHaveLength(1);
   });
 });

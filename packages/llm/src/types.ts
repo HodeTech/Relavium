@@ -578,6 +578,10 @@ export interface LlmProvider {
   readonly customEndpoint?: boolean;
   /** Exact official target verified by the adapter. Absence conveys no protocol evidence. */
   readonly officialProtocol?: ProviderProtocol;
+  /** Opaque, non-secret quota/continuation scope. Never sent to a provider or written to history. */
+  readonly attemptBinding?: string;
+  /** Native host recheck at the last synchronous dispatch boundary. No key is retained by the chain. */
+  readonly credentialCurrent?: (key: string) => boolean;
   generate(req: LlmRequest, key: string, options?: LlmInvocationOptions): Promise<LlmResult>;
   stream(req: LlmRequest, key: string, options?: LlmInvocationOptions): AsyncIterable<StreamChunk>;
   readonly supports: CapabilityFlags;

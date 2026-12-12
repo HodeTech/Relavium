@@ -353,7 +353,7 @@ describe('native parameter repair joins fresh coverage before another SDK egress
         let pending = 0;
         const ids: UsageInvocation[] = [];
         const chain = new FallbackChain(
-          [{ provider, model: `w8-repair-${streaming}-${custom}`, maxAttempts: 1 }],
+          [{ provider, model: `w8-repair-${streaming}-${custom}`, maxAttempts: 2 }],
           {
             keyFor: () => key,
             sleep: () => Promise.resolve(),
@@ -717,7 +717,7 @@ describe('repair coverage failure and cancellation', () => {
           },
         });
         const chain = new FallbackChain(
-          [{ provider, model: `w8-repair-block-${streaming}-${afterAck}`, maxAttempts: 1 }],
+          [{ provider, model: `w8-repair-block-${streaming}-${afterAck}`, maxAttempts: 2 }],
           {
             keyFor: () => key,
             sleep: () => Promise.resolve(),

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { ContentPart } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
+import { bindReviewedEfforts } from '../reasoning-wire.js';
+import { requestInteraction, type InteractionEpoch } from '../interaction.js';
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
 import { LlmProviderError, makeLlmError } from '../llm-error.js';
 import { ownedRequestOriginalSignal, prepareOwnedRequest } from '../output-cap.js';
@@ -348,16 +350,42 @@ function wireInput(
       }
     }
   }
+  if (pendingCalls.size !== 0)
+    throw invalid(binding.id, 'bad_request', 'A tool call is missing its result.');
   return input;
+}
+
+function interactionOwner(original: LlmRequest, prepared: LlmRequest) {
+  return requestInteraction(original) === undefined ? prepared : original;
 }
 
 function requestBody(
   request: LlmRequest,
   binding: ResponsesBinding,
   stream: boolean,
-  continuation: (request: LlmRequest) => (signature: string) => ContinuationItem | undefined,
+  continuation: (
+    request: LlmRequest,
+    prepared: LlmRequest,
+  ) => (signature: string) => ContinuationItem | undefined,
+  official: boolean,
 ): { readonly body: object; readonly req: LlmRequest; readonly cap: number } {
-  const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
+  const { request: req, plan } = prepareOwnedRequest(
+    request,
+    binding.id,
+    official ? 'official' : 'custom',
+  );
+  if (
+    official &&
+    (req.maxTokens === undefined ||
+      req.temperature !== undefined ||
+      req.cache?.enabled === true ||
+      req.responseFormat?.type === 'json')
+  )
+    throw invalid(
+      binding.id,
+      'bad_request',
+      'Use an explicit output limit and the qualified Responses controls.',
+    );
   const requestedCap = plan.mappedValue ?? binding.outputLimit;
   const compat = binding.profile.compat;
   if (
@@ -385,7 +413,14 @@ function requestBody(
       'bad_request',
       'The approved account output limit is below the protocol minimum.',
     );
-  assertSupported(binding.id, binding.support, req, { catalogAuthoritative: false });
+  assertSupported(
+    binding.id,
+    binding.support,
+    req,
+    official
+      ? { provider: binding.id, officialProtocol: 'openai-responses' }
+      : { catalogAuthoritative: false },
+  );
   const media = mediaSupportReason(binding.support, req);
   if (media !== null)
     throw invalid(
@@ -437,7 +472,7 @@ function requestBody(
       model: binding.model,
       store: false,
       stream,
-      input: wireInput(req, binding, continuation(req)),
+      input: wireInput(req, binding, continuation(interactionOwner(request, req), req)),
       max_output_tokens: cap,
       ...(req.system === undefined ? {} : { instructions: req.system }),
       ...(req.temperature === undefined ? {} : { temperature: req.temperature }),
@@ -583,16 +618,147 @@ function resultFromWire(
   };
 }
 
+/** These are independent offline wire fixtures. Nothing in defaultProviders activates them. */
+export function responsesPilotBounds(model: string) {
+  switch (model) {
+    case 'gpt-5.4-mini':
+      return {
+        context: 400_000,
+        output: 128_000,
+        efforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', max: 'xhigh' },
+      };
+    case 'gpt-6.1-terra':
+      return {
+        context: 1_050_000,
+        output: 128_000,
+        efforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', max: 'max' },
+      };
+    default:
+      return undefined;
+  }
+}
+
+/** Pilot port has no ambient transport, key, endpoint or provider override. */
+export interface ResponsesPilot {
+  readonly model: string;
+  readonly routeKey: string;
+  readonly bindingRevision: string;
+  readonly toolAccess: 'authored' | 'text-only';
+  readonly current: () => boolean;
+  readonly exchange: (url: string, body: string, signal: AbortSignal) => Promise<Response>;
+}
+
+export const RESPONSES_PILOT_URL = 'https://api.openai.com/v1';
+
+export function createResponsesPilot(input: ResponsesPilot): LlmProvider | undefined {
+  const { model, routeKey, bindingRevision, current, exchange } = input;
+  const bounds = responsesPilotBounds(model);
+  if (
+    bounds === undefined ||
+    !/^[0-9a-f]{64}$/u.test(routeKey) ||
+    !/^[0-9a-f]{64}$/u.test(bindingRevision)
+  )
+    return undefined;
+  const binding: ResponsesBinding = {
+    id: 'openai',
+    model,
+    baseUrl: RESPONSES_PILOT_URL,
+    contextLimit: bounds.context,
+    outputLimit: bounds.output,
+    reportedInputLimit: bounds.context,
+    profile: {
+      route: 'responses',
+      protocol: 'openai-responses',
+      preset: 'openai-responses-stateless-v1',
+      compat: {
+        usage_layout: 'responses',
+        tool_choice: 'auto_required_named',
+        parallel_tools: 'boolean',
+        reasoning_control: 'openai-effort',
+        reasoning_continuation: 'responses-encrypted',
+        prompt_cache: 'omit',
+      },
+    },
+    support: {
+      tools: input.toolAccess === 'authored',
+      streaming: true,
+      parallelToolCalls: false,
+      vision: false,
+      promptCache: false,
+      reasoning: true,
+      media: {
+        input: { image: false, audio: false, video: false, document: false },
+        outputCombinations: [],
+      },
+    },
+    effortValues: bounds.efforts,
+    fetch(url, init, work) {
+      if (
+        url !== RESPONSES_PILOT_URL + '/responses' ||
+        init?.method !== 'POST' ||
+        typeof init.body !== 'string' ||
+        work === undefined ||
+        work.signal.aborted ||
+        current() !== true
+      )
+        throw invalid(
+          'openai',
+          'bad_request',
+          'Review the current Responses destination before retrying.',
+        );
+      work.assertChatDispatch?.();
+      work.markChatDispatched?.();
+      return exchange(url, init.body, work.signal);
+    },
+  };
+  return bindReviewedEfforts(
+    responsesAdapter(binding, JSON.stringify([routeKey, bindingRevision])),
+    model,
+    bounds.efforts,
+  );
+}
+
 /** A stateless Responses adapter for one reviewed model and destination. */
 export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProvider {
+  return responsesAdapter(binding);
+}
+
+function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): LlmProvider {
+  const official = officialBinding !== undefined;
   if (binding.profile.protocol !== 'openai-responses')
     throw invalid(binding.id, 'bad_request', 'Select a Responses protocol profile for this route.');
   const issuer = globalThis.crypto.randomUUID();
   const maxContinuationBytes = 64 * 1024 * 1024;
-  const newStore = () => ({ items: new Map<string, ContinuationItem>(), bytes: 0 });
+  const newStore = () => ({
+    items: new Map<string, ContinuationItem>(),
+    bytes: 0,
+    replay: new Array<string>(),
+  });
+  const identity = (part: ContentPart) =>
+    part.type === 'tool_call'
+      ? JSON.stringify([part.id, part.name])
+      : part.type === 'reasoning'
+        ? part.signature
+        : undefined;
   const unscoped = newStore();
   const scopes = new WeakMap<NonNullable<LlmRequest['signal']>, ReturnType<typeof newStore>>();
+  const interactions = new WeakMap<InteractionEpoch, ReturnType<typeof newStore>>();
   const storeFor = (request: LlmRequest) => {
+    const epoch = requestInteraction(request);
+    if (epoch !== undefined) {
+      if (!epoch.active) throw invalid(binding.id, 'bad_request', 'This interaction has ended.');
+      const retained = interactions.get(epoch);
+      if (retained !== undefined) return retained;
+      const owned = newStore();
+      interactions.set(epoch, owned);
+      epoch.retain(() => {
+        owned.items.clear();
+        owned.replay.length = 0;
+        owned.bytes = 0;
+        interactions.delete(epoch);
+      });
+      return owned;
+    }
     const signal = ownedRequestOriginalSignal(request);
     if (signal === undefined) return unscoped;
     const current = scopes.get(signal);
@@ -617,7 +783,31 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
         pending.bytes += responsesContinuationBytes(handle);
         return handle;
       },
-      publish() {
+      publish(result: LlmResult) {
+        const epoch = requestInteraction(request);
+        if (result.stopReason === 'tool_use' && (official || pending.items.size > 0)) {
+          if (
+            official &&
+            (epoch === undefined ||
+              !epoch.active ||
+              result.content.some(
+                (part) => part.type === 'reasoning' && part.signature === undefined,
+              ))
+          )
+            throw invalid(
+              binding.id,
+              'protocol',
+              'The tool interaction lacks its required continuation.',
+            );
+          epoch?.pin();
+          if (official) {
+            const store = storeFor(request);
+            for (const part of result.content) {
+              const token = identity(part);
+              if (token !== undefined) store.replay.push(token);
+            }
+          }
+        }
         if (pending.items.size === 0) return;
         const store = storeFor(request);
         if (store === unscoped) {
@@ -639,20 +829,46 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
       },
     };
   };
-  const continuation = (request: LlmRequest) => (signature: string) => {
-    const item = storeFor(request).items.get(signature);
-    if (item === undefined && signature.startsWith(`responses-v2:${issuer}:`))
-      throw invalid(
-        binding.id,
-        'bad_request',
-        'The Responses reasoning continuation is unavailable.',
-      );
-    return item;
-  };
+  function continuation(request: LlmRequest, prepared: LlmRequest) {
+    if (official) {
+      const epoch = requestInteraction(request);
+      const expected = epoch === undefined ? [] : storeFor(request).replay;
+      let index = 0;
+      for (const message of prepared.messages) {
+        for (const part of message.content) {
+          const token = identity(part);
+          if (token !== undefined && token !== expected[index++])
+            throw invalid(
+              binding.id,
+              'bad_request',
+              'The response does not belong to this interaction.',
+            );
+        }
+      }
+      if (index !== expected.length)
+        throw invalid(binding.id, 'bad_request', 'A required response item is missing.');
+    }
+    return (signature: string) => {
+      const item = storeFor(request).items.get(signature);
+      if (item === undefined && (official || signature.startsWith(`responses-v2:${issuer}:`)))
+        throw invalid(
+          binding.id,
+          'bad_request',
+          'The Responses reasoning continuation is unavailable.',
+        );
+      return item;
+    };
+  }
   return trackNativeInvocation(
     {
       id: binding.id,
-      customEndpoint: true,
+      ...(officialBinding === undefined
+        ? { customEndpoint: true }
+        : {
+            customEndpoint: false,
+            officialProtocol: 'openai-responses' as const,
+            attemptBinding: officialBinding,
+          }),
       supports: binding.support,
       ...(binding.contextLimit === undefined
         ? {}
@@ -661,7 +877,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
               model === binding.model ? binding.contextLimit : undefined,
           }),
       async generate(request, _key, options) {
-        const { body, req, cap } = requestBody(request, binding, false, continuation);
+        const { body, req, cap } = requestBody(request, binding, false, continuation, official);
         const work = new ProviderInvocationWork(options, req.signal);
         const output = new ProviderOutputGuard(binding.id);
         let usage: UsageEvidence | undefined;
@@ -677,10 +893,10 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
           const wire: unknown = await work.retainWork(() => response.json());
           const frame = usageFrame.safeParse(wire);
           if (frame.success) usage = screenedUsage(frame.data.usage, req, output, binding, cap);
-          const pending = pendingContinuation(output, req);
+          const pending = pendingContinuation(output, interactionOwner(request, req));
           const result = resultFromWire(wire, req, binding, pending.remember);
           assertResultClean(result, output);
-          if (result.stopReason !== 'content_filter') pending.publish();
+          if (result.stopReason !== 'content_filter') pending.publish(result);
           return result;
         } catch (error) {
           throw failedCall(binding.id, error, work, usage);
@@ -697,7 +913,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
           let usage: UsageEvidence | undefined;
           const output = new ProviderOutputGuard(binding.id);
           try {
-            const { body, req, cap } = requestBody(request, binding, true, continuation);
+            const { body, req, cap } = requestBody(request, binding, true, continuation, official);
             const active = new ProviderInvocationWork(options, req.signal);
             work = active;
             setWork(active);
@@ -713,7 +929,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
             let textLength = 0;
             const textChunks: string[] = [];
             const correlation = new ResponsesCorrelation(binding.id);
-            const pending = pendingContinuation(output, req);
+            const pending = pendingContinuation(output, interactionOwner(request, req));
             for await (const { event, data } of active.ownIterator(
               providerServerEvents(response),
             )) {
@@ -839,7 +1055,9 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
             if (textChunks.length === 0 && text.length > 0) yield { type: 'text_delta', text };
             const tail = output.finish('text');
             if (tail !== '') yield { type: 'text_delta', text: tail };
-            if (terminal.stopReason !== 'content_filter') pending.publish();
+            if (terminal.stopReason !== 'content_filter') pending.publish(terminal);
+            if (terminal.stopReason === 'tool_use')
+              requestInteraction(request)?.recordLayout(terminal.content);
             yield* finalChunks(terminal);
           } catch (error) {
             yield {

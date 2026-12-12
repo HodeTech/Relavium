@@ -1592,6 +1592,28 @@ interruption cannot be converted into actual complete usage through estimation. 
 future gateway reconciliation must remain separate from reported actual charges. W8 makes no
 claim of compatibility with an older gateway or a new runtime version-negotiation protocol.
 
+## Interaction ownership across tool rounds
+
+The core creates a `ModelInteraction` per tool loop and closes it on every
+exit. Each attempt keeps its own deadline. A continuation belongs to one
+adapter instance, model and binding within that interaction. Switching
+recipient releases the previous state. A turn waiting on a required Responses
+tool result cannot switch recipients or resume its in-memory continuation.
+Final stream item order reconstructs interleaved text, reasoning and calls
+before replay. Only the adapter holds encrypted bytes. The engine sees opaque
+handles, and durable tool history contains neither the handle nor the result.
+
+A bound media destination requests a current reference for each use. The
+legacy byte-free sidecar clears on model or adapter change, including a
+failed preparation. A handle does not authorize an upload.
+
+The [Responses pilot](../../roadmap/phases/mvp-9/provider-model-redesign.md#6-prove-one-official-named-route-end-to-end--v1v6)
+uses a closed exchange port. There is no ambient transport, key, configurable
+endpoint or production activation. Only two exact offline occurrences have
+wire fixtures. A missing occurrence stays unsupported even if its family,
+base URL or model spelling matches. Production built-ins retain their existing
+protocol and consumer gates.
+
 ## Fallback lives outside the adapter
 
 Adapters stay **dumb**: they normalize one provider and nothing more. Fallback

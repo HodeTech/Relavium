@@ -208,6 +208,7 @@ export function protectScopedProvider(
   provider: LlmProvider,
   prepare: Preparation,
   assertDispatch: () => void,
+  attemptBinding?: string,
 ): LlmProvider {
   function begin(options: LlmInvocationOptions | undefined) {
     const scoped = options === undefined ? undefined : scopedCalls.get(options);
@@ -223,8 +224,8 @@ export function protectScopedProvider(
       options: withChatDispatchObserver(options, () => {
         lease.beforeDispatch();
         assertDispatch();
-        dispatched = true;
         upstream?.();
+        dispatched = true;
       }),
       finish: (usage?: UsageEvidence, refusal?: LlmError) => {
         if (attempt.receipt !== undefined) return attempt.receipt;
@@ -250,6 +251,7 @@ export function protectScopedProvider(
   const adapter = trackNativeInvocation(
     {
       ...provider,
+      ...(attemptBinding === undefined ? {} : { attemptBinding }),
       async generate(request, key, options) {
         const scoped = begin(options);
         let result;

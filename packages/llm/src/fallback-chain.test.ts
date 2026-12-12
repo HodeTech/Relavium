@@ -2435,6 +2435,26 @@ describe('FallbackChain media egress re-materialization (D7/D8)', () => {
     expect(sentSource(provider, 1)).toEqual({ kind: 'url', url: 'https://files.openai/abc' });
   });
 
+  it('requires fresh media for the exact bound account and never reuses an earlier reference after failure', async () => {
+    const fake = makeProvider({ id: 'openai', capabilities: MEDIA_CAPS, generate: resolves('ok') });
+    const seen: (string | undefined)[] = [];
+    const { options } = makeOptions({
+      resolveForEgress: (_handle, _provider, binding) => {
+        seen.push(binding);
+        if (seen.length === 2) return Promise.reject(new Error('expired'));
+        return Promise.resolve({ kind: 'url', url: 'https://files.openai/current' });
+      },
+    });
+    const chain = new FallbackChain(
+      [{ ...entry(fake, 'gpt-x'), provider: { ...fake.provider, attemptBinding: 'account-3' } }],
+      options,
+    );
+    await chain.generate(handleReq);
+    await expect(chain.generate(handleReq)).rejects.toThrow();
+    expect(seen).toEqual(['account-3', 'account-3']);
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it('never caches a base64 source (byte-free sidecar) — re-resolves on each call', async () => {
     const provider = makeProvider({
       id: 'openai',

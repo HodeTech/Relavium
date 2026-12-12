@@ -1015,7 +1015,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
       const client = createClient(
         key,
-        req.exactOneShot === true ? 0 : undefined,
+        options !== undefined || req.exactOneShot === true ? 0 : undefined,
         undefined,
         chatDispatchObserver(options),
       );
@@ -1084,7 +1084,12 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertStreamable(PROVIDER, SUPPORTS);
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
       return streamChunks(
-        createClient(key, undefined, undefined, chatDispatchObserver(options)),
+        createClient(
+          key,
+          options === undefined ? undefined : 0,
+          undefined,
+          chatDispatchObserver(options),
+        ),
         req,
         owned.plan,
       );

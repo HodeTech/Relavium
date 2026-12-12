@@ -9,7 +9,7 @@ const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
 const chatDispatchGuards = new WeakMap<LlmInvocationOptions, () => void>();
 
 /** Native chat adapters acknowledge dispatch after their local request checks. */
-export function trackNativeInvocation(provider: LlmProvider, conservative = false): LlmProvider {
+export function trackNativeInvocation(provider: LlmProvider, conservative = true): LlmProvider {
   for (const method of ['generate', 'stream'] as const) {
     const entry: unknown = Object.getOwnPropertyDescriptor(provider, method)?.value;
     if (typeof entry === 'function') {
@@ -111,7 +111,7 @@ export class ProviderInvocationWork {
   readonly #done: Promise<void>;
   readonly #controller = new AbortController();
   readonly #caller: AbortSignalLike | undefined;
-  #chatDispatched: (() => void) | undefined;
+  readonly #chatDispatched: (() => void) | undefined;
   readonly #guardChatDispatch: (() => void) | undefined;
   #acknowledge: () => void = () => {};
   #pending = 0;
@@ -183,16 +183,25 @@ export class ProviderInvocationWork {
   };
 
   readonly assertChatDispatch = (): void => {
+    this.assertActive();
+    // A repeated observer notification is harmless. A second transport start is not.
+    if (this.#chatDispatched !== undefined && this.#dispatched)
+      throw new ProviderInvocationCancelledError();
     this.#guardChatDispatch?.();
   };
 
   /** Record the first admitted connection or a confirmed response for this invocation. */
   readonly markChatDispatched = (): void => {
+    if (this.#dispatched) return;
+    this.#chatDispatched?.();
     this.#dispatched = true;
-    const observer = this.#chatDispatched;
-    this.#chatDispatched = undefined;
-    observer?.();
   };
+
+  /** Only after the chain has settled the previous refusal and admitted a new attempt. */
+  prepareRepair(): void {
+    this.assertActive();
+    this.#dispatched = false;
+  }
 
   #dispatched = false;
   get dispatched(): boolean {
@@ -208,7 +217,9 @@ export class ProviderInvocationWork {
     return (input, init) => {
       this.assertActive();
       return this.retainWork(() => {
-        if (!deferDispatch && init?.signal?.aborted !== true) {
+        if ((init?.signal ?? (input instanceof Request ? input.signal : undefined))?.aborted)
+          throw new ProviderInvocationCancelledError();
+        if (!deferDispatch) {
           this.assertChatDispatch();
           this.markChatDispatched();
         }
