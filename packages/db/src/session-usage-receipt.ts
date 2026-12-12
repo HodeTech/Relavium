@@ -233,6 +233,13 @@ export function disposeSessionUsageInvocation(
   const held = authority(db, receipt);
   const summary = held.selected ? canonicalJson(disposition) : undefined;
   if (held.selected && (held.retired || held.disposition !== undefined)) {
+    // A timeout/cancellation may publish a provisional missing receipt and
+    // later report different incomplete evidence. Coverage stays unknown
+    // once. Only the still-live owner can refine it before final retirement.
+    if (!held.retired && disposition.kind === 'incomplete') {
+      if (summary !== undefined) held.disposition = summary;
+      return false;
+    }
     if (held.disposition !== summary || held.completed !== undefined)
       throw new SessionUsageError('receipt_invalid');
     return false;

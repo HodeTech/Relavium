@@ -96,6 +96,38 @@ function withFile(test: (first: DbClient, second: DbClient) => void) {
 }
 
 describe('diagnostic operations (ADR-0211)', () => {
+  it('finds an older unresolved check across readers and refuses stale disclosure atomically', () => {
+    withFile((first, second) => {
+      const writer = createModelDiagnosticStore(first.db);
+      const reader = createModelDiagnosticStore(second.db);
+      const disclosed = { unresolved: reader.latestUnresolved(check) };
+      const original = writer.begin(check, disclosed);
+      writer.finish(original, now, { kind: 'unknown', usage: missing });
+      for (let i = 3; i <= 54; i++) {
+        const receipt = writer.begin({
+          ...check,
+          id: check.id.slice(0, -2) + String(i).padStart(2, '0'),
+          startedAt: now + i,
+        });
+        writer.finish(receipt, now + i, completed);
+      }
+      expect(reader.recent().some((row) => row.id === check.id)).toBe(false);
+      expect(reader.history(0)).toMatchObject({ more: true });
+      expect(reader.history(0).rows[0]?.id).toBe(check.id);
+      expect(reader.history(1).rows).toHaveLength(3);
+      expect(reader.history(1).more).toBe(false);
+      expect(reader.latestUnresolved(check)).toBe(check.id);
+      expect(reader.latestUnresolved({ ...check, bindingRevision: 3 })).toBeNull();
+      expect(reader.latestUnresolved({ ...check, model: 'Other' })).toBeNull();
+      expectRefusal(
+        () => reader.begin({ ...check, id: secondId }, disclosed),
+        'already_dispatched',
+      );
+      expect(reader.get(secondId)).toBeUndefined();
+      reader.begin({ ...check, id: secondId }, { unresolved: check.id });
+      expect(writer.latestUnresolved(check)).toBe(secondId);
+    });
+  });
   it('survives a lost acknowledgement without another start or a second charge', () => {
     withFile((first, second) => {
       const left = createModelDiagnosticStore(first.db);

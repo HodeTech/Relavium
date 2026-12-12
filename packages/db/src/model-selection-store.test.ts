@@ -246,6 +246,22 @@ it('keeps immutable attempt attribution when a protected session changes before 
       costMicrocents: null,
       selectionRevision: 2,
     });
+    const late = usage.beginInvocation({ ...pending, selection: { slot: 0, revision: 2 } });
+    const first = {
+      kind: 'incomplete',
+      evidence: { kind: 'missing', reason: 'not_reported' },
+    } as const;
+    const final = {
+      kind: 'incomplete',
+      evidence: { kind: 'partial', known: { inputTokens: 3 }, reason: 'missing_fields' },
+    } as const;
+    expect(usage.disposition(late, first)).toBe(true);
+    expect(usage.disposition(late, final)).toBe(false);
+    usage.retire(late);
+    expect(usage.disposition(late, final)).toBe(false);
+    expect(() => usage.disposition(late, first)).toThrow('session usage coverage');
+    expect(choices.recentAttempts('history')[0]?.state).toBe('incomplete');
+    expect(sessions.loadSessionCostBreakdown('history').coverage.unknownCalls).toBe(1);
     expect(choices.read(session)).toMatchObject({ revision: 2, selection: next });
   } finally {
     client.sqlite.close();

@@ -4,7 +4,7 @@ import {
   QualifiedModelReferenceSchema,
 } from '@relavium/shared/provider-definition';
 import type { RouteSpendBasis } from '@relavium/shared/route-spend-basis';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -95,6 +95,29 @@ function get(db: Db | TxDb, id: string) {
   return found === undefined ? undefined : readRecord(found);
 }
 
+type Target = Pick<Receipt, 'provider' | 'model' | 'routeKey' | 'bindingRevision'>;
+const unresolved = inArray(modelDiagnostics.status, ['unknown', 'pending']);
+
+function latestUnresolved(db: Db | TxDb, target: Target) {
+  return (
+    db
+      .select({ id: modelDiagnostics.id })
+      .from(modelDiagnostics)
+      .where(
+        and(
+          unresolved,
+          eq(modelDiagnostics.provider, target.provider),
+          eq(modelDiagnostics.model, target.model),
+          eq(modelDiagnostics.routeKey, target.routeKey),
+          eq(modelDiagnostics.bindingRevision, target.bindingRevision),
+        ),
+      )
+      .orderBy(desc(sql`rowid`))
+      .limit(1)
+      .get()?.id ?? null
+  );
+}
+
 /**
  * ADR-0211. One deliberate check has one physical attempt. The host still owns
  * approval and the last binding check. A pending record is possible dispatch,
@@ -102,7 +125,10 @@ function get(db: Db | TxDb, id: string) {
  */
 export function createModelDiagnosticStore(db: Db) {
   return {
-    begin(input: Start): Receipt {
+    latestUnresolved(target: Target) {
+      return withOwnedSqlite(() => latestUnresolved(db, target));
+    },
+    begin(input: Start, disclosed?: { readonly unresolved: string | null }): Receipt {
       const { id, provider, model, routeKey, operation, bindingRevision, startedAt, billing } =
         input;
       const receipt = Object.freeze({
@@ -122,6 +148,8 @@ export function createModelDiagnosticStore(db: Db) {
       )
         throw new RouteSpendStateError('cap_mismatch');
       return withDiagnosticSpend(db, (tx, ledger) => {
+        if (disclosed !== undefined && latestUnresolved(tx, receipt) !== disclosed.unresolved)
+          throw new RouteSpendStateError('already_dispatched');
         const added = tx
           .insert(modelDiagnostics)
           .values({ ...receipt, status: 'pending' })
@@ -210,6 +238,19 @@ export function createModelDiagnosticStore(db: Db) {
       );
     },
 
+    /** An old unknown outcome must remain visible even after many completed checks. */
+    history(page: number) {
+      if (!Number.isSafeInteger(page * 50) || page < 0 || !Number.isInteger(page))
+        throw new RangeError('Invalid diagnostic history page');
+      return withOwnedSqlite(() => {
+        const rows = records(db)
+          .orderBy(desc(unresolved), desc(modelDiagnostics.startedAt), desc(modelDiagnostics.id))
+          .limit(51)
+          .offset(page * 50)
+          .all();
+        return { rows: rows.slice(0, 50).map(readRecord), more: rows.length > 50 };
+      });
+    },
     recent() {
       return withOwnedSqlite(() =>
         records(db)
