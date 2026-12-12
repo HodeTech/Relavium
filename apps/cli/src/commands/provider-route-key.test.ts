@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createCliInvocation } from '../process/invocation.js';
+import { admitProviderRoute } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { previewProviderRoute } from '../providers/route-preview.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
@@ -95,7 +96,7 @@ async function invoke(
   return { code, outcome };
 }
 
-async function approve() {
+async function approve(generate = false) {
   const source = readProviderDefinition('provider.toml', workspace);
   if (!source.valid) throw new Error('Expected the fixture definition.');
   const preview = previewProviderRoute(source.definition, 'adopted');
@@ -110,7 +111,7 @@ route_key = "${preview.routeKey}"
 definition_sha256 = "${source.definitionSha256}"
 credential_source = "keychain"
 expires_at = "2090-01-01T00:00:00Z"
-allow_operations = ["bind"]
+allow_operations = ["bind"${generate ? ', "generate"' : ''}]
 `,
     { mode: 0o600 },
   );
@@ -124,6 +125,37 @@ function setKey() {
 }
 
 describe.skipIf(process.platform === 'win32')('custom provider key custody', () => {
+  it('pins the first observed credential even when the keychain reference remains unchanged', async () => {
+    await invoke('provider.import', 'provider.toml');
+    await approve(true);
+    expect(await setKey()).toMatchObject({ code: 0 });
+    const connection = admitProviderRoute({
+      home,
+      cwd: workspace,
+      directory: join(home, '.relavium'),
+      operation: 'generate',
+      provider,
+      route: 'adopted',
+      policyFile: policy,
+      env: {},
+    });
+    const signal = new AbortController().signal;
+    await expect(connection.readCredential?.(signal)).resolves.toBe(firstKey);
+    const account = stored.keys().next().value;
+    if (account === undefined) throw new Error('Missing fixture binding');
+    stored.set(account, secondKey);
+    const start = vi.fn(() => Promise.resolve());
+    expect(() => connection.startConnection(signal, start)).toThrow(/authorized/);
+    expect(start).not.toHaveBeenCalled();
+    await expect(connection.readCredential?.(signal)).rejects.toMatchObject({
+      reason: 'route_changed',
+    });
+    stored.set(account, firstKey);
+    await expect(connection.readCredential?.(signal)).rejects.toMatchObject({
+      reason: 'route_changed',
+    });
+  });
+
   it('refuses unapproved routes and missing policy before opening the keychain or reading a key', async () => {
     await invoke('provider.import', 'provider.toml');
     expect(await setKey()).toMatchObject({ code: 2, outcome: { reason: 'route_review_required' } });

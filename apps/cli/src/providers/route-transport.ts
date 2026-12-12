@@ -174,7 +174,7 @@ export function createProviderRouteTransport(
 ): FetchLike {
   const route = Object.freeze({ ...input.route });
   if (route.loopback !== LOOPBACK.test(route.host)) rejectTarget();
-  if (route.scheme === 'http' && !route.loopback) rejectTarget();
+  if (route.scheme === 'http' && (!route.loopback || route.authMode !== 'none')) rejectTarget();
   if (route.loopback && input.intranetAddresses !== undefined) rejectTarget();
   if (route.authMode === 'none' && !route.loopback) rejectTarget();
   const hostname = route.host.includes(':') ? `[${route.host}]` : route.host;

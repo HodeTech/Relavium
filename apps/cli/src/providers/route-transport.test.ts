@@ -64,13 +64,26 @@ function fakeTransport(
 }
 
 describe('reviewed provider HTTP transport', () => {
+  it('refuses plaintext credentials even on an exact loopback destination', () => {
+    const readCredential = vi.fn(() => Promise.resolve('synthetic-key'));
+    expect(() =>
+      createProviderRouteTransport({
+        route: coordinates('http://127.0.0.1:4000/v1'),
+        operations: [{ method: 'GET', path: '/models' }],
+        assertCurrent: () => undefined,
+        readCredential,
+      }),
+    ).toThrow(/approved provider route/);
+    expect(readCredential).not.toHaveBeenCalled();
+  });
+
   it.each(['http', 'stream'])(
     'refuses authenticated native traffic with %s debugging',
     async (category) => {
       const readCredential = vi.fn(() => Promise.resolve('synthetic-fixture-key'));
       const enteredConnection = vi.fn();
       const transport = createProviderRouteTransport({
-        route: coordinates('http://127.0.0.1:4000/v1'),
+        route: coordinates('https://127.0.0.1:4000/v1'),
         operations: [{ method: 'GET', path: '/models' }],
         assertCurrent: () => undefined,
         readCredential,
@@ -81,7 +94,7 @@ describe('reviewed provider HTTP transport', () => {
       });
       diagnostics.add(category);
       try {
-        await expect(transport('http://127.0.0.1:4000/v1/models')).rejects.toBeInstanceOf(
+        await expect(transport('https://127.0.0.1:4000/v1/models')).rejects.toBeInstanceOf(
           ProviderRouteDiagnosticsError,
         );
         expect(readCredential).not.toHaveBeenCalled();

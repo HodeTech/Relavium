@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import {
   createSignedCatalogTrustReader,
@@ -275,6 +276,7 @@ export function admitProviderRoute(
   const intranetAddresses =
     approval.authority.kind === 'policy' ? approval.authority.intranetAddresses : undefined;
   if (
+    (route.scheme === 'http' && route.authMode !== 'none') ||
     (preview.destination === 'private' && intranetAddresses === undefined) ||
     (intranetAddresses !== undefined && (route.loopback || route.scheme !== 'https'))
   )
@@ -327,6 +329,24 @@ export function admitProviderRoute(
     );
     assertRegistry();
   };
+  // Keep only a process-local witness for the account used by this connection.
+  // External edits can replace a key without advancing the registry revision.
+  const salt = randomBytes(32);
+  let proof: string | undefined;
+  let invalidated = false;
+  let sample: (() => string | null | undefined) | undefined;
+  const checkedCredential = () => {
+    if (invalidated) fail('route_changed');
+    const value = sample?.();
+    if (value === null || value === undefined || value === '') fail('credential_missing');
+    const observed = createHmac('sha256', salt).update(value).digest('hex');
+    if (proof !== undefined && observed !== proof) {
+      invalidated = true;
+      fail('route_changed');
+    }
+    proof = observed;
+    return value;
+  };
   const startConnection = <T>(
     signal: AbortSignal,
     start: () => Promise<T>,
@@ -342,6 +362,8 @@ export function admitProviderRoute(
         return withProviderDispatchAdmission(writer.db, (tx) => {
           assertSnapshot(tx, signal);
           assertDeployment?.(tx);
+          if (proof !== undefined) checkedCredential();
+          signal.throwIfAborted();
           started = start();
           return { started };
         }).started;
@@ -350,6 +372,7 @@ export function admitProviderRoute(
       }
     } catch (error) {
       void started?.catch(() => undefined);
+      if (error instanceof KeychainUnavailableError) fail('keychain_unavailable');
       if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
         fail('registry_unavailable');
       throw error;
@@ -357,20 +380,18 @@ export function admitProviderRoute(
   };
   const readCredential = async (signal: AbortSignal) => {
     if (source === 'environment') {
-      const key = input.env[environmentName];
-      if (key === undefined || key === '') fail('credential_missing');
-      return key;
+      signal.throwIfAborted();
+      sample = () => input.env[environmentName];
+      return checkedCredential();
     }
     if (binding === undefined) fail('credential_missing');
     try {
       const makeKeychain =
         deps.keychain ?? (await import('../secrets/os-keychain.js')).createOsKeychainStore;
       assertCurrent(signal);
-      const key = makeKeychain(`relavium-provider-${scope}`).get(
-        keychainAccount(input.provider, binding.id),
-      );
-      if (key === null || key === '') fail('credential_missing');
-      return key;
+      sample = () =>
+        makeKeychain(`relavium-provider-${scope}`).get(keychainAccount(input.provider, binding.id));
+      return checkedCredential();
     } catch (error) {
       if (error instanceof KeychainUnavailableError) fail('keychain_unavailable');
       throw error;
