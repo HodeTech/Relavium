@@ -1715,6 +1715,32 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     }),
   ),
   {
+    path: ['provider', 'checks'],
+    label: 'Provider checks',
+    description: 'Read local model check history without contacting providers.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [],
+    options: [
+      managedOption(
+        'page',
+        '--page',
+        'number',
+        'page of 50 checks, starting at 1 with uncertain outcomes first',
+      ),
+    ],
+    executorId: 'provider.checks',
+    legacyModelOrder:
+      38 +
+      CATALOG_COMMANDS.length +
+      MODEL_PREFERENCE_COMMANDS.length +
+      PROVIDER_LIFECYCLE_COMMANDS.length +
+      MCP_REGISTRATION_ACTIONS.length +
+      MCP_SECRET_ACTIONS.length +
+      MCP_ATTACHMENT_ACTIONS.length,
+  },
+  {
     path: ['provider', 'list'],
     label: 'List providers',
     description: 'List registered providers and whether a key is set.',

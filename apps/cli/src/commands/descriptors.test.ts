@@ -582,6 +582,12 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         ],
       },
     );
+    expected.push({
+      id: 'provider.checks',
+      label: 'Provider checks',
+      description: 'Read local model check history without contacting providers.',
+      effect: 'read',
+    });
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
     expect(COMMAND_MANIFEST).toEqual(expected);
@@ -608,7 +614,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(64);
+    expect(ids).toHaveLength(65);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

@@ -74,6 +74,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       'provider enable',
       'provider disable',
       'provider remove',
+      'provider checks',
       'provider list',
       'provider add',
       'provider set-key',
@@ -107,7 +108,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       executorId: 'init',
       effect: 'write',
     });
-    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(64);
+    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(65);
     for (const path of ['chat', 'gate', 'models'])
       expect(dto.commands.find((entry) => entry.path.join(' ') === path)?.executorId).toBe(path);
     for (const path of ['agent', 'mcp'])
@@ -147,6 +148,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
         'provider enable',
         'provider disable',
         'provider remove',
+        'provider checks',
         'provider list',
         'provider add',
         'provider set-key',

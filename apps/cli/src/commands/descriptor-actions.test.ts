@@ -557,6 +557,12 @@ const cases: readonly Case[] = [
     },
   },
   {
+    id: 'provider.checks',
+    argv: ['provider', 'checks', '--page', '2'],
+    positionals: [],
+    options: { page: '2' },
+  },
+  {
     id: 'provider.list',
     argv: ['provider', 'list', '--verify', '--authorize-checks', 'scope'],
     positionals: [],

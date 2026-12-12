@@ -125,6 +125,11 @@ for (const operation of PROVIDER_LIFECYCLE_COMMANDS) {
     return providerLifecycleCommand(operation, input, ctx);
   });
 }
+routes.set('provider.checks', async (_id, input, ctx) => {
+  const { providerChecksCommand } = await import('./provider-checks.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerChecksCommand(input, ctx);
+});
 routes.set('provider.validate', async (_id, input, ctx) => {
   const { providerValidateCommand } = await import('./provider-definition.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;

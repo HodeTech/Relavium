@@ -1214,6 +1214,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
       return mcpSecretCommand(action, input, ctx);
     },
   ]),
+  [
+    'provider.checks',
+    async (input, ctx) => {
+      const { providerChecksCommand } = await import('./provider-checks.js');
+      return providerChecksCommand(input, ctx);
+    },
+  ],
   ['provider.list', providerExecutor(buildProviderListArgs)],
   [
     'provider.add',
