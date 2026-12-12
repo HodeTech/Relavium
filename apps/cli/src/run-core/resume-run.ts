@@ -390,6 +390,7 @@ export async function resumeRun(
       'invalid_invocation',
       'This run requires a build with verified admission continuation. The run remains parked.',
     );
+  const statusOnly = isMediaRecoveryOnly(parked.checkpoint);
   const inputs = await resolveSecretInputs(
     parseInputs(snapshot.inputJson, runId),
     request,
@@ -402,9 +403,10 @@ export async function resumeRun(
   const keys = rejectsBudget ? undefined : deps.resolveKeys?.(db);
   lifetime.checkpoint();
   const resolver = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
-  const unavailable = rejectsBudget
-    ? undefined
-    : unavailableWorkflowProviderConnections(workflow, resolver);
+  const unavailable =
+    rejectsBudget || statusOnly
+      ? undefined
+      : unavailableWorkflowProviderConnections(workflow, resolver);
   const providers =
     unavailable === undefined
       ? resolver
@@ -426,8 +428,9 @@ export async function resumeRun(
   // D15 catalog load-check on the resume path too (the SAME helper `run` uses) — re-validate the snapshot's
   // authored `output_modalities` against the CURRENT catalog, so a model that lost a capability between the
   // original run and this resume is rejected consistently (exit 2), not silently routed at runtime.
-  // Rejecting a budget dispatches no model; a catalog change must not obstruct that choice.
-  if (!rejectsBudget)
+  // Rejecting a budget dispatches no model. Recovery of accepted jobs checks
+  // status access on the recorded provider, independently of generation rights.
+  if (!rejectsBudget && !statusOnly)
     assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog, {
       legacyModalityAdmission: true,
       pollingMediaNodeIds: new Set(parked.checkpoint.pendingMediaJobs.map((job) => job.nodeId)),
@@ -520,7 +523,7 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
     },
   });
   const rawCheckpointer = createHistoryCheckpointer(store);
-  let admittedSequence: number | undefined;
+  let admission: { sequence: number; statusOnly: boolean } | undefined;
   const checkpointer: Checkpointer = {
     load: async (id) => {
       const current = await rawCheckpointer.load(id);
@@ -543,11 +546,16 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
       verifyResumeCatalogContract(row, current, true);
       // The first read selects the leg; the engine subsequently loads under its
       // lease. A changed checkpoint can change a budget rejection into ordinary
-      // continuation, so a marked leg must return to selection instead.
-      if (row.catalogAdmissionVersion !== null) {
-        if (admittedSequence !== undefined && admittedSequence !== current.lastSequenceNumber)
+      // continuation. Neither a marked leg nor a status-only recovery can
+      // switch to a fresh dispatch after its admission checks were skipped.
+      const statusOnly = isMediaRecoveryOnly(current);
+      if (row.catalogAdmissionVersion !== null || statusOnly || admission !== undefined) {
+        if (
+          admission !== undefined &&
+          (admission.sequence !== current.lastSequenceNumber || admission.statusOnly !== statusOnly)
+        )
           throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
-        admittedSequence = current.lastSequenceNumber;
+        admission = { sequence: current.lastSequenceNumber, statusOnly };
       }
       assertNoRunRouteRedispatch(opened.db, id, current);
       const scopedExposure = restoreRunRouteExposure(opened.db, id, current.lastSequenceNumber);
@@ -914,6 +922,17 @@ export function selectGate(
     kind: 'invalid',
     message: `more than one gate is pending — pass --gate <gateId>:${pendingList(pending)}`,
   };
+}
+
+/** A status-only leg may collect accepted jobs without preparing new generations or tools. */
+function isMediaRecoveryOnly(checkpoint: CheckpointState): boolean {
+  if (checkpoint.catalogAdmissionVersion !== undefined || checkpoint.pendingMediaJobs.length === 0)
+    return false;
+  const jobs = new Set(checkpoint.pendingMediaJobs.map((job) => job.nodeId));
+  return [
+    ...(checkpoint.providerManagedDispatches ?? []),
+    ...(checkpoint.unresolvedDispatches ?? []),
+  ].some((id) => !jobs.has(id));
 }
 
 /** What a media continue resolved to: the park to continue, or a disposition that ends the request. */

@@ -521,6 +521,14 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
           await joined(primary);
           publishHealth();
           if (!primaryDone) return await retainUnacknowledged();
+          // A status-only resume can finish its last accepted job without a
+          // second pause event. Its detached leg leaves interrupted work parked.
+          if (claim.kind === 'detached' && outcome === undefined) {
+            outcome = 'paused';
+            io.writeErr(
+              'The run remains paused. Check access to the original media job and review provider usage before starting a new run.\n',
+            );
+          }
           safe = true;
           break;
         }

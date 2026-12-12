@@ -36,6 +36,7 @@ function start(
   variant: ReplayVariant = 'same',
   operation: ReplayOperation = 'edit',
   cut: ReplayCut = 'after-settle',
+  source: 'accounted' | 'offline' = 'accounted',
 ) {
   const child = spawn(
     process.execPath,
@@ -52,6 +53,7 @@ function start(
       variant,
       operation,
       cut,
+      source,
     ],
     { stdio: ['pipe', 'pipe', 'pipe'] },
   );
@@ -106,6 +108,7 @@ async function atCut(
   cut: ReplayCut,
   variant: ReplayVariant,
   check: (receipt: ReturnType<typeof Receipt.parse>) => void,
+  source: 'accounted' | 'offline' = 'accounted',
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'relavium-prepared-replay-')));
   let crashing: ReturnType<typeof start> | undefined;
@@ -117,7 +120,7 @@ async function atCut(
   try {
     await mkdir(join(root, 'workspace'));
     if (before !== null) await writeFile(join(root, 'workspace', 'target.txt'), before);
-    crashing = start(root, 'crash', undefined, 'same', operation, cut);
+    crashing = start(root, 'crash', undefined, 'same', operation, cut, source);
     const stopped = await crashing.ready;
     expect(stopped).toMatchObject({
       pid: crashing.child.pid,
@@ -149,6 +152,14 @@ async function atCut(
           .pluck()
           .get(),
       ).toBe(0);
+      for (const type of ['cost:usage_pending', 'cost:attempt_settled']) {
+        expect(
+          db.sqlite
+            .prepare('SELECT count(*) FROM run_events WHERE event_type = ?')
+            .pluck()
+            .get(type),
+        ).toBe(source === 'accounted' ? 2 : 0);
+      }
       if (committed && variant !== 'malformed') {
         const raw: unknown = db.sqlite.prepare('SELECT result_json FROM run_effects').pluck().get();
         if (typeof raw !== 'string') throw new Error('missing retained native result');
@@ -207,19 +218,43 @@ describe.each(['edit', 'append', 'overwrite', 'create'] as const)(
           }),
         );
       }, 30_000);
-    it('after real settlement but before node checkpoint: fresh process delivers retained result without another native operation', async () => {
+    it('two settled provider sends cannot be repeated to recover a committed tool result', async () => {
       await atCut(operation, 'after-settle', 'same', (result) =>
-        expect(result).toMatchObject({ status: 'completed', agentExecutions: 1, providerCalls: 3 }),
+        expect(result).toMatchObject({
+          status: 'failed',
+          code: 'provider_unavailable',
+          agentExecutions: 0,
+          providerCalls: 0,
+        }),
+      );
+    }, 30_000);
+    it('after an offline script commits: fresh process delivers the retained result without another native operation', async () => {
+      await atCut(
+        operation,
+        'after-settle',
+        'same',
+        (result) =>
+          expect(result).toMatchObject({
+            status: 'completed',
+            agentExecutions: 1,
+            providerCalls: 3,
+          }),
+        'offline',
       );
     }, 30_000);
     it('different regenerated same-slot arguments conflict without republishing', async () => {
-      await atCut(operation, 'after-settle', 'mismatch', (result) =>
-        expect(result).toMatchObject({
-          status: 'failed',
-          code: 'effect_needs_attention',
-          agentExecutions: 1,
-          providerCalls: 2,
-        }),
+      await atCut(
+        operation,
+        'after-settle',
+        'mismatch',
+        (result) =>
+          expect(result).toMatchObject({
+            status: 'failed',
+            code: 'effect_needs_attention',
+            agentExecutions: 1,
+            providerCalls: 2,
+          }),
+        'offline',
       );
     }, 30_000);
     it('malformed valid-JSON retained evidence blocks before any executor/provider invocation', async () => {
@@ -235,13 +270,18 @@ describe.each(['edit', 'append', 'overwrite', 'create'] as const)(
   },
 );
 it('different regenerated edit ordering obtains no saved result or new publication', async () => {
-  await atCut('edit', 'after-settle', 'reordered', (result) =>
-    expect(result).toMatchObject({
-      status: 'failed',
-      code: 'tool_failed',
-      agentExecutions: 1,
-      providerCalls: 1,
-    }),
+  await atCut(
+    'edit',
+    'after-settle',
+    'reordered',
+    (result) =>
+      expect(result).toMatchObject({
+        status: 'failed',
+        code: 'tool_failed',
+        agentExecutions: 1,
+        providerCalls: 1,
+      }),
+    'offline',
   );
 }, 30_000);
 

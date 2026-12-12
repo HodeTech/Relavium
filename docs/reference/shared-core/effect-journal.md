@@ -177,6 +177,13 @@ blocks the node exactly as an unresolved row does. This is the window an earlier
 settle succeeds, the process dies before `node:completed` persists, and a gate that only examined *unresolved*
 rows would wave the re-run through.
 
+**Provider admission applies independently.** A retained result can be delivered when an eligible
+executor reaches the same call. It grants no authority to repeat an earlier model request to recreate
+that call. Under [ADR-0211](../../decisions/0211-send-once-and-recover-by-operation-outcome.md), a
+settled charge alone cannot restart an unfinished node. The journal still reports unresolved effects
+before the engine considers generation. An accepted media job can be polled separately while another
+node's possible charge keeps new dispatch paused.
+
 ### Where each row of that table is decided
 
 The table has two enforcement points, and knowing which is which is the difference between reading this

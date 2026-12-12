@@ -390,6 +390,54 @@ async function holdLeaseElsewhere(runId: string, ownerId: string): Promise<void>
 
 describe('a run parked on a media job alone is continued with no decision', () => {
   it(
+    'collects once and stays parked across reinspection when another send has no outcome',
+    async () => {
+      const provider = jobProvider([DONE]);
+      const r = rig(provider);
+      const runId = await park(r, TWO_JOBS, 'interrupted.relavium.yaml');
+      const store = storeOf(runId);
+      const last = eventsOf(runId).at(-1)?.sequenceNumber ?? 0;
+      await store.persistEvent({
+        type: 'cost:usage_pending',
+        runId,
+        timestamp: new Date().toISOString(),
+        sequenceNumber: last + 1,
+        nodeId: 'again',
+        model: 'gen-model',
+        invocation: {
+          producerId: 'leg',
+          ordinal: 1,
+          dispatchId: 'attempt',
+          round: 0,
+          chainAttempt: 1,
+        },
+      });
+      const end = await started(r.host.resume({ kind: 'media', runId }));
+      expect(end.terminal.disposition).toBe('paused');
+      expect(end.fault).toBeUndefined();
+      expect(runStatus(runId)).toBe('paused');
+      expect(
+        (await store.listInterruptedRuns()).find((entry) => entry.runId === runId)?.resumable,
+      ).toBe(true);
+      const recovered = eventsOf(runId);
+      expect(
+        recovered.filter((event) => event.type === 'node:completed' && event.nodeId === 'paint'),
+      ).toHaveLength(1);
+      expect(
+        recovered.filter((event) => event.type === 'node:started' && event.nodeId === 'again'),
+      ).toHaveLength(0);
+      const repeated = await r.host.resume({ kind: 'media', runId });
+      expect(repeated.kind).toBe('refused');
+      expect(repeated.kind === 'refused' && repeated.message).toContain('charged');
+      expect(eventsOf(runId)).toEqual(recovered);
+      expect(provider.generated()).toBe(1);
+      expect(provider.polled()).toEqual(['job-1']);
+      expect(createRunHistoryReader(client.db).loadRunLeases([runId]).size).toBe(0);
+    },
+    RESUMED_LEG_MS,
+  );
+
+  it(
     're-attaches the parked job by its recorded id, never submits it again, and ends completed under an owner that retires',
     async () => {
       const provider = jobProvider([DONE]);

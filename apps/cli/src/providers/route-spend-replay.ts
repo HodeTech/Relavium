@@ -70,19 +70,29 @@ export function assertNoRunRouteRedispatch(
     CheckpointState,
     'nodeStates' | 'providerManagedDispatches' | 'unresolvedDispatches'
   > &
-    Partial<Pick<CheckpointState, 'pendingMediaJobs'>>,
+    Partial<Pick<CheckpointState, 'pendingMediaJobs' | 'catalogAdmissionVersion'>>,
 ): void {
   const store = createRouteSpendStore(db);
-  const nodes = [
-    ...store.readPossiblyDispatchedRunNodes(spendOwnerSha256({ kind: 'run', id: runId })),
+  const jobs = new Set(checkpoint.pendingMediaJobs?.map((job) => job.nodeId));
+  const interrupted = new Set([
     ...(checkpoint.providerManagedDispatches ?? []),
     ...(checkpoint.unresolvedDispatches ?? []),
+  ]);
+  const nodes = [
+    ...store.readPossiblyDispatchedRunNodes(spendOwnerSha256({ kind: 'run', id: runId })),
+    ...interrupted,
   ];
   if (
     nodes.some((id) => {
       // A durable job permits a status read. The engine will restore its original handle.
-      if (checkpoint.pendingMediaJobs?.some((job) => job.nodeId === id)) return false;
-      const status = id === null ? undefined : checkpoint.nodeStates.get(id)?.status;
+      if (id === null) return true;
+      if (jobs.has(id)) return false;
+      // Only an event-backed fence survives independently of this CLI process.
+      // Core admits status reads alone and will not restart the sibling. A
+      // receipt with no matching checkpoint identity still refuses the leg.
+      if (checkpoint.catalogAdmissionVersion === undefined && jobs.size > 0 && interrupted.has(id))
+        return false;
+      const status = checkpoint.nodeStates.get(id)?.status;
       return status === undefined || status === 'paused';
     })
   ) {
