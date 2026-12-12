@@ -63,7 +63,7 @@ function clockMinute(value: string): number {
   return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
 }
 
-function inPriceWindow(price: RoutePriceRecord, { from, to }: Window): boolean {
+export function routePriceCoversWindow(price: RoutePriceRecord, { from, to }: Window): boolean {
   return (
     Number.isSafeInteger(from) &&
     Number.isSafeInteger(to) &&
@@ -171,7 +171,7 @@ export function reserveRouteSpend(
   limits: RouteQuoteLimits,
   window: Window,
 ): number | undefined {
-  if (!inPriceWindow(price, window)) return undefined;
+  if (!routePriceCoversWindow(price, window)) return undefined;
   if (
     ![limits.inputTokens, limits.outputTokens, limits.requests].every(
       (count) => Number.isSafeInteger(count) && count >= 0,
@@ -232,7 +232,7 @@ export function settleRouteSpend(
   evidence: UsageEvidence,
   window: Window,
 ): number | undefined {
-  if (evidence.kind !== 'complete' || !inPriceWindow(price, window)) return undefined;
+  if (evidence.kind !== 'complete' || !routePriceCoversWindow(price, window)) return undefined;
   const usage = evidence.usage;
   if (
     (policy.cachedInputPossible && usage.cacheReadTokens === undefined) ||
