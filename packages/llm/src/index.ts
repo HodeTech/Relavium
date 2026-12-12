@@ -323,4 +323,4 @@ export {
   UNSERIALIZABLE_INPUT_TOKENS,
 } from './request-estimator.js';
 
-export { ProviderInvocationWork } from './adapters/invocation-work.js';
+export { invokeMediaWithDispatch, ProviderInvocationWork } from './adapters/invocation-work.js';

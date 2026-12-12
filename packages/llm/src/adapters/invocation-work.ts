@@ -1,5 +1,10 @@
 import type { AbortSignalLike } from '@relavium/shared';
-import type { LlmInvocationOptions, LlmProvider } from '../types.js';
+import type {
+  LlmInvocationOptions,
+  LlmProvider,
+  MediaGenRequest,
+  MediaGenResult,
+} from '../types.js';
 
 const observePromise: unknown = Object.getOwnPropertyDescriptor(Promise.prototype, 'then')?.value;
 const cancellations = new WeakSet<object>();
@@ -7,6 +12,45 @@ const nativeInvocationReporters = new WeakSet<object>();
 const conservativeOutcomes = new WeakSet<object>();
 const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
 const chatDispatchGuards = new WeakMap<LlmInvocationOptions, () => void>();
+
+type MediaMethod = NonNullable<LlmProvider['generateMedia']>;
+const nativeMediaReporters = new WeakSet<object>();
+
+/** Only owned methods that acknowledge every submission after local preparation may defer accounting. */
+export function trackNativeMediaInvocation(provider: LlmProvider): LlmProvider {
+  const method: unknown = Object.getOwnPropertyDescriptor(provider, 'generateMedia')?.value;
+  if (typeof method === 'function') nativeMediaReporters.add(method);
+  return provider;
+}
+
+/** Capture one exact method and receiver. A replacement or wrapper may send as soon as it is called. */
+export function invokeMediaWithDispatch(
+  provider: LlmProvider,
+  method: MediaMethod,
+  request: MediaGenRequest,
+  key: string,
+  options: LlmInvocationOptions | undefined,
+  onDispatch: () => void,
+): Promise<MediaGenResult> {
+  if (!nativeMediaReporters.has(method)) {
+    onDispatch();
+    return Reflect.apply(
+      method,
+      provider,
+      options === undefined ? [request, key] : [request, key, options],
+    );
+  }
+  let dispatched = false;
+  const authority: LlmInvocationOptions = {
+    retainWork: options === undefined ? (factory) => factory() : options.retainWork.bind(options),
+    nativeInvocationStarted: () => {
+      if (dispatched || request.signal?.aborted) throw new ProviderInvocationCancelledError();
+      dispatched = true;
+      onDispatch();
+    },
+  };
+  return Reflect.apply(method, provider, [request, key, authority]);
+}
 
 /** Native chat adapters acknowledge dispatch after their local request checks. */
 export function trackNativeInvocation(provider: LlmProvider, conservative = true): LlmProvider {

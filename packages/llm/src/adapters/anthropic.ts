@@ -1,5 +1,11 @@
 import { anthropicUsage, AnthropicUsageAccumulator, missingUsage } from './native-usage.js';
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
+import {
+  APIConnectionError,
+  APIConnectionTimeoutError,
+  APIError,
+  APIUserAbortError,
+} from '@anthropic-ai/sdk/core/error';
 
 import { mediaModalityOf } from '@relavium/shared';
 import type { AbortSignalLike, ContentPart, StopReason } from '@relavium/shared';
@@ -45,6 +51,7 @@ import {
   assertListModelsShape,
   assertMediaCapabilities,
   boundedListModels,
+  discoveryFetch,
   isAbortSignal,
   isRecord,
   positiveModelInt,
@@ -250,16 +257,16 @@ function mapAnthropicApiError(err: {
  * comes from the provider's own error `type` (e.g. 'rate_limit_error'), never `Error.name`.
  */
 export function anthropicErrorToLlmError(err: unknown): LlmError {
-  if (err instanceof Anthropic.APIUserAbortError) {
+  if (err instanceof APIUserAbortError) {
     return makeLlmError({ provider: PROVIDER, kind: 'cancelled', message: 'request aborted' });
   }
-  if (err instanceof Anthropic.APIConnectionTimeoutError) {
+  if (err instanceof APIConnectionTimeoutError) {
     return makeLlmError({ provider: PROVIDER, kind: 'timeout', message: err.message });
   }
-  if (err instanceof Anthropic.APIConnectionError) {
+  if (err instanceof APIConnectionError) {
     return makeLlmError({ provider: PROVIDER, kind: 'transport', message: err.message });
   }
-  if (err instanceof Anthropic.APIError) {
+  if (err instanceof APIError) {
     return mapAnthropicApiError(err);
   }
   // A NATIVE abort — an `Error`/`DOMException` named 'AbortError' thrown when the signal fires during a body
@@ -869,7 +876,7 @@ function nativeContextOverflow(usage: UsageEvidence): LlmError {
 
 /** Fold the Anthropic SSE event stream into the canonical `StreamChunk` sequence. */
 async function* streamChunks(
-  client: Anthropic,
+  openClient: () => Promise<Anthropic>,
   req: LlmRequest,
   capPlan: PreparedOutputCapPlan,
 ): AsyncIterable<StreamChunk> {
@@ -887,6 +894,7 @@ async function* streamChunks(
     const working = mutableOwnedRequest(req);
     const body = { ...buildCommonBody(working, capPlan), stream: true as const };
     const requestOptions = buildRequestOptions(working);
+    const client = await openClient();
     sdkStream = await client.messages.create(body, requestOptions);
   } catch (err) {
     // A pre-egress guard (e.g. temperature > Anthropic max) already carries a classified LlmError —
@@ -965,14 +973,23 @@ async function* streamChunks(
  * abort-aware and ceiling-bounded; until that lands, no retry is the safer of the two failure modes.
  */
 export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProvider {
-  const createClient = (
+  const createClient = async (
+    signal: AbortSignalLike | undefined,
     key: string,
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
     chatDispatched?: () => void,
-  ): Anthropic => {
+    discovery?: () => boolean,
+  ): Promise<Anthropic> => {
+    const { default: Client } = await import('@anthropic-ai/sdk');
+    work?.assertActive();
+    if (signal?.aborted)
+      throw new LlmProviderError(
+        makeLlmError({ provider: PROVIDER, kind: 'cancelled', message: 'request aborted' }),
+      );
     const nativeFetch = deps.fetch ?? globalThis.fetch;
     let sdkFetch = work?.bindFetch(nativeFetch) ?? deps.fetch;
+    if (discovery) sdkFetch = discoveryFetch(sdkFetch ?? nativeFetch, discovery, signal);
     if (chatDispatched !== undefined) {
       let report: (() => void) | undefined = chatDispatched;
       sdkFetch = (input, init) => {
@@ -984,7 +1001,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         return nativeFetch(input, init);
       };
     }
-    return new Anthropic({
+    return new Client({
       apiKey: key,
       // SDK diagnostics can include the request body, including private tool content.
       logLevel: 'off',
@@ -1013,17 +1030,18 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       req = owned.request;
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast, never silently drop an unsupported feature
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      const client = createClient(
-        key,
-        options !== undefined || req.exactOneShot === true ? 0 : undefined,
-        undefined,
-        chatDispatchObserver(options),
-      );
       let message: Anthropic.Message;
       try {
         const working = mutableOwnedRequest(req);
         const body = { ...buildCommonBody(working, owned.plan), stream: false as const };
         const requestOptions = buildRequestOptions(working);
+        const client = await createClient(
+          req.signal,
+          key,
+          options !== undefined || req.exactOneShot === true ? 0 : undefined,
+          undefined,
+          chatDispatchObserver(options),
+        );
         message = await client.messages.create(body, requestOptions);
       } catch (err) {
         if (err instanceof LlmProviderError) throw err; // a pre-egress guard error — keep its classification
@@ -1084,12 +1102,14 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertStreamable(PROVIDER, SUPPORTS);
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
       return streamChunks(
-        createClient(
-          key,
-          options === undefined ? undefined : 0,
-          undefined,
-          chatDispatchObserver(options),
-        ),
+        () =>
+          createClient(
+            req.signal,
+            key,
+            options === undefined ? undefined : 0,
+            undefined,
+            chatDispatchObserver(options),
+          ),
         req,
         owned.plan,
       );
@@ -1105,14 +1125,16 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       signal?: AbortSignalLike,
       options?: LlmInvocationOptions,
     ): Promise<ModelListing[]> {
+      const current = () => this?.credentialCurrent?.(key) !== false;
       return boundedListModels({
+        current,
         provider: PROVIDER,
         key,
         signal,
         options,
         classify: anthropicErrorToLlmError,
         collect: async (innerSignal, work) => {
-          const client = createClient(key, undefined, work);
+          const client = await createClient(innerSignal, key, undefined, work, undefined, current);
           const listings: ModelListing[] = [];
           const seen = new Set<string>();
           let rawCount = 0;
@@ -1120,6 +1142,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
           const source = client.models.list(undefined, { signal: innerSignal });
           for await (const info of work?.ownIterator(source) ?? source) {
             rawCount += 1;
+            if (rawCount > 5_000) throw new Error('Model discovery exceeded the row limit.');
             if (!isRecord(info)) {
               droppedForShape += 1; // a non-object row (e.g. a null in `data`) — drop it, never dereference
               continue;

@@ -20,7 +20,11 @@ import type {
   ModelListing,
   ProviderId,
 } from '../types.js';
-import { captureInvocationOptions, ProviderInvocationWork } from './invocation-work.js';
+import {
+  captureInvocationOptions,
+  ProviderInvocationWork,
+  type ProviderFetch,
+} from './invocation-work.js';
 
 /**
  * Shared helpers for the provider adapters — the platform-coupled zone (`src/adapters/*`) that may
@@ -276,6 +280,30 @@ function resolveListModelsError(params: {
   return classify(err);
 }
 
+function stillCurrent(current: () => boolean): boolean {
+  try {
+    return current();
+  } catch {
+    return false;
+  }
+}
+
+/** SDK iterators may request more pages after the active connection changes. */
+export function discoveryFetch(
+  send: ProviderFetch,
+  current: () => boolean,
+  signal: AbortSignalLike | undefined,
+): ProviderFetch {
+  let requests = 0;
+  return (input, init, options) => {
+    if (signal?.aborted || !stillCurrent(current))
+      return Promise.reject(new Error('Discovery stopped.'));
+    if (++requests > 10)
+      return Promise.reject(new Error('Model discovery exceeded the request limit.'));
+    return send(input, init, options);
+  };
+}
+
 /**
  * Run a `listModels` collect bounded + abortable + secret-free (ADR-0064 §3). An internal
  * `AbortController` is threaded to the SDK (so a caller `signal` OR the hard timeout actually cancels the
@@ -285,6 +313,7 @@ function resolveListModelsError(params: {
  * event) — the host's per-provider refresh isolation catches it (ADR-0064 §5).
  */
 export async function boundedListModels(params: {
+  readonly current?: () => boolean;
   readonly provider: ProviderId;
   readonly key: string;
   readonly signal: AbortSignalLike | undefined;
@@ -334,7 +363,16 @@ export async function boundedListModels(params: {
       // The public race observes a late rejection; the separate work scope
       // retains the exact collect and its admitted transport descendants.
       result = await Promise.race([collecting, timeout]);
+      if (params.current && !stillCurrent(params.current)) throw new Error('Discovery stopped.');
     } catch (err) {
+      if (!cancelled && !timedOut && params.current && !stillCurrent(params.current))
+        throw new LlmProviderError(
+          makeLlmError({
+            provider,
+            kind: 'auth',
+            message: 'The connection changed. Review the provider before continuing.',
+          }),
+        );
       const base = resolveListModelsError({
         provider,
         err,

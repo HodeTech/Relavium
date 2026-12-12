@@ -59,6 +59,7 @@ import {
   chatDispatchObserver,
   ProviderInvocationWork,
   trackNativeInvocation,
+  trackNativeMediaInvocation,
 } from './invocation-work.js';
 
 import {
@@ -269,6 +270,7 @@ export interface GeminiTransport {
     key: string,
     signal?: AbortSignalLike,
     options?: LlmInvocationOptions,
+    beforePage?: () => void,
   ): Promise<GeminiModelInfo[]>;
   /**
    * Imagen generative image endpoint (1.AH A2). The default wraps `ai.models.generateImages`; the
@@ -819,28 +821,54 @@ async function loadTransport(): Promise<GeminiTransport> {
       key: string,
       signal?: AbortSignalLike,
       options?: LlmInvocationOptions,
+      beforePage?: () => void,
     ): Promise<GeminiModelInfo[]> {
       const work = options === undefined ? undefined : new ProviderInvocationWork(options, signal);
       try {
         const client = createSdkClient(key);
-        // models.list() returns an auto-paginating Pager<Model>; `for await` follows nextPageToken. Each row is
-        // normalized to the vendor-type-free GeminiModelInfo here so no @google/genai Model type crosses the seam.
-        const invoke = () =>
+        // Drive the SDK pager explicitly. Its automatic iterator cannot
+        // revalidate the account or stop a repeating token before the next I/O.
+        const page = <T>(fetch: () => Promise<T>) => {
+          const invoke = () => {
+            work?.assertActive();
+            beforePage?.();
+            return fetch();
+          };
+          return work === undefined ? invoke() : work.retainWork(invoke);
+        };
+        const pager = await page(() =>
           client.models.list({
             config: isAbortSignal(signal) ? { abortSignal: signal } : {},
-          });
-        const pager = await (work === undefined ? invoke() : work.retainWork(invoke));
+          }),
+        );
         const rows: GeminiModelInfo[] = [];
-        for await (const model of work?.ownIterator(pager) ?? pager) {
-          rows.push({
-            name: model.name,
-            displayName: model.displayName,
-            inputTokenLimit: model.inputTokenLimit,
-            outputTokenLimit: model.outputTokenLimit,
-            supportedActions: model.supportedActions,
-          });
+        const seen = new Set<string>();
+        for (;;) {
+          if (!Array.isArray(pager.page) || rows.length + pager.pageLength > 5_000)
+            throw new Error('Incomplete Gemini inventory.');
+          for (const model of pager.page) {
+            rows.push({
+              name: model.name,
+              displayName: model.displayName,
+              inputTokenLimit: model.inputTokenLimit,
+              outputTokenLimit: model.outputTokenLimit,
+              supportedActions: model.supportedActions,
+            });
+          }
+          if (!pager.hasNextPage()) return rows;
+          const next = pager.params.config?.pageToken;
+          if (
+            typeof next !== 'string' ||
+            !next.trim() ||
+            next.length > 4096 ||
+            seen.has(next) ||
+            seen.size >= 9 ||
+            rows.length >= 5_000
+          )
+            throw new Error('Incomplete Gemini inventory. Check the model list before retrying.');
+          seen.add(next);
+          await page(() => pager.nextPage());
         }
-        return rows;
       } finally {
         work?.retire();
       }
@@ -1147,6 +1175,7 @@ async function geminiGenerateImage(
   transport: GeminiTransport,
   req: MediaGenRequest,
   key: string,
+  beforeDispatch: () => void,
 ): Promise<MediaGenResult> {
   if (req.count !== undefined && req.count > 1) {
     throw new LlmProviderError(
@@ -1162,25 +1191,24 @@ async function geminiGenerateImage(
     req.mimeType === undefined ? nativeMime : req.mimeType,
     ['image/png', 'image/jpeg'],
   );
+  const request: GeminiImageRequest = {
+    model: req.model,
+    prompt: req.prompt,
+    // stripTransportKeys: a caller-supplied httpOptions.baseUrl would redirect egress + the API key to
+    // an arbitrary host (SSRF) — strip it before the spread, exactly as the generate() path does.
+    // numberOfImages pinned AFTER the spread (the single-artifact seam); abortSignal threaded so a run
+    // cancel reaches the in-flight Imagen call (parity with the generate() path).
+    config: {
+      ...stripTransportKeys(req.providerOptions ?? {}),
+      numberOfImages: 1,
+      ...(outputMimeType === undefined ? {} : { outputMimeType }),
+      ...(isAbortSignal(req.signal) ? { abortSignal: req.signal } : {}),
+    },
+  };
+  beforeDispatch();
   let response: GeminiImageResponse;
   try {
-    response = await transport.generateImages(
-      {
-        model: req.model,
-        prompt: req.prompt,
-        // stripTransportKeys: a caller-supplied httpOptions.baseUrl would redirect egress + the API key to
-        // an arbitrary host (SSRF) — strip it before the spread, exactly as the generate() path does.
-        // numberOfImages pinned AFTER the spread (the single-artifact seam); abortSignal threaded so a run
-        // cancel reaches the in-flight Imagen call (parity with the generate() path).
-        config: {
-          ...stripTransportKeys(req.providerOptions ?? {}),
-          numberOfImages: 1,
-          ...(outputMimeType === undefined ? {} : { outputMimeType }),
-          ...(isAbortSignal(req.signal) ? { abortSignal: req.signal } : {}),
-        },
-      },
-      key,
-    );
+    response = await transport.generateImages(request, key);
   } catch (err) {
     throw new LlmProviderError({ ...geminiErrorToLlmError(err) });
   }
@@ -1229,26 +1257,26 @@ async function geminiGenerateVideo(
   transport: GeminiTransport,
   req: MediaGenRequest,
   key: string,
+  beforeDispatch: () => void,
 ): Promise<MediaGenResult> {
   admittedGenerationMime(req.mimeType, ['video/mp4']);
   // The installed Veo config has no output MIME selector; an explicit escape hatch cannot be ignored.
   if (req.providerOptions?.['outputMimeType'] !== undefined)
     admittedGenerationMime(req.providerOptions['outputMimeType'], []);
+  const request: GeminiVideoRequest = {
+    model: req.model,
+    prompt: req.prompt,
+    config: {
+      ...stripTransportKeys(req.providerOptions ?? {}),
+      numberOfVideos: 1,
+      ...(req.durationSeconds === undefined ? {} : { durationSeconds: req.durationSeconds }),
+      ...(isAbortSignal(req.signal) ? { abortSignal: req.signal } : {}),
+    },
+  };
+  beforeDispatch();
   let op: GeminiVideoOperation;
   try {
-    op = await transport.generateVideos(
-      {
-        model: req.model,
-        prompt: req.prompt,
-        config: {
-          ...stripTransportKeys(req.providerOptions ?? {}),
-          numberOfVideos: 1,
-          ...(req.durationSeconds === undefined ? {} : { durationSeconds: req.durationSeconds }),
-          ...(isAbortSignal(req.signal) ? { abortSignal: req.signal } : {}),
-        },
-      },
-      key,
-    );
+    op = await transport.generateVideos(request, key);
   } catch (err) {
     throw new LlmProviderError(geminiErrorToLlmError(err));
   }
@@ -1358,7 +1386,7 @@ export interface GeminiAdapterDeps {
 /** Build a Gemini `LlmProvider`. Exposed as `geminiAdapter`; the factory enables DI for 1.F. */
 export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
   const transport = deps.transport;
-  return trackNativeInvocation({
+  const provider = trackNativeInvocation({
     id: PROVIDER,
     supports: GEMINI_SUPPORTS,
     async generate(
@@ -1478,11 +1506,15 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         key,
         signal,
         options,
+        current: () => this?.credentialCurrent?.(key) !== false,
         classify: geminiErrorToLlmError,
+        timeoutMs: 10_000,
         collect: async (innerSignal, work) => {
           const active = transport ?? (await loadTransport());
-          requireLiveTransport(innerSignal);
-          const rows = await active.listModels(key, innerSignal, work);
+          const beforePage = () =>
+            requireLiveTransport(innerSignal, () => this?.credentialCurrent?.(key) !== false);
+          if (transport !== undefined) beforePage();
+          const rows = await active.listModels(key, innerSignal, work, beforePage);
           const listings: ModelListing[] = [];
           const seen = new Set<string>();
           let rawCount = 0;
@@ -1516,7 +1548,11 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         },
       });
     },
-    async generateMedia(req: MediaGenRequest, key: string): Promise<MediaGenResult> {
+    async generateMedia(
+      req: MediaGenRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): Promise<MediaGenResult> {
       // Separate-endpoint generation, dispatched by modality (ADR-0045 §1): image → Imagen (generateImages,
       // SYNC); video → Veo (generateVideos, ASYNC LRO — returns an opaque jobId the engine polls via
       // pollMediaJob below). Audio is not a Gemini generative surface — fail loud, never a silent drop.
@@ -1526,10 +1562,15 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
           ...(req.providerOptions && { providerOptions: { ...req.providerOptions } }),
         };
         const active = transport ?? (await loadTransport());
-        requireLiveTransport(owned.signal, () => this?.credentialCurrent?.(key) !== false);
+        const beforeDispatch = (): void => {
+          requireLiveTransport(owned.signal, () => this?.credentialCurrent?.(key) !== false);
+          // A host recheck can itself cancel the operation.
+          requireLiveTransport(owned.signal);
+          options?.nativeInvocationStarted?.();
+        };
         return owned.modality === 'image'
-          ? geminiGenerateImage(active, owned, key)
-          : geminiGenerateVideo(active, owned, key);
+          ? geminiGenerateImage(active, owned, key, beforeDispatch)
+          : geminiGenerateVideo(active, owned, key, beforeDispatch);
       }
       throw new UnsupportedCapabilityError(
         PROVIDER,
@@ -1556,6 +1597,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
     // estimateTokens later; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
   });
+  return trackNativeMediaInvocation(provider);
 }
 
 /** The production Gemini adapter. */

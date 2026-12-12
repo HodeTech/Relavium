@@ -80,6 +80,7 @@ import {
   assertMediaCapabilities,
   assertNoStreamingMediaOutput,
   boundedListModels,
+  discoveryFetch,
   decodeMediaJobId,
   encodeMediaJobId,
   isAbortSignal,
@@ -1513,9 +1514,12 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     key: string,
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
+    discovery?: { current: () => boolean; signal: AbortSignal },
   ): OpenAI => {
-    const sdkFetch =
+    let sdkFetch =
       work?.bindFetch(deps.fetch ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? deps.fetch;
+    if (discovery)
+      sdkFetch = discoveryFetch(sdkFetch ?? globalThis.fetch, discovery.current, discovery.signal);
     return new OpenAI({
       apiKey: key,
       baseURL,
@@ -1712,14 +1716,16 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       signal?: AbortSignalLike,
       options?: LlmInvocationOptions,
     ): Promise<ModelListing[]> {
+      const current = () => this?.credentialCurrent?.(key) !== false;
       return boundedListModels({
+        current,
         provider: providerId,
         key,
         signal,
         options,
         classify: (err) => openaiErrorToLlmError(err, providerId),
         collect: async (innerSignal, work) => {
-          const client = createClient(key, undefined, work);
+          const client = createClient(key, undefined, work, { current, signal: innerSignal });
           const priced = pricedModelIdsFor(providerId);
           const listings: ModelListing[] = [];
           const seen = new Set<string>();
@@ -1728,6 +1734,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           const source = client.models.list({ signal: innerSignal });
           for await (const model of work?.ownIterator(source) ?? source) {
             rawCount += 1;
+            if (rawCount > 5_000) throw new Error('Model discovery exceeded the row limit.');
             if (!isRecord(model)) {
               droppedForShape += 1; // a non-object row — drop it, never dereference
               continue;
