@@ -84,7 +84,7 @@ export const mutations = [
     path: engine,
     files: crash,
     nativeChildren: true,
-    before: `const acknowledgement = await this.#emitDurable({\n          type: 'cost:usage_pending',\n          runId: this.runId,\n          nodeId: draft.nodeId,\n          model: draft.model,\n          invocation,\n        });\n        if (acknowledgement.kind !== 'persisted')\n          throw new DurableAppendNotPersistedError(acknowledgement);`,
+    before: `const acknowledgement = await this.#emitDurable({\n          type: 'cost:usage_pending',\n          runId: this.runId,\n          nodeId: draft.nodeId,\n          model: draft.model,\n          invocation,\n          ...(draft.providerManaged === true ? { providerManaged: true } : {}),\n        });\n        if (acknowledgement.kind !== 'persisted')\n          throw new DurableAppendNotPersistedError(acknowledgement);`,
     after: 'void draft;',
   },
   {
@@ -209,8 +209,8 @@ mutations.push(
     path: receipt,
     files: [db('session-usage-query')],
     marker: 'USAGE_QUERY_NOT_EXACT_IDENTITY',
-    before: `.set({ coverageState: 'incomplete' })\n        .where(identityWhere(receipt))`,
-    after: `.set({ coverageState: 'incomplete' })\n        .where(eq(sessionUsageInvocations.sessionId, receipt.sessionId))`,
+    before: `.set({ coverageState: 'incomplete' })\n          .where(identityWhere(receipt))`,
+    after: `.set({ coverageState: 'incomplete' })\n          .where(eq(sessionUsageInvocations.sessionId, receipt.sessionId))`,
   },
   {
     id: 'owner-prefix-receipt-delete',
@@ -218,8 +218,8 @@ mutations.push(
     path: receipt,
     files: [db('session-usage-query')],
     marker: 'USAGE_QUERY_NOT_EXACT_IDENTITY',
-    before: `tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();\n  return true;`,
-    after: `tx.delete(sessionUsageInvocations).where(eq(sessionUsageInvocations.sessionId, receipt.sessionId)).run();\n  return true;`,
+    before: `tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();\n  const summary = held.selected ? totalsSummary(totals) : undefined;`,
+    after: `tx.delete(sessionUsageInvocations).where(eq(sessionUsageInvocations.sessionId, receipt.sessionId)).run();\n  const summary = held.selected ? totalsSummary(totals) : undefined;`,
   },
 );
 export const permanentFiles = [
