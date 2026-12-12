@@ -124,7 +124,12 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
       if (owned === undefined) throw new InvalidTokenEstimateError();
       if (
         (!inline && !entry.provider.supports.streaming) ||
-        ownedRequestSupportReason(owned, identity, entry.provider.supports) !== null
+        ownedRequestSupportReason(
+          owned,
+          identity,
+          entry.provider.supports,
+          entry.provider.officialProtocol,
+        ) !== null
       ) {
         excluded.push(Object.freeze({ ...identity, reason: 'unsupported' }));
         continue;

@@ -2926,6 +2926,28 @@ describe('codeForLlmError — the `protocol` mapping (ADR-0082 §9)', () => {
   });
 });
 
+it('keeps a fixed tool protocol diagnostic when the request carries private context', async () => {
+  const provider = scriptedProvider('openai', [
+    [
+      {
+        type: 'error',
+        error: makeLlmError({
+          provider: 'openai',
+          kind: 'bad_request',
+          code: 'tools_require_responses',
+          status: 400,
+          message: 'PRIVATE echo must not be shown in the chat.',
+        }),
+      },
+    ],
+  ]);
+  await expect(runAgentTurn(baseParams(provider, { privateContext: true }))).rejects.toMatchObject({
+    code: 'validation',
+    message: 'This model requires the Responses API for tool calls.',
+    retryable: false,
+  });
+});
+
 it('keeps a fixed tools and reasoning diagnostic when the request carries private context', async () => {
   const provider = scriptedProvider('openai', [
     [

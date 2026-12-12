@@ -765,7 +765,12 @@ function ownRoundRequest(
     const attemptable = entries.filter(
       (entry) =>
         (inline || entry.provider.supports.streaming) &&
-        ownedRequestSupportReason(owned, requestCandidate(entry), entry.provider.supports) === null,
+        ownedRequestSupportReason(
+          owned,
+          requestCandidate(entry),
+          entry.provider.supports,
+          entry.provider.officialProtocol,
+        ) === null,
     );
     const first = attemptable[0];
     if (entries.length === 0)
@@ -1085,6 +1090,8 @@ function throwMappedChainError(
     else if (error.status === 402 || error.code === 'quota_exhausted')
       message = 'The provider reported a credit or account usage limit.';
     else message = 'The provider reported a request limit.';
+  } else if (code === 'validation' && error.code === 'tools_require_responses') {
+    message = 'This model requires the Responses API for tool calls.';
   } else if (
     code === 'validation' &&
     error.provider === 'openai' &&
