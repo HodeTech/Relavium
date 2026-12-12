@@ -236,7 +236,9 @@ export async function installCatalogParts(
       );
     return view.manifest.identity;
   }
-  const manifest = readManifest(received.envelope, keys, { ...policy, now: ctx.now() });
+  // Replay must verify this exact instant, even if the next clock read is outside the interval.
+  const admittedAt = ctx.now();
+  const manifest = readManifest(received.envelope, keys, { ...policy, now: admittedAt });
   signal.throwIfAborted();
   const admitted = store.acceptManifest(
     {
@@ -247,7 +249,7 @@ export async function installCatalogParts(
       signedAgainstVersion: anchor.keySetVersion,
       envelope: JSON.stringify(manifest.envelope),
       bundleSha256: manifest.bundle.sha256,
-      admittedAt: ctx.now(),
+      admittedAt,
     },
     anchor,
     received.validator,

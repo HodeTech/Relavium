@@ -112,6 +112,21 @@ function readPublisherFixtureRoots(assets: URL): readonly string[] {
 }
 
 describe('verified catalog install', () => {
+  it('records the verified admission instant even when trust expires before activation', async () => {
+    await withCatalog(async (ctx, publisher) => {
+      const expiry = Date.parse('2026-12-20T00:00:00Z');
+      const clock = vi
+        .fn(() => expiry)
+        .mockReturnValueOnce(now)
+        .mockReturnValueOnce(expiry - 1);
+      await expect(
+        installOfflineCatalog({ ...ctx, now: clock }, publisher.generation(1).offline),
+      ).rejects.toThrow('Catalog authority expired during installation');
+      const snapshot = ctx.store.snapshot('staging');
+      expect(snapshot.latest?.admittedAt).toBe(expiry - 1);
+      expect(snapshot.active).toBeUndefined();
+    });
+  });
   it('installs the schema-qualified independent publisher exchange with fixture root pins', async () => {
     await withCatalog(async (context) => {
       const assets = new URL('./fixtures/qualified-publisher-v1/', import.meta.url);
