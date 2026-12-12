@@ -250,6 +250,8 @@ export type PreAttemptHook = (info: PreAttemptInfo, request: LlmRequest) => void
 
 /** Dependencies injected into a {@link FallbackChain} — all timing is injectable so tests are deterministic. */
 export interface FallbackChainOptions {
+  /** A host cap or local capability decision may veto the primary alone (ADR-0071). */
+  readonly withholdPrimaryEffort?: boolean;
   /** A core-owned lifetime spanning every tool round of this turn. */
   readonly interaction?: ModelInteraction;
   /** Session identity across sequential chains. It carries no account or request data. */
@@ -746,7 +748,13 @@ export class FallbackChain {
 
   #beginEntry(entry: FallbackPlanEntry, run: ChainRun): SelectedChainRequest {
     try {
-      const request = run.beginEntry(entry);
+      const selected = run.beginEntry(entry);
+      const request =
+        this.#options.withholdPrimaryEffort === true &&
+        entry === this.#firstEntry() &&
+        selected.reasoningEffort !== undefined
+          ? withoutOwnedRequestEffort(selected)
+          : selected;
       const omitCache =
         request.cache?.enabled === true &&
         !canUseExplicitPromptCache(candidateFor(entry), this.#options.cachePricing);
