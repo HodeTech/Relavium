@@ -29,6 +29,9 @@ export function seedLegacyProvider(
         displayName: `Offline ${provider}`,
         baseUrl,
         apiKeyKeychainRef: keychainAccount(provider),
+        // This direct insert follows migrations. Model the canonical saved
+        // reference as 0057 would after an upgrade from a pre-0053 store.
+        nativeBindingRevision: 1,
         defaultHeaders: rawHeaders,
         createdAt: 1_798_848_000_000,
         updatedAt: 1_798_848_000_000,
