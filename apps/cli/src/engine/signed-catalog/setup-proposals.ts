@@ -10,7 +10,7 @@ import { z } from 'zod/v4';
 
 import { containsProviderCredentialText } from '../../providers/definition-text-safety.js';
 
-import generated from './setup-proposals.generated.json' with { type: 'json' };
+import generated from './setup-proposals.generated.js';
 
 const commit = z.string().regex(/^[a-f0-9]{40}$/u);
 const manifest = z.strictObject({

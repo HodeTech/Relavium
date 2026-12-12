@@ -2,6 +2,7 @@
 // The executable verifies these as provider definitions and stages operator drafts.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { proposalData, proposalModule } from './module.mjs';
 
 const [
   candidatePath,
@@ -82,7 +83,7 @@ let output = {
   providers,
 };
 if (baselinePath !== undefined) {
-  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+  const baseline = proposalData(readFileSync(baselinePath, 'utf8'));
   if (
     baseline.publicationCommit !== publicationCommit ||
     !validCommit(baseline.sourceCommit) ||
@@ -123,4 +124,4 @@ if (baselinePath !== undefined) {
     providers: baseline.providers,
   };
 }
-process.stdout.write(JSON.stringify(output, null, 2) + '\n');
+process.stdout.write(proposalModule(output));

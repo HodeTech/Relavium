@@ -106,8 +106,8 @@ truncating the checked-in artifact.
   trap 'rm -r "$scratch"' EXIT
   (cd "$catalog_checkout" && python3 -B scripts/normalize_catalog.py curation staging 1 1) > "$scratch/candidate.json"
   node tools/catalog-connection-proposals/generate.mjs "$scratch/candidate.json" "$publisher_commit" \
-    "$reviewed_pages_json" "$pages_commit" > "$scratch/setup.json"
-  cp "$scratch/setup.json" apps/cli/src/engine/signed-catalog/setup-proposals.generated.json
+    "$reviewed_pages_json" "$pages_commit" > "$scratch/setup.ts"
+  cp "$scratch/setup.ts" apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts
 )
 ```
 

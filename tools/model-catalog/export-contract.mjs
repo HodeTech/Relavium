@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { proposalData } from '../catalog-connection-proposals/module.mjs';
 
 const [output, ...rest] = process.argv.slice(2);
 if (output === undefined || rest.length !== 0) {
@@ -17,23 +18,26 @@ if (output === undefined || rest.length !== 0) {
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const outputDirectory = resolve(output);
 mkdirSync(outputDirectory);
-execFileSync('pnpm', ['--filter', '@relavium/shared', 'build'], {
-  cwd: repo,
-  stdio: ['ignore', 2, 2],
-});
+const shared = join(repo, 'packages/shared');
+const cli = join(repo, 'apps/cli');
 execFileSync(
-  'pnpm',
+  process.execPath,
+  [join(shared, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.build.json'],
+  {
+    cwd: shared,
+    stdio: ['ignore', 2, 2],
+  },
+);
+execFileSync(
+  process.execPath,
   [
-    '--filter',
-    'relavium',
-    'exec',
-    'tsup',
+    join(cli, 'node_modules/tsup/dist/cli-default.js'),
     '--config',
     '../../tools/model-catalog/contract.tsup.mjs',
     '--out-dir',
     outputDirectory,
   ],
-  { cwd: repo, stdio: ['ignore', 2, 2] },
+  { cwd: cli, stdio: ['ignore', 2, 2] },
 );
 
 const validator = 'catalog-contract-v1.mjs';
@@ -256,9 +260,9 @@ const directoryPath = join(outputDirectory, 'directory-seed.mjs');
 const { CATALOG_DIRECTORY_SEED } = await import(pathToFileURL(directoryPath).href);
 unlinkSync(directoryPath);
 const client = 'client-review-v1.json';
-const setup = JSON.parse(
+const setup = proposalData(
   readFileSync(
-    join(repo, 'apps/cli/src/engine/signed-catalog/setup-proposals.generated.json'),
+    join(repo, 'apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts'),
     'utf8',
   ),
 );

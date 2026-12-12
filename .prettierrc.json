@@ -5,11 +5,5 @@
   "printWidth": 100,
   "tabWidth": 2,
   "arrowParens": "always",
-  "endOfLine": "lf",
-  "overrides": [
-    {
-      "files": "apps/cli/src/engine/signed-catalog/setup-proposals.generated.json",
-      "options": { "parser": "json-stringify" }
-    }
-  ]
+  "endOfLine": "lf"
 }

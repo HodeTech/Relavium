@@ -24,7 +24,7 @@ three proposed fixes. Treat these as behavior to preserve.
 
 ### 1. A route label can disagree with the adapter
 
-[The packaged definitions](../../../../apps/cli/src/engine/signed-catalog/setup-proposals.generated.json)
+[The packaged definitions](../../../../apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts)
 name `responses` for **12 of 12 OpenAI models**, including the
 [starter](../../../../apps/cli/src/engine/providers.ts) `gpt-5.4-mini`.
 [projectPublishedBuiltInModels](../../../../apps/cli/src/engine/published-model-roster.ts)

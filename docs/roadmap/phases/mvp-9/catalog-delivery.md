@@ -16,7 +16,7 @@ personal rates, preferences and credentials stay local.
 
 The local publisher at `994643b` contains 20 provider definitions and 145
 model records. The reviewed Pages asset at `b38fcc4` and the CLI's
-[setup artifact](../../../../apps/cli/src/engine/signed-catalog/setup-proposals.generated.json)
+[setup artifact](../../../../apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts)
 have exactly the same 107 distinct provider, route and model tuples across
 19 providers. The other 38 are 36 OpenRouter, one Fireworks AI and one
 NVIDIA entry. Verify the selection rationale before widening coverage.
