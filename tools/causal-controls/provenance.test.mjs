@@ -297,8 +297,8 @@ test('secrets workload corrections retain independent complete-count and reader-
     // Seventeen interruption-disclosure and five denial-printer cases extend 143; MVP-4's chat `/permissions` cases and the chat-mode wiring take it to 171; MVP-8 step 3's /workflows case takes it to 172; MVP-8 step 5 and its follow-ups (the /agent, /agents, /import and /pricing entries and the typed-word rule) take it to 185; MVP-6's delegation, activity and authoring cases take it to 201.
     // PR #106 adds five provider-selection and restored-chat cases.
     // MVP-9 adds account changes during both teardown and construction of the replacement chat.
-    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 208],
-    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 208],
+    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 212],
+    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 212],
   ]) {
     const control = secretsControls.find((entry) => entry.id === id);
     assert.ok(control, `${id}: missing control`);

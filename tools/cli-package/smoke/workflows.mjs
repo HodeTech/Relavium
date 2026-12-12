@@ -55,6 +55,7 @@ export async function assertInstalledWorkflows(context) {
     );
     return result;
   };
+  checkpoint('model-preferences');
   // Assert both process channels and the exit together, with no keyring or network.
   const modelHome = join(root, 'model-preference-home');
   mkdirSync(modelHome);
@@ -71,11 +72,14 @@ export async function assertInstalledWorkflows(context) {
     ],
   ]) {
     const before = calls().length;
+    context.workflowCheckpoint?.(stage, undefined, 'invoke');
     const result = await invoke(cli(['models', ...args, '--json']), {
       cwd: modelHome,
       env: environment(modelHome),
     });
+    context.workflowCheckpoint?.(stage, result.code, 'exit');
     assertExit(result, exit);
+    context.workflowCheckpoint?.(stage, result.code, 'guard');
     assert.equal(result.stderr, '');
     assert.equal(result.stdout.trimEnd().split('\n').length, 1);
     const record = JSON.parse(result.stdout);

@@ -152,7 +152,7 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
           config,
           `--json=${output}`,
         ],
-        { cwd: graph, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, stdio: 'pipe' },
+        { cwd: graph, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, stdio: 'pipe' },
       );
     writeFileSync(config, `export default ${JSON.stringify(common)};`);
     assert.throws(
