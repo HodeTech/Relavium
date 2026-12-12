@@ -106,7 +106,10 @@ function assertEffectiveHeaders(capture: CapturedRequest, provider: BuiltInProvi
     expect(headers.has('authorization')).toBe(false);
   } else if (provider === 'gemini') {
     expect(headers.get('x-goog-api-key')).toBe(SYNTHETIC_PROVIDER_KEY);
-    expect(headers.get('x-goog-api-client')).toBeTruthy();
+    if (capture.request.method === 'GET') {
+      expect(capture.request.redirect).toBe('error');
+      expect(headers.has('x-goog-api-client')).toBe(false);
+    } else expect(headers.get('x-goog-api-client')).toBeTruthy();
   } else {
     expect(headers.get('authorization')).toBe(`Bearer ${SYNTHETIC_PROVIDER_KEY}`);
     expect(headers.get('accept')).toBe('application/json');
@@ -196,7 +199,7 @@ function defaultUrl(provider: BuiltInProviderId, operation: Operation, model: st
       return `https://api.anthropic.com/v1/${operation === 'listModels' ? 'models' : 'messages'}`;
     case 'gemini':
       return operation === 'listModels'
-        ? 'https://generativelanguage.googleapis.com/v1beta/models'
+        ? 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=500'
         : `https://generativelanguage.googleapis.com/v1beta/models/${model}:${operation === 'stream' ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
   }
 }

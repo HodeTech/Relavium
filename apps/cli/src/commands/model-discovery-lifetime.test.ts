@@ -209,8 +209,8 @@ describe('actual SDK discovery original-owner integration', () => {
         expect(close).not.toHaveBeenCalled();
         expect(f.registry.activeOwners).toBe(1);
         if (end === 'timeout') {
-          await vi.advanceTimersByTimeAsync(15_000);
-          expect(captured.out()).toContain('model list timed out after 15000ms');
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(captured.out()).toContain('model list timed out after 10000ms');
           expect(settled, 'MANAGEMENT_BOUNDED_REPORT_DOES_NOT_RETIRE_RAW_SDK').toBe(false);
           expect(client.sqlite.open).toBe(true);
           expect(close).not.toHaveBeenCalled();
@@ -269,7 +269,7 @@ describe('actual SDK discovery original-owner integration', () => {
         });
       try {
         await entered.promise;
-        await vi.advanceTimersByTimeAsync(15_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         expect(reported, 'PICKER_DISCOVERY_REPORT_REMAINS_BOUNDED').toBe(true);
         expect(settled, 'PICKER_DISCOVERY_TAIL_PRECEDES_DATABASE_CLOSE').toBe(false);
         expect(client.sqlite.open).toBe(true);
