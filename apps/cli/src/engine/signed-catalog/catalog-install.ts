@@ -18,7 +18,13 @@ import {
 
 import { previewProviderRoute } from '../../providers/route-preview.js';
 
-import { MAX_OFFLINE_BYTES, readBundle, type JsonRecord } from './catalog-bundle.js';
+import {
+  MAX_OFFLINE_BYTES,
+  digest,
+  positive,
+  readBundle,
+  type JsonRecord,
+} from './catalog-bundle.js';
 import {
   installedCatalogObjectStamp,
   readCatalogObject,
@@ -581,22 +587,48 @@ async function readCurrentObject(
   };
 }
 
-function recoveryState(
-  keys: KeyChain,
-  head: SignedCatalogHead,
-  latest: VerifiedCatalogManifest | undefined,
-) {
+function recoveryLimits(keys: KeyChain, accepted: Watermark | undefined) {
   const { epoch, minSequence } = keys.latest;
-  const accepted = latest?.identity;
   return {
     trustEpoch: epoch,
     minSequence,
     minimumImportSequence:
       accepted?.epoch === epoch ? Math.max(minSequence, accepted.sequence) : minSequence,
+  };
+}
+
+/** Diagnostics only. A newer reader already committed this receipt. Verify the retained
+ * key chain, but never reinterpret an incompatible manifest or grant it authority. */
+export function readIncompatibleCatalogReceipt(ctx: CatalogInstallContext) {
+  const snapshot = ctx.store.snapshot(ctx.policy.channel);
+  const { head, keys } = currentState(ctx, snapshot);
+  const accepted = storedWatermark(snapshot);
+  wireCheck(
+    accepted !== undefined && accepted.manifestSha256 === head.latestSha256,
+    'Missing accepted catalog receipt',
+  );
+  return {
+    ...recoveryLimits(keys, accepted),
+    acceptedEpoch: positive(accepted.epoch),
+    acceptedSequence: positive(accepted.sequence),
+    keySetVersion: keys.latest.version,
+    latestManifestSha256: digest(accepted.manifestSha256),
+    activeManifestSha256: head.activeSha256 === null ? null : digest(head.activeSha256),
+    pinnedManifestSha256: head.pinnedSha256 === null ? null : digest(head.pinnedSha256),
+    downloadPending: snapshot.latest?.installedAt === null,
+    withdrawals: knownWithdrawals(snapshot.withdrawals).length,
+  };
+}
+
+function recoveryState(
+  keys: KeyChain,
+  head: SignedCatalogHead,
+  latest: VerifiedCatalogManifest | undefined,
+) {
+  return {
+    ...recoveryLimits(keys, latest?.identity),
     downloadPending:
       latest !== undefined &&
-      latest.identity.epoch === epoch &&
-      latest.identity.sequence >= minSequence &&
       latest.identity.manifestSha256 !== head.activeSha256 &&
       manifestRetainsAuthority(latest, keys),
   };

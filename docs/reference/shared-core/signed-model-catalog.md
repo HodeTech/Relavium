@@ -381,6 +381,10 @@ minimum and the manifest watermark for this epoch. All signature, validity,
 digest and compatibility checks still apply. `admittedAt` records manifest
 acceptance and `installedAt` records the first complete installation.
 
+- After a downgrade an older reader can authenticate the local watermark
+  but be unable to use its manifest. Status shows the minimum import sequence
+  and retained pin as a partial report. Verification, execution and export
+  remain unavailable until a compatible generation is usable.
 - On `upgrade_required`, upgrade the CLI or use `catalog import <bundle>`
   with a compatible generation meeting the current minimum. When none
   remains eligible, upgrade before resuming affected work.

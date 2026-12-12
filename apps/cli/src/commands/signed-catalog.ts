@@ -32,6 +32,7 @@ import {
   installOfflineCatalog,
   pinInstalledCatalog,
   readCatalogRecovery,
+  readIncompatibleCatalogReceipt,
   readInstalledCatalog,
   type CatalogInstallContext,
 } from '../engine/signed-catalog/catalog-install.js';
@@ -228,12 +229,13 @@ async function useCatalog(
       return undefined;
     },
   );
+  // A first interrupted installation has a manifest receipt but no selected object.
   const status =
-    action !== 'status'
-      ? undefined
-      : view === undefined
-        ? readCatalogRecovery(local)
-        : { head: view.anchor, recovery: view.recovery, withdrawals: view.revocations.length };
+    view === undefined && (action === 'status' || action === 'verify')
+      ? readCatalogRecovery(local)
+      : action === 'status' && view !== undefined
+        ? { head: view.anchor, recovery: view.recovery, withdrawals: view.revocations.length }
+        : undefined;
   const head = status?.head;
   const recorded =
     head === undefined
@@ -359,22 +361,42 @@ export async function runCatalogOperation(
     return refuse(profile.channel, isGeneration ? 'invalid_generation' : 'invalid_file');
   if ((action === 'import' || action === 'export') && argument === undefined)
     return refuse(profile.channel, 'invalid_file');
-  const run = (db: Db) =>
-    useCatalog(
-      action,
-      {
-        directory: join(directory, 'catalog-objects'),
-        policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
-        store: createSignedCatalogStore(db),
-        now: Date.now,
-        uptimeMs: catalogUptimeMs,
-        signal,
-      },
-      profile,
-      argument,
-      access.cwd,
-      access.work,
-    );
+  const run = async (db: Db) => {
+    const local = {
+      directory: join(directory, 'catalog-objects'),
+      policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
+      store: createSignedCatalogStore(db),
+      now: Date.now,
+      uptimeMs: catalogUptimeMs,
+      signal,
+    };
+    try {
+      return await useCatalog(action, local, profile, argument, access.cwd, access.work);
+    } catch (error) {
+      // A rejected candidate has no receipt. Only local reads can diagnose an
+      // earlier acceptance by a different reader without admitting that data.
+      if (
+        signal.aborted ||
+        !(error instanceof CatalogUpgradeRequiredError) ||
+        action === 'update' ||
+        action === 'import'
+      )
+        throw error;
+      const receipt = readIncompatibleCatalogReceipt(local);
+      return {
+        ...refuse(profile.channel, 'upgrade_required', action === 'status', {
+          ...receipt,
+          verified: false,
+          incompatibleLocalManifest: true,
+        }),
+        message: [
+          `This home already accepted ${receipt.acceptedEpoch}/${receipt.acceptedSequence}. A local manifest requires a newer CLI.`,
+          `Trust epoch ${receipt.trustEpoch} · minimum import sequence ${receipt.minimumImportSequence}.`,
+          'Upgrade the CLI before using the signed catalog. An older generation cannot lower the accepted sequence.',
+        ].join('\n'),
+      };
+    }
+  };
   try {
     signal.throwIfAborted();
     if (access.db !== undefined) return await run(access.db);

@@ -63,10 +63,12 @@ revision into a scratch file. Compare each field and proof with the
 packaged artifact. Keep the [regeneration procedure](../../../runbooks/operate-the-model-catalog.md#regenerate-packaged-connection-proposals)
 as the authority for real changes.
 
-The publisher workflow `.github/workflows/catalog-checks.yml` pins the
+At the `994643b` baseline the publisher workflow pinned the
 `test/fixtures/runtime-contract-v1` manifest at SHA-256
 `37b9f98941a2ffa64f57f31030d316ae2b0724d97b47039508f8f13c5e778951`.
-The local staging candidate passed that build and the current
+The [joint implementation record](implementation-log.md#initial-integration)
+identifies the new pin, client revision and comparison results.
+The local staging candidate passed that baseline build and the
 [shared validator](../../../../packages/shared/src/signed-catalog.ts).
 For scale, the complete draft candidate occupied 147,358 expanded bytes
 and 22,322 gzip bytes on this host. This was an offline compatibility

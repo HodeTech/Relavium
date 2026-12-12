@@ -278,6 +278,55 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     });
   });
 
+  it.each(['installed', 'pending', 'first download'] as const)(
+    'reports the accepted watermark to a returning older reader after a newer %s manifest',
+    async (state) => {
+      const { bridge, next, reader, serve } = publication();
+      const old = reader('shared');
+      const newer = reader('shared', '0.3.0');
+      if (state !== 'first download') {
+        expect((await old.run('import', bridge.asset)).exit).toBe(0);
+        expect((await old.run('pin', digest(bridge))).exit).toBe(0);
+      }
+      if (state === 'installed') {
+        expect((await newer.run('import', next.asset)).exit).toBe(0);
+      } else {
+        serve(next, 'bundle');
+        expect((await newer.run('update')).exit).toBe(2);
+      }
+      for (const action of ['status', 'verify'] as const) {
+        const result = await old.run(action);
+        expect(result.exit).toBe(action === 'status' ? 0 : 2);
+        expect(result.record).toMatchObject({
+          status: action === 'status' ? 'partial' : 'refused',
+          reason: 'upgrade_required',
+          incompatibleLocalManifest: true,
+          verified: false,
+          trustEpoch: 1,
+          minSequence: 2,
+          minimumImportSequence: 3,
+          latestManifestSha256: digest(next),
+          acceptedEpoch: 1,
+          acceptedSequence: 3,
+          keySetVersion: 2,
+          pinnedManifestSha256: state === 'first download' ? null : digest(bridge),
+          downloadPending: state !== 'installed',
+        });
+        expect(result.message).toContain('already accepted 1/3');
+        expect(result.message).toContain('Upgrade');
+        expect(result.message).not.toMatch(/catalog status|catalog import|catalog unpin/u);
+      }
+      expect(() => old.inspect()).toThrow('Client upgrade required');
+      expect((await old.run('export', 'refused.json')).exit).toBe(2);
+      expect((await old.run('import', bridge.asset)).exit).toBe(2);
+      expect((await newer.run('status')).record).toMatchObject({
+        latestManifestSha256: digest(next),
+        minimumImportSequence: 3,
+        withdrawals: 1,
+      });
+    },
+  );
+
   it('does not export a generation that omits a known withdrawal', async () => {
     const { bridge, publisher, reader, serve } = publication();
     const old = reader('held');
