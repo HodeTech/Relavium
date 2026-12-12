@@ -408,7 +408,14 @@ export async function assertInstalledWorkflows(context) {
     );
     checkpoint('native-observations');
     const observed = calls().slice(nativeCallsBefore);
-    assert.equal(observed.filter((call) => call.operation === 'keyring.Entry').length, 3);
+    // One preflight plus resolution and a dispatch-time custody check on both sends.
+    const attempts = observed.filter((call) => call.operation === 'keyring.Entry');
+    assert.equal(attempts.length, 5);
+    for (const attempt of attempts)
+      assert.deepEqual(
+        [attempt.service, attempt.account, attempt.denied],
+        ['relavium', 'openai:default', true],
+      );
     assert.equal(
       observed.filter((call) => call.denied && call.operation !== 'keyring.Entry').length,
       0,

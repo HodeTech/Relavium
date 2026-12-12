@@ -81,10 +81,12 @@ aggregate. Each result has `id`, `passed`, and evidence or an error. Overall
   native stdout/stderr, partial mode records and actual cleanup observations in the
   private report; the public receipt still carries only the required case ID/pass.
 
-Chat's key resolver is keychain-first: exactly two synthetic `Entry` constructor
-attempts are recorded and refused before native API access. The budget run has one
-separately asserted synthetic preflight attempt. All other key/network attempts
-are forbidden. The native addon load-only process has no keyring substitute.
+Chat's key resolver checks the keychain first. Startup, resolution and dispatch
+make three denied synthetic `Entry` attempts before a fresh send. Resume checks
+the saved selection as well. The native workflow makes one preflight check
+and two checks per send. The budget run has a separate preflight check.
+Each constructor is refused before native API access. Other key and network
+attempts are forbidden. The native addon load-only process has no keyring substitute.
 
 The external `--import` preload uses Node's `module.register` API available in
 Node 22.0. It replaces only the keyring import and exact synthetic HTTP transport,
