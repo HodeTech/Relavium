@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { captureIo, OwnedTtyInput } from '../test-support.js';
 import {
@@ -150,8 +150,13 @@ describe('bounded terminal credential input', () => {
     await waitForPrompt(capture);
     input.push(Buffer.from('\x1b[200~synthetic-cancelled-prefix'));
     await setImmediate();
-    controller.abort();
-    await new Promise<void>((resolve) => setTimeout(resolve, 550));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(550);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(input.isRaw).toBe(true);
     expect(capture.out()).not.toContain('\x1b[?2004l');
     input.push(Buffer.from('synthetic-cancelled-tail\x1b[201~'));
