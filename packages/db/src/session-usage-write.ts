@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
+import { protectSelectionWrite, type settleSelectedAttempt } from './model-selection-store.js';
 import { agentSessions } from './schema.js';
 
 /** Fixed, content-free failures of the session coverage foundation (ADR-0104). */
@@ -89,6 +90,8 @@ export function withSessionUsageWrite<T>(
   db: Db,
   sessionIds: readonly string[],
   body: (tx: TxDb) => T,
+  selection?: number | typeof settleSelectedAttempt,
+  publishFresh?: (tx: TxDb) => void,
 ): T {
   if (db.$client.inTransaction) throw new SessionUsageError('transaction_active');
   const owners = [...new Set(sessionIds)];
@@ -96,9 +99,17 @@ export function withSessionUsageWrite<T>(
     return withBusyRetry(() =>
       db.transaction(
         (tx) => {
+          if (selection !== undefined && (owners.length !== 1 || owners[0] === undefined))
+            throw new SessionUsageError('receipt_invalid');
+          const close =
+            selection === undefined || owners[0] === undefined
+              ? undefined
+              : protectSelectionWrite(tx, owners[0], selection);
           for (const owner of owners) latchEntryTaint(tx, owner);
           const result = body(tx);
           for (const owner of owners) acknowledgeFinalRevision(tx, owner);
+          close?.();
+          publishFresh?.(tx);
           return result;
         },
         { behavior: 'immediate' },

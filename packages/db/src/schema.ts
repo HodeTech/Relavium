@@ -286,6 +286,7 @@ export const modelDiagnostics = sqliteTable(
     usage: jsonText('usage'),
   },
   (t) => [
+    index('idx_model_diagnostic_recent').on(t.startedAt, t.id),
     check(
       'model_diagnostic_completion',
       sql`(${t.status} = 'pending') = (${t.finishedAt} IS NULL)`,
@@ -1567,6 +1568,37 @@ export const sessionUsageCoverage = sqliteTable(
     check(
       'session_usage_coverage_unknown_check',
       sql`typeof(${t.unknownCalls}) = 'integer' and ${t.unknownCalls} between 0 and 9007199254740991`,
+    ),
+  ],
+);
+
+/** Selection identity copied at admission. Totals remain in the existing usage ledger. */
+export const sessionModelAttempts = sqliteTable(
+  'session_model_attempts',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    ordinal: integer('ordinal').notNull(),
+    producerId: text('producer_id').notNull(),
+    selectionRevision: integer('selection_revision').notNull(),
+    slot: integer('slot').notNull(),
+    deployment: jsonText('deployment').notNull(),
+    model: text('model').notNull(),
+    state: text('state', {
+      enum: ['pending', 'not_invoked', 'official_refusal', 'incomplete', 'complete'],
+    }).notNull(),
+    inputTokens: integer('input_tokens'),
+    outputTokens: integer('output_tokens'),
+    costMicrocents: integer('cost_microcents'),
+    priced: integer('priced', { mode: 'boolean' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.ordinal] }),
+    check(
+      'session_model_attempt_outcome',
+      sql`${t.state} in ('pending','not_invoked','official_refusal','incomplete','complete')
+      AND (${t.state} = 'complete') = (${t.inputTokens} IS NOT NULL AND ${t.outputTokens} IS NOT NULL AND ${t.priced} IS NOT NULL AND ${t.costMicrocents} IS NOT NULL)`,
     ),
   ],
 );

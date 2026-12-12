@@ -9,6 +9,7 @@ import type { Db, TxDb } from './client.js';
 import {
   agentSessions,
   sessionMessages,
+  sessionModelAttempts,
   localModelSelections as selections,
   projectChatModelDefaults,
 } from './schema.js';
@@ -151,11 +152,118 @@ function sameSnapshot(stored: string, agent: unknown): boolean {
   }
 }
 
+export function publishFreshSelection(
+  tx: TxDb,
+  sessionId: string,
+  snapshot: string | null | undefined,
+  input: Extract<LocalModelSelection, { scope: 'session' }>,
+) {
+  if (snapshot == null || !sameSnapshot(snapshot, input.agent))
+    throw new ModelSelectionError('invalid');
+  persist(tx, { scope: 'session', ownerId: sessionId }, 0, input);
+}
+
+export const settleSelectedAttempt = Symbol('settleSelectedAttempt');
+
+/** Open only within the caller's immediate transaction. Never expose an unlocked store.
+ * A live receipt may settle after a model switch. New sends and appends require the current revision.
+ */
+export function protectSelectionWrite(
+  tx: TxDb,
+  sessionId: string,
+  expected: number | typeof settleSelectedAttempt,
+) {
+  const owner = { scope: 'session', ownerId: sessionId } as const;
+  const current = read(tx, owner);
+  if (
+    current.selection?.scope !== 'session' ||
+    (expected !== settleSelectedAttempt &&
+      (typeof expected !== 'number' || current.revision !== expected))
+  )
+    throw new ModelSelectionError('stale');
+  const toggle = (writing: boolean) => {
+    if (
+      tx
+        .update(selections)
+        .set({ writing })
+        .where(
+          and(
+            key(owner),
+            eq(selections.revision, current.revision),
+            eq(selections.writing, !writing),
+          ),
+        )
+        .run().changes !== 1
+    )
+      throw new ModelSelectionError('stale');
+  };
+  toggle(true);
+  return () => {
+    const row = tx
+      .select({ snapshot: agentSessions.agentSnapshot })
+      .from(agentSessions)
+      .where(eq(agentSessions.id, sessionId))
+      .get();
+    if (row?.snapshot !== null) throw new ModelSelectionError('invalid');
+    toggle(false);
+  };
+}
+
+export function captureSessionAttempt(
+  tx: TxDb,
+  sessionId: string,
+  model: string,
+  producerId: string,
+  ordinal: number,
+  revision: number,
+  slot: number,
+) {
+  // The write barrier is already held. Take the slot from the persisted choice.
+  const row = tx
+    .select({ value: selections.value })
+    .from(selections)
+    .where(
+      and(
+        key({ scope: 'session', ownerId: sessionId }),
+        eq(selections.writing, true),
+        eq(selections.revision, revision),
+      ),
+    )
+    .get();
+  if (!row?.value || !Number.isSafeInteger(slot) || slot < 0)
+    throw new ModelSelectionError('invalid');
+  const selection = validate('session', JSON.parse(row.value));
+  const entry = selection.entries[slot];
+  if (entry === undefined || entry.model !== model) throw new ModelSelectionError('stale');
+  tx.insert(sessionModelAttempts)
+    .values({
+      sessionId,
+      ordinal,
+      producerId,
+      selectionRevision: revision,
+      slot,
+      model,
+      deployment: canonicalJson(entry.deployment),
+      state: 'pending',
+    })
+    .run();
+}
+
 /** Storage mechanism only. Product writers remain off until each consumer is qualified. */
 export function createModelSelectionStore(db: Db) {
   const transaction = <T>(operation: (tx: TxDb) => T) =>
     withOwnedSqlite(() => db.transaction(operation, { behavior: 'immediate' }));
   return {
+    recentAttempts: (sessionId: string) =>
+      withOwnedSqlite(() =>
+        db
+          .select()
+          .from(sessionModelAttempts)
+          .where(eq(sessionModelAttempts.sessionId, sessionId))
+          .orderBy(sql`${sessionModelAttempts.ordinal} DESC`)
+          .limit(50)
+          .all(),
+      ),
     read: (owner: Owner) => withOwnedSqlite(() => read(db, owner)),
     legacyToken: (sessionId: string) =>
       withOwnedSqlite(() => snapshotToken(db, legacySession(db, sessionId))),

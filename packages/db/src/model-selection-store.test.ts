@@ -1,3 +1,4 @@
+import { createSessionUsageStore } from './session-usage-store.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -145,6 +146,91 @@ it('preserves tombstone revisions, refuses unknown selection formats and blocks 
     expect(store.compareAndSet(key, 2, choice).revision).toBe(3);
     client.sqlite.exec(`UPDATE local_model_selections SET value='{"version":99}'`);
     expect(() => store.read(key)).toThrow(ModelSelectionError);
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('keeps immutable attempt attribution when a protected session changes before settlement', () => {
+  const client = createClient(':memory:');
+  try {
+    runMigrations(client.db);
+    const sessions = createSessionStore(client.db);
+    sessions.createSession(legacy);
+    const choices = createModelSelectionStore(client.db);
+    if (selection.scope !== 'session') throw new Error('Expected a session');
+    choices.adoptSession('history', choices.legacyToken('history'), selection);
+    const usage = createSessionUsageStore(client.db);
+    const pending = {
+      sessionId: 'history',
+      producerId: 'chat',
+      dispatchId: 'turn-1',
+      model: agent.model,
+      round: 0,
+      chainAttempt: 1,
+      selection: { revision: 1, slot: 0 },
+    };
+    expect(() => usage.beginInvocation({ ...pending, model: 'wrong' })).toThrow(
+      ModelSelectionError,
+    );
+    expect(() =>
+      usage.beginInvocation({ ...pending, selection: { revision: 1, slot: 1 } }),
+    ).toThrow(ModelSelectionError);
+    expect(choices.recentAttempts('history')).toEqual([]);
+    const receipt = usage.beginInvocation(pending);
+    expect(receipt.invocation.ordinal).toBe(1);
+    expect(choices.recentAttempts('history')).toMatchObject([{ state: 'pending' }]);
+    const next = LocalModelSelectionSchema.parse({ ...selection, toolAccess: 'authored' });
+    choices.compareAndSet(session, 1, next);
+    expect(() => usage.beginInvocation(pending)).toThrow(ModelSelectionError);
+    expect(() => sessions.reserveEffectTurnKey('history', 1)).toThrow(ModelSelectionError);
+    expect(sessions.reserveEffectTurnKey('history', 2)).toBe(1);
+    const turn = {
+      session: legacy,
+      messages: [
+        {
+          message: {
+            sessionId: 'history',
+            sequenceNumber: 0,
+            id: 'msg-1',
+            role: 'user' as const,
+            content: [{ type: 'text' as const, text: 'hello' }],
+            timestamp: ts,
+          },
+        },
+      ],
+    };
+    expect(() => sessions.writeTurn({ ...turn, selectionRevision: 1 })).toThrow(
+      ModelSelectionError,
+    );
+    sessions.writeTurn({ ...turn, selectionRevision: 2 });
+    expect(sessions.loadSession('history')?.agentSnapshot).toBeUndefined();
+    expect(() => sessions.updateSession(legacy)).toThrow();
+    const cost = {
+      usageReceipt: receipt,
+      sessionId: 'history',
+      id: 'cost',
+      model: agent.model,
+      ts: 5,
+      inputTokens: 5,
+      outputTokens: 2,
+      priced: true,
+      costMicrocents: 147,
+    };
+    expect(sessions.recordSessionCost(cost)).toBe(true);
+    expect(sessions.recordSessionCost(cost)).toBe(false);
+    expect(sessions.loadSession('history')?.totalCostMicrocents).toBe(591);
+    expect(choices.recentAttempts('history')).toMatchObject([
+      { state: 'complete', costMicrocents: 147, selectionRevision: 1, slot: 0 },
+    ]);
+    const rejected = usage.beginInvocation({ ...pending, selection: { slot: 0, revision: 2 } });
+    expect(usage.disposition(rejected, { kind: 'not_invoked', reason: 'credentials' })).toBe(true);
+    expect(choices.recentAttempts('history')[0]).toMatchObject({
+      state: 'not_invoked',
+      costMicrocents: null,
+      selectionRevision: 2,
+    });
+    expect(choices.read(session)).toMatchObject({ revision: 2, selection: next });
   } finally {
     client.sqlite.close();
   }
