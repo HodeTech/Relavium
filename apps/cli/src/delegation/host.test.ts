@@ -145,6 +145,7 @@ function rig(options?: {
   readonly cwd?: string;
   readonly maxCostMicrocents?: number;
   readonly parentCost?: number;
+  readonly childMaxTotalTokens?: number;
   readonly maxActive?: number;
   readonly maxDepth?: number;
   readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
@@ -172,6 +173,9 @@ function rig(options?: {
     parentDeployment: options?.parentDeployment,
     parentTools: ['read_file', 'list_directory', 'git_inspect', 'write_file'],
     parentMaxCostMicrocents: options?.maxCostMicrocents,
+    ...(options?.childMaxTotalTokens === undefined
+      ? {}
+      : { childMaxTotalTokens: options.childMaxTotalTokens }),
     ...(options?.maxActive === undefined ? {} : { maxActive: options.maxActive }),
     ...(options?.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }),
     ...(options?.onQuestion === undefined ? {} : { onQuestion: options.onQuestion }),
@@ -371,6 +375,36 @@ describe('the delegation host (2.6.N)', () => {
       if (nested === undefined) throw new Error('Child cannot delegate.');
       expect(await nested.delegateTask({ name: 'descendant', task: 'inspect' })).toMatchObject({
         status: 'accepted',
+      });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('charges summary tokens once before admitting a queued follow-up', async () => {
+    const { host, children } = rig({ childMaxTotalTokens: 50, hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+      if (launch.status !== 'accepted') throw new Error('launch refused');
+      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+      children[0]?.emit({
+        ...base('session:compacted', 'child-1'),
+        reason: 'pre-send',
+        tokensUsed: { input: 100, output: 100 },
+        tokensBefore: 500,
+        tokensAfter: 100,
+        keptMessageCount: 1,
+        summary: 'summary',
+      });
+      expect(
+        await host.control({ action: 'send', id: launch.worker.id, message: 'next' }),
+      ).toMatchObject({ status: 'ok' });
+      children[0]?.release();
+      await host.status([launch.worker.id], 1000);
+      expect(children[0]?.sent).toHaveLength(1);
+      expect(host.list()[0]).toMatchObject({
+        status: 'failed',
+        tokens: { input: 112, output: 105 },
       });
     } finally {
       await host.close();

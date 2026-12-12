@@ -53,7 +53,10 @@ describe('the delegated child-session factory', () => {
   it('builds a one-shot child with the host’s capabilities and no delegation of its own', async () => {
     const build = createDelegationSessionFactory({
       parentUsage: testLedger(),
-      buildSession: buildChatSession,
+      buildSession: (options) => {
+        expect(options.afterTurnCompaction).toBe(false);
+        return buildChatSession(options);
+      },
       cwd,
       projectConfigDir: undefined,
       homeDir: home,

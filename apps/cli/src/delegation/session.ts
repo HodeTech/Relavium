@@ -61,6 +61,9 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       requestContext: 'none',
       instructions: noInstructions,
       oneShot: true,
+      // A worker may never get a follow-up. Compact on demand before a real send,
+      // where an uncertain summary also stops that turn and its queue (ADR-0211).
+      afterTurnCompaction: false,
       agent,
       ...(child.modelDeployment === undefined ? {} : { modelDeployment: child.modelDeployment }),
       agentRef: undefined,

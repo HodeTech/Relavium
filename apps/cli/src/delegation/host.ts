@@ -1264,12 +1264,14 @@ export class DelegationHost {
           this.#tree.recordSpend(worker.costMicrocents - previous);
         }
         return;
+      case 'session:compacted':
       case 'session:turn_completed': {
-        worker.assistantEntry = undefined;
         worker.tokens = {
           input: worker.tokens.input + event.tokensUsed.input,
           output: worker.tokens.output + event.tokensUsed.output,
         };
+        if (event.type === 'session:compacted') return;
+        worker.assistantEntry = undefined;
         // A timeout or operator stop already settled the worker; a completion the cancellation raced with must not
         // turn a recorded failure or stop into a success.
         if (worker.status === 'failed' || worker.status === 'stopped') return;
