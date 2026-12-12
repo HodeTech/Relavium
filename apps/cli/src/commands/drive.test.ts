@@ -14,7 +14,7 @@ import { EXIT_CODES } from '../process/exit-codes.js';
 import { buildEngine } from '../engine/build-engine.js';
 import type { GatePrompter } from '../gate/prompter.js';
 import type { RunRenderer } from '../render/renderer.js';
-import { captureIo } from '../test-support.js';
+import { captureIo, GENERATIVE_IMAGE_CAPABILITY_FLAGS } from '../test-support.js';
 import { driveRun, isTerminalOutcome, outcomeToExitCode, shouldBreakOnPause } from './drive.js';
 
 // gate → out: a single approval gate, then completes. The in-memory host pauses at the fail-closed gate.
@@ -92,6 +92,82 @@ const prompterReturning = (value: GateDecision | null): GatePrompter => ({
 });
 
 describe('driveRun — interactive gate', () => {
+  it('withdraws the open gate without deciding it when the parallel status reader fails', async () => {
+    const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: drive-media-gate
+  agents:
+    - { id: painter, model: gen-model, provider: openai, system_prompt: paint }
+  nodes:
+    - { id: paint, type: agent, agent_ref: painter, prompt_template: draw, output_modalities: ['image'] }
+    - { id: gate, type: human_gate, gate_type: approval }
+    - { id: out, type: output }
+  edges:
+    - { from: paint, to: out }
+    - { from: gate, to: out }
+`);
+    const host = createInMemoryHost();
+    const generateMedia = vi.fn(() => Promise.resolve({ jobId: 'accepted', raw: {} }));
+    const pollMediaJob = vi.fn(() => Promise.reject(new Error('status unavailable')));
+    const engine = await buildEngine({
+      host,
+      resolveMediaSurface: () => 'generative',
+      providers: {
+        keyFor: () => 'fixture',
+        resolveProvider: () => ({
+          id: 'openai',
+          supports: GENERATIVE_IMAGE_CAPABILITY_FLAGS,
+          generate: () => Promise.reject(new Error('unexpected text request')),
+          stream: () => {
+            throw new Error('unexpected stream');
+          },
+          credentialCurrent: () => true,
+          generateMedia,
+          pollMediaJob,
+        }),
+      },
+    });
+    const handle = engine.start({ workflow });
+    const { renderer, events } = recordingRenderer();
+    const { io, err } = captureIo();
+    const lifetime = new WorkflowLifetime(
+      invocationFixture().invocation,
+      io,
+      () => () => undefined,
+    );
+    let card: AbortSignal | undefined;
+    const outcome = driveRun({
+      lifetime,
+      engine,
+      handle,
+      io,
+      makeRenderer: () => renderer,
+      gatePrompter: {
+        prompt: (_event, _budget, signal) => {
+          card = signal;
+          return new Promise((resolve) => signal?.addEventListener('abort', () => resolve(null)));
+        },
+      },
+    });
+    await vi.waitFor(() => {
+      expect(card?.aborted).toBe(false);
+      expect(events.at(-1)).toMatchObject({
+        type: 'run:paused',
+        pendingMediaJobNodeIds: ['paint'],
+      });
+    });
+    host.fireTimers();
+    expect(await outcome).toBe('paused');
+    await lifetime.finish();
+    expect(card?.aborted).toBe(true);
+    expect(err()).toContain('original media job');
+    expect(generateMedia).toHaveBeenCalledTimes(1);
+    expect(pollMediaJob).toHaveBeenCalledTimes(1);
+    expect(events.some((e) => e.type === 'human_gate:resumed' || e.type === 'run:cancelled')).toBe(
+      false,
+    );
+  });
+
   it('resolves a gate inline (approve) — suspends the TUI, prompts, resumes the engine, drives to completion', async () => {
     const { engine, handle } = await startGatedRun();
     const { renderer, events } = recordingRenderer();
@@ -601,7 +677,7 @@ describe('shouldBreakOnPause', () => {
     ...over,
   });
 
-  it('always breaks with no prompter (CI / --json / no-TTY → exit 3)', () => {
+  it('breaks for a gate alone with no prompter (CI / --json / no-TTY → exit 3)', () => {
     expect(shouldBreakOnPause(pause(), false, new Set())).toBe(true);
   });
 
@@ -613,9 +689,12 @@ describe('shouldBreakOnPause', () => {
     expect(shouldBreakOnPause(pause({ gateIds: ['g1', 'g2'] }), true, new Set(['g1']))).toBe(true);
   });
 
-  it('breaks on a media-job park even when every gate was handled', () => {
+  it.each([true, false])('keeps polling a live job (prompter: %s)', (hasPrompter) => {
     const event = pause({ pendingGateCount: 0, gateIds: [], pendingMediaJobNodeIds: ['m'] });
-    expect(shouldBreakOnPause(event, true, new Set())).toBe(true);
+    expect(shouldBreakOnPause(event, hasPrompter, new Set())).toBe(false);
+    const mixed = pause({ pendingMediaJobNodeIds: ['m'] });
+    expect(shouldBreakOnPause(mixed, hasPrompter, new Set())).toBe(false);
+    expect(shouldBreakOnPause(mixed, hasPrompter, new Set(['g1']))).toBe(false);
   });
 });
 

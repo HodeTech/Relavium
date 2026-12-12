@@ -940,6 +940,7 @@ export class RunHost {
     const { engine, handle, runId } = acquired;
     /** A resume leg refused the run because another process holds it: already the disposition, whatever follows. */
     let takenOver = false;
+    let mediaHold = false;
     try {
       const outcome: RunOutcome | undefined = await driveRun({
         lifetime,
@@ -953,8 +954,11 @@ export class RunHost {
           leg.renderer = renderer;
           return renderer;
         },
-        // A pause hands off: with no prompter the drive departs at the pause (`shouldBreakOnPause`).
+        // Hand off an unanswered gate once live media polling ends.
         makeGatePrompter: () => undefined,
+        onMediaHold: () => {
+          mediaHold = true;
+        },
         io,
         json: false,
       });
@@ -964,6 +968,7 @@ export class RunHost {
       // Read off the HANDLE, after the departure; never from a subscription or the last event.
       const facts = {
         outcome,
+        mediaHold,
         durability: handle.durability(),
         terminalError: handle.terminalError(),
         departure,

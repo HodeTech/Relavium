@@ -95,6 +95,8 @@ export interface DriveRunDeps {
   readonly gatePrompter?: GatePrompter | undefined;
   /** Construct input adapters inside the same ownership boundary as the renderer. */
   readonly makeGatePrompter?: () => GatePrompter | undefined;
+  /** A detached media leg needs account review before a gate can be answered. */
+  readonly onMediaHold?: () => void;
   readonly io: CliIo;
   /** Local diagnostics use NDJSON stderr when the command selected --json. */
   readonly json?: boolean;
@@ -188,6 +190,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
   const mayPrompt = (): boolean =>
     !lifetime.stopped &&
     !terminal.sealed &&
+    !streamEnded &&
     !cancelRequested &&
     !inlineRefused &&
     !inlineTerminating &&
@@ -207,7 +210,10 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
         resolve();
       }
     });
-  const diagnostic = (code: 'cleanup_pending' | 'cleanup_failed', message: string): void => {
+  const diagnostic = (
+    code: 'cleanup_pending' | 'cleanup_failed' | 'media_status_unavailable',
+    message: string,
+  ): void => {
     try {
       io.writeErr(
         deps.json === true
@@ -381,6 +387,9 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
       void beginDeparture();
     } finally {
       streamEnded = true;
+      // A failed status read can close a mixed gate/media leg without a terminal event.
+      // Release its card before it can supply a decision to the retired owner.
+      activePrompt?.abort();
       void beginDeparture();
       publishHealth();
       wake();
@@ -521,12 +530,18 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
           await joined(primary);
           publishHealth();
           if (!primaryDone) return await retainUnacknowledged();
-          // A status-only resume can finish its last accepted job without a
-          // second pause event. Its detached leg leaves interrupted work parked.
-          if (claim.kind === 'detached' && outcome === undefined) {
+          // A failed live read leaves the original media pause in place. A status-only
+          // recovery can also detach after the last job without publishing a new pause.
+          if (
+            claim.kind === 'detached' &&
+            !dispatchBlocked &&
+            (outcome === undefined || (pause?.pendingMediaJobNodeIds?.length ?? 0) > 0)
+          ) {
             outcome = 'paused';
-            io.writeErr(
-              'The run remains paused. Check access to the original media job and review provider usage before starting a new run.\n',
+            deps.onMediaHold?.();
+            diagnostic(
+              'media_status_unavailable',
+              'The run remains paused. Check access to the original media job and review provider usage before starting a new run.',
             );
           }
           safe = true;
@@ -739,22 +754,21 @@ async function resolveGateInline(
 }
 
 /**
- * Whether an aggregate `run:paused` should stop the loop (→ gate-paused exit `3`). With no prompter (CI /
- * `--json` / no-TTY) it always stops. With a prompter, every human gate was already resolved inline by the
- * time its aggregate pause arrives (events are delivered in `sequenceNumber` order), so the pause is
- * informational — UNLESS it carries a gate we never handled or a media-job park, neither resolvable inline.
+ * Keep the live reader of an accepted media job until core finishes polling (ADR-0211).
+ * Departing at this checkpoint would discard the only proof of the original account.
+ * A remaining gate gets a fresh pause after the last job settles. If the reader loses
+ * authority, core closes this leg's stream and leaves the job parked.
  */
 export function shouldBreakOnPause(
   event: RunPausedEvent,
   hasPrompter: boolean,
   handledGates: ReadonlySet<string>,
 ): boolean {
+  if ((event.pendingMediaJobNodeIds?.length ?? 0) > 0) return false;
   if (!hasPrompter) {
     return true;
   }
-  const mediaPark = (event.pendingMediaJobNodeIds?.length ?? 0) > 0;
-  const unhandledGate = event.gateIds.some((gateId) => !handledGates.has(gateId));
-  return mediaPark || unhandledGate;
+  return event.gateIds.some((gateId) => !handledGates.has(gateId));
 }
 
 /**

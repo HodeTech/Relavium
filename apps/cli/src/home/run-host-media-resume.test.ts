@@ -39,7 +39,7 @@ import {
 } from '@relavium/db';
 import type { LlmProvider, MediaJobStatus } from '@relavium/llm';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
-import type { RunEvent } from '@relavium/shared';
+import { MEDIA_JOB_POLL_DEFAULTS, type RunEvent } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildEngine, type BuildEngineOptions } from '../engine/build-engine.js';
@@ -65,7 +65,7 @@ import {
 
 /** The one named bound of every wait in this file: a wait that needs it is a defect, not a slow machine. */
 const WAIT_MS = 30_000;
-/** A resumed job is first polled `pollInitialMs` (5 s) after it is re-attached, on the engine's own clock: the one real wait of this file. */
+/** Allow a slow host time to finish the resume and its cleanup. */
 const RESUMED_LEG_MS = 20_000;
 
 let root: string;
@@ -239,21 +239,29 @@ interface JobProvider {
 }
 
 /**
- * `generateMedia` accepts a job (`job-1`, then `job-2`, …); `pollMediaJob` answers `script`, in order, repeating the last, or, with
- * `answer`, what it says for the job id asked about.
+ * For the resume tests the account changes after each submission. The live reader then loses
+ * authority, but this fixture can independently bind the original job for recovery. A live
+ * connection has no recovery hook, like the CLI. Only its original reader can finish the job.
  */
 function jobProvider(
   script: readonly MediaJobStatus[],
-  answer?: (jobId: string) => MediaJobStatus,
+  connection: 'live' | 'interrupted' = 'interrupted',
 ): JobProvider {
   let generated = 0;
   const polled: string[] = [];
+  const accounts = new WeakMap<object, number>();
   const provider: LlmProvider = {
     id: 'openai',
     supports: GENERATIVE_IMAGE_CAPABILITY_FLAGS,
     generate: () => Promise.reject(new Error('generate must not run for a generative node')),
     stream: (): AsyncIterable<never> => {
       throw new Error('stream must not run for a generative node');
+    },
+    credentialCurrent: (_, lifetime) => {
+      if (lifetime === undefined || connection === 'live') return true;
+      const account = accounts.get(lifetime) ?? generated;
+      accounts.set(lifetime, account);
+      return account === generated;
     },
     generateMedia: () => {
       generated += 1;
@@ -262,8 +270,7 @@ function jobProvider(
     pollMediaJob: (jobId) => {
       polled.push(jobId);
       return Promise.resolve(
-        answer?.(jobId) ??
-          script[Math.min(polled.length - 1, script.length - 1)] ?? { state: 'pending' },
+        script[Math.min(polled.length - 1, script.length - 1)] ?? { state: 'pending' },
       );
     },
   };
@@ -271,17 +278,23 @@ function jobProvider(
     providers: {
       resolveProvider: () => provider,
       keyFor: () => 'sk-test',
-      bindMediaJobStatus: (_, job) => {
-        if (
-          job.provider !== provider.id ||
-          job.model !== 'gen-model' ||
-          !Array.from({ length: generated }, (_, i) => 'job-' + String(i + 1)).includes(job.jobId)
-        )
-          return undefined;
-        return (signal) =>
-          provider.pollMediaJob?.(job.jobId, 'sk-test', signal) ??
-          Promise.reject(new Error('no original status reader'));
-      },
+      ...(connection === 'live'
+        ? {}
+        : {
+            bindMediaJobStatus: (_, job) => {
+              if (
+                job.provider !== provider.id ||
+                job.model !== 'gen-model' ||
+                !Array.from({ length: generated }, (_, i) => 'job-' + String(i + 1)).includes(
+                  job.jobId,
+                )
+              )
+                return undefined;
+              return (signal) =>
+                provider.pollMediaJob?.(job.jobId, 'sk-test', signal) ??
+                Promise.reject(new Error('no original status reader'));
+            },
+          }),
     },
     generated: () => generated,
     polled: () => polled,
@@ -316,12 +329,28 @@ function rig(provider: JobProvider, over: Partial<RunHostOptions> = {}): Rig {
     db: client.db,
     homeDir: operatorHome,
     providers: provider.providers,
-    buildEngine: (options?: BuildEngineOptions) => {
-      builds();
-      return buildEngine(options);
-    },
     sweepMedia: vi.fn(() => Promise.resolve(undefined)),
     ...over,
+    buildEngine: (options?: BuildEngineOptions) => {
+      builds();
+      const build = over.buildEngine ?? buildEngine;
+      const owner = options?.host;
+      if (owner === undefined) return build(options);
+      // Shorten only the first two polling intervals. Keep lease and invocation deadlines real.
+      const { pollInitialMs } = MEDIA_JOB_POLL_DEFAULTS;
+      return build({
+        ...options,
+        host: {
+          ...owner,
+          setTimer: (ms, onFire, kind) =>
+            owner.setTimer(
+              kind !== 'liveness' && (ms === pollInitialMs || ms === pollInitialMs * 2) ? 0 : ms,
+              onFire,
+              kind,
+            ),
+        },
+      });
+    },
   });
   return { host, builds, registry: f.registry };
 }
@@ -402,6 +431,71 @@ async function holdLeaseElsewhere(runId: string, ownerId: string): Promise<void>
 // 1. The parked job is re-attached.
 // ---------------------------------------------------------------------------------------------------------------------
 
+describe('a live run owns its original media status reader until polling ends', () => {
+  it('holds a parallel gate when the account changes and no original reader can reattach', async () => {
+    const provider = jobProvider([DONE]);
+    const { resolveProvider, keyFor } = provider.providers;
+    const r = rig(provider, { providers: { resolveProvider, keyFor } });
+    const end = await started(
+      r.host.start({
+        workflow: writeWorkflow('mixed-changed.relavium.yaml', GATE_AND_MEDIA),
+        rawInputs: {},
+      }),
+    );
+    expect(end.terminal.disposition).toBe('paused');
+    expect(end.terminal.headline).toContain('paused for media review');
+    expect(end.terminal.remedy).toContain('original provider account');
+    const runId = end.runId;
+    const before = eventsOf(runId);
+    const refused = await r.host.resume({ runId, kind: 'human', decision: approvalDecision() });
+    expect(refused.kind).toBe('refused');
+    expect(refused.kind === 'refused' && refused.message).toContain('original provider account');
+    expect(eventsOf(runId)).toEqual(before);
+    expect(provider.generated()).toBe(1);
+    expect(provider.polled()).toEqual([]);
+    expect(r.registry.activeOwners).toBe(0);
+  });
+
+  it('keeps polling a pending job to completion without a historical reader', async () => {
+    const provider = jobProvider([{ state: 'pending' }, DONE], 'live');
+    const r = rig(provider);
+    const end = await started(
+      r.host.start({
+        workflow: writeWorkflow('live.relavium.yaml', MEDIA_ONLY),
+        rawInputs: {},
+      }),
+    );
+    expect(end.terminal.disposition).toBe('completed');
+    expect(provider.generated()).toBe(1);
+    expect(provider.polled()).toEqual(['job-1', 'job-1']);
+    const events = eventsOf(end.runId);
+    expect(events.filter((e) => e.type === 'media_job:submitted')).toHaveLength(1);
+    // cost:updated is live. The durable terminal counts this unpriced fixture once.
+    expect(events.at(-1)).toMatchObject({ type: 'run:completed', cumulativeUnpricedCalls: 1 });
+    expect(r.registry.activeOwners).toBe(0);
+  });
+
+  it('finishes the job before handing a parallel gate to a new owner', async () => {
+    const provider = jobProvider([DONE], 'live');
+    const r = rig(provider);
+    const runId = await park(r, GATE_AND_MEDIA, 'mixed-live.relavium.yaml');
+    expect(provider.generated()).toBe(1);
+    expect(provider.polled()).toEqual(['job-1']);
+    const pauses = eventsOf(runId).filter((e) => e.type === 'run:paused');
+    expect(pauses[0]?.pendingMediaJobNodeIds).toEqual(['paint']);
+    expect(pauses.at(-1)?.pendingMediaJobNodeIds).toBeUndefined();
+    expect(pauses.at(-1)?.pendingGateCount).toBe(1);
+    expect(createRunHistoryReader(client.db).loadRunLeases([runId]).size).toBe(0);
+    const end = await started(
+      r.host.resume({ runId, kind: 'human', decision: approvalDecision() }),
+    );
+    expect(end.terminal.disposition).toBe('completed');
+    expect(provider.generated()).toBe(1);
+    expect(provider.polled()).toEqual(['job-1']);
+    expect(r.registry.activeOwners).toBe(0);
+  });
+});
+
 describe('a run parked on a media job alone is continued with no decision', () => {
   it(
     'keeps a mixed unmarked job parked without looking up today’s provider or key',
@@ -480,7 +574,7 @@ describe('a run parked on a media job alone is continued with no decision', () =
       const runId = await park(r, MEDIA_ONLY, 'media-only.relavium.yaml');
       expectMediaOnlyPark(runId);
       expect(provider.generated(), 'the park submitted the job once').toBe(1);
-      expect(provider.polled(), 'the park left before it polled').toEqual([]);
+      expect(provider.polled(), 'a changed account prevented the live poll').toEqual([]);
       const submitted = eventsOf(runId).filter((event) => event.type === 'media_job:submitted');
       expect(submitted).toHaveLength(1);
 
@@ -614,21 +708,7 @@ describe('no microtask position of a cancel can cancel a run parked on a media j
       let armed = false;
       const r = rig(provider, {
         buildEngine: async (options?: BuildEngineOptions) => {
-          const host = options?.host;
-          // The re-attached job is first polled `pollInitialMs` (5 s) later on the engine's own timer: a sweep of seventeen legs cannot
-          // wait that out, so the continue's engine polls at once. Only a `work` timer (the poll) is shortened, the lease heartbeat is not.
-          const engine = await buildEngine(
-            !armed || host === undefined
-              ? options
-              : {
-                  ...options,
-                  host: {
-                    ...host,
-                    setTimer: (ms, onFire, kind) =>
-                      host.setTimer(kind === 'liveness' ? ms : 0, onFire, kind),
-                  },
-                },
-          );
+          const engine = await buildEngine(options);
           if (armed) {
             let chain: Promise<void> = Promise.resolve();
             for (let step = 0; step < depth; step += 1) chain = chain.then(() => undefined);
@@ -1022,10 +1102,8 @@ describe('a continued leg that parks again on a second job', () => {
   it(
     'hands the lease back at the second park, as the first leg did, ends paused, and leaves the run continuable',
     async () => {
-      // `job-1` is done at its first poll; `job-2` (the second node's) is never polled, because the leg departs at the second pause.
-      const provider = jobProvider([], (jobId) =>
-        jobId === 'job-1' ? DONE : { state: 'pending' },
-      );
+      // The original reader recovers job-1. The account changes again after job-2 is submitted.
+      const provider = jobProvider([DONE]);
       const r = rig(provider);
       const runId = await park(r, TWO_JOBS, 'twice.relavium.yaml');
       expect(provider.generated(), 'the first leg submitted the first job').toBe(1);
