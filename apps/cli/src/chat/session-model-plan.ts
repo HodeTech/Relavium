@@ -7,6 +7,7 @@ import {
   type ModelPlanEntry,
 } from '@relavium/shared';
 import type { ModelPlanResolver } from '@relavium/core';
+import { retainModelPlans } from '../engine/model-plan.js';
 import {
   bindSessionModelDeployment,
   unavailableProviderConnection,
@@ -20,9 +21,11 @@ export function bindSessionDestinations(
   agent: Agent,
   destinations: NonNullable<SessionContext['fallbackDestinations']>,
   primary: SessionContext['modelDeployment'],
+  owner: string,
 ): ProviderResolver {
   const bound = bindSessionModelDeployment(resolver, primary);
-  if (!agent.fallback_chain?.length && destinations.length === 0) return bound;
+  if (!agent.fallback_chain?.length && destinations.length === 0 && !resolver.resolveModelEntry)
+    return bound;
   const entries = modelPlanEntries(agent, DEFAULT_PRIMARY_MAX_ATTEMPTS);
   let next = 0;
   const slots = entries.map(({ index, provider }) => {
@@ -36,25 +39,22 @@ export function bindSessionDestinations(
       return undefined;
     return destinations[next++];
   });
-  function resolve(entry: ModelPlanEntry, request?: Parameters<ModelPlanResolver>[0]) {
+  function resolve(entry: ModelPlanEntry, request: Parameters<ModelPlanResolver>[0]) {
     const resolveTarget = (target?: SessionContext['modelDeployment']) => {
-      if (resolver.resolveModelEntry !== undefined && request !== undefined)
-        return resolver.resolveModelEntry(request);
+      if (resolver.resolveModelEntry !== undefined)
+        return resolver.resolveModelEntry(
+          target === undefined ? request : { ...request, selected: target },
+        );
       return target === undefined
         ? resolver.resolveProvider(entry.provider, entry.model)
         : resolver.resolveProvider(entry.provider, entry.model, target);
     };
     const { provider, model, index } = entry;
-    const requested = entries[index];
-    if (
-      !requested ||
-      requested.provider !== provider ||
-      requested.model !== model ||
-      requested.maxAttempts !== entry.maxAttempts ||
-      (index > 0 && next !== destinations.length)
-    )
-      return undefined;
-    if (index === 0) return resolveTarget(primary);
+    if (index === 0) {
+      if (primary !== undefined && (primary.provider !== provider || primary.model !== model))
+        return undefined;
+      return resolveTarget(primary);
+    }
     const target = slots[index];
     if (!isBuiltInLlmProviderId(provider)) {
       if (
@@ -78,23 +78,25 @@ export function bindSessionDestinations(
   }
   const resolveModelEntry: ModelPlanResolver = (request) => {
     if (request.operation !== undefined) {
-      if (resolver.resolveModelEntry !== undefined) return resolver.resolveModelEntry(request);
       const { provider, model } = request.entry;
       if (request.operation !== 'auxiliary' || provider !== agent.provider) return undefined;
+      if (bound.resolveModelEntry !== undefined) return bound.resolveModelEntry(request);
       return bound.resolveProvider(provider, model);
     }
-    return request.entries.length === entries.length ? resolve(request.entry, request) : undefined;
+    if (next !== destinations.length && (request.entry.index > 0 || entries.length === 1))
+      return undefined;
+    return resolve(request.entry, request);
   };
+  const retained = retainModelPlans({ ...bound, resolveModelEntry }, { owner, entries });
   return {
-    ...bound,
-    resolveModelEntry,
+    ...retained,
     resolveProvider: (provider, model, selected) => {
       const entry = entries.find(
         (candidate) => candidate.provider === provider && candidate.model === model,
       );
       return entry === undefined
         ? bound.resolveProvider(provider, model, selected)
-        : resolve(entry);
+        : retained.resolveModelEntry?.({ owner, entries, entry });
     },
   };
 }

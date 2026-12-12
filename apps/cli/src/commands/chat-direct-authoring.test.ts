@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import * as preflight from '../authoring/preflight.js';
 import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
-import { scriptedProvider, stop, textTurn } from '../chat/test-support.js';
+import { offlineResolution, scriptedProvider, stop, textTurn } from '../chat/test-support.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { parseReportLine } from '../popups/report-port.js';
 import { reportRig } from '../popups/report.test-support.js';
@@ -135,7 +135,7 @@ async function chat(
       global: { cwd, json, color: false, configPath: undefined, verbosity: 'normal' },
       providers: {
         ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
-        resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
+        ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
         keyFor: () => 'test-key',
       },
       openSessionStore: () => ({

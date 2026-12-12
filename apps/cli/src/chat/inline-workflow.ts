@@ -19,6 +19,7 @@ import { withAuthoringFacts } from '../authoring/preflight.js';
 import { buildEngine } from '../engine/build-engine.js';
 import { createCliHost } from '../engine/host.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
+import { retainModelPlans } from '../engine/model-plan.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { sanitizeUntrusted } from '../render/sanitize.js';
 
@@ -273,7 +274,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   let engine: Awaited<ReturnType<typeof buildEngine>>;
   try {
     engine = await buildEngine({
-      providers: input.providers,
+      providers: retainModelPlans(input.providers),
       host: createCliHost(new InlineUsageRunStore(input.onUsagePending)),
       toolProfile: 'chat-read-only',
       toolEnv: {

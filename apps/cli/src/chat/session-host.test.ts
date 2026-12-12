@@ -84,6 +84,7 @@ import {
 } from './session-host.js';
 import {
   collectSubscribedSessionEvents,
+  offlineResolution,
   scriptedProvider,
   scriptedResolver,
   stop,
@@ -4325,10 +4326,11 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     const providers: ProviderResolver = {
       ...native,
       hasKey,
-      resolveProvider: (id, model) =>
+      ...offlineResolution((id, model) =>
         id === 'anthropic'
           ? fallback.providers.resolveProvider(id, model)
           : native.resolveProvider(id, model),
+      ),
       keyFor: (id) => {
         if (id !== 'anthropic') throw new Error('Unexpected key');
         return 'fixture';

@@ -39,7 +39,7 @@ import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
 import type { RunEvent } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { offlineResolution, scriptedResolver, textTurn } from '../chat/test-support.js';
 import { PrivateRunSourceStore } from '../authoring/private-run-source.js';
 import type { PrivateDraftReceipt } from '../authoring/private-drafts.js';
 import * as preflight from '../authoring/preflight.js';
@@ -882,11 +882,15 @@ describe('host-issued private text source admission', () => {
       },
     };
     const requests: LlmRequest[] = [];
+    const scripted = scriptedResolver(
+      [textTurn('Improve the documentation.')],
+      'anthropic',
+      (request) => requests.push(request),
+    );
     const providers = {
       ...createProviderResolver({}),
-      ...scriptedResolver([textTurn('Improve the documentation.')], 'anthropic', (request) =>
-        requests.push(request),
-      ),
+      ...scripted,
+      ...offlineResolution(scripted.resolveProvider),
     };
     const launchPolicy = { allowed: true, workspace: root };
     const store = new PrivateRunSourceStore({

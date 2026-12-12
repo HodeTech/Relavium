@@ -36,6 +36,7 @@ it('resolves repeated legacy pairs by occurrence, including a repeat of the prim
     agent,
     backups,
     deployment('a'),
+    'test',
   );
   for (const entry of entries) bound.resolveModelEntry?.({ owner: 'test', entry, entries });
   expect(observed).toEqual(['a', 'b', 'c']);
@@ -51,9 +52,10 @@ it('preserves installed occurrence refusals through the legacy destination wrapp
     agent,
     backups,
     deployment('a'),
+    'test',
   );
-  expect(unavailableSessionEntry(agent, bound, 'session')).toMatchObject(pair);
-  for (const entry of entries) bound.resolveModelEntry?.({ owner: 'session', entry, entries });
+  expect(unavailableSessionEntry(agent, bound, 'test')).toMatchObject(pair);
+  for (const entry of entries) bound.resolveModelEntry?.({ owner: 'test', entry, entries });
   expect(ordered).toHaveBeenCalledTimes(4);
   expect(legacy).not.toHaveBeenCalled();
 });
@@ -71,7 +73,65 @@ it('does not shift a legacy binding past a missing destination', () => {
     agent,
     backups.slice(1),
     deployment('a'),
+    'test',
   );
   for (const entry of entries.slice(1))
     expect(bound.resolveModelEntry?.({ owner: 'test', entry, entries })).toBeUndefined();
+});
+
+it('rejects owner, sibling and budget drift before consulting a grant or a credential', () => {
+  const ordered = vi.fn(() => undefined);
+  const legacy = vi.fn(() => undefined);
+  const bound = bindSessionDestinations(
+    { keyFor: () => '', resolveProvider: legacy, resolveModelEntry: ordered },
+    agent,
+    backups,
+    deployment('a'),
+    'test',
+  );
+  const entry = entries[0];
+  const request = { owner: 'test', entry, entries };
+  bound.resolveModelEntry?.({ ...request, owner: 'different' });
+  for (const change of [{ model: 'other' }, { maxAttempts: 99 }, { provider: 'other' }]) {
+    bound.resolveModelEntry?.({
+      ...request,
+      entries: entries.map((item) => (item.index === 2 ? { ...item, ...change } : item)),
+    });
+  }
+  bound.resolveModelEntry?.({ ...request, selected: deployment('c') });
+  expect(ordered).not.toHaveBeenCalled();
+  expect(legacy).not.toHaveBeenCalled();
+});
+
+it('uses the primary for a matching auxiliary request and resolves a different model independently', () => {
+  const targets: unknown[] = [];
+  const bound = bindSessionDestinations(
+    {
+      keyFor: () => '',
+      resolveProvider: () => {
+        throw new Error('unexpected legacy lookup');
+      },
+      resolveModelEntry: ({ entry, selected }) => {
+        targets.push([entry.model, selected?.route]);
+        return undefined;
+      },
+    },
+    agent,
+    backups,
+    deployment('a'),
+    'test',
+  );
+  for (const model of [pair.model, 'reviewer']) {
+    const single = modelPlanEntries({ ...pair, model }, 1);
+    bound.resolveModelEntry?.({
+      owner: 'test',
+      operation: 'auxiliary',
+      entry: single[0],
+      entries: single,
+    });
+  }
+  expect(targets).toEqual([
+    [pair.model, 'a'],
+    ['reviewer', undefined],
+  ]);
 });

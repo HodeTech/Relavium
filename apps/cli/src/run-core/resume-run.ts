@@ -63,6 +63,7 @@ import {
   type StdioConsentGate,
   type WorkflowMcpRuntime,
 } from '../engine/mcp-servers.js';
+import { retainModelPlans } from '../engine/model-plan.js';
 import { buildMediaEngineWiring, type MediaEngineWiring } from '../engine/media-wiring.js';
 import { readBudgetPricingOverlay, readUserPricingOverlay } from '../engine/pricing-overlay.js';
 import {
@@ -401,7 +402,9 @@ export async function resumeRun(
   // (it polls the job's provider and runs what follows), so it resolves exactly what a gate answer resolves.
   const keys = rejectsBudget ? undefined : deps.resolveKeys?.(db);
   lifetime.checkpoint();
-  const resolver = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  const resolver = retainModelPlans(
+    deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env),
+  );
   const unavailable = rejectsBudget
     ? undefined
     : unavailableWorkflowProviderConnections(workflow, resolver);

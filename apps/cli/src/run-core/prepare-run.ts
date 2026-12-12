@@ -58,6 +58,7 @@ import {
   surfaceMcpSkipped,
   workflowDeclaresMcp,
 } from '../engine/mcp-servers.js';
+import { retainModelPlans } from '../engine/model-plan.js';
 import { buildMediaEngineWiring } from '../engine/media-wiring.js';
 import { readUserPricingOverlay } from '../engine/pricing-overlay.js';
 import {
@@ -600,7 +601,9 @@ export async function prepareRun(
   const keys = privateSource === undefined ? deps.resolveKeys?.() : undefined;
   lifetime.checkpoint();
   // Preserve injected precedence, sharing the admitted run's resolver with provider preflight.
-  const resolver = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  const resolver = retainModelPlans(
+    deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env),
+  );
   const advisories = checkAuthoredWorkflow(
     def,
     homeDir,

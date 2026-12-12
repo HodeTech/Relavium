@@ -31,6 +31,7 @@ import {
 } from '@relavium/shared';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
+import { isModelOccurrence } from './model-plan.js';
 import { CliError } from '../process/errors.js';
 import type { Surface } from '../render/surface.js';
 import { keyLabel, keyToken, LEGEND_SEPARATOR } from '../render/tui/legend.js';
@@ -72,7 +73,10 @@ export function reviewedModelSatisfiesChatCap(
 }
 
 export interface ProviderResolver {
-  readonly resolveModelEntry?: ModelPlanResolver;
+  /** A reviewed selection is supplied only by the local host for this occurrence. */
+  readonly resolveModelEntry?: (
+    request: Parameters<ModelPlanResolver>[0] & { readonly selected?: ReviewedModelDeployment },
+  ) => LlmProvider | undefined;
   readonly resolveProvider: (
     id: ProviderId,
     model?: string,
@@ -230,10 +234,23 @@ export function bindSessionModelDeployment(
   if (deployment === undefined) return resolver;
   return {
     ...resolver,
-    resolveProvider: (provider, model) =>
+    ...(resolver.resolveModelEntry === undefined
+      ? {}
+      : {
+          resolveModelEntry: (request: Parameters<ModelPlanResolver>[0]) =>
+            resolver.resolveModelEntry?.(
+              request.operation !== 'job-status' &&
+                request.entry.index === 0 &&
+                request.entry.provider === deployment.provider &&
+                request.entry.model === deployment.model
+                ? { ...request, selected: deployment }
+                : request,
+            ),
+        }),
+    resolveProvider: (provider, model, selected) =>
       provider === deployment.provider && model === deployment.model
         ? resolver.resolveProvider(provider, model, deployment)
-        : resolver.resolveProvider(provider, model),
+        : resolver.resolveProvider(provider, model, selected),
   };
 }
 
@@ -1174,6 +1191,11 @@ export function createProviderResolver(
     bound.set(id, adapter);
     return adapter;
   };
+  const resolveProvider: ProviderResolver['resolveProvider'] = (id, model, selected) => {
+    if (!isBuiltInLlmProviderId(id)) return reviewed?.(id, model, selected);
+    // A named route is never an instruction to use the built-in default.
+    return selected === undefined ? resolveNative(id) : undefined;
+  };
   return {
     endpointCurrent,
     endpointSha256: (id) => {
@@ -1183,8 +1205,13 @@ export function createProviderResolver(
         ? undefined
         : createHash('sha256').update(new URL(base).href).digest('hex');
     },
-    resolveProvider: (id, model, selected) =>
-      isBuiltInLlmProviderId(id) ? resolveNative(id) : reviewed?.(id, model, selected),
+    resolveProvider,
+    resolveModelEntry: (request) => {
+      if (!isModelOccurrence(request)) return undefined;
+      const { provider, model } = request.entry;
+      if (isBuiltInLlmProviderId(provider) && !endpointCurrent(provider)) return undefined;
+      return resolveProvider(provider, model, request.selected);
+    },
     ...(reviewed === undefined
       ? {}
       : {

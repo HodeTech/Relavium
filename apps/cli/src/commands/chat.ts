@@ -264,7 +264,6 @@ import {
   missingKeyMessage,
   providerDisplayName,
   providerHasKey,
-  unavailableProviderConnection,
   unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
@@ -1159,13 +1158,15 @@ async function chatCommandBody(
             : { defaultProvider: config.chat.defaultProvider }),
         })
       : undefined;
-  if (startupAgent !== undefined) {
-    const unavailable = unavailableProviderConnection(
+  const startupSessionId = startupAgent === undefined ? undefined : uuid();
+  if (startupAgent !== undefined && startupSessionId !== undefined) {
+    const unavailable = unavailableSessionEntry(
       startupAgent.agent,
       bindSessionModelDeployment(
         providers,
         args.agent === undefined ? config.chat.defaultDeployment : undefined,
       ),
+      startupSessionId,
     );
     if (unavailable !== undefined)
       throw new CliError(
@@ -1318,7 +1319,7 @@ async function chatCommandBody(
           cwd: deps.global.cwd,
           projectConfigDir,
           now,
-          uuid,
+          uuid: startupSessionId === undefined ? uuid : () => startupSessionId,
           providers,
           mcpSecretResolver,
           mcpRegistrations: config.mcpServers,
@@ -1843,6 +1844,7 @@ async function chatResumeCommandBody(
             savedAgent,
             loaded.session.context.fallbackDestinations ?? [],
             loaded.session.context.modelDeployment,
+            loaded.session.id,
           ),
           loaded.session.id,
         ) === undefined

@@ -2314,7 +2314,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   )
     throw new CliError('invalid_invocation', 'The selected model and reviewed route disagree.');
   const fallbacks = captureFallbackDestinations(agent, resolver);
-  const providers = bindSessionDestinations(resolver, agent, fallbacks, deployment);
+  const providers = bindSessionDestinations(resolver, agent, fallbacks, deployment, sessionId);
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
   assertPrintAgentMcpAdmission(opts, agent);
@@ -2983,6 +2983,7 @@ export async function buildResumedChatSession(
     agent,
     record.context.fallbackDestinations ?? [],
     deployment,
+    record.id,
   );
   const missing =
     deployment === undefined && !isBuiltInLlmProviderId(agent.provider)

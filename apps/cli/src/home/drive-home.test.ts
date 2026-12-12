@@ -60,6 +60,7 @@ import {
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
 import {
   captureAnthropicTextTurns,
+  offlineResolution,
   scriptedProvider,
   scriptedResolver,
   stop,
@@ -2036,7 +2037,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const pinned = createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' });
     const providers: ProviderResolver = {
       ...pinned,
-      resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
+      ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
     };
     let captured: RootAppProps | undefined;
     const { deps, signalHandlers } = makeDeps((props) => (captured = props), {
@@ -2222,7 +2223,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const pinned = createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' });
     const providers: ProviderResolver = {
       ...pinned,
-      resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
+      ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
     };
     let captured: RootAppProps | undefined;
     const { deps, signalHandlers } = makeDeps((props) => (captured = props), {
