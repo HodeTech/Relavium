@@ -1758,9 +1758,7 @@ Migration 0024 implements the [session cost columns](#session_costs) in unit 1.
 
 ### Migration numbers and the generation flow
 
-1. **Number rule.** The next migration is the one after the highest committed (currently `0024`). Unit 1 used `0024`. Units 2 and 5 each generate one migration when they land. Unit 2 creates the reviewer column and scope value that unit 9 uses. **A migration is never
-   shared between two units**: each unit generates its own, even when two land in the same change. A number is **never
-   reserved or hand-assigned in a plan**: it comes out of `db:generate` at implementation time.
+1. **Number rule.** Generate each unit's next migration after the highest committed entry in the [Drizzle journal](../../../packages/db/drizzle/meta/_journal.json) with `db:generate`. Even units landing together have separate migrations. Allocate numbers at generation time.
 2. **Ordering.** Drizzle's snapshots form one linear chain (`meta/NNNN_snapshot.json` with the journal) and a migration
    that has been applied is immutable. The unit that lands second therefore rebases `schema.ts` on the first, runs
    `db:generate` again and takes the next number; it never renumbers a published file.
@@ -2020,15 +2018,15 @@ CREATE INDEX idx_usage_agg_daily_org_day ON usage_aggregates_daily (org_id, day 
 ALTER TABLE usage_aggregates_daily ENABLE ROW LEVEL SECURITY;
 ```
 
-## MVP-9 provider, catalog and spend persistence (proposed)
+## MVP-9 provider, catalog and spend persistence
 
-[MVP-9](../../roadmap/phases/mvp-9.md) introduces a forward-only storage
-transition. Existing DDL above governs the deployed CLI. New row fields
-below are proposed for [provider resolution](provider-and-model-resolution.md)
-and the [signed catalog](signed-model-catalog.md). Generate migration
-numbers at landing under the [migration workflow](#migration-numbers-and-the-generation-flow).
+The forward-only [migration chain](../../../packages/db/drizzle) stores
+[provider resolution](provider-and-model-resolution.md) and [signed
+catalog](signed-model-catalog.md) state in the operator's history database.
+For aliases, favorites, visibility, project defaults and removal state see
+[provider lifecycle and local model preferences](#provider-lifecycle-and-local-model-preferences).
 
-| Logical table | Key and stored projection |
+| Table or column | Key and stored projection |
 |---|---|
 | `local_model_selections` | Migration 0052. Primary key `(scope, owner_id)` with a strictly increasing positive revision. A protected session stores its agent, ordered entries, deployment references and tool restriction in one validated versioned value. Conversion verifies the ended session and transcript high water under an immediate write lock, then clears `agent_snapshot` atomically. Session values cannot be cleared. Project and plan deletion leaves a revisioned tombstone. Admission triggers fence legacy session, message and project writes. A fresh protected session publishes the choice in the same transaction as creation with a null snapshot. Compatible transcript, effect and admission writers check the current selection revision under the write lock. The writer flag closes before commit and rolls back with any failure. A stored choice alone cannot authorize inference. |
 | `session_model_attempts` | Migration 0056. One row per protected `(session_id, ordinal)`. Copy the producer, revision, slot, deployment reference and model from the admitted occurrence in the same transaction as its pending invocation. Finish it with the existing coverage and cost writes. Totals still come from `session_costs`. An in-memory receipt can settle its original attempt across a selection change. Reopening history grants no settlement or replay authority. |
@@ -2040,13 +2038,11 @@ numbers at landing under the [migration workflow](#migration-numbers-and-the-gen
 | `llm_providers.native_binding_revision` | Migrations 0053 and 0057. A previously unversioned canonical saved reference starts at generation one on upgrade. No account evidence is inferred and pending or nonstandard references remain unconfirmed. Publishing the keychain reference increments a local revision even when the reference and timestamp repeat. Retire that registration's active live catalog rows in the same transaction. Preserve static data, local prices and history. Independent keychain writes and other homes cannot be ordered by this counter. |
 | `provider_definition_drafts` | Migrations 0031 and 0050. `catalog_managed` records legacy catalog ownership. Neither value establishes a proven origin without a matching record. An earlier installer could set this bit on a name match alone. Provider slug primary key, schema version, revision, canonical portable definition, SHA-256 and creation time. This separate store records proposals with no keychain reference. Registration reserves the slug in one immediate transaction, including against legacy provider rows. The same definition returns the existing draft. A different definition increments the revision only when the caller supplies the current revision and definition digest. Replacement uses the existing fully synchronized authority writer and checks the named registry identity under the immediate write lock on each attempt. |
 | `operator_provider_identities` | Migration 0035 assigns a host-generated UUID to the provider slug on its first valid route review. The immediate approval transaction creates or preserves this row. Rebound routes and later draft revisions keep the UUID. Reconfirming an unchanged approval made before migration can establish the UUID. Built-in identities keep their existing provider rows. |
-| `provider_route_approvals` | Migration 0032. One immutable approval revision per draft provider and route. Records the exact draft revision, definition digest, deployment fingerprint, approval time and bounded authority metadata. A policy records its digest, expiry, credential source and permitted operations. A transaction compares the prior approval and current draft before appending. The row has no credential or reference and confers no executable connection. |
-| `provider_routes` | `(provider_uuid, route_id, revision)`. Provider FK, approved route fingerprint, definition digest, schema version, resolved immutable non-secret definition, approval timestamps, active/suspended/retired state. At most one active revision for a route. Definition paths and aliases remain operator-owned metadata. |
+| `provider_route_approvals` | Migrations 0032 and 0058. The serialized authority is limited to 4096 UTF-8 bytes. One immutable approval revision per draft provider and route. Records the exact draft revision, definition digest, deployment fingerprint, approval time and bounded authority metadata. A policy records its digest, expiry, credential source and permitted operations. A transaction compares the prior approval and current draft before appending. The row has no credential or reference and confers no executable connection. |
 | `provider_route_bindings` | Migration 0033 records local custody for `(provider_slug, route_id, binding_revision)` and references the exact approval revision. Scope admits one current record. A keychain record holds a fresh host-generated key UUID and creation time. Retirement and cleanup timestamps allow safe retry. Migration 0034 adds the physical registry-scope digest. These rows record local custody. Activation also needs the provider UUID, qualified deployment and current dispatch evidence. |
 | `provider_mutations` | Migration 0033 records a fresh key UUID, provider/route, exact approval revision, expected current binding revision, owning process and creation time. One writer per route. Migration 0034 adds the physical registry-scope digest. The host stores the intent before native keychain entry and recovers it under the exclusive custody claim. The row holds no key value. |
 | `provider_discovery_refreshes` | Migrations 0036 and 0050. `last_complete_finished_at` records when the latest complete list finished. Older lists use their recorded complete start time when the finish time is NULL. `(provider_uuid, route_id, approval_revision, binding_revision)` keys the latest typed refresh result and the time of the last complete result. Binding revision `0` identifies a reviewed no-key route. Environment credentials produce invocation-scoped observations. Under one immediate transaction the writer compares the active registry, draft, approval and credential, then records the status. An older refresh cannot replace a newer result. |
 | `provider_model_observations` | Migration 0036. The refresh key plus the exact bytewise `model_id`. A complete batch replaces these bounded account observations in the same transaction as the refresh status. A partial, failed or unsupported result preserves the previous complete batch. Migration 0052 advances attempt status and the last complete inventory by their separate start ordinals. Observation times determine freshness. The consumer derives freshness from observation age and the latest refresh outcome. |
-| `operator_model_preferences` | `(scope, scope_id, provider_uuid, model_id)`. Alias, hidden/favorite markers and recent selection information. Alias uniqueness scoped to provider and preference scope. Billing overrides use a validated route-bound record and source version. |
 | `signed_catalog_key_sets` | Migration 0037. `(channel, version)` identifies one verified original signed envelope and the digest of its decoded payload. Latest key trust is independent of installed data. |
 | `signed_catalog_provider_ids` | Migration 0050. Provider IDs accumulate across verified signed generations so withdrawal or missing catalog data cannot turn a catalog-owned identity into an operator draft. |
 | `signed_catalog_receipts` | Migrations 0037 and 0051. The `provider_scope_recorded` flag attests that the generation’s provider IDs were stored. Older receipts start false and acquire this fact when the verified bundle is read and its scope is recorded. `(channel, sha256)` identifies the signed manifest, with a unique accepted sequence within each epoch and channel. Retain signed bytes, the key-set version used at first admission, the immutable bundle hash, and local admission and installation timestamps. |
@@ -2058,9 +2054,16 @@ numbers at landing under the [migration workflow](#migration-numbers-and-the-gen
 | `route_price_overrides` | Migration 0038. `(provider_uuid, route_id, model, revision)` identifies immutable operator price intent. Match the exact route key, approval revision and credential-binding revision before applying a price. A clear appends a revision without rate data. |
 | `route_spend_attempts` | Migrations 0038, 0039 and 0042–0044. An invocation ID identifies an immutable price basis, billing unit and scale, exact scopes, reservation, dispatch intent and terminal receipt. A unique owner and usage digest correlates the attempt with the run or session accounting receipt. A session cost transaction acknowledges the matching realized route amount. A run node identifier prevents redispatch when the checkpoint cannot establish completion. Inline workflow USD receipts use the session money scope. Native receipts keep their account and child workflow caps plus a parent reporting link. The execution view uses a separate owner, route, model and optional session turn, so an approved price stays traceable across calls. Repeating the same terminal receipt is idempotent. |
 | `route_unpriced_grants` | Migrations 0041 and 0042. One-use claims are keyed by grant digest and record the exact provider, route, model, request limits, expiry, disposition and matching run owner and node when present. A proven unsent attempt can release its claim. A dispatched or interrupted claim preserves uncertainty and prevents reuse. |
-| `llm_price_bases` | Digest of canonical immutable price evidence. Unit, effective rate schedule or a typed unavailable reason, dispatch-time evidence, and generation reference. Preserve enough exact evidence to explain a retained receipt after catalog garbage collection. Contains no endpoint text, credential refs or model payload. |
-| `llm_spend_receipts` | The existing durable invocation/effect identity plus a unique receipt role key. Owner run or session, provider/model, approved route key, basis digest, unit, reserved/realized/uncertain amount and coverage. Committed roles reconcile to the existing usage/approval ledger atomically. Conflicting duplicates fail visibly. |
-| `session_cost_attribution` | `(session_id, attribution_key, unit)`. A known key is computed from provider/model/route. A legacy/unknown key is derived from the legacy source row's identity with a distinct tag. Keep token and call counts and disjoint realized/conservative amounts. Read legacy totals for migration and compatibility. The qualified writer owns the live aggregates after cutover. |
+
+[Migration 0059](../../../packages/db/drizzle/0059_diagnostic_and_model_integrity.sql)
+checks flags and numeric ranges in `session_model_attempts`, `model_diagnostics`
+and `catalog_price_admissions`. It preserves diagnostic row IDs, including gaps.
+The `idx_model_diagnostic_unresolved` partial index covers pending and unknown
+rows by provider, model, route key and binding revision. A reverse scan
+selects the latest insertion even when the clock moved backwards.
+Write triggers guard `llm_providers` and `local_model_selections` without
+replacing the existing session guards. Legacy `provider_scope_recorded`
+and `catalog_managed` flags are validated on read.
 
 The CLI holds a native SQLite writer claim for each open persisted conversation.
 The operator's private `session-writers/` directory contains one content-free
@@ -2083,41 +2086,20 @@ absent without removing the old model row or breaking history.
 
 ### Upgrade and cutover
 
-1. Add qualified tables and readers before publishing any dynamic id.
-   Backfill official route identity only when provider and destination are
-   proven by persisted data. Unproved legacy routes and ambiguous historical
-   usage keep their typed legacy attribution. Never assign an old price
-   override to a different provider merely because its model id matches.
-2. For the check-in baseline, compare the entire old known model set and
-   authoritative user rates to the first candidate projection, with an
-   explicit fixture list of intentional corrections. Resolve legacy rows
-   by referential identity, legal slug and bytewise model id. Verify row
-   counts, preserved primary keys and ledger equality by unit and owner.
-3. Run cutover under the existing database migration and run/session
-   ownership policy. A live owner or unreadable legacy state gets a typed
-   retry or recovery result. Keep migration batches bounded and restartable
-   with an idempotent checkpoint. Commit the cutover marker only after
-   validation. Legacy read-only archive and explicit operator backup
-   provide rollback evidence. Older writers use a pre-cutover copy per the
-   existing forward-only migration policy.
-4. Until the first verified signed generation is admitted, the
-   `model_metadata`, `catalog_meta` and file-cache reads use the legacy gates.
-   Signed generations and durable admission projections then own public
-   metadata under [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md).
-   An empty or torn store uses the authorized embedded seed. Keep explicit operator
-   prices and durable session/model preferences. Mark legacy refreshed
-   rows superseded after import. They do not return as an independent
-   pricing overlay.
-5. Write the qualified basis and aggregates in the existing transaction
-   that owns the attempt/receipt. Do not insert a new receipt by reasoning
-   from replay output. Preserve legacy run totals and accepted media
-   submission amounts. An unresolved quote or missing old executable basis
-   triggers revalidation and, where required, new authorization.
+The SQLite migrations preserve historical model and cost rows. A legacy
+credential reference does not attest to the account's current inventory.
+A local origin needs an exact draft match and, for a reserved public name,
+proof of an independent destination. In the absence of that proof the user
+must review the connection. An older executable must use a backup taken
+before migration. Opening a history row does not authorize a new attempt.
 
-Test a copied legacy home, a partially completed backfill, competing CLI
-opens, change of key while discovery is in flight, binding publish failure,
-late revocation during install, repeated settlement and false cross-provider
-matches. Exercise the actual store/engine before claiming totals reconcile.
+A route receipt stores its own price basis. Its charge and the corresponding
+usage row describe one spend. Sum each unit independently and keep open
+receipts visible until the original invocation supplies a definitive
+outcome. Clearing a conservative chat commitment leaves those receipts in
+place. The embedded model list continues to work without a configured
+signing profile. A signed generation can affect execution only through the
+[verified installation rules](signed-model-catalog.md).
 
 ### Provider lifecycle and local model preferences
 

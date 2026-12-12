@@ -511,10 +511,15 @@ are refused. Optional absence and numeric zero retain the same identity through 
 A frozen result is `quoted` with `quote`, or `unpriced` with structured `excludedEntries`. A quote
 contains `amount`, scalar `provenance` and `excludedEntries`. `amount.kind: 'representable'` carries
 safe, nonnegative integer `microcents`; `unrepresentable` carries no number. Provenance records
-version 1, route, call/attempt counts and each eligible entry's model, provider, actual endpoint,
+the version, route, call/attempt counts and each eligible entry's model, provider, actual endpoint,
 attempt count and request estimate. That estimate retains non-cached input/output rates,
-current input size, output reservation, context tier and disjoint media units/rates. Exclusions
-record candidate identity and the unsupported/unpriced reason. No prompt/tool content is retained.
+current input size, output reservation, context tier and disjoint media units/rates for native estimates.
+Native-only provenance retains version 1. If any estimate is `scoped_route`,
+the complete quote requires version 2. That estimate carries `microcents`,
+`routeKey`, `priceSha256`, `inputLimit` and `outputLimit`. An older reader
+cannot use the new authorization. Inconsistent versions fail validation.
+Exclusions identify the candidate and the unsupported or unpriced reason.
+The quote retains no prompt or tool content.
 Sizing and debit rules are described in [agent-runner.md](../shared-core/agent-runner.md#dispatch-allowance-foundation).
 
 A frozen approval requires an **explicit exact** `approvedAmountMicrocents`, including zero;
@@ -602,7 +607,7 @@ export type SessionEvent =
   | SessionCancelledEvent     // 'session:cancelled' — cancel() was called; the session ends (terminal). NOT a mid-turn abort (EA7), which keeps the session alive — see session:turn_completed{stopReason:'aborted'}.
   | SessionExportedEvent      // 'session:exported'  — { workflowPath } (chat-to-workflow export)
   | SessionCompactingEvent    // 'session:compacting' — { reason:SessionCompactionReason, windowUnknown?:boolean } (ADR-0062 §7: compaction STARTED — the "Summarizing…" moment; carries no counts, they ride the terminal below)
-  | SessionCompactionFailedEvent // 'session:compaction_failed' — { reason:SessionCompactionReason, error }
+  | SessionCompactionFailedEvent // 'session:compaction_failed' — { reason:SessionCompactionReason, error, deliveryUncertain?:true }
   | SessionCompactionBudgetRefusedEvent // 'session:compaction_budget_refused' — { reason:'auto-threshold', error:{code:'budget_exceeded',message,retryable} }
   | SessionCompactedEvent     // 'session:compacted' — { reason:SessionCompactionReason, summary, keptMessageCount, keptTurnCount?, tokensBefore, tokensAfter, tokensUsed } (ADR-0062: model-summarised compaction; tokensUsed is the summarization spend, accounted to the session budget)
   | SessionTrimmedEvent;      // 'session:trimmed'   — { reason:'manual'|'auto-fallback', keptMessageCount, keptTurnCount?, droppedMessageCount } (ADR-0062: deterministic history trim, no LLM call, no cost; the view surfaces the auto-fallback trim)
@@ -612,8 +617,11 @@ export type SessionEvent =
 All compaction/trim events are side events, never stream terminals. The engine opens
 `session:compacting` only after the first summariser admission succeeds. Its one matching end is
 `session:compacted`, `session:compaction_failed`, or terminal `session:cancelled`. Failure carries
-safe closed-taxonomy `error` fields and writes no boundary. A later pass's budget refusal closes
-that moment once with `budget_exceeded`; a first-pass refusal opens no moment. The idle after-turn
+a classified `error` and optional `deliveryUncertain: true` when a summary may have run.
+That uncertainty pauses automatic messages even if the idle summary followed a successful
+turn. Failure keeps the previous history and writes no boundary. A later pass's budget
+refusal closes that moment once with `budget_exceeded`. A first-pass refusal opens
+no moment. The idle after-turn
 caller reports that first-pass case through `session:compaction_budget_refused`, preserving the
 already successful turn. Manual first-pass refusal is returned to the command caller instead.
 `windowUnknown: true` requests an acknowledged pre-egress surface disclosure for manual bounded
@@ -879,24 +887,23 @@ The cloud API exposes the same stream as Server-Sent Events. Reconnection uses `
 
 > **Legacy event-name note.** Earlier design drafts used dotted event names (`node.started`, `node.token`, `node.completed`, `node.error`, `run.complete`, `human_gate.pending`, `cost.update`) with a `{ type, nodeId, payload, seqNo }` envelope. The canonical contract going forward is the colon-namespaced `RunEvent` union above with `sequenceNumber`. New code targets the union; the dotted names are recorded here only to disambiguate older references.
 
-## MVP-9 catalog and route provenance (proposed)
+## MVP-9 catalog and route provenance
 
 [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md)
-extends provenance for future events. Existing event types, names,
-sequence-number semantics and USD counters remain readable. A legacy event's
-missing provenance is presented as unknown.
+keeps the price basis with the invocation. The public stream retains the existing
+model and USD counters. Qualified route and session identities live in the
+[ledger](../shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence).
+A reader cannot derive native credit totals from a zero USD increment.
+Use the receipt's unit and scale. Missing historical evidence remains unknown.
 
-| Event or saved state | Additive projection |
+| Record | Meaning |
 |---|---|
-| `run:started` and durable session launch | Optional `catalogRef` plus selected qualified reference if present. `catalogRef` is `{ channel, epoch, sequence, manifestSha256, origin }`, with `origin` one of `seed`, `cache`, `pin`, `import`. Catalog-free local runs omit it. |
-| `cost:updated` and settled usage view | Optional `modelRef` with `provider` and opaque `model`, `routeKey` and `priceBasisSha256`. The legacy `model` and USD count fields retain their meanings. An optional separate `nativeCharge` reports `{ unit, scale, realizedMinorUnits, uncertainMinorUnits, status }` for the credited route. Absent amounts carry missing coverage rather than a currency conversion. |
-| Durable quote/authorization and checkpoint | Optional qualified model reference, route key, catalog ref and hash of the immutable effective rate basis. Bind to the existing invocation owner, authorization identity and bounds. Existing pending approval semantics remain governed by ADR-0097. |
-| Session repricing boundary | One typed `session:catalog_changed` event for an adopted effective view. Carry previous and new catalog refs when available, basis hashes, and reason `higher_price` or `operator_reprice`. Commit at the safe turn boundary and persist the new basis atomically with session state. |
+| `cost:usage_pending` | The invocation is durable before transport. `mediaSubmission: true` fences an independent generation until a confirmed handoff, completion or disposition. |
+| `media_job:submitted` | New jobs preserve `units` and `acceptedCostMicrocents` for polling. Both and a reader bound to the original account are required for recovery. |
+| `cost:updated` | `delegated: true` advances the parent total without relabelling its answer, turn token classes or model. |
+| Budget pause and decision | Version 2 of the quote provenance binds scoped USD estimates to the reviewed route and its frozen price. |
 
-Hashes are lowercase SHA-256. Serialize only validated ids, stable basis
-references and bounded enum reasons. No raw endpoint, billing document,
-keychain reference or secret payload appears in public events. Keep the
-effective basis in the [ledger owner](../shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed).
-Pin parser fixtures for mixed old/new logs, duplicates, terminal closure,
-budget pause/resume and explicit session setting changes. A remote catalog
-or provider response cannot produce a privileged provenance event.
+An adopted catalog view is checked when the host resolves and admits work.
+There is no public `session:catalog_changed` event. Catalog and provider
+content cannot supply approval events. Raw credentials, price files and
+provider response bodies stay outside the event stream.

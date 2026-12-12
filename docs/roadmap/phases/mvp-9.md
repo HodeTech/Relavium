@@ -9,6 +9,7 @@ of 2026-12-12 covers the remaining routing and catalog work across V1–V7.
 Revision 2 records the [disposition of all 16 review findings](mvp-9/provider-model-redesign.md#review-disposition).
 The [review checkpoint](#provider-and-model-design-review-2026-12-12)
 separates the original evidence from implementation and release gates.
+The [PR #106 correction record](mvp-9/pr-106-corrections.md) follows the original handoff.
 
 ## Outcome
 
@@ -36,7 +37,7 @@ and the integration with MCP on the shared Home.
 | Provider wire profile, account discovery dialects and probe matrix | [Protocol profiles](../../reference/shared-core/provider-protocol-profiles.md) |
 | Catalog build, delivery and verification | [Signed model catalog](../../reference/shared-core/signed-model-catalog.md) |
 | Catalog publishing and incident procedures | [Operator runbook](../../runbooks/operate-the-model-catalog.md) |
-| Settings, authored files, DB and events | [Config](../../reference/contracts/config-spec.md#mvp-9-provider-and-catalog-configuration-proposed) · [Agent YAML](../../reference/contracts/agent-yaml-spec.md#mvp-9-provider-identity) · [Workflow YAML](../../reference/contracts/workflow-yaml-spec.md#mvp-9-provider-routing-and-credit-caps-proposed) · [SQLite storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed) · [Events](../../reference/contracts/sse-event-schema.md#mvp-9-catalog-and-route-provenance-proposed) |
+| Settings, authored files, DB and events | [Config](../../reference/contracts/config-spec.md#mvp-9-provider-and-catalog-configuration) · [Agent YAML](../../reference/contracts/agent-yaml-spec.md#mvp-9-provider-identity) · [Workflow YAML](../../reference/contracts/workflow-yaml-spec.md#mvp-9-provider-routing-and-credit-caps) · [SQLite storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence) · [Events](../../reference/contracts/sse-event-schema.md#mvp-9-catalog-and-route-provenance) |
 | Technical decisions | [Open decisions](#decisions-and-release-gates) |
 
 ## Research and current baseline
@@ -226,7 +227,7 @@ work after PR #105 landed on `main`. The discovery checkpoint joined
 
 The [portable definition decoder](../../reference/shared-core/provider-and-model-resolution.md#definition-contract),
 [CLI draft commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands)
-and [draft storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
+and [draft storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence)
 landed together in `3f1ab0eb0`. Validation is offline. Import saves an
 inactive draft and preserves an existing connection or conflicting draft.
 The first review corrections are in `9b4bfe3d7`. The second review
@@ -288,7 +289,7 @@ entry points in `f4058763a`. The first review corrections are in
 `9080609a9`. The second review corrections are in `74637d0`.
 The [operator commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands),
 [credential lifecycle](../../reference/shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle)
-and [persistence contract](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
+and [persistence contract](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence)
 own the implementation details.
 
 Two independent review rounds and a separate D64 sitting with targeted

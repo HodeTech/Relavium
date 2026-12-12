@@ -123,7 +123,11 @@ Result:
 - A worker that failed is delivered with its disposition and recorded error; the model must not invent a result.
   An **explicit stop** is not auto-delivered (it spends no parent turn); its recorded disposition and result stay
   readable in `/activity` and through `delegation_status`.
-- If the model already read the result through `delegation_status`, the host does not deliver it again.
+- Check the result again when selecting a delivery inside the turn lock.
+  A model read through `delegation_status` suppresses that exact completed
+  result, including one queued behind a user turn. A follow-up replaces
+  the earlier result. Reading the running status cannot consume the next
+  answer. The same rules apply to nested workers.
 - A one-off specialist's frame directs reuse requests to a separately reviewed
   operator-owned authoring flow. Model-driven saves are refused without a separate gate.
 - The delivery turn is decided as **`ask`** when the chat is in `auto` or `accept-edits`, even though the chat's
@@ -165,6 +169,10 @@ When the worker's depth is below `delegation_max_depth`, the allowed set also co
 `DELEGATION_CHILD_TOOLS` — `list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`,
 `delegation_control` — and the host gives it a real nested `DelegationHost`. Its own workers' results and
 questions are delivered to it at its turn boundaries, and the root result waits until that subtree has settled.
+If a lead fails or hits a limit, it cancels its subtree and joins the bounded close.
+A call still running after cancellation occupies its concurrency slot until it ends.
+A failed follow-up can report partial text from that turn only. An explicit stop
+keeps the previously recorded result.
 `save_agent` is deliberately not in that set: it is a reviewed filesystem write, and a child has no approval
 path.
 

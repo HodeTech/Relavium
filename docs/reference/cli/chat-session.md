@@ -775,6 +775,13 @@ these fails the feature. Under `--json`, an admitted compaction opens `session:c
 budget refusal opens no moment: manual `/compact` reports the safe cap to its caller, while optional
 after-turn refusal emits `session:compaction_budget_refused`. Later refusal closes the existing
 moment with `budget_exceeded`, once. These events never create a second user-turn terminal.
+An uncertain summary pauses automatic messages and worker delivery. Check
+provider usage before sending again. The next successful deliberate user
+turn can resume delivery of unread results. A worker compacts only when
+a follow-up needs context. A completed summary counts against that worker's
+token ceiling. Worker calls and inline workflows share the parent budget
+even while both are in flight. Their receipts contribute to the chat total
+without changing the model or cache share shown on the parent's answer.
 
 **The compaction moment.** The interactive surface shows "⟳ Summarizing conversation… · Esc to
 cancel" after actual first admission. `Esc` aborts compaction and keeps the session alive; an

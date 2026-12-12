@@ -53,7 +53,8 @@ start its own worker, and 3 is the contract maximum.
 The four budget rows are independent. **Chat cost budget** and **Worker cost budget** are USD amounts entered in
 dollars and stored as exact integer micro-cents; **Chat token budget** and **Worker token budget** are whole token
 counts. `0` means Off. The chat cost cap is checked before each provider call; the chat token cap is checked before
-each new user turn. A worker's caps are checked before its next follow-up turn. No budget is set by default.
+each new user turn. A worker checks its cost cap before every provider call, including the first, and its token
+cap before each follow-up turn. No budget is set by default.
 
 A project or workspace `[chat]` value can only lower an operator value; a repository `0` does not erase a positive
 budget. New chats and reopened sessions read the values when they start. See

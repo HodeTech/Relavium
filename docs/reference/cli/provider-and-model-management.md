@@ -488,8 +488,14 @@ to remove the local project override. Choose **This chat** to change the active
 conversation. A model switch must be saved before the host reports success.
 Returning to the effective Home selection and pressing Enter with the
 initial scope and unchanged effort does not write the operator default.
-When the provider decides effort, leaving the suggested tier untouched on
-that same selection preserves the implicit setting.
+When a different setting is in effect, **Keep current** leaves both saved
+defaults untouched. Select **New chats** to explicitly promote the effective
+choice to the operator default, even if the model has no effort control.
+A built-in default must support chat tools. A reviewed custom connection
+can start a text-only chat. If the chat has a cost cap or requires
+strict pricing, a reviewed deployment must also have a verified USD price.
+**Keep current** preserves the provider’s implicit effort. Choosing **New chats**
+saves the displayed tier when one is available.
 
 ## Catalog health and change review
 

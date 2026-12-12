@@ -2,6 +2,9 @@
 
 [MVP-9](../mvp-9.md) · [Plan and acceptance gates](provider-model-redesign.md#implementation-and-review-plan) · [Reproduction inputs](provider-model-evidence.md)
 
+The original handoff ends at `a14124625`. The [PR #106 correction record](pr-106-corrections.md)
+tracks subsequent changes, their verification and the remaining external checks.
+
 ## Document review · 2026-12-12
 
 Three independent readings preceded implementation at `5e7fe840b`.
@@ -45,7 +48,7 @@ timed iterations after three warmups gave these local measurements.
 
 The dense load alone exceeds the warm picker target. Retain the same
 fixture alongside the terminal gate. The [predecessor exercise](provider-model-evidence.md#predecessor-session-readers)
-also identified a pre-existing transcript incompatibility in the published reader.
+also identified a pre-existing transcript incompatibility in the reader compiled from the `v0.1.1` source.
 
 ### First review
 
@@ -671,14 +674,14 @@ baseline already contains earlier MVP-9 work. A branch comparison against
 | 1 · Native transport | `e0a070bc6^..fdb20f406` | [Native API and tool checks](#step-1--native-transport--2026-12-12) |
 | 2 · Resolution and persistence | `fdb20f406..e0ada269f` | [Store and identity changes](#step-2--resolution-and-persistence--2026-12-12) |
 | 3 · Selection and attempts | `e0ada269f..94a068424` | [Interaction, spend and pilot](#step-3--selection-physical-attempts-and-the-responses-pilot--2026-12-12) |
-| 4 · Consumers and handover | `94a068424..HEAD` | [Adoption](#step-4--consumer-and-catalog-qualification--2026-12-12) and [verification](#integrated-verification--2026-12-12) |
+| 4 · Consumers and handover | `94a068424..a14124625` | [Adoption](#step-4--consumer-and-catalog-qualification--2026-12-12) and [verification](#integrated-verification--2026-12-12) |
 | Publisher | `994643b..429a7d8` in `relavium-catalog` | [Publisher reproduction](#publisher-reproduction) |
 
 ### Review prompt
 
 ```text
 Review the provider and model redesign on development in Relavium
-(5e7fe840b..HEAD) and relavium-catalog (994643b..429a7d8).
+(5e7fe840b..a14124625) and relavium-catalog (994643b..429a7d8).
 Use the repository guides, ADRs 0210–0213 and the MVP-9 implementation
 log as starting points. Follow the actual behavior independently.
 Trace selection, display, dispatch, accounting and recovery across a

@@ -688,6 +688,19 @@ aggregates can enforce the input limit without inferring a cache split. Invalid,
 contradictory and interrupted evidence stays uncertain. A complete usage receipt
 is required for metered settlement.
 
+For a reviewed route, a 401, 402, 403 or 404 identifies a refusal and
+guides recovery. The status alone cannot establish whether the service
+charged a dispatched request. Retain unresolved exposure and keep a
+consumed single-use grant closed. A proven pre-dispatch failure releases
+the reservation. See [receipt review](../cli/chat-session.md) before
+starting another billable request.
+
+A meter with a verified zero rate or zero quantity contributes zero across
+a tariff change. All required counters still need evidence. Contiguous
+intervals with the same effective multiplier can span midnight. A gap
+uses the base rate, including a day excluded by the calendar. An interval
+with more than one possible price for a billable quantity requires review.
+
 Authorized uncapped text uses normal deployment admission and records
 unverified cost when a reliable rate is unavailable. Existing
 `unpriced_grant` bindings and their durable records remain readable. A

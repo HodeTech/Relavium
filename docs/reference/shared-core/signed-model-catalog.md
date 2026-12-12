@@ -248,8 +248,10 @@ one to three digits. Use these v1 ceilings on both publisher and client. Envelop
 and at most 64 publisher records per key set. Bundle transfer 8 MiB and expansion
 24 MiB. At most 512 provider entries, 25,000 model entries and 100,000
 qualified rates and evidence records combined. Each record must obey
-its schema's own cardinality and length limits. Cap chain recovery to
-32 consecutive key sets per run and two concurrent asset requests.
+its schema's own cardinality and length limits. Allow two concurrent asset requests. The v1 verifier and store require
+the full chain starting at version one, up to 32 consecutive key sets.
+A longer chain requires an explicit trust transition before publication.
+Clients reject it without truncating history or replacing the last trusted state.
 Loading or decompressing untrusted data requires an early exit on
 size, time or cancellations. The v1 publisher emits one shared bundle.
 A future sharded extension requires an explicit payload version, keeps a
