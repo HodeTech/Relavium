@@ -435,6 +435,7 @@ export async function startMcpClient(
       if (listings.has(server) || !!review !== reviewed.has(server))
         return Promise.reject(new McpNoConnectionError(server));
       if (!restricted.has(server)) return call(input, signal, options);
+      if (review && signal?.aborted) return Promise.reject(new McpAbortedError(server, 'call'));
       const snapshot = readDiscovery(server);
       if (
         verified.get(input.server)?.get(definition)?.name !== input.tool ||

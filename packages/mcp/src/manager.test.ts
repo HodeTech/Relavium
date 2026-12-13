@@ -228,6 +228,15 @@ describe('startMcpClient', () => {
       mode = 'allowed';
       await expect(run()).resolves.toBeDefined();
       revision++;
+      await expect(
+        client.capability.callDiscovered?.(
+          def,
+          { server: 'fixture', tool: 'one', args: {} },
+          abort.signal,
+          undefined,
+          { current: () => {}, admit },
+        ),
+      ).rejects.toMatchObject({ name: 'McpAbortedError', phase: 'call', serverId: 'fixture' });
       tools = [t('one'), t('one'), t('two')];
       expect((await client.refreshDiscovery?.('fixture'))?.tools).toEqual([t('two')]);
       await expect(run()).rejects.toThrow();
