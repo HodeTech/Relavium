@@ -13,6 +13,7 @@ import {
 export const IGNORED_DOMAINS = 'Added HTTP domains need a restart to take effect.';
 
 import { observePageRemovals, pageLaunch, type PageLaunch } from '../web/page-permissions.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { mcpAuthorityExists } from '../mcp/authority-store.js';
 
 /** A valid operator layer can retire a generation even when a repository
@@ -30,26 +31,28 @@ export function loadInitialChatConfig(
   const standard = resolve(globalConfigDir(homeDir), 'config.toml');
   if (resolve(options.configPath ?? standard) !== standard)
     return { loaded: loadChatConfig(options), pages: undefined };
-  let observed: Pick<LoadedConfig, 'globalConfigPath' | 'globalConfig' | 'homeDir'> | undefined;
-  try {
-    const loaded = loadChatConfig(options, {
-      accept(globalConfig) {
-        observed = { homeDir, globalConfigPath: standard, globalConfig };
-      },
-      suspend() {
-        observed = undefined;
-      },
-    });
-    // Complete reconciliation before any model, workspace or session check
-    // can abort this launch. An empty home retains synchronous startup.
-    const pending = pendingPageLaunch(loaded, enabled && options.configPath === undefined);
-    return pending
-      ? pending.then((pages) => ({ loaded, pages }))
-      : { loaded, pages: observePageRemovals(homeDir) };
-  } catch (error) {
-    const pending = observed && pendingPageLaunch(observed, false);
-    if (pending)
-      return pending.then((launch) => {
+  const eligible = enabled && options.configPath === undefined;
+  const read = (): ChatStart | Promise<ChatStart> => {
+    const state: { pending?: Promise<PageLaunch | undefined> } = {};
+    try {
+      const loaded = loadChatConfig(options, {
+        accept(globalConfig) {
+          // Bind the selection at global acceptance, before repository
+          // reads can delay or abort startup.
+          if (eligible || hasAuthority(homeDir))
+            state.pending = pageLaunch(
+              { homeDir, globalConfigPath: standard, globalConfig },
+              eligible,
+            );
+        },
+        suspend() {},
+      });
+      return state.pending
+        ? state.pending.then((pages) => ({ loaded, pages }))
+        : { loaded, pages: observePageRemovals(homeDir) };
+    } catch (error) {
+      if (!state.pending) throw error;
+      return state.pending.then((launch) => {
         if (launch?.pending())
           throw new ConfigError(
             '',
@@ -58,22 +61,21 @@ export function loadInitialChatConfig(
           );
         throw error;
       });
-    throw error;
-  }
+    }
+  };
+  // Keep fresh, unqualified homes synchronous. Prepare the native adapter
+  // before reading a list that could otherwise go stale while it loads.
+  const preparation = eligible || hasAuthority(homeDir) ? preparePermissionState() : undefined;
+  return preparation ? preparation.then(read) : read();
 }
 
-/** No added asynchronous boundary before loading Home or taking ownership
- * of one-shot stdin on a fresh installation. */
-function pendingPageLaunch(
-  initial: Pick<LoadedConfig, 'globalConfigPath' | 'globalConfig' | 'homeDir'>,
-  enabled: boolean,
-) {
+function hasAuthority(home: string) {
   try {
-    if (!enabled && !mcpAuthorityExists(initial.homeDir)) return undefined;
+    return mcpAuthorityExists(home);
   } catch {
     // Unreadable private state is not proof of an empty operator home.
+    return true;
   }
-  return pageLaunch(initial, enabled);
 }
 
 export interface ChatHttpAccess {

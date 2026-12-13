@@ -165,6 +165,34 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
       expect((await start()).permits(url)).toBe(true);
     },
   );
+  it.each([true, false])(
+    'keeps a newer window’s grant across delayed first reconciliation (enabled %s)',
+    async (enabled) => {
+      const initial = loadChatConfig({ home, cwd });
+      save([host, 'fresh.example']);
+      const newer = await start();
+      newer.pages().prepare('fresh.example', 443, false)();
+      const url = 'https://fresh.example/';
+      expect(newer.permits(url)).toBe(true);
+      const pages = await pageLaunch(initial, enabled);
+      expect(pages?.pending()).toBe(false);
+      expect(newer.permits(url)).toBe(true);
+      const older = createStartingModeRuntime(initial, true, undefined, pages);
+      const http = older.refreshHttp(cwd).http;
+      expect(http.permits(url)).toBe(false);
+      expect(effectivePages({ home, cwd }, http, recipients)?.permits(url)).toBeFalsy();
+      expect((await start()).permits(url)).toBe(true);
+    },
+  );
+  it('preserves a newer choice if an older first snapshot also hits a busy claim', async () => {
+    const initial = loadChatConfig({ home, cwd });
+    save([host, 'fresh.example']);
+    const newer = await start();
+    newer.pages().prepare('fresh.example', 443, false)();
+    const waiting = withMcpOperatorClaim(home, () => pageLaunch(initial, true));
+    expect((await waiting)?.pending()).toBe(false);
+    expect(newer.permits('https://fresh.example/')).toBe(true);
+  });
   it('rereads the current global list after a blocked startup snapshot', async () => {
     const b = await start();
     const snapshot = loadChatConfig({ home, cwd });

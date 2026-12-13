@@ -29,6 +29,10 @@ function destination(source: Observation) {
 export function liveSources() {
   const prefix = 'K' + randomUUID().replaceAll('-', '').slice(0, 16);
   const entries: Entry[] = [];
+  const listeners = new Set<(expired: ReadonlySet<string>) => void>();
+  const expire = (calls: Set<string>) => {
+    if (calls.size) for (const listener of listeners) listener(calls);
+  };
   let next = 0,
     turn = 0,
     bytes = 0;
@@ -41,9 +45,11 @@ export function liveSources() {
     if (length > 128 * 1024) return;
     entries.push(entry);
     bytes += length;
+    const expired = new Set<string>();
     while (bytes > 128 * 1024 || entries.length > 32) {
       const first = entries.shift();
       if (!first) break;
+      expired.add(first.call);
       bytes -= size(first);
       // Hits are appended together. Retire a complete search so that
       // /details never presents a partial result as the whole call.
@@ -52,6 +58,7 @@ export function liveSources() {
         if (sibling) bytes -= size(sibling);
       }
     }
+    expire(expired);
   };
   const identifier = () => prefix + '.' + String(++next);
   return {
@@ -59,10 +66,19 @@ export function liveSources() {
     begin() {
       turn++;
     },
+    onExpiry(listener: (expired: ReadonlySet<string>) => void) {
+      if (!closed) listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     clear() {
       closed = true;
+      const expired = new Set(entries.map((item) => item.call));
       entries.length = 0;
       bytes = 0;
+      expire(expired);
+      listeners.clear();
     },
     page(
       call: string | undefined,
@@ -129,8 +145,18 @@ export function liveSources() {
         }
       return [...names];
     },
-    observed(call: string) {
-      return entries.some((item) => item.call === call);
+    display(call: string) {
+      const item = entries.find((entry) => entry.call === call);
+      if (!item) return undefined;
+      const target =
+        item.kind === 'Page read'
+          ? item.excerpt
+            ? 'Page excerpt'
+            : 'Page read'
+          : item.kind === 'Page attempt'
+            ? 'Page attempt'
+            : undefined;
+      return { hadSources: true as const, ...(target ? { target } : {}) };
     },
     details(call: string) {
       const own = entries.filter((entry) => entry.call === call);

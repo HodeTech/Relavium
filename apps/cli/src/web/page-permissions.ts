@@ -94,16 +94,12 @@ export async function pageLaunch(
   const preparation = preparePermissionState();
   if (preparation) await preparation;
   const initialDomains = initial.globalConfig?.chat_http?.allowed_domains ?? [];
-  launch.refresh(initialDomains);
+  const confirm = () => currentChatDomains(home, initial.globalConfig !== undefined);
+  launch.refresh(initialDomains, confirm);
   for (const delay of [20, 60, 120]) {
     if (!launch.pending()) break;
     await setTimeout(delay);
-    try {
-      launch.refresh(currentChatDomains(home, initial.globalConfig !== undefined));
-    } catch {
-      // Preserve the suspension while the global file cannot be verified.
-      break;
-    }
+    launch.refresh(initialDomains, confirm);
   }
   return launch;
 }
@@ -114,7 +110,7 @@ export function observePageRemovals(home: string): PageLaunch {
   return observePages(home, false);
 }
 
-function observePages(home: string, enabled: boolean): PageLaunch {
+function observePages(home: string, enabled: boolean) {
   let first: Record<string, string> | undefined;
   // A delayed retry can retire only the generations actually observed
   // missing. When the index itself is unreadable, keep the intersection
@@ -122,9 +118,20 @@ function observePages(home: string, enabled: boolean): PageLaunch {
   let blocked = false;
   let unknown: Set<string> | undefined;
   let retired = new Set<string>();
-  const refresh = (saved: readonly string[]) => {
-    const accepted = new Set(saved.map(key));
-    const retained = new Set([...accepted].filter((digest) => !unknown || unknown.has(digest)));
+  const refresh = (saved: readonly string[], confirm?: () => readonly string[]) => {
+    const ceiling = new Set(saved.map(key));
+    const previous = unknown;
+    const intersect = (list: Set<string>) =>
+      new Set([...list].filter((digest) => !previous || previous.has(digest)));
+    let accepted = ceiling;
+    let retained = intersect(ceiling);
+    // The global read and the journal live in separate files. Revalidate
+    // before applying a delayed snapshot to another process's generations.
+    const verifyDomains = () => {
+      if (!confirm) return;
+      accepted = new Set(confirm().map(key));
+      retained = intersect(accepted);
+    };
     const keep = (digest: string, generation: string) =>
       retained.has(digest) && !retired.has(generation);
     try {
@@ -139,13 +146,16 @@ function observePages(home: string, enabled: boolean): PageLaunch {
         home,
         (verify) => {
           const { hosts, version, recorded, reset } = index(home, true);
+          verifyDomains();
           const next: Record<string, string> = {};
           for (const [digest, generation] of Object.entries(hosts))
             if (keep(digest, generation)) next[digest] = generation;
           if (enabled) for (const digest of accepted) next[digest] ??= randomUUID();
           if (reset || JSON.stringify(recorded) !== JSON.stringify(next))
             replacePermission(home, generations, version, next, verify);
-          first ??= next;
+          first ??= Object.fromEntries(
+            Object.entries(next).filter(([digest]) => ceiling.has(digest)),
+          );
         },
         true,
       );
@@ -159,6 +169,7 @@ function observePages(home: string, enabled: boolean): PageLaunch {
       try {
         if (mcpAuthorityExists(home)) {
           const { hosts } = index(home);
+          verifyDomains();
           retired = new Set(
             Object.entries(hosts).flatMap(([digest, generation]) =>
               keep(digest, generation) ? [] : [generation],
@@ -175,7 +186,8 @@ function observePages(home: string, enabled: boolean): PageLaunch {
   return {
     refresh,
     pending: () => blocked,
-    pinned: (name, generation) => enabled && !blocked && first?.[key(name)] === generation,
+    pinned: (name: string, generation: string) =>
+      enabled && !blocked && first?.[key(name)] === generation,
   };
 }
 

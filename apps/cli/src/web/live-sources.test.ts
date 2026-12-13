@@ -4,6 +4,10 @@ import {
   projectReviewPage,
   REVIEW_START,
 } from '../render/tui/tool-review-projection.js';
+import { createChatStore } from '../render/tui/chat-store.js';
+import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
+import { toolCallText } from '../render/tui/chat-projection.js';
+import { callListView } from '../render/tui/tool-review-screen.js';
 import { liveSources } from './live-sources.js';
 import type { PageEvidence } from './page-evidence.js';
 
@@ -77,6 +81,59 @@ describe('host observations', () => {
     expect(rows.join('')).not.toContain('synthetic-password');
     expect(rows.join('')).not.toContain('<U+000A>');
     expect(show(createReviewDocument(preview)).join('')).toContain('<U+000A>');
+  });
+  it.each(['evict', 'clear', 'replace'])('expires an open document immediately on %s', (reason) => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const book = liveSources();
+    store.bindSources?.(book);
+    book.begin();
+    const callId = 'old',
+      toolId = 'http_request';
+    store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+    const read = page(book.identifier());
+    book.page(callId, 'Read', read, read);
+    store.applyToolLiveEvent({ phase: 'completed', callId, toolId, outcome: 'success' });
+    store.openDetails(callId);
+    const displayed = () => JSON.stringify(store.getSnapshot().review?.document?.preview.fields);
+    expect(displayed()).toContain(read.text);
+    if (reason === 'clear') book.clear();
+    else if (reason === 'replace') store.bindSources?.(liveSources());
+    else for (let i = 0; i < 32; i++) book.guided(String(i), 'Received', 'passage', false);
+    expect(displayed()).not.toContain(read.text);
+    expect(displayed()).not.toContain(url);
+    expect(displayed()).toContain('expired');
+    store.sealToolPreviews();
+  });
+  it('distinguishes reads, excerpts and attempts in the chooser and transcript with fixed labels', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const book = liveSources();
+    store.bindSources?.(book);
+    book.begin();
+    const toolId = 'http_request';
+    const labels = ['Page read', 'Page excerpt', 'Page attempt'];
+    for (const [i, label] of labels.entries()) {
+      const callId = 'call-' + String(i);
+      store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+      const read = { ...page(book.identifier()), excerpt: label === 'Page excerpt' };
+      const failed = label === 'Page attempt';
+      book.page(callId, 'Read', read, failed ? undefined : read);
+      store.applyToolLiveEvent({
+        phase: 'completed',
+        callId,
+        toolId,
+        outcome: failed ? 'failure' : 'success',
+      });
+    }
+    const calls = [...store.getSnapshot().toolDisplays.values()];
+    const list = callListView({ calls, selected: 0, columns: 80, terminalRows: 24 });
+    expect(calls).toHaveLength(3);
+    for (const [i, call] of calls.entries()) {
+      const text = toolCallText({ toolId, id: call.callId, resolved: true }, call);
+      expect(text).toContain(labels[i]);
+      expect(list.rows[i]?.text).toContain(labels[i]);
+      expect(text).not.toContain('docs.example');
+    }
+    store.sealToolPreviews();
   });
   it('expires all hits of the same call together', () => {
     const book = liveSources();

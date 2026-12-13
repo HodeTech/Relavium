@@ -608,6 +608,7 @@ export function createChatStore(
   const confirmationShown = (): boolean => snapshot.alwaysConfirm;
   let toolDisplays = new Map<string, ToolDisplay>();
   let sources: import('../../web/live-sources.js').LiveSources | undefined;
+  let unbindSources: (() => void) | undefined;
   let sealed = false;
   let reviewVisible: (() => boolean) | undefined;
   let reviewClipboard: ((text: string) => Promise<boolean>) | undefined;
@@ -1078,18 +1079,41 @@ export function createChatStore(
           toolDisplays.get(event.callId),
           event,
           mode !== 'plan',
-          event.phase === 'completed' && sources?.observed(event.callId) === true,
+          event.phase === 'completed' ? sources?.display(event.callId) : undefined,
         ),
       );
       retainToolDisplays();
       flush();
     },
     bindSources(next) {
-      if (sealed) return;
-      if (sources !== next) sources?.clear();
+      if (sealed || sources === next) return;
+      sources?.clear();
+      unbindSources?.();
       sources = next;
+      unbindSources = next.onExpiry((expired) => {
+        if (
+          review?.kind !== 'details' ||
+          review.screen !== 'full' ||
+          !review.callId ||
+          !expired.has(review.callId)
+        )
+          return;
+        const selected = toolDisplays.get(review.callId);
+        if (selected) {
+          review = {
+            ...initialToolReview('details', selected.callId, detailsDocument(selected, sources)),
+            selected: review.selected,
+            detailsOrigin: review.detailsOrigin,
+          };
+          acknowledgedReview = undefined;
+          reviewPage = undefined;
+        } else dismissDetails();
+        flush();
+      });
     },
     sealToolPreviews: () => {
+      unbindSources?.();
+      unbindSources = undefined;
       sources?.clear();
       sources = undefined;
       if (sealed) return;
@@ -2162,7 +2186,7 @@ function updateToolDisplay(
   previous: ToolDisplay | undefined,
   event: ToolLiveEvent,
   withDocument: boolean,
-  hadSources: boolean,
+  observation: Pick<ToolDisplay, 'hadSources' | 'target'> | undefined,
 ): ToolDisplay {
   let next: ToolDisplay = previous ?? {
     callId: event.callId,
@@ -2195,7 +2219,7 @@ function updateToolDisplay(
     return {
       ...next,
       outcome: event.outcome,
-      ...(hadSources ? { hadSources: true as const } : {}),
+      ...observation,
       ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
