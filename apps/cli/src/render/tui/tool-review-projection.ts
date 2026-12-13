@@ -218,10 +218,17 @@ function documentCache(strict: boolean, command: boolean): WeakMap<ToolPreview, 
  */
 export function createReviewDocument(
   preview: ToolPreview,
-  options?: { readonly requireAllMasks?: boolean; readonly command?: boolean },
+  options?: {
+    readonly requireAllMasks?: boolean;
+    readonly command?: boolean;
+    /** Only the live evidence fields added by the read-only details host. */
+    readonly evidence?: ToolPreview['fields'];
+  },
 ): ReviewDocument {
   const strict = options?.requireAllMasks === true;
   const command = strict || options?.command === true;
+  if (!command && options?.evidence?.length)
+    return buildReviewDocument(preview, false, false, new Set(options.evidence));
   const cache = documentCache(strict, command);
   const known = cache.get(preview);
   if (known !== undefined) return known;
@@ -321,6 +328,7 @@ function buildReviewDocument(
   preview: ToolPreview,
   requireAllMasks: boolean,
   command: boolean,
+  evidence?: ReadonlySet<ToolPreview['fields'][number]>,
 ): ReviewDocument {
   const invalid = (): ReviewDocument => ({
     valid: false,
@@ -359,9 +367,20 @@ function buildReviewDocument(
     masks.push(...value.masks);
     return field;
   };
-  const fieldLines = (field: number, label: string): void => {
+  // Mask the entire value before splitting. Preserve source offsets
+  // and cap additional rows even for a reply made entirely of newlines.
+  let breaks = 512;
+  const fieldLines = (field: number, label: string, multiline = false): void => {
     const text = fields[field]?.text ?? '';
-    lines.push({ field, start: 0, end: text.length, label, ending: 'field', changed: false });
+    let start = 0;
+    while (multiline && breaks > 0) {
+      const end = text.indexOf('\n', start);
+      if (end < 0) break;
+      lines.push({ field, start, end, label, ending: 'lf', showEnding: false, changed: false });
+      start = end + 1;
+      breaks--;
+    }
+    lines.push({ field, start, end: text.length, label, ending: 'field', changed: false });
   };
   if (preview.target !== undefined) {
     // Only the unnamed fields are a command's arguments: a named one (a result summary) is not in the quoted line.
@@ -376,7 +395,11 @@ function buildReviewDocument(
   preview.fields.forEach((item, index) => {
     // A field with no name is a bare value (a command's arguments): one line, not a blank name line above it.
     if (item.name !== '') fieldLines(add(item.name), 'field name');
-    fieldLines(add(item.value, undefined, values[index]), 'field value');
+    const live = evidence?.has(item) === true;
+    // A page may include examples of command arguments. Apply the same
+    // masks to their values even when the surrounding tool is a read.
+    const analysis = live ? analyseText(item.value, true) : values[index];
+    fieldLines(add(item.value, undefined, analysis), 'field value', live);
   });
   let changedBytes = 0,
     changedLines = 0;

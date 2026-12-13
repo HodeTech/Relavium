@@ -1,5 +1,9 @@
 import { it, describe, expect } from 'vitest';
-import { createReviewDocument } from '../render/tui/tool-review-projection.js';
+import {
+  createReviewDocument,
+  projectReviewPage,
+  REVIEW_START,
+} from '../render/tui/tool-review-projection.js';
 import { liveSources } from './live-sources.js';
 import type { PageEvidence } from './page-evidence.js';
 
@@ -54,6 +58,25 @@ describe('host observations', () => {
     expect(book.details('guide')).toEqual([]);
     book.page('late', 'Late', read, read);
     expect(book.details('late')).toEqual([]);
+  });
+  it('renders separate masked lines for read-only evidence on an 80-column terminal', () => {
+    const book = liveSources();
+    book.begin();
+    const text =
+      'Mode | Timeout (s)\nFast | 30\nSlow | 60\nif ok:\n    run()\npassword=synthetic-password';
+    const sample = page(book.identifier(), url, text);
+    book.page('guide', 'Read', sample, sample);
+    const fields = book.details('guide');
+    const preview = { kind: 'operation' as const, fields };
+    const show = (document: ReturnType<typeof createReviewDocument>) =>
+      projectReviewPage(document, REVIEW_START, 80, 60, false, false, false, true).rows;
+    const rows = show(createReviewDocument(preview, { evidence: fields }));
+    expect(rows.some((line) => line.endsWith('Fast | 30'))).toBe(true);
+    expect(rows.some((line) => line.endsWith('Slow | 60'))).toBe(true);
+    expect(rows.some((line) => line.endsWith('    run()'))).toBe(true);
+    expect(rows.join('')).not.toContain('synthetic-password');
+    expect(rows.join('')).not.toContain('<U+000A>');
+    expect(show(createReviewDocument(preview)).join('')).toContain('<U+000A>');
   });
   it('expires all hits of the same call together', () => {
     const book = liveSources();

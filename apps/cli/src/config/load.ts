@@ -348,6 +348,19 @@ function chatConfigFailure(error: ConfigError, canonical: boolean): ConfigError 
       );
 }
 
+/** A retry after waiting for another operator must use the current
+ * validated global list. A broken repository must not hide a removal. */
+export function currentChatDomains(home: string, previouslyPresent: boolean) {
+  const config = readChatGlobal(
+    resolve(globalConfigDir(home), 'config.toml'),
+    false,
+    'initial',
+    true,
+  );
+  if (previouslyPresent && config === undefined) throw unreadableChatPolicy();
+  return config?.chat_http?.allowed_domains ?? [];
+}
+
 function readChatGlobal(
   file: string,
   heal: boolean,

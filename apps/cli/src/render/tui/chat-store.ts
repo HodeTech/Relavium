@@ -2235,7 +2235,7 @@ function detailsDocument(
           : []),
       ],
     },
-    { command: selected.toolId === 'run_command' },
+    { command: selected.toolId === 'run_command', evidence: retained },
   );
   return !combined.valid && selected.document?.valid === true ? selected.document : combined;
 }

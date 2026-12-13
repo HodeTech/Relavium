@@ -5,7 +5,7 @@ import { normalizeChatHttpDomain, extractChatHttpAuthority } from '@relavium/sha
 import { setTimeout } from 'node:timers/promises';
 import { recordRetirements, retiredPages } from './page-retirements.js';
 import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
-import { loadChatConfig, type LoadedConfig } from '../config/load.js';
+import { currentChatDomains, loadChatConfig, type LoadedConfig } from '../config/load.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { mcpAuthorityExists, mcpDigest } from '../mcp/authority-store.js';
 import {
@@ -91,13 +91,19 @@ export async function pageLaunch(
   const home = initial.homeDir;
   if (initial.globalConfigPath !== globalConfigPath(home)) return undefined;
   const launch = observePages(home, enabled);
-  await preparePermissionState();
+  const preparation = preparePermissionState();
+  if (preparation) await preparation;
   const initialDomains = initial.globalConfig?.chat_http?.allowed_domains ?? [];
   launch.refresh(initialDomains);
   for (const delay of [20, 60, 120]) {
     if (!launch.pending()) break;
     await setTimeout(delay);
-    launch.refresh(initialDomains);
+    try {
+      launch.refresh(currentChatDomains(home, initial.globalConfig !== undefined));
+    } catch {
+      // Preserve the suspension while the global file cannot be verified.
+      break;
+    }
   }
   return launch;
 }
@@ -110,16 +116,23 @@ export function observePageRemovals(home: string): PageLaunch {
 
 function observePages(home: string, enabled: boolean): PageLaunch {
   let first: Record<string, string> | undefined;
-  // While publication is blocked, remember only generations that survived
-  // every observation. A re-add cannot undo an earlier removal on retry.
-  let pending: Set<string> | undefined;
+  // A delayed retry can retire only the generations actually observed
+  // missing. When the index itself is unreadable, keep the intersection
+  // until the first verified snapshot can identify those generations.
+  let blocked = false;
+  let unknown: Set<string> | undefined;
+  let retired = new Set<string>();
   const refresh = (saved: readonly string[]) => {
     const accepted = new Set(saved.map(key));
-    const retained = new Set([...accepted].filter((digest) => !pending || pending.has(digest)));
+    const retained = new Set([...accepted].filter((digest) => !unknown || unknown.has(digest)));
+    const keep = (digest: string, generation: string) =>
+      retained.has(digest) && !retired.has(generation);
     try {
       if ((!enabled || !saved.length) && !mcpAuthorityExists(home)) {
         first ??= {};
-        pending = undefined;
+        blocked = false;
+        unknown = undefined;
+        retired.clear();
         return;
       }
       withMcpOperatorClaim(
@@ -128,7 +141,7 @@ function observePages(home: string, enabled: boolean): PageLaunch {
           const { hosts, version, recorded, reset } = index(home, true);
           const next: Record<string, string> = {};
           for (const [digest, generation] of Object.entries(hosts))
-            if (retained.has(digest)) next[digest] = generation;
+            if (keep(digest, generation)) next[digest] = generation;
           if (enabled) for (const digest of accepted) next[digest] ??= randomUUID();
           if (reset || JSON.stringify(recorded) !== JSON.stringify(next))
             replacePermission(home, generations, version, next, verify);
@@ -136,19 +149,23 @@ function observePages(home: string, enabled: boolean): PageLaunch {
         },
         true,
       );
-      pending = undefined;
+      blocked = false;
+      unknown = undefined;
+      retired.clear();
     } catch {
-      pending = retained;
+      blocked = true;
+      unknown = retained;
       first ??= {};
       try {
         if (mcpAuthorityExists(home)) {
           const { hosts } = index(home);
-          recordRetirements(
-            home,
+          retired = new Set(
             Object.entries(hosts).flatMap(([digest, generation]) =>
-              retained.has(digest) ? [] : [generation],
+              keep(digest, generation) ? [] : [generation],
             ),
           );
+          unknown = undefined;
+          recordRetirements(home, [...retired]);
         }
       } catch {
         // A damaged or unavailable store leaves the launch blocked.
@@ -157,8 +174,8 @@ function observePages(home: string, enabled: boolean): PageLaunch {
   };
   return {
     refresh,
-    pending: () => !!pending,
-    pinned: (name, generation) => enabled && !pending && first?.[key(name)] === generation,
+    pending: () => blocked,
+    pinned: (name, generation) => enabled && !blocked && first?.[key(name)] === generation,
   };
 }
 

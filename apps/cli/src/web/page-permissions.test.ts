@@ -144,6 +144,47 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
     expect(a.permits()).toBe(false);
     expect((await start()).permits()).toBe(false);
   });
+  it.each([true, false])(
+    'preserves a fresh decision made before a blocked window retries (removal %s)',
+    async (removed) => {
+      const a = await start();
+      a.allow();
+      const name = removed ? host : 'fresh.example';
+      if (removed) save([]);
+      withMcpOperatorClaim(home, () => {
+        expect(() => a.web.refresh()).toThrow(/page permissions/u);
+      });
+      save([host, 'fresh.example']);
+      const b = await start();
+      b.pages().prepare(name, 443, false)();
+      const url = 'https://' + name + '/';
+      expect(b.permits(url)).toBe(true);
+      a.web.refresh();
+      expect(b.permits(url)).toBe(true);
+      expect(a.permits(url)).toBe(false);
+      expect((await start()).permits(url)).toBe(true);
+    },
+  );
+  it('rereads the current global list after a blocked startup snapshot', async () => {
+    const b = await start();
+    const snapshot = loadChatConfig({ home, cwd });
+    const claim = vi.spyOn(configWrites, 'withMcpOperatorClaim').mockImplementationOnce(() => {
+      throw new configWrites.ConfigRevisionChangedError(globalConfigPath(home));
+    });
+    try {
+      const waiting = pageLaunch(snapshot, false);
+      expect(claim).toHaveBeenCalledOnce();
+      save([host, 'fresh.example']);
+      const c = await start();
+      c.pages().prepare('fresh.example', 443, false)();
+      const next = await waiting;
+      expect(next?.pending()).toBe(false);
+      expect(c.permits('https://fresh.example/')).toBe(true);
+      expect(b.permits('https://fresh.example/')).toBe(false);
+    } finally {
+      claim.mockRestore();
+    }
+  });
   it('retires a verified global removal even if project loading fails', async () => {
     const a = await start();
     a.allow();
