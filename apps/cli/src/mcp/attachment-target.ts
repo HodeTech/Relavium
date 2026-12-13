@@ -271,6 +271,7 @@ export interface NetworkMcpProfiles {
     bearer: boolean,
   ) => boolean;
   readonly guidedSchema?: string;
+  readonly pages?: import('../web/page-transport.js').PageProfile;
   readonly keyed?: import('../web/keyed-account.js').KeyedProfile;
 }
 

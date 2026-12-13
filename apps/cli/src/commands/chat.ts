@@ -236,7 +236,7 @@ import {
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
-import { IGNORED_DOMAINS } from '../chat/chat-http.js';
+import { IGNORED_DOMAINS, pendingPageLaunch } from '../chat/chat-http.js';
 import {
   loadChatConfig,
   loadResolvedConfig,
@@ -1147,10 +1147,15 @@ async function chatCommandBody(
   // A one-shot `--mode auto` run is admitted here, before any key is read, session opened or model asked (ADR-0174 §3.5): the operator's current
   // acceptance, or this run's own `--accept-auto-risks`. It writes nothing.
   const unattendedAuto = printing && args.mode === 'auto';
+  const pages = pendingPageLaunch(
+    loadedConfig,
+    interactive && !!deps.networkProfiles?.pages && deps.global.configPath === undefined,
+  );
   const startingModes = createStartingModeRuntime(
     loadedConfig,
     interactive,
     unattendedAuto ? { acceptedByFlag: args.acceptAutoRisks !== undefined } : undefined,
+    pages ? await pages : undefined,
   );
   if (unattendedAuto) admitUnattendedAuto(startingModes);
   // The prompt is read after the admission: a refused run must not wait on, or consume, a piped stdin.
@@ -1685,7 +1690,18 @@ async function chatResumeCommandBody(
     home: homeDir,
     configPath: deps.global.configPath,
   });
-  const startingModes = createStartingModeRuntime(initial, chatIsInteractive(deps.io, deps.global));
+  const pages = pendingPageLaunch(
+    initial,
+    chatIsInteractive(deps.io, deps.global) &&
+      !!deps.networkProfiles?.pages &&
+      deps.global.configPath === undefined,
+  );
+  const startingModes = createStartingModeRuntime(
+    initial,
+    chatIsInteractive(deps.io, deps.global),
+    undefined,
+    pages ? await pages : undefined,
+  );
   const opened =
     ownership === undefined
       ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
@@ -2485,6 +2501,7 @@ export function createChatModeControl(
     | 'operatorHomeDir'
     | 'boundEffortTiers'
     | 'mcpAttachmentObservations'
+    | 'networkReview'
   >,
   store: ChatStoreController,
   opts: {
@@ -2523,6 +2540,7 @@ export function createChatModeControl(
   const interactive =
     (opts?.interactive ?? true) && (built.startingMode?.authority.interactive ?? true);
   store.setAttentionBell?.(built.attentionBell !== false);
+  if (interactive && built.networkReview?.sources) store.bindSources?.(built.networkReview.sources);
   const prompt: ApprovalPrompt = interactive
     ? store.requestApproval
     : nonInteractiveApprovalPrompt('on this non-interactive driver');

@@ -6193,6 +6193,212 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
   });
 });
 
+describe.skipIf(process.platform === 'win32')('controlled page comparison', () => {
+  it.each([
+    'ask',
+    'accept-edits',
+    'auto',
+    'cap',
+    'decline',
+    'withdraw',
+    'drift',
+    'plan',
+    'automatic',
+    'old',
+    'off',
+    'unselected',
+    'redirect',
+    'no-site',
+    'during-review',
+  ] as const)('binds the reviewed destination and evidence in %s', async (action) => {
+    const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
+    const { globalConfigPath, prepareAutoRisksAccepted } = await import('../config/write.js');
+    const { pageLaunch, pageSettings } = await import('../web/page-permissions.js');
+    const { chatWebRecipients } = await import('./http-review.js');
+    const { preparePermissionState } = await import('../engine/tool-host/fs-native-metadata.js');
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-page-session-'));
+    const context = { home, cwd: home };
+    const egress = offlineWebEgress();
+    const profiles = {
+      enabled: () => false,
+      current: () => true,
+      pages: { current: () => true, egress },
+    };
+    const model = 'claude-sonnet-4-6',
+      provider = 'anthropic';
+    const address = 'https://docs.example/atlas?version=4&locale=tr';
+    const second = 'https://docs.example/atlas?version=3';
+    const url = action === 'no-site' ? 'https://elsewhere.example/guide' : address;
+    const count = action === 'cap' ? 5 : action === 'auto' ? 2 : 1;
+    const hidden = ['plan', 'automatic', 'off', 'unselected'].includes(action);
+    const auto = ['auto', 'cap', 'old', 'automatic'].includes(action);
+    const page = 'http_request';
+    const { providers: base, requests } = capturingResolver([
+      ...(hidden
+        ? []
+        : Array.from({ length: count }, (_, i) =>
+            callWithArgs('page-' + String(i), page, { url: (i ? second : url) + '#details' }),
+          )),
+      textTurn('done'),
+    ]);
+    let current = true;
+    const providers = {
+      ...base,
+      endpointKind: () => 'official' as const,
+      endpointBaseIdentity: () => 'https://api.anthropic.com',
+      endpointCurrent: () => current,
+    };
+    const recipients = chatWebRecipients({ provider, model }, providers, 'offline');
+    const access = { profiles, tty: { isTTY: true }, recipients: () => recipients };
+    const snippet = 'Örnek içerik';
+    try {
+      mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+      writeFileSync(globalConfigPath(home), '[chat_http]\nallowed_domains=["docs.example"]\n', {
+        mode: 0o600,
+      });
+      if (auto) prepareAutoRisksAccepted(action === 'old' ? 3 : 4, home).publish();
+      const initial = loadChatConfig(context);
+      const runtime = createStartingModeRuntime(
+        initial,
+        true,
+        undefined,
+        await pageLaunch(initial, true),
+      );
+      const { http } = runtime.refreshHttp(home);
+      const settings = () => pageSettings(context, http, ['docs.example'], access, () => {});
+      if (action !== 'unselected') settings().prepare('docs.example', 443, false)();
+      const startingMode = {
+        ...runtime.authority.explicit(
+          auto
+            ? 'auto'
+            : action === 'plan'
+              ? 'plan'
+              : action === 'accept-edits'
+                ? 'accept-edits'
+                : 'ask',
+        ),
+        http,
+      };
+      egress.resolveHost.mockResolvedValue(['93.184.216.34']);
+      const send = egress.openConnection.mockImplementation((hop) => {
+        if (action === 'drift') current = false;
+        return Promise.resolve({
+          status: action === 'redirect' ? 302 : 200,
+          location: undefined,
+          headers: { 'content-type': 'text/html' },
+          dispose: vi.fn(),
+          body: {
+            async *[Symbol.asyncIterator]() {
+              await Promise.resolve();
+              yield Buffer.from(
+                '<main><h2>' +
+                  snippet +
+                  '</h2><p>' +
+                  (hop.url === second ? '15' : '30') +
+                  ' seconds.</p></main>',
+              );
+            },
+          },
+        });
+      });
+      const built = await buildChatSession({
+        agentRef: undefined,
+        cwd: home,
+        instructions: noInstructions,
+        operatorHomeDir: home,
+        chat: { ...EMPTY_CHAT, defaultModel: model, defaultProvider: provider },
+        projectConfigDir: undefined,
+        ...deterministicIds(),
+        requestContext: 'chat',
+        noticeSurface: 'tui',
+        startingMode,
+        providers,
+        ...(action === 'off' ? {} : { networkProfiles: profiles }),
+      });
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      try {
+        const control = createChatModeControl(built, store, {
+          commandPaths: undefined,
+          autoAcceptance: runtime.authority.acceptance,
+        });
+        if (action === 'automatic')
+          control.applyTurnPolicy('ask', { ignoreStandingGrants: true, automaticDelivery: true });
+        built.session.start();
+        const completion = built.session.sendMessage('compare migration guides');
+        if (!hidden && (!auto || action === 'old') && action !== 'no-site') {
+          await vi.waitFor(() => expect(store.getSnapshot().approval?.request.toolId).toBe(page), {
+            timeout: 2200,
+          });
+          const card = store.getSnapshot();
+          expect(card.approval?.cacheable).toBe(false);
+          expect(JSON.stringify(card.review?.document?.fields)).toContain(address);
+          expect(JSON.stringify(card.approval)).not.toContain(address);
+          expect(send).not.toHaveBeenCalled();
+          if (action === 'withdraw') settings().prepare('docs.example', 443, true)();
+          if (action === 'during-review') {
+            runtime.withdrawHttp(['docs.example']);
+            await vi.waitFor(() => expect(store.getSnapshot().approval).toBeUndefined());
+          }
+          store.answerApproval(
+            action === 'decline' ? { outcome: 'reject' } : { outcome: 'approve', scope: 'once' },
+          );
+        }
+        await completion;
+        const schema = requests[0]?.tools?.find((t) => t.name === page)?.parameters;
+        expect(!!schema).toBe(!hidden);
+        if (!hidden)
+          expect(schema).toEqual({
+            type: 'object',
+            properties: { url: { type: 'string', maxLength: 4096 } },
+            required: ['url'],
+            additionalProperties: false,
+          });
+        const sends =
+          hidden || ['decline', 'withdraw', 'no-site', 'during-review'].includes(action)
+            ? 0
+            : count;
+        expect(send).toHaveBeenCalledTimes(sends);
+        if (sends) {
+          expect(send.mock.calls[0]?.[0]?.url).toBe(address);
+          const messages = JSON.stringify(requests.at(-1)?.messages);
+          if (action === 'drift') expect(requests).toHaveLength(1);
+          else if (action === 'redirect') expect(messages).toContain('Page not read');
+          else {
+            expect(messages).toContain('30 seconds.');
+            if (action === 'auto') expect(messages).toContain('15 seconds.');
+            const display = [...store.getSnapshot().toolDisplays.values()].find(
+              (entry) => entry.toolId === page,
+            );
+            if (!display) throw new Error('Missing live page.');
+            store.openDetails(display.callId);
+            const details = JSON.stringify(store.getSnapshot().review?.document?.fields);
+            expect(details).toContain(snippet);
+            expect(details).toContain('Publication date unknown');
+            expect(details).toContain('Page read');
+            expect(details).not.toContain('#details');
+            expect(built.networkReview?.sources?.hosts()).toEqual([]);
+            store.sealToolPreviews();
+            expect(built.networkReview?.sources?.details(display.callId)).toEqual([]);
+          }
+          if (action === 'cap')
+            expect(requests.at(-1)?.tools?.some((t) => t.name === page)).toBe(false);
+        }
+      } finally {
+        built.session.cancel();
+        await built.closeMcp?.();
+        await built.closeOutputStore?.();
+        const events = JSON.stringify(await built.recordedEvents);
+        if (action === 'no-site') expect(events).toContain('Site not allowed');
+        expect(events).not.toContain(address);
+        expect(events).not.toContain(snippet);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () => {
   it.each([
     'ask',

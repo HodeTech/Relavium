@@ -3,7 +3,24 @@ import { loadChatConfig, unreadableChatPolicy, type LoadedConfig } from '../conf
 
 export const IGNORED_DOMAINS = 'Added HTTP domains need a restart to take effect.';
 
+import type { PageLaunch } from '../web/page-permissions.js';
+import { mcpAuthorityExists } from '../mcp/authority-store.js';
+
+/** No added asynchronous boundary before loading Home or taking ownership
+ * of one-shot stdin on a fresh installation. */
+export function pendingPageLaunch(initial: LoadedConfig, enabled: boolean) {
+  try {
+    if (!enabled && !mcpAuthorityExists(initial.homeDir)) return undefined;
+  } catch {
+    return undefined;
+  }
+  return import('../web/page-permissions.js').then(({ pageLaunch }) =>
+    pageLaunch(initial, enabled),
+  );
+}
+
 export interface ChatHttpAccess {
+  readonly pages?: PageLaunch;
   domains(): readonly string[];
   suspended(): boolean;
   permits(url: string): boolean;
@@ -36,7 +53,8 @@ export class ChatHttpInvocation {
     for (const listener of [...this.#listeners]) listener();
   }
 
-  constructor(initial: LoadedConfig) {
+  constructor(initial: LoadedConfig, pages?: PageLaunch) {
+    if (pages) this.#access = Object.freeze({ ...this.#access, pages });
     this.#home = initial.homeDir;
     this.#file = initial.globalConfigPath;
     this.#present = initial.globalConfig !== undefined;
@@ -81,6 +99,7 @@ export class ChatHttpInvocation {
           if (this.#present && config === undefined) throw unreadableChatPolicy();
           this.#present = config !== undefined;
           const observed = new Set(config?.chat_http?.allowed_domains);
+          this.#access.pages?.refresh([...observed]);
           this.#accepted = Object.freeze(this.#accepted.filter((domain) => observed.has(domain)));
           ignoredAddition = observed.size > this.#accepted.length;
           this.#suspended = false;

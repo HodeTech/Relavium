@@ -255,6 +255,7 @@ export interface ChatStoreController extends ChatStore {
   ) => () => void;
   invalidateQueueFrame: () => void;
   approvalConfirmationUntil: () => number | undefined;
+  bindSources?: (sources: import('../../web/live-sources.js').LiveSources) => void;
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
@@ -606,6 +607,7 @@ export function createChatStore(
   // The frame last flushed still asks the confirmation of a wider grant, which lapses with time: the tick repaints until it is gone.
   const confirmationShown = (): boolean => snapshot.alwaysConfirm;
   let toolDisplays = new Map<string, ToolDisplay>();
+  let sources: import('../../web/live-sources.js').LiveSources | undefined;
   let sealed = false;
   let reviewVisible: (() => boolean) | undefined;
   let reviewClipboard: ((text: string) => Promise<boolean>) | undefined;
@@ -1077,7 +1079,14 @@ export function createChatStore(
       retainToolDisplays();
       flush();
     },
+    bindSources(next) {
+      if (sealed) return;
+      if (sources !== next) sources?.clear();
+      sources = next;
+    },
     sealToolPreviews: () => {
+      sources?.clear();
+      sources = undefined;
       if (sealed) return;
       sealed = true;
       queue = EMPTY_QUEUE;
@@ -1120,7 +1129,7 @@ export function createChatStore(
           const selected = toolDisplays.get(callId);
           if (selected !== undefined) {
             review = {
-              ...initialToolReview('details', selected.callId, detailsDocument(selected)),
+              ...initialToolReview('details', selected.callId, detailsDocument(selected, sources)),
               detailsOrigin: 'transcript',
               selected: Math.max(0, [...toolDisplays.keys()].indexOf(selected.callId)),
             };
@@ -1536,7 +1545,11 @@ export function createChatStore(
           const selected =
             review.callId === undefined ? undefined : toolDisplays.get(review.callId);
           if (selected !== undefined) {
-            review = initialToolReview('details', selected.callId, detailsDocument(selected));
+            review = initialToolReview(
+              'details',
+              selected.callId,
+              detailsDocument(selected, sources),
+            );
             flush();
           }
           break;
@@ -2181,11 +2194,26 @@ function updateToolDisplay(
     };
   return next;
 }
-function detailsDocument(selected: ToolDisplay) {
+function detailsDocument(
+  selected: ToolDisplay,
+  sources?: import('../../web/live-sources.js').LiveSources,
+) {
+  const retained = sources?.details(selected.callId) ?? [];
+  const expired =
+    (selected.toolId === 'web_search' ||
+      selected.toolId === 'http_request' ||
+      selected.summary?.startsWith('Exa MCP')) &&
+    selected.outcome !== 'running';
+  const evidence = retained.length
+    ? retained
+    : expired
+      ? [{ name: 'Sources', value: 'Live details expired or unavailable. No request repeated.' }]
+      : [];
   const preview = selected.document?.valid === true ? selected.document.preview : undefined;
   // Nothing to add to what the call already retained: it is the same document, not a second projection of it.
   // (An invalid one retains no preview, and its details are rebuilt from the empty one it carries.)
-  if (selected.document?.valid === true && selected.summary === undefined) return selected.document;
+  if (!evidence.length && selected.document?.valid === true && selected.summary === undefined)
+    return selected.document;
   const combined = createReviewDocument(
     {
       ...(preview ?? { kind: 'operation', fields: [] }),
@@ -2193,6 +2221,7 @@ function detailsDocument(selected: ToolDisplay) {
         ...(selected.summary === undefined
           ? []
           : [{ name: 'Result summary', value: selected.summary }]),
+        ...evidence,
         ...(preview?.fields ?? []),
         ...(preview === undefined
           ? [{ name: 'Preview unavailable', value: 'Not retained for this call.' }]

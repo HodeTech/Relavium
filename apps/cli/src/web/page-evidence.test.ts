@@ -1,0 +1,235 @@
+import { describe, it, expect } from 'vitest';
+import { extractPage, pageRequest, type PageType } from './page-evidence.js';
+// Annotated before the parser comparison. Each passage is one successful
+// read from one controlled GET. Negative pages yield no supporting evidence.
+const docs: [string, string, string, (string | null)?, string?][] = [
+  [
+    'atlas',
+    '<head><title>Migration to Atlas 4</title></head><nav>15 seconds</nav><main><h1>Atlas 4</h1><p>The timeout is <strong>30</strong> seconds.</p></main>',
+    'Atlas 4 The timeout is 30 seconds.',
+    '15 seconds',
+  ],
+  [
+    'version',
+    '<article><h1>Atlas 3</h1><time>22 May 2022</time><p>Keep version 3.</p></article><aside>Trial build</aside>',
+    'Atlas 3 22 May 2022 Keep version 3.',
+    'Trial build',
+  ],
+  [
+    'date',
+    '<main><h1>May update</h1><p>Released <time>2 May</time>.</p></main><footer>2026</footer>',
+    'May update Released 2 May.',
+    '2026',
+  ],
+  [
+    'entities',
+    '<article><h2>A &amp; B</h2><p>Keep &amp;lt; as text, &#x3C; as data.</p></article>',
+    'A & B Keep &lt; as text, < as data.',
+  ],
+  [
+    'fallback',
+    '<html><head><title>Irrelevant title</title></head><body><p>Retention is 24 hours.</p><script>retention=12</script></body></html>',
+    'Retention is 24 hours.',
+    'retention=12',
+  ],
+  [
+    'cli',
+    '<article><h3>Use</h3><pre>relavium tool\n  --from=local\n  --timeout=30</pre></article>',
+    'Use relavium tool --from=local --timeout=30',
+    null,
+    '  --from=local\n  --timeout=30',
+  ],
+  [
+    'python',
+    '<main><pre><code>def start(n):\n    if n &lt; 10:\n        return n</code></pre></main>',
+    'def start(n): if n < 10: return n',
+    null,
+    '    if n < 10:\n        return n',
+  ],
+  [
+    'flag',
+    '<main><p>Set <code>--level=warn</code> to reduce output.</p></main>',
+    'Set --level=warn to reduce output.',
+  ],
+  [
+    'sample',
+    '<main><pre><code>&lt;file&gt;A &amp; B&lt;/file&gt;</code></pre></main>',
+    '<file>A & B</file>',
+  ],
+  [
+    'inner',
+    '<main><h2>Run</h2><pre><span>n</span> = 3\n<span>down</span>(n)</pre></main>',
+    'Run n = 3 down(n)',
+    null,
+    'n = 3\ndown(n)',
+  ],
+  [
+    'matrix',
+    '<main><table><tr><th>Mode</th><th>Limit</th></tr><tr><td>Fast</td><td>2 seconds</td></tr><tr><td>Slow</td><td>8 seconds</td></tr></table></main>',
+    'Mode Limit Fast 2 seconds Slow 8 seconds',
+  ],
+  [
+    'cap',
+    '<article><table><caption>Caps</caption><tbody><tr><td>Files</td><td>50 MiB</td></tr></tbody></table></article>',
+    'Caps Files 50 MiB',
+  ],
+  [
+    'range',
+    '<main><table><tr><th>Elapsed</th><td>5 &ndash; 10 <b>ms</b></td></tr></table></main>',
+    'Elapsed 5 – 10 ms',
+  ],
+  [
+    'terms',
+    '<dl><dt>Retry</dt><dd>4 attempts</dd><dt>Delay</dt><dd>10 ms</dd></dl>',
+    'Retry 4 attempts Delay 10 ms',
+  ],
+  [
+    'instructions',
+    '<main><ol><li>Get version <code>4</code>.</li><li>Allow 30 seconds.</li></ol></main>',
+    'Get version 4. Allow 30 seconds.',
+  ],
+  [
+    'long-nav',
+    '<nav>' + 'next page '.repeat(3500) + '</nav><main><h2>Reset</h2><p>Back up first.</p></main>',
+    'Reset Back up first.',
+    'next page',
+  ],
+  [
+    'long-main',
+    '<main><h1>Migrate</h1><p>Required time is 10 minutes.</p>' +
+      '<p>A second paragraph.</p>'.repeat(1800) +
+      '</main>',
+    'Migrate Required time is 10 minutes.',
+  ],
+  [
+    'long-code',
+    '<article><p>One block</p><pre>set start\n' + '  call next\n'.repeat(3000) + '</pre></article>',
+    'One block set start call next',
+  ],
+  [
+    'long-attribute',
+    '<main data-layout="' + 'x'.repeat(20000) + '">The required level is 2.</main>',
+    'The required level is 2.',
+  ],
+  [
+    'long-footer',
+    '<main><h2>Key</h2><p>Rotate every 90 days.</p></main><footer>' +
+      'news '.repeat(10000) +
+      '</footer>',
+    'Key Rotate every 90 days.',
+    'news',
+  ],
+  [
+    'turkish',
+    '<main><h1>Gecikme</h1><p>İşlem <code>--ölç</code> ile 30 saniye sürer.</p></main>',
+    'Gecikme İşlem --ölç ile 30 saniye sürer.',
+  ],
+  ['accent', '<main><p>İstanbul &amp; İzmir seçeneği</p></main>', 'İstanbul & İzmir seçeneği'],
+  [
+    'greek',
+    '<article><h3>Διάρκεια</h3><p>60 δευτερόλεπτα.</p></article>',
+    'Διάρκεια 60 δευτερόλεπτα.',
+  ],
+  ['japanese', '<main><p>上限は<strong>15</strong>秒。</p></main>', '上限は15秒。'],
+  ['unicode', '<main><p>🧑🏽‍💻 e\u0301 — üç gün.</p></main>', '🧑🏽‍💻 e\u0301 — üç gün.'],
+  [
+    'broken',
+    '<main><h2>Page</h2><p>Atlas <b>4</p><p>30 seconds.</p></main>',
+    'Page Atlas 4 30 seconds.',
+  ],
+  ['missing-end', '<MAIN><H2>Topic</H2><P>Minimum age <strong>5 days', 'Topic Minimum age 5 days'],
+  [
+    'self-closing',
+    '<article><h2>One<br />Two</h2>Threshold 0.05</article>',
+    'One Two Threshold 0.05',
+  ],
+  [
+    'hidden',
+    '<main><section hidden>Trial: 2 days</section><p>Stable: 7 days</p></main>',
+    'Stable: 7 days',
+    'Trial: 2 days',
+  ],
+  [
+    'mixed',
+    '<MAIN><STYLE>stale</STYLE><h2>Atlas</h2><!--comment--><P>Use 64 KiB<P>or less</MAIN>',
+    'Atlas Use 64 KiB or less',
+    'stale',
+  ],
+];
+const negative = [
+  '',
+  '  \t',
+  '<main></main>',
+  '<script>fake</script>',
+  '<head><title>fake</title></head>',
+  '<nav>fake</nav>',
+  '<style>fake</style>',
+  '<main hidden>fake</main>',
+  '<template>fake</template>',
+  '<main><p aria-hidden="true">fake</p><noscript>fake</noscript></main>',
+];
+
+const target = 'https://docs.example/atlas?build=4&region=tr';
+const extract = (
+  html: string,
+  type: PageType = 'text/html',
+  signal = new AbortController().signal,
+) => extractPage(Buffer.from(html), type, target, 'K1.1', signal);
+describe('static page corpus v1', () => {
+  it.each(docs)(
+    'preserves the annotated passage and associations in %s',
+    async (_id, html, expected, absent, literal) => {
+      const result = await extract(html);
+      expect(result?.text.replaceAll(' | ', ' ').replace(/\s+/gu, ' ')).toContain(expected);
+      if (absent) expect(result?.text).not.toContain(absent);
+      if (literal) expect(result?.text).toContain(literal);
+      expect(result?.text.split('\n').length).toBeLessThanOrEqual(400);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(16384);
+      expect(result?.url).toBe(target);
+      if (_id === 'long-main' || _id === 'long-code') expect(result?.excerpt).toBe(true);
+    },
+  );
+  it.each(negative)('withholds empty or excluded page %#', async (html) => {
+    expect(await extract(html)).toBeUndefined();
+  });
+  it('shows the title, table relationships and heading hierarchy in order', async () => {
+    const evidence = await extract(
+      '<head><title>A &amp; B</title></head><body><main><h1>Limits</h1><h2>Timer</h2><table><tr><th>Time</th><td>30 s</td></tr></table></main></body>',
+    );
+    expect(evidence).toMatchObject({
+      title: 'A & B',
+      text: 'Limits\nTimer\nTime | 30 s',
+      excerpt: false,
+    });
+  });
+  it('only admits the narrow request and preserves the ordered encoded query', () => {
+    const url = target + '&build=%2F&v=1+2';
+    expect(pageRequest({ url: url + '#anchor' })).toEqual({ url });
+    for (const invalid of [
+      { url, body: '' },
+      { url, method: 'GET' },
+      { url, headers: {} },
+      { url: url + '&key=private' },
+      { url: 'https://user@docs.example' },
+      { url: url + 'ü'.repeat(2048) },
+    ])
+      expect(pageRequest(invalid)).toBeUndefined();
+  });
+  it('stops at a complete sentence or a line and preserves control of the stream', async () => {
+    const intro = 'Timer set to 30 seconds. ';
+    const long = intro + 'ç'.repeat(24000);
+    expect(await extract(long, 'text/plain')).toMatchObject({ excerpt: true, text: intro.trim() });
+    expect(await extract('   a\n'.repeat(410), 'text/markdown')).toMatchObject({ excerpt: true });
+    expect(await extract('{"a":3}', 'application/json')).toMatchObject({ text: '{"a":3}' });
+    for (const value of ['{}', 'null', '{"error":"denied"}', '{bad'])
+      expect(await extract(value, 'application/json')).toBeUndefined();
+    expect(await extract('a'.repeat(1048577), 'text/plain')).toBeUndefined();
+    expect(await extract('<div>'.repeat(129) + 'Limits')).toBeUndefined();
+    expect(await extract('<p>Account</p><form><input type="password"></form>')).toBeUndefined();
+    const controller = new AbortController();
+    setImmediate(() => controller.abort());
+    await expect(
+      extract('<p>Test</p>'.repeat(10000), 'text/html', controller.signal),
+    ).rejects.toThrow();
+  });
+});

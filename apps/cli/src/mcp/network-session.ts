@@ -11,6 +11,7 @@ import type { ChatMode } from '@relavium/shared';
 import { networkSelection, type ChatModeSelection } from '../chat/starting-mode.js';
 import type { WebRecipients } from '../web/project-search.js';
 import { currentWebRecipients } from '../web/recipient-plan.js';
+import { liveSources } from '../web/live-sources.js';
 import { createWebTurns } from '../web/web-turn.js';
 import type { NetworkMcpProfiles, NetworkAttachmentTarget } from './attachment-target.js';
 import { prepareGuidedQuery } from '../web/search-request.js';
@@ -61,6 +62,7 @@ export function createNetworkSession(
     }
   >();
   const turns = createWebTurns();
+  const sources = liveSources();
   let turn: CallState | undefined;
   let stopSearch: CallState | undefined;
   let observer: import('../engine/mcp-fetch.js').GuidedReply | undefined;
@@ -89,6 +91,7 @@ export function createNetworkSession(
   };
   return {
     profiles,
+    sources,
     recipients,
     mode,
     includes: (id: string) => tools.has(id),
@@ -115,6 +118,7 @@ export function createNetworkSession(
     },
     begin(active: SessionTurnPolicy | undefined) {
       turn = active && active === policy && active.confirm ? turns.begin() : undefined;
+      if (turn) sources.begin();
     },
     end() {
       turns.invalidate();
@@ -348,6 +352,12 @@ export function createNetworkSession(
               'Exa MCP · Unverified server text' +
               (evidence.truncated ? ' · shortened' : '') +
               (reservation?.exhausted() ? ' · Search limit reached' : '');
+          sources.guided(
+            ctx.effectAttempt?.toolCallId,
+            summary,
+            'text' in evidence ? evidence.text : '',
+            'truncated' in evidence && evidence.truncated,
+          );
           return evidence;
         },
       });

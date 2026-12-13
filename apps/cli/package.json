@@ -56,6 +56,7 @@
     "drizzle-orm": "catalog:",
     "ink": "catalog:",
     "openai": "catalog:",
+    "parse5-sax-parser": "catalog:",
     "quickjs-emscripten-core": "catalog:",
     "react": "catalog:",
     "smol-toml": "catalog:",

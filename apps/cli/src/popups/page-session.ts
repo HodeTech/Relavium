@@ -1,0 +1,303 @@
+import type { PageSettings } from '../web/page-permissions.js';
+import { exactMcpReviewValue } from '../mcp/registration-review.js';
+import type { WebPermissionsPort } from './operator-settings-port.js';
+import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
+import type { PopupContext } from './popup-host.js';
+import type { PopupStep } from './popup-reducer.js';
+import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
+import { scrubPopupText } from './popup-text.js';
+
+const PAGES = 4,
+  PORT = 5,
+  CONFIRM = 6,
+  RECENT = 7,
+  BATCH = 8;
+const refresh = { key: 'r', verb: 'refresh' };
+const select = { key: ' ', verb: 'select', firstPressOnly: true };
+const report = (lines: readonly string[]): PopupContent => ({
+  kind: 'report',
+  page: true,
+  lines: lines.flatMap((line) => wrapRows(scrubPopupText(line), SETTINGS_REPORT_WIDTH)),
+});
+function confirm(name: string, back: number): PopupStep {
+  return {
+    name,
+    back,
+    content: report([]),
+    holds: 'chord',
+    chordOnDemand: true,
+    chord: { verb: 'confirm', deny: 'cancel' },
+    enter: 'review',
+  };
+}
+export const pageSteps: readonly PopupStep[] = [
+  { name: 'Read pages', back: 0, content: report([]), enter: 'review' },
+  {
+    name: 'HTTPS port',
+    back: PAGES,
+    content: report([]),
+    filter: true,
+    textEntry: true,
+    entryLabel: 'Port',
+    deliberateEnter: true,
+    enter: 'review',
+  },
+  confirm('Review page access', PAGES),
+  { name: 'Recent results', back: PAGES, content: report([]), enter: 'review' },
+  confirm('Review domains', RECENT),
+];
+
+type Site = PageSettings['destinations'][number];
+const origin = (site: Site) => site.name + ':' + String(site.port);
+const tag = (site: Site) =>
+  site.approved ? 'Stop using here' : site.selected ? 'Review access' : 'Use here';
+
+/** Shares the Domains child. Neither opening nor selecting a row grants access. */
+export function pageControls(port: WebPermissionsPort) {
+  let state: PageSettings | undefined;
+  let site: Site | undefined;
+  let pending: (() => void) | undefined;
+  const selected = new Set<string>();
+  const stale = 'Access changed. Refresh and review again.';
+  const pages = (ctx: PopupContext, focus?: string) => {
+    pending = undefined;
+    state = undefined;
+    selected.clear();
+    try {
+      state = port.pages?.();
+      if (!state) throw new Error('Unavailable');
+      const rows: PopupListRow[] = state.destinations.map((item) => ({
+        id: origin(item),
+        label: origin(item),
+        tag: item.status,
+        effect:
+          origin(item) + ' · ' + (item.approved || state?.canSelect ? tag(item) : 'Check /models'),
+        controls: [
+          refresh,
+          ...(item.port === 443 && state?.canSelect ? [{ key: 'p', verb: 'other port' }] : []),
+          ...(item.selected ? [{ key: 'd', verb: 'stop here' }] : []),
+        ],
+        enterVerb: item.approved ? 'stop' : item.selected ? 'review' : 'use here',
+      }));
+      if (focus) ctx.setContent(PAGES, { kind: 'loading', what: 'Reading permissions' });
+      ctx.setContent(
+        PAGES,
+        {
+          kind: 'list',
+          lead: !state.canSelect
+            ? 'Select a supported model in /models to enable reads.'
+            : rows.length
+              ? 'Project · HTTPS GET only · Select each origin separately'
+              : 'No domains yet · Save a domain first, then select it here.',
+          initialRow: focus ?? rows[0]?.id,
+          rows: [
+            ...rows,
+            { id: 'recent', label: 'Add from recent results', enterVerb: 'open' },
+            { id: 'domain', label: 'Enter a hostname', enterVerb: 'add' },
+            { id: 'link', label: 'Paste an HTTPS link', enterVerb: 'add' },
+          ],
+        },
+        [refresh],
+        'review',
+      );
+    } catch {
+      ctx.setContent(
+        PAGES,
+        report(['Cannot verify page access. Check the project and global settings.']),
+        [refresh],
+        false,
+      );
+    }
+    ctx.goToStep(PAGES);
+  };
+  const recent = (ctx: PopupContext, focus?: string) => {
+    pending = undefined;
+    try {
+      const { saved, effective } = port.refresh();
+      const names = port.recent?.() ?? [];
+      for (const name of selected)
+        if (!names.includes(name) || saved.includes(name)) selected.delete(name);
+      const rows = names.map((name) => ({
+        id: name,
+        label: name,
+        tag: effective.includes(name)
+          ? 'Allowed now'
+          : saved.includes(name)
+            ? 'Next launch'
+            : selected.has(name)
+              ? 'Selected'
+              : 'Not selected',
+        effect: name,
+        controls: saved.includes(name) ? [refresh] : [select, refresh],
+      }));
+      if (ctx.stepIndex() !== RECENT)
+        ctx.setContent(RECENT, { kind: 'loading', what: 'Reading live results' });
+      ctx.setContent(
+        RECENT,
+        {
+          kind: 'list',
+          lead: names.length
+            ? String(selected.size) + ' selected · Global allowance only'
+            : 'No structured links · Type a hostname or paste a link',
+          initialRow: focus ?? rows[0]?.id,
+          rows: [
+            ...rows,
+            ...(rows.length
+              ? [{ id: 'review', label: 'Review ' + String(selected.size) + ' selected' }]
+              : []),
+            { id: 'domain', label: 'Enter a hostname', enterVerb: 'add' },
+            { id: 'link', label: 'Paste an HTTPS link', enterVerb: 'add' },
+          ],
+        },
+        [refresh],
+        'review',
+      );
+      ctx.goToStep(RECENT);
+    } catch {
+      ctx.notify(stale);
+    }
+  };
+  const review = (ctx: PopupContext, target: Site, remove: boolean) => {
+    const view = state;
+    if (!view || (!remove && !view.canSelect)) return ctx.notify('Check access and /models first.');
+    try {
+      site = target;
+      pending = view.prepare(target.name, target.port, remove);
+      ctx.setContent(
+        CONFIRM,
+        report([
+          remove ? 'Stop using here' : 'Use in this project',
+          'HTTPS GET · ' + origin(target) + ' · Exact host and port only',
+          'Project · ' + exactMcpReviewValue(view.project),
+          ...(remove
+            ? [
+                'Stops future page requests here across chats. Already sent requests can finish. Global HTTP access stays unchanged.',
+              ]
+            : [
+                'Built-in agent only. Ask and Accept Edits ask for each read.',
+                'Auto can send paths and query values to this site without asking, including on queued turns. Up to five reads per turn.',
+                'Page text goes to ' +
+                  view.labels.map(exactMcpReviewValue).join(', ') +
+                  '. Model use can cost money.',
+                'Chat history and terminal scrollback can retain facts and links.',
+                'No credentials, redirects or subresources. Removing the global domain retires this selection.',
+                target.active
+                  ? 'Available from the next eligible turn.'
+                  : 'Available next launch. Copy unsent drafts before restarting. Resume a saved chat and send your request again.',
+              ]),
+        ]),
+        [],
+        'confirm',
+      );
+      ctx.goToStep(CONFIRM);
+    } catch {
+      ctx.notify(stale);
+    }
+  };
+  const batch = (ctx: PopupContext) => {
+    const names = [...selected];
+    if (!names.length) return ctx.notify('Select at least one new domain.');
+    try {
+      const edit = port.prepare('add', names);
+      pending = () => {
+        const available = port.recent?.() ?? [];
+        if (!names.every((name) => available.includes(name))) throw new Error('Expired');
+        const result = edit.publish();
+        selected.clear();
+        if (result === 'unconfirmed')
+          ctx.notifyHost('Global domains written. Disk sync unconfirmed.');
+      };
+      ctx.setContent(
+        BATCH,
+        report([
+          'Global allowance · ' + String(names.length) + ' exact domains across projects',
+          ...names,
+          'All HTTPS ports, no subdomains. Authored HTTP asks each time and stays off in Auto.',
+          'Starts next launch. Project page access stays off until selected separately. Copy unsent drafts before restarting.',
+          ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
+        ]),
+        [],
+        'confirm',
+      );
+      ctx.goToStep(BATCH);
+    } catch {
+      ctx.notify('Check the saved list and 128-domain limit. Adjust your selection.');
+    }
+  };
+  const current = (row?: PopupListRow) =>
+    state?.destinations.find((item) => origin(item) === row?.id);
+  return {
+    pages,
+    control(ctx: PopupContext, key: string, row?: PopupListRow) {
+      if (ctx.stepIndex() === PAGES) {
+        const target = current(row);
+        if (key === 'r') pages(ctx, row?.id);
+        else if (target && key === 'd' && target.selected) review(ctx, target, true);
+        else if (target && key === 'p' && target.port === 443) {
+          site = target;
+          ctx.setContent(PORT, report([target.name, 'Enter an HTTPS port from 1 to 65535.']));
+          ctx.goToStep(PORT);
+        }
+      } else if (ctx.stepIndex() === RECENT) {
+        if (key === ' ' && row && port.recent?.().includes(row.id)) {
+          if (selected.has(row.id)) selected.delete(row.id);
+          else selected.add(row.id);
+        }
+        recent(ctx, row?.id);
+      }
+    },
+    enter(ctx: PopupContext, row?: PopupListRow, entry?: string) {
+      const step = ctx.stepIndex();
+      if ((step === PAGES || step === RECENT) && (row?.id === 'domain' || row?.id === 'link')) {
+        ctx.goToStep(row.id === 'domain' ? 1 : 2);
+        return;
+      }
+      if (step === PAGES) {
+        if (row?.id === 'recent') return recent(ctx);
+        const target = current(row);
+        if (target) review(ctx, target, target.approved);
+      } else if (step === PORT && site) {
+        if (!entry || !/^[1-9][0-9]{0,4}$/u.test(entry) || Number(entry) > 65535)
+          return ctx.notify('Enter a port between 1 and 65535.');
+        const target = state?.destinations.find(
+          (item) => item.name === site?.name && item.port === Number(entry),
+        );
+        if (target) return review(ctx, target, target.approved);
+        review(ctx, { ...site, port: Number(entry), approved: false, selected: false }, false);
+      } else if (step === RECENT) batch(ctx);
+      else if ((step === CONFIRM || step === BATCH) && pending) {
+        if (!ctx.reportRead()) return ctx.notify('Read the entire review before confirming.');
+        ctx.setContent(
+          step,
+          report([step === BATCH ? 'Add these global domains?' : 'Apply this project change?']),
+          [],
+          false,
+        );
+        if (!ctx.armReviewedChord()) pages(ctx);
+      }
+    },
+    chord(ctx: PopupContext) {
+      const apply = pending;
+      pending = undefined;
+      if (!apply) return;
+      const adding = ctx.stepIndex() === BATCH;
+      try {
+        apply();
+        pages(ctx, adding || !site ? undefined : origin(site));
+        ctx.notifyHost(
+          adding
+            ? 'Domains saved for next launch. Choose page access separately.'
+            : 'Project page access updated.',
+        );
+      } catch {
+        if (adding) recent(ctx);
+        else pages(ctx);
+        ctx.notify(stale);
+      }
+    },
+    changed(ctx: PopupContext, from: number, to: number) {
+      if (to === PAGES && from > PAGES) pages(ctx, site ? origin(site) : undefined);
+      if (to === RECENT && from === BATCH) recent(ctx);
+    },
+  };
+}

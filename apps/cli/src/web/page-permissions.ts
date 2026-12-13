@@ -1,0 +1,249 @@
+import { verifiedProjectScope } from '../config/project-model-default.js';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { normalizeChatHttpDomain, extractChatHttpAuthority } from '@relavium/shared';
+import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
+import { loadChatConfig, type LoadedConfig } from '../config/load.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { mcpAuthorityExists, mcpDigest } from '../mcp/authority-store.js';
+import {
+  permissionConflict,
+  permissionDigest,
+  permissionSubject,
+  readPermission,
+  replacePermission,
+} from '../mcp/anchored-permission.js';
+import type { NetworkReviewAccess } from '../mcp/network-review.js';
+import type { ChatHttpAccess } from '../chat/chat-http.js';
+import { currentWebRecipients, reviewedRecipients } from './recipient-plan.js';
+import type { WebRecipients } from './project-search.js';
+
+// The operator index stores no path, port, URL or project. Retiring one
+// host invalidates that generation in every project in a single write.
+const generations = permissionSubject(
+  'destination',
+  ['page-hosts'],
+  z.record(permissionDigest, z.string().uuid()),
+);
+const key = (name: string) => mcpDigest(['page-host', name]);
+const choice = z
+  .object({
+    host: permissionDigest,
+    port: z.number().int().min(1).max(65535),
+    generation: z.string().uuid(),
+    recipients: permissionDigest,
+  })
+  .strict();
+type Choice = z.infer<typeof choice>;
+type Project = { home: string; cwd: string };
+function project(ctx: Project) {
+  const identity = verifiedProjectScope(ctx.cwd, ctx.home)?.key;
+  if (!identity) return permissionConflict();
+  return permissionSubject('destination', ['page-project', identity], z.array(choice).max(128));
+}
+function index(home: string) {
+  const state = readPermission(home, generations);
+  if (state.state === 'review_required') return permissionConflict();
+  return { version: state.version, hosts: state.value ?? {} };
+}
+
+/** Called only under the operator claim. Shrink even on unqualified hosts.
+ * A failure after the generation change cannot restore project access. */
+export function retirePageHosts(home: string, names: readonly string[], verify: () => void) {
+  if (!mcpAuthorityExists(home)) return false;
+  const { version, hosts } = index(home);
+  const next = { ...hosts };
+  let changed = false;
+  for (const name of names) {
+    if (next[key(name)]) {
+      delete next[key(name)];
+      changed = true;
+    }
+  }
+  if (changed) replacePermission(home, generations, version, next, verify);
+  return changed;
+}
+
+export interface PageLaunch {
+  readonly refresh: (saved: readonly string[]) => void;
+  readonly pinned: (name: string, generation: string) => boolean;
+}
+
+/** Reconcile only the standard operator source. Never adopt newer generations
+ * in an existing process. Suspension of the config reader is separate. */
+export async function pageLaunch(
+  initial: LoadedConfig,
+  enabled: boolean,
+): Promise<PageLaunch | undefined> {
+  const home = initial.homeDir;
+  if (initial.globalConfigPath !== globalConfigPath(home)) return undefined;
+  let first: Record<string, string> | undefined;
+  let broken = false;
+  const refresh = (saved: readonly string[]) => {
+    if (broken) return;
+    try {
+      if ((!enabled || !saved.length) && !mcpAuthorityExists(home)) {
+        first ??= {};
+        return;
+      }
+      withMcpOperatorClaim(
+        home,
+        (verify) => {
+          const { hosts, version } = index(home);
+          const next: Record<string, string> = {};
+          const accepted = new Set(saved.map(key));
+          for (const [digest, generation] of Object.entries(hosts))
+            if (accepted.has(digest)) next[digest] = generation;
+          if (enabled) for (const digest of accepted) next[digest] ??= randomUUID();
+          if (JSON.stringify(hosts) !== JSON.stringify(next))
+            replacePermission(home, generations, version, next, verify);
+          first ??= next;
+        },
+        true,
+      );
+    } catch {
+      broken = true;
+    }
+  };
+  try {
+    if (!enabled && !mcpAuthorityExists(home)) return undefined;
+    await preparePermissionState();
+    refresh(initial.globalConfig?.chat_http?.allowed_domains ?? []);
+  } catch {
+    broken = true;
+  }
+  return {
+    refresh,
+    pinned: (name, generation) => enabled && !broken && first?.[key(name)] === generation,
+  };
+}
+
+function readProject(ctx: Project) {
+  const subject = project(ctx);
+  const permission = readPermission(ctx.home, subject);
+  const { hosts, version } = index(ctx.home);
+  const choices = (permission.value ?? []).filter((item) => hosts[item.host] === item.generation);
+  return { hosts, choices, subject, permission, version };
+}
+
+export function effectivePages(ctx: Project, http: ChatHttpAccess, recipients: WebRecipients) {
+  if (!http.pages || !currentWebRecipients(recipients) || !http.domains().length) return undefined;
+  const { choices, permission, hosts, subject } = readProject(ctx);
+  const origins = new Set<string>();
+  for (const name of http.domains()) {
+    const digest = key(name);
+    const generation = hosts[digest];
+    if (!generation || !http.pages.pinned(name, generation)) continue;
+    for (const item of choices)
+      if (item.host === digest && item.recipients === recipients.proof)
+        origins.add(name + ':' + String(item.port));
+  }
+  if (!origins.size) return undefined;
+  return {
+    version: mcpDigest([subject.subject, permission.version, ...origins]),
+    permits(url: string) {
+      const target = extractChatHttpAuthority(url);
+      return !!target && http.permits(url) && origins.has(target.host + ':' + String(target.port));
+    },
+  };
+}
+
+export function pageSettings(
+  ctx: Project,
+  http: ChatHttpAccess,
+  saved: readonly string[],
+  access: NetworkReviewAccess | undefined,
+  assertOpen: () => void,
+) {
+  const { home } = ctx;
+  const scope = verifiedProjectScope(ctx.cwd, home);
+  if (!scope) return permissionConflict();
+  const { hosts, choices, subject, permission, version } = readProject(ctx);
+  const recipients = reviewedRecipients(() => access?.recipients());
+  const eligible = () =>
+    !!access?.tty.isTTY &&
+    !access.keyedOnly &&
+    access.profiles.current() &&
+    !!access.profiles.pages?.current() &&
+    currentWebRecipients(recipients);
+  const available = eligible();
+  const chat = access?.chat?.('http_request');
+  const destinations = saved.flatMap((name) => {
+    const identity = key(name);
+    const generation = hosts[identity];
+    const active =
+      !!generation && !!http.pages?.pinned(name, generation) && http.domains().includes(name);
+    const selected = choices.filter((item) => item.host === identity);
+    const ports = [...new Set([443, ...selected.map((item) => item.port)])];
+    return ports.map((port) => {
+      const entry = selected.find((item) => item.port === port);
+      const approved = !!entry && available && entry.recipients === recipients?.proof;
+      const mode = chat;
+      const status = approved
+        ? !active
+          ? 'Available next launch'
+          : mode?.mode === 'plan'
+            ? 'Off in Plan'
+            : mode && !mode.toolModel
+              ? 'Check /models'
+              : mode?.mode === 'auto' && !mode.autoAccepted
+                ? 'Check /mode'
+                : mode
+                  ? 'Selected · This chat'
+                  : 'Selected · Check at chat start'
+        : entry
+          ? 'Needs review'
+          : permission.state === 'review_required'
+            ? 'Check permissions'
+            : 'Off here';
+      return { name, port, active, selected: !!entry, status, approved };
+    });
+  });
+  return {
+    destinations,
+    project: scope.location,
+    canSelect: available,
+    labels: recipients?.labels ?? [],
+    prepare(name: string, port: number, remove: boolean) {
+      const host = key(name);
+      const generation = hosts[host];
+      if (
+        !generation ||
+        !saved.includes(name) ||
+        normalizeChatHttpDomain(name) !== name ||
+        !Number.isInteger(port) ||
+        port < 1 ||
+        port > 65535
+      )
+        return permissionConflict();
+      const kept = choices.filter((item) => item.host !== host || item.port !== port);
+      if (remove && kept.length === choices.length) return permissionConflict();
+      if (!remove && (!recipients || !eligible() || kept.length >= 128))
+        return permissionConflict();
+      const next: Choice[] = remove
+        ? kept
+        : [...kept, { host, port, generation, recipients: recipients?.proof ?? '' }];
+      return () => {
+        assertOpen();
+        withMcpOperatorClaim(home, (verify) => {
+          const check = () => {
+            verify();
+            assertOpen();
+            if (
+              project(ctx).subject !== subject.subject ||
+              verifiedProjectScope(ctx.cwd, home)?.key !== scope.key ||
+              (!remove && !eligible())
+            )
+              return permissionConflict();
+          };
+          check();
+          const current = loadChatConfig(ctx).globalConfig?.chat_http?.allowed_domains ?? [];
+          if (!current.includes(name) || index(home).version !== version)
+            return permissionConflict();
+          replacePermission(home, subject, permission.version, next.length ? next : null, check);
+        });
+      };
+    },
+  };
+}
+export type PageSettings = ReturnType<typeof pageSettings>;

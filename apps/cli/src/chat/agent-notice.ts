@@ -153,7 +153,9 @@ export function toolsParts(view: BoundAgentView): ToolsParts {
         text:
           id === 'web_search'
             ? 'web_search (Exa API · uses credits)'
-            : id + ' (network MCP · this chat)',
+            : id === 'http_request'
+              ? 'http_request (read an approved page · GET)'
+              : id + ' (network MCP · this chat)',
         marked: false,
       });
     if (view.runtimeNetwork.more)

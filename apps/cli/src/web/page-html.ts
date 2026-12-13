@@ -1,0 +1,196 @@
+import { finished } from 'node:stream/promises';
+import { setImmediate } from 'node:timers/promises';
+import { SAXParser } from 'parse5-sax-parser';
+
+const excluded = new Set([
+  'script',
+  'style',
+  'template',
+  'nav',
+  'aside',
+  'footer',
+  'noscript',
+  'svg',
+  'canvas',
+  'iframe',
+  'object',
+  'form',
+  'dialog',
+  'select',
+  'button',
+  'textarea',
+  'audio',
+  'video',
+]);
+const empty = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+const block = new Set([
+  'p',
+  'div',
+  'header',
+  'section',
+  'main',
+  'article',
+  'figure',
+  'figcaption',
+  'address',
+  'blockquote',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ol',
+  'ul',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+  'pre',
+  'table',
+  'tr',
+  'caption',
+  'hr',
+  'br',
+]);
+
+/** Keep only a small prefix of each possible region, even if a later
+ * main element displaces the entire body. Preserve whitespace in pre. */
+class Passage {
+  #text = '';
+  cut = false;
+  append(value: string, verbatim = false) {
+    if (this.cut) return;
+    const remaining = 24 * 1024 - this.#text.length;
+    if (value.length > remaining) this.cut = true;
+    let part = value.slice(0, remaining);
+    if (!verbatim) {
+      part = part.replace(/\s+/gu, ' ');
+      if (!this.#text || /[ \n]$/u.test(this.#text)) part = part.trimStart();
+    }
+    this.#text += part;
+  }
+  line() {
+    if (!this.#text || this.cut || this.#text.endsWith('\n')) return;
+    this.append('\n', true);
+  }
+  cell() {
+    if (this.#text && !this.#text.endsWith('\n')) this.append(' | ', true);
+  }
+  text() {
+    return this.#text.trimEnd();
+  }
+}
+
+interface Frame {
+  readonly name: string;
+  readonly hidden: boolean;
+  readonly head: boolean;
+  readonly title: boolean;
+  readonly pre: boolean;
+  readonly content: boolean;
+}
+
+/** Inert token consumption only. The stack bounds structural work and closes
+ * mismatched formatting through the matching ancestor. Never read URL attributes. */
+export async function htmlPassage(input: string, signal: AbortSignal) {
+  const parser = new SAXParser();
+  const body = new Passage();
+  const main = new Passage();
+  const title = new Passage();
+  const stack: Frame[] = [];
+  let invalid = false;
+  let preferred = false;
+  const target = () => (stack.at(-1)?.content ? main : body);
+  const reject = () => {
+    invalid = true;
+    parser.stop();
+  };
+  parser.on('startTag', ({ tagName: name, attrs }) => {
+    if (stack.length >= 128 || attrs.length > 256) return reject();
+    if (name === 'body' && stack.at(-1)?.head) {
+      const i = stack.findLastIndex((frame) => frame.name === 'head');
+      if (i >= 0) stack.length = i;
+    }
+    const parent = stack.at(-1);
+    if (
+      name === 'input' &&
+      attrs.some((a) => a.name === 'type' && a.value.toLowerCase() === 'password')
+    )
+      return reject();
+    const hidden =
+      !!parent?.hidden ||
+      excluded.has(name) ||
+      attrs.some(
+        ({ name: key, value }) =>
+          key === 'hidden' ||
+          key === 'inert' ||
+          (key === 'aria-hidden' && value.trim().toLowerCase() === 'true') ||
+          (key === 'role' && /^(?:navigation|banner|contentinfo)$/iu.test(value)) ||
+          (key === 'style' && /(?:display\s*:\s*none|visibility\s*:\s*hidden)/iu.test(value)),
+      );
+    const head = name === 'head' || !!parent?.head;
+    const content =
+      !!parent?.content ||
+      name === 'main' ||
+      name === 'article' ||
+      attrs.some((a) => a.name === 'role' && a.value === 'main');
+    if (content && !head) preferred = true;
+    if (!empty.has(name))
+      stack.push({
+        name,
+        hidden,
+        head,
+        content,
+        title: name === 'title',
+        pre: name === 'pre' || !!parent?.pre,
+      });
+    if (!hidden && !head) {
+      if (block.has(name)) target().line();
+      else if (name === 'td' || name === 'th') target().cell();
+    }
+  });
+  parser.on('endTag', ({ tagName: name }) => {
+    const i = stack.findLastIndex((frame) => frame.name === name);
+    if (i < 0) return;
+    if (block.has(name) && !stack[i]?.hidden) target().line();
+    stack.length = i;
+  });
+  parser.on('text', ({ text }) => {
+    const frame = stack.at(-1);
+    if (frame?.hidden) return;
+    if (frame?.title) title.append(text);
+    else if (!frame?.head) target().append(text, frame?.pre);
+  });
+  parser.resume();
+  const complete = finished(parser, { cleanup: true });
+  try {
+    for (let i = 0; i < input.length && !invalid; i += 8192) {
+      signal.throwIfAborted();
+      parser.write(input.slice(i, i + 8192));
+      await setImmediate();
+    }
+    signal.throwIfAborted();
+  } finally {
+    parser.end();
+    await complete;
+  }
+  const passage = preferred ? main : body;
+  if (invalid) return undefined;
+  return { text: passage.text(), title: title.text(), cut: passage.cut };
+}

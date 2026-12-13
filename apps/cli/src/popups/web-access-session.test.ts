@@ -111,6 +111,129 @@ describe('Web access in /permissions', () => {
     };
     return { ...rig, content, key, enter, save, paste, http, frames, step, rowsWithStatus };
   };
+  const controlled = async (surface: SettingsSurface) => {
+    const { pageLaunch } = await import('../web/page-permissions.js');
+    const { liveSources } = await import('../web/live-sources.js');
+    const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
+    const sources = liveSources();
+    sources.begin();
+    const initial = loadChatConfig({ home, cwd });
+    const runtime = createStartingModeRuntime(
+      initial,
+      true,
+      undefined,
+      await pageLaunch(initial, true),
+    );
+    const current = () => true;
+    const egress = offlineWebEgress();
+    const web = createOperatorSettingsPort(
+      runtime,
+      cwd,
+      { configPath: undefined },
+      () => {},
+      undefined,
+      {
+        network: {
+          profiles: { current, enabled: () => false, pages: { current, egress } },
+          sources,
+          tty: { isTTY: true },
+          recipients: () => ({ proof: 'a'.repeat(64), labels: ['Primary'], current }),
+        },
+      },
+    ).web;
+    if (!web?.pages) throw new Error('No page selection.');
+    const ui = await open(surface, web);
+    const choose = (id: string) => {
+      ui.key('', { home: true });
+      for (let i = 0; i < ui.rows().all.length && ui.rows().highlighted !== id; i++)
+        ui.key('', { downArrow: true });
+      expect(ui.rows().highlighted).toBe(id);
+      ui.enter();
+    };
+    const confirm = () => {
+      for (let i = 0; i < 20; i++) ui.key('', { downArrow: true });
+      ui.enter();
+      ui.save();
+    };
+    ui.key('p');
+    expect(ui.step()).toBe(4);
+    return { ...ui, sources, egress, choose, confirm, pages: web.pages };
+  };
+  describe.skipIf(process.platform === 'win32')('project page selection', () => {
+    it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+      'selects a port and stops only that origin in %s',
+      async (surface) => {
+        const ui = await controlled(surface);
+        try {
+          expect(ui.rows().highlighted).toBe('old.example:443');
+          ui.key('p');
+          expect(ui.step()).toBe(5);
+          ui.paste('8443');
+          ui.enter();
+          expect(ui.step()).toBe(6);
+          const text = JSON.stringify(ui.content());
+          expect(text).toContain('old.example:8443');
+          expect(text).toContain('Primary');
+          expect(text).toContain('Auto can send paths');
+          ui.confirm();
+          expect(
+            ui
+              .pages()
+              .destinations.filter((d) => d.selected)
+              .map((d) => d.port),
+          ).toEqual([8443]);
+          ui.choose('old.example:8443');
+          expect(JSON.stringify(ui.content())).toContain('Stop using here');
+          ui.confirm();
+          expect(ui.pages().destinations.filter((d) => d.selected)).toEqual([]);
+          expect(saved()).toBe(original);
+          expect(ui.egress.resolveHost).not.toHaveBeenCalled();
+        } finally {
+          ui.host.dispose();
+        }
+      },
+    );
+    it.each(['home-chat', 'standalone-chat'] as const)(
+      'saves only deliberately selected structured hosts, never a URL or access in %s',
+      async (surface) => {
+        const ui = await controlled(surface);
+        try {
+          ui.sources.guided('external', 'Server text', 'https://fake.example/proposal', false);
+          ui.choose('recent');
+          expect(JSON.stringify(ui.content())).toContain('No structured links');
+          ui.key('', ESC);
+          ui.sources.search(
+            'api',
+            'Search results',
+            ['one', 'two', 'three'].map((name) => ({
+              id: ui.sources.identifier(),
+              title: name,
+              url: 'https://' + name + '.example/private-path?a=1',
+              snippet: null,
+            })),
+            false,
+          );
+          ui.choose('recent');
+          expect(JSON.stringify(ui.content())).not.toContain('private-path');
+          ui.key(' ');
+          ui.key('', { downArrow: true });
+          ui.key(' ');
+          ui.enter();
+          expect(ui.step()).toBe(8);
+          expect(JSON.stringify(ui.content())).toContain('two.example');
+          expect(saved()).toBe(original);
+          ui.confirm();
+          expect(saved()).toContain('one.example');
+          expect(saved()).toContain('two.example');
+          expect(saved()).not.toMatch(/private-path|three.example|fake.example/u);
+          expect(ui.pages().destinations.every((d) => !d.selected)).toBe(true);
+          expect(ui.egress.openConnection).not.toHaveBeenCalled();
+        } finally {
+          ui.host.dispose();
+        }
+      },
+    );
+  });
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
     'opens Web access after unrelated keys on an empty permissions list in %s',
     async (surface) => {

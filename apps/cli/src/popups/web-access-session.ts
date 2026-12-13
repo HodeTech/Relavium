@@ -11,9 +11,10 @@ import { ConfigError } from '../config/errors.js';
 import { CliError } from '../process/cli-error.js';
 import { keyHint } from '../render/tui/legend.js';
 import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
-import type { WebPermissionsPort } from './operator-settings-port.js';
+import { PagesRetiredError, type WebPermissionsPort } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { startPopupWork, type PopupWorkOwner } from './popup-work.js';
+import { pageSteps, pageControls } from './page-session.js';
 import { openSearchSession } from './search-session.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
@@ -82,7 +83,8 @@ export function openWebAccess(
       ])
     : refreshHint;
   const searchAction = port.search ? [{ key: 's', verb: 'search' }] : [];
-  const actions = [...controls, ...searchAction];
+  const pages = port.pages ? pageControls(port) : undefined;
+  const actions = [...controls, ...searchAction, ...(pages ? [{ key: 'p', verb: 'pages' }] : [])];
   const search = (context: PopupContext) => {
     const read = port.search;
     if (!read) return;
@@ -154,6 +156,17 @@ export function openWebAccess(
                   },
                 ]
               : []),
+            ...(pages
+              ? [
+                  {
+                    id: 'pages',
+                    label: 'Read pages',
+                    detail: 'Project · HTTPS GET',
+                    controls: actions,
+                    enterVerb: 'open',
+                  },
+                ]
+              : []),
             ...saved.map((domain) => ({
               id: domain,
               label: domain,
@@ -199,6 +212,13 @@ export function openWebAccess(
     return true;
   };
   const fail = (context: PopupContext, error: unknown): void => {
+    if (error instanceof PagesRetiredError) {
+      list(context);
+      context.notifyHost(
+        'Page access stopped across projects. Global edit unconfirmed. Check Domains.',
+      );
+      return;
+    }
     // The failed read already names the layer to repair.
     if (list(context)) context.notify(repair(error));
   };
@@ -237,9 +257,13 @@ export function openWebAccess(
               ]
             : [
                 'Blocks new requests here now. Other sessions must refresh. Already sent requests may finish.',
+                'Retires page selections across projects. Re-adding needs a fresh launch and project selection.',
+                'Manual edits take effect on observation. Removal and restoration between reads cannot be detected.',
                 'Adding it again requires a new launch.',
               ]),
-          'Chat HTTP is disabled in this build.',
+          pages
+            ? 'Built-in page access uses separate project settings.'
+            : 'Chat HTTP is disabled in this build.',
           ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
         ]),
         [],
@@ -301,11 +325,13 @@ export function openWebAccess(
           chord: { verb: 'save', deny: 'cancel' },
           enter: 'confirm',
         },
+        ...(pages ? pageSteps : []),
       ],
     },
     {
       control(context, key, row) {
-        if (context.stepIndex() !== LIST) return;
+        if (context.stepIndex() !== LIST) return pages?.control(context, key, row);
+        if (key === 'p') pages?.pages(context);
         if (key === 's') search(context);
         if (key === 'r') list(context);
         if (key === 'a') context.goToStep(DOMAIN);
@@ -315,12 +341,14 @@ export function openWebAccess(
       enter(context, row, entry) {
         const step = context.stepIndex();
         if (step === LIST) {
-          if (row?.id === 'search') search(context);
+          if (row?.id === 'pages') pages?.pages(context);
+          else if (row?.id === 'search') search(context);
           else if (row?.id === 'add') context.goToStep(DOMAIN);
           else if (row?.id === 'link') context.goToStep(LINK);
           else if (row && domains.includes(row.id)) review(context, 'remove', row.id);
           return;
         }
+        if (step !== undefined && step > REVIEW) return pages?.enter(context, row, entry);
         if (step === REVIEW && pending) {
           if (!context.reportRead()) {
             context.notify('Read the entire review before confirming.');
@@ -358,6 +386,7 @@ export function openWebAccess(
         review(context, 'add', domain);
       },
       chord(context) {
+        if ((context.stepIndex() ?? 0) > REVIEW) return pages?.chord(context);
         if (context.stepIndex() !== REVIEW || pending === undefined) return;
         const { action, domain, edit } = pending;
         pending = undefined;
@@ -380,9 +409,11 @@ export function openWebAccess(
         }
       },
       stepChanged(context, from, to) {
+        pages?.changed(context, from, to);
         if (to === LIST && from !== LIST) list(context);
       },
       chordRefused(context) {
+        if ((context.stepIndex() ?? 0) > REVIEW) pages?.pages(context);
         context.notify('Nothing saved. Start the review again.');
       },
       closed() {

@@ -385,11 +385,15 @@ export function isGovernedTool(def: ToolDef): boolean {
   return def.policy.spawnsProcess === true && def.policyTarget !== undefined;
 }
 
+import { isPageDefinition, isPagePreview } from '../web/page-identity.js';
+const pagePolicies = new WeakSet<ReadonlySet<string>>();
+
 /** The set of governed tool ids across a def list — the advertise-filter's `plan` hide set. */
 export function governedToolIds(defs: readonly ToolDef[]): ReadonlySet<string> {
   const out = new Set<string>();
   for (const def of defs) {
     if (isGovernedTool(def)) out.add(def.id);
+    if (isPageDefinition(def)) pagePolicies.add(out);
   }
   return out;
 }
@@ -507,7 +511,9 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
     mode === 'auto' || deps.automaticDelivery === true
       ? (id: string) =>
           (!reviewedWeb(id) ||
-            (id === 'web_search' && canAsk && deps.automaticDelivery !== true)) &&
+            ((id === 'web_search' || (id === 'http_request' && pagePolicies.has(deps.governed))) &&
+              canAsk &&
+              deps.automaticDelivery !== true)) &&
           (base?.(id) ?? true)
       : base;
   const confirm = confirmFor(mode, deps);
@@ -1079,7 +1085,10 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       reviewedWeb(request.toolId) &&
       (deps.automaticDelivery === true ||
         (builtMode === 'auto' &&
-          (request.toolId !== 'web_search' || !live?.privateReview || deps.canAsk === false)))
+          (!live?.privateReview ||
+            deps.canAsk === false ||
+            (request.toolId !== 'web_search' &&
+              (!pagePolicies.has(deps.governed) || !isPagePreview(live.privateReview))))))
     )
       return {
         outcome: 'reject',

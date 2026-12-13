@@ -585,13 +585,15 @@ async function chatSearchRuntime(
   sessionId: string,
   cwd: string,
   network: AttachedMcpClient['networkSession'],
+  builtIn: boolean,
   enabled: boolean,
 ) {
   const { operatorHomeDir: home, networkProfiles: profiles, startingMode } = opts;
   if (
     !enabled ||
     !home ||
-    !profiles?.keyed ||
+    !profiles ||
+    (!profiles.keyed && (!profiles.pages || !builtIn)) ||
     opts.toolHost ||
     opts.noticeSurface !== 'tui' ||
     opts.requestContext !== 'chat' ||
@@ -601,11 +603,23 @@ async function chatSearchRuntime(
     return undefined;
   const plan = network?.recipients ?? chatWebRecipients(agent, providers, sessionId);
   if (!plan?.current()) return undefined;
-  const { keyedSession } = await import('../web/keyed-session.js');
+
   const active =
     network ??
     (await import('../mcp/network-session.js')).createNetworkSession(profiles, plan, startingMode);
-  return { network: active, keyed: keyedSession({ home, cwd }, profiles.keyed, active) };
+  const keyed = profiles.keyed
+    ? (await import('../web/keyed-session.js')).keyedSession({ home, cwd }, profiles.keyed, active)
+    : undefined;
+  const pages =
+    profiles.pages && builtIn && startingMode.http?.pages
+      ? (await import('../web/page-session.js')).pageSession(
+          { home, cwd },
+          startingMode.http,
+          profiles.pages,
+          active,
+        )
+      : undefined;
+  return { network: active, keyed, pages };
 }
 
 /** The fields {@link buildSessionRuntime} reads — the platform-capability inputs shared by a fresh + resumed session. */
@@ -683,6 +697,7 @@ function buildSessionRuntime(
   projectConfinementObservation: ProjectConfinementObservation | undefined;
   bus: RunEventBus;
   deps: SessionDeps;
+  sources: import('../web/live-sources.js').LiveSources | undefined;
   boundEffortTiers: readonly ReasoningEffort[] | undefined;
   emit: SessionEventSink;
   host: ToolHost;
@@ -804,9 +819,17 @@ function buildSessionRuntime(
   const reviewedTiers = boundEffortTiers === undefined ? undefined : new Set(boundEffortTiers);
   const network = opts.search?.network ?? mcp?.networkSession;
   const keyed = opts.search?.keyed;
-  const builtins = keyed
-    ? BUILTIN_TOOLS.map((def) => (def.id === 'web_search' ? keyed.register(def) : def))
-    : BUILTIN_TOOLS;
+  const pages = opts.search?.pages;
+  const builtins =
+    keyed || pages
+      ? BUILTIN_TOOLS.map((def) =>
+          def.id === 'http_request' && pages
+            ? pages.register(def)
+            : def.id === 'web_search' && keyed
+              ? keyed.register(def)
+              : def,
+        )
+      : BUILTIN_TOOLS;
   const tools = mcp === undefined ? builtins : [...builtins, ...mcp.toolDefs];
   // 2.5.E (ADR-0057): the shared factory wires the FULL-CAPABILITY chat host (fs read+WRITE, process, egress,
   // os) jailed to the session's fs-scope tier. Safety rests on the mode's per-tool APPROVAL floor, not on
@@ -969,7 +992,7 @@ function buildSessionRuntime(
         | undefined;
       const pending =
         call.name === 'http_request'
-          ? http?.pending(ctx.approval)
+          ? (pages ?? http)?.pending(ctx.approval)
           : call.name === 'web_search'
             ? keyed?.pending(ctx.approval)
             : network?.pending(call.name, ctx.approval);
@@ -1078,7 +1101,7 @@ function buildSessionRuntime(
   // mode-aware approval hook as a request (ADR-0118 §1).
   const chatToolPolicy: ToolPolicy = {
     ...factoryEnv.policy,
-    ...(http === undefined ? {} : { allowedDomains: [...http.ceiling] }),
+    ...(http || pages ? { allowedDomains: [...(http?.ceiling ?? pages?.ceiling ?? [])] } : {}),
     ...(opts.chat.allowedCommands === undefined
       ? {}
       : { allowedCommands: opts.chat.allowedCommands }),
@@ -1606,12 +1629,19 @@ function buildSessionRuntime(
   };
   const beginUsage = moneyPort.beginUsageInvocation;
   const deps: SessionDeps = {
-    ...liveMcpAdvertisement(mcp, http, keyed),
+    ...liveMcpAdvertisement(mcp, pages ?? http, keyed),
     ...(network
       ? {
-          networkTools: keyed
-            ? { ...network, includes: (id: string) => id === 'web_search' || network.includes(id) }
-            : network,
+          networkTools:
+            keyed || pages
+              ? {
+                  ...network,
+                  includes: (id: string) =>
+                    (!!pages && id === 'http_request') ||
+                    (!!keyed && id === 'web_search') ||
+                    network.includes(id),
+                }
+              : network,
           networkRecipientsCurrent: network.recipients.current,
         }
       : {}),
@@ -1942,6 +1972,7 @@ function buildSessionRuntime(
       confinement?.currentProject === undefined ? undefined : projectObservation,
     bus,
     deps,
+    sources: network?.sources,
     emit,
     host,
     governor,
@@ -2585,6 +2616,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
           sessionId,
           context.workingDir,
           attachedMcp?.networkSession,
+          builtInChat,
           opts.oneShot !== true &&
             unavailable === undefined &&
             boundToolSupport !== false &&
@@ -2607,6 +2639,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       whenHostSafeToClose,
       bus,
       deps,
+      sources,
       emit,
       host,
       attachDurabilityProbe,
@@ -2637,6 +2670,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
             : withBuiltInChatGrants(
                 agent,
                 builtInChat && deps.networkTools?.includes('web_search') === true,
+                builtInChat && deps.networkTools?.includes('http_request') === true,
               ),
           mcp,
         ),
@@ -2734,6 +2768,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {
             networkReview: {
               profiles: opts.networkProfiles,
+              sources,
               guidedVersion: attachedMcp?.networkSession?.guidedVersion,
               ...(builtInChat ? { networkTool: deps.networkTools?.includes } : { keyedOnly: true }),
               tty: process.stdin,
@@ -2773,7 +2808,7 @@ function liveMcpAdvertisement(
   client:
     | (McpClient & Partial<Pick<AttachedMcpClient, 'availableToolIds' | 'refreshToolDiscovery'>>)
     | undefined,
-  http: ReturnType<typeof authoredHttp>,
+  http: Pick<NonNullable<ReturnType<typeof authoredHttp>>, 'available'> | undefined,
   keyed: ReturnType<typeof import('../web/keyed-session.js').keyedSession> | undefined,
 ) {
   const refresh = client?.refreshToolDiscovery;
@@ -2897,7 +2932,11 @@ function withMcpGrant(agent: AgentDefinition, mcp: McpClient | undefined): Agent
 }
 
 /** Saved built-in grants retain their snapshot and gain the typed tool at runtime. */
-function withBuiltInChatGrants(agent: AgentDefinition, search: boolean): AgentDefinition {
+function withBuiltInChatGrants(
+  agent: AgentDefinition,
+  search: boolean,
+  pages: boolean,
+): AgentDefinition {
   if (!isBuiltInChatAgent(agent)) {
     return agent.tools?.includes('text_perspectives') === true
       ? { ...agent, tools: agent.tools.filter((id) => id !== 'text_perspectives') }
@@ -2910,6 +2949,7 @@ function withBuiltInChatGrants(agent: AgentDefinition, search: boolean): AgentDe
       ...new Set([
         ...(agent.tools ?? []),
         ...(search ? ['web_search'] : []),
+        ...(pages ? ['http_request'] : []),
         'git_inspect',
         'propose_note',
         'recall_note',
@@ -3382,6 +3422,7 @@ export async function buildResumedChatSession(
       confinement,
       bus,
       deps,
+      sources,
       emit,
       host,
       governor,
@@ -3413,6 +3454,7 @@ export async function buildResumedChatSession(
           record.id,
           context.workingDir,
           attachedMcp?.networkSession,
+          builtInChat,
           !opts.pauseAttachments &&
             unavailable === undefined &&
             boundToolSupport !== false &&
@@ -3441,6 +3483,7 @@ export async function buildResumedChatSession(
             withBuiltInChatGrants(
               agent,
               builtInChat && deps.networkTools?.includes('web_search') === true,
+              builtInChat && deps.networkTools?.includes('http_request') === true,
             ),
             mcp,
           ),
@@ -3547,6 +3590,7 @@ export async function buildResumedChatSession(
         ? {
             networkReview: {
               profiles: opts.networkProfiles,
+              sources,
               guidedVersion: attachedMcp?.networkSession?.guidedVersion,
               ...(builtInChat ? { networkTool: deps.networkTools?.includes } : { keyedOnly: true }),
               tty: process.stdin,

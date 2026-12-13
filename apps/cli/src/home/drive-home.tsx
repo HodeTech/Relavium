@@ -117,7 +117,7 @@ import {
   chatDriverPreferenceFields,
 } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
-import { IGNORED_DOMAINS } from '../chat/chat-http.js';
+import { IGNORED_DOMAINS, pendingPageLaunch } from '../chat/chat-http.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -473,7 +473,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   });
   let confinementCheck: ReturnType<typeof setImmediate> | undefined;
   let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
-  const startingModes = createStartingModeRuntime(initialConfig, true);
+  const pages = pendingPageLaunch(
+    initialConfig,
+    !!deps.networkReview?.profiles.pages && deps.global.configPath === undefined,
+  );
+  const startingModes = createStartingModeRuntime(
+    initialConfig,
+    true,
+    undefined,
+    pages ? await pages : undefined,
+  );
   const configReadObserver = startingModeConfigObserver(startingModes.authority);
   // "This directory", ONCE (MVP-11 unit 7, round 2): the canonical spelling of the directory the Home was opened in, the very root a run
   // records (`projectRootOf`) and the `working_dir` a chat records. Every reader that asks whether a run is this directory's (the lists,

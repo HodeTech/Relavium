@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto';
+import { extractChatHttpAuthority } from '@relavium/shared';
+import type { PageEvidence } from './page-evidence.js';
+
+interface Observation {
+  readonly id: string;
+  readonly kind: 'Search hit' | 'Server text' | 'Page read' | 'Page attempt' | 'Search attempt';
+  readonly title: string;
+  readonly url?: string;
+  readonly text: string;
+  readonly retrieved: string;
+  readonly excerpt: boolean;
+}
+
+interface Entry extends Observation {
+  readonly call: string;
+  readonly turn: number;
+  readonly outcome: string;
+}
+
+function destination(source: Observation) {
+  // Structured hits have already passed searchDestination. GET removes
+  // only the fragment from that canonical value.
+  return source.kind === 'Search hit' ? source.url?.split('#', 1)[0] : source.url;
+}
+
+/** Only host observations enter this generation. The store keeps no
+ * requests or model citations. No persistent reader or refetch path. */
+export function liveSources() {
+  const prefix = 'K' + randomUUID().replaceAll('-', '').slice(0, 16);
+  const entries: Entry[] = [];
+  let next = 0,
+    turn = 0,
+    bytes = 0;
+  let closed = false;
+  const size = (item: Entry) => Buffer.byteLength(JSON.stringify(item));
+  const record = (call: string | undefined, outcome: string, item: Observation) => {
+    if (closed || !call || call.length > 1024) return;
+    const entry = { ...item, call, turn, outcome };
+    const length = size(entry);
+    if (length > 128 * 1024) return;
+    entries.push(entry);
+    bytes += length;
+    while (bytes > 128 * 1024 || entries.length > 32) {
+      const first = entries.shift();
+      if (first) bytes -= size(first);
+    }
+  };
+  const identifier = () => prefix + '.' + String(++next);
+  return {
+    identifier,
+    begin() {
+      turn++;
+    },
+    clear() {
+      closed = true;
+      entries.length = 0;
+      bytes = 0;
+    },
+    page(
+      call: string | undefined,
+      outcome: string,
+      attempt: { url: string; id: string },
+      read?: PageEvidence,
+    ) {
+      record(
+        call,
+        outcome,
+        read ?? {
+          ...attempt,
+          kind: 'Page attempt',
+          title: '',
+          text: '',
+          retrieved: new Date().toISOString(),
+          excerpt: false,
+        },
+      );
+    },
+    search(
+      call: string | undefined,
+      outcome: string,
+      hits: readonly { id: string; url: string; title: string; snippet: string | null }[],
+      cut: boolean,
+    ) {
+      const retrieved = new Date().toISOString();
+      if (!hits.length)
+        record(call, outcome, {
+          id: identifier(),
+          kind: 'Search attempt',
+          title: 'Exa API',
+          text: '',
+          retrieved,
+          excerpt: false,
+        });
+      for (const hit of hits)
+        record(call, outcome, {
+          id: hit.id,
+          title: hit.title,
+          url: hit.url,
+          text: hit.snippet ?? '',
+          kind: 'Search hit',
+          excerpt: cut,
+          retrieved,
+        });
+    },
+    guided(call: string | undefined, outcome: string, text: string, cut: boolean) {
+      record(call, outcome, {
+        id: identifier(),
+        kind: text ? 'Server text' : 'Search attempt',
+        title: 'Exa MCP',
+        text,
+        retrieved: new Date().toISOString(),
+        excerpt: cut,
+      });
+    },
+    hosts() {
+      const names = new Set<string>();
+      for (const row of entries)
+        if (row.kind === 'Search hit' && row.url) {
+          const name = extractChatHttpAuthority(row.url)?.host;
+          if (name) names.add(name);
+        }
+      return [...names];
+    },
+    details(call: string) {
+      const own = entries.filter((entry) => entry.call === call);
+      const group = own[0]?.turn;
+      if (!group) return [];
+      const inTurn = entries.filter((entry) => entry.turn === group);
+      const label = (item: Entry) =>
+        item.id +
+        ' · ' +
+        item.kind +
+        (item.excerpt ? ' · Excerpt' : '') +
+        (item.title ? ' · ' + item.title : '');
+      const fields = [
+        {
+          name: 'Sources for this turn',
+          value: inTurn
+            .map((item) => item.id + ' · ' + item.kind + (item.excerpt ? ' · Excerpt' : ''))
+            .join('\n'),
+        },
+      ];
+      if (own[0]) fields.push({ name: 'Outcome', value: own[0].outcome });
+      for (const item of own) {
+        const matching = entries.filter(
+          (other) =>
+            item.url &&
+            destination(item) === destination(other) &&
+            ((item.kind === 'Search hit' && other.kind === 'Page read') ||
+              (item.kind === 'Page read' && other.kind === 'Search hit')),
+        );
+        fields.push({ name: item.kind, value: label(item) });
+        if (item.url)
+          fields.push({
+            name: item.kind === 'Search hit' ? 'Suggested URL' : 'Requested URL',
+            value: item.url,
+          });
+        if (matching.length)
+          fields.push({
+            name: 'Same destination',
+            value: matching.map((row) => row.id + ' · ' + row.kind).join(', '),
+          });
+        fields.push({ name: 'Observed', value: item.retrieved + ' · Publication date unknown' });
+        if (item.text)
+          fields.push({
+            name:
+              item.kind === 'Page read'
+                ? 'Page text'
+                : item.kind === 'Server text'
+                  ? 'Unverified server text'
+                  : 'Search snippet',
+            value: item.text,
+          });
+      }
+      return fields.flatMap(({ name, value }) => {
+        const parts: { name: string; value: string }[] = [];
+        let start = 0;
+        while (start < value.length) {
+          let end = Math.min(start + 4096, value.length);
+          if (end < value.length && (value.codePointAt(end - 1) ?? 0) > 0xffff) end--;
+          parts.push({
+            name: start ? name + ' (continued)' : name,
+            value: value.slice(start, end),
+          });
+          start = end;
+        }
+        return parts;
+      });
+    },
+  };
+}
+export type LiveSources = ReturnType<typeof liveSources>;

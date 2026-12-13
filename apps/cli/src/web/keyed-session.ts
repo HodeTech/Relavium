@@ -36,7 +36,6 @@ export function keyedSession(
     Review,
     (args: unknown, ctx: ToolDispatchContext) => Promise<unknown>
   >();
-  let serial = 0;
   const selection = () => {
     try {
       const mode = network.mode();
@@ -176,7 +175,6 @@ export function keyedSession(
         if (!approved || started || input !== args || !admitted) return refuse();
         check();
         started = true;
-        const sequence = ++serial;
         const reply = await sendKeyedSearch({
           home: context.home,
           profile,
@@ -189,10 +187,16 @@ export function keyedSession(
             if (sent || !reservation?.admit()) return refuse();
             sent = true;
           },
-          identify: (ordinal) => 'S' + sequence + '-' + ordinal,
+          identify: network.sources.identifier,
         });
         summary = searchSummary(reply) + (reservation?.exhausted() ? ' Search limit reached.' : '');
         if (!reply.sent) throw new ToolUnavailableError(id, 'search');
+        network.sources.search(
+          ctx.effectAttempt?.toolCallId,
+          summary,
+          reply.evidence?.results ?? [],
+          reply.evidence?.truncated ?? false,
+        );
         if (!reply.evidence) {
           network.stopSearch(turn);
           failed = true;

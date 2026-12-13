@@ -123,8 +123,9 @@ export function createStartingModeRuntime(
   initial: LoadedConfig,
   interactive: boolean,
   unattended?: UnattendedAuto,
+  pages?: import('../web/page-permissions.js').PageLaunch,
 ): StartingModeRuntime {
-  const http = new ChatHttpInvocation(initial);
+  const http = new ChatHttpInvocation(initial, pages);
   const stored = createAutoAcceptance({
     initial: initial.globalConfig?.preferences?.auto_risks_accepted,
     // The global operator file only: a repository layer can never carry the record (the strict schemas refuse it).

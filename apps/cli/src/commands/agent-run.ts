@@ -23,7 +23,7 @@ import { createConsentGate } from '../engine/mcp-consent-gate.js';
 
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
 import { loadChatConfig } from '../config/load.js';
-import { ChatHttpInvocation } from '../chat/chat-http.js';
+import { ChatHttpInvocation, pendingPageLaunch } from '../chat/chat-http.js';
 import { admitFsInvocation, admitChatFsPolicy } from '../engine/tool-host/fs-admission.js';
 import { surfaceMcpSkipped } from '../engine/mcp-servers.js';
 import { loadUserPricingOverlay } from '../engine/pricing-overlay.js';
@@ -144,7 +144,8 @@ async function agentRunOwned(
     });
 
     const { config, projectConfigDir, homeDir } = initial;
-    const http = new ChatHttpInvocation(initial);
+    const pages = pendingPageLaunch(initial, false);
+    const http = new ChatHttpInvocation(initial, pages ? await pages : undefined);
     const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
 
     // Named data must be admitted against the actual agent, before stdin, credentials or MCP.

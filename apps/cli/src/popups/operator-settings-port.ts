@@ -47,7 +47,14 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
   changed(): void;
 }
 
+import { pageSettings, retirePageHosts, type PageSettings } from '../web/page-permissions.js';
+import { globalConfigPath } from '../config/write.js';
+
+export class PagesRetiredError extends Error {}
+
 export interface WebPermissionsPort {
+  readonly recent?: () => readonly string[];
+  readonly pages?: () => PageSettings;
   readonly runtimeTools?: boolean;
   readonly configuredAuto?: () => boolean;
   search?(this: void, signal: AbortSignal): Promise<import('../web/guided-setup.js').GuidedSetup>;
@@ -181,6 +188,22 @@ export function createOperatorSettingsPort(
               : {}),
           }
         : {}),
+      ...(!explicit && mcpAccess?.profiles.pages
+        ? {
+            recent: () => mcpAccess.sources?.hosts() ?? [],
+            pages: () => {
+              assertAdmitting();
+              const { loaded, http } = runtime.refreshHttp(cwd);
+              return pageSettings(
+                { home: runtime.homeDir, cwd },
+                http,
+                loaded.globalConfig?.chat_http?.allowed_domains ?? [],
+                mcpAccess,
+                assertAdmitting,
+              );
+            },
+          }
+        : {}),
       explicit,
       suspended: () => runtime.httpSuspended(),
       ...(!explicit
@@ -229,10 +252,21 @@ export function createOperatorSettingsPort(
             return withMcpOperatorClaim(
               runtime.homeDir,
               (verify) => {
-                const result = edit.publish(() => {
+                const validate = () => {
                   check();
                   verify();
-                });
+                };
+                const retired =
+                  action === 'remove' &&
+                  runtime.configPath === globalConfigPath(runtime.homeDir) &&
+                  retirePageHosts(runtime.homeDir, edit.domains, validate);
+                let result;
+                try {
+                  result = edit.publish(validate);
+                } catch (error) {
+                  if (retired) throw new PagesRetiredError();
+                  throw error;
+                }
                 if (action === 'remove') runtime.withdrawHttp(edit.domains);
                 return result.durability;
               },
