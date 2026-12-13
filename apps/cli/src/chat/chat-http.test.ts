@@ -53,6 +53,18 @@ describe('one chat HTTP authority per invocation', () => {
     ['[instructions]\nmax_file_tokens = -42', 'instructions.max_file_tokens: must be >= 200'],
     ['[instructions]\nprivate_key = "private text"', 'check the setting names'],
     ['private_text [', 'invalid TOML'],
+    [
+      '[[mcp_servers]]\nname="private"\ntransport="stdio"\ncommand="demo"\nconnect_timeout_ms=0',
+      'mcp_servers.0.connect_timeout_ms: must be > 0',
+    ],
+    [
+      '[[mcp_servers]]\nname="private"\ntransport="stdio"\ncommand="demo"\nconnect_timeout_ms=999999999',
+      'mcp_servers.0.connect_timeout_ms: must be <= 600000',
+    ],
+    [
+      '[[mcp_servers]]\nname="private"\ntransport="stdio"\ncommand="demo"\n[mcp_servers.env]\nprivate_name=4',
+      'check the setting names',
+    ],
   ])(
     'retains only operator-safe repair details before and after startup (%s)',
     (invalid, reason) => {
@@ -77,6 +89,14 @@ describe('one chat HTTP authority per invocation', () => {
       expect(first.http.permits('https://a.example')).toBe(false);
     },
   );
+
+  it('explains a global config that exceeds the size limit or is not a regular file', () => {
+    writeFileSync(configPath, ' '.repeat(256 * 1024 + 1));
+    expect(initial).toThrow('262144-byte config size limit');
+    rmSync(configPath);
+    mkdirSync(configPath);
+    expect(initial).toThrow('not a regular file');
+  });
 
   it('suspends on loss or invalid content and can recover only the last accepted set', () => {
     save('a.example', 'b.example');

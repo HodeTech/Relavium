@@ -20,8 +20,7 @@ import {
 } from '@relavium/shared';
 import type { GlobalConfig, ProjectConfig } from '@relavium/shared';
 import { parse as parseToml } from 'smol-toml';
-import { ZodError, type ZodIssue, type ZodType } from 'zod';
-import { OPERATOR_SETTINGS, OTHER_OPERATOR_SETTINGS, settingId } from './operator-settings.js';
+import { z, ZodError, type ZodIssue, type ZodType } from 'zod';
 
 import { ConfigError, OperatorConfigError } from './errors.js';
 import { findProjectConfigDir, globalConfigDir } from './paths.js';
@@ -30,6 +29,16 @@ import { assertProjectArtifactPath } from './project-directory.js';
 
 /** Pre-parse source cap (ADR-0048 hardened loader) — a committed config file is small. */
 export const MAX_CONFIG_BYTES = 256 * 1024;
+
+const TOO_LARGE = `exceeds the ${MAX_CONFIG_BYTES}-byte config size limit` as const;
+class ConfigFileCondition extends ConfigError {
+  readonly reason: typeof TOO_LARGE | 'is not a regular file';
+
+  constructor(file: string, reason: ConfigFileCondition['reason']) {
+    super(file, `${reason}.`);
+    this.reason = reason;
+  }
+}
 
 /**
  * How one layer is read. A PROJECT layer is admitted against the operator home (it must not read global state through a child alias),
@@ -125,7 +134,7 @@ export function readConfigRevision(
     throw new ConfigError(filePath, 'could not be read.', { cause: err });
   }
   if (!admitted.isFile()) {
-    throw new ConfigError(filePath, 'is not a regular file.');
+    throw new ConfigFileCondition(filePath, 'is not a regular file');
   }
   let fd: number;
   try {
@@ -158,7 +167,7 @@ export function readConfigRevision(
     // file is rejected without ever being loaded. The read below is bounded too: a file that grew after the `fstat` is refused as
     // one that was over the cap.
     if (stats.size > BigInt(MAX_CONFIG_BYTES)) {
-      throw new ConfigError(filePath, `exceeds the ${MAX_CONFIG_BYTES}-byte config size limit.`);
+      throw new ConfigFileCondition(filePath, TOO_LARGE);
     }
     const bytes = readWithinCap(fd, filePath);
     if (forWrite) {
@@ -192,7 +201,7 @@ function readWithinCap(fd: number, filePath: string): Buffer {
       if (count === 0) break;
       total += count;
       if (total > MAX_CONFIG_BYTES) {
-        throw new ConfigError(filePath, `exceeds the ${MAX_CONFIG_BYTES}-byte config size limit.`);
+        throw new ConfigFileCondition(filePath, TOO_LARGE);
       }
       chunks.push(buffer.subarray(0, count));
     }
@@ -288,20 +297,35 @@ function confirmAbsent(path: string): void {
   }
 }
 
-// Only reviewed inventory names can appear here. Unknown keys and named MCP
-// entries can include arbitrary operator text. Never retain the original cause.
+// Follow only schema-owned keys and array positions. A record's keys, e.g.
+// an MCP environment variable name, are arbitrary operator text.
+function knownGlobalField(path: ZodIssue['path']): boolean {
+  let schema: unknown = GlobalConfigSchema;
+  for (const part of path) {
+    while (schema instanceof z.ZodOptional || schema instanceof z.ZodEffects)
+      schema = schema instanceof z.ZodOptional ? schema.unwrap() : schema.innerType();
+    if (typeof part === 'number') {
+      if (!(schema instanceof z.ZodArray) || !Number.isSafeInteger(part) || part < 0) return false;
+      schema = schema.element;
+    } else {
+      if (!(schema instanceof z.ZodObject)) return false;
+      const shape: unknown = schema.shape;
+      if (shape === null || typeof shape !== 'object' || !Object.hasOwn(shape, part)) return false;
+      schema = Reflect.get(shape, part);
+    }
+  }
+  return path.length !== 0;
+}
+
+// Never retain the original path or cause.
 function chatConfigFailure(error: ConfigError): ConfigError {
   let reason: string | undefined;
-  if (error.cause instanceof ZodError) {
+  if (error instanceof ConfigFileCondition) {
+    reason = `file ${error.reason}`;
+  } else if (error.cause instanceof ZodError) {
     const issue = error.cause.issues[0];
-    if (issue && issue.code !== 'unrecognized_keys') {
-      const field = issue.path.join('.');
-      if (
-        Object.hasOwn(OTHER_OPERATOR_SETTINGS, field) ||
-        OPERATOR_SETTINGS.some((row) => settingId(row) === field)
-      )
-        reason = `${field}: ${safeIssueReason(issue)}`;
-    }
+    if (issue && issue.code !== 'unrecognized_keys' && knownGlobalField(issue.path))
+      reason = formatZodError(error.cause);
     reason ??= 'check the setting names and values';
   } else {
     const position = tomlPosition(error.cause);

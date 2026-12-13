@@ -515,3 +515,24 @@ tests with one skipped and CLI passed 33,390 with 83 skipped. Six offline
 built CLI checks covered `chat` and `chat resume` with a numeric bound,
 bad TOML and an unknown field. All exited 2 with the intended diagnostic
 and no path, unknown name or raw value.
+
+### Row 13b eighth review and corrections
+
+At `79f4f7580`, 30 offline engine controls plus hostname comparisons
+covered HTTP dispositions, handoff timing and export round trips.
+The independent security sitting passed 134 focused tests. The CLI
+reviewer checked 24 display cases across 228 projected frames and
+identified incomplete config diagnostics. Three regression cases failed
+before correction. All 40 config tests then passed.
+
+Follow the global schema through optional fields, refinements, arrays
+and declared object keys. Keep numeric field bounds on both sides of the
+MCP connection timeout range. Stop at operator-named records and unknown
+fields. Preserve the fixed size cap and regular-file guidance. The
+session dependency comments now identify their respective callbacks.
+
+The first workspace run exposed a Node 22 strip-only syntax error in
+the new error constructor. Moving the property to an explicit field
+restored all 67 subprocess checks. The repeat passed 28 workspace
+checks and seven builds, including 33,394 CLI tests with 83 skipped.
+Twenty built CLI trials checked the two chat entry points offline.
