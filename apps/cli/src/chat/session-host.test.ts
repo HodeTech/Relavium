@@ -5550,6 +5550,8 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     'sse-throttle',
     'sse-ok',
     'auto-batch',
+    'timeout-before',
+    'timeout-after',
     'collision',
     'plan-transition',
     'resume',
@@ -5792,12 +5794,27 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
       let stale = false;
       const relist = vi.fn();
       const closed = vi.fn();
-      if (action === 'notification' || collision) {
+      const timeout = action === 'timeout-before' || action === 'timeout-after';
+      const started = vi.fn();
+      if (action === 'notification' || collision || timeout) {
         const servers = await import('../engine/mcp-servers.js');
         const connect = servers.connectAgentMcp;
         vi.spyOn(servers, 'connectAgentMcp').mockImplementation(async (...args) => {
           const client = await connect(...args);
           if (!client) return;
+          if (timeout) {
+            const capability: typeof client.capability = {
+              ...client.capability,
+              callDiscovered(_tool, _args, signal, _work, review) {
+                return new Promise((_resolve, reject) => {
+                  if (action === 'timeout-after') review?.admit();
+                  signal?.addEventListener('abort', () => reject(new Error('stopped')));
+                  started();
+                });
+              },
+            };
+            return { ...client, capability };
+          }
           return {
             ...client,
             ...(collision
@@ -5854,7 +5871,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           record: {
             id: fresh.sessionId,
             agentSlug: fresh.agent.id,
-            agentSnapshot: fresh.agent,
+            agentSnapshot: {
+              ...fresh.agent,
+              system_prompt:
+                RECOGNISED_BUILT_IN_DEFINITIONS[1]?.systemPrompt ?? fresh.agent.system_prompt,
+            },
             context: fresh.context,
             status: 'ended',
             totalInputTokens: 1,
@@ -5893,10 +5914,21 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           };
         });
         const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-        const control = createChatModeControl(built, store, {
-          commandPaths: undefined,
-          autoAcceptance: runtime.authority.acceptance,
-        });
+        const live: ToolLiveEvent[] = [];
+        const control = createChatModeControl(
+          built,
+          {
+            ...store,
+            applyToolLiveEvent: (event) => {
+              live.push(event);
+              store.applyToolLiveEvent(event);
+            },
+          },
+          {
+            commandPaths: undefined,
+            autoAcceptance: runtime.authority.acceptance,
+          },
+        );
         if (action === 'allow' || action === 'resume' || action === 'general') {
           expect(built.networkReview?.guidedVersion?.(tool)).toBe(
             guided ? projectSearch(context).version : undefined,
@@ -5946,6 +5978,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           await vi.waitFor(() => expect(store.getSnapshot().approval?.request.toolId).toBe(tool), {
             timeout: 3000,
           });
+          if (timeout) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
           const card = store.getSnapshot();
           expect(card.approval?.cacheable).toBe(false);
           expect(JSON.stringify(card.review?.document?.fields)).toContain(query);
@@ -5962,7 +5995,29 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
               action === 'decline' ? { outcome: 'reject' } : { outcome: 'approve', scope: 'once' },
             );
         }
+        if (timeout) {
+          try {
+            await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+            await vi.advanceTimersByTimeAsync(15001);
+          } finally {
+            vi.useRealTimers();
+          }
+        }
         await turn;
+        if (timeout) {
+          const receipt = live.find((event) => event.phase === 'completed');
+          expect(receipt?.summary).toContain(
+            action === 'timeout-after' ? 'Timed out. Search sent' : 'Timed out. Search not sent',
+          );
+          return;
+        }
+        if (action === 'allow' || action === 'resume' || action === 'general') {
+          expect(requests[0]?.system).toContain('Only use network tools in the current tool list.');
+          expect(requests[0]?.system).not.toContain('You have no network');
+          expect(built.networkReview?.networkTool?.(tool)).toBe(true);
+          if (action === 'resume')
+            expect(built.agent.system_prompt).toContain('You have no network');
+        }
         if (action === 'automatic') {
           control.applyTurnPolicy('auto');
           await built.session.sendMessage('ordinary message');

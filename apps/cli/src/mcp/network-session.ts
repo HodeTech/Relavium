@@ -248,7 +248,15 @@ export function createNetworkSession(
           const release = tool.retain();
           const deadline = guided ? new AbortController() : undefined;
           const cancel = () => deadline?.abort();
-          const timer = deadline ? setTimeout(cancel, 15000) : undefined;
+          const timer = deadline
+            ? setTimeout(() => {
+                if (deadline.signal.aborted || closed) return;
+                summary = sent
+                  ? 'Timed out. Search sent · Outcome unknown. Check before trying again.'
+                  : 'Timed out. Search not sent.';
+                cancel();
+              }, 15000)
+            : undefined;
           const onStatus = (code: number, continuation: boolean) => {
             if (closed || !sent) return;
             if (!continuation) {

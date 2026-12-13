@@ -144,7 +144,7 @@ import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.j
 import type { DelegationDelegates } from '../delegation/port.js';
 import { modelOriginOf, type ModelBuild, type ModelOrigin } from './reviewer-model.js';
 import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
-import { isBuiltInChatAgent } from './default-agent.js';
+import { builtInNetworkPrompt, isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
 import { hostDeadlineTimer, hostSleep } from '../process/sleep.js';
@@ -2663,6 +2663,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
             networkReview: {
               profiles: opts.networkProfiles,
               guidedVersion: attachedMcp?.networkSession?.guidedVersion,
+              networkTool: attachedMcp?.networkSession?.includes,
               tty: process.stdin,
               recipients: () => chatWebRecipients(agent, providers, sessionId),
             },
@@ -2830,6 +2831,7 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
   }
   return {
     ...agent,
+    system_prompt: builtInNetworkPrompt(agent.system_prompt),
     tools: [
       ...new Set([
         ...(agent.tools ?? []),
@@ -3447,6 +3449,7 @@ export async function buildResumedChatSession(
             networkReview: {
               profiles: opts.networkProfiles,
               guidedVersion: attachedMcp?.networkSession?.guidedVersion,
+              networkTool: attachedMcp?.networkSession?.includes,
               tty: process.stdin,
               recipients: () => chatWebRecipients(agent, providers, record.id),
             },

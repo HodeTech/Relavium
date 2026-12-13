@@ -277,6 +277,17 @@ describe('the tools this chat does not offer, and the file the agent was read fr
     expect(texts(fieldsAt(view, SIZES[0])).join('\n')).toContain('…');
   });
 
+  it('displays current network MCP tools separately from the declared grant', () => {
+    const agent = buildDefaultChatAgent('claude-sonnet-4-6', undefined, 'anthropic');
+    const id = 'mcp_team_web_search_exa';
+    const view = boundAgentView(agent, undefined, {
+      wiredTools: [id, 'mcp_other'],
+      networkTool: (tool) => tool === id,
+    });
+    expect(view.detail.tools).not.toContain(id);
+    expect(boundToolsText(view)).toContain(id + ' (network MCP · this chat)');
+    expect(boundToolsText(view)).not.toContain('mcp_other');
+  });
   it('labels the built-in text perspectives capability as conditional even when wired', () => {
     const agent = buildDefaultChatAgent('claude-sonnet-4-6', undefined, 'anthropic');
     const text = boundToolsText(hostView(agent, agent.tools ?? []));

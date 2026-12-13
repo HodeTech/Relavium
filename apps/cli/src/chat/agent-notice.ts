@@ -128,7 +128,7 @@ export interface ToolsParts {
 
 export function toolsParts(view: BoundAgentView): ToolsParts {
   const { detail } = view;
-  if (detail.tools.length === 0 && detail.toolsMore === 0)
+  if (detail.tools.length === 0 && detail.toolsMore === 0 && !view.runtimeNetwork)
     return { lead: undefined, items: [{ text: NO_TOOLS_DECLARED, marked: false }] };
   const offer = view.toolOffer;
   // A grant the host wires whole, or a view made without the host's word, is the plain grant of the `/agents` detail.
@@ -147,6 +147,15 @@ export function toolsParts(view: BoundAgentView): ToolsParts {
   );
   if (view.textPerspectivesAvailable === true && !detail.tools.includes('text_perspectives'))
     names.push({ text: 'text_perspectives (runtime; Auto, supplied text only)', marked: false });
+  if (view.runtimeNetwork) {
+    for (const id of view.runtimeNetwork.tools)
+      names.push({ text: id + ' (network MCP · this chat)', marked: false });
+    if (view.runtimeNetwork.more)
+      names.push({
+        text: '… and ' + String(view.runtimeNetwork.more) + ' more network tools',
+        marked: false,
+      });
+  }
   return {
     lead:
       marks === undefined

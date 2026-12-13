@@ -30,6 +30,7 @@ export interface BoundAgentFacts {
    * (`BuiltChatSession.wiredTools`). Absent ⇒ the host did not say, so no tool is marked.
    */
   readonly wiredTools?: readonly string[] | undefined;
+  readonly networkTool?: ((id: string) => boolean) | undefined;
   /**
    * The label of the file the definition was read from, relative to the working directory (`BuiltChatSession.agentSourceLabel`); absent for the
    * built-in agent and for a definition held in memory (a `/clear` or `/models` rebind, a resumed session).
@@ -72,6 +73,7 @@ export interface BoundAgentView {
   readonly toolOffer: ToolOffer | undefined;
   /** Conditional runtime capability, including older built-in snapshots. */
   readonly textPerspectivesAvailable?: true;
+  readonly runtimeNetwork?: { readonly tools: readonly string[]; readonly more: number };
   /** The catalog-relative label of the file the agent was read from, sanitized and bounded; `undefined` when there is no file to name. */
   readonly sourceLabel: string | undefined;
 }
@@ -97,7 +99,16 @@ export function boundAgentView(
   sessionEffort: ReasoningEffort | undefined,
   facts: BoundAgentFacts = {},
 ): BoundAgentView {
+  const network = facts.networkTool ? facts.wiredTools?.filter(facts.networkTool) : undefined;
   return {
+    ...(network?.length
+      ? {
+          runtimeNetwork: {
+            tools: network.slice(0, AGENT_TOOLS_MAX).map((id) => scrubbedBounded(id)),
+            more: Math.max(0, network.length - AGENT_TOOLS_MAX),
+          },
+        }
+      : {}),
     id: scrubbedBounded(agent.id),
     name: agent.name === undefined ? undefined : scrubbedBounded(agent.name),
     builtIn: isBuiltInChatAgent(agent),

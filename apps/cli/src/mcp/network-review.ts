@@ -26,6 +26,7 @@ import type { McpRegistrationContext } from './registrations.js';
 export interface NetworkReviewAccess {
   readonly profiles: NetworkMcpProfiles;
   /** Display only. A namespaced tool ID alone cannot identify a guided attachment. */
+  readonly networkTool?: ((id: string) => boolean) | undefined;
   readonly guidedVersion?: ((id: string) => string | undefined) | undefined;
   /** A local, display-only view of the active chat. The bare Home has no registry. */
   readonly chat?: (

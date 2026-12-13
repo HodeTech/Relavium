@@ -2621,13 +2621,16 @@ export function createChatModeControl(
    * re-reads it before every turn (a queued one included), when a popup reads the mode in force, and when a decision finds it gone, and narrows the
    * chat out of `auto` here: footer, policy, Notes, the durable record (best effort, ADR-0148 §6) and one notice.
    */
+  let temporaryPolicy: ChatModePolicyOptions | undefined;
   function narrowAuto(): void {
     if (!interactive || store.getSnapshot().mode !== 'auto') return;
     if (modeEnv.autoAcceptance.reread()) return;
     configuredAuto = false;
     opts.recordModeChange?.('auto', 'ask');
     store.setMode('ask');
-    applyChatMode(modeEnv, 'ask');
+    // A reread during delegated delivery narrows the lasting mode without
+    // re-enabling network tools or standing grants for this turn.
+    applyChatMode(modeEnv, 'ask', undefined, undefined, temporaryPolicy);
     opts.announce?.('', 'mode');
     built.notes?.setMode('ask'); // Notes captured under `auto` read the mode too: a narrowing reaches them in the same breath
     store.notice(
@@ -2649,6 +2652,7 @@ export function createChatModeControl(
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
     },
     applyTurnPolicy: (next, options) => {
+      temporaryPolicy = options;
       applyChatMode(
         modeEnv,
         next,
@@ -3331,6 +3335,7 @@ export function createChatLineHandler(
   // declared tool that the model is never offered and names the file the person chose.
   const boundAgent = (): BoundAgentView =>
     boundAgentView(built.agent, store.getSnapshot().reasoningEffort, {
+      networkTool: built.networkReview?.networkTool,
       wiredTools: built.wiredTools.filter(
         (id) =>
           id !== 'http_request' ||
@@ -3988,6 +3993,7 @@ export function createChatLineHandler(
     await built.undo?.journal.openExisting();
     if (cancelled()) return;
     turnInFlight = true;
+    const automaticDelivery = kind === 'delegated' && store.getSnapshot().mode === 'auto';
     modeControl.beforeTurn();
     // ADR-0200's delivery turn is host-authored text derived from a child's output. In a mode that acts without a
     // card (`auto`, `accept-edits`) a poisoned worker result could otherwise steer the parent into an unasked
@@ -4002,7 +4008,7 @@ export function createChatLineHandler(
     if (deliveryGuard)
       modeControl.applyTurnPolicy(deliveryMode, {
         ignoreStandingGrants: true,
-        automaticDelivery: modeForDelivery === 'auto',
+        automaticDelivery,
       });
     built.notes?.ready();
     built.notes?.setMode(store.getSnapshot().mode);
@@ -4172,7 +4178,7 @@ export function createChatLineHandler(
       }
     } finally {
       turnInFlight = false;
-      if (deliveryGuard) modeControl.applyTurnPolicy(modeForDelivery);
+      if (deliveryGuard) modeControl.applyTurnPolicy(store.getSnapshot().mode);
       built.skills?.discardTurn();
       // What the turn left unasked is offered above, and the offer clears it; a turn that threw, was stopped or never sent
       // leaves no offers behind for a later, unrelated turn, and the notice that promised one is taken back.
