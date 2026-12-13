@@ -49,6 +49,35 @@ describe('one chat HTTP authority per invocation', () => {
     expect(owner.begin(cwd).http.domains()).toEqual([]);
     expect(start().begin(cwd).http.domains()).toEqual(['b.example']);
   });
+  it.each([
+    ['[instructions]\nmax_file_tokens = -42', 'instructions.max_file_tokens: must be >= 200'],
+    ['[instructions]\nprivate_key = "private text"', 'check the setting names'],
+    ['private_text [', 'invalid TOML'],
+  ])(
+    'retains only operator-safe repair details before and after startup (%s)',
+    (invalid, reason) => {
+      save('a.example');
+      const owner = start();
+      const first = owner.begin(cwd);
+      writeFileSync(configPath, invalid);
+      for (const read of [initial, () => owner.begin(cwd)]) {
+        try {
+          read();
+          expect.fail('invalid config must stop the build');
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          expect(error.message).toContain(reason);
+          expect(error.message).not.toContain(home);
+          expect(error.message).not.toMatch(/private|-42/);
+          expect(error.filePath).toBe('');
+          expect(error.cause).toBeUndefined();
+        }
+      }
+      expect(first.http.suspended()).toBe(true);
+      expect(first.http.permits('https://a.example')).toBe(false);
+    },
+  );
+
   it('suspends on loss or invalid content and can recover only the last accepted set', () => {
     save('a.example', 'b.example');
     const owner = start();

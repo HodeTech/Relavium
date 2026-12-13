@@ -20,7 +20,8 @@ import {
 } from '@relavium/shared';
 import type { GlobalConfig, ProjectConfig } from '@relavium/shared';
 import { parse as parseToml } from 'smol-toml';
-import type { ZodError, ZodIssue, ZodType } from 'zod';
+import { ZodError, type ZodIssue, type ZodType } from 'zod';
+import { OPERATOR_SETTINGS, OTHER_OPERATOR_SETTINGS, settingId } from './operator-settings.js';
 
 import { ConfigError, OperatorConfigError } from './errors.js';
 import { findProjectConfigDir, globalConfigDir } from './paths.js';
@@ -287,6 +288,34 @@ function confirmAbsent(path: string): void {
   }
 }
 
+// Only reviewed inventory names can appear here. Unknown keys and named MCP
+// entries can include arbitrary operator text. Never retain the original cause.
+function chatConfigFailure(error: ConfigError): ConfigError {
+  let reason: string | undefined;
+  if (error.cause instanceof ZodError) {
+    const issue = error.cause.issues[0];
+    if (issue && issue.code !== 'unrecognized_keys') {
+      const field = issue.path.join('.');
+      if (
+        Object.hasOwn(OTHER_OPERATOR_SETTINGS, field) ||
+        OPERATOR_SETTINGS.some((row) => settingId(row) === field)
+      )
+        reason = `${field}: ${safeIssueReason(issue)}`;
+    }
+    reason ??= 'check the setting names and values';
+  } else {
+    const position = tomlPosition(error.cause);
+    if (position) reason = `invalid TOML${position}`;
+  }
+  return reason === undefined
+    ? unreadableChatPolicy()
+    : new ConfigError(
+        '',
+        `Invalid selected global config — ${reason}. Chat HTTP access is suspended.`,
+        { pathFree: true },
+      );
+}
+
 function readChatGlobal(file: string, heal: boolean, observer: ChatGlobalObserver | 'initial') {
   try {
     const revision = readConfigRevision(file, heal);
@@ -312,8 +341,8 @@ function readChatGlobal(file: string, heal: boolean, observer: ChatGlobalObserve
   } catch (error) {
     if (observer !== 'initial') observer.suspend();
     if (error instanceof OperatorConfigError) throw error;
-    if (error instanceof ConfigError || errnoCode(error) !== undefined)
-      throw unreadableChatPolicy();
+    if (error instanceof ConfigError) throw chatConfigFailure(error);
+    if (errnoCode(error) !== undefined) throw unreadableChatPolicy();
     throw error;
   }
 }

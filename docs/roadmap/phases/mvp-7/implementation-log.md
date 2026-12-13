@@ -487,3 +487,31 @@ focused cases then passed.
 The final assertion uses the complete expected warning after lint
 rejected an untyped matcher. All 28 checks and seven builds passed.
 Core passed 6,530 tests with one skipped and CLI passed 33,387 with 83 skipped.
+
+### Row 13b seventh review and corrections
+
+At `d42e04fc0` the mounted review crossed nine pages on each 80 × 24
+host and accepted one deliberate answer. Two independent reviewers
+reproduced an account-only change and loss of config repair details.
+
+- With the destination URL unchanged, the last credential check refused
+  a replacement account. The offline native test failed on the generic
+  error after one simulated POST. Mark only the chain's local binding
+  refusal and preserve the completed-request warning. A provider-supplied
+  code alone cannot make this claim.
+- Keep the known setting and schema bound or the TOML position on
+  initial load and refresh. Drop paths, causes, unknown names and values.
+  A failed refresh still suspends the live authority.
+- A prose step could inherit a saved Web grant through an omitted tool
+  list. Emit an empty list there and preserve the saved agent for review.
+  Explicitly exercised workflow tools keep their own step list.
+
+The focused run passed 65 cases. Type checking caught a test treating
+all workflow agent entries as inline definitions. Compare the complete
+preserved definition in that test.
+
+All 28 workspace checks and seven builds passed. Core passed 6,533
+tests with one skipped and CLI passed 33,390 with 83 skipped. Six offline
+built CLI checks covered `chat` and `chat resume` with a numeric bound,
+bad TOML and an unknown field. All exited 2 with the intended diagnostic
+and no path, unknown name or raw value.
