@@ -929,3 +929,46 @@ All 48 passed.
 All 28 workspace checks and seven builds passed. CLI reported 33,466
 passing tests and 83 skipped. Formatting, strip-only syntax, link,
 anchor and diff checks passed.
+
+### Ninth Home review and corrections
+
+The independent policy and lifecycle reviewers at `48ad5ea4d` passed
+110 and 188 focused tests. The surface reviewer reproduced a loss of
+unsent input on cancellation during writer retirement and incorrect
+advice after an early confirmation. The lifecycle review also identified
+a possible wait inside standalone construction. No user path to that
+last condition was observed in the serialized standalone loop.
+
+- While a replacement owns the composer, keep edits, paste and queue
+  controls paused. Announce the pause on the first such input. Keep
+  Escape and the interrupt key available. Ordinary running turns still
+  accept drafts. Before the fix, Up could move a waiting message to the
+  old composer just before it was retired. Cancellation then recovered
+  neither the message nor that draft. All four overlapping replacement
+  cases now check input and queue behavior. The 48-case controller
+  matrix passed again with typing, paste, Up and queue controls, including
+  a single pause notice per switch.
+- After an early Web confirmation the popup returns to Domains and
+  discards its pending change. Tell the person to restart the review.
+  Both placements reject a second answer without a new review and
+  permit a deliberate retry.
+- Force a second invocation snapshot inside the real standalone builder
+  before its first result returns. The unowned control finished. The
+  owned case timed out at 2.5 seconds. The constructor retained a task
+  that was waiting for its own owner to close. Let `SessionHosts.construct`
+  handle failure outside the retained task. Both cases now refuse stale
+  publication, close the client once, skip the driver and retire all owners.
+
+The six surface regressions failed before correction. Seven selected
+suites passed 240 checks. Nine standalone and session suites passed 256
+with one skipped. The two supersession cases passed again with the
+final observer. Formatting, strip-only syntax, links, anchors and diff
+checks passed.
+
+The first workspace run failed the keyboard hint completeness check.
+Render the pause notice with the shared legend and record the actual
+sentence in the Home producer. The regenerated golden adds one row.
+The seven recorder checks and 58 controller and completeness checks passed.
+
+The repeat passed all 28 workspace checks and seven builds. CLI reported
+33,469 passing tests with 83 skipped.

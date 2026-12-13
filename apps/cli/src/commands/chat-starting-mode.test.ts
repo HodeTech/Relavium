@@ -12,6 +12,7 @@ import { createClient, createSessionStore, runMigrations, type DbClient } from '
 import type { SessionTurnPolicy } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ChatHttpInvocation } from '../chat/chat-http.js';
 import { buildChatSession, buildResumedChatSession } from '../chat/session-host.js';
 import { assertStartingModeDispatch, type ChatModeSelection } from '../chat/starting-mode.js';
 import * as osKeychain from '../secrets/os-keychain.js';
@@ -130,6 +131,37 @@ describe('standalone starting mode construction', () => {
       registrations,
     };
   }
+
+  it.each([false, true])(
+    'settles superseded construction without waiting on its own owner (owned=%s)',
+    async (owned) => {
+      writeGlobal('ask');
+      const begin = vi.spyOn(ChatHttpInvocation.prototype, 'begin');
+      const drive = vi.fn<ChatDriver>();
+      const close = vi.fn(() => Promise.resolve());
+      const f = dependencies(drive);
+      const lifetime = invocationFixture();
+      await expect(
+        chatCommand(
+          { agent: undefined },
+          {
+            ...f.d,
+            ...(owned ? { invocation: lifetime.invocation } : {}),
+            buildSession: async (options) => {
+              const built = await buildChatSession(options);
+              const current: unknown = begin.mock.contexts.at(-1);
+              if (!(current instanceof ChatHttpInvocation)) throw new Error('No active invocation');
+              current.begin(cwd);
+              return { ...built, closeMcp: close };
+            },
+          },
+        ),
+      ).rejects.toThrow('superseded');
+      expect(close).toHaveBeenCalledOnce();
+      expect(drive).not.toHaveBeenCalled();
+      expect(lifetime.registry.activeOwners).toBe(0);
+    },
+  );
 
   it.each(
     ['/export', '/workflows', '/doctor'].flatMap((command) =>

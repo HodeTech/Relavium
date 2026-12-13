@@ -463,6 +463,7 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       const finishSwitch = holdClose(active);
       const dispose = action === 'finish' ? undefined : holdClose(next);
       const persist = vi.fn();
+      const announce = vi.fn();
       const replacement: HomeChatSession = {
         ...next.session,
         async startReseated(drain) {
@@ -474,6 +475,7 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       const { c, typeLine, opened } = await inChat(
         {
           models: homeModels().port,
+          announce,
           reseatChat: () => Promise.resolve(replacement),
           pickSession: () => Promise.resolve('sess-A'),
           resumeChat: () => Promise.resolve(restored.session),
@@ -493,8 +495,20 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       const items = active.store.getSnapshot().queue.items;
       typeLine('/models');
       membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      // Same stack as the picker closing. The replacement promise has not resolved.
+      if (action === 'escape') c.handleKey('', { upArrow: true });
+      if (action === 'interrupt') c.handleKey('x', {});
+      if (action === 'finish') c.handlePaste('before adoption');
+      expect(c.getSnapshot().input.text).toBe('');
+      expect(active.store.getSnapshot().queue.items).toEqual(items);
       await flush();
       expect(active.teardown).toHaveBeenCalledOnce();
+      c.handlePaste('during retirement');
+      c.handleKey('x', { ctrl: true });
+      c.handleKey('q', {});
+      expect(c.getSnapshot().input.text).toBe('');
+      expect(active.store.getSnapshot().queueControls).toBeUndefined();
+      expect(announce).toHaveBeenCalledWith('Input paused during the switch · Esc cancels');
       finishClear();
       await flush();
       if (action === 'escape') c.handleKey('', { escape: true });

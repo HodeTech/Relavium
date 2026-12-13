@@ -275,7 +275,7 @@ import {
   type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
-import { keyHint, keyToken } from './legend.js';
+import { exitKey, keyHint, keyToken, legend } from './legend.js';
 import { resolveApprovalGuard, type ApprovalGuard } from './tool-review-model.js';
 import { looksLikeProviderKey } from '../provider-key-shape.js';
 import { sanitizeInline } from '../sanitize.js';
@@ -1162,6 +1162,11 @@ export const EMPTY_PROMPT_ENTER_NOTICE = keyHint([
   { keys: '/', verb: 'commands' },
 ]);
 
+export const SWAP_INPUT_PAUSED = legend(
+  [{ text: 'Input paused during the switch' }],
+  exitKey.decide('cancels'),
+);
+
 /**
  * What a draft that looks like a provider key is answered with when there is no key yet (ADR-0146 §6): the draft was cleared, not kept and not
  * recorded, and never carried into the setup's key step. ONE notification on the Home's channel (ADR-0148 §6, MVP-11 unit 6), never a Home
@@ -1505,6 +1510,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     trackSwap(session.teardown().catch(() => undefined));
   };
   let pendingSwap: AbortController | undefined;
+  const pauseNotices = new WeakSet<AbortController>();
   let nativeInFlight: Promise<void> | undefined;
   const activatedSessions = new WeakSet<HomeChatSession>();
   const activationPending = new WeakMap<HomeChatSession, Promise<void>>();
@@ -5411,10 +5417,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
 
   const handleChatKey = (active: HomeChatSession, input: string, key: ChordKey): void => {
-    if (tearingDown === active) {
-      if (key.escape === true && plainQueueKey(key)) pendingSwap?.abort();
-      return;
-    }
+    if (tearingDown === active) return;
     // Busy = a streaming turn OR a `!`-shell command in flight (`state.shellBusy` — the session has no store status
     // for it). A gated keystroke can't reach `sendMessage` → no `SessionStateError` crash.
     const snap = active.store.getSnapshot();
@@ -5742,13 +5745,32 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     handleHomeKey(input, key, focusDropped);
   };
 
+  // A replacement can retire the displayed composer on the next microtask.
+  // Keep its draft and paused queue intact until the swap settles. Ordinary
+  // running turns keep the usual type-ahead and paste behavior.
+  const swapOwnsInput = (input: string, key?: HomeKeyEvent): boolean => {
+    const swap = pendingSwap;
+    if (swap === undefined || state.mode !== 'chat') return false;
+    if (key !== undefined && isInterruptKey(input, key)) {
+      handleInterrupt();
+      return true;
+    }
+    disarmInterrupt();
+    if (key?.escape === true && plainQueueKey(key)) swap.abort();
+    else if (!swap.signal.aborted && !pauseNotices.has(swap)) {
+      pauseNotices.add(swap);
+      (deps.announce ?? state.session?.settings?.announce)?.(SWAP_INPUT_PAUSED);
+    }
+    return true;
+  };
+
   /** A key through the Home's gates (see {@link HomeController.handleKey}): the live route, and the route a key the slide queued takes. */
   const routeKey = (input: string, key: HomeKeyEvent): void => {
-    if (!exiting && !state.nativeActionBusy) dispatchKey(input, key);
+    if (!exiting && !state.nativeActionBusy && !swapOwnsInput(input, key)) dispatchKey(input, key);
   };
   /** A bracketed paste through the Home's gates (see {@link HomeController.handlePaste}). */
   const pasteText = (text: string): void => {
-    if (exiting || state.nativeActionBusy) return;
+    if (exiting || state.nativeActionBusy || swapOwnsInput('')) return;
     disarmInterrupt(); // a paste is a key too: it ends the armed state (ADR-0115 §1)
     focusJustDropped = false; // and the one ignored `Enter` after a dropped focus
     pickEnter.typed(); // and the `Enter` held off after a file was chosen: the next `Enter` is the person's

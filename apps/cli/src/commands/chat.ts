@@ -1089,10 +1089,9 @@ export const AUTO_ONE_SHOT_NEEDS_ACCEPTANCE = `chat: --mode auto needs your acce
 export const AUTO_ONE_SHOT_FLAG_NOTICE = `auto risks (version ${String(AUTO_RISKS_VERSION)}) accepted for this run by --accept-auto-risks.`;
 
 async function discardStaleBuild(built: BuiltChatSession): Promise<never> {
-  if (built.hostOwner !== undefined) {
-    built.hostOwner.cancel();
-    await built.hostOwner.work.close();
-  } else {
+  // SessionHosts.construct retains this operation. Its catch closes the owner
+  // after this task unwinds. Waiting for that close here would wait on ourselves.
+  if (built.hostOwner === undefined) {
     try {
       built.session.cancel();
       await built.whenHostSafeToClose();

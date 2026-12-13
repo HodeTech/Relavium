@@ -1472,6 +1472,7 @@
     "resume wait frame size=100x30 colour=on [1]": "⟦dim: Esc cancels it⟧"
   },
   "home-controller-sentences": {
+    "Input while replacing a chat": "Input paused during the switch · Esc cancels",
     "provider typo, in a hosted chat (source literal)": "Provider keys are managed from the Home: go back to it ([Ctrl+C] twice) and use /providers.",
     "Enter on an empty prompt with nothing to open (source literal)": "Type a message to chat · [/] commands"
   },

@@ -301,7 +301,7 @@ export function openWebAccess(
         if (to === LIST && from !== LIST) list(context);
       },
       chordRefused(context) {
-        context.notify('Nothing saved. Read all pages and wait for unlock.');
+        context.notify('Nothing saved. Start the review again.');
       },
       closed() {
         pending = undefined;

@@ -390,17 +390,26 @@ describe('Web access in /permissions', () => {
     f.key('', ESC);
     expect(saved()).toBe(original);
   });
-  it('keeps early confirmation feedback within the narrow notification budget', async () => {
-    const f = await open();
-    f.key('d');
-    f.enter();
-    f.host.shown(f.host.getSnapshot());
-    f.press('y', { ctrl: true });
-    expect(f.notifications.getSnapshot().current?.text).toBe(
-      'Nothing saved. Read all pages and wait for unlock.',
-    );
-    expect(saved()).toBe(original);
-  });
+  it.each(['overlay', 'replace'] as const)(
+    'explains how to restart a disarmed review in %s',
+    async (placement) => {
+      const f = await open('home', undefined, placement);
+      f.key('d');
+      f.enter();
+      f.host.shown(f.host.getSnapshot());
+      f.press('y', { ctrl: true });
+      expect(f.notifications.getSnapshot().current?.text).toBe(
+        'Nothing saved. Start the review again.',
+      );
+      expect(f.step()).toBe(0);
+      f.save();
+      expect(saved()).toBe(original);
+      f.key('d');
+      f.enter();
+      f.save();
+      expect(saved()).not.toContain('old.example');
+    },
+  );
   it('rechecks a competing edit and applies its removal without overwriting the file', async () => {
     const f = await open();
     f.key('a');
