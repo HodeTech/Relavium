@@ -3111,7 +3111,7 @@ describe('buildGovernorWiring', () => {
 
 describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
   /** Write a throwaway `.agent.yaml` granting `tools` (for the read-only + advertise-filter assertions). */
-  function writeAgent(tools: readonly string[]): string {
+  function writeAgent(tools: readonly string[], fallback = false): string {
     const dir = mkdtempSync(join(tmpdir(), 'relavium-agent-'));
     const path = join(dir, 'a.agent.yaml');
     writeFileSync(
@@ -3121,6 +3121,9 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         'model: claude-sonnet-4-6',
         'provider: anthropic',
         'system_prompt: test agent',
+        ...(fallback
+          ? ['fallback_chain: [{ provider: anthropic, model: claude-haiku-4-5, max_attempts: 1 }]']
+          : []),
         'tools:',
         ...tools.map((t) => `  - ${t}`),
         '',
@@ -3695,6 +3698,9 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     'failure',
     'transport-abort',
     'blocked',
+    'invalid-field',
+    'invalid-header',
+    'fallback-drift',
     'auth',
     'content_filter',
     'late-change',
@@ -3710,10 +3716,13 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         true,
       );
       const { startingMode } = runtime.forBuild(cwd);
-      const url =
-        action === 'blocked'
-          ? 'https://api.example/guide?token=request-canary'
-          : 'https://api.example:9443/guide?q=request-canary';
+      const blocked =
+        action === 'blocked' || action === 'invalid-field' || action === 'invalid-header';
+      const drift = action === 'fallback-drift';
+      const lookups: boolean[] = [];
+      const url = blocked
+        ? 'https://api.example/guide?token=request-canary'
+        : 'https://api.example:9443/guide?q=request-canary';
       const modelFailure =
         action === 'auth' || action === 'late-change' || action === 'content_filter';
       const uncertain = action === 'failure' || action === 'transport-abort';
@@ -3724,24 +3733,46 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
             url,
             ...(action === 'get-recipient'
               ? {}
-              : { method: 'POST', headers: { Accept: 'text/plain' }, body: 'body-canary' }),
+              : {
+                  method: 'POST',
+                  headers:
+                    action === 'invalid-header'
+                      ? { 'https://u:pw1@h/x': 'one', 'https://u:pw2@h/x': 'two' }
+                      : { Accept: 'text/plain' },
+                  body: 'body-canary',
+                }),
+            ...(action === 'invalid-field' ? { unknown_field: 1 } : {}),
           }),
-          modelFailure
+          drift
             ? [
                 {
                   type: 'error',
                   error: {
-                    kind: action === 'content_filter' ? 'content_filter' : 'auth',
-                    retryable: false,
+                    kind: 'rate_limit',
+                    status: 429,
+                    retryAfterMs: 1,
+                    retryable: true,
                     provider: 'anthropic',
                     message: 'synthetic',
                   },
                 },
               ]
-            : textTurn('done'),
+            : modelFailure
+              ? [
+                  {
+                    type: 'error',
+                    error: {
+                      kind: action === 'content_filter' ? 'content_filter' : 'auth',
+                      retryable: false,
+                      provider: 'anthropic',
+                      message: 'synthetic',
+                    },
+                  },
+                ]
+              : textTurn('done'),
         ],
         (count) => {
-          if (count === 2 && action === 'late-change') current = false;
+          if (count === 2 && (action === 'late-change' || drift)) current = false;
         },
       );
       const sends: unknown[] = [];
@@ -3754,12 +3785,13 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         requestContext: 'chat',
         noticeSurface: 'tui',
         startingMode,
-        agentRef: writeAgent(['http_request']),
+        agentRef: writeAgent(['http_request'], drift),
         providers: {
           ...providers,
           endpointKind: () => 'official',
           endpointBaseIdentity: () => 'https://api.anthropic.com',
           keyFor: () => {
+            lookups.push(current);
             if (!current) throw new Error('model binding changed');
             return 'test-key';
           },
@@ -3802,7 +3834,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
       built.session.start();
       const turn = built.session.sendMessage('check the guide');
       try {
-        if (action === 'blocked') {
+        if (blocked) {
           await turn;
           expect(store.getSnapshot().approval).toBeUndefined();
           expect(sends).toHaveLength(0);
@@ -3849,7 +3881,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         );
         await turn;
         expect(sends).toHaveLength(
-          action === 'approve' || action === 'sent' || uncertain || modelFailure ? 1 : 0,
+          action === 'approve' || action === 'sent' || uncertain || modelFailure || drift ? 1 : 0,
         );
         if (action === 'prepared' || action === 'abort') expect(discarded).toBe(1);
         if (action === 'sent' || action === 'recipient' || action === 'get-recipient' || uncertain)
@@ -3883,12 +3915,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
           expect(hint).toContain('Check the target');
           expect(hint).not.toContain('resend');
         }
-        if (
-          action === 'withdraw' ||
-          action === 'suspend' ||
-          action === 'blocked' ||
-          action === 'prepared'
-        ) {
+        if (action === 'withdraw' || action === 'suspend' || blocked || action === 'prepared') {
           expect(requests).toHaveLength(1);
           expect(ended?.error?.code).toBe('tool_denied');
         }
@@ -3896,7 +3923,11 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
           expect(requests).toHaveLength(2);
           expect(ended?.error).toBeUndefined();
         }
-        if (action === 'sent') {
+        if (drift) {
+          expect(lookups).not.toContain(false);
+          expect(requests).toHaveLength(2);
+        }
+        if (action === 'sent' || drift) {
           expect(ended?.error?.message).toContain('Results withheld');
           expect(ended?.interruption).toEqual({ reason: 'failed', code: 'validation' });
           expect(errorRecoveryHint(ended?.error?.code, ended?.error?.message)).toContain(

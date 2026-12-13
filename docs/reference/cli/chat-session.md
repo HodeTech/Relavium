@@ -1057,7 +1057,8 @@ Consecutive spaces carry their exact count, such as `<SP:3>` for three.
 The full view numbers the bytes of the displayed values and identifies
 the first unread range, including after a jump or search. The destination
 remains visible. If an early Ctrl+Y is refused, release the keys and
-wait two seconds before trying again on a terminal without key events.
+wait for the `(wait)` mark to disappear. Each refused press restarts
+the two-second interval.
 Losing access closes the pending card. Restoring access requires a
 new review. No decision is reusable. The
 [registry](../shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)

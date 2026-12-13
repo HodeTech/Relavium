@@ -2130,6 +2130,53 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
     return { answered: () => answered };
   };
 
+  it.each([CTRL_Y, '\x1b[121;5u'])(
+    'keeps a refused network chord visibly locked through repeats (%j)',
+    async (key) => {
+      fakeClock();
+      try {
+        const f = fixture(host, true, false, undefined, {}, DEFAULT_APPROVAL_GUARD);
+        await f.ready();
+        const url = 'https://docs.example/read';
+        const pending = f.store.requestApproval(
+          { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+          false,
+          undefined,
+          {
+            callId: 'repeat',
+            preview: { kind: 'operation', target: 'docs.example', fields: [] },
+            privateReview: httpDisclosure(
+              { url, method: 'POST', body: 'save' },
+              { url },
+              'primary anthropic/model',
+            ),
+          },
+        );
+        await vi.waitFor(() => expect(f.text()).toContain('Allow once'));
+        await pause(60);
+        await press(f, key);
+        const held = f.store.answerLock.read();
+        vi.advanceTimersByTime(650);
+        await press(f, key);
+        await pause(60);
+        expect(f.store.getSnapshot().approval).toBeDefined();
+        expect(held).toBe(true);
+        expect(f.text()).toContain('(wait)');
+        expect(f.text()).toContain('Release the keys');
+        vi.advanceTimersByTime(1500);
+        f.store.answerLock.sync();
+        expect(f.store.answerLock.read()).toBe(true);
+        vi.advanceTimersByTime(600);
+        f.store.answerLock.sync();
+        expect(f.store.answerLock.read()).toBe(false);
+        await press(f, key);
+        expect(await pending).toMatchObject({ outcome: 'approve', scope: 'once' });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('refuses Ctrl+Y and Ctrl+G pressed while the card appears and under a key repeat; answers a deliberate Ctrl+Y', async () => {
     fakeClock();
     try {

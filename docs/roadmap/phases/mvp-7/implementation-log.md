@@ -425,3 +425,25 @@ correction all 21 focused cases passed, followed by 1,182 cases across
 
 All 28 workspace checks and seven builds passed. The core suite passed
 6,524 cases with one skip and the CLI passed 33,368 with 83 skips.
+
+### Row 13b fourth review and corrections
+
+The three reviewers at `ea2876c99` found four issues. All seven new
+regressions failed as expected and all 24 selected tests then passed.
+
+- When a blocked query also had an unknown field or failed journal
+  projection, generic argument correction could send it back to the
+  model. End the turn before that continuation. Both cases made one
+  model request and zero HTTP sends. A user decline can still continue.
+- Two readers independently reproduced a stale fallback key lookup
+  after a completed POST and a 429. Check the current recipients before
+  each attempt's lookup. The test confirmed two model calls, one POST,
+  no stale key lookup and a withheld-delivery warning.
+- Ink can classify untagged CSI-u repeats as presses. Restart the wait
+  indicator on a refused network grant even with this encoding. Explain
+  how to release the keys without assuming a previous answer. In both
+  mounted hosts the raw control byte and the CSI-u form waited until
+  the last refused press aged out. A subsequent deliberate press worked.
+
+All 28 workspace checks and seven builds passed. The CLI passed
+33,375 tests with 83 skipped. Formatting and changed links passed.

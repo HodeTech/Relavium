@@ -1394,18 +1394,20 @@ export function createChatStore(
       // used to slip past the window that counted from the resolving key only). Not only a refused answer: a repeat that lands
       // on a frame not yet acknowledged is no answer either, and it must not let the window run out.
       const affirmative = isAffirmativeReviewKey(review, input, key);
-      // A legacy terminal sends identical bytes for an early press and its
-      // repeats. Require a full quiet interval after a refused network grant,
-      // including when the frame was still being painted.
-      const legacyNetworkGrant =
-        review.document?.network === true && key.eventType === undefined && affirmative;
+      // Untagged CSI-u repeats can arrive as 'press'. Treat every refused
+      // network grant as the start of a hold, even before a frame is painted.
+      const networkGrant = review.document?.network === true && affirmative;
+      const restartLock = (): void => {
+        keyHistory.lastResolvedAt = now;
+        answerLock.sync();
+      };
       if (
         affirmative &&
         approvalGuard.lockoutMs > 0 &&
-        ((legacyNetworkGrant && action.kind !== 'approve') ||
+        ((networkGrant && action.kind !== 'approve') ||
           now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs)
       )
-        keyHistory.lastResolvedAt = now;
+        restartLock();
       // The question ends at the next key that is not its confirming Enter — typing, a held `Ctrl+G`, an early Enter, anything.
       if (!confirmed && alwaysAsk !== undefined) {
         alwaysAsk = undefined;
@@ -1428,7 +1430,12 @@ export function createChatStore(
         refusalNoted = true;
         review = {
           ...review,
-          message: refusal === 'lockout' ? CARD_LOCKOUT_NOTE : CARD_TYPEAHEAD_NOTE,
+          message:
+            refusal === 'lockout'
+              ? networkGrant
+                ? 'Release the keys and wait for (wait) to clear before approving.'
+                : CARD_LOCKOUT_NOTE
+              : CARD_TYPEAHEAD_NOTE,
         };
         reviewPage = undefined;
         flush();
@@ -1480,7 +1487,7 @@ export function createChatStore(
             lastResolvedAt: keyHistory.lastResolvedAt,
           });
           if (refusal !== undefined) {
-            if (legacyNetworkGrant && approvalGuard.lockoutMs > 0) keyHistory.lastResolvedAt = now;
+            if (networkGrant && approvalGuard.lockoutMs > 0) restartLock();
             refuse(refusal);
             break;
           }
