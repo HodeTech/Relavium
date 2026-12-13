@@ -1053,6 +1053,7 @@ headers, body, possible changes and model recipients. Use `v` to inspect
 the whole request when the card shortens it. Allow once becomes available
 after every field of the request has been drawn. A space on the
 boundary of two screen rows appears as `<SP>` on the next row.
+Consecutive spaces carry their exact count, such as `<SP:3>` for three.
 Losing access closes the pending card. Restoring access requires a
 new review. No decision is reusable. The
 [registry](../shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)

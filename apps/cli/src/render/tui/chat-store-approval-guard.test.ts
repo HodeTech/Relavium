@@ -134,6 +134,70 @@ const approvals = (answers: readonly unknown[]): { outcome: string; scope?: stri
   });
 
 describe('the real defaults', () => {
+  it.each(['repeat', 'release', 'legacy'] as const)(
+    'does not transfer an invalidated network answer to another card (%s)',
+    async (kind) => {
+      const r = rig();
+      const controller = new AbortController();
+      const open = (id: string, signal?: AbortSignal) =>
+        r.store.requestApproval(
+          { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+          false,
+          signal,
+          {
+            callId: id,
+            preview: SMALL,
+            privateReview: {
+              kind: 'operation',
+              target: 'GET docs.example:443',
+              fields: [
+                {
+                  name: 'URL',
+                  value: 'https://docs.example/' + (id === 'A' ? 'x'.repeat(1300) : ''),
+                },
+              ],
+            },
+          },
+        );
+      const prior = open('A', controller.signal).catch(() => undefined);
+      r.show();
+      r.show();
+      at(600);
+      r.chord('y');
+      expect(r.pending()).toBe(true);
+      controller.abort();
+      await prior;
+      const next = open('B');
+      r.show();
+      r.show();
+      at(kind === 'legacy' ? 1200 : 4000);
+      if (kind === 'legacy') r.chord('y');
+      else r.key('y', { ctrl: true, eventType: kind });
+      expect(r.pending()).toBe(true);
+      r.show();
+      at(8000);
+      r.chord('y');
+      expect(await next).toMatchObject({ outcome: 'approve', scope: 'once' });
+    },
+  );
+
+  it('never treats a reported repeat of an early chord as a fresh approval', async () => {
+    const r = rig();
+    r.open('one');
+    r.show();
+    at(100);
+    r.key('y', { ctrl: true, eventType: 'press' });
+    expect(r.pending()).toBe(true);
+    r.show();
+    at(800);
+    r.key('y', { ctrl: true, eventType: 'repeat' });
+    expect(r.pending()).toBe(true);
+    r.show();
+    at(4000);
+    r.key('y', { ctrl: true, eventType: 'press' });
+    expect(approvals(await settled(r))).toHaveLength(1);
+  });
+
   it('starts decision timing once when the card frame is acknowledged', async () => {
     const r = rig();
     const onShown = vi.fn();

@@ -874,6 +874,43 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       expect(f.store.getSnapshot().review).toBeUndefined();
     });
 
+    it('keeps the port, recipient count and remote effect visible on later HTTP pages', async () => {
+      const f = fixture(host, true, false);
+      await f.ready();
+      const url =
+        'https://longsubdomain-name-with-a-lot-of-words-in-its-long-label.docs.example:8443/path';
+      const privateReview = httpDisclosure(
+        { url, method: 'POST', body: 'abc de'.repeat(160) },
+        { url },
+        'primary anthropic/model, fallback 1 openai/model',
+        2,
+      );
+      const answer = f.store.requestApproval(
+        { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+        false,
+        undefined,
+        {
+          callId: 'long-url',
+          preview: { kind: 'operation', target: 'docs.example', fields: [] },
+          privateReview,
+        },
+      );
+      await vi.waitFor(() => expect(f.lastFrameWith('Esc stops the turn')).toContain('2 models'));
+      f.input.push('v');
+      await vi.waitFor(() => expect(f.store.getSnapshot().review?.screen).toBe('full'));
+      await settle();
+      for (let i = 0; i < 5 && !f.rawFrameWith('[Ctrl+Y] Allow'); i++) {
+        f.input.push('\x1b[6~');
+        await settle();
+      }
+      const frame = f.rawFrameWith('[Ctrl+Y] Allow') ?? '';
+      expect(frame).toContain('2 models');
+      expect(frame).toContain('8443');
+      expect(frame).toContain('May change remote data');
+      f.input.push(CTRL_N);
+      await answer;
+    });
+
     it('preserves soft-wrap spaces in otherwise identical HTTP approvals', async () => {
       const f = fixture(host, true, false);
       await f.ready();

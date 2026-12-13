@@ -308,3 +308,81 @@ acknowledgement required by the production types.
 After correcting the fixtures, all 28 workspace tasks and all seven
 builds passed. The uncached CLI suite passed 33,352 cases with 83 skips.
 The import fence and the bundle closure check passed.
+
+### Row 13b second review and corrections
+
+The second cumulative round at `e07a16d9c` extended the tests through
+model selection, interrupted history, export, keyboard input and rendering.
+Eleven targeted cases failed across three focused runs before correction.
+
+- Recheck the actual model plan by ordered occurrence, binding, supported
+  protocol and model-specific streaming tool capability. A replacement
+  binding can keep the same URL. A live-translation fallback failed the
+  normal capability check and must also be excluded here.
+- Check delivery before credential resolution and at provider admission.
+  A successful network operation followed by withheld results retains
+  a failed handoff instead of a tool denial. The regression makes key
+  resolution refuse the changed binding, checks the interruption and
+  requires advice against resending.
+- An absent HTTP capability still discards the prepared claim and
+  reports a capability gap. A transport that starts and fails retains
+  the ambiguous outcome. A separate export test strips legacy Web byte
+  counts in completed and unfinished exchanges, preserving ordinary
+  calls alongside them.
+- The reviewer reproduced a held Ctrl+Y approving a replacement in
+  both rendered hosts. Ignore reported repeats and releases on grants.
+  Restart the ordinary lockout on external invalidation. Tests exercise
+  both a replacement and a repeated press during the same card.
+- At 74 columns by 12 content rows, 3,500 consecutive spaces in a POST
+  once required 287 pages. The corrected view shows one exact count in
+  one page. The full destination and effect remain visible on later
+  pages. The first frame names the count when several models can
+  receive the result. Both rendered hosts exercise a long destination.
+
+In 16 additional mounted cases the 253-character hostname and port
+65535 passed at 80 × 24 and 100 × 30 in both hosts, both render modes
+and both colour settings. The shortened summary withheld approval.
+The full view disclosed the complete destination and the effect.
+
+A rehearsal with a private temporary home found that the earlier
+[rollback instructions](../../../reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences)
+would have removed a supported preference. With the new table present,
+the baseline rejected `chat-list` with `config_error` and exit 2. After
+backup and removal of only that table, both builds listed sessions
+and reached the expected missing-session refusal on resume. Both
+preserved the other three preferences and the comment byte for byte.
+The offline guard observed no keyring or network operation in that trial.
+
+For a populated session, seeded a temporary database with a scripted
+one-turn chat, then used the actual CLI bundles with the offline guard
+on 80 × 24 pseudo-terminals. The first harness grouped the exit keys
+and required forced teardown, so it did not count as a clean exit.
+With separate keys each version restored the synthetic answer, showed
+one prior turn and returned the normal chat-ended code 4. The existing
+first mode hint rewrote comments and ordering with its warning. With
+that hint already acknowledged, both versions preserved the file byte
+for byte. Each pair made 20 blocked keyring probes and no network calls.
+
+The first workspace check caught a key type without event information.
+The approval readers now use the existing `ChordKey` type. After that
+change all 28 workspace checks and seven builds passed. The CLI passed
+33,361 tests with 83 skipped.
+
+### Home process comparison before Home integration
+
+Compared the baseline built from `a7595b0a5` with the bundle at
+`e07a16d9c`. Started a fresh CLI process per observation with 80 × 24
+pseudo-terminals, colour off and a new temporary home. Alternated
+order in 30 pairs per scenario. Measured elapsed time from spawn to
+the first Home heading. The CLI's offline guard intercepted keyring
+construction and prohibited network operations. Every process exited
+with code 0. No network operation was attempted. Both versions made
+the same number of blocked keyring probes per launch.
+
+| State | Baseline p50 / p95 / max ms | Candidate p50 / p95 / max ms | Paired difference p50 / p95 / max ms | Probes per process |
+|---|---:|---:|---:|---:|
+| Empty | 644.25 / 656.05 / 662.70 | 642.59 / 660.21 / 672.42 | −0.56 / 26.59 / 35.98 | 12 |
+| Saved Ask and setup skipped | 641.81 / 692.05 / 718.39 | 645.38 / 672.94 / 686.46 | −2.43 / 31.63 / 44.65 | 4 |
+
+This is a first-frame comparison. It excludes time to effective keyboard
+input and does not qualify the integrated Home with a populated profile.

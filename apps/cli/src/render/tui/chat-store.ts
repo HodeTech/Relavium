@@ -1767,6 +1767,9 @@ export function createChatStore(
           signal?.removeEventListener('abort', onAbort);
         };
         const onAbort = (): void => {
+          // Invalidation can be followed immediately by another review. Legacy
+          // terminals do not distinguish a held key from a second press.
+          if (disclosure !== undefined) keyHistory.lastResolvedAt = performance.now();
           // An abort while the prompt is pending is a CANCEL, not a denial — reject with an AbortError; the
           // registry's confirmDispatch re-throws an abort (cancel precedence: ctx.signal.aborted OR an
           // `AbortError`-named cause) rather than denying.

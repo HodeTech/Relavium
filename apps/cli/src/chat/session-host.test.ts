@@ -95,6 +95,7 @@ import {
   toolUseTurn,
   unresolvedResolver,
 } from './test-support.js';
+import { errorRecoveryHint } from '../render/tui/chat-projection.js';
 import { createInMemoryEffectJournal } from '@relavium/core';
 import { acceptanceStub } from './auto-acceptance.test-support.js';
 import type { Announce } from '../popups/notifications.js';
@@ -3726,6 +3727,10 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
           ...providers,
           endpointKind: () => 'official',
           endpointBaseIdentity: () => 'https://api.anthropic.com',
+          keyFor: () => {
+            if (!current) throw new Error('model binding changed');
+            return 'test-key';
+          },
           endpointCurrent: () => current,
         },
         toolHost: {
@@ -3833,7 +3838,13 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         rmSync(cwd, { recursive: true, force: true });
         const ended = events.find((e) => e.type === 'session:turn_completed');
         if (action === 'failure') expect(ended?.error?.code).toBe('effect_needs_attention');
-        if (action === 'sent') expect(ended?.error?.message).toContain('Results withheld');
+        if (action === 'sent') {
+          expect(ended?.error?.message).toContain('Results withheld');
+          expect(ended?.interruption).toEqual({ reason: 'failed', code: 'validation' });
+          expect(errorRecoveryHint(ended?.error?.code, ended?.error?.message)).toContain(
+            'Do not repeat',
+          );
+        }
         if (action === 'get-recipient')
           expect(ended?.error?.message).toContain('request details withheld');
         if (action === 'recipient') expect(ended?.error?.message).toContain('/models');

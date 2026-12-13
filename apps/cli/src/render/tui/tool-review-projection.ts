@@ -743,16 +743,8 @@ function emitReviewRow(
       if (page.reveal) page.visibleSource.push({ field: line.field, start: position, end: stop });
       position = stop;
     } else {
-      const char = String.fromCodePoint(field.text.codePointAt(position) ?? 0);
-      masked += escapeReviewCharacter(
-        char,
-        (page.document.network === true && position === start) ||
-          isTrailingCharacter(line, field, position),
-        page.numeric,
-        codePointBefore(field.text, position),
-        codePointAt(field.text, position + char.length),
-      );
-      const stop = position + char.length;
+      const { token, next: stop } = tokenAt(page, line, field, position, position === start);
+      masked += token;
       appendVisibleRange(page.visibleSource, line.field, position, stop);
       position = stop;
     }
@@ -778,6 +770,20 @@ function tokenAt(
   position: number,
   rowStart = false,
 ): { readonly token: string; readonly next: number } {
+  // A run at a soft wrap must make progress without losing any spaces to
+  // terminal trimming. A literal '<' is always escaped, so data cannot
+  // impersonate this count. Masked fields never use this representation.
+  if (
+    page.document.network === true &&
+    field.masks.length === 0 &&
+    field.text[position] === ' ' &&
+    position + 1 < line.end &&
+    field.text[position + 1] === ' '
+  ) {
+    let next = position + 2;
+    while (next < line.end && field.text[next] === ' ') next++;
+    return { token: '<SP:' + String(next - position) + '>', next };
+  }
   const mask = page.reveal ? undefined : maskAt(field.masks, position);
   const char = String.fromCodePoint(field.text.codePointAt(position) ?? 0);
   return mask === undefined

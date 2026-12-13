@@ -751,7 +751,7 @@ function buildSessionRuntime(
     noticeSurface === 'tui' &&
     context.builtInChat !== true &&
     opts.toolHost !== undefined
-      ? authoredHttp(opts.startingMode?.http, opts.binding, providers)
+      ? authoredHttp(opts.startingMode?.http, opts.binding, providers, sessionId)
       : undefined;
   const boundEffortTiers =
     context.modelDeployment === undefined

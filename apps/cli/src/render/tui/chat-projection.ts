@@ -1,3 +1,4 @@
+import { NETWORK_RESULT_WITHHELD } from '@relavium/core';
 import type { ToolDisplay } from './tool-display.js';
 import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
@@ -164,6 +165,11 @@ export function formatTurnSummary(summary: TurnSummary): string {
   } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
     // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
     head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
+  } else if (
+    summary.errorCode === 'validation' &&
+    summary.errorMessage === NETWORK_RESULT_WITHHELD
+  ) {
+    head = NETWORK_RESULT_WITHHELD;
   } else if (refusal !== undefined) {
     head = refusal;
   } else if (unconfirmed) {
@@ -284,6 +290,8 @@ export function errorRecoveryHint(
     case 'context_overflow':
       return undefined; // The visible engine fact and the same policy-aware remedy are in the summary.
     case 'validation':
+      if (message === NETWORK_RESULT_WITHHELD)
+        return 'Review /models. The network request already completed. Do not repeat it.';
       if (
         message === 'OpenAI Chat Completions rejected the combination of tools and reasoning.' ||
         message === 'This model requires the Responses API for tool calls.'

@@ -7,8 +7,13 @@ import {
   type ToolApprovalContext,
   type ConfirmActionHook,
 } from '@relavium/core';
-import { toolProtocolRestriction } from '@relavium/llm';
-import { extractChatHttpAuthority, isBuiltInLlmProviderId } from '@relavium/shared';
+import { supportsRequest } from '@relavium/llm';
+import {
+  DEFAULT_PRIMARY_MAX_ATTEMPTS,
+  modelPlanEntries,
+  extractChatHttpAuthority,
+  isBuiltInLlmProviderId,
+} from '@relavium/shared';
 import { z } from 'zod';
 import type { ProviderResolver } from '../engine/providers.js';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
@@ -54,6 +59,7 @@ export function httpDisclosure(
   args: unknown,
   target: PolicyTarget,
   recipients: string,
+  count = 1,
 ): ToolPreview {
   const parsed = reviewable.safeParse(args);
   if (!parsed.success) return refuse(unsafeRequest);
@@ -102,6 +108,7 @@ export function httpDisclosure(
   if (body !== undefined && (method === 'GET' || unsafe(body.replace(/[\r\n\t]/gu, ' '))))
     return refuse(unsafeRequest);
   const title =
+    (count > 1 ? String(count) + ' models - ' : '') +
     method +
     ' ' +
     destination.host +
@@ -131,23 +138,41 @@ export function authoredHttp(
   access: ChatHttpAccess | undefined,
   agent: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>,
   providers: ProviderResolver,
+  owner: string,
 ) {
   if (access === undefined || !agent.tools?.includes('http_request')) return undefined;
-  const plan = [agent, ...(agent.fallback_chain ?? [])].map(({ provider, model }) => ({
-    provider,
-    model,
-  }));
+  const entries = modelPlanEntries(agent, DEFAULT_PRIMARY_MAX_ATTEMPTS);
   const labels: string[] = [];
   const checks: Array<() => boolean> = [];
-  for (const [i, { provider, model }] of plan.entries()) {
+  for (const entry of entries) {
+    const { provider, model, index: i } = entry;
     if (!isBuiltInLlmProviderId(provider) || providers.endpointKind?.(provider) !== 'official')
       return undefined;
-    const adapter = providers.resolveProvider(provider, model);
-    if (
-      !adapter?.supports.tools ||
-      toolProtocolRestriction(provider, model, adapter.officialProtocol) !== undefined
-    )
-      return undefined;
+    const binding = () => {
+      const adapter =
+        providers.resolveModelEntry === undefined
+          ? providers.resolveProvider(provider, model)
+          : providers.resolveModelEntry({ owner, entries, entry });
+      if (
+        adapter?.id !== provider ||
+        adapter.customEndpoint === true ||
+        !adapter.supports.streaming ||
+        !supportsRequest(
+          adapter.supports,
+          {
+            model,
+            messages: [],
+            tools: [{ name: 'http_request', parameters: { type: 'object' } }],
+          },
+          { provider, officialProtocol: adapter.officialProtocol, catalogAuthoritative: true },
+        )
+      )
+        return undefined;
+      return adapter;
+    };
+    const adapter = binding();
+    if (!adapter) return undefined;
+    const attempt = adapter.attemptBinding;
     const endpoint = providers.endpointBaseIdentity?.(provider);
     if (!endpoint || providers.endpointCurrent === undefined) return undefined;
     labels.push(
@@ -158,12 +183,21 @@ export function authoredHttp(
         ' at ' +
         endpoint,
     );
-    checks.push(
-      () =>
-        providers.endpointKind?.(provider) === 'official' &&
-        providers.endpointCurrent?.(provider) === true &&
-        providers.endpointBaseIdentity?.(provider) === endpoint,
-    );
+    const protocol = adapter.officialProtocol;
+    checks.push(() => {
+      if (
+        providers.endpointKind?.(provider) !== 'official' ||
+        providers.endpointCurrent?.(provider) !== true ||
+        providers.endpointBaseIdentity?.(provider) !== endpoint
+      )
+        return false;
+      const candidate = binding();
+      return (
+        candidate !== undefined &&
+        candidate.attemptBinding === attempt &&
+        candidate.officialProtocol === protocol
+      );
+    });
   }
   const current = () => {
     try {
@@ -208,7 +242,7 @@ export function authoredHttp(
           ...(original === undefined ? {} : { approval: { ...approval, confirm } }),
           reviewNetwork: (args: unknown, target: PolicyTarget) => {
             assertAllowed(target);
-            const preview = httpDisclosure(args, target, recipients);
+            const preview = httpDisclosure(args, target, recipients, entries.length);
             const url = target.url;
             unsubscribe = access.observe(() => {
               if (url === undefined || !access.permits(url) || !current()) stop();

@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { ToolDeniedByUserError } from '@relavium/core';
+import type { ProviderResolver } from '../engine/providers.js';
 import { scriptedProvider, scriptedResolver } from './test-support.js';
 import { authoredHttp, httpDisclosure } from './http-review.js';
-import { networkReviewDocument } from '../render/tui/tool-review-projection.js';
+import { networkReviewDocument, projectReviewPage } from '../render/tui/tool-review-projection.js';
 import {
   acknowledgeToolReview,
   initialToolReview,
@@ -50,22 +51,54 @@ describe('one reviewed HTTP request', () => {
     };
     const base = {
       ...scriptedResolver([]),
-      resolveProvider: () => scriptedProvider([]),
+      resolveProvider: (id: string) => scriptedProvider([], id),
       endpointKind: () => 'official' as const,
     };
     const endpointBaseIdentity = (id: string) => 'https://' + id + '.example';
-    expect(authoredHttp(access, plan, { ...base, endpointBaseIdentity })).toBeUndefined();
-    expect(authoredHttp(access, plan, { ...base, endpointCurrent: () => true })).toBeUndefined();
+    expect(authoredHttp(access, plan, { ...base, endpointBaseIdentity }, 'owner')).toBeUndefined();
+    expect(
+      authoredHttp(access, plan, { ...base, endpointCurrent: () => true }, 'owner'),
+    ).toBeUndefined();
     let live = true;
-    const profile = authoredHttp(access, plan, {
-      ...base,
-      endpointBaseIdentity,
-      endpointCurrent: (id) => id !== 'openai' || live,
-    });
+    const profile = authoredHttp(
+      access,
+      plan,
+      {
+        ...base,
+        endpointBaseIdentity,
+        endpointCurrent: (id) => id !== 'openai' || live,
+      },
+      'owner',
+    );
     expect(profile?.available()).toBe(true);
     live = false;
     expect(profile?.available()).toBe(false);
     expect(profile?.recipientsCurrent()).toBe(false);
+    const incompatible = {
+      ...plan,
+      fallback_chain: [
+        { provider: 'gemini', model: 'gemini-3.5-live-translate-preview', max_attempts: 1 },
+      ],
+    };
+    const supported = { ...base, endpointBaseIdentity, endpointCurrent: () => true };
+    expect(authoredHttp(access, incompatible, supported, 'owner')).toBeUndefined();
+    let binding = 'original';
+    const bound: ProviderResolver = {
+      ...supported,
+      resolveModelEntry: ({ entry }) => ({
+        ...scriptedProvider([], entry.provider),
+        attemptBinding: entry.index === 1 ? binding : 'unchanged',
+      }),
+    };
+    const watched = authoredHttp(access, plan, bound, 'owner');
+    expect(watched?.available()).toBe(true);
+    const pending = watched?.pending(undefined);
+    expect(pending?.context.reviewNetwork({ url }, { url }).target).toContain('2 models');
+    binding = 'other';
+    expect(watched?.recipientsCurrent()).toBe(false);
+    expect(watched?.available()).toBe(false);
+    expect(() => pending?.admit({ url })).toThrow(ToolDeniedByUserError);
+    pending?.close();
   });
   it('checks the immutable admitted destination and preserves the exact query', () => {
     expect(() => httpDisclosure({ url }, { url: 'https://other.example' }, destination)).toThrow(
@@ -75,6 +108,20 @@ describe('one reviewed HTTP request', () => {
     expect(review.target).toContain('GET docs.example:8443');
     expect(review.fields).toContainEqual({ name: 'URL', value: url });
     expect(review.fields).toContainEqual({ name: 'Models', value: destination });
+  });
+  it.each([2, 260, 3500])('preserves and counts all %i consecutive spaces in one view', (count) => {
+    const body = 'a' + ' '.repeat(count) + 'b';
+    const preview = httpDisclosure({ url, method: 'POST', body }, { url }, destination);
+    const document = networkReviewDocument(preview);
+    const page = projectReviewPage(document, { line: 0, offset: 0 }, 74, 12);
+    expect(page.valid).toBe(true);
+    expect(page.next).toBeUndefined();
+    const line = 'Body "a<SP:' + String(count) + '>b"';
+    expect(page.rows).toContain(line);
+    expect(page.maskedRows).toContain(line);
+    const state = initialToolReview('approval', 'spaces', document);
+    expect(reviewInspected(state)).toBe(false);
+    expect(reviewInspected(acknowledgeToolReview(state, page))).toBe(true);
   });
   it.each([
     [80, 24],

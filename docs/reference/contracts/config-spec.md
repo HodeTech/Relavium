@@ -765,9 +765,13 @@ picker and wizard render the known refusal/action, not a generic swallowed error
 unexpected infrastructure faults follow ADR-0110. CLI error codes share its one
 closed authority.
 
-**Rollback to an older strict binary:** back up the non-secret TOML; remove the
-entire `[chat_http]` table and the `keychain_unavailable_acknowledged` entry from
-`[preferences]`, leaving other preferences intact. Then run the older binary.
+**Rollback to an older strict binary.** Back up the non-secret TOML and
+check which settings the target version understands. For the PR #106
+baseline, remove the entire `[chat_http]` table. Keep `[preferences]`,
+including `keychain_unavailable_acknowledged`, which that build supports.
+For an earlier build that also lacks that preference, remove just the
+unsupported entry from `[preferences]`. Leave unrelated settings intact.
+Then run the older binary.
 Without removal, an older strict binary can reject unknown keys with config
 error/exit 2 on **any** command, including help/version when it loads config.
 ADR-0111’s new meta behavior cannot be promised for older binaries. Provider keys stay in OS
