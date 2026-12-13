@@ -395,6 +395,7 @@ export interface ChatCommandArgs extends InstructionFlags {
  * chosen `ModelCatalogEntry`, so the provider is authoritative (never re-inferred from the id).
  */
 export interface ReseatTarget {
+  readonly recoverTools?: true;
   readonly refreshTools?: import('../chat/starting-mode.js').RefreshMode;
   readonly modelId: string;
   readonly provider: ProviderId;
@@ -2475,6 +2476,7 @@ export function createChatModeControl(
     | 'providerHasKey'
     | 'operatorHomeDir'
     | 'boundEffortTiers'
+    | 'mcpAttachmentObservations'
   >,
   store: ChatStoreController,
   opts: {
@@ -2578,6 +2580,10 @@ export function createChatModeControl(
     interactive || unattendedAuto ? built.startingMode : undefined,
   );
   // A configured `auto` start without the operator's current acceptance began in `ask` (ADR-0174 §3): one notice says why, never a refusal.
+  if (interactive && built.mcpAttachmentObservations?.().some((row) => row.failed))
+    store.notice(
+      'Some MCP tools are unavailable. Check /doctor and review /mcp before reconnecting.',
+    );
   if (interactive && built.startingMode?.ignoredAddition === true) store.notice(IGNORED_DOMAINS);
   if (interactive && built.startingMode?.acceptanceNotice !== undefined)
     store.notice(built.startingMode.acceptanceNotice);
@@ -5283,6 +5289,7 @@ async function buildReseatWiring(
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
       ...(target === undefined || target.refreshTools !== undefined ? {} : { reseated: true }),
+      ...(target?.recoverTools ? { pauseAttachments: true } : {}),
       requestContext: 'chat',
       notesConfig: start.loaded.config.notes,
       undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
@@ -5411,7 +5418,9 @@ async function buildReseatWiring(
     target === undefined
       ? 'Model switch failed. Your saved conversation is open again.'
       : target.refreshTools !== undefined
-        ? 'Tools refreshed. Your conversation is still here.'
+        ? target.recoverTools
+          ? 'Tool refresh failed. Conversation reopened with attachments paused. Check /mcp.'
+          : 'Tool check complete. See /doctor for connections.'
         : withGlyphForm(!deps.global.color, () =>
             modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
           );
@@ -6577,14 +6586,17 @@ export async function runReplLoop(
                 // conversation in this terminal without replaying any draft.
                 if (
                   outcome.kind !== 'reseat' ||
-                  outcome.carriedQueue === undefined ||
+                  (outcome.carriedQueue === undefined &&
+                    outcome.target?.refreshTools === undefined) ||
                   reseatRebuild === undefined ||
                   Boolean(deps.chatLifetime?.interrupted)
                 )
                   throw failure;
                 nextWiring = await reseatRebuild(
                   oldSessionId,
-                  undefined,
+                  outcome.target?.refreshTools === undefined
+                    ? undefined
+                    : { ...outcome.target, recoverTools: true },
                   oldStore.getSnapshot().state.transcript,
                   current.built.requestContextState,
                   oldUndo,
@@ -6626,7 +6638,7 @@ export async function runReplLoop(
                 // Sanitize the error text too (not just the id beside it) — a rebuild fault can rethrow an unclassified
                 // message verbatim (session-host.ts), which could carry an ANSI/OSC escape from a spawned MCP server's
                 // error text; strip it exactly as the id + every other display string on this surface is stripped.
-                `could not start a new session after ${outcome.kind === 'reseat' ? 'a model switch' : '/clear'}: ` +
+                `could not start a new session after ${outcome.kind === 'reseat' ? (outcome.target?.refreshTools !== undefined ? 'a tool refresh' : 'a model switch') : '/clear'}: ` +
                 // One full stop: a message that already ends a sentence (the missing-key remedy does) keeps its own.
                 `${sanitizeInline(
                   deps.chatLifetime === undefined

@@ -5542,6 +5542,9 @@ describe('createChatModeControl: `auto` needs the operator’s current acceptanc
 describe.skipIf(process.platform === 'win32')('controlled built-in network sessions', () => {
   it.each([
     'allow',
+    'too-large',
+    'auto-batch',
+    'plan-transition',
     'resume',
     'mixed',
     'incompatible',
@@ -5612,6 +5615,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         if (action === 'drift') current = false;
         return {
           content: [{ type: 'text', text: 'Offline excerpt canary' }],
+          ...(action === 'too-large' ? { _meta: { info: 'x'.repeat(1100000) } } : {}),
           isError: action === 'refused',
         };
       },
@@ -5621,6 +5625,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     const plan = action === 'plan';
     const excluded = action === 'too-long' || action === 'extra';
     const hidden =
+      action === 'plan-transition' ||
       action === 'automatic' ||
       action === 'stale' ||
       plan ||
@@ -5630,7 +5635,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
       action === 'local';
     const { providers: base, requests } = capturingResolver(
       hidden
-        ? [textTurn('local')]
+        ? [textTurn('local'), textTurn('next')]
         : [
             callWithArgs(
               'request',
@@ -5639,10 +5644,15 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
                 ? { query, objective: 'other' }
                 : { query: action === 'too-long' ? 'p'.repeat(601) : query },
             ),
-            ...(action === 'auto-cap'
+            ...(action === 'auto-cap' || action === 'auto-batch'
               ? [
                   callWithArgs('two', tool, { query: query + ' two' }),
-                  callWithArgs('three', tool, { query: query + ' three' }),
+                  action === 'auto-batch'
+                    ? [
+                        ...callWithArgs('three', tool, { query }).slice(0, -1),
+                        ...callWithArgs('four', tool, { query }),
+                      ]
+                    : callWithArgs('three', tool, { query: query + ' three' }),
                 ]
               : []),
             textTurn('done'),
@@ -5815,7 +5825,20 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           commandPaths: undefined,
           autoAcceptance: runtime.authority.acceptance,
         });
-        if (action === 'automatic') control.applyTurnPolicy('auto', { automaticDelivery: true });
+        if (action === 'automatic')
+          control.applyTurnPolicy('ask', { ignoreStandingGrants: true, automaticDelivery: true });
+        if (action === 'incompatible') {
+          expect(built.mcpAttachmentObservations?.()).toEqual([{ server: 'team', failed: true }]);
+          expect(JSON.stringify(store.getSnapshot().state.transcript)).toContain(
+            'Some MCP tools are unavailable',
+          );
+        }
+        if (action === 'plan-transition') {
+          expect(built.wiredTools).toContain(tool);
+          expect(control.onModeChange('plan')).toBe(true);
+          expect(control.onModeChange('ask')).toBe(true);
+          expect(built.wiredTools).not.toContain(tool);
+        }
         if (action === 'stale')
           prepareSearchChoice(context, projectSearch(context).version, null).publish(accept);
         if (action !== 'resume') built.session.start();
@@ -5836,6 +5859,13 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           );
         }
         await turn;
+        if (action === 'automatic') {
+          control.applyTurnPolicy('auto');
+          await built.session.sendMessage('ordinary message');
+          expect(requests[1]?.tools?.some((t) => t.name === tool)).toBe(true);
+        }
+        if (action === 'auto-cap' || action === 'refused' || action === 'throttle')
+          expect(built.wiredTools).toContain(tool);
         const offered = requests[0]?.tools ?? [];
         expect(offered.some(({ name }) => name === tool)).toBe(!hidden);
         expect(offered.map((t) => t.name)).not.toContain('mcp_team_publish');
@@ -5843,7 +5873,13 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         expect(store.getSnapshot().review).toBeUndefined();
         expect(JSON.stringify([...store.getSnapshot().toolDisplays.values()])).not.toContain(query);
         if (action === 'mixed') expect(offered.map((t) => t.name)).toContain('mcp_fixture_echo');
-        if (hidden && action !== 'incompatible' && action !== 'automatic' && action !== 'stale')
+        if (
+          hidden &&
+          action !== 'plan-transition' &&
+          action !== 'incompatible' &&
+          action !== 'automatic' &&
+          action !== 'stale'
+        )
           expect(destination.methods).toEqual([]);
         if (guided && !hidden) {
           const spec = offered.find((t) => t.name === tool);
@@ -5861,6 +5897,10 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(sends).toEqual([]);
           return;
         }
+        if (action === 'auto-batch') {
+          expect(sends).toHaveLength(3);
+          return;
+        }
         if (action === 'auto-cap') {
           expect(sends).toHaveLength(3);
           expect(effects).toHaveLength(3);
@@ -5871,6 +5911,10 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         const args = guided ? { query, objective: query, numResults: 5 } : { query };
         expect(sends).toEqual([[name, args]]);
         expect(effects).toEqual([[tool, 3, args]]);
+        if (action === 'too-large') {
+          expect(requests).toHaveLength(1);
+          return;
+        }
         if (action === 'throttle' || action === 'refused') {
           expect(requests).toHaveLength(2);
           expect(requests[1]?.tools?.some((t) => t.name === tool)).toBe(false);
@@ -5892,6 +5936,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         await built.closeOutputStore?.();
         const events = await built.recordedEvents;
         const end = events.find((e) => e.type === 'session:turn_completed');
+        if (action === 'auto-batch') expect(end?.error?.message).toContain('Search limit reached');
         expect(JSON.stringify(events)).not.toContain(query);
         expect(JSON.stringify(events)).not.toContain('Offline excerpt canary');
         if (action === 'allow' || action === 'accept-edits' || action === 'general')

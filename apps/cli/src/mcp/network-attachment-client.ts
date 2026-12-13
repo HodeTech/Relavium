@@ -49,7 +49,10 @@ export async function openNetworkAttachment(
   const selection = purpose === 'guided-search' ? projectSearch(context).version : undefined;
   const auto = networkAutoPermission(context, name, scope);
   const autoProof = { version: auto.version, recipients: session.recipients.proof };
+  let retired = false;
+  let retire: (() => void) | undefined;
   const permitted = (): readonly string[] => {
+    if (retired) return [];
     const mode = session.mode();
     if (!mode) return [];
     if (
@@ -65,7 +68,14 @@ export async function openNetworkAttachment(
     return permittedNetworkTools(target, revision, mode === 'auto' ? autoProof : undefined);
   };
   const assertCurrent = () => {
-    if (!permitted().length) throw refuse();
+    if (session.suspended()) throw refuse();
+    try {
+      if (permitted().length) return;
+    } catch {
+      // A failed read cannot retain a connection on previously observed authority.
+    }
+    retire?.();
+    throw refuse();
   };
   assertCurrent();
   const observeCache = await mcpDiscoveryKey(context, row)
@@ -76,6 +86,7 @@ export async function openNetworkAttachment(
   delete options.onFailure;
   delete options.authorizeBearer;
   delete options.networkRegistrationHome;
+  session.failed.add(id);
   const live = await connectAgentMcp([{ ref: name }], {
     ...options,
     captureDiscovery: true,
@@ -125,20 +136,42 @@ export async function openNetworkAttachment(
     let ids = reconcile(first);
     const hidden = new Set<string>();
     let observed: ReadonlySet<string> | undefined;
+    let closing: Promise<void> | undefined;
+    let running = 0;
+    const close: McpClient['close'] = (report) => {
+      if (!closing) {
+        closing = Promise.resolve().then(() => live.close(report));
+        // The aggregate close still awaits the original result on teardown.
+        void closing.catch(() => undefined);
+      }
+      return closing;
+    };
     const available = () => {
       observed = undefined;
-      if (live.readDiscovery?.(id) !== discovery) return hidden;
+      if (retired || session.suspended()) return hidden;
       try {
         const allowed = permitted();
+        if (!allowed.length || !ids.size) {
+          retire?.();
+          return hidden;
+        }
+        if (live.readDiscovery?.(id) !== discovery) return hidden;
         observed = new Set(allowed.filter((tool) => ids.has(tool)));
         return observed;
       } catch {
+        retire?.();
         return hidden;
       }
     };
     const observedTools = () => (live.readDiscovery?.(id) === discovery ? observed : undefined);
     const refresh = async (signal: AbortSignalLike) => {
-      if (signal.aborted || live.readDiscovery?.(id) === discovery) return;
+      if (
+        retired ||
+        session.suspended() ||
+        signal.aborted ||
+        live.readDiscovery?.(id) === discovery
+      )
+        return;
       assertCurrent();
       const next = await live.refreshDiscovery?.(id, signal);
       if (signal.aborted || !next || live.readDiscovery?.(id) !== next) return;
@@ -152,6 +185,7 @@ export async function openNetworkAttachment(
     if (!definitions.length) return undefined;
     const client: McpClient = {
       ...live,
+      close,
       toolDefs: definitions,
       toolIdsByServer: new Map([[id, definitions.map((def) => def.id)]]),
       // Only the wrapped original definition can invoke this client.
@@ -166,8 +200,26 @@ export async function openNetworkAttachment(
         live,
         name: descriptor.name,
         available: () => available().has(original.id),
+        retain() {
+          if (retired) throw refuse();
+          running++;
+          return () => {
+            running--;
+            if (retired && !running) void close(connect.onCloseError);
+          };
+        },
       });
     };
+    retire = () => {
+      if (retired) return;
+      retired = true;
+      observed = undefined;
+      if (!running) void close(connect.onCloseError);
+    };
+    session.watch(() => {
+      available();
+    });
+    session.failed.delete(id);
     accepted = true;
     return {
       client,

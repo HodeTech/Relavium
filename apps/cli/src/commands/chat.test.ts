@@ -3728,6 +3728,64 @@ describe('chatCommand', () => {
     },
   );
 
+  it.each([false, true])(
+    'opens local chat in the current mode after tool refresh fails (queued %s)',
+    async (queued) => {
+      const { AUTO_RISKS_VERSION } = await import('@relavium/shared');
+      const configPath = join(home, 'chosen.toml');
+      writeFileSync(
+        configPath,
+        '[preferences]\ndefault_mode="auto"\nauto_risks_accepted=' + String(AUTO_RISKS_VERSION),
+      );
+      const { d, store, sessionId } = deps([], [textTurn('hello')]);
+      let rounds = 0,
+        builds = 0;
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        if (rounds++ === 0) {
+          expect(ctx.store.getSnapshot().mode).toBe('auto');
+          ctx.onModeChange?.('ask');
+          await ctx.processLine('first');
+          if (queued) expect(queueDraft(ctx.store, 'paused', [], true)).toBe(true);
+          ctx.onReseat?.({
+            modelId: 'claude-haiku-5-5',
+            provider: 'anthropic',
+            refreshTools: 'ask',
+          });
+          return { kind: ctx.stopReason() };
+        }
+        expect(ctx.store.getSnapshot().mode).toBe('ask');
+        expect(ctx.store.getSnapshot().queue.items).toHaveLength(queued ? 1 : 0);
+        if (queued) expect(ctx.store.getSnapshot().queue.paused).toBe(true);
+        expect(ctx.intro).toContain('Tool refresh failed');
+        return { kind: 'exit' };
+      };
+      const code = await chatCommand(
+        { agent: undefined },
+        {
+          ...d,
+          ...INERT_HOIST,
+          global: { ...d.global, configPath },
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          drive,
+          buildResumedSession: async (options) => {
+            expect(options.startingMode?.mode).toBe('ask');
+            if (!builds++) throw new Error('cannot build');
+            expect(options.pauseAttachments).toBe(true);
+            return buildResumedChatSession(options);
+          },
+        },
+      );
+      expect(code).toBe(EXIT_CODES.chatEnded);
+      expect(rounds).toBe(2);
+      expect(builds).toBe(2);
+      const saved = store.loadMessages(sessionId);
+      expect(saved.filter((entry) => entry.role === 'user')).toHaveLength(1);
+      expect(saved.filter((entry) => entry.role === 'assistant')).toHaveLength(1);
+    },
+  );
+
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
     const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };

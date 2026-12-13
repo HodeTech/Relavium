@@ -1080,7 +1080,7 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       };
     const lost = builtMode === 'auto' && !deps.autoAccepted();
     if (lost) deps.onAutoLost?.();
-    if (live?.privateReview && builtMode === 'auto' && (lost || deps.automaticDelivery === true))
+    if (live?.privateReview && (lost || deps.automaticDelivery === true))
       return {
         outcome: 'reject',
         denialClass: 'mode',

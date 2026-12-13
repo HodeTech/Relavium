@@ -378,7 +378,7 @@ export function bindStartingModePolicy(
   if (selections.has(hook))
     throw new CliError('invalid_invocation', 'Chat mode policy was already bound.');
   selections.set(hook, selection);
-  if (automaticDelivery && selection.mode === 'auto') automatic.add(hook);
+  if (automaticDelivery) automatic.add(hook);
 }
 
 export function assertStartingModeDispatch(

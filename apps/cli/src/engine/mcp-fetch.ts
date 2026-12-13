@@ -249,7 +249,12 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
             'MCP response credential protection was unavailable.',
           );
         }
-        status?.(hop.status);
+        try {
+          status?.(hop.status);
+        } catch (error) {
+          hop.dispose();
+          throw error;
+        }
         return toResponse(
           hop,
           maxMessageBytes,
@@ -258,6 +263,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
           method,
           config.transport,
           responseCheck,
+          status ? 1024 * 1024 : undefined,
         );
       });
       return await raceCancellation(raw, signal);
@@ -335,6 +341,7 @@ function toResponse(
   method: EgressMethod,
   transport: McpHttpTransport | undefined,
   check?: McpResponseCredentialCheck,
+  maxBodyBytes?: number,
 ): Response {
   if (hop.status < 200 || hop.status > 599) {
     hop.dispose();
@@ -365,7 +372,16 @@ function toResponse(
       method === 'POST' &&
       transport !== 'sse' &&
       headers.get('content-type')?.includes('application/json') === true;
-    prepared = hopBodyToStream(hop, maxMessageBytes, eventStream, work, signal, check, requireJson);
+    prepared = hopBodyToStream(
+      hop,
+      maxMessageBytes,
+      eventStream,
+      work,
+      signal,
+      check,
+      requireJson,
+      maxBodyBytes,
+    );
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (error) {
     prepared?.close();
@@ -410,6 +426,7 @@ function hopBodyToStream(
   signal: AbortSignal,
   check: McpResponseCredentialCheck | undefined,
   requireJson: boolean,
+  maxBodyBytes?: number,
 ): { readonly stream: ReadableStream<Uint8Array>; readonly close: () => void } {
   const body = parent.fork();
   let iterator: AsyncIterator<Uint8Array>;
@@ -428,6 +445,7 @@ function hopBodyToStream(
   let disposed = false;
   let returned = false;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let received = 0;
   const meter = check === undefined ? new McpFrameMeter(maxMessageBytes, eventStream) : undefined;
   const dispose = (): void => {
     if (disposed) return;
@@ -486,6 +504,10 @@ function hopBodyToStream(
             finish();
             value.close();
           } else {
+            if (maxBodyBytes !== undefined) {
+              received += next.value.byteLength;
+              if (received > maxBodyBytes) throw new McpMessageTooLargeError(maxBodyBytes);
+            }
             if (meter !== undefined) {
               for (let offset = 0; offset < next.value.length; )
                 offset = meter.advance(next.value, offset).end;

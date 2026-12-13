@@ -25,6 +25,7 @@ export interface NetworkTool {
   readonly original: ToolDef;
   readonly live: McpClient;
   readonly available: () => boolean;
+  readonly retain: () => () => void;
 }
 
 function refuse(id: string): never {
@@ -44,6 +45,8 @@ export function createNetworkSession(
   initial: ChatModeSelection,
 ) {
   const tools = new Map<string, NetworkTool>();
+  const failed = new Set<string>();
+  const checkClients = new Set<() => void>();
   const pending = new WeakMap<
     Review,
     {
@@ -83,15 +86,28 @@ export function createNetworkSession(
     recipients,
     mode,
     includes: (id: string) => tools.has(id),
+    failed,
+    watch: (check: () => void) => {
+      checkClients.add(check);
+    },
+    // An Auto worker result temporarily installs an Ask hook. No connection
+    // work is permitted under it and the ordinary policy is restored after it.
+    suspended: () => selection === undefined,
     policyChanged(next: SessionTurnPolicy | undefined) {
       if (next === policy && next) return;
       turns.invalidate();
       turn = undefined;
       policy = next;
       selection = networkSelection(next?.confirm);
+      if (selection) for (const check of checkClients) check();
     },
     begin(active: SessionTurnPolicy | undefined) {
       turn = active && active === policy && active.confirm ? turns.begin() : undefined;
+    },
+    end() {
+      turns.invalidate();
+      turn = undefined;
+      stopSearch = undefined;
     },
     searchAvailable,
     captureStatus: () => observer,
@@ -167,6 +183,17 @@ export function createNetworkSession(
         current();
         if (serialized !== undefined) return refuse(id);
         if (guided) {
+          if (active && (active.status('search') === 'limit' || stopSearch === active)) {
+            const limit = active.status('search') === 'limit';
+            summary = limit
+              ? 'Search limit reached for this turn.'
+              : 'Search stopped for this turn.';
+            throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
+              denialClass: 'mode',
+              fatal: true,
+              networkStop: limit ? 'search_limit' : 'search_stopped',
+            });
+          }
           if (!searchAvailable()) return refuse(id);
           reservation = active?.reserve('search');
           if (!reservation) return refuse(id);
@@ -183,6 +210,7 @@ export function createNetworkSession(
           if (!approved || !invoke || started || args !== input) return refuse(id);
           current();
           started = true;
+          const release = tool.retain();
           const deadline = guided ? new AbortController() : undefined;
           const cancel = () => deadline?.abort();
           const timer = deadline ? setTimeout(cancel, 15000) : undefined;
@@ -221,6 +249,7 @@ export function createNetworkSession(
             closed = true;
             throw new ToolUnavailableError(id, 'mcp');
           } finally {
+            release();
             if (deadline) {
               clearTimeout(timer);
               if (observer === onStatus) observer = undefined;

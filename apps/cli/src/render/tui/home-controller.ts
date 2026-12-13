@@ -2717,7 +2717,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       switching.signal,
     );
     const switchNotice = () =>
-      switching.signal.aborted ? 'Model switch cancelled.' : MODEL_SWITCH_FAILED;
+      target.refreshTools !== undefined
+        ? switching.signal.aborted
+          ? 'Tool refresh cancelled.'
+          : 'Tool refresh failed. Check /mcp. This chat is unchanged.'
+        : switching.signal.aborted
+          ? 'Model switch cancelled.'
+          : MODEL_SWITCH_FAILED;
     buildInFlight = build;
     const settled = build
       .then(
@@ -2801,9 +2807,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                   if (carried > 0) recoveryQueues.set(oldId, pendingQueue);
                   returnFromChat();
                   deps.announce?.(
-                    switching.signal.aborted
-                      ? 'Model switch cancelled. Resume this conversation from Home.'
-                      : 'The model could not be switched. Resume this conversation from Home.',
+                    target.refreshTools !== undefined
+                      ? 'Tools could not be refreshed. Resume this conversation from Home.'
+                      : switching.signal.aborted
+                        ? 'Model switch cancelled. Resume this conversation from Home.'
+                        : 'The model could not be switched. Resume this conversation from Home.',
                   );
                 } else {
                   (deps.announce ?? old.settings?.announce)?.(switchNotice());
@@ -2819,7 +2827,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
           next.store.notice(
             target.refreshTools !== undefined
-              ? 'Tools refreshed. Your conversation is still here.'
+              ? 'Tool check complete. See /doctor for connections.'
               : withGlyphForm(deps.plainGlyphs === true, () =>
                   modelSwitchNotice(
                     old.store.getSnapshot().state.model ?? '(unknown)',
@@ -2860,7 +2868,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           if (state.session === old) {
             (deps.announce ?? old.settings?.announce)?.(
               configRepair(error)
-                ? 'Switch failed. Check /permissions → Web access.'
+                ? target.refreshTools !== undefined
+                  ? 'Tool refresh failed. Check /permissions → Web access.'
+                  : 'Switch failed. Check /permissions → Web access.'
                 : switchNotice(),
             );
             set({ submitBusy: false });

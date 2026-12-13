@@ -3025,6 +3025,9 @@ export interface BuildResumedChatSessionOptions extends Pick<
    * The session is the chat just ended, rebuilt under a model the person picked in `/models` (ADR-0059 reseat), not a saved session coming back: the
    * model is the person's own choice, which the reviewer's model origin reads as the operator's (ADR-0158 section 9). Absent ⇒ a resume.
    */
+  /** Reopen the saved conversation after a failed tool refresh without
+   * another attempt to initialize attachments. A later refresh is explicit. */
+  readonly pauseAttachments?: boolean;
   readonly reseated?: boolean;
   /**
    * Sink for a WITHHELD reasoning tier (ADR-0071 §6) — see {@link BuildChatSessionOptions.onEffortWithheld}. A
@@ -3278,7 +3281,7 @@ export async function buildResumedChatSession(
   const boundToolSupport = reviewedToolSupport(agent, providers);
   const builtInChat = record.context.builtInChat === true && isBuiltInChatAgent(agent);
   const attachedMcp =
-    unavailable === undefined && boundToolSupport !== false && builtInChat
+    !opts.pauseAttachments && unavailable === undefined && boundToolSupport !== false && builtInChat
       ? await managedChatMcp(opts, mcpOptions, agent, providers, record.id, false)
       : undefined;
   const mcp =

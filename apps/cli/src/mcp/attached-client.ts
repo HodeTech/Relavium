@@ -44,6 +44,7 @@ export interface AttachedServer {
 
 export interface McpAttachmentObservation {
   readonly server: string;
+  readonly failed?: true;
   readonly tools?: number;
 }
 
@@ -292,7 +293,11 @@ export async function connectAttachedMcp(
     await close(options.onCloseError);
     throw error;
   }
-  if (clients.size === 0) return undefined;
+  const failures = [...(network?.failed ?? [])].map((server) => ({
+    server,
+    failed: true as const,
+  }));
+  if (clients.size === 0 && !failures.length) return undefined;
   const connected = [...clients.values()];
   const capabilities = new Map(
     connected.map(({ client, target }) => [target.id, client.capability]),
@@ -344,13 +349,15 @@ export async function connectAttachedMcp(
       new Set(
         connected.flatMap(({ available }) => [...available()].filter((id) => !collisions.has(id))),
       ),
-    attachmentObservations: () =>
-      connected.map(({ target, observedTools }) => {
+    attachmentObservations: () => [
+      ...failures,
+      ...connected.map(({ target, observedTools }) => {
         const ids = observedTools();
         return ids === undefined
           ? { server: target.id }
           : { server: target.id, tools: [...ids].filter((id) => !collisions.has(id)).length };
       }),
+    ],
     async refreshToolDiscovery(signal) {
       await Promise.all(
         connected.map(async ({ refresh }) => {
