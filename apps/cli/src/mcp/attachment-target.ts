@@ -271,6 +271,7 @@ export interface NetworkMcpProfiles {
     bearer: boolean,
   ) => boolean;
   readonly guidedSchema?: string;
+  readonly keyed?: import('../web/keyed-account.js').KeyedProfile;
 }
 
 export type NetworkMcpPurpose = 'tools' | 'guided-search';
@@ -286,6 +287,7 @@ export interface NetworkAttachmentTarget extends Omit<McpAttachmentTarget, 'spaw
     readonly bindingVersion?: string;
     readonly continuationPath?: string;
     readonly guidedSchema?: string;
+    readonly keyed?: import('../web/keyed-account.js').KeyedProfile;
   };
 }
 

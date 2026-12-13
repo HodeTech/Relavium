@@ -1,0 +1,308 @@
+import { resolveHomeDir } from '../config/load.js';
+import { framedFlow } from '../home/framed-flow.js';
+import { permissionConflict } from '../mcp/anchored-permission.js';
+import type { NetworkReviewAccess } from '../mcp/network-review.js';
+import { exactMcpReviewValue } from '../mcp/registration-review.js';
+import type { McpRegistrationContext } from '../mcp/registrations.js';
+import type { PopupOrigin } from '../popups/frame-model.js';
+import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import {
+  keyedBinding,
+  searchAccount,
+  searchKeyInput,
+  SearchAccountError,
+  type AccountChange,
+} from './keyed-account.js';
+import { ACCOUNT_TEST_PHRASE, prepareSearchTest, searchTestStatus } from './keyed-test.js';
+import {
+  EXA_SEARCH_ENDPOINT,
+  prepareSearchChoice,
+  selectedSearchCurrent,
+  type projectSearch,
+} from './project-search.js';
+import { reviewedRecipients } from './recipient-plan.js';
+import { searchReadiness } from './web-turn.js';
+
+interface Action {
+  readonly id: AccountChange | 'test' | 'use';
+  readonly label: string;
+  readonly lines: readonly string[];
+  readonly run: (origin: PopupOrigin, signal: AbortSignal) => Promise<string | undefined>;
+}
+export interface KeyedSetup {
+  readonly status: string;
+  readonly tag: string;
+  readonly lines: readonly string[];
+  readonly actions: readonly Action[];
+  readonly readiness?: ReturnType<typeof searchReadiness>['state'];
+}
+
+const terms = [
+  'Exa API · POST ' + EXA_SEARCH_ENDPOINT,
+  'Exa receives your search key, exact public query and result count. Search type auto, highlights only. No location or device ID added.',
+  'Your Exa account may be charged separately from model costs. The model budget does not cap search charges.',
+];
+const actionNames = {
+  save: 'Save key',
+  remove: 'Remove key',
+  finish: 'Finish key change',
+  discard: 'Discard pending key',
+  cleanup: 'Retry cleanup',
+};
+
+export function accountFailure(error: unknown) {
+  if (error instanceof SearchAccountError) {
+    switch (error.reason) {
+      case 'locked':
+        return 'Check the OS keychain and reload Search.';
+      case 'incomplete':
+        return 'Key change incomplete. Reload to finish or discard.';
+      case 'cleanup':
+        return 'Key cleanup pending. Reload and retry removal.';
+      case 'lost':
+        return 'Key missing or changed. Remove it before saving again.';
+      case 'invalid':
+        return 'Invalid key. Enter the whole key again.';
+    }
+  }
+  return 'Account or permissions changed. Review again.';
+}
+
+async function enterKey(
+  prompts: NativePromptFlow,
+  origin: PopupOrigin,
+  signal: AbortSignal,
+  commit: (value: string) => void,
+) {
+  const flow = framedFlow(prompts, {
+    title: 'Exa search key',
+    origin,
+    stepNames: ['Save key'],
+    progress: 'manual',
+  });
+  const input = flow.begin();
+  const cancel = () => flow.cancel();
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    signal.throwIfAborted();
+    const value = await flow.password({
+      message: 'Exa API key',
+      maxLength: 1024,
+      validate: (value) => (searchKeyInput.safeParse(value).success ? undefined : 'Invalid key'),
+      rejected: 'Enter one complete API key without spaces.',
+    });
+    if (typeof value !== 'string' || input.aborted || signal.aborted) return 'Key entry cancelled.';
+    commit(value);
+    return 'Key saved · not checked. Select it separately for this project.';
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    await flow.end();
+  }
+}
+
+export function readKeyedSetup(
+  context: McpRegistrationContext,
+  access: NetworkReviewAccess | undefined,
+  prompts: NativePromptFlow | undefined,
+  choice: ReturnType<typeof projectSearch> | undefined,
+  scopeLines: string[],
+  assertProject: () => void,
+): KeyedSetup | undefined {
+  const profile = access?.profiles.keyed ?? { current: () => false, noninteractive: () => false };
+  const home = resolveHomeDir(context);
+  const actions: Action[] = [];
+  try {
+    const account = searchAccount(home, profile);
+    if (!access?.profiles.keyed && account.state === 'empty') return undefined;
+    const eligible = () => {
+      try {
+        return profile.current() && access?.tty.isTTY === true;
+      } catch {
+        return false;
+      }
+    };
+    const saved = account.state !== 'empty';
+    const count = 'Affected project selections · ' + account.affected + '.';
+    const impact = [
+      count,
+      'After removal or replacement each affected project must select a key again. Already sent requests may finish.',
+    ];
+    const assertOpen = () => {
+      assertProject();
+      if (!eligible()) return permissionConflict();
+    };
+    for (const id of account.allowed) {
+      if ((id === 'save' && !prompts) || ((id === 'save' || id === 'finish') && !eligible()))
+        continue;
+      const label = id === 'save' && saved ? 'Replace key' : actionNames[id];
+      actions.push({
+        id,
+        label,
+        lines: [
+          ...scopeLines,
+          ...(id === 'save' || id === 'finish'
+            ? [
+                ...terms,
+                'Use the OS keychain for this operator. No search or test is sent. Saving does not enable Search.',
+                ...(id === 'save'
+                  ? ['Enter the key in the masked field after confirming.']
+                  : ['Finish the pending key change.']),
+              ]
+            : []),
+          ...(id === 'discard'
+            ? ['Delete only the unfinished key. Keep the prior selection.']
+            : id === 'cleanup'
+              ? ['Delete only the retired key. Keep the active key.']
+              : impact),
+        ],
+        async run(origin, signal) {
+          const check = () => {
+            signal.throwIfAborted();
+            if (id === 'save' || id === 'finish') assertOpen();
+            else assertProject();
+          };
+          check();
+          if (id === 'save' && prompts)
+            return enterKey(prompts, origin, signal, (value) => account.change(id, check, value));
+          account.change(id, check);
+          return id === 'remove'
+            ? 'Search key removed.'
+            : id === 'finish'
+              ? 'Key saved · not checked.'
+              : id === 'discard'
+                ? 'Pending key discarded.'
+                : 'Cleanup complete.';
+        },
+      });
+    }
+    const source = eligible() ? keyedBinding(home, profile) : undefined;
+    const test = searchTestStatus(home, source);
+    const checked =
+      test.checked !== undefined
+        ? 'Checked · ' + new Date(test.checked).toISOString()
+        : 'Key saved · not checked';
+    const state =
+      account.state === 'ready' && account.allowed.includes('cleanup')
+        ? 'Key saved · cleanup pending'
+        : account.state === 'empty'
+          ? 'No key saved'
+          : account.state === 'ready'
+            ? checked
+            : account.state === 'lost'
+              ? 'Key missing or changed · remove to reset'
+              : account.state === 'removing'
+                ? 'Removal incomplete · retry removal'
+                : account.state === 'repair'
+                  ? 'Review local key storage'
+                  : 'Key change incomplete';
+    const lines = [...scopeLines, ...terms, state, ...(test.summary ? [test.summary] : []), count];
+    const recipients = source ? reviewedRecipients(() => access?.recipients()) : undefined;
+    const selected = !!(
+      source &&
+      choice &&
+      recipients &&
+      selectedSearchCurrent(context, choice.version, source, recipients)
+    );
+    const chat = selected ? access?.chat?.('web_search') : undefined;
+    const readiness = chat
+      ? searchReadiness({
+          ...chat,
+          choice: { route: 'exa-api' },
+          authored: false,
+          granted: true,
+          qualified: true,
+          recipientsCurrent: true,
+          automaticDelivery: !profile.noninteractive(),
+          interactive: true,
+          allowance: 'available',
+        }).state
+      : undefined;
+    const tag = selected
+      ? 'Selected'
+      : choice?.value?.route === 'exa-api'
+        ? 'Needs review'
+        : !eligible()
+          ? 'Unavailable'
+          : saved
+            ? 'Saved · inactive'
+            : 'Uses credits';
+    const status = !eligible()
+      ? 'Unavailable · Local key management only'
+      : !source
+        ? state
+        : !recipients
+          ? 'Check /models · Review recipients'
+          : !selected
+            ? state
+            : readiness === 'plan'
+              ? 'Plan · Switch to Ask to search'
+              : readiness === 'auto-blocked'
+                ? 'Off in Auto · Check /mode and keychain access'
+                : readiness === 'ready'
+                  ? chat?.mode === 'auto'
+                    ? 'Ready in Auto · Uses credits'
+                    : 'Search ready · Uses credits'
+                  : readiness
+                    ? 'Selected · Check tools and model'
+                    : 'Selected · Check at chat start';
+    if (source) {
+      actions.unshift({
+        id: 'test',
+        label: 'Test key · may use credits',
+        lines: [
+          ...terms,
+          'Send once · “' + ACCOUNT_TEST_PHRASE + '” · one result. No model receives it.',
+          'This test may use search credits. No project access granted.',
+          state,
+          ...(test.summary ? [test.summary] : []),
+        ],
+        run: (_origin, signal) =>
+          prepareSearchTest(home, profile, source, test.version, assertOpen)(signal),
+      });
+      if (choice && recipients && !selected) {
+        const edit = prepareSearchChoice(context, choice.version, { source, recipients });
+        const noninteractive = profile.noninteractive();
+        actions.unshift({
+          id: 'use',
+          label: 'Use in this project',
+          lines: [
+            ...scopeLines,
+            ...terms,
+            state,
+            'Results go to ' +
+              recipients.labels.map(exactMcpReviewValue).join(', ') +
+              '. Processing can cost money. Chat history and terminal scrollback may retain facts and links.',
+            'Allow the built-in chat agent and agents explicitly granted web_search. Applies across chats from the next eligible turn.',
+            'Ask and Accept Edits ask each time. Auto can spend search credits without asking, including on queued turns.',
+            'Auto also requires global risk acceptance.' +
+              (noninteractive ? '' : ' Auto is blocked without noninteractive keychain access.'),
+            'Up to three searches per turn. No automatic fallback.',
+            ...(edit.previous === 'exa-mcp'
+              ? [
+                  'Replaces project Search. The saved MCP connection and any separate Auto decision remain stored but inactive for Search.',
+                ]
+              : []),
+          ],
+          run(_origin, signal) {
+            edit.publish(() => {
+              signal.throwIfAborted();
+              assertOpen();
+              if (profile.noninteractive() !== noninteractive) return permissionConflict();
+            });
+            return Promise.resolve('Exa API selected for this project.');
+          },
+        });
+      }
+    }
+    return { status, tag, lines, actions, ...(readiness ? { readiness } : {}) };
+  } catch {
+    return {
+      status: 'Cannot read search account',
+      tag: 'Needs review',
+      lines: ['Check local permissions and reopen Search.'],
+      actions: actions.filter(
+        (action) => action.id === 'remove' || action.id === 'discard' || action.id === 'cleanup',
+      ),
+    };
+  }
+}

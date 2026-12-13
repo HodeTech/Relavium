@@ -149,7 +149,13 @@ export function toolsParts(view: BoundAgentView): ToolsParts {
     names.push({ text: 'text_perspectives (runtime; Auto, supplied text only)', marked: false });
   if (view.runtimeNetwork) {
     for (const id of view.runtimeNetwork.tools)
-      names.push({ text: id + ' (network MCP · this chat)', marked: false });
+      names.push({
+        text:
+          id === 'web_search'
+            ? 'web_search (Exa API · uses credits)'
+            : id + ' (network MCP · this chat)',
+        marked: false,
+      });
     if (view.runtimeNetwork.more)
       names.push({
         text: '… and ' + String(view.runtimeNetwork.more) + ' more network tools',

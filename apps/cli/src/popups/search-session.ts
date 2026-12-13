@@ -3,6 +3,7 @@ import { McpListingUnavailable } from '../mcp/attachment-authority.js';
 import { McpRegistrationRestrictedError } from '../config/write.js';
 import { mcpRestrictionNotice } from './mcp-restriction.js';
 import { keyHint } from '../render/tui/legend.js';
+import { accountFailure } from '../web/keyed-setup.js';
 import type { GuidedSetup, UseSearchReview } from '../web/guided-setup.js';
 import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
 import type { WebPermissionsPort } from './operator-settings-port.js';
@@ -23,7 +24,12 @@ const ROUTES = 0,
   STOP = 8,
   OFF = 9,
   WORK = 10,
-  RETRY = 11;
+  RETRY = 11,
+  ACCOUNT = 12,
+  KEY_INFO = 13,
+  KEY_EDIT = 14,
+  KEY_TEST = 15,
+  KEY_USE = 16;
 const choose = { key: ' ', verb: 'select', firstPressOnly: true } as const;
 
 function report(lines: readonly string[]): PopupContent {
@@ -92,17 +98,20 @@ function routes(
               : state.saved
                 ? 'Finish setup'
                 : 'Limited free access';
+  const readiness = state.route === 'exa-api' ? state.keyed?.readiness : state.readiness;
   const status =
-    state.readiness === 'model'
-      ? modelHint
-      : state.selected
-        ? origin === 'home'
-          ? 'Selected for this project · Check at chat start'
-          : (activeStatus(state) ??
-            (actions
-              ? 'Selected · Refresh tools to reconnect'
-              : 'Selected · Check tools in a new chat'))
-        : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
+    state.route === 'exa-api'
+      ? (state.keyed?.status ?? 'Saved · Keyed search unavailable')
+      : state.readiness === 'model'
+        ? modelHint
+        : state.selected
+          ? origin === 'home'
+            ? 'Selected for this project · Check at chat start'
+            : (activeStatus(state) ??
+              (actions
+                ? 'Selected · Refresh tools to reconnect'
+                : 'Selected · Check tools in a new chat'))
+          : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
   return {
     kind: 'list',
     lead: status,
@@ -113,7 +122,7 @@ function routes(
         id: 'key',
         label: 'With my search key',
         detail: 'Exa API · Uses credits',
-        tag: state.route === 'exa-api' ? 'Selected' : 'Unavailable',
+        tag: state.keyed?.tag ?? (state.route === 'exa-api' ? 'Saved · inactive' : 'Unavailable'),
       },
       { id: 'link', label: 'Read a known URL', detail: 'Choose a site' },
       { id: 'details', label: 'Limits and data use', detail: 'Public text only' },
@@ -141,10 +150,10 @@ function routes(
         ? [{ id: 'check-auto', label: 'Cannot read Auto permissions', detail: 'Check access' }]
         : []),
       ...(state.offReview ? [{ id: 'off', label: 'Turn off search', detail: 'This project' }] : []),
-      ...(state.readiness === 'plan' && actions?.ask
+      ...(readiness === 'plan' && actions?.ask
         ? [{ id: 'ask', label: 'Switch to Ask', detail: 'This chat · Review each call' }]
         : []),
-      ...(actions && state.readiness !== 'plan' && state.readiness !== 'model'
+      ...(actions && readiness !== 'plan' && readiness !== 'model'
         ? [
             {
               id: 'refresh-tools',
@@ -174,6 +183,7 @@ export function openSearchSession(
   manage?: (selection: McpRegistrationSelection) => void,
   initialRow?: string,
   refreshTools?: SearchChatActions,
+  restore?: (message: string) => void,
 ) {
   let focus = initialRow;
   let sourceRow: string | undefined;
@@ -186,7 +196,12 @@ export function openSearchSession(
   let stillSaved: (() => boolean) | undefined;
   let work: AbortController | undefined;
   let pending:
-    | { step: number; question: string; run: (signal: AbortSignal) => Promise<void> }
+    | {
+        step: number;
+        question: string;
+        masked?: boolean;
+        run: (signal: AbortSignal) => Promise<void>;
+      }
     | undefined;
 
   const reload = async (signal: AbortSignal) => {
@@ -258,6 +273,27 @@ export function openSearchSession(
       failed,
     );
   };
+  const account = (ctx: PopupContext, next: GuidedSetup) => {
+    const key = next.keyed;
+    if (!key) return;
+    state = next;
+    ctx.setContent(
+      ACCOUNT,
+      {
+        kind: 'list',
+        lead: key.status,
+        rows: [
+          ...key.actions
+            .filter((action) => action.id !== 'save' || restore)
+            .map((action) => ({ id: action.id, label: action.label, enterVerb: 'review' })),
+          { id: 'key-info', label: 'Account and test status', detail: 'Limits and data use' },
+        ],
+      },
+      [],
+      'open',
+    );
+    ctx.goToStep(ACCOUNT);
+  };
   const show = (ctx: PopupContext, next: GuidedSetup) => {
     state = next;
     use = undefined;
@@ -265,6 +301,8 @@ export function openSearchSession(
     const list = routes(next, origin, !!manage, refreshTools);
     const restore = focus;
     focus = undefined;
+    if (restore)
+      ctx.setContent(ROUTES, { kind: 'loading', what: 'Reading project Search' }, [], false);
     ctx.setContent(
       ROUTES,
       list.kind === 'list' && restore && list.rows.some((row) => row.id === restore)
@@ -274,6 +312,7 @@ export function openSearchSession(
       'open',
     );
     ctx.goToStep(ROUTES);
+    if (restore === 'key-account') account(ctx, next);
   };
   const load = (ctx: PopupContext) =>
     run(
@@ -354,6 +393,7 @@ export function openSearchSession(
     });
   };
   const open = async (ctx: PopupContext, id: string, current: GuidedSetup, signal: AbortSignal) => {
+    if (id === 'key' && current.keyed) return account(ctx, current);
     if (id === 'key')
       return info(
         ctx,
@@ -455,6 +495,11 @@ export function openSearchSession(
         confirm('Turn off search', 'turn off'),
         { name: 'Working', back: ROUTES, content: { kind: 'loading', what: 'Preparing' } },
         { name: 'Needs review', back: ROUTES, content: report([]) },
+        { name: 'With my search key', back: ROUTES, content: report([]) },
+        { name: 'Account and test status', back: ACCOUNT, content: report([]) },
+        confirm('Review key change', 'confirm', ACCOUNT),
+        confirm('Review test', 'test', ACCOUNT),
+        confirm('Use in this project', 'use', ACCOUNT),
       ],
     },
     {
@@ -486,6 +531,41 @@ export function openSearchSession(
         }
         const current = state;
         if (!current) return;
+        if (step === ACCOUNT && row && current.keyed) {
+          if (row.id === 'key-info') {
+            ctx.setContent(KEY_INFO, report(current.keyed.lines));
+            ctx.goToStep(KEY_INFO);
+            return;
+          }
+          const action = current.keyed.actions.find((action) => action.id === row.id);
+          if (!action) return;
+          const target = action.id === 'test' ? KEY_TEST : action.id === 'use' ? KEY_USE : KEY_EDIT;
+          review(ctx, target, action.lines, action.label + '?', async (signal) => {
+            let message: string | undefined;
+            try {
+              message = await action.run(origin, signal);
+            } catch (error) {
+              message =
+                action.id === 'test'
+                  ? 'Test unconfirmed. Check account status before retrying.'
+                  : accountFailure(error);
+            }
+            signal.throwIfAborted();
+            committed = message ?? 'Test changed. Check account status.';
+            if (action.id === 'save') {
+              restore?.(committed);
+              return;
+            }
+            ctx.notifyHost(committed);
+            const next = await reload(signal);
+            signal.throwIfAborted();
+            if (action.id === 'use') focus = 'key';
+            else focus = 'key-account';
+            show(ctx, next);
+          });
+          if (action.id === 'save' && pending) pending.masked = true;
+          return;
+        }
         if (step === ROUTES && row) {
           sourceRow = row.id;
           if (row.id === 'link') {
@@ -581,17 +661,37 @@ export function openSearchSession(
       chord(ctx) {
         const edit = pending;
         if (!edit || edit.step !== ctx.stepIndex()) return;
-        const network = edit.step === CHECK || (edit.step === USE && !!state?.checkTools);
+        if (edit.masked && restore) {
+          pending = undefined;
+          parent.close();
+          startPopupWork(
+            owner,
+            () => edit.run(new AbortController().signal),
+            () => restore('Could not open masked input. Check account status.'),
+          );
+          return;
+        }
+        const network =
+          edit.step === KEY_TEST ||
+          edit.step === CHECK ||
+          (edit.step === USE && !!state?.checkTools);
         run(
           ctx,
           network
-            ? keyHint([{ text: 'Checking tools' }, { keys: 'Esc', verb: 'stop' }])
+            ? keyHint([
+                {
+                  text: edit.step === KEY_TEST ? 'Testing key · May use credits' : 'Checking tools',
+                },
+                { keys: 'Esc', verb: 'stop' },
+              ])
             : 'Applying change',
           edit.run,
           network
-            ? edit.step === CHECK
-              ? 'Connection saved · Check failed'
-              : 'Selection unconfirmed. Check saved access.'
+            ? edit.step === KEY_TEST
+              ? 'Test unconfirmed. Check account status.'
+              : edit.step === CHECK
+                ? 'Connection saved · Check failed'
+                : 'Selection unconfirmed. Check saved access.'
             : 'Change unconfirmed. Reload Search settings.',
           WORK,
           edit.step === CHECK,
@@ -602,6 +702,7 @@ export function openSearchSession(
       },
       stepChanged(ctx, from, to) {
         if (from === INFO && to === ROUTES) focus = sourceRow;
+        if (from === ACCOUNT && to === ROUTES) focus = 'key';
         pending = undefined;
         work?.abort();
         if (to === ROUTES) load(ctx);

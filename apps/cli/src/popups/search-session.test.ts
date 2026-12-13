@@ -24,6 +24,7 @@ import {
 import { readMcpManagementView } from '../mcp/management-view.js';
 import { networkAutoPermission } from '../mcp/network-permission.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
+import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import * as setup from '../web/guided-setup.js';
 import { readGuidedSetup } from '../web/guided-setup.js';
@@ -96,6 +97,10 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     qualified = true,
     auto?: { configured: boolean },
     textOnly = false,
+    keyed?: {
+      channel: ReturnType<typeof createNativePromptChannel>;
+      profile: import('../web/keyed-account.js').KeyedProfile;
+    },
   ) => {
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
     const runtime = createStartingModeRuntime(loadChatConfig(context), true);
@@ -108,18 +113,21 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       undefined,
       qualified
         ? {
-            network: textOnly
-              ? {
-                  ...policy,
-                  recipients: () => undefined,
-                  chat: () => ({
-                    mode: 'ask' as const,
-                    toolModel: false,
-                    inRegistry: false,
-                    autoAccepted: false,
-                  }),
-                }
-              : policy,
+            ...(keyed ? { mcpPrompts: keyed.channel.flow } : {}),
+            network: keyed
+              ? { ...policy, profiles: { ...policy.profiles, keyed: keyed.profile } }
+              : textOnly
+                ? {
+                    ...policy,
+                    recipients: () => undefined,
+                    chat: () => ({
+                      mode: 'ask' as const,
+                      toolModel: false,
+                      inRegistry: false,
+                      autoAccepted: false,
+                    }),
+                  }
+                : policy,
             configuredAuto: () => auto?.configured === true,
           }
         : undefined,
@@ -207,6 +215,96 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     await until('Project');
     return { ...rig, models, key, enter, escape, choose, step, screen, until, confirm };
   };
+  it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+    'saves a masked key separately from test and selection in %s',
+    async (surface) => {
+      let now = 0;
+      const channel = createNativePromptChannel({ now: () => now });
+      const keys = new Map<string, string>();
+      const profile = {
+        current: () => true,
+        noninteractive: () => true,
+        keychain: () => ({
+          get: (id: string) => keys.get(id) ?? null,
+          set: (id: string, value: string) => {
+            keys.set(id, value);
+          },
+          delete: (id: string) => keys.delete(id),
+        }),
+      };
+      const ui = await open(surface, true, undefined, false, { channel, profile });
+      const key = 'example-masked-value';
+      const submit = {
+        upArrow: false,
+        downArrow: false,
+        leftArrow: false,
+        rightArrow: false,
+        pageDown: false,
+        pageUp: false,
+        home: false,
+        end: false,
+        return: true,
+        escape: false,
+        ctrl: false,
+        shift: false,
+        tab: false,
+        backspace: false,
+        delete: false,
+        meta: false,
+        super: false,
+        hyper: false,
+        capsLock: false,
+        numLock: false,
+      };
+      const input = channel.ui;
+      try {
+        ui.choose('key');
+        await ui.until('With my search key');
+        ui.choose('save');
+        await ui.until('Review key change');
+        ui.confirm();
+        await vi.waitFor(() => expect(input.getSnapshot().kind).toBe('password'));
+        input.shown(input.getSnapshot());
+        now += 2000;
+        expect(input.paste('a'.repeat(1025))).toBe(true);
+        expect(input.getSnapshot().display).toBe('');
+        input.input('', { ...submit, return: false, backspace: true });
+        input.paste(key);
+        expect(JSON.stringify(input.getSnapshot())).not.toContain(key);
+        now += 2000;
+        input.input('\r', submit);
+        await ui.until('With my search key');
+        expect(keys.size).toBe(2);
+        expect(projectSearch(context).state).toBe('off');
+        ui.choose('test');
+        await ui.until('Review test');
+        const preview = JSON.stringify(ui.step().state.content);
+        expect(preview).toContain('TypeScript documentation');
+        expect(preview).toContain('may use search credits');
+        expect(preview).not.toContain(key);
+        ui.escape();
+        await ui.until('With my search key');
+        ui.choose('use');
+        await ui.until('Use in this project');
+        expect(JSON.stringify(ui.step().state.content)).toContain('Auto can spend');
+        ui.confirm();
+        await ui.until('Project');
+        expect(projectSearch(context).value?.route).toBe('exa-api');
+        expect(ui.rows().highlighted).toBe('key');
+        ui.choose('key');
+        await ui.until('With my search key');
+        ui.choose('remove');
+        await ui.until('Review key change');
+        expect(JSON.stringify(ui.step().state.content)).toContain('selections - 1');
+        ui.confirm();
+        await ui.until('With my search key');
+        expect(keys.size).toBe(1);
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
     'reviews each boundary independently from %s',
     async (surface) => {

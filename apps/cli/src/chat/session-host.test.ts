@@ -5770,11 +5770,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         }).publish(accept);
       if (auto) {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
-        prepareAutoRisksAccepted(action === 'auto-old' ? 1 : 2, home).publish();
+        prepareAutoRisksAccepted(action === 'auto-old' ? 2 : 3, home).publish();
       }
       if (action === 'auto-explicit') {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
-        prepareAutoRisksAccepted(2, home, undefined, undefined, undefined, 'auto').publish();
+        prepareAutoRisksAccepted(3, home, undefined, undefined, undefined, 'auto').publish();
       }
       const runtime = createStartingModeRuntime(loadChatConfig(context), true);
       const startingMode =
@@ -5968,7 +5968,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(control.configuredAuto()).toBe(true);
           expect(control.onModeChange('ask')).toBe(true);
           const { prepareAutoRisksAccepted } = await import('../config/write.js');
-          prepareAutoRisksAccepted(2, home, undefined, undefined, undefined, 'ask').publish();
+          prepareAutoRisksAccepted(3, home, undefined, undefined, undefined, 'ask').publish();
           const current = runtime.forBuild(home).startingMode;
           expect(control.onModeChange('auto')).toBe(true);
           expect(control.configuredAuto()).toBe(false);
@@ -6185,6 +6185,258 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(end?.toolHistory).toMatchObject([
             { call: { argsBytes: 0 }, result: { resultBytes: 0 } },
           ]);
+      }
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () => {
+  it.each([
+    'ask',
+    'accept-edits',
+    'decline',
+    'off',
+    'rotate',
+    'withdraw',
+    'drift',
+    'auto',
+    'cap',
+    'account',
+    'interactive-only',
+    'automatic',
+    'plan',
+    'old',
+    'local',
+    'authored',
+    'ungranted',
+    'unknown',
+  ] as const)('respects the reviewed billing boundary in %s', async (action) => {
+    const { nodeEgressDeps } = await import('@relavium/db');
+    const { preparePermissionState } = await import('../engine/tool-host/fs-native-metadata.js');
+    const { prepareAutoRisksAccepted } = await import('../config/write.js');
+    const { projectSearch, prepareSearchChoice } = await import('../web/project-search.js');
+    const { searchAccount, keyedBinding } = await import('../web/keyed-account.js');
+    const { chatWebRecipients } = await import('./http-review.js');
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-keyed-chat-'));
+    const context = { home, cwd: home };
+    const key = 'example-search-key-synthetic';
+    const keys = new Map<string, string>();
+    const profile = {
+      current: () => true,
+      noninteractive: () => action !== 'interactive-only',
+      keychain: () => ({
+        get: (id: string) => keys.get(id) ?? null,
+        set: (id: string, value: string) => {
+          keys.set(id, value);
+        },
+        delete: (id: string) => keys.delete(id),
+      }),
+    };
+    const search = 'web_search';
+    const query = 'Public query in Turkish kılavuz';
+    const excerpt = 'Offline highlight canary';
+    const auto = ['auto', 'cap', 'account', 'interactive-only', 'automatic', 'old'].includes(
+      action,
+    );
+    const hidden = ['interactive-only', 'automatic', 'off', 'plan', 'local', 'ungranted'].includes(
+      action,
+    );
+    const { providers: base, requests } = capturingResolver([
+      ...(hidden
+        ? []
+        : [
+            callWithArgs('request', search, {
+              query,
+              endpoint: 'https://other.example',
+              credentialRef: 'alternate',
+            }),
+            ...(action === 'cap'
+              ? [
+                  callWithArgs('next', search, { query: query + ' two' }),
+                  callWithArgs('third', search, { query: query + ' three' }),
+                ]
+              : []),
+          ]),
+      textTurn('done'),
+      textTurn('later'),
+    ]);
+    let current = true;
+    const providers = {
+      ...base,
+      endpointKind: () => 'official' as const,
+      endpointBaseIdentity: () => 'https://api.anthropic.com',
+      endpointCurrent: () => current,
+    };
+    const model = 'claude-sonnet-4-6';
+    const provider = 'anthropic';
+    const recipients = chatWebRecipients({ model, provider }, providers, 'offline');
+    const accept = () => {};
+    const save = (value: string) => searchAccount(home, profile).change('save', accept, value);
+    try {
+      vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['93.184.216.34']);
+      const send = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() => {
+        if (action === 'drift') current = false;
+        if (action === 'unknown')
+          return Promise.reject(new Error('Offline connection interrupted'));
+        return Promise.resolve({
+          status: action === 'account' ? 402 : 200,
+          headers: { 'content-type': 'application/json' },
+          location: undefined,
+          body: {
+            async *[Symbol.asyncIterator]() {
+              await Promise.resolve();
+              yield Buffer.from(
+                JSON.stringify({
+                  results: [
+                    { title: 'Example', url: 'https://docs.example/page', highlights: [excerpt] },
+                  ],
+                }),
+              );
+            },
+          },
+          dispose: vi.fn(),
+        });
+      });
+      save(key);
+      const source = keyedBinding(home, profile);
+      if (!recipients || !source) throw new Error('Missing reviewed binding.');
+      if (action !== 'off')
+        prepareSearchChoice(context, projectSearch(context).version, {
+          source,
+          recipients,
+        }).publish(accept);
+      if (auto) prepareAutoRisksAccepted(action === 'old' ? 2 : 3, home).publish();
+      const runtime = createStartingModeRuntime(loadChatConfig(context), true);
+      const startingMode = runtime.authority.explicit(
+        auto
+          ? 'auto'
+          : action === 'plan'
+            ? 'plan'
+            : action === 'accept-edits'
+              ? 'accept-edits'
+              : 'ask',
+      );
+      const file = join(home, 'custom.agent.yaml');
+      const authored = action === 'authored' || action === 'ungranted';
+      if (authored)
+        writeFileSync(
+          file,
+          [
+            'id: custom-agent',
+            'model: ' + model,
+            'provider: ' + provider,
+            'system_prompt: test agent',
+            'tools: [' + (action === 'authored' ? search : 'read_file') + ']',
+            '',
+          ].join('\n'),
+        );
+      const built = await buildChatSession({
+        agentRef: authored ? file : undefined,
+        cwd: home,
+        instructions: noInstructions,
+        operatorHomeDir: home,
+        chat: { ...EMPTY_CHAT, defaultModel: model, defaultProvider: provider },
+        projectConfigDir: undefined,
+        ...deterministicIds(),
+        requestContext: 'chat',
+        noticeSurface: 'tui',
+        startingMode,
+        providers,
+        ...(action === 'local'
+          ? {}
+          : { networkProfiles: { current: () => true, enabled: () => false, keyed: profile } }),
+      });
+      try {
+        const journaled = vi.fn();
+        built.attachEffectJournal((correlation) => {
+          const journal = createInMemoryEffectJournal(correlation);
+          return {
+            ...journal,
+            prepare: async (...input) => {
+              journaled(input[1], input[2]);
+              const answer = await journal.prepare(...input);
+              if (action === 'withdraw')
+                prepareSearchChoice(context, projectSearch(context).version, null).publish(accept);
+              return answer;
+            },
+          };
+        });
+        const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+        const live: ToolLiveEvent[] = [];
+        const control = createChatModeControl(
+          built,
+          {
+            ...store,
+            applyToolLiveEvent: (event) => {
+              live.push(event);
+              store.applyToolLiveEvent(event);
+            },
+          },
+          { commandPaths: undefined, autoAcceptance: runtime.authority.acceptance },
+        );
+        if (action === 'automatic')
+          control.applyTurnPolicy('ask', { ignoreStandingGrants: true, automaticDelivery: true });
+        built.session.start();
+        const completion = built.session.sendMessage('find the guide');
+        if (!hidden && (!auto || action === 'old')) {
+          await vi.waitFor(
+            () => expect(store.getSnapshot().approval?.request.toolId).toBe(search),
+            { timeout: 2400 },
+          );
+          const card = store.getSnapshot();
+          expect(card.approval?.cacheable).toBe(false);
+          expect(JSON.stringify(card.review?.document?.fields)).toContain(query);
+          expect(JSON.stringify(card.review?.document?.fields)).toContain(
+            'POST https://api.exa.ai/search',
+          );
+          expect(JSON.stringify(card.approval)).not.toContain(query);
+          expect(send).not.toHaveBeenCalled();
+          if (action === 'rotate') save('replacement-synthetic');
+          store.answerApproval(
+            action === 'decline' ? { outcome: 'reject' } : { outcome: 'approve', scope: 'once' },
+          );
+        }
+        await completion;
+        expect(requests[0]?.tools?.some((t) => t.name === search)).toBe(!hidden);
+        if (action === 'ask') expect(built.networkReview?.networkTool?.(search)).toBe(true);
+        const count =
+          hidden || ['rotate', 'decline', 'withdraw'].includes(action)
+            ? 0
+            : action === 'cap'
+              ? 3
+              : 1;
+        expect(send).toHaveBeenCalledTimes(count);
+        if (count) {
+          expect(journaled).toHaveBeenCalledWith(search, 3);
+          expect(send.mock.calls[0]?.[0]).toMatchObject({
+            url: 'https://api.exa.ai/search',
+            method: 'POST',
+            headers: { 'x-api-key': key },
+          });
+          if (action === 'drift' || action === 'unknown') expect(requests).toHaveLength(1);
+          else if (action === 'account' || action === 'cap')
+            expect(requests.at(-1)?.tools?.some((t) => t.name === search)).toBe(false);
+          else expect(JSON.stringify(requests[1]?.messages)).toContain(excerpt);
+        }
+        expect(JSON.stringify(requests)).not.toContain(key);
+        expect(JSON.stringify(live)).not.toContain(query);
+      } finally {
+        built.session.cancel();
+        await built.closeMcp?.();
+        await built.closeOutputStore?.();
+        const events = await built.recordedEvents;
+        const recorded = JSON.stringify(events);
+        expect(recorded).not.toContain(key);
+        expect(recorded).not.toContain(query);
+        expect(recorded).not.toContain(excerpt);
+        if (action === 'unknown')
+          expect(events.find((e) => e.type === 'session:turn_completed')?.error?.code).toBe(
+            'effect_needs_attention',
+          );
       }
     } finally {
       vi.restoreAllMocks();

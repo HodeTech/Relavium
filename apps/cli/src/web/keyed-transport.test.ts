@@ -1,0 +1,228 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { nodeEgressDeps, type HopResponse } from '@relavium/db';
+import { describe, it, vi, beforeEach, afterEach, expect } from 'vitest';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { searchAccount, keyedBinding } from './keyed-account.js';
+import { prepareSearchTest, searchTestStatus, ACCOUNT_TEST_PHRASE } from './keyed-test.js';
+import { sendKeyedSearch } from './keyed-transport.js';
+import { prepareKeyedQuery } from './search-request.js';
+
+const secret = 'offline-key-not-live';
+const phrase = 'Türkçe “sürüm” C++ / Paths?';
+const payload = {
+  results: [
+    { title: 'Directory', url: 'https://docs.example/pages', highlights: ['Offline page'] },
+  ],
+};
+const reply = (status: number, body: string, dispose = vi.fn()): HopResponse => ({
+  status,
+  headers: { 'content-type': 'application/json' },
+  location: undefined,
+  body: {
+    async *[Symbol.asyncIterator]() {
+      await Promise.resolve();
+      yield Buffer.from(body);
+    },
+  },
+  dispose,
+});
+const accept = () => {};
+
+describe.skipIf(process.platform === 'win32')(
+  'keyed POST and independent management attempts',
+  () => {
+    let home: string;
+    const keys = new Map<string, string>();
+    const profile = {
+      current: () => true,
+      noninteractive: () => true,
+      keychain: () => ({
+        get: (account: string) => keys.get(account) ?? null,
+        set: (account: string, value: string) => {
+          keys.set(account, value);
+        },
+        delete: (account: string) => keys.delete(account),
+      }),
+    };
+    const active = () => {
+      const binding = keyedBinding(home, profile);
+      if (!binding) throw new Error('no binding');
+      return binding;
+    };
+    const test = () =>
+      prepareSearchTest(home, profile, active(), searchTestStatus(home).version, accept);
+    const request = (signal?: AbortSignal) => {
+      const query = prepareKeyedQuery({ query: phrase });
+      if (!query) throw new Error('no query');
+      return sendKeyedSearch({
+        home,
+        profile,
+        binding: active(),
+        query,
+        signal,
+        current: accept,
+        admit: accept,
+        identify: (index) => 'S' + String(index),
+      });
+    };
+    beforeEach(async () => {
+      await preparePermissionState();
+      home = mkdtempSync(join(tmpdir(), 'relavium-account-attempt-'));
+      keys.clear();
+      searchAccount(home, profile).change('save', accept, secret);
+      vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['93.184.216.34']);
+      vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
+        Promise.reject(new Error('unexpected request')),
+      );
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      rmSync(home, { recursive: true, force: true });
+    });
+    it('sends the exact UTF-8 POST only once without following hits', async () => {
+      const mock = vi
+        .mocked(nodeEgressDeps.openConnection)
+        .mockResolvedValue(reply(200, JSON.stringify(payload)));
+      const result = await request();
+      expect(result).toMatchObject({
+        state: 'results',
+        sent: true,
+        evidence: { results: [{ id: 'S0', snippet: 'Offline page' }] },
+      });
+      expect(mock).toHaveBeenCalledOnce();
+      expect(mock.mock.calls[0]?.[0]).toMatchObject({
+        method: 'POST',
+        url: 'https://api.exa.ai/search',
+        port: 443,
+        hostname: 'api.exa.ai',
+        pinnedIp: '93.184.216.34',
+        body: JSON.stringify({
+          query: phrase,
+          numResults: 5,
+          type: 'auto',
+          contents: { highlights: true },
+        }),
+      });
+      expect(mock.mock.calls[0]?.[0].headers).toEqual({
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'x-api-key': secret,
+      });
+      expect(JSON.stringify(result)).not.toContain(secret);
+    });
+    it.each([
+      [401, 'key'],
+      [402, 'budget'],
+      [403, 'access'],
+      [429, 'throttle'],
+      [503, 'service'],
+      [307, 'service'],
+    ] as const)(
+      'maps status %i without returning a body or following the route',
+      async (status, state) => {
+        const dispose = vi.fn();
+        const mock = vi.mocked(nodeEgressDeps.openConnection).mockResolvedValue({
+          ...reply(status, secret, dispose),
+          location: 'https://other.example/',
+        });
+        expect(await request()).toEqual({ state, sent: true });
+        expect(mock).toHaveBeenCalledOnce();
+        expect(dispose).toHaveBeenCalledOnce();
+      },
+    );
+    it.each([
+      ['malformed', '{', 'invalid'],
+      ['missing', '{}', 'invalid'],
+      ['empty', '{"results":[]}', 'empty'],
+      ['no sources', '{"results":[{"url":"invalid"}]}', 'unusable'],
+      ['reflected', JSON.stringify({ ...payload, metadata: secret }), 'invalid'],
+      [
+        'encoded',
+        JSON.stringify({ ...payload, metadata: secret }).replace('offline', 'off\\u006cine'),
+        'invalid',
+      ],
+      ['oversize', 'x'.repeat(1048577), 'oversize'],
+    ] as const)('distinguishes %s', async (_name, body, state) => {
+      const dispose = vi.fn();
+      vi.mocked(nodeEgressDeps.openConnection).mockResolvedValue(reply(200, body, dispose));
+      expect(await request()).toMatchObject({ state, sent: true });
+      expect(dispose).toHaveBeenCalledOnce();
+    });
+    it('blocks a rotation during lookup', async () => {
+      vi.mocked(nodeEgressDeps.resolveHost).mockImplementationOnce(() => {
+        searchAccount(home, profile).change('save', accept, 'new-example');
+        return Promise.resolve(['93.184.216.34']);
+      });
+      expect(await request()).toMatchObject({ sent: false });
+      expect(nodeEgressDeps.openConnection).not.toHaveBeenCalled();
+    });
+    it('journals before admission and never reuses a confirmation', async () => {
+      const run = test();
+      const signal = new AbortController().signal;
+      const mock = vi.mocked(nodeEgressDeps.openConnection).mockImplementationOnce(() => {
+        expect(searchTestStatus(home, active()).pending).toBe(true);
+        return Promise.resolve(reply(200, JSON.stringify(payload)));
+      });
+      expect(mock).not.toHaveBeenCalled();
+      expect(await run(signal)).toContain('Exa search results');
+      expect(mock.mock.calls[0]?.[0].body).toBe(
+        JSON.stringify({
+          query: ACCOUNT_TEST_PHRASE,
+          numResults: 1,
+          type: 'auto',
+          contents: { highlights: true },
+        }),
+      );
+      expect(searchTestStatus(home, active()).checked).toBeTypeOf('number');
+      await expect(run(signal)).rejects.toThrow();
+      expect(mock).toHaveBeenCalledOnce();
+      const journal = readFileSync(join(home, '.relavium', 'mcp-authority.db'));
+      for (const content of [ACCOUNT_TEST_PHRASE, secret, 'Offline page', 'https://docs.example'])
+        expect(journal.includes(content)).toBe(false);
+    });
+    it('keeps the last dated check when a cancelled response arrives late', async () => {
+      const mock = vi
+        .mocked(nodeEgressDeps.openConnection)
+        .mockResolvedValueOnce(reply(200, '{"results":[]}'));
+      await test()(new AbortController().signal);
+      const prior = searchTestStatus(home, active()).checked;
+      expect(prior).toBeTypeOf('number');
+      const cancel = new AbortController();
+      mock.mockImplementationOnce(() => {
+        cancel.abort();
+        return Promise.resolve(reply(200, JSON.stringify(payload)));
+      });
+      expect(await test()(cancel.signal)).toBeUndefined();
+      expect(searchTestStatus(home, active()).checked).toBe(prior);
+      expect(searchTestStatus(home, active()).summary).toContain('Outcome unknown');
+      searchAccount(home, profile).change('save', accept, 'new-example');
+      expect(searchTestStatus(home, active()).checked).toBeUndefined();
+    });
+    it('does not overwrite a newer result or retry a superseded attempt', async () => {
+      const signal = new AbortController().signal;
+      let respond: (response: HopResponse) => void = () => {
+        throw new Error('no send');
+      };
+      const mock = vi
+        .mocked(nodeEgressDeps.openConnection)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              respond = resolve;
+            }),
+        )
+        .mockResolvedValueOnce(reply(402, ''));
+      const first = test()(signal);
+      await vi.waitFor(() => expect(mock).toHaveBeenCalledOnce());
+      expect(searchTestStatus(home, active()).summary).toContain('Previous test');
+      expect(await test()(signal)).toContain('credits unavailable');
+      respond(reply(200, JSON.stringify(payload)));
+      expect(await first).toBeUndefined();
+      expect(searchTestStatus(home, active()).summary).toContain('credits unavailable');
+      expect(mock).toHaveBeenCalledTimes(2);
+    });
+  },
+);

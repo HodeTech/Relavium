@@ -65,20 +65,17 @@ export interface GuidedSearchBinding {
 }
 export type SearchBinding = GuidedSearchBinding | KeyedSearchBinding;
 
+export function apiSearchProof(version: string) {
+  return mcpDigest(['exa-api-v1', 'POST', EXA_SEARCH_ENDPOINT, 'auto', 'highlights', version]);
+}
+
 export function searchBindingProof(
   context: McpRegistrationContext,
   source: SearchBinding,
 ): string | undefined {
   if (source.route === 'exa-api') {
     if (!source.current() || !permissionDigest.safeParse(source.version).success) return undefined;
-    return mcpDigest([
-      'exa-api-v1',
-      'POST',
-      EXA_SEARCH_ENDPOINT,
-      'auto',
-      'highlights',
-      source.version,
-    ]);
+    return apiSearchProof(source.version);
   }
   const { target, attachment } = source;
   if (

@@ -122,6 +122,12 @@ export function createNetworkSession(
       stopSearch = undefined;
     },
     searchAvailable,
+    webTurn: () => turn,
+    owns: (approval: ToolApprovalContext | undefined) =>
+      !!approval?.confirm && approval.confirm === policy?.confirm,
+    stopSearch: (active: CallState) => {
+      if (active === turn) stopSearch = active;
+    },
     captureGuidedReply: () => observer,
     register(tool: NetworkTool): ToolDef {
       const { original, target } = tool;

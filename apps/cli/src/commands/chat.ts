@@ -749,6 +749,7 @@ export interface ChatResolvedKeys {
 }
 
 export interface ChatCommandDeps {
+  readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
   readonly managedMacos?: OwnedMacosAttachment;
@@ -796,6 +797,7 @@ export interface ChatResumeCommandArgs extends InstructionFlags {
 }
 
 export interface ChatResumeCommandDeps {
+  readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
   readonly managedMacos?: OwnedMacosAttachment;
@@ -1281,6 +1283,7 @@ async function chatCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildSession ?? buildChatSession)({
           requestContext: 'chat',
+          ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
           ...(printing ? {} : { notesConfig: start.loaded.config.notes }),
           undoConfig: interactive ? start.loaded.config.undo : undefined,
           ...(printing
@@ -1487,6 +1490,7 @@ async function chatCommandBody(
         ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
         onEffectAttention: effectAttention.note,
         startingModes,
+        ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
         homeDir,
         ...(ownership === undefined ? {} : { ownership }),
         chat: config.chat,
@@ -1517,6 +1521,7 @@ async function chatCommandBody(
         ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
         onEffectAttention: effectAttention.note,
         startingModes,
+        ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
         homeDir,
         ...(ownership === undefined ? {} : { ownership }),
         chat: config.chat,
@@ -1918,6 +1923,7 @@ async function chatResumeCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
           requestContext: 'chat',
+          ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
           notesConfig: start.loaded.config.notes,
           undoConfig: chatIsInteractive(deps.io, deps.global)
             ? start.loaded.config.undo
@@ -2086,6 +2092,7 @@ async function chatResumeCommandBody(
       ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       onEffectAttention: effectAttention.note,
       startingModes,
+      ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
       homeDir,
       ...(ownership === undefined ? {} : { ownership }),
       chat: config.chat,
@@ -2115,6 +2122,7 @@ async function chatResumeCommandBody(
       ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       onEffectAttention: effectAttention.note,
       startingModes,
+      ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
       homeDir,
       ...(ownership === undefined ? {} : { ownership }),
       chat: config.chat,
@@ -4805,6 +4813,7 @@ export function createChatLineHandler(
  * function's to close — the caller's outer {@link runReplLoop} finally owns it across every swap.
  */
 interface FreshChatWiringDeps {
+  readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   readonly instructionFlags: InstructionFlags;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
@@ -4859,6 +4868,7 @@ async function buildFreshChatWiring(
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildSession({
       requestContext: 'chat',
+      ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
       notesConfig: start.loaded.config.notes,
       undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
       deferInstructionsUntilPaint: true,
@@ -5082,6 +5092,7 @@ async function buildFreshChatWiring(
 function createClearRebuild(params: {
   readonly instructionFlags: InstructionFlags;
   readonly onEffectAttention: NonNullable<BuildChatSessionOptions['onEffectAttention']>;
+  readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
   readonly ownership?: SessionChatLifetime;
@@ -5106,6 +5117,7 @@ function createClearRebuild(params: {
   const wiringDeps: FreshChatWiringDeps = {
     instructionFlags: params.instructionFlags,
     startingModes: params.startingModes,
+    ...(params.networkProfiles ? { networkProfiles: params.networkProfiles } : {}),
     homeDir: params.homeDir,
     chat: params.chat,
     ...(params.fsPolicy === undefined ? {} : { fsPolicy: params.fsPolicy }),
@@ -5226,6 +5238,7 @@ function seedResumedWiring(
  *  over the SHARED db. Mirrors {@link FreshChatWiringDeps} but RESUMES (carries the transcript) instead of starting
  *  fresh, and swaps the bound model (so it has no fixed `agent` — the agent is loaded from the just-ended record). */
 interface ReseatWiringDeps {
+  readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   readonly instructionFlags: InstructionFlags;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
@@ -5336,6 +5349,7 @@ async function buildReseatWiring(
         ? { deferMissingKey: chatIsInteractive(deps.io, deps.global) }
         : {}),
       requestContext: 'chat',
+      ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
       notesConfig: start.loaded.config.notes,
       undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
       deferInstructionsUntilPaint: true,
@@ -5574,6 +5588,7 @@ async function buildReseatWiring(
 function createReseatRebuild(params: {
   readonly instructionFlags: InstructionFlags;
   readonly onEffectAttention: NonNullable<BuildChatSessionOptions['onEffectAttention']>;
+  readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
   readonly ownership?: SessionChatLifetime;
@@ -5606,6 +5621,7 @@ function createReseatRebuild(params: {
   const wiringDeps: ReseatWiringDeps = {
     instructionFlags: params.instructionFlags,
     startingModes: params.startingModes,
+    ...(params.networkProfiles ? { networkProfiles: params.networkProfiles } : {}),
     homeDir: params.homeDir,
     chat: params.chat,
     ...(params.fsPolicy === undefined ? {} : { fsPolicy: params.fsPolicy }),

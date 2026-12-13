@@ -60,6 +60,14 @@ export function networkDisclosure(
       : [{ name: 'Cost', value: 'Server charges may apply outside model budgets.' }]),
     { name: 'Models', value: recipients.labels.join(', ') },
   ];
+  return checkedNetworkPreview(id, action, fields);
+}
+
+export function checkedNetworkPreview(
+  id: string,
+  action: string,
+  fields: readonly { name: string; value: string }[],
+): ToolPreview {
   const text = [action, ...fields.map(({ name, value }) => name + ' ' + value)].join(' ');
   if (
     text.length > 4096 ||

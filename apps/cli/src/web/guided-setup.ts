@@ -1,3 +1,4 @@
+import { readKeyedSetup, type KeyedSetup } from './keyed-setup.js';
 import { searchReadiness } from './web-turn.js';
 import { reviewedRecipients } from './recipient-plan.js';
 import { resolveHomeDir } from '../config/load.js';
@@ -79,6 +80,7 @@ export function readGuidedSetup(
   context: McpRegistrationContext,
   owner: Owner,
   access?: NetworkReviewAccess,
+  prompts?: import('../render/tui/native-prompt-channel.js').NativePromptFlow,
 ): GuidedSetup {
   owner.assertAdmitting();
   const scope = verifiedProjectScope(context.cwd, resolveHomeDir(context));
@@ -178,7 +180,9 @@ export function readGuidedSetup(
           off.publish(assertProject);
         },
       };
+  const keyed = readKeyedSetup(context, access, prompts, choice, scopeLines, assertProject);
   const base = {
+    ...(keyed ? { keyed } : {}),
     project,
     route,
     previous,
@@ -478,6 +482,7 @@ export interface DiscoveryReview {
   discover(signal: AbortSignal): Promise<UseSearchReview>;
 }
 export interface GuidedSetup {
+  readonly keyed?: KeyedSetup;
   readonly readiness?: ReturnType<typeof searchReadiness>['state'];
   readonly activeMode?: import('@relavium/shared').ChatMode;
   readonly project: string;

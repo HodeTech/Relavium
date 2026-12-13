@@ -73,6 +73,7 @@ export function openWebAccess(
   ) => void,
   initialRow?: string,
   refreshTools?: import('./search-session.js').SearchChatActions,
+  restore?: (message: string) => PopupContext | undefined,
 ): PopupOpenResult {
   const listHint = port.search
     ? keyHint([
@@ -94,13 +95,20 @@ export function openWebAccess(
         origin,
         read,
         owner,
-        (focus) => openWebAccess(permissions, origin, port, owner, manage, focus, refreshTools),
+        (focus) =>
+          openWebAccess(permissions, origin, port, owner, manage, focus, refreshTools, restore),
         manage
           ? (selection) =>
               manage(permissions, selection, (restored) => showSearch(restored, 'manage'))
           : undefined,
         initial,
         refreshTools,
+        restore
+          ? (message) => {
+              const reopened = restore(message);
+              if (reopened) showSearch(reopened, 'key-account');
+            }
+          : undefined,
       );
     };
     showSearch(parent);

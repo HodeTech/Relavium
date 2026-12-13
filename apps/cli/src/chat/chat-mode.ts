@@ -505,7 +505,10 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
   const base = advertiseFor(mode, deps.governed, canAsk || (unattended && mode === 'auto'));
   const advertise =
     mode === 'auto' || deps.automaticDelivery === true
-      ? (id: string) => !reviewedWeb(id) && (base?.(id) ?? true)
+      ? (id: string) =>
+          (!reviewedWeb(id) ||
+            (id === 'web_search' && canAsk && deps.automaticDelivery !== true)) &&
+          (base?.(id) ?? true)
       : base;
   const confirm = confirmFor(mode, deps);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
@@ -1072,7 +1075,12 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
     // The acceptance is read on every decision (ADR-0174 §3): a withdrawal, here or in another process, narrows the very next call of a running
     // turn, and an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
-    if (reviewedWeb(request.toolId) && (builtMode === 'auto' || deps.automaticDelivery === true))
+    if (
+      reviewedWeb(request.toolId) &&
+      (deps.automaticDelivery === true ||
+        (builtMode === 'auto' &&
+          (request.toolId !== 'web_search' || !live?.privateReview || deps.canAsk === false)))
+    )
       return {
         outcome: 'reject',
         denialClass: 'mode',

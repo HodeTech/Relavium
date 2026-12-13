@@ -189,6 +189,15 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
                 ...(member?.scope === 'chat' ? { ask: () => member.apply('ask') } : {}),
               }
             : undefined,
+          (message) => {
+            const opened = openPermissionsPopup(request);
+            if (!opened.opened) {
+              port.announce(message);
+              return undefined;
+            }
+            opened.context.notifyHost(message);
+            return opened.context;
+          },
         );
         return;
       }

@@ -194,6 +194,7 @@ export function createOperatorSettingsPort(
                   ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
                 },
                 catalogOptions?.network,
+                catalogOptions?.mcpPrompts,
               );
             },
           }
