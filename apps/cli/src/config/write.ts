@@ -222,13 +222,21 @@ export class McpRegistrationCredentialFieldsError extends CliError {
 export class McpRegistrationRestrictedError extends ConfigError {
   readonly attachmentDisposition: 'suspended' | 'withdrawn';
 
-  constructor(target: string, attachmentDisposition: 'suspended' | 'withdrawn', cause: unknown) {
+  readonly autoWithdrawn: boolean;
+
+  constructor(
+    target: string,
+    attachmentDisposition: 'suspended' | 'withdrawn',
+    cause: unknown,
+    autoWithdrawn = false,
+  ) {
     super(
       target,
       'Registration save failed after MCP authority was ' + attachmentDisposition + '.',
       { cause },
     );
     this.attachmentDisposition = attachmentDisposition;
+    this.autoWithdrawn = autoWithdrawn;
   }
 }
 
@@ -955,8 +963,11 @@ export function prepareMcpRegistration(
         };
         admit();
         let withdrawn = false;
-        const prior =
-          previous === undefined ? undefined : operatorMcpRegistrationVersion(home, previous);
+        let autoWithdrawn = false;
+        // A manual removal can leave approvals even with no previous TOML
+        // row. The generation marker belongs to the name in either case.
+        const tracked = previous ?? (affected.length ? candidate : undefined);
+        const prior = tracked && operatorMcpRegistrationVersion(home, tracked);
         try {
           return writeFileAtomic(
             verified.path,
@@ -973,6 +984,7 @@ export function prepareMcpRegistration(
               } else if (withdrawsAuto) {
                 withdrawOperatorRegistrationAttachments(home, name, admit, 'auto');
               }
+              autoWithdrawn = withdrawsAuto;
               admit();
             },
             verifyPreferenceStage,
@@ -980,14 +992,15 @@ export function prepareMcpRegistration(
           );
         } catch (error) {
           if (
-            prior !== undefined &&
-            previous !== undefined &&
-            operatorMcpRegistrationVersion(home, previous) !== prior
+            withdrawn ||
+            autoWithdrawn ||
+            (tracked && operatorMcpRegistrationVersion(home, tracked) !== prior)
           )
             throw new McpRegistrationRestrictedError(
               target,
               withdrawn ? 'withdrawn' : 'suspended',
               error,
+              autoWithdrawn,
             );
           throw error;
         }

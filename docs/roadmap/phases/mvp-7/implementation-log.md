@@ -1453,3 +1453,21 @@ This isolated measurement excludes physical terminal output. It does
 not replace the paired integrated qualification.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,551 passed and 83 skipped.
+
+### Tenth management review at `098419170`
+
+Both reviewers independently reproduced the same partial-save case.
+After a manual removal, adding the same name can withdraw a saved
+Auto decision before the config publication loses a race. Track the
+registration generation on this path even without a previous TOML row.
+Report the restriction and any completed Auto withdrawal in both
+interfaces. The popup refreshes after this outcome.
+
+The policy sitting passed 305 checks across 16 suites. With a competing
+edit after withdrawal the new test failed on add and passed on disable
+and remove before the correction. All three then reported the durable
+change and preserved the competing edit. The focused suites passed all
+69 tests.
+Lint rejected the asymmetric exception matcher. Inspect the caught value as
+`unknown` instead. All 28 validation tasks and seven builds then passed.
+The CLI reported 33,554 passed and 83 skipped.

@@ -682,6 +682,40 @@ describe.skipIf(process.platform === 'win32')(
         expect(current?.read()).toEqual(rotated ? [lookup] : []);
       },
     );
+    it.each(['add', 'disable', 'remove'] as const)(
+      'reports the durable restriction when %s loses a late config race',
+      (action) => {
+        grant();
+        const file = join(home, '.relavium', 'config.toml');
+        if (action === 'add') writeFileSync(file, '');
+        const draft = prepareMcpRegistration(
+          context,
+          action === 'add' ? { action, registration } : { action, name: 'team' },
+        );
+        const competing = '# another operator saved during publication\n';
+        let written = false;
+        const change = () =>
+          draft.publish(() => {
+            if (!written && networkAutoPermission(context, 'team', 'project').state === 'off') {
+              written = true;
+              writeFileSync(file, competing);
+            }
+          });
+        let failure: unknown;
+        try {
+          change();
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).toMatchObject({
+          attachmentDisposition: action === 'remove' ? 'withdrawn' : 'suspended',
+          autoWithdrawn: true,
+        });
+        expect(written).toBe(true);
+        expect(readFileSync(file, 'utf8')).toBe(competing);
+        expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+      },
+    );
     it('compares a registration preview with the current Auto decision', () => {
       const { prepare, read } = grant();
       const preview = prepareMcpRegistrationReview(context, {

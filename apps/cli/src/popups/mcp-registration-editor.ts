@@ -594,9 +594,11 @@ export function openMcpRegistrationEditor(
         } catch (error) {
           if (error instanceof McpRegistrationRestrictedError) {
             context.close(
-              'Registration save failed after MCP authority was ' +
-                error.attachmentDisposition +
-                '. Review current authority.',
+              error.autoWithdrawn
+                ? 'Save failed. Auto withdrawn. Tools ' + error.attachmentDisposition + '.'
+                : 'Registration save failed after MCP authority was ' +
+                    error.attachmentDisposition +
+                    '. Review current authority.',
             );
             refresh(change.namespace);
             return;

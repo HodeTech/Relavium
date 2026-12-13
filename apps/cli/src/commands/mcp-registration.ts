@@ -416,8 +416,11 @@ export function mcpRegistrationCommand(
             outcome: 'failed',
             reason: 'mcp_authority_restricted',
             attachmentDisposition: error.attachmentDisposition,
+            ...(error.autoWithdrawn ? { autoWithdrawn: true } : {}),
           },
-          `Registration save failed after MCP authority was ${error.attachmentDisposition}. Reload to review it.`,
+          `Registration save failed after MCP authority was ${error.attachmentDisposition}.` +
+            (error.autoWithdrawn ? ' Dependent Auto permissions were withdrawn.' : '') +
+            ' Reload to review it.',
           EXIT_CODES.workflowFailed,
         );
       if (error instanceof ConfigRevisionChangedError)
