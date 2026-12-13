@@ -10,6 +10,7 @@ export type ToolErrorCode =
   | 'invalid_args' // the effective argument set failed the tool's validator or the secret-taint check
   | 'capability_unavailable' // the required ToolHost capability was not injected (a host/config gap)
   | 'effect_conflict' // another attempt already holds this effect's journal identity (ADR-0080) — a refusal
+  | 'effect_uncertain' // a reviewed network write started and its outcome could not be established
   | 'effect_unrecorded' // the effect LANDED and its journal record could not be completed (ADR-0080 §7)
   | 'execution_failed' // the host capability threw a non-cancel error
   | 'timed_out' // a model's command ran past the session's time limit and was stopped (ADR-0174 §3.6)

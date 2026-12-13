@@ -37,6 +37,7 @@ import {
 } from './bounding.js';
 import {
   ToolEffectNeedsAttentionError,
+  ToolNetworkOutcomeUnknownError,
   ToolUnavailableError,
   ToolEffectConflictError,
   ToolArgsInvalidError,
@@ -718,6 +719,9 @@ async function dispatch(
       }
       if (replayed === NOT_REPLAYED) {
         try {
+          // An asynchronous prepare may return a fresh claim after cancellation.
+          // Release it through the same non-dispatch path as a withdrawn grant.
+          throwIfAborted(ctx, def.id);
           ctx.beforeDispatch?.(def.id, target);
           if (def.source === 'mcp' || def.policy.os === true || def.policy.egress !== undefined)
             ctx.noteExposure?.();
@@ -892,6 +896,13 @@ async function dispatch(
         });
       throw new ToolCancelledError(def.id, cause);
     }
+    if (
+      network !== undefined &&
+      tier !== undefined &&
+      dispatchStarted &&
+      !(cause instanceof ToolEffectNeedsAttentionError)
+    )
+      throw new ToolNetworkOutcomeUnknownError(def.id);
     // ADR-0174 §3.6: a model's command that was stopped or could not start is the one failure after effect admission that stays
     // itself, so the model is told what happened. The journal row was settled above; it is never retried or replayed.
     if (cause instanceof ToolCommandStoppedError && isModelCommand(def) && !replayHit) throw cause;

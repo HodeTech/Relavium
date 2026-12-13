@@ -223,6 +223,24 @@ export class ToolEffectNeedsAttentionError extends ToolDispatchError {
   }
 }
 
+/** A reviewed write started. Its receipt cannot establish whether the remote action took effect. */
+export class ToolNetworkOutcomeUnknownError extends ToolDispatchError {
+  readonly code = 'effect_uncertain';
+  readonly runErrorCode: ErrorCode = 'effect_needs_attention';
+  readonly retryable = false;
+
+  constructor(toolId: ToolId) {
+    super(
+      'The network request may have taken effect. Check the target before repeating it.',
+      toolId,
+      undefined,
+      false,
+    );
+    this.name = 'ToolNetworkOutcomeUnknownError';
+    markEffectAttentionError(this);
+  }
+}
+
 export class ToolExecutionError extends ToolDispatchError {
   readonly code = 'execution_failed';
   readonly runErrorCode: ErrorCode = 'tool_failed';

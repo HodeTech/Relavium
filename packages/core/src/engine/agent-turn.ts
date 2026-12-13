@@ -288,8 +288,9 @@ export interface AgentTurnParams {
   /** LLM-visible tool defs for the request (already normalized + narrowed to the node's grant). */
   readonly tools?: readonly LlmToolDef[];
   /** Recheck host-owned visibility for provider requests made after the first tool round. */
-  readonly networkRecipientsCurrent?: () => boolean;
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
+  /** Required before handing off a Web call or its result, including rejected calls. */
+  readonly networkRecipientsCurrent?: () => boolean;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /** The ordered fallback plan (primary + fallbacks), providers already resolved to instances. */
   readonly planEntries: readonly FallbackPlanEntry[];
@@ -578,6 +579,7 @@ function codeForToolError(err: ToolDispatchError): { code: ErrorCode; retryable:
     // because they describe opposite facts — nothing happened (another attempt owns the identity) vs
     // something happened and the record is wrong — which matters to a surface choosing what to say, not to
     // the retry decision here.
+    case 'effect_uncertain':
     case 'effect_unrecorded':
     case 'effect_conflict':
       // ADR-0080 §7: another attempt already holds this effect's identity. A refusal, not a fault — and
@@ -1089,6 +1091,8 @@ function throwMappedChainError(
       usage.overflow = { error: mapped, entry };
     throw mapped;
   }
+  if (usage.withheldNetwork !== undefined)
+    throw new AgentTurnError('tool_denied', usage.withheldNetwork, false);
   const code = codeForLlmError(error);
   const privateRequest =
     params.privateContext === true ||
@@ -1501,7 +1505,11 @@ function toolFailureMessage(
   throw new AgentTurnError(
     code,
     params.networkRecipientsCurrent !== undefined && isChatWebTool(toolId)
-      ? 'The network request failed. Check permissions before trying again.'
+      ? code === 'effect_needs_attention'
+        ? 'The network request may have taken effect. Check the target before repeating it.'
+        : code === 'tool_denied'
+          ? 'Network request denied. Review permissions and /models before continuing.'
+          : 'The network request failed. Check permissions before trying again.'
       : isPrivateContextTool(toolId)
         ? isNotesTool(toolId)
           ? 'The Notes tool request failed.'
@@ -2468,6 +2476,7 @@ interface TurnUsageAccumulator {
   attemptFailure?: { readonly error: unknown };
   /** Exact escape from this turn's current pre-attempt budget/money boundary. */
   preAttemptFailure?: { readonly error: unknown };
+  withheldNetwork?: string;
   /** Exact failed official provider attempt, independent of earlier engagement in this turn. */
   overflowAttempt?: {
     readonly error: LlmError;
@@ -2905,16 +2914,30 @@ async function driveAgentTurn(
                 );
               }
             }
-            if (params.networkRecipientsCurrent?.() === false)
-              throw new LlmProviderError(
-                makeLlmError({
-                  provider: primary.provider.id,
-                  kind: 'bad_request',
-                  code: 'network_recipient_changed',
-                  message:
-                    'Network results withheld because a model destination changed. Review /models before continuing.',
-                }),
-              );
+            if (params.networkRecipientsCurrent !== undefined) {
+              const calls = new Set<string>();
+              let completed = false;
+              for (const { content } of request.messages) {
+                for (const part of content) {
+                  if (part.type === 'tool_call' && isChatWebTool(part.name)) calls.add(part.id);
+                  if (part.type === 'tool_result' && calls.has(part.toolCallId) && !part.isError)
+                    completed = true;
+                }
+              }
+              if (calls.size !== 0 && !params.networkRecipientsCurrent()) {
+                usage.withheldNetwork = completed
+                  ? 'Network request completed. Results withheld because a model destination changed. Check the target and /models before continuing. Do not repeat the request.'
+                  : 'Network request details withheld because a model destination changed. Review /models before continuing.';
+                throw new LlmProviderError(
+                  makeLlmError({
+                    provider: primary.provider.id,
+                    kind: 'bad_request',
+                    code: 'network_recipient_changed',
+                    message: usage.withheldNetwork,
+                  }),
+                );
+              }
+            }
             if (request.tools === undefined) return true;
             const advertise = params.captureToolAdvertisement?.();
             return advertise === undefined || request.tools.every(({ name }) => advertise(name));
