@@ -386,3 +386,42 @@ the same number of blocked keyring probes per launch.
 
 This is a first-frame comparison. It excludes time to effective keyboard
 input and does not qualify the integrated Home with a populated profile.
+
+### Row 13b third review and corrections
+
+At `0ecaf56b0`, three new reviewers exercised recovery, conditional
+delivery, approval and confidentiality. Nine session and input cases
+failed before correction. Both new status checks also failed. After
+correction all 21 focused cases passed, followed by 1,182 cases across
+11 related suites and all 20 lint and type checks.
+
+- A transport abort while the caller is live leaves a dispatched POST
+  uncertain. Keep the journal outcome and require inspection. After a
+  completed call, authentication and content failures preserve their own
+  classification and warn about repeated effects. Delivery checks apply
+  to each new attempt. A binding change after a model received the
+  result cannot establish that delivery was prevented.
+- A blocked disclosure or invalidation ends the turn. Withdrawing and
+  suspending access while a card waits each produced a single model
+  request and zero HTTP sends. The same held for a blocked query. An
+  ordinary refusal still allowed the model to continue.
+- Legacy repeats after a refused early Ctrl+Y restart the lockout.
+  Searching inside the destination keeps the method visible. The
+  approval legend identifies the one-call scope. Full inspection shows
+  the byte range of the displayed values and the next gap.
+- In two projection trials, seven text patterns at three widths (80,
+  100 and 120 columns) and three heights (24, 30 and 40 rows) gave 129
+  full-view frames per trial. Progress agreed with the inspection lock
+  on forward traversal from the top and reverse traversal following a
+  card. An earlier synthetic trial skipped the title and began on the
+  last page without showing any frame at the top, at only eight rows.
+  It reported the title gap even when the payload was inspected. This
+  is outside the supported terminal dimensions and entry sequence.
+- An offline lifecycle probe at the reviewed revision opened 100
+  approvals, 100 invalidations and 100 cancellations with a two-model
+  plan. No subscription or caller abort listener remained. The active
+  resource counts before and after matched. This probe covers the
+  review wrapper alone. It does not qualify idle Home memory.
+
+All 28 workspace checks and seven builds passed. The core suite passed
+6,524 cases with one skip and the CLI passed 33,368 with 83 skips.

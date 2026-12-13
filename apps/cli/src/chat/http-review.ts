@@ -41,6 +41,7 @@ function refuse(reason: string): never {
   throw new ToolDeniedByUserError('http_request', 'user_rejected', reason, {
     denialClass: 'mode',
     explanation: reason,
+    fatal: true,
   });
 }
 function unsafe(text: string): boolean {
@@ -231,7 +232,9 @@ export function authoredHttp(
         } finally {
           signal?.removeEventListener('abort', stop);
         }
-        return { outcome: 'reject', denialClass: 'mode', reason: revoked };
+        // A revoked policy ends the turn. A normal refusal by the person
+        // above remains a decision the model can act on.
+        return refuse(revoked);
       };
       const close = () => {
         unsubscribe?.();

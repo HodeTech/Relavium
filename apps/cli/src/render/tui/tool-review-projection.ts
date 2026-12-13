@@ -1006,6 +1006,49 @@ function fieldRangeBytes(field: ReviewField | undefined, start: number, end: num
   return field === undefined ? 0 : fieldByteOffset(field, end) - fieldByteOffset(field, start);
 }
 
+/** Coordinates in the reviewed text, including the target, in document order.
+ * The same bytes as the inspection lock count, regardless of soft wrapping,
+ * searches or how many pages were shown out of order. */
+export function networkReviewProgress(
+  document: ReviewDocument,
+  page: ReviewPage,
+  inspected: readonly SourceRange[],
+): string | undefined {
+  if (!document.network || !page.valid || page.visibleSource.length === 0) return undefined;
+  let total = 0;
+  const base = document.fields.map((field) => {
+    const offset = total;
+    total += fieldByteOffset(field, field.text.length);
+    return offset;
+  });
+  const span = ({ field, start, end }: SourceRange) => {
+    const source = document.fields[field];
+    const offset = base[field] ?? 0;
+    return {
+      start: offset + fieldRangeBytes(source, 0, start),
+      end: offset + fieldRangeBytes(source, 0, end),
+    };
+  };
+  const visible = page.visibleSource.map(span);
+  const ranges = inspected
+    .map(span)
+    .concat(visible)
+    .sort((a, b) => a.start - b.start);
+  let firstUnread = 0;
+  let until = total;
+  for (const range of ranges) {
+    if (range.start > firstUnread) {
+      until = range.start;
+      break;
+    }
+    firstUnread = Math.max(firstUnread, range.end);
+  }
+  const first = Math.min(...visible.map(({ start }) => start)) + 1;
+  const last = Math.max(...visible.map(({ end }) => end));
+  const remaining = firstUnread < total ? `Next unread ${firstUnread + 1}-${until}` : 'All shown';
+  return `Review bytes ${first}-${last}/${total} · ${remaining}`;
+}
+
 type PreviewDiff = NonNullable<ToolPreview['diff']>;
 type PreviewDiffLine = PreviewDiff['lines'][number];
 function codePointBytes(cp: number): number {

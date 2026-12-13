@@ -430,7 +430,11 @@ const COMMAND_CONFIRM_ITEMS: readonly LegendItem[] = [
 function allowItems(input: CardKeyInput): readonly LegendItem[] {
   const command = input.command === true;
   const items: LegendItem[] = [
-    { keys: 'Ctrl+Y', verb: command ? 'Allow once' : 'Allow', role: 'ok' },
+    {
+      keys: 'Ctrl+Y',
+      verb: command || input.network === true ? 'Allow once' : 'Allow',
+      role: 'ok',
+    },
   ];
   if (input.cacheable)
     items.push({

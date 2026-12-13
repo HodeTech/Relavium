@@ -3,6 +3,7 @@ import { ToolDeniedByUserError } from '@relavium/core';
 import type { ProviderResolver } from '../engine/providers.js';
 import { scriptedProvider, scriptedResolver } from './test-support.js';
 import { authoredHttp, httpDisclosure } from './http-review.js';
+import { fullStatusRow } from '../render/tui/tool-review-screen.js';
 import { networkReviewDocument, projectReviewPage } from '../render/tui/tool-review-projection.js';
 import {
   acknowledgeToolReview,
@@ -139,6 +140,7 @@ describe('one reviewed HTTP request', () => {
     state = acknowledgeToolReview(state, card);
     expect(reviewInspected(state)).toBe(false);
     state = { ...state, screen: 'full' };
+    const progress = new Set<string>();
     let pages = 0;
     for (;;) {
       const page = toolReviewPage(state, cols, rows);
@@ -147,6 +149,18 @@ describe('one reviewed HTTP request', () => {
       expect(reduceToolReviewKey(state, 'y', { ctrl: true }, true, page, false, 0).kind).toBe(
         'none',
       );
+      const status = fullStatusRow({
+        page,
+        document: doc,
+        inspected: state.inspected,
+        revealed: false,
+        numeric: false,
+        columns: cols,
+      });
+      expect(status).toContain('Review bytes');
+      expect(status).toContain(page.next === undefined ? 'All shown' : 'Next unread');
+      expect(progress.has(status)).toBe(false);
+      progress.add(status);
       state = acknowledgeToolReview(state, page);
       if (page.next === undefined) {
         expect(reduceToolReviewKey(state, 'g', { ctrl: true }, true, page, false, 0).kind).toBe(

@@ -907,6 +907,16 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       expect(frame).toContain('2 models');
       expect(frame).toContain('8443');
       expect(frame).toContain('May change remote data');
+      expect(frame).toContain('Allow once');
+      const snap = f.store.getSnapshot();
+      const review = snap.review;
+      if (!review) throw new Error('Missing HTTP review');
+      const searchHit = reviewScreen(
+        { ...snap, review: { ...review, cursor: { line: 0, offset: 29 } } },
+        { cols: 80, rows: 24 },
+        false,
+      );
+      expect(searchHit.chrome?.header.join(' ')).toContain('POST');
       f.input.push(CTRL_N);
       await answer;
     });

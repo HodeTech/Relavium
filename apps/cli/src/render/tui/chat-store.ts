@@ -1393,10 +1393,17 @@ export function createChatStore(
       // RELEASED for the whole window before the next card can be answered (PR #99 security sitting H2: a slow auto-repeat
       // used to slip past the window that counted from the resolving key only). Not only a refused answer: a repeat that lands
       // on a frame not yet acknowledged is no answer either, and it must not let the window run out.
+      const affirmative = isAffirmativeReviewKey(review, input, key);
+      // A legacy terminal sends identical bytes for an early press and its
+      // repeats. Require a full quiet interval after a refused network grant,
+      // including when the frame was still being painted.
+      const legacyNetworkGrant =
+        review.document?.network === true && key.eventType === undefined && affirmative;
       if (
-        isAffirmativeReviewKey(review, input, key) &&
+        affirmative &&
         approvalGuard.lockoutMs > 0 &&
-        now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs
+        ((legacyNetworkGrant && action.kind !== 'approve') ||
+          now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs)
       )
         keyHistory.lastResolvedAt = now;
       // The question ends at the next key that is not its confirming Enter — typing, a held `Ctrl+G`, an early Enter, anything.
@@ -1473,6 +1480,7 @@ export function createChatStore(
             lastResolvedAt: keyHistory.lastResolvedAt,
           });
           if (refusal !== undefined) {
+            if (legacyNetworkGrant && approvalGuard.lockoutMs > 0) keyHistory.lastResolvedAt = now;
             refuse(refusal);
             break;
           }

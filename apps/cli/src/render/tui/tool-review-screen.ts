@@ -21,6 +21,8 @@ import {
 } from './tool-review-card.js';
 import {
   escapeReviewText,
+  networkReviewProgress,
+  type SourceRange,
   ROW_TOKENS_PER_COLUMN,
   type ReviewDocument,
   type ReviewPage,
@@ -154,6 +156,7 @@ export function fullWarnings(input: FullWarningInput): readonly string[] {
 }
 
 export interface FullStatusInput {
+  readonly inspected?: readonly SourceRange[];
   readonly page: ReviewPage | undefined;
   readonly document: ReviewDocument | undefined;
   readonly revealed: boolean;
@@ -182,7 +185,14 @@ function changesPhrase(
 export function fullStatusRow(input: FullStatusInput): string {
   const width = usableColumns(input.columns);
   const page = input.page;
-  const percent = page === undefined ? undefined : `${positionPercent(page.position)}%`;
+  const progress =
+    page && input.document && networkReviewProgress(input.document, page, input.inspected ?? []);
+  const percent =
+    page === undefined
+      ? undefined
+      : progress && displayWidth(progress) + 4 <= width
+        ? progress
+        : `${positionPercent(page.position)}%`;
   const off =
     page === undefined || (input.document?.changedLines ?? 0) === 0
       ? undefined

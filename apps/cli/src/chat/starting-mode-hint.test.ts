@@ -393,7 +393,7 @@ describe('the first chat in ask says how Relavium asks, in three lines and nothi
     for (const chord of ['[Ctrl+Y]', '[Ctrl+G]', '[Ctrl+N]'])
       expect(card, `${chord} is on the real card`).toContain(chord);
     expect(answers).toBe(
-      '[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat, [Ctrl+N] denies it.',
+      '[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat where offered, [Ctrl+N] denies it.',
     );
     // Allow, Allow all … this session, Deny: the order and the meaning of the card's own first keys
     expect(card).toMatch(

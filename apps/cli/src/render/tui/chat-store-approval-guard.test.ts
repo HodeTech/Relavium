@@ -181,6 +181,41 @@ describe('the real defaults', () => {
     },
   );
 
+  it.each([false, true])(
+    'blocks an untagged repeat after an early network answer (painted %s)',
+    async (painted) => {
+      const r = rig();
+      const pending = r.store.requestApproval(
+        { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+        false,
+        undefined,
+        {
+          callId: 'early',
+          preview: SMALL,
+          privateReview: {
+            kind: 'operation',
+            target: 'POST docs.example:443',
+            fields: [{ name: 'Body', value: '"save"' }],
+          },
+        },
+      );
+      if (painted) {
+        r.show();
+        r.show();
+      }
+      for (const time of [100, 800, 1500, 2200, 2900]) {
+        at(time);
+        r.chord('y');
+        expect(r.pending()).toBe(true);
+        r.show();
+        r.show();
+      }
+      at(6000);
+      r.chord('y');
+      expect(await pending).toMatchObject({ outcome: 'approve', scope: 'once' });
+    },
+  );
+
   it('never treats a reported repeat of an early chord as a fresh approval', async () => {
     const r = rig();
     r.open('one');

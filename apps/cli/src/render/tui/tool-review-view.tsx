@@ -576,7 +576,8 @@ function buildFullChrome(
   const cacheable = reviewOffersAlways(review, page, snapshot.approval?.cacheable === true);
   // Keep the full destination, port, effect and model count above every
   // later page. Project them through the same escaping as the body.
-  const networkTitle = document?.network === true && review.cursor.line > 0;
+  const networkTitle =
+    document?.network === true && (review.cursor.line > 0 || review.cursor.offset > 0);
   const targetRows = networkTitle ? (toolReviewTarget(review, columns, undefined)?.rows ?? []) : [];
   const chrome = fullChrome({
     kind: review.kind,
@@ -1241,6 +1242,7 @@ function ReviewScreen({
         {withGlyphForm(plain, () =>
           fullStatusRow({
             page,
+            inspected: review.inspected,
             document,
             revealed: review.reveal,
             numeric: review.numeric,

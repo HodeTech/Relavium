@@ -183,7 +183,10 @@ const callWithArgs = (id: string, name: string, args: unknown): StreamChunk[] =>
 ];
 
 /** A resolver whose provider records each request's advertised `tools` — for the advertise-filter assertion. */
-function capturingResolver(scripts: StreamChunk[][]): {
+function capturingResolver(
+  scripts: StreamChunk[][],
+  onRequest?: (count: number) => void,
+): {
   providers: ProviderResolver;
   requests: LlmRequest[];
 } {
@@ -197,6 +200,7 @@ function capturingResolver(scripts: StreamChunk[][]): {
     },
     stream: (req) => {
       requests.push(req);
+      onRequest?.(requests.length);
       const chunks = scripts[call++] ?? [];
       return (async function* () {
         await Promise.resolve();
@@ -3689,6 +3693,11 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     'prepared',
     'abort',
     'failure',
+    'transport-abort',
+    'blocked',
+    'auth',
+    'content_filter',
+    'late-change',
     'sent',
   ] as const)(
     'reviews authored HTTP privately and rechecks the live authority (%s)',
@@ -3701,18 +3710,41 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         true,
       );
       const { startingMode } = runtime.forBuild(cwd);
-      const url = 'https://api.example:9443/guide?q=request-canary';
-      const { providers, requests } = capturingResolver([
-        callWithArgs('request', 'http_request', {
-          url,
-          ...(action === 'get-recipient'
-            ? {}
-            : { method: 'POST', headers: { Accept: 'text/plain' }, body: 'body-canary' }),
-        }),
-        textTurn('done'),
-      ]);
-      const sends: unknown[] = [];
+      const url =
+        action === 'blocked'
+          ? 'https://api.example/guide?token=request-canary'
+          : 'https://api.example:9443/guide?q=request-canary';
+      const modelFailure =
+        action === 'auth' || action === 'late-change' || action === 'content_filter';
+      const uncertain = action === 'failure' || action === 'transport-abort';
       let current = true;
+      const { providers, requests } = capturingResolver(
+        [
+          callWithArgs('request', 'http_request', {
+            url,
+            ...(action === 'get-recipient'
+              ? {}
+              : { method: 'POST', headers: { Accept: 'text/plain' }, body: 'body-canary' }),
+          }),
+          modelFailure
+            ? [
+                {
+                  type: 'error',
+                  error: {
+                    kind: action === 'content_filter' ? 'content_filter' : 'auth',
+                    retryable: false,
+                    provider: 'anthropic',
+                    message: 'synthetic',
+                  },
+                },
+              ]
+            : textTurn('done'),
+        ],
+        (count) => {
+          if (count === 2 && action === 'late-change') current = false;
+        },
+      );
+      const sends: unknown[] = [];
       const built = await buildChatSession({
         cwd,
         instructions: noInstructions,
@@ -3738,6 +3770,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
             fetch: (request) => {
               sends.push(request);
               if (action === 'failure') throw new Error('request-canary');
+              if (action === 'transport-abort') throw new DOMException('Stopped', 'AbortError');
               if (action === 'sent') current = false;
               return Promise.resolve({ status: 200, headers: {}, body: 'response-canary' });
             },
@@ -3769,6 +3802,12 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
       built.session.start();
       const turn = built.session.sendMessage('check the guide');
       try {
+        if (action === 'blocked') {
+          await turn;
+          expect(store.getSnapshot().approval).toBeUndefined();
+          expect(sends).toHaveLength(0);
+          return;
+        }
         await vi.waitFor(
           () => expect(store.getSnapshot().approval?.request.toolId).toBe('http_request'),
           { timeout: 4000 },
@@ -3810,18 +3849,13 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         );
         await turn;
         expect(sends).toHaveLength(
-          action === 'approve' || action === 'sent' || action === 'failure' ? 1 : 0,
+          action === 'approve' || action === 'sent' || uncertain || modelFailure ? 1 : 0,
         );
         if (action === 'prepared' || action === 'abort') expect(discarded).toBe(1);
-        if (
-          action === 'sent' ||
-          action === 'recipient' ||
-          action === 'get-recipient' ||
-          action === 'failure'
-        )
+        if (action === 'sent' || action === 'recipient' || action === 'get-recipient' || uncertain)
           expect(requests).toHaveLength(1);
         expect(store.getSnapshot().review).toBeUndefined();
-        if (action === 'approve') {
+        if (action === 'approve' || modelFailure) {
           expect(sends[0]).toMatchObject({
             method: 'POST',
             url,
@@ -3829,7 +3863,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
             headers: { Accept: 'text/plain' },
           });
           expect(JSON.stringify(requests.at(-1)?.messages)).toContain('response-canary');
-        } else if (action === 'abort' || action === 'suspend' || action === 'failure')
+        } else if (action === 'abort' || action === 'suspend' || uncertain)
           expect(built.wiredTools).toContain('http_request');
         else if (action !== 'decline') expect(built.wiredTools).not.toContain('http_request');
       } finally {
@@ -3837,7 +3871,31 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         const events = await built.recordedEvents;
         rmSync(cwd, { recursive: true, force: true });
         const ended = events.find((e) => e.type === 'session:turn_completed');
-        if (action === 'failure') expect(ended?.error?.code).toBe('effect_needs_attention');
+        if (uncertain) expect(ended?.error?.code).toBe('effect_needs_attention');
+        if (modelFailure) {
+          expect(requests).toHaveLength(2);
+          expect(ended?.error?.code).toBe(
+            action === 'content_filter' ? 'content_filter' : 'provider_auth',
+          );
+          const hint = errorRecoveryHint(ended?.error?.code, ended?.error?.message, {
+            toolsRan: true,
+          });
+          expect(hint).toContain('Check the target');
+          expect(hint).not.toContain('resend');
+        }
+        if (
+          action === 'withdraw' ||
+          action === 'suspend' ||
+          action === 'blocked' ||
+          action === 'prepared'
+        ) {
+          expect(requests).toHaveLength(1);
+          expect(ended?.error?.code).toBe('tool_denied');
+        }
+        if (action === 'decline') {
+          expect(requests).toHaveLength(2);
+          expect(ended?.error).toBeUndefined();
+        }
         if (action === 'sent') {
           expect(ended?.error?.message).toContain('Results withheld');
           expect(ended?.interruption).toEqual({ reason: 'failed', code: 'validation' });
@@ -3845,9 +3903,10 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
             'Do not repeat',
           );
         }
-        if (action === 'get-recipient')
-          expect(ended?.error?.message).toContain('request details withheld');
-        if (action === 'recipient') expect(ended?.error?.message).toContain('/models');
+        if (action === 'recipient' || action === 'get-recipient') {
+          expect(ended?.error?.code).toBe('tool_denied');
+          expect(ended?.error?.message).toContain('/models');
+        }
         expect(JSON.stringify(events)).not.toContain('canary');
       }
     },

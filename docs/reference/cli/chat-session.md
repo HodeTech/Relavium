@@ -1054,6 +1054,10 @@ the whole request when the card shortens it. Allow once becomes available
 after every field of the request has been drawn. A space on the
 boundary of two screen rows appears as `<SP>` on the next row.
 Consecutive spaces carry their exact count, such as `<SP:3>` for three.
+The full view numbers the bytes of the displayed values and identifies
+the first unread range, including after a jump or search. The destination
+remains visible. If an early Ctrl+Y is refused, release the keys and
+wait two seconds before trying again on a terminal without key events.
 Losing access closes the pending card. Restoring access requires a
 new review. No decision is reusable. The
 [registry](../shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)
@@ -1066,6 +1070,9 @@ data and a body on GET. Permit one each of `Accept`, `Accept-Language`,
 `Content-Type`, `If-Modified-Since` and `If-None-Match` with printable
 ASCII values up to 1,024 characters. The generic workflow HTTP schema
 and the existing connection checks remain in force.
+
+If a model fails after a tool call, check the target before continuing.
+A completed write can persist even when the model could not answer.
 
 ## Tool availability
 

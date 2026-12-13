@@ -276,6 +276,15 @@ export function errorRecoveryHint(
     return 'Review open receipts with /cost --receipts.';
   if (hasUnconfirmedProviderOutcome(code, message))
     return 'The provider may have processed the request. Check its request history if available before sending again.';
+  if (context?.toolsRan) {
+    const check =
+      'Check the target before continuing. Repeating the request could repeat an action.';
+    if (code === 'provider_auth')
+      return 'Check the provider key in /providers on the Home or unlock the OS keychain. ' + check;
+    if (code === 'content_filter') return 'The provider blocked the content. ' + check;
+    if (code === 'tool_failed' || code === 'internal')
+      return 'The turn stopped after a tool call. ' + check;
+  }
   switch (code) {
     case 'provider_rate_limit':
       if (message === 'The provider reported a credit or account usage limit.')
