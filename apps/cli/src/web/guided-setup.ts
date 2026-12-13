@@ -103,32 +103,36 @@ export function readGuidedSetup(
     )
       return permissionConflict();
   };
+  let autoUnknown = false;
   const withdrawals = () => {
     try {
       const decisions = guidedAutoDecisions(context, scope.key);
-      return decisions.map(({ name, version, revision }, i) => ({
-        id: i === 0 ? 'stop' : 'stop/' + i,
-        version,
-        label: exactMcpReviewValue(name),
-        lines: [
-          'Stop Search in Auto for ' + exactMcpReviewValue(name) + '?',
-          ...scopeLines,
-          'This only stops the saved Auto approval for this connection.',
-          'Existing requests may finish. Interactive approvals stay separate.',
-        ],
-        publish() {
-          withdrawNetworkAuto(context, name, 'project', version, () => {
-            assertProject();
-            const current = inspectMcpAttachment(context, name, 'project');
-            if (
-              current?.state !== 'approved' ||
-              current.token !== revision ||
-              current.payload.networkPurpose !== 'guided-search'
-            )
-              return permissionConflict();
-          });
-        },
-      }));
+      autoUnknown = decisions.includes(null);
+      return decisions
+        .filter((decision) => decision !== null)
+        .map(({ name, version, revision }, i) => ({
+          id: i === 0 ? 'stop' : 'stop/' + i,
+          version,
+          label: exactMcpReviewValue(name),
+          lines: [
+            'Stop Search in Auto for ' + exactMcpReviewValue(name) + '?',
+            ...scopeLines,
+            'This only stops the saved Auto approval for this connection.',
+            'Existing requests may finish. Interactive approvals stay separate.',
+          ],
+          publish() {
+            withdrawNetworkAuto(context, name, 'project', version, () => {
+              assertProject();
+              const current = inspectMcpAttachment(context, name, 'project');
+              if (
+                current?.state !== 'approved' ||
+                current.token !== revision ||
+                current.payload.networkPurpose !== 'guided-search'
+              )
+                return permissionConflict();
+            });
+          },
+        }));
     } catch {
       return undefined;
     }
@@ -142,20 +146,32 @@ export function readGuidedSetup(
             ...scopeLines,
             'Block new searches here in all modes. Already sent requests may finish.',
             'Keep saved connections, keys and independent MCP tools. Page access stays separate.',
-            ...(off.previousAuto && off.previousAuto !== 'off'
+            ...(off.previousAuto === 'unavailable'
               ? [
-                  'The MCP Auto decision stays saved but cannot run through Search.',
-                  stops?.length
-                    ? 'Use Stop Search in Auto here to withdraw separately.'
-                    : 'Check saved MCP permissions separately.',
+                  'Auto status unknown. Any saved Auto permission stays stored. It cannot run through Search while off.',
                 ]
-              : []),
+              : off.previousAuto && off.previousAuto !== 'off'
+                ? [
+                    'The MCP Auto decision stays saved but cannot run through Search.',
+                    stops?.length
+                      ? 'Use Stop Search in Auto here to withdraw separately.'
+                      : 'Check saved MCP permissions separately.',
+                  ]
+                : []),
           ],
           publish() {
             off.publish(assertProject);
           },
         };
-  const base = { project, route, previous, offReview, stops, version: choice.version };
+  const base = {
+    project,
+    route,
+    previous,
+    offReview,
+    stops,
+    autoUnknown: autoUnknown || !stops,
+    version: choice.version,
+  };
   // A broken or unavailable profile must not prevent a restrictive project edit.
   try {
     return {
@@ -178,7 +194,6 @@ function guided(
   const { name, entry, selection, guided, blocked } = connection(context);
   const saved = entry?.source === 'operator' && !selection.namespace.startsWith('legacy/');
   const registration = entry && registrationSnapshot(context, entry);
-  const auto = saved && guided ? networkAutoPermission(context, name, 'project') : undefined;
   const check = () => {
     assertProject();
     const next = connection(context);
@@ -197,6 +212,7 @@ function guided(
   };
   try {
     if (blocked) return { ...local, reason: conflict };
+    const auto = saved && guided ? networkAutoPermission(context, name, 'project') : undefined;
     const profile = access?.profiles;
     if (
       !profile?.guidedSchema ||
@@ -419,6 +435,7 @@ export interface GuidedSetup {
   readonly manage?: { readonly namespace: string; readonly source: string } | undefined;
   readonly allowed?: boolean;
   readonly allowedVersion?: string | undefined;
+  readonly autoUnknown: boolean;
   readonly stops:
     | readonly (Review<void> & {
         readonly id: string;

@@ -80,26 +80,31 @@ export function guidedAutoDecisions(context: McpRegistrationContext, identity: s
     withLocalMcpAuthority(home, false, (store) => {
       const marker = mcpAttachmentAnchorReader(home);
       return store.guidedRegistrationNames().flatMap((name) => {
-        const subject = mcpAttachmentSubject(context, name, 'project', identity);
-        const decision = subject && inspectSubject(home, store, subject, marker);
-        if (
-          !decision ||
-          decision.state !== 'approved' ||
-          decision.payload.registrationName !== name ||
-          decision.payload.networkPurpose !== 'guided-search' ||
-          decision.payload.scope !== 'project' ||
-          decision.payload.registrationSource !== 'operator'
-        )
-          return [];
-        const auto = inspectPermission(
-          home,
-          autoSubject(permissionDigest.parse(decision.subject)),
-          store,
-          marker,
-        );
-        return auto.state === 'off'
-          ? []
-          : [{ name, revision: decision.token, version: auto.version }];
+        try {
+          const subject = mcpAttachmentSubject(context, name, 'project', identity);
+          const decision = subject && inspectSubject(home, store, subject, marker);
+          if (
+            !decision ||
+            decision.state !== 'approved' ||
+            decision.payload.registrationName !== name ||
+            decision.payload.networkPurpose !== 'guided-search' ||
+            decision.payload.scope !== 'project' ||
+            decision.payload.registrationSource !== 'operator'
+          )
+            return [];
+          const auto = inspectPermission(
+            home,
+            autoSubject(permissionDigest.parse(decision.subject)),
+            store,
+            marker,
+          );
+          return auto.state === 'off'
+            ? []
+            : [{ name, revision: decision.token, version: auto.version }];
+        } catch {
+          // A broken independent decision cannot hide a readable withdrawal.
+          return [null];
+        }
       });
     }) ?? []
   );

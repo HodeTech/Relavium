@@ -85,7 +85,10 @@ function routes(state: GuidedSetup, origin: PopupOrigin, manage: boolean): Popup
         label: 'Stop Search in Auto' + (state.stops && state.stops.length > 1 ? ' ' + (i + 1) : ''),
         detail: state.stops && state.stops.length > 1 ? label : undefined,
         tag: version === state.allowedVersion ? 'Approved' : 'Saved · inactive',
-      })) ?? [{ id: 'check-auto', label: 'Cannot read Auto permissions', detail: 'Check access' }]),
+      })) ?? []),
+      ...(state.autoUnknown
+        ? [{ id: 'check-auto', label: 'Cannot read Auto permissions', detail: 'Check access' }]
+        : []),
       ...(state.offReview ? [{ id: 'off', label: 'Turn off search', detail: 'This project' }] : []),
       ...(manage && state.manage
         ? [{ id: 'manage', label: 'Manage connection', detail: 'Saved · Exa MCP' }]

@@ -253,7 +253,9 @@ export function sameGuidedService(entry: LocalMcpRegistration): boolean {
   try {
     const url = new URL(registration.url);
     if (url.hostname.endsWith('.')) url.hostname = url.hostname.slice(0, -1);
-    return url.href === GUIDED_SEARCH_ENDPOINT;
+    // Match the validated transport's actual request target. URL.href can
+    // retain an empty query delimiter that pathname + search never sends.
+    return url.origin + url.pathname + url.search === GUIDED_SEARCH_ENDPOINT;
   } catch {
     return false;
   }

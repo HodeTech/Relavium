@@ -171,7 +171,17 @@ export function prepareSearchChoice(
   };
   const proposed = choice();
   const auto = autoRevision(context, proposed);
-  const priorAuto = autoRevision(context, previous.value);
+  // Withdrawal changes only the project slot. An unreadable independent
+  // approval must not prevent it, or lend authority to a new selection.
+  const readPriorAuto = () => {
+    try {
+      return autoRevision(context, previous.value);
+    } catch (error) {
+      if (next) throw error;
+      return { state: 'unavailable', version: 'unavailable' } as const;
+    }
+  };
+  const priorAuto = readPriorAuto();
   return Object.freeze({
     route: proposed?.route,
     previous: previous.value?.route,
@@ -188,7 +198,7 @@ export function prepareSearchChoice(
             fresh.home !== home ||
             JSON.stringify(choice()) !== JSON.stringify(proposed) ||
             autoRevision(context, proposed)?.version !== auto?.version ||
-            autoRevision(context, previous.value)?.version !== priorAuto?.version
+            readPriorAuto()?.version !== priorAuto?.version
           )
             return permissionConflict();
           return replacePermission(home, subject, expected, proposed, verify);

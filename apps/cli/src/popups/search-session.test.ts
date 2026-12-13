@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
@@ -10,6 +10,7 @@ import { loadChatConfig } from '../config/load.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import * as local from '../mcp/anchored-permission.js';
 import * as servers from '../engine/mcp-servers.js';
+import { autoSubject } from '../mcp/attachment-records.js';
 import { prepareNetworkAttachmentTarget } from '../mcp/attachment-target.js';
 import {
   approveMcpAttachment,
@@ -456,34 +457,36 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     read().stops?.[0]?.publish();
     expect(auto().state).toBe('off');
   });
-  it.each(['https://mcp.exa.ai:443/mcp', 'https://MCP.exa.ai/mcp'])(
-    'avoids a duplicate attachment at %s',
-    (target) => {
-      registration
-        .prepareMcpRegistrationReview(context, {
-          action: 'add',
-          name: 'team',
-          transport: 'http',
-          target,
-        })
-        .publish();
-      const [row] = readMcpRegistrations(context);
-      if (!row) throw new Error('missing row');
-      const general = prepareNetworkAttachmentTarget(
-        context,
-        row,
-        'project',
-        policy.profiles,
-        'tools',
-      );
-      if (!general) throw new Error('no target');
-      approveMcpAttachment(general, live, ['mcp_team_web_search_exa'], undefined, accept);
-      expect(read().reason).toContain('/mcp');
-      const conflict = read();
-      expect(conflict).not.toHaveProperty('save');
-      expect(conflict).not.toHaveProperty('checkTools');
-    },
-  );
+  const aliases = [
+    'https://mcp.exa.ai:443/mcp',
+    'https://MCP.exa.ai/mcp',
+    'https://mcp.exa.ai/mcp?',
+  ];
+  it.each(aliases)('avoids a duplicate attachment at %s', (target) => {
+    registration
+      .prepareMcpRegistrationReview(context, {
+        action: 'add',
+        name: 'team',
+        transport: 'http',
+        target,
+      })
+      .publish();
+    const [row] = readMcpRegistrations(context);
+    if (!row) throw new Error('missing row');
+    const general = prepareNetworkAttachmentTarget(
+      context,
+      row,
+      'project',
+      policy.profiles,
+      'tools',
+    );
+    if (!general) throw new Error('no target');
+    approveMcpAttachment(general, live, ['mcp_team_web_search_exa'], undefined, accept);
+    expect(read().reason).toContain('/mcp');
+    const conflict = read();
+    expect(conflict).not.toHaveProperty('save');
+    expect(conflict).not.toHaveProperty('checkTools');
+  });
   it('explains an early confirmation and leaves the connection unsaved', async () => {
     const ui = await open();
     try {
@@ -589,14 +592,14 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
-  const setupAuto = async () => {
+  const setupAuto = async (registrationName = name) => {
     read().save?.().publish();
     const signal = new AbortController().signal;
     const check = await read().checkTools?.();
     if (!check) throw new Error('no check');
     await (await check.discover(signal)).publish(signal);
     read().auto?.().publish();
-    expect(auto().state).toBe('approved');
+    expect(networkAutoPermission(context, registrationName, 'project').state).toBe('approved');
   };
   it.each(['standalone-chat', 'home-chat', 'home'] as const)(
     'preserves both withdrawal actions after a failed refresh from %s',
@@ -629,27 +632,30 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
-  it('keeps the conflicting tool withdrawable but inactive in MCP management', async () => {
-    await setupAuto();
-    registration
-      .prepareMcpRegistrationReview(context, {
-        action: 'add',
-        name: 'second',
-        transport: 'http',
-        target: 'https://mcp.exa.ai:443/mcp',
-      })
-      .publish();
-    const view = await readMcpManagementView(context, {}, policy);
-    const item = view.registrations.find((row) => row.namespace === name);
-    expect(item?.attachments[0]).toMatchObject({
-      state: 'review_required',
-      activeToolIds: [],
-      auto: { state: 'review_required' },
-    });
-    expect(read().selected).toBe(false);
-    read().stops?.[0]?.publish();
-    expect(auto().state).toBe('off');
-  });
+  it.each(aliases)(
+    'keeps the conflicting tool withdrawable but inactive in MCP management at %s',
+    async (target) => {
+      await setupAuto();
+      registration
+        .prepareMcpRegistrationReview(context, {
+          action: 'add',
+          name: 'second',
+          transport: 'http',
+          target,
+        })
+        .publish();
+      const view = await readMcpManagementView(context, {}, policy);
+      const item = view.registrations.find((row) => row.namespace === name);
+      expect(item?.attachments[0]).toMatchObject({
+        state: 'review_required',
+        activeToolIds: [],
+        auto: { state: 'review_required' },
+      });
+      expect(read().selected).toBe(false);
+      read().stops?.[0]?.publish();
+      expect(auto().state).toBe('off');
+    },
+  );
   it('names global registration effects here and counts other projects without disclosing paths', async () => {
     await setupAuto();
     const away = join(context.home, 'private-other-project');
@@ -674,6 +680,71 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     expect(() => save.publish()).toThrow();
     expect(auto().state).toBe('approved');
     expect(readMcpRegistrations(context)).toEqual([]);
+  });
+  it('lets a project switch off with an unreadable Auto marker but rechecks a repaired marker', async () => {
+    await setupAuto();
+    const selected = projectSearch(context).value;
+    if (selected?.route !== 'exa-mcp') throw new Error('missing choice');
+    const marker = join(
+      context.home,
+      '.relavium',
+      'mcp-attachment-anchors-v1',
+      autoSubject(selected.subject).subject,
+    );
+    const initial = readFileSync(marker);
+    writeFileSync(marker, 'damaged');
+    const stale = read().offReview;
+    if (!stale) throw new Error('no withdrawal');
+    writeFileSync(marker, initial);
+    expect(() => stale.publish()).toThrow();
+    expect(read().selected).toBe(true);
+    writeFileSync(marker, 'damaged');
+    const ui = await open();
+    try {
+      expect(ui.screen('inline')).toContain('Cannot read Auto permissions');
+      ui.choose('off');
+      await ui.until('Turn off search');
+      expect(ui.screen('alt')).toContain('Auto status unknown');
+      ui.confirm();
+      await ui.until('Project');
+      expect(projectSearch(context).state).toBe('off');
+      expect(readFileSync(marker, 'utf8')).toBe('damaged');
+      writeFileSync(marker, initial);
+      expect(auto().state).toBe('approved');
+      expect(read().selected).toBe(false);
+    } finally {
+      ui.host.dispose();
+    }
+  });
+  it('keeps other withdrawals visible when only one independent Auto marker is unreadable', async () => {
+    await setupAuto();
+    const selected = projectSearch(context).value;
+    if (selected?.route !== 'exa-mcp') throw new Error('missing choice');
+    writeFileSync(join(context.home, '.relavium', 'config.toml'), '');
+    registration
+      .prepareMcpRegistrationReview(context, {
+        action: 'add',
+        name: 'other',
+        transport: 'http',
+        target: 'https://mcp.exa.ai/mcp',
+      })
+      .publish();
+    await setupAuto('other');
+    expect(read().stops).toHaveLength(2);
+    writeFileSync(
+      join(
+        context.home,
+        '.relavium',
+        'mcp-attachment-anchors-v1',
+        autoSubject(selected.subject).subject,
+      ),
+      'damaged',
+    );
+    const next = read();
+    expect(next.autoUnknown).toBe(true);
+    expect(next.stops).toHaveLength(1);
+    next.stops?.[0]?.publish();
+    expect(networkAutoPermission(context, 'other', 'project').state).toBe('off');
   });
   it('rejects a changed project choice before the second listing', async () => {
     const first = read();
