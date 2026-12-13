@@ -1502,20 +1502,32 @@ function toolFailureMessage(
   if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
     // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
     // free-form error message; every other recoverable failure keeps its own reason-only message.
-    const text =
-      params.networkRecipientsCurrent !== undefined && isChatWebTool(toolId)
-        ? err instanceof ToolDeniedByUserError
-          ? deniedResultText(err)
-          : 'The network request was refused. Do not try another tool to send it.'
-        : isPrivateContextTool(toolId)
-          ? isNotesTool(toolId)
-            ? 'The Notes tool request was refused.'
-            : 'The skill tool request was refused.'
-          : err instanceof ToolDeniedByUserError
-            ? deniedResultText(err)
-            : err instanceof ToolCommandStoppedError
-              ? commandStoppedText(err)
-              : err.message;
+    // Continuing also sends the assistant's original arguments. A malformed
+    // Web call may have failed before disclosure. Only an explicit user
+    // refusal can continue after review.
+    if (
+      params.networkRecipientsCurrent &&
+      isChatWebTool(toolId) &&
+      !(
+        err instanceof ToolDeniedByUserError &&
+        err.reason === 'user_rejected' &&
+        err.denialClass === 'user'
+      )
+    )
+      throw new AgentTurnError(
+        'tool_denied',
+        'The network request could not be reviewed safely. Check the request before continuing.',
+        false,
+      );
+    const text = isPrivateContextTool(toolId)
+      ? isNotesTool(toolId)
+        ? 'The Notes tool request was refused.'
+        : 'The skill tool request was refused.'
+      : err instanceof ToolDeniedByUserError
+        ? deniedResultText(err)
+        : err instanceof ToolCommandStoppedError
+          ? commandStoppedText(err)
+          : err.message;
     emitToolOutcome(params, {
       type: 'agent:tool_result',
       nodeId: params.nodeId,
@@ -2928,6 +2940,21 @@ async function driveAgentTurn(
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
+    ...(params.networkRecipientsCurrent === undefined
+      ? {}
+      : {
+          // Each retry and fallback resolves credentials again after the
+          // asynchronous spend and usage gates. Reset admission per attempt.
+          keyFor: (provider: ProviderId) => {
+            usage.modelRequestAdmitted = false;
+            const withheld = usage.withheldNetwork ?? networkHandoffFailure(params, round.request);
+            if (withheld !== undefined) {
+              usage.withheldNetwork = withheld;
+              throw handoffError(withheld);
+            }
+            return params.chainCapabilities.keyFor(provider);
+          },
+        }),
     ...(catalogDraft === undefined &&
     params.captureToolAdvertisement === undefined &&
     params.networkRecipientsCurrent === undefined

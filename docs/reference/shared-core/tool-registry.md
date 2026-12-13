@@ -653,13 +653,15 @@ deliver bounded untrusted content to the reviewed model plan only.
 The session's optional `networkRecipientsCurrent` check runs before
 key resolution and at provider admission when the request contains a
 Web call, including a refusal or a continuation that offers no tools.
-A changed recipient plan prevents the next handoff. An earlier model
+Recheck before every retry and fallback credential lookup. A changed
+recipient plan prevents the next handoff. An earlier model
 attempt can already have the result. A provider failure after admission
 keeps its own classification even if the binding subsequently changes.
 
 An explicit refusal by the person can continue the conversation.
-A confidentiality refusal, withdrawal or suspension ends the affected
-turn without another model request. Retire an open review immediately.
+A confidentiality refusal, invalid arguments, withdrawal or suspension
+ends the affected turn without another model request. This includes
+malformed inputs that never reached the local review. Retire an open review immediately.
 Recovery requires a new review.
 
 Cancellation while waiting for preparation discards the new claim
