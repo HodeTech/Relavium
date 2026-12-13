@@ -2,8 +2,9 @@
 
 > Status: Search and Auto experience selected, rollout proposed · 2026-12-13
 
+See the [implementation log](implementation-log.md) for decisions and evidence.
 Start with the [phase plan](../mvp-7.md) for scope, dependencies, the
-proposed mode matrix and acceptance by unit. The [current roadmap](../../current.md)
+mode matrix after qualification and acceptance by unit. The [current roadmap](../../current.md)
 owns live status. This guide covers the CLI side of the
 [agent session](../../../glossary.md#core-concepts).
 

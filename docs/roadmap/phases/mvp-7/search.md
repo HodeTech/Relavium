@@ -14,7 +14,7 @@ run without a manual step, including on a new chat.
 Use the [interaction design](experience.md#search-setup) for the screens.
 This page describes how to keep them consistent with execution. The
 [mode matrix](../mvp-7.md#proposed-mode-matrix) and [qualification gates](qualification.md)
-apply to both routes. Network activation still awaits the D90 review.
+apply to both routes. The [D90 decision](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) requires separate qualification for each route.
 
 For the separate design question of sending a phrase to a second
 service after a confirmed limit, see [Optional search backups](search-routing.md).

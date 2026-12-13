@@ -42,8 +42,7 @@ own the exact grammar and transition contract. Implement them in the
 - Put the bounded strict global field and canonical comparator in
   `@relavium/shared`. Reuse the [authority extraction](../../../../packages/shared/src/content.ts).
   Apply ASCII validation before folding, handle the optional root dot, then
-  deduplicate. Reconcile the recorded `.internal` exclusion with the reference
-  before landing. Exercise exact DNS, explicit punycode, numeric and private
+  deduplicate. Reject `.internal` as required by row 13a. Exercise exact DNS, explicit punycode, numeric and private
   forms, suffixes, port handling and agreement with the actual host.
 - Only hostname membership determines this ceiling. All permitted HTTPS
   ports remain possible. Show the actual port for each call. A narrower
@@ -233,14 +232,13 @@ no fallback to the generic URL builder. Keep the logical query and count
 in core. Bind the actual method, destination, fields and charge warning
 before the mode decision. Leave general HTTP and workflow preflight intact.
 
-For [journal review](../../../reference/shared-core/effect-journal.md#3-what-is-journaled)
-propose tier 3 for the potentially billable keyed call, including a failed
+Under [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), use
+[journal tier 3](../../../reference/shared-core/effect-journal.md#3-what-is-journaled) for the potentially billable keyed call, including a failed
 response after send. The observable risk is consuming account credits.
 Avoid inferring the effect from the HTTP verb alone. Preserve a
 content-free attempt and uncertain outcomes across interruption without
-replaying the request. Include the operator-initiated test in the review
-of charge disclosure and interrupted attempts. Keep the keyed path
-disabled pending the governing effect and custody decisions.
+replaying the request. A test outside chat needs its own durable management
+attempt. Keep the keyed path disabled pending effect, custody and service qualification.
 
 1. The verified operator configuration selects a closed provider profile
    including the exact method and search mode. A named `search:*` account in the OS keychain

@@ -799,8 +799,8 @@ The [MVP-9 evidence](mvp-9.md#step-6-mcp-implementation-and-review--2026-12-07) 
   This includes conditional operator writes, typed HTTPS Bearer custody,
   sanitized discovery evidence, explicit built-in chat attachments, and
   real cancellation and withdrawal checks. Opening management reads local state.
-- **Network activation** for the built-in chat agent waits for the recorded
-  MVP-7/D90 decision. Local stdio spawn consent remains under ADR-0084.
+- **Network activation** for the built-in chat agent requires qualification
+  under the MVP-7/D90 decision. Local stdio spawn consent remains under ADR-0084.
   A saved registration alone confers no attachment. Lazy connection stays
   deferred.
 
@@ -1046,7 +1046,7 @@ sensitive-read floors).
     [setup and management](mvp-7/experience.md#search-setup) in first run,
     Home `/providers` and `/permissions`. Update the
     [built-in reference](../../reference/shared-core/built-in-tools.md)
-    at landing. The D90 review and route qualification remain open.
+    at landing. Route qualification remains open under ADR-0217.
 - **`http_request` has no config path to ever populate `allowedDomains` for chat** *(review finding,
   structurally the same gap as the `web_search` activation above):* `http_request` is advertised to chat
   agents (`wireEgressOs=true` for `chat-read-write`), but only `allowed_commands`/`allowed_command_globs`
@@ -1060,6 +1060,8 @@ sensitive-read floors).
   Accepted [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md): a
   global-only `[chat_http].allowed_domains` with live narrowing authority, explicitly **not** coupled to the
   credential-resolver or `web_search` activation above. The prescription in this bullet is historical.
+  [MVP-7](mvp-7/implementation-log.md#g30-row-13a) now owns delivery of
+  the three G30 increments, starting with schema and dispatch support.
 - **`extra_roots`** *(pulled forward, 2026-10-12)*: invocation grants and committed narrowing selectors are accepted in [Wave 2 Step 2](phase-2.5.5-hardening-and-remediation.md#step-2-acceptance--2026-10-12). Config never grants authority.
 - **Tool-call rendering v2** (with 2.6.F's renderer): keep the collapsed one-line annotation as the
   default, add a **details view** (a `/details` toggle or transcript overlay) revealing *sanitized,
@@ -1073,10 +1075,9 @@ sensitive-read floors).
     silent end-to-end when running in `auto` accept-edits mode. Close it as part of render v2's diff
     rendering, even though `write_file` predates this workstream.
     *(M · built-in tool registry (`write_file`), the render-v2 diff component; #305)*
-- **Target-scoped approval cache** *(deferred pull-in)*: key `[a]lways` grants by `(toolId, target class)`
-  (path prefix / host / MCP server) instead of tool id alone, and give `mcp_call`/`web_search` a structured
-  `{server, tool}`/query preview so their blank-preview once-only downgrade becomes a real reviewable
-  grant.
+- **Target-scoped approval cache**. The filesystem follow-up remains
+  separate. [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) rules out
+  reusable per-tool or per-host approval for MVP-7 network calls.
 - **Dynamic `invoke_workflow` from within a workflow agent node** — **not a 2.6.M deliverable, and not a
   2.6.P one either.** It is tracked *alongside* 2.6.P (workflow composition), whose `subworkflow` node and
   nested-run event namespace are its natural home, but the capability itself is **deferred past Phase 2.6**
@@ -1087,15 +1088,14 @@ sensitive-read floors).
   *Direction set 2026-11-04 (D62, see [MVP-A14](#cli-mvp-additions--2026-11-04)):* the built-in agent also gets
   `write_file`/`edit_file` and `run_command` under the approval card; this lands only with its ADR-0057 amendment and
   security review.
-- **D49 research for MVP-7** · 2026-12-13. The
+- **D49 decision for MVP-7** · 2026-12-13. The
   [comparison of Web access paths](mvp-7/baseline.md#ways-to-reach-the-web)
-  recommends no default exemption for `curl`, `wget`, `httpie` or `xh`
+  supports no default exemption for `curl`, `wget`, `httpie` or `xh`
   on either built-in or authored agents. A direct command can avoid account
   setup but cannot provide uniform destination review, credential handling
   or source evidence across installations. The selected account-free route
   addresses first use while retaining explicit network permission. Existing
-  reviewed command grants keep their own policy. Record the maintainer's
-  disposition before finalizing the default grant.
+  reviewed command grants keep their own policy. [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) records the decision.
 
 **Acceptance:** the toolbelt covers read / edit / search / find / exec / web / todo / ask-user /
 `invoke_agent` (now wired for chat — 2.6.N); each tool

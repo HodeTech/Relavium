@@ -1019,8 +1019,8 @@ workflow-API tightenings, cheap now because no workflow exists yet, never sold a
   the decision in force. The terminal owner tracks the full-screen bell delivery while keeping a
   standalone BEL write failure advisory.
   See the [decision record](../reference/shared-core/database-schema.md#approval_decisions).
-- D90 leaves granted egress, OS and discovered MCP actions unasked in auto. Revisit that rule before
-  the first of MVP-7 web search or MVP-9 network MCP becomes available in the built-in chat.
+- D90 leaves granted egress, OS and discovered MCP actions unasked in auto. Apply the
+  [MVP-7 exceptions](../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) before activating new profiles.
 
 ### Expression sandbox (`condition` / `transform` / `merge_fn`)
 
@@ -1246,19 +1246,20 @@ The review checks the class table against runtime Unicode, verifies that the pro
 context and exercises the transcript, snapshot, export and compaction canaries. The carrier gives
 the model advisory text. Tool authority remains with the session policy.
 
-**Recorded exposure: `auto` keeps egress, OS and MCP actions silent (R5, D90).** In `auto`, network calls (`http_request`, `web_search`, `mcp_call`), ambient OS actions (`read_clipboard`, `notify`) and every
-discovered MCP tool are **approved without a card**. A prompt-injected model that holds any such tool can send data out, or change something outside the machine, with no card. Today that means every tool of an MCP server
-the operator registered and consented to start, and any network or clipboard tool an authored agent grants; the built-in default grant holds neither, so a person who has registered no MCP server and uses the built-in agent
-is not exposed. `auto` keeps no per-host or per-server memory and no preview of an MCP tool's arguments.
-**REVISIT TRIGGER:** this decision is re-opened **before `web_search` ships in MVP-7, or before any network MCP server (the `http`, `sse` and `websocket` transports, MVP-9) is granted to the built-in chat agent,
-whichever comes first.** Until then the mode's own copy says what `auto` does. **The reviewer of unit 9 (D96) does not change this exposure**: it is consulted only for a C2 command that `auto` would otherwise ask about,
-so an egress, OS or MCP action is still approved without a card and still never reaches it (S16).
+**D90 network policy reviewed 2026-12-13.** Previously authorized OS and
+MCP actions remain silent in Auto. A model can disclose data and cause
+remote effects through granted tools. The built-in agent already supports
+selected local stdio attachments. Registration alone supplies no grant.
+[ADR-0217](../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) excludes authored
+HTTP from Auto. For new Web and built-in network MCP actions require
+current interactive scope. In Auto also require current risk acceptance. Check the
+actual recipient set, stale offers, refusal without prompting and absence
+of reusable approvals. A reviewer cannot supply network permission.
 
-**MVP-9 network activation gate (2026-12-07).**
+**MVP-9 network activation gate.**
 [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
-keeps new built-in network MCP authority unavailable before the recorded
-MVP-7/D90 closure. Its separate local attachment and unattended decision are
-the minimum admission after activation. A cached schema, config entry,
+and MVP-7 require profile qualification before activation. After activation require an exact attachment,
+plus a separately revocable unattended decision in Auto. A cached schema, config entry,
 ordinary Auto acceptance or reviewer approval supplies no such authority.
 Review exact credential destination, registration/credential revision,
 withdrawal, every dispatch alias and the cache ingress. D64 requires the

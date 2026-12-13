@@ -260,6 +260,7 @@ flowchart TD
 | 0214 | [Delegated attempts use the root chat ledger](0214-delegated-attempts-use-the-root-chat-ledger.md) | Accepted, amends 0200 and 0202 | 2026-12-12 |
 | 0215 | [Offer account-free search through one selected route](0215-offer-account-free-search-through-one-selected-route.md) | Accepted | 2026-12-13 |
 | 0216 | [Run enabled Web and MCP tools without Auto prompts](0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) | Accepted | 2026-12-13 |
+| 0217 | [Bind chat network access to the reviewed request](0217-bind-chat-network-access-to-the-reviewed-request.md) | Accepted | 2026-12-13 |
 
 ## Creating a new ADR
 

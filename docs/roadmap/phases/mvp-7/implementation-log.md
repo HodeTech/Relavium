@@ -1,0 +1,160 @@
+# MVP-7 implementation log
+
+- **Date**: 2026-12-13
+- **Scope**: [Phase plan](../mvp-7.md) and [qualification protocol](qualification.md)
+- **Decision**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+
+## Baseline and document review
+
+The starting development revision `b9cd41a5f` and PR #106 merge
+`7d0c44f0e` have the same tree, `a0e4b2128`. The former added the design
+documents. The concurrent documentation commit `a7595b0a5` records
+that merge and leaves source unchanged. The [MVP-9 corrections](../mvp-9/pr-106-corrections.md) preserve
+the existing network attachment gate. Local MCP testing and the previous
+search pilot establish no new runtime grants.
+
+Three independent design readings covered session admission, both chat
+hosts and network MCP. They identified these integration requirements.
+
+- Apply the [row 13a](../phase-2.5.5-hardening-and-remediation.md#proposed-implementation-increments)
+  exclusion of internal names before normalization loses information.
+  Preserve workflow comparisons. Pin one selection before any build
+  effects and intersect even when a replacement fails.
+- Require a private, measured review. Tool-wide reuse and public host
+  previews cannot represent a one-call authorization. Filter runtime
+  grants independently of persisted agent shape and recheck recipients
+  even on continuations without a tool list.
+- Preserve the original discovered tool identity across both attachment
+  wrappers. Require authority at native admission for setup and invocation,
+  including public connections. Check project withdrawal ahead of any
+  operator fallback. Keep source evidence out of generic spill and export.
+
+Two additional readers checked the policy decision against the previous
+ADRs and the implementation. The revision distinguishes runtime provenance
+from an authored copy, preserves independent project withdrawal, limits
+unattended approval to Auto and separates a billable management test from
+a tool call inside a turn. A setup test has no right to invent a session.
+
+## Local trials before activation
+
+On macOS arm64 with Node 22.23.1 the CLI's width measure counted all 15
+text sketches in [Experience](experience.md) and [Network MCP](network-mcp.md)
+at 65 cells or less. This checks sample copy only. Real frames, narrow
+terminals, focus and the participant tasks still need the running flows.
+
+An isolated parser comparison used `parse5-sax-parser` 8.0.1 with
+`parse5` 8.1.1 and `entities` 9.0.0, installed outside the workspace
+with scripts disabled. The trial production audit reported no known
+advisory. Each input repeated one ASCII fragment to 262,144 bytes.
+After two warmups, alternate the two runners over 30 pairs. Count all
+text characters, consuming 8 KiB chunks for SAX and traversing the tree
+iteratively. The CLI suite ran concurrently. These measurements select
+a candidate for evaluation, with no new product dependency.
+
+| Fragment | Text characters in both | SAX p50 / p95 / max ms | Tree p50 / p95 / max ms |
+|---|---:|---:|---:|
+| Heading, entity, paragraph and preformatted option | 131,076 | 5.81 / 7.28 / 7.87 | 7.10 / 8.08 / 11.96 |
+| Escaped comparison with indented code | 118,504 | 5.86 / 6.52 / 6.57 | 7.66 / 8.49 / 8.76 |
+| Unclosed bold element before a second heading | 118,291 | 7.02 / 8.05 / 9.57 | 14.01 / 15.36 / 17.27 |
+
+Evaluate the streaming candidate first. Equal character counts do not
+establish equivalent structure, excerpt quality or event-loop latency.
+The [quality corpus](qualification.md#answer-and-extraction-quality)
+and dependency decision precede HTML activation.
+
+## Implementation sequence
+
+1. Land 13a in shared, core and the CLI forwarding boundary. Verify the
+   global-only schema, exact comparisons, immutable targets and the
+   post-prepare check. Keep positive dispatch disabled.
+2. Apply the common private review and invocation policy to standalone
+   chat (13b), then Home (13c). Verify real configuration, replacement
+   failures, approval races, prompt handling and the no-grant controls.
+3. Use the same permissions flow and revocable project store for page
+   selections and search. Compare extraction on the annotated corpus
+   before selecting an HTML dependency. Exercise both terminal layouts.
+4. Qualify the network MCP path and guided projection in controlled
+   sessions. Exercise keyed search independently. Verify exact recipients,
+   withdrawal, charging, no fallback and source provenance in both hosts.
+5. Run the [combined matrix](qualification.md#integration-matrix), local
+   gates, resource trials, rollback and installed package checks. Return
+   observed outcomes to MVP-9. Separate native, participant and live
+   provider evidence from controlled fixtures.
+
+Use fresh cumulative reviews and separate security review for each
+increment. The session reviewer owns authority and effect ordering, the
+surface reviewer owns both renderers and the independent security reviewer
+owns egress, privacy and custody. Record corrections and retest before
+acceptance. No release or PR is part of these local commits.
+
+## Provider evidence and activation limits
+
+The [hosted MCP documentation](https://exa.ai/docs/get-started/exa-mcp)
+allows limited unauthenticated trials. The [API reference](https://exa.ai/docs/reference/search)
+documents the separate keyed POST with highlights. The
+[service terms](https://exa.ai/terms) cover input rights and constrain
+use and distribution. Neither the [privacy notice](https://exa.ai/privacy-policy)
+nor the [retention options](https://exa.ai/docs/reference/security)
+establishes zero retention for a public lookup or an arbitrary personal
+account. Use public phrases only in separately authorized trials.
+For each route, verify applicable terms for terminal display, selected
+model handoff, attribution, derived answers, saved citations and export.
+Treat these as unresolved until there is affirmative evidence for that
+use. Maintain one guided route, with no automatic backup.
+
+No paid trial, representative user study or cross-platform qualification
+is claimed. Keep each profile unavailable until its own checks pass.
+
+## G30 row 13a
+
+The global schema validates and normalizes the operator's DNS list.
+The CLI classifies misplaced and invalid settings. The registry owns
+the target and argument vector before approval, and forwards the same
+target at the dispatch and command release boundaries. The model cannot
+supply this callback. No chat reads the new field as a runtime grant in
+this increment. Workflow comparisons remain unchanged.
+
+- On the baseline five CLI cases exceeded their existing deadlines.
+  The same five passed with two workers. No test limits were changed.
+- The four focused suites first reported 59 failing cases. After the
+  implementation and shared build all 119 passed. The additional registry
+  suite passed 133 cases, including mutation of the caller's request and
+  the target producer's storage during approval. A full run caught one
+  older spy expecting the tool identifier alone. It now asserts the exact
+  admitted path as well.
+- The operator Settings inventory detected an unclassified field.
+  The inventory now accounts for the global table and records its file-only
+  status until the Web editor lands. A preference rewrite test confirms
+  that saving a different setting preserves the validated domain list.
+- Running the built CLI with `--json chat-list` in a temporary operator
+  home accepted a mixed-case duplicate global domain. A forbidden internal
+  name and an attempt to set the table in the project each returned
+  `config_error` and exit 2 without the authored value or path.
+- A local comparison of the shared admission result and the DB validated
+  connection used injected DNS and a recording opener. Four DNS names
+  (including punycode and a numeric label), two cases, two root-dot forms
+  and six port spellings agreed on all 96 hosts, ports and original URLs.
+  No external request was made.
+- In a separate directory, loaded the previous shared schema from
+  `a7595b0a5` and compared it with the candidate. For an empty table,
+  empty array, duplicate pair and 128 entries, the older schema rejected
+  the new table. Removing just the table restored acceptance by both
+  versions with the original mode, Auto version and onboarding preference
+  intact. This is a schema rehearsal. Installed upgrade and resume remain
+  separate checks.
+- A local upper-bound comparison placed the match last in 128 exact
+  253-character names and used HTTPS port 8443. After five warmup batches,
+  100 batches of 100 comparisons each took 0.081 ms median, 0.086 ms p95
+  and 0.087 ms maximum per comparison by batch mean on the machine above.
+  This measures the pure predicate only during the CLI suite.
+- The focused V8 run passed 602 tests across 11 suites. In the diff
+  against `a7595b0a5`, all 74 instrumented added lines and 59 of 60
+  branches ran in shared content and config, core registry, CLI config
+  loading and errors. The remaining branch guards a non-object top-level
+  input in project setting detection. The TOML parser returns a table.
+  This check excludes the forwarding wrapper and does not replace the
+  package-wide coverage gates.
+- The corrected workspace run passed lint, typechecking and tests
+  (28/28 tasks, 24 cached, 46,488 tests passed and 96 skipped).
+  The CLI ran uncached with 11 workers. All seven builds passed.
+  The engine dependency check, import fence and bundle closure passed.

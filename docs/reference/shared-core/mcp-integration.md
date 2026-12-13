@@ -580,17 +580,15 @@ reopen or concurrent edits. Validate revision and authority at the same
 dispatch admission boundary. Give operators an explicit refresh or
 reattach path for stale selections.
 
-Before the [MVP-7/D90 gate](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
-closes, network attachments to the built-in chat agent stay inactive in
+Until a profile qualifies under [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), network attachments to the built-in chat agent stay inactive in
 every mode. Management can show a gated preview, and cannot commit a network attachment for the built-in chat agent. After the gate closes, a
 separate interactive TTY decision supplies unattended permission. In
 interactive `auto` without that decision, omit the tools from new requests.
 If a stale invocation still names the tool, return a fixed unavailable
-outcome before dispatch. Apply the existing per-call rules in Ask and Accept
-Edits to admitted tools, including their usual approval cards. Plan and
+outcome before dispatch. In Ask and Accept Edits require once-only review of every
+new built-in network call, with no reusable grant. Plan and
 one-shot policy retain their existing limits. The global Auto risk
-acceptance and reviewer supply no server-specific authority. Apply the final
-MVP-7/D90 policy if it adds a stronger rule.
+acceptance and reviewer supply no server-specific authority.
 
 Record each local stdio attachment decision with an independent marker
 bound to its subject, revision, state and exact approval payload. The host

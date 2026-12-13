@@ -967,11 +967,15 @@ states it). The protection that does not depend on a model is to leave the revie
 
 ### What `auto` still leaves silent: the R5 exposure
 
-Egress (`http_request`, `web_search`, `mcp_call`), ambient OS actions (`read_clipboard`, `notify`) and every discovered MCP tool are **approved without a card in `auto`** (D90). In `auto`, a prompt-injected model that
-holds any such tool can send data out, or change something outside the machine, with no card; today that means every tool of an MCP server the operator registered and consented to start, and any network or clipboard tool an
-authored agent grants. The built-in default grant holds neither, so a person who has registered no MCP server and uses the built-in agent is not exposed. There is **no per-host or per-server memory** and no preview of an MCP
-tool's arguments. **Revisit trigger:** the decision is re-opened **before** `web_search` ships in MVP-7, **or** before any network MCP server (the `http`, `sse` and `websocket` transports, MVP-9) is granted to the built-in chat
-agent, whichever comes first. The row and its sentence are in [security-review.md](../../standards/security-review.md#model-context-provenance-notes-skills-and-os-confinement-mvp-5-proposed).
+Auto can disclose data or change remote state through granted MCP and OS
+tools without a card. The existing registration, spawn and attachment
+controls still apply. [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+records the D90 review for MVP-7. New Web and network MCP profiles
+stay closed pending qualification. Interactive Auto requires current
+risk acceptance and project Web permission for the exact route or page
+origin. Network MCP also requires separate unattended approval for the
+selected tools, including account-free search. Authored HTTP stays out
+of Auto. One-shot acceptance cannot grant these additions.
 
 ### What `auto` can still get wrong
 
