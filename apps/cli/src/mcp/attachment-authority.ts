@@ -86,8 +86,9 @@ export function inspectMcpAttachment(
   context: McpRegistrationContext,
   name: string,
   scope: McpAttachmentScope,
+  projectIdentity?: string,
 ) {
-  const subject = mcpAttachmentSubject(context, name, scope);
+  const subject = mcpAttachmentSubject(context, name, scope, projectIdentity);
   if (subject === undefined) return undefined;
   const home = resolveHomeDir(context);
   return (

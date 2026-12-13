@@ -205,7 +205,7 @@ export function openMcpManagement(
                 { id: 'remove', label: 'Remove registration' },
               ]),
           ...item.attachments.flatMap((att) => [
-            ...(att.auto && auto && item.networkAvailable && att.state === 'approved'
+            ...(att.auto && auto && item.networkAvailable && att.activeToolIds?.length
               ? [
                   {
                     id: 'auto/' + att.scope,
@@ -302,6 +302,9 @@ export function openMcpManagement(
                       ? 'repair connection'
                       : undefined,
               })),
+              ...(parent && restore && port.operator?.mcpPrepare
+                ? [{ id: 'manage', label: 'Manage in /mcp', pinned: true as const }]
+                : []),
               ...(prepare === undefined || result.conflicted
                 ? []
                 : [{ id: 'add', label: 'Add MCP server', pinned: true as const }]),
@@ -494,7 +497,7 @@ export function openMcpManagement(
           }
           if (mutation === 'manage' && parent && restore) {
             parent.close();
-            openMcpManagement(request, undefined, item, restore);
+            openMcpManagement(request, undefined, item, () => restore(item));
             return;
           }
           const forAuto = item.attachments.find((att) => mutation === 'auto/' + att.scope);
@@ -652,7 +655,9 @@ export function openMcpManagement(
                           (id) =>
                             id +
                             ' · Auto ' +
-                            (att.auto?.state === 'review_required' || !att.auto
+                            (!att.activeToolIds?.includes(id) ||
+                            att.auto?.state === 'review_required' ||
+                            !att.auto
                               ? 'needs review'
                               : att.auto.ids.includes(id)
                                 ? 'allowed'
@@ -703,6 +708,12 @@ export function openMcpManagement(
             'review',
           );
           context.goToStep(WITHDRAW);
+          return;
+        }
+        if (row?.id === 'manage' && parent && restore) {
+          const selection = items.find((item) => idFor(item) === selected);
+          parent.close();
+          openMcpManagement(request, undefined, selection, () => restore(selection));
           return;
         }
         if (row?.id === REFRESH) return show(context);

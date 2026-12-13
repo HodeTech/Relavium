@@ -88,11 +88,12 @@ export function reconcileMcpToolRetirements(
   assertCurrent: () => void,
 ): Set<string> {
   assertCurrent();
-  const observed = new Map(
-    discovery.identity.protocolVersion === approval.protocolVersion
-      ? mcpLiveToolProofs(server, discovery).map((tool) => [tool.id, tool])
-      : [],
-  );
+  const observed = new Map<string, McpAttachedTool | undefined>();
+  if (discovery.identity.protocolVersion === approval.protocolVersion) {
+    for (const tool of mcpLiveToolProofs(server, discovery)) {
+      observed.set(tool.id, observed.has(tool.id) ? undefined : tool);
+    }
+  }
   const affected = approval.tools.filter(({ id, name, schema }) => {
     const tool = observed.get(id);
     return tool?.name !== name || tool.schema !== schema;

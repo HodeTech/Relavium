@@ -123,11 +123,23 @@ export async function readMcpManagementView(
           return {
             scope,
             revision: decision.token,
-            ...(purpose ? { networkPurpose: purpose } : {}),
+            ...(purpose
+              ? {
+                  networkPurpose: purpose,
+                  activeToolIds:
+                    matchesProof && retired && !repairOnly
+                      ? decision.payload.tools
+                          .map((tool) => tool.id)
+                          .filter((id) => !retired.includes(id) && !containsCredentialText(id))
+                      : [],
+                }
+              : {}),
             ...(auto
               ? {
                   auto:
-                    matchesProof && !retired?.length
+                    matchesProof &&
+                    retired &&
+                    (auto.ids.length === 0 || auto.ids.some((id) => !retired.includes(id)))
                       ? auto
                       : {
                           ...auto,

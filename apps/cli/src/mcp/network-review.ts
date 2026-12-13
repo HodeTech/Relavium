@@ -71,7 +71,7 @@ export function networkReviewTools(target: NetworkAttachmentTarget, live: McpDis
 export function networkScopeLines(target: NetworkAttachmentTarget) {
   return [
     target.scope === 'project'
-      ? 'This project only · ' + exactMcpReviewValue(target.context.cwd)
+      ? 'This project only · ' + exactMcpReviewValue(target.network.projectRoot)
       : 'Operator scope · Also applies in other projects without a project decision.',
     'Destination · ' + exactMcpReviewValue(target.network.endpoint),
     ...(target.network.continuationPath
@@ -87,6 +87,7 @@ export function networkScopeLines(target: NetworkAttachmentTarget) {
         ]
       : []),
     'Tools can send data or change remote state.',
+    'Messages and terminal scrollback may retain facts and links.',
   ];
 }
 

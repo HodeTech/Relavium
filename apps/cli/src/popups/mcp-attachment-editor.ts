@@ -174,12 +174,16 @@ export function openMcpAttachmentEditor(
           });
           return;
         }
+        if (step === TOOLS && row?.id === NEXT && !chosen.size) {
+          context.notify('Select at least one tool to review.');
+          return;
+        }
         if (step === TOOLS && row?.id === NEXT && chosen.size > 0 && prepared !== undefined) {
           context.setContent(
             ATTACH_REVIEW,
             report([
-              ...prepared.lines,
-              'Run a fresh check and attach these tools if their identity and schema still match:',
+              ...prepared.attachLines,
+              'Only tools whose identity and schema still match can be attached.',
               ...[...chosen].map((id) =>
                 prepared?.summary(id) ? id + ' · ' + prepared.summary(id) : id,
               ),
@@ -254,8 +258,17 @@ export function openMcpAttachmentEditor(
           committed();
         });
       },
-      stepChanged() {
+      stepChanged(context, from, to) {
         work?.abort();
+        if (to === DISCOVERY_REVIEW && prepared) {
+          chosen.clear();
+          available = [];
+          context.setContent(DISCOVERY_REVIEW, report(prepared.lines), [], 'review');
+        }
+        if (from === PUBLISH && to === ATTACH_REVIEW) {
+          context.goToStep(TOOLS);
+          showTools(context);
+        }
       },
     },
   );

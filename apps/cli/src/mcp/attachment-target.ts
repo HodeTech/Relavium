@@ -15,7 +15,7 @@ import {
   readConfigRevision,
   resolveHomeDir,
 } from '../config/load.js';
-import { projectModelKey } from '../config/project-model-default.js';
+import { projectModelKey, verifiedProjectScope } from '../config/project-model-default.js';
 import { globalConfigPath } from '../config/write.js';
 import { fingerprint, resolveStdioSpawn, type ResolvedStdioSpawn } from '../engine/mcp-consent.js';
 import { CONSENT_PATH_UNSHOWN, exactPath } from '../engine/mcp-consent-gate.js';
@@ -65,7 +65,7 @@ export function mcpAttachmentSubject(
     : mcpDigest(['mcp-attachment-v1', scope, project, name]);
 }
 
-function registrationSnapshot(
+export function registrationSnapshot(
   context: McpRegistrationContext,
   entry: LocalMcpRegistration,
 ): string | undefined {
@@ -236,6 +236,8 @@ export type NetworkMcpPurpose = 'tools' | 'guided-search';
 export interface NetworkAttachmentTarget extends Omit<McpAttachmentTarget, 'spawn' | 'testOnly'> {
   readonly network: {
     readonly purpose: NetworkMcpPurpose;
+    readonly projectIdentity: string;
+    readonly projectRoot: string;
     readonly endpoint: string;
     readonly profiles: NetworkMcpProfiles;
     readonly bindingVersion?: string;
@@ -269,7 +271,9 @@ export function prepareNetworkAttachmentTarget(
   )
     return undefined;
   const id = mcpServerNamespace(name);
-  const subject = mcpAttachmentSubject(context, name, scope);
+  const project = verifiedProjectScope(context.cwd, resolveHomeDir(context));
+  if (!project) return undefined;
+  const subject = mcpAttachmentSubject(context, name, scope, project.key);
   const registrationRevision = registrationSnapshot(context, entry);
   if (!subject || !registrationRevision) return undefined;
   const local =
@@ -321,6 +325,8 @@ export function prepareNetworkAttachmentTarget(
     proof,
     network: {
       purpose,
+      projectRoot: project.location,
+      projectIdentity: project.key,
       endpoint,
       profiles,
       ...(guidedSchema === undefined ? {} : { guidedSchema }),
@@ -355,6 +361,9 @@ export function currentMcpAttachmentTarget(target: AttachmentTarget): boolean {
         next.registrationRevision === target.registrationRevision &&
         next.id === target.id &&
         next.network.endpoint === target.network.endpoint &&
+        next.network.projectRoot === target.network.projectRoot &&
+        next.network.continuationPath === target.network.continuationPath &&
+        next.network.projectIdentity === target.network.projectIdentity &&
         next.network.bindingVersion === target.network.bindingVersion &&
         next.network.guidedSchema === target.network.guidedSchema &&
         canonicalJson(current.registration) === canonicalJson(entry.registration)

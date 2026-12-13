@@ -81,27 +81,31 @@ export async function prepareMcpConnectionReview(
       'invalid_invocation',
       'Review the HTTPS credential before testing this server.',
     );
+  const destinationLines = [
+    'Source: ' + entry.source + ' · transport: ' + registration.transport,
+    ...(program === undefined
+      ? exactMcpRegistrationReview(registration, false)
+      : [
+          ...exactMcpRegistrationReview(
+            {
+              ...registration,
+              command: program.spawn.resolvedCommand,
+              args: [...program.spawn.args],
+            },
+            false,
+            { allowLiteralEnvironment: true },
+          ),
+          'Working directory: ' + exactMcpReviewValue(program.spawn.cwd),
+          'Consent digest: ' + fingerprint(program.spawn),
+        ]),
+    ...(status?.continuationPath === undefined
+      ? []
+      : ['Approved SSE POST path: ' + exactMcpReviewValue(status.continuationPath)]),
+  ];
   return {
+    destinationLines,
     lines: [
-      'Source: ' + entry.source + ' · transport: ' + registration.transport,
-      ...(program === undefined
-        ? exactMcpRegistrationReview(registration, false)
-        : [
-            ...exactMcpRegistrationReview(
-              {
-                ...registration,
-                command: program.spawn.resolvedCommand,
-                args: [...program.spawn.args],
-              },
-              false,
-              { allowLiteralEnvironment: true },
-            ),
-            'Working directory: ' + exactMcpReviewValue(program.spawn.cwd),
-            'Consent digest: ' + fingerprint(program.spawn),
-          ]),
-      ...(status?.continuationPath === undefined
-        ? []
-        : ['Approved SSE POST path: ' + exactMcpReviewValue(status.continuationPath)]),
+      ...destinationLines,
       'Run one bounded connection and tool listing. This action grants no tool access.',
     ],
     async run(
@@ -179,6 +183,7 @@ export async function prepareMcpConnectionReview(
               );
         },
         program,
+        context,
       );
     },
   };

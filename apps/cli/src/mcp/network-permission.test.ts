@@ -8,7 +8,11 @@ import { loadResolvedConfig } from '../config/load.js';
 import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { ENTER, DOWN, settingsRig } from '../popups/settings.test-support.js';
 import { currentStep } from '../popups/popup-reducer.js';
-import { networkReviewTools } from './network-review.js';
+import * as servers from '../engine/mcp-servers.js';
+import { readMcpManagementView } from './management-view.js';
+import { prepareMcpConnectionReview } from './connection-review.js';
+import { prepareMcpAttachmentReview } from './attachment-review.js';
+import { networkScopeLines, prepareMcpAutoReview, networkReviewTools } from './network-review.js';
 import {
   prepareSearchChoice,
   projectSearch,
@@ -71,7 +75,10 @@ describe.skipIf(process.platform === 'win32')(
       };
       prepareMcpRegistration(context, { action: 'add', registration }).publish();
     });
-    afterEach(() => rmSync(home, { recursive: true, force: true }));
+    afterEach(() => {
+      vi.restoreAllMocks();
+      rmSync(home, { recursive: true, force: true });
+    });
     const target = (
       scope: 'project' | 'operator' = 'project',
       purpose: NetworkMcpPurpose = 'tools',
@@ -292,6 +299,158 @@ describe.skipIf(process.platform === 'win32')(
         }
       },
     );
+    it('binds the displayed scope to the canonical root and fences targets across project changes', () => {
+      mkdirSync(join(context.cwd, '.relavium'));
+      const parent = context.cwd;
+      context = { home, cwd: join(parent, 'nested') };
+      mkdirSync(context.cwd);
+      const global = target('operator');
+      const wider = approveMcpAttachment(global, discovery, [lookup], undefined, accept);
+      const { selected, version } = grant();
+      const lines = networkScopeLines(selected).join(' ');
+      expect(lines).toContain('work"');
+      expect(lines).not.toContain('nested');
+      expect(lines).toContain('terminal scrollback');
+      withdrawMcpAttachment(context, 'team', 'project', version, accept);
+      expect(permittedNetworkTools(global, wider)).toEqual([]);
+      renameSync(parent, join(home, 'previous'));
+      expect(permittedNetworkTools(global, wider)).toEqual([]);
+      mkdirSync(context.cwd, { recursive: true });
+      expect(permittedNetworkTools(global, wider)).toEqual([]);
+      expect(permittedNetworkTools(target('operator'), wider)).toEqual([lookup]);
+    });
+
+    it.each(['test', 'cancel', 'recheck'] as const)(
+      'retires changed tools at %s and keeps a surviving subset editable',
+      async (stage) => {
+        const global = target('operator');
+        const wider = approveMcpAttachment(global, discovery, [lookup, publish], undefined, accept);
+        const { selected, version, read } = grant();
+        const changed = {
+          ...discovery,
+          tools: discovery.tools.map((t) =>
+            t.name === 'publish'
+              ? { ...t, inputSchema: { type: 'object', additionalProperties: false } }
+              : t,
+          ),
+        };
+        let listing: McpDiscovery = stage === 'recheck' ? discovery : changed;
+        const call = vi.fn(() => Promise.resolve('unexpected'));
+        const connect = vi.spyOn(servers, 'connectAgentMcp').mockImplementation(() => {
+          const observed = listing;
+          return Promise.resolve({
+            capability: { call },
+            toolDefs: [],
+            skipped: [],
+            childPids: [],
+            toolIdsByServer: new Map(),
+            hasToolsCapability: () => true,
+            readDiscovery: () => observed,
+            close: () => Promise.resolve(),
+          });
+        });
+        const selection = { namespace: 'team', source: 'operator' };
+        const signal = new AbortController().signal;
+        const owner = { assertAdmitting: accept };
+        const test = () =>
+          prepareMcpConnectionReview(context, selection, owner).then((operation) =>
+            operation.run(signal),
+          );
+        if (stage === 'test') await test();
+        else {
+          const review = await prepareMcpAttachmentReview(
+            context,
+            selection,
+            'project',
+            owner,
+            profiles,
+          );
+          expect(review.lines.join(' ')).toContain('grants no tool access');
+          expect(review.attachLines.join(' ')).not.toContain('grants no tool access');
+          expect(review.attachLines.join(' ')).toContain('Replace any previous selection');
+          expect(connect).not.toHaveBeenCalled();
+          await review.discover(signal);
+          if (stage === 'recheck') {
+            listing = changed;
+            await expect(review.publish([publish], signal)).rejects.toMatchObject({
+              reason: 'conflict',
+            });
+          }
+        }
+        listing = discovery;
+        await test();
+        expect(read()).toEqual([lookup]);
+        expect(permittedNetworkTools(selected, version)).toEqual([lookup]);
+        expect(
+          mcpToolRetirements(context, { subject: global.subject, token: wider }).read(),
+        ).toEqual([publish]);
+        const access = {
+          profiles,
+          tty: { isTTY: true },
+          recipients: () => ({ ...recipients, labels: ['Approved model'] }),
+        };
+        const status = await readMcpManagementView(context, {}, access);
+        expect(
+          status.registrations[0]?.attachments.find((att) => att.scope === 'project'),
+        ).toMatchObject({
+          activeToolIds: [lookup],
+          retiredToolIds: [publish],
+          auto: { state: 'approved', ids: [lookup] },
+        });
+        const auto = prepareMcpAutoReview(
+          context,
+          { ...selection, scope: 'project', revision: version },
+          access,
+        );
+        expect(auto.offered).toEqual([lookup]);
+        expect(auto.lines.join(' ')).toContain('terminal scrollback');
+        expect(call).not.toHaveBeenCalled();
+      },
+    );
+
+    it('transfers from empty permissions to add the first registration and back', async () => {
+      prepareMcpRegistration(context, { action: 'remove', name: 'team' }).publish();
+      const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
+      const operator = createOperatorSettingsPort(
+        runtime,
+        context.cwd,
+        { configPath: undefined },
+        accept,
+      );
+      const rig = settingsRig();
+      const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
+        rig.settle();
+        rig.press(input, button);
+      };
+      try {
+        expect(
+          rig.open(
+            {
+              operator,
+              permissions: {
+                port: {
+                  surface: 'chat',
+                  load: () => ({ session: [] }),
+                  withdraw: () => ({ tone: 'done', text: 'Done' }),
+                },
+                mode: () => 'ask',
+              },
+            },
+            'permissions',
+          ).opened,
+        ).toBe(true);
+        key({}, 'm');
+        await vi.waitFor(() => expect(rig.rows().highlighted).toBe('manage'));
+        key();
+        await vi.waitFor(() => expect(rig.rows().highlighted).toBe('add'));
+        key();
+        key({ escape: true });
+        key({ escape: true });
+        await vi.waitFor(() => expect(rig.rows().highlighted).toBe('manage'));
+      } finally {
+        rig.host.dispose();
+      }
+    });
     it('returns to the same limited permissions row after full management', async () => {
       prepareMcpRegistration(context, {
         action: 'add',
@@ -342,6 +501,8 @@ describe.skipIf(process.platform === 'win32')(
         expect(rig.rows().all.join(' ')).not.toContain('Test connection');
         choose('manage');
         await vi.waitFor(() => expect(rig.rows().highlighted).toBe(selected));
+        key({ upArrow: true });
+        expect(rig.rows().highlighted).not.toBe(selected);
         key();
         expect(rig.rows().all.join(' ')).toContain('Test connection');
         key({ escape: true });

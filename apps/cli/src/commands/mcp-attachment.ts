@@ -268,6 +268,8 @@ export function mcpAttachmentCommand(
           question: 'Connect and list available tools?',
           label: 'Discover tools',
         });
+        if (connect === 'terminal_changed')
+          return refuse('terminal_changed', 'Resize the terminal and review again.');
         if (connect !== 'approved') return cancelled();
         const offered = await operation.discover(signal);
         const chosen = tools.length
@@ -283,7 +285,7 @@ export function mcpAttachmentCommand(
         const approve = await reviewMcpDecision(
           tty,
           [
-            ...operation.lines,
+            ...operation.attachLines,
             'Unavailable or outside scope · ' + operation.omitted(),
             ...chosen.map((id) => id + ' · ' + (operation.summary(id) ?? '')),
           ],
@@ -293,6 +295,8 @@ export function mcpAttachmentCommand(
             label: 'Attach tools',
           },
         );
+        if (approve === 'terminal_changed')
+          return refuse('terminal_changed', 'Resize the terminal and review again.');
         if (approve !== 'approved') return cancelled();
         return committed(
           await operation.publish(chosen, signal),

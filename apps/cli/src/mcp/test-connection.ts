@@ -8,8 +8,12 @@ import {
   type ConnectAgentMcpOptions,
 } from '../engine/mcp-servers.js';
 import { inspectMcpAttachment } from './attachment-authority.js';
-import { currentMcpAttachmentTarget, type McpAttachmentTarget } from './attachment-target.js';
-import type { LocalMcpRegistration } from './registrations.js';
+import {
+  currentMcpAttachmentTarget,
+  registrationSnapshot,
+  type McpAttachmentTarget,
+} from './attachment-target.js';
+import type { LocalMcpRegistration, McpRegistrationContext } from './registrations.js';
 import { mcpToolRetirements, reconcileMcpToolRetirements } from './tool-retirement.js';
 
 export interface McpConnectionTestResult {
@@ -30,21 +34,31 @@ export async function testMcpConnection(
     unsupported: boolean,
   ) => Promise<boolean>,
   program?: McpAttachmentTarget,
+  context?: McpRegistrationContext,
 ): Promise<McpConnectionTestResult> {
   const { registration } = selected;
-  const approvals =
-    program === undefined
-      ? []
-      : (['project', 'operator'] as const).flatMap((scope) => {
-          if (scope === 'operator' && selected.source !== 'operator') return [];
-          const approval = inspectMcpAttachment(program.context, registration.name, scope);
-          return approval?.state === 'approved' &&
-            approval.current &&
-            approval.payload.proof === program.proof &&
-            approval.payload.registrationRevision === program.registrationRevision
-            ? [{ approval, scope }]
-            : [];
-        });
+  // Explicit management checks can retire a permission even when activation
+  // is gated. A complete observation does not depend on accepting a new grant.
+  const observed =
+    program?.context ??
+    (registration.transport !== 'stdio' && context?.configPath === undefined ? context : undefined);
+  const approvals = !observed
+    ? []
+    : (['project', 'operator'] as const).flatMap((scope) => {
+        if (scope === 'operator' && selected.source !== 'operator') return [];
+        const approval = inspectMcpAttachment(observed, registration.name, scope);
+        if (approval?.state !== 'approved' || !approval.current) return [];
+        const matches = program
+          ? () =>
+              approval.payload.proof === program.proof &&
+              approval.payload.registrationRevision === program.registrationRevision &&
+              currentMcpAttachmentTarget(program)
+          : () =>
+              approval.payload.networkPurpose !== undefined &&
+              approval.payload.registrationSource === selected.source &&
+              registrationSnapshot(observed, selected) === approval.payload.registrationRevision;
+        return matches() ? [{ approval, scope, matches }] : [];
+      });
   const client = await connectAgentMcp([{ ref: registration.name }], {
     ...options,
     captureDiscovery: true,
@@ -56,18 +70,18 @@ export async function testMcpConnection(
     const id = mcpServerNamespace(registration.name);
     const read = () => client.readDiscovery?.(id);
     const live = read();
-    if (live !== undefined && program !== undefined) {
-      for (const { approval, scope } of approvals) {
+    if (live !== undefined && observed !== undefined) {
+      for (const { approval, scope, matches } of approvals) {
         reconcileMcpToolRetirements(
-          mcpToolRetirements(program.context, approval),
+          mcpToolRetirements(observed, approval),
           approval.payload,
           id,
           live,
           () => {
             options.assertAdmitting?.();
-            const current = inspectMcpAttachment(program.context, registration.name, scope);
+            const current = inspectMcpAttachment(observed, registration.name, scope);
             if (
-              !currentMcpAttachmentTarget(program) ||
+              !matches() ||
               current?.state !== 'approved' ||
               !current.current ||
               current.token !== approval.token ||

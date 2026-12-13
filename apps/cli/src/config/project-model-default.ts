@@ -21,16 +21,22 @@ import {
 } from './paths.js';
 
 export function projectModelKey(cwd: string, home: string): string | undefined {
+  return verifiedProjectScope(cwd, home)?.key;
+}
+
+/** Derive the displayed scope and the persisted identity from the same observation. */
+export function verifiedProjectScope(cwd: string, home: string) {
   try {
     const location = canonicalProjectPath(projectStateRoot(cwd, findProjectConfigDir(cwd, home)));
     if (location === undefined) return undefined;
     const stat = lstatSync(location, { bigint: true });
     if (!stat.isDirectory()) return undefined;
-    return createHash('sha256')
+    const key = createHash('sha256')
       .update(
         JSON.stringify(['project-model-v1', location, stat.dev.toString(), stat.ino.toString()]),
       )
       .digest('hex');
+    return { key, location };
   } catch (error) {
     if (error instanceof Error && 'code' in error) return undefined;
     throw error;

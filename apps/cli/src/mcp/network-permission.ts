@@ -47,7 +47,8 @@ export function networkAttachment(target: NetworkAttachmentTarget) {
 export function effectiveNetworkAttachment(target: NetworkAttachmentTarget) {
   if (
     target.scope === 'operator' &&
-    inspectMcpAttachment(target.context, target.name, 'project') !== undefined
+    inspectMcpAttachment(target.context, target.name, 'project', target.network.projectIdentity) !==
+      undefined
   )
     return undefined;
   return networkAttachment(target);

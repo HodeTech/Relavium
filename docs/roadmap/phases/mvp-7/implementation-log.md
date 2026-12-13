@@ -1237,3 +1237,22 @@ After correction, all 116 grammar cases passed. The workspace passed all
 28 lint, typecheck and test tasks and all seven builds. The CLI reported
 33,515 passed and 83 skipped. Formatting, type stripping, local links and
 anchors passed on the changed files.
+
+### First management review at `92e95aa2b`
+
+The independent rigor, terminal and policy reviews found the following
+issues. The policy sitting separately checked scope, markers, discovery
+and disclosure. Production profiles remain unavailable.
+
+| Reproduction | Correction and evidence |
+|---|---|
+| Start in a subdirectory, then use a sibling or rename the root. The review showed the narrower working directory. An unprovable root could reveal an operator grant. | Derive the display path and project proof together. Pin the observing project for operator targets while keeping the stored grant operator-wide. Recheck missing and replaced roots. |
+| Observe a different schema in a connection test, cancelled selection or failed final check. The previous permission survived. | Retire the changed tools on the complete live listing in both scopes. The original listing returning cannot restore the grant. Verify all three paths and preserve an unchanged Auto subset. |
+| One retired tool made all other Auto choices look inactive. | Project active and retired IDs separately. Show and allow editing the surviving selection. |
+| The discovery disclaimer remained on the final grant and setup omitted the retention disclosure. Shell resize looked like cancellation. | Separate discovery and grant text, describe replacement, conversation and terminal retention. A resized shell refuses both decisions. Back navigation restores a full review. |
+| With no servers the permissions list could not hand off to management. Visiting another server lost the return row. | Add a list action, capture the originating identity and verify first add and return after navigating to a different server. |
+
+The focused network, registration, shell and stdio suites passed 38 tests
+using temporary homes and controlled discovery. No live query was sent.
+All 28 workspace tasks and seven builds passed, with 33,520 CLI tests
+passed and 83 skipped.

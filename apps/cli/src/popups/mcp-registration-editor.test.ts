@@ -230,6 +230,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         mcpTest: () =>
           Promise.resolve({
             lines: ['Review this test fixture.'],
+            destinationLines: ['Test fixture.'],
             run: (signal) =>
               new Promise<never>((_resolve, reject) => {
                 runEntered();
@@ -291,6 +292,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         mcpTest: () =>
           Promise.resolve({
             lines: ['Review this test fixture.'],
+            destinationLines: ['Test fixture.'],
             run: () => {
               saved = 2;
               return Promise.resolve({

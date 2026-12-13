@@ -58,23 +58,38 @@ export async function prepareMcpAttachmentReview(
   let omitted = 0;
   let discovered: readonly McpAttachedTool[] = [];
   let protocol: string | undefined;
+  const scopeLines = [
+    'Attachment scope: ' + scope,
+    ...('network' in target
+      ? [
+          ...networkScopeLines(target),
+          'Eligible chats can connect for discovery on startup or refresh. Auto requires a separate choice.',
+        ]
+      : []),
+  ];
   return {
-    lines: [
-      ...test.lines,
-      'Attachment scope: ' + scope,
-      ...('network' in target
+    lines: [...test.lines, ...scopeLines],
+    attachLines: [
+      ...test.destinationLines,
+      ...scopeLines,
+      'Check the listing again and grant the selected tools to built-in chat.',
+      ...(version
         ? [
-            ...networkScopeLines(target),
-            'Attach checks the listing again. Eligible chats can connect for discovery on startup or refresh. Auto requires a separate choice.',
+            'network' in target
+              ? 'Replace any previous selection in this scope and end its dependent Auto access.'
+              : 'Replace any previous selection in this scope.',
           ]
         : []),
     ],
     summary: (id: string) => summaries.get(id),
     omitted: () => omitted,
     async discover(signal: AbortSignal): Promise<readonly string[]> {
+      discovered = [];
+      protocol = undefined;
+      summaries.clear();
+      omitted = 0;
       await test.run(signal, (live, current) => {
         if (!current()) throw new McpAuthorityDatabaseError('conflict');
-        summaries.clear();
         if ('network' in target) {
           const review = networkReviewTools(target, live);
           discovered = review.tools;
