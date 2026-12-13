@@ -138,6 +138,7 @@ import {
   receiptReviewLines,
   type CostPresentation,
   modelSwitchNotice,
+  TOOL_REFRESH_NOTICE,
   trimNotice,
 } from '../chat/repl-info.js';
 import { discoverCatalog, type CatalogEntry, type CatalogKind } from '../workflows/catalog.js';
@@ -2580,13 +2581,14 @@ export function createChatModeControl(
     interactive || unattendedAuto ? built.startingMode : undefined,
   );
   // A configured `auto` start without the operator's current acceptance began in `ask` (ADR-0174 §3): one notice says why, never a refusal.
-  if (
-    interactive &&
-    built.mcpAttachmentObservations?.().some((row) => row.failed || row.incompatible)
-  )
-    store.notice(
-      'Some MCP tools are unavailable. Check /doctor and review /mcp before reconnecting.',
-    );
+  const attachments = interactive ? built.mcpAttachmentObservations?.() : undefined;
+  if (attachments?.some((row) => row.failed || row.incompatible)) {
+    const count = attachments.reduce((sum, row) => sum + (row.incompatible ?? 0), 0);
+    const reason = count
+      ? ` ${count} ${count === 1 ? 'tool ID exceeds' : 'tool IDs exceed'} 64 characters.`
+      : '';
+    store.notice('Some MCP tools are unavailable.' + reason + ' Review /mcp before reconnecting.');
+  }
   if (interactive && built.startingMode?.ignoredAddition === true) store.notice(IGNORED_DOMAINS);
   if (interactive && built.startingMode?.acceptanceNotice !== undefined)
     store.notice(built.startingMode.acceptanceNotice);
@@ -5464,7 +5466,7 @@ async function buildReseatWiring(
       : target.refreshTools !== undefined
         ? target.recoverTools
           ? 'Tool refresh failed. Conversation reopened with attachments paused. Check /mcp.'
-          : 'Tool check complete. See /doctor for connections.'
+          : TOOL_REFRESH_NOTICE
         : withGlyphForm(!deps.global.color, () =>
             modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
           );

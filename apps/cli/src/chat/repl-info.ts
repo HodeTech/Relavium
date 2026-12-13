@@ -331,6 +331,9 @@ export type CatalogParts =
 /** What `/workflows` says when there is no `.relavium/` directory from the working directory up: path-free, like the empty-project line below. */
 export const NO_PROJECT_NOTICE = 'No .relavium/ project found from the current directory.';
 
+export const TOOL_REFRESH_NOTICE =
+  'Tool check complete. See /agent for tools and /mcp for connections.';
+
 /** The words a project that EXISTS but holds nothing is told: distinct from the caller's "No .relavium/ project found" message, path-free like it. */
 export const CATALOG_EMPTY_NOTICE = 'No workflows or agents found in this project.';
 

@@ -58,7 +58,7 @@ import type { ReseatTarget } from '../../commands/chat.js';
 import type { ChatRequestContext } from '../../chat/request-context-port.js';
 import type { ChatUndo } from '../../undo/session.js';
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
-import { clearedNotice, modelSwitchNotice } from '../../chat/repl-info.js';
+import { clearedNotice, modelSwitchNotice, TOOL_REFRESH_NOTICE } from '../../chat/repl-info.js';
 import type { DoctorPort } from '../../popups/doctor-port.js';
 import type { OperatorSettingsPort, SettingsSection } from '../../popups/operator-settings-port.js';
 import { refusedOpenText, type PopupRefusal } from '../../popups/popup-host.js';
@@ -2827,7 +2827,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
           next.store.notice(
             target.refreshTools !== undefined
-              ? 'Tool check complete. See /doctor for connections.'
+              ? TOOL_REFRESH_NOTICE
               : withGlyphForm(deps.plainGlyphs === true, () =>
                   modelSwitchNotice(
                     old.store.getSnapshot().state.model ?? '(unknown)',

@@ -5969,6 +5969,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         }
         if (action === 'automatic')
           control.applyTurnPolicy('ask', { ignoreStandingGrants: true, automaticDelivery: true });
+        if (action === 'general' || action === 'long-only') {
+          const notices = JSON.stringify(store.getSnapshot().state.transcript);
+          expect(notices).toContain('1 tool ID exceeds 64 characters.');
+          expect(notices).toContain('Review /mcp');
+        }
         if (action === 'long-only')
           expect(built.mcpAttachmentObservations?.()).toEqual([
             { server: 'team', failed: true, incompatible: 1 },
