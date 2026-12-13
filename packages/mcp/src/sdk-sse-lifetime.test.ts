@@ -104,6 +104,41 @@ function wire(onCall: (send: Send) => Promise<Response>, getNative = Promise.res
 }
 
 describe('actual installed legacy SSE session lifetime', () => {
+  it('rechecks the exact reviewed request at the legacy POST boundary', async () => {
+    const calls: string[] = [];
+    const fixture = wire(({ message, options, reply }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('unexpected control');
+      if (!options?.assertDispatch) throw new Error('missing authority');
+      options.assertDispatch();
+      calls.push(message.method);
+      reply(textResult);
+      return Promise.resolve(new Response(null, { status: 202 }));
+    });
+    const connection = await openSseConnection('sse', {
+      url: 'https://legacy.example/events',
+      fetch: fixture.fetch,
+    });
+    try {
+      expect(
+        connection.installNetworkToolAdmission?.((name, args, check) => {
+          if (!check) throw new Error('no approval');
+          check(name, args, false);
+        }),
+      ).toBe(true);
+      const checkRequest = vi.fn();
+      await connection.callTool('lookup', { query: 'one' }, undefined, { checkRequest });
+      expect(checkRequest).toHaveBeenCalledWith('lookup', { query: 'one' }, false);
+      checkRequest.mockImplementationOnce(() => {
+        throw new Error('withdrawn');
+      });
+      await expect(
+        connection.callTool('lookup', { query: 'two' }, undefined, { checkRequest }),
+      ).rejects.toThrow();
+      expect(calls).toEqual(['tools/call']);
+    } finally {
+      await connection.close();
+    }
+  });
   it('binds root SDK POST identities and retains a tail without capturing a sibling', async () => {
     const native = deferred<void>();
     const host = parent();

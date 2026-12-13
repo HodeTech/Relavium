@@ -199,6 +199,86 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
     Reflect.set(globalThis, 'WebSocket', saved);
   });
 
+  it('holds native admission across the actual SDK socket constructor and each local frame', async () => {
+    let allowed = false;
+    let held = false;
+    const sent: string[] = [];
+    let connections = 0;
+    const guardNative = <T>(enter: () => T) => {
+      if (!allowed || held) throw new Error('unavailable');
+      held = true;
+      try {
+        return enter();
+      } finally {
+        held = false;
+      }
+    };
+    const envelope = z.object({ method: z.string(), id: z.number().optional() });
+    class LocalSocket {
+      onopen?: () => void;
+      onclose?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      constructor() {
+        expect(held).toBe(true);
+        connections++;
+        queueMicrotask(() => this.onopen?.());
+      }
+      close() {
+        queueMicrotask(() => this.onclose?.());
+      }
+      send(data: string) {
+        expect(held).toBe(true);
+        const { method, id } = envelope.parse(JSON.parse(data));
+        sent.push(method);
+        if (id === undefined) return;
+        const result =
+          method === 'initialize'
+            ? {
+                protocolVersion: '2025-11-25',
+                capabilities: { tools: {} },
+                serverInfo: { name: 'fixture', version: '1' },
+              }
+            : method === 'tools/list'
+              ? { tools: [{ name: 'lookup', inputSchema: { type: 'object' } }] }
+              : { content: [{ type: 'text', text: 'ok' }] };
+        queueMicrotask(() =>
+          this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result }) }),
+        );
+      }
+    }
+    Reflect.set(globalThis, 'WebSocket', LocalSocket);
+    const open = () =>
+      openWebSocketConnection('ws', {
+        url: 'ws://localhost/mcp',
+        guardNative,
+        connectTimeoutMs: 1000,
+      });
+    await expect(open()).rejects.toThrow();
+    expect(connections).toBe(0);
+    allowed = true;
+    const client = await startMcpClient([{ id: 'ws', reviewedNetwork: true, open }]);
+    try {
+      const [tool] = client.toolDefs;
+      if (!tool) throw new Error('missing tool');
+      const admit = vi.fn(() => expect(held).toBe(true));
+      const run = () =>
+        client.capability.callDiscovered?.(
+          tool,
+          { server: 'ws', tool: 'lookup', args: {} },
+          undefined,
+          undefined,
+          { current: () => {}, admit },
+        );
+      await expect(run()).resolves.toBeDefined();
+      allowed = false;
+      await expect(run()).rejects.toThrow();
+      expect(connections).toBe(1);
+      expect(admit).toHaveBeenCalledTimes(1);
+      expect(sent).toEqual(['initialize', 'notifications/initialized', 'tools/list', 'tools/call']);
+    } finally {
+      await client.close();
+    }
+  });
   it('fails loud with a clear, typed McpError when there is no global WebSocket (Node < 22)', async () => {
     Reflect.set(globalThis, 'WebSocket', undefined);
     const promise = openWebSocketConnection('w', { url: 'wss://host/ws' });

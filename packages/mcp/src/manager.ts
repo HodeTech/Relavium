@@ -7,6 +7,7 @@ import type {
   McpConnection,
   McpDiscoveryIdentity,
   McpStdioToolAdmission,
+  McpNetworkCallOptions,
 } from './connection.js';
 import {
   McpConnectError,
@@ -37,6 +38,8 @@ export interface McpServerConfig {
   readonly captureDiscovery?: boolean;
   /** Require a live, exact discovered definition for tool dispatch. */
   readonly authenticated?: true;
+  /** Built-in chat requires an individual local decision, even without a credential. */
+  readonly reviewedNetwork?: true;
   /**
    * Open the live connection (production: a stdio/network adapter; tests: a fake).
    *
@@ -66,9 +69,23 @@ export interface McpDiscovery {
   readonly ambiguousIds?: readonly string[];
 }
 
+interface LiveMcpCapability extends McpCapability {
+  callDiscovered?(
+    definition: ToolDef,
+    input: McpCallInput,
+    signal?: AbortSignalLike,
+    options?: ToolHostCallOptions,
+    review?: { readonly current: () => void; readonly admit: () => void },
+  ): Promise<unknown>;
+}
+
+function exactDiscovery(server: McpServerConfig) {
+  return server.authenticated === true || server.reviewedNetwork === true;
+}
+
 export interface McpClient {
   /** The host `McpCapability` — wire onto `ToolHost.mcp`; routes `{ server, tool, args }` to the connection. */
-  readonly capability: McpCapability;
+  readonly capability: LiveMcpCapability;
   /** The aggregate namespaced `ToolDef`s across all servers — compose into `createToolRegistry({ tools })`. */
   readonly toolDefs: readonly ToolDef[];
   /**
@@ -125,7 +142,7 @@ async function readToolListing(
   signal?: AbortSignalLike,
 ) {
   const before =
-    server.captureDiscovery === true || server.authenticated === true
+    server.captureDiscovery === true || exactDiscovery(server)
       ? connection.discoveryIdentity?.()
       : undefined;
   if (connection.hasToolsCapability?.() === false) return { server, tools: [], identity: before };
@@ -187,9 +204,8 @@ export async function startMcpClient(
   const toolIdsByServer = new Map<string, readonly string[]>();
   const skipped: ManagerSkippedTool[] = [];
   const discoveries = new Map<string, McpDiscovery>();
-  const authenticated = new Set(
-    servers.filter((server) => server.authenticated).map(({ id }) => id),
-  );
+  const restricted = new Set(servers.filter(exactDiscovery).map(({ id }) => id));
+  const reviewed = new Set(servers.filter((server) => server.reviewedNetwork).map(({ id }) => id));
   const verified = new Map<string, ReadonlyMap<ToolDef, DiscoveredTool>>();
   const verifiedNames = new Map<string, Map<string, string>>();
   // Shared ACROSS servers so a namespaced id colliding across two servers (e.g. server `a`+tool `b_x` and
@@ -323,24 +339,22 @@ export async function startMcpClient(
     const { server, tools, identity } = result.value;
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
     const discovery = completeDiscovery(server.id, tools, identity, shaped);
-    if (
-      (server.captureDiscovery === true || server.authenticated === true) &&
-      discovery !== undefined
-    )
+    if ((server.captureDiscovery === true || exactDiscovery(server)) && discovery !== undefined)
       discoveries.set(server.id, discovery);
     const connection = connections.get(server.id);
     let admitted = shaped.defs;
-    if (server.authenticated === true) {
+    const ambiguous = new Set(reviewed.has(server.id) ? discovery?.ambiguousIds : []);
+    if (ambiguous.size) admitted = admitted.filter((tool) => !ambiguous.has(tool.id));
+    if (exactDiscovery(server)) {
       const approvedNames = new Map(
-        [...shaped.admitted.values()].map(({ name, inputSchema }) => [
-          name,
-          canonicalJson(inputSchema),
-        ]),
+        [...shaped.admitted.entries()]
+          .filter(([def]) => !ambiguous.has(def.id))
+          .map(([, { name, inputSchema }]) => [name, canonicalJson(inputSchema)]),
       );
       verifiedNames.set(server.id, approvedNames);
       const accepts =
         identity !== undefined &&
-        connection?.installNetworkToolAdmission?.((name) => {
+        connection?.installNetworkToolAdmission?.((name, args, check, continuation) => {
           const current = connection.discoveryIdentity?.();
           const proof = discoveries.get(server.id)?.identity;
           if (
@@ -352,6 +366,10 @@ export async function startMcpClient(
             current.peerVersion !== identity.peerVersion
           )
             throw new McpNoConnectionError(server.id);
+          if (reviewed.has(server.id)) {
+            if (!check) throw new McpNoConnectionError(server.id);
+            check(name, args, continuation === true);
+          }
         }) === true;
       if (accepts) verified.set(server.id, shaped.admitted);
       else admitted = [];
@@ -366,7 +384,7 @@ export async function startMcpClient(
     }
   }
 
-  const call = (input: McpCallInput, signal?: AbortSignalLike, options?: ToolHostCallOptions) => {
+  const call = (input: McpCallInput, signal?: AbortSignalLike, options?: McpNetworkCallOptions) => {
     if (closing !== undefined) return Promise.reject(new McpNoConnectionError(input.server));
     const connection = connections.get(input.server);
     if (connection === undefined || connection.hasToolsCapability?.() === false) {
@@ -377,7 +395,7 @@ export async function startMcpClient(
       : connection.callTool(input.tool, input.args, signal, options);
   };
 
-  const capability: McpCapability = {
+  const capability: LiveMcpCapability = {
     /**
      * The engine's `signal` reaches the in-flight `tools/call`
      * ([ADR-0088](../../../docs/decisions/0088-the-mcp-boundary-is-hostile.md) §1.2).
@@ -389,20 +407,52 @@ export async function startMcpClient(
      * platform-free signal to the SDK's `AbortSignal` at the fence.
      */
     call(input, signal, options) {
-      return authenticated.has(input.server)
+      return restricted.has(input.server)
         ? Promise.reject(new McpNoConnectionError(input.server))
         : call(input, signal, options);
     },
-    callDiscovered(definition, input, signal, options) {
-      if (!authenticated.has(input.server)) return call(input, signal, options);
+    callDiscovered(definition, input, signal, options, review) {
+      const { server, tool } = input;
+      if (!!review !== reviewed.has(server))
+        return Promise.reject(new McpNoConnectionError(server));
+      if (!restricted.has(server)) return call(input, signal, options);
+      const snapshot = readDiscovery(server);
       if (
         verified.get(input.server)?.get(definition)?.name !== input.tool ||
         !verifiedNames.get(input.server)?.has(input.tool) ||
-        readDiscovery(input.server) === undefined
+        snapshot === undefined
       )
         return Promise.reject(new McpNoConnectionError(input.server));
       try {
-        return call({ ...input, args: definition.parseArgs(input.args) }, signal, options);
+        const args = definition.parseArgs(input.args);
+        if (!review) return call({ server, tool, args }, signal, options);
+        const expected = canonicalJson(args);
+        if (signal?.aborted || expected !== canonicalJson(input.args))
+          throw new McpNoConnectionError(server);
+        const { current, admit } = review;
+        current();
+        let sent = false;
+        return call({ server, tool, args }, signal, {
+          ...options,
+          checkRequest(name, actual, continuation) {
+            if (
+              signal?.aborted ||
+              name !== tool ||
+              snapshot !== readDiscovery(server) ||
+              expected !== canonicalJson(actual) ||
+              continuation !== sent
+            )
+              throw new McpNoConnectionError(server);
+            current();
+            if (!continuation) {
+              admit();
+              sent = true;
+            }
+          },
+        }).then((result) => {
+          if (!sent) throw new McpNoConnectionError(server);
+          return result;
+        });
       } catch {
         return Promise.reject(new McpNoConnectionError(input.server));
       }
@@ -448,7 +498,7 @@ export async function startMcpClient(
       const attempted = attemptedRefresh.get(serverId);
       if (
         server === undefined ||
-        (server.captureDiscovery !== true && server.authenticated !== true) ||
+        (server.captureDiscovery !== true && !exactDiscovery(server)) ||
         connection === undefined ||
         revision === undefined ||
         closing !== undefined ||
@@ -479,8 +529,11 @@ export async function startMcpClient(
               previous.protocolVersion !== discovery.identity.protocolVersion
             )
               return undefined;
+            const ambiguous = new Set(reviewed.has(serverId) ? discovery.ambiguousIds : []);
             const retained = discovery.tools.filter(
-              ({ name, inputSchema }) => approved.get(name) === canonicalJson(inputSchema),
+              ({ name, inputSchema }) =>
+                !ambiguous.has(namespacedId(serverId, name) ?? '') &&
+                approved.get(name) === canonicalJson(inputSchema),
             );
             const names = new Set(retained.map(({ name }) => name));
             for (const name of approved.keys()) if (!names.has(name)) approved.delete(name);

@@ -11,6 +11,8 @@ import type {
   McpConnection,
   McpDiscoveryIdentity,
   McpStdioToolAdmission,
+  McpNetworkToolAdmission,
+  McpNetworkCallOptions,
   McpToolListing,
   McpToolResult,
 } from './connection.js';
@@ -530,7 +532,7 @@ class SdkConnection implements McpConnection {
     return this.#stdio && this.#owner.installStdioToolAdmission(admission);
   }
 
-  installNetworkToolAdmission(assertCurrent: (name: string) => void): boolean {
+  installNetworkToolAdmission(assertCurrent: McpNetworkToolAdmission): boolean {
     return !this.#stdio && this.#owner.installNetworkToolAdmission(assertCurrent);
   }
 
@@ -557,7 +559,7 @@ class SdkConnection implements McpConnection {
     name: string,
     args: unknown,
     signal?: AbortSignalLike,
-    callOptions?: ToolHostCallOptions,
+    callOptions?: McpNetworkCallOptions,
   ): Promise<McpToolResult> {
     const window = openWindow(MCP_DEADLINES.callMs);
     const result = await this.#request(
@@ -605,7 +607,7 @@ class SdkConnection implements McpConnection {
     window: DeadlineWindow,
     signal: AbortSignalLike | undefined,
     send: (options: RequestOptions) => Promise<T>,
-    callOptions?: ToolHostCallOptions,
+    callOptions?: McpNetworkCallOptions,
   ): Promise<T> {
     let invocation: SdkRequestInvocation<T> | undefined;
     // Retire the ordinary lane before the SDK observes cancellation and sends independent cleanup.

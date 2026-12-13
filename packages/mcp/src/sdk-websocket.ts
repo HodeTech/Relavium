@@ -37,6 +37,8 @@ import { SdkTransportOwner } from './sdk-work.js';
 
 /** The explicit spec for a WebSocket MCP server — a host-validated absolute `ws(s)` url. */
 export interface WebSocketServerSpec {
+  /** Synchronous host admission for the SDK's local native open and each frame. */
+  readonly guardNative?: <T>(start: () => T) => T;
   readonly url: string;
   /** The authored `connect_timeout_ms` (ADR-0088 §1.4). Absent ⇒ {@link MCP_DEADLINES.networkConnectMs}. */
   readonly connectTimeoutMs?: number;
@@ -65,7 +67,13 @@ export async function openWebSocketConnection(
   const work = new McpWorkScope(options);
   try {
     const transport = new WebSocketClientTransport(endpoint);
-    const owner = new SdkTransportOwner(transport, work, undefined, {});
+    const guard = spec.guardNative;
+    const owner = new SdkTransportOwner(
+      transport,
+      work,
+      undefined,
+      guard ? { guardStart: (start) => guard(start), guardSend: (send) => guard(send) } : {},
+    );
     return connectSdkTransport(
       serverId,
       transport,

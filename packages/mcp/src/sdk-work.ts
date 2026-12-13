@@ -1,4 +1,3 @@
-import type { ToolHostCallOptions } from '@relavium/core';
 import type {
   Transport,
   TransportSendOptions,
@@ -16,7 +15,11 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { McpLifetimeError, McpWorkScope } from './work-scope.js';
 import type { McpFetch } from './sdk-http.js';
-import type { McpStdioToolAdmission } from './connection.js';
+import type {
+  McpNetworkCallOptions,
+  McpNetworkToolAdmission,
+  McpStdioToolAdmission,
+} from './connection.js';
 
 /** SDK-fenced delegation only: the actual transport and protocol remain the installed SDK's. */
 type Target = Omit<Transport, 'sessionId'> & { readonly sessionId?: string | undefined };
@@ -29,7 +32,7 @@ export interface SdkLaneLifetime {
   readonly work: McpWorkScope;
   readonly signal: AbortSignal;
   readonly retired: boolean;
-  readonly assertDispatch?: (() => void) | undefined;
+  readonly assertDispatch?: ((continuation?: boolean) => void) | undefined;
   assertActive(): void;
 }
 export type SdkLaneFactory = (lifetime: SdkLaneLifetime) => Target;
@@ -39,13 +42,14 @@ export interface SdkNativeClose {
   /** Synchronous admission immediately before actual native start entry. */
   readonly beforeStart?: () => void;
   readonly guardStart?: (start: () => void) => void;
+  readonly guardSend?: (send: () => Promise<void>) => Promise<void>;
   readonly onStartEntered?: () => void;
   readonly onAcknowledged?: () => void;
 }
 
 class RequestLane implements SdkLaneLifetime {
   readonly work: McpWorkScope;
-  readonly assertDispatch: (() => void) | undefined;
+  readonly assertDispatch: ((continuation?: boolean) => void) | undefined;
   readonly #controller = new AbortController();
   readonly #target: Target;
   readonly #started: Promise<void>;
@@ -59,7 +63,7 @@ class RequestLane implements SdkLaneLifetime {
     onmessage: NonNullable<Transport['onmessage']>,
     onerror: NonNullable<Transport['onerror']>,
     onCleanupError: (error: unknown) => void,
-    assertDispatch?: () => void,
+    assertDispatch?: (continuation?: boolean) => void,
   ) {
     this.work = parent.fork();
     this.assertDispatch = assertDispatch;
@@ -161,7 +165,9 @@ class RequestWork {
   lane: RequestLane | undefined;
   retired = false;
 
-  constructor(options: ToolHostCallOptions | undefined) {
+  readonly checkRequest: McpNetworkCallOptions['checkRequest'];
+  constructor(options: McpNetworkCallOptions | undefined) {
+    this.checkRequest = options?.checkRequest;
     this.work = new McpWorkScope(options);
   }
   retire(): void {
@@ -265,9 +271,9 @@ export interface SdkRequestInvocation<T> {
  */
 export class SdkTransportOwner {
   #stdioToolAdmission: McpStdioToolAdmission | undefined;
-  #networkToolAdmission: ((name: string) => void) | undefined;
+  #networkToolAdmission: McpNetworkToolAdmission | undefined;
 
-  installNetworkToolAdmission(assertCurrent: (name: string) => void): boolean {
+  installNetworkToolAdmission(assertCurrent: McpNetworkToolAdmission): boolean {
     if (this.#closed || this.#networkToolAdmission !== undefined) return false;
     this.#networkToolAdmission = assertCurrent;
     return true;
@@ -403,7 +409,7 @@ export class SdkTransportOwner {
   }
 
   invoke<T>(
-    options: ToolHostCallOptions | undefined,
+    options: McpNetworkCallOptions | undefined,
     send: () => Promise<T>,
   ): SdkRequestInvocation<T> {
     this.#assertOpen();
@@ -575,6 +581,14 @@ export class SdkTransportOwner {
     try /* NOSONAR — S4822: sync base-send entry; both raw settlement arms below retire this exact child. */ {
       raw = send.work.retainWork(() => {
         const dispatch = () => this.#base.send(message, options);
+        const guard = this.#nativeClose?.guardSend;
+        if (guard)
+          return guard(() => {
+            send.assertActive();
+            this.#assertOpen();
+            this.#dispatchGuard(message)?.();
+            return dispatch();
+          });
         const admission = this.#stdioToolAdmission;
         if (
           admission === undefined ||
@@ -635,7 +649,7 @@ export class SdkTransportOwner {
     return raw;
   }
 
-  #dispatchGuard(message: JSONRPCMessage): (() => void) | undefined {
+  #dispatchGuard(message: JSONRPCMessage): ((continuation?: boolean) => void) | undefined {
     const assertCurrent = this.#networkToolAdmission;
     if (
       assertCurrent === undefined ||
@@ -645,10 +659,19 @@ export class SdkTransportOwner {
       return undefined;
     const name = message.params?.['name'];
     if (typeof name !== 'string') throw new McpLifetimeError('unreadable');
-    return () => assertCurrent(name);
+    const request = this.#requests.get(message.id);
+    const args = message.params?.['arguments'];
+    return (continuation) => {
+      if (!request || request.retired || this.#closed) throw new McpLifetimeError('retired');
+      assertCurrent(name, args, request.checkRequest, continuation);
+    };
   }
 
-  #newLane(state: RequestWork, parent: McpWorkScope, assertDispatch?: () => void): RequestLane {
+  #newLane(
+    state: RequestWork,
+    parent: McpWorkScope,
+    assertDispatch?: (continuation?: boolean) => void,
+  ): RequestLane {
     const factory = this.#laneFactory;
     if (factory === undefined) throw new McpLifetimeError('unavailable');
     return new RequestLane(

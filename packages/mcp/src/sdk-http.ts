@@ -31,7 +31,7 @@ import { McpLifetimeError, McpWorkScope } from './work-scope.js';
  */
 export interface McpFetchWorkOptions extends ToolHostCallOptions {
   readonly signal?: AbortSignal;
-  readonly assertDispatch?: () => void;
+  readonly assertDispatch?: (continuation?: boolean) => void;
 }
 export type McpFetch = (
   url: string | URL,

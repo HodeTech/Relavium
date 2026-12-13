@@ -124,6 +124,65 @@ describe('startMcpClient', () => {
     }
   });
 
+  it('rejects incomplete request proofs, cancellation, changed arguments and ambiguous refreshed tools', async () => {
+    let revision = 0;
+    let tools = [t('one'), t('two')];
+    let guard: Parameters<NonNullable<McpConnection['installNetworkToolAdmission']>>[0] | undefined;
+    let mode = 'missing';
+    const abort = new AbortController();
+    const connection: McpConnection = {
+      ...fakeConnection([]),
+      listTools: () => Promise.resolve(tools),
+      discoveryIdentity: () => ({
+        protocolVersion: '2025-11-25',
+        peerVersion: 'fixture',
+        toolListRevision: revision,
+      }),
+      installNetworkToolAdmission(check) {
+        guard = check;
+        return true;
+      },
+      async callTool(name, args, _signal, options) {
+        await Promise.resolve();
+        if (mode === 'abort') abort.abort();
+        if (mode !== 'missing')
+          guard?.(
+            name,
+            mode === 'changed' ? { extra: true } : args,
+            mode === 'no-proof' ? undefined : options?.checkRequest,
+          );
+        return { content: [], isError: false };
+      },
+    };
+    const client = await startMcpClient([
+      { id: 'fixture', reviewedNetwork: true, open: () => Promise.resolve(connection) },
+    ]);
+    try {
+      const [def] = client.toolDefs;
+      if (!def) throw new Error('missing original');
+      const admit = vi.fn();
+      const run = () =>
+        client.capability.callDiscovered?.(
+          def,
+          { server: 'fixture', tool: 'one', args: {} },
+          mode === 'abort' ? abort.signal : undefined,
+          undefined,
+          { current: () => {}, admit },
+        );
+      for (mode of ['missing', 'no-proof', 'changed', 'abort'])
+        await expect(run()).rejects.toThrow();
+      expect(admit).not.toHaveBeenCalled();
+      mode = 'allowed';
+      await expect(run()).resolves.toBeDefined();
+      revision++;
+      tools = [t('one'), t('one'), t('two')];
+      expect((await client.refreshDiscovery?.('fixture'))?.tools).toEqual([t('two')]);
+      await expect(run()).rejects.toThrow();
+      expect(admit).toHaveBeenCalledTimes(1);
+    } finally {
+      await client.close();
+    }
+  });
   it('renews authenticated dispatch only for matching original definitions', async () => {
     let revision = 0;
     let tools = [t('same'), t('changed'), t('removed')];

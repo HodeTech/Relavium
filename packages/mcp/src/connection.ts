@@ -28,6 +28,18 @@ export interface McpDiscoveryIdentity {
   readonly toolListRevision: number;
 }
 
+/** The request owner carries this proof outside the SDK message. Never
+ * recover a local approval from a tool name or request arguments. */
+export interface McpNetworkCallOptions extends ToolHostCallOptions {
+  readonly checkRequest?: (name: string, args: unknown, continuation: boolean) => void;
+}
+export type McpNetworkToolAdmission = (
+  name: string,
+  args?: unknown,
+  check?: McpNetworkCallOptions['checkRequest'],
+  continuation?: boolean,
+) => void;
+
 /** A host can narrow stdio tool sends at native transport entry. */
 export type McpStdioToolAdmission = (name: string, send: () => Promise<void>) => Promise<void>;
 
@@ -70,14 +82,14 @@ export interface McpConnection {
   discoveryIdentity?(): McpDiscoveryIdentity | undefined;
   onToolListChanged?(invalidate: () => void): void;
   installStdioToolAdmission?(admission: McpStdioToolAdmission): boolean;
-  /** Recheck this exact discovered tool at authenticated network send entry. */
-  installNetworkToolAdmission?(assertCurrent: (name: string) => void): boolean;
+  /** Recheck this exact discovered tool at network send entry. */
+  installNetworkToolAdmission?(assertCurrent: McpNetworkToolAdmission): boolean;
   /** Invoke one tool by its ORIGINAL (server) name with already-validated arguments. */
   callTool(
     name: string,
     args: unknown,
     signal?: AbortSignalLike,
-    options?: ToolHostCallOptions,
+    options?: McpNetworkCallOptions,
   ): Promise<McpToolResult>;
   /** Tear the connection down (terminate the stdio child / close the socket). Idempotent. */
   close(): Promise<void>;
