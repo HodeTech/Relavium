@@ -925,22 +925,27 @@ describe('Web access in /permissions', () => {
     },
   );
 
-  it('shows the partial edit outcome on both narrow layouts', async () => {
-    const f = await open('home', {
-      prepare: () => ({
-        rewrite: true,
-        ignoredAddition: false,
-        publish: () => {
-          throw new PagesRetiredError();
-        },
-      }),
-    });
-    f.key('d');
-    f.enter();
-    f.save();
-    expect(f.host.getSnapshot().notice).toContain('Check global domain save');
-    expectVisibleNotice(f.host.getSnapshot().notice);
-  });
+  it.each([true, false])(
+    'shows the partial edit outcome on both narrow layouts (interrupted %s)',
+    async (interrupted) => {
+      const f = await open('home', {
+        prepare: () => ({
+          rewrite: true,
+          ignoredAddition: false,
+          publish: () => {
+            throw new PagesRetiredError(interrupted);
+          },
+        }),
+      });
+      f.key('d');
+      f.enter();
+      f.save();
+      expect(f.host.getSnapshot().notice).toContain(
+        interrupted ? 'Review page choices in all projects' : 'Check global domain save',
+      );
+      expectVisibleNotice(f.host.getSnapshot().notice);
+    },
+  );
   it('keeps a sync warning distinct from a confirmed save', async () => {
     const publish = vi.fn(() => 'unconfirmed' as const);
     const f = await open('home', {

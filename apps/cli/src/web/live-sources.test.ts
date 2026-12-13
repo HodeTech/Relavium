@@ -94,6 +94,10 @@ describe('host observations', () => {
     book.page(callId, 'Read', read, read);
     store.applyToolLiveEvent({ phase: 'completed', callId, toolId, outcome: 'success' });
     store.openDetails(callId);
+    store.bindReviewVisibility(() => true);
+    store.handleReviewInput('/', {});
+    store.handleReviewInput('S', {});
+    expect(store.getSnapshot().review?.query).toBe('S');
     const displayed = () => JSON.stringify(store.getSnapshot().review?.document?.preview.fields);
     expect(displayed()).toContain(read.text);
     if (reason === 'clear') book.clear();
@@ -102,6 +106,8 @@ describe('host observations', () => {
     expect(displayed()).not.toContain(read.text);
     expect(displayed()).not.toContain(url);
     expect(displayed()).toContain('expired');
+    store.handleReviewInput('b', {});
+    expect(store.getSnapshot().review).toMatchObject({ searching: true, query: 'b' });
     store.sealToolPreviews();
   });
   it.each(['search', 'read'])('updates an open %s as a related Auto read finishes', (callId) => {
@@ -121,12 +127,21 @@ describe('host observations', () => {
     store.applyToolLiveEvent({ ...lookup, phase: 'completed', outcome: 'success' });
     store.applyToolLiveEvent({ ...load, phase: 'started' });
     store.openDetails(callId);
+    store.bindReviewVisibility(() => true);
+    store.handleReviewInput('/', {});
+    store.handleReviewInput('P', {});
+    expect(store.getSnapshot().review?.query).toBe('P');
     const displayed = () => JSON.stringify(store.getSnapshot().review?.document?.preview.fields);
     expect(displayed()).not.toContain('Same destination');
     const read = page(book.identifier());
     book.page('read', 'Read', read, read);
     store.applyToolLiveEvent({ ...load, phase: 'completed', outcome: 'success' });
     expect(displayed()).toContain('Same destination');
+    expect(store.getSnapshot().review).toMatchObject({ searching: true, query: 'P' });
+    for (const ch of 'age read') store.handleReviewInput(ch, {});
+    expect(store.getSnapshot().review?.query).toBe('Page read');
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().review).toMatchObject({ searching: false, message: 'Match found' });
     expect(displayed()).toContain(read.id);
     expect(displayed()).toContain(callId === 'read' ? read.text : 'Earlier text');
     store.sealToolPreviews();

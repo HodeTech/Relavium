@@ -64,7 +64,15 @@ function checkPageRefresh(http: import('../chat/chat-http.js').ChatHttpAccess) {
       { pathFree: true },
     );
 }
-export class PagesRetiredError extends Error {}
+export class PagesRetiredError extends Error {
+  constructor(uncertain = false) {
+    super(
+      uncertain
+        ? 'Save failed. Review page choices in all projects.'
+        : 'Site off across projects. Check global domain save.',
+    );
+  }
+}
 
 export interface WebPermissionsPort {
   readonly standardFile?: boolean;
@@ -286,7 +294,15 @@ export function createOperatorSettingsPort(
                   verify();
                 };
                 if (retire) edit.assertCurrent();
-                const retired = retire?.(validate);
+                let retired;
+                try {
+                  retired = retire?.(validate);
+                } catch (error) {
+                  if (error instanceof ConfigRevisionChangedError) throw error;
+                  // An interrupted journal publication can invalidate the
+                  // complete generation index before the config is saved.
+                  throw new PagesRetiredError(true);
+                }
                 let result;
                 try {
                   result = edit.publish(validate);

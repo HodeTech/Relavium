@@ -324,6 +324,32 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
       expect((await start()).permits()).toBe(false);
     },
   );
+  it('reports an interrupted global retirement and keeps all affected sites off', async () => {
+    const a = await start();
+    a.allow();
+    a.pages().prepare('other.example', 443, false)();
+    const edit = a.web.prepare('remove', [host]);
+    const anchor = await import('../mcp/attachment-anchor.js');
+    const publish = anchor.publishMcpAttachmentAnchor;
+    const interrupted = vi
+      .spyOn(anchor, 'publishMcpAttachmentAnchor')
+      .mockImplementationOnce((...args) => {
+        publish(...args);
+        throw new Error('Interrupted before append');
+      });
+    try {
+      expect(() => edit.publish()).toThrow(/page choices/i);
+      expect(interrupted).toHaveBeenCalledOnce();
+    } finally {
+      interrupted.mockRestore();
+    }
+    expect(a.web.refresh().saved).toEqual([host, 'other.example']);
+    expect(a.permits()).toBe(false);
+    expect(a.permits('https://other.example/')).toBe(false);
+    const b = await start();
+    expect(b.permits()).toBe(false);
+    expect(b.permits('https://other.example/')).toBe(false);
+  });
   it('repairs only a readable mismatched index and requires new project review', async () => {
     const a = await start(),
       b = await start();

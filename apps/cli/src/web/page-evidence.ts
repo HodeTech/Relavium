@@ -34,6 +34,27 @@ export interface PageEvidence {
   readonly text: string;
 }
 
+// Recognize explicit failure envelopes at the top level. A nested
+// example in documentation is not the status of the document itself.
+function failedResponse(json: object) {
+  const failed = (value: unknown) =>
+    (typeof value === 'number' || typeof value === 'string') &&
+    /^[45][0-9]{2}$/u.test(String(value).trim());
+  return (
+    'error' in json ||
+    'errors' in json ||
+    ('status' in json &&
+      (failed(json.status) || json.status === 'error' || json.status === 'failed')) ||
+    ('statusCode' in json && failed(json.statusCode)) ||
+    ('status_code' in json && failed(json.status_code)) ||
+    ('code' in json &&
+      failed(json.code) &&
+      ('message' in json || 'detail' in json || 'title' in json)) ||
+    ('success' in json && json.success === false) ||
+    ('ok' in json && json.ok === false)
+  );
+}
+
 async function decode(
   text: string,
   type: PageType,
@@ -52,18 +73,7 @@ async function decode(
     } catch {
       return undefined;
     }
-    if (
-      !json ||
-      typeof json !== 'object' ||
-      'error' in json ||
-      'errors' in json ||
-      ('status' in json &&
-        'title' in json &&
-        typeof json.title === 'string' &&
-        (typeof json.status === 'number' || typeof json.status === 'string') &&
-        /^[45][0-9]{2}$/u.test(String(json.status))) ||
-      !Object.keys(json).length
-    )
+    if (!json || typeof json !== 'object' || failedResponse(json) || !Object.keys(json).length)
       return undefined;
   } else if (/^\s*(?:<!doctype\s+html|<html\b|<script\b|%PDF-)/iu.test(text)) return undefined;
   return { text: text.slice(0, 24 * 1024), title: '', cut: text.length > 24 * 1024 };

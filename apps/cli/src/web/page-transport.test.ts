@@ -78,6 +78,15 @@ describe.skipIf(process.platform === 'win32')('one approved public GET', () => {
   it.each([
     [response('text/html', 'redirect', 302), 'Redirect refused'],
     [response('text/plain', 'error', 403), 'Access refused'],
+    [response('application/json', '{"status":404,"message":"Page not found"}'), 'No usable text'],
+    [
+      response('application/json', '{"status":"503","detail":"Service unavailable"}'),
+      'No usable text',
+    ],
+    [
+      response('application/json', '{"statusCode":429,"message":"Try again later"}'),
+      'No usable text',
+    ],
     [response('application/pdf', 'private'), 'Unsupported format'],
     [response('text/plain; charset=latin1', 'secret'), 'UTF-8'],
     [response('text/html', '<script>fake</script>'), 'No usable text'],

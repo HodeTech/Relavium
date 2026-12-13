@@ -224,7 +224,7 @@ export function openWebAccess(
   const fail = (context: PopupContext, error: unknown): void => {
     if (error instanceof PagesRetiredError) {
       list(context);
-      context.notifyHost('Site off across projects. Check global domain save.');
+      context.notifyHost(error.message);
       return;
     }
     // The failed read already names the layer to repair.

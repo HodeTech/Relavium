@@ -391,7 +391,19 @@ describe('static page corpus v1', () => {
     expect(await extract(long, 'text/plain')).toMatchObject({ excerpt: true, text: intro.trim() });
     expect(await extract('   a\n'.repeat(410), 'text/markdown')).toMatchObject({ excerpt: true });
     expect(await extract('{"a":3}', 'application/json')).toMatchObject({ text: '{"a":3}' });
-    for (const value of ['{}', 'null', '{"error":"denied"}', '{bad'])
+    const sample = '{"status":200,"example":{"status":404,"message":"missing"}}';
+    expect(await extract(sample, 'application/json')).toMatchObject({ text: sample });
+    for (const value of [
+      '{}',
+      'null',
+      '{"error":"denied"}',
+      '{bad',
+      '{"status_code":"429"}',
+      '{"status":"failed"}',
+      '{"ok":false}',
+      '{"success":false}',
+      '{"code":401,"detail":"Denied"}',
+    ])
       expect(await extract(value, 'application/json')).toBeUndefined();
     expect(await extract('a'.repeat(1048577), 'text/plain')).toBeUndefined();
     expect(await extract('<div>'.repeat(129) + 'Limits')).toBeUndefined();

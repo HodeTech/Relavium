@@ -624,7 +624,7 @@ export function createChatStore(
   // In Auto the next read can finish while an earlier call is being
   // inspected. Rebuild only read-only details. Keep the same line when
   // its field is unchanged, and require a new paint before copying.
-  const refreshDetails = () => {
+  const refreshDetails = (completed?: string) => {
     if (review?.kind !== 'details' || review.screen !== 'full' || !review.callId) return;
     const selected = toolDisplays.get(review.callId);
     if (!selected) {
@@ -632,8 +632,14 @@ export function createChatStore(
       return;
     }
     const document = detailsDocument(selected, sources);
+    const expired = selected.hadSources && !sources?.display(review.callId);
     const before = review.document;
-    const anchor = before?.lines[review.cursor.line];
+    // Newly inserted evidence precedes the in-flight preview. Start a
+    // pending forward search above it, even if the old line survives.
+    const anchor =
+      review.searching || completed === review.callId
+        ? undefined
+        : before?.lines[review.cursor.line];
     const line = anchor
       ? document.lines.findIndex(
           (item) =>
@@ -646,6 +652,10 @@ export function createChatStore(
     review = {
       ...initialToolReview('details', selected.callId, document),
       ...(line < 0 ? {} : { cursor: { line, offset: review.cursor.offset } }),
+      // Text already being typed must never turn into navigation or copy
+      // shortcuts on refresh. Enter searches the new document.
+      searching: review.searching,
+      query: expired ? (review.searching ? '' : undefined) : review.query,
       selected: review.selected,
       detailsOrigin: review.detailsOrigin,
     };
@@ -1121,7 +1131,7 @@ export function createChatStore(
         review.callId &&
         (event.callId === review.callId || sources?.related(review.callId, event.callId))
       )
-        refreshDetails();
+        refreshDetails(event.callId);
       flush();
     },
     bindSources(next) {
