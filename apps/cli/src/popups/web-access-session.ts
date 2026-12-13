@@ -75,7 +75,8 @@ export function openWebAccess(
         { keys: 's', verb: 'search' },
       ])
     : refreshHint;
-  const actions = port.search ? [...controls, { key: 's', verb: 'search' }] : controls;
+  const searchAction = port.search ? [{ key: 's', verb: 'search' }] : [];
+  const actions = [...controls, ...searchAction];
   const search = (context: PopupContext) => {
     if (!port.search) return;
     context.close();
@@ -162,9 +163,9 @@ export function openWebAccess(
           suspended ? 'Web access suspended.' : 'Could not refresh Web access.',
           detail,
           ...(!suspended && restart ? [IGNORED_DOMAINS] : []),
-          refreshHint,
+          listHint,
         ]),
-        [refresh],
+        [refresh, ...searchAction],
         false,
       );
       context.goToStep(LIST);

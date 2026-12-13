@@ -10,6 +10,7 @@ import {
   type PreparedMcpRegistration,
 } from '../config/write.js';
 import { discoverMcpRegistrationReferences } from '../workflows/catalog.js';
+import { mcpAttachmentSubject } from './attachment-target.js';
 import { readMcpWithdrawalTarget } from './network-custody.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { CliError } from '../process/cli-error.js';
@@ -87,13 +88,27 @@ export function describeMcpRegistrationImpact(
         ).map((path) => 'Project reference: ' + path);
   const scoped = draft.affected;
   const privateRegistration = mcpRegistrationSelectionNamespace(row.name).startsWith('legacy/');
-  const attachments = scoped.map(({ payload }) => {
+  const here = scoped.length ? mcpAttachmentSubject(context, row.name, 'project') : undefined;
+  const otherCount = scoped.filter(
+    ({ subject, payload }) => payload.scope === 'project' && subject !== here,
+  ).length;
+  const attachments = scoped.map(({ payload, subject, autoState }) => {
     const tools = payload.tools.map(({ id }) => id);
     const details =
       privateRegistration || containsCredentialText(tools)
         ? 'Tool names withheld'
         : tools.join(', ');
-    return (payload.scope === 'operator' ? 'Operator' : 'Project') + ' attachment: ' + details;
+    const scope =
+      payload.scope === 'operator'
+        ? 'Operator'
+        : !here || payload.scope !== 'project'
+          ? 'Unverified scope'
+          : subject === here
+            ? 'This project'
+            : 'Other project';
+    const impact =
+      draft.withdrawsAuto && autoState && autoState !== 'off' ? ' · Auto will stop' : '';
+    return scope + ' attachment: ' + details + impact;
   });
   const custody =
     !draft.previous || row.auth === undefined
@@ -102,6 +117,7 @@ export function describeMcpRegistrationImpact(
   const stdio = draft.previous ? stdioCredentialNames(row) : [];
   return [
     ...referenceLines,
+    ...(draft.changed && otherCount && here ? ['Other projects affected: ' + otherCount] : []),
     ...attachments,
     ...(draft.affectsDestination ? ['A saved network destination will require fresh review.'] : []),
     ...(draft.withdrawsAuto

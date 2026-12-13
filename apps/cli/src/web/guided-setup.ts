@@ -7,6 +7,7 @@ import { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
 import {
   GUIDED_SEARCH_ENDPOINT,
   GUIDED_SEARCH_TOOL,
+  guidedServiceConflict,
   mcpAttachmentProjectIdentity,
   prepareNetworkAttachmentTarget,
   registrationSnapshot,
@@ -57,7 +58,7 @@ function connection(context: McpRegistrationContext) {
   const guided =
     project?.state === 'approved' && project.payload.networkPurpose === 'guided-search';
   const blocked =
-    matches.some((row) => row !== entry && !row.registration.disabled) ||
+    guidedServiceConflict(matches, name) ||
     namespace.startsWith('legacy/') ||
     (entry
       ? entry.source !== 'operator' ||

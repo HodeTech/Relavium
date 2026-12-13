@@ -443,6 +443,16 @@ function networkTarget(
   };
 }
 
+export function guidedServiceConflict(entries: readonly LocalMcpRegistration[], name: string) {
+  return entries.some(
+    (row) =>
+      row.registration.name !== name &&
+      !row.registration.disabled &&
+      row.registration.auth === undefined &&
+      sameGuidedService(row),
+  );
+}
+
 /** Synchronous final check while holding the cooperating operator claim. */
 export function currentMcpAttachmentTarget(target: AttachmentTarget): boolean {
   try {
@@ -451,13 +461,7 @@ export function currentMcpAttachmentTarget(target: AttachmentTarget): boolean {
     if (
       'network' in target &&
       target.network.purpose === 'guided-search' &&
-      entries.some(
-        (row) =>
-          row.registration.name !== name &&
-          !row.registration.disabled &&
-          row.registration.auth === undefined &&
-          sameGuidedService(row),
-      )
+      guidedServiceConflict(entries, name)
     )
       return false;
     const current = entries.find(({ registration }) => registration.name === name);

@@ -8,6 +8,7 @@ import { inspectPermission } from './anchored-permission.js';
 import type { networkAutoForSubject } from './network-permission.js';
 import type { NetworkReviewAccess } from './network-review.js';
 import {
+  guidedServiceConflict,
   networkAttachmentProfile,
   networkProofReader,
   type NetworkAttachmentTarget,
@@ -171,7 +172,11 @@ export async function readMcpManagementView(
           const retired = retirements.get(decision.subject);
           try {
             if (decision.current && retired) {
-              if (purpose === 'guided-search' && access)
+              if (
+                purpose === 'guided-search' &&
+                access &&
+                !guidedServiceConflict(all, row.registration.name)
+              )
                 network = prepareNetworkAttachmentTarget(
                   context,
                   row,

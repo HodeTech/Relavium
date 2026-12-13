@@ -16,6 +16,7 @@ import {
   mcpLiveToolProofs,
   inspectMcpAttachment,
 } from '../mcp/attachment-authority.js';
+import { readMcpManagementView } from '../mcp/management-view.js';
 import { networkAutoPermission } from '../mcp/network-permission.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
@@ -588,6 +589,92 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
+  const setupAuto = async () => {
+    read().save?.().publish();
+    const signal = new AbortController().signal;
+    const check = await read().checkTools?.();
+    if (!check) throw new Error('no check');
+    await (await check.discover(signal)).publish(signal);
+    read().auto?.().publish();
+    expect(auto().state).toBe('approved');
+  };
+  it.each(['standalone-chat', 'home-chat', 'home'] as const)(
+    'preserves both withdrawal actions after a failed refresh from %s',
+    async (surface) => {
+      await setupAuto();
+      const ui = await open(surface);
+      try {
+        ui.escape();
+        await ui.until('Domains');
+        mkdirSync(join(context.cwd, '.relavium'), { recursive: true });
+        writeFileSync(join(context.cwd, '.relavium', 'project.toml'), 'invalid [');
+        ui.key('r');
+        expect(ui.screen('alt')).toContain('Could not refresh');
+        expect(ui.screen('inline')).toContain('[s] search');
+        ui.key('s');
+        await ui.until('Project');
+        ui.choose('off');
+        await ui.until('Turn off search');
+        ui.confirm();
+        await ui.until('Project');
+        ui.choose('stop');
+        await ui.until('Stop Auto');
+        ui.confirm();
+        await ui.until('Project');
+        expect(projectSearch(context).state).toBe('off');
+        expect(auto().state).toBe('off');
+        expect(connect).toHaveBeenCalledTimes(2);
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
+  it('keeps the conflicting tool withdrawable but inactive in MCP management', async () => {
+    await setupAuto();
+    registration
+      .prepareMcpRegistrationReview(context, {
+        action: 'add',
+        name: 'second',
+        transport: 'http',
+        target: 'https://mcp.exa.ai:443/mcp',
+      })
+      .publish();
+    const view = await readMcpManagementView(context, {}, policy);
+    const item = view.registrations.find((row) => row.namespace === name);
+    expect(item?.attachments[0]).toMatchObject({
+      state: 'review_required',
+      activeToolIds: [],
+      auto: { state: 'review_required' },
+    });
+    expect(read().selected).toBe(false);
+    read().stops?.[0]?.publish();
+    expect(auto().state).toBe('off');
+  });
+  it('names global registration effects here and counts other projects without disclosing paths', async () => {
+    await setupAuto();
+    const away = join(context.home, 'private-other-project');
+    mkdirSync(away);
+    const other = () =>
+      readGuidedSetup({ ...context, cwd: away }, { assertAdmitting: accept }, policy);
+    const check = await other().checkTools?.();
+    if (!check) throw new Error('no review');
+    const signal = new AbortController().signal;
+    await (await check.discover(signal)).publish(signal);
+    other().auto?.().publish();
+    writeFileSync(join(context.home, '.relavium', 'config.toml'), '');
+    const save = read().save?.();
+    if (!save) throw new Error('no proposal');
+    const text = save.lines.join(' ');
+    expect(text).toContain('This project attachment');
+    expect(text).toContain('Other projects affected: 1');
+    expect(text).toContain('Other project attachment');
+    expect(text).toContain('Auto will stop');
+    expect(text).not.toContain(away);
+    other().stops?.[0]?.publish();
+    expect(() => save.publish()).toThrow();
+    expect(auto().state).toBe('approved');
+    expect(readMcpRegistrations(context)).toEqual([]);
+  });
   it('rejects a changed project choice before the second listing', async () => {
     const first = read();
     first.save?.().publish();
