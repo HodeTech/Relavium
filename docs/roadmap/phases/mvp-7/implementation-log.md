@@ -813,3 +813,25 @@ separate repository coverage gates.
 The corrected workspace passed 28 checks and seven builds, including
 33,453 passing CLI tests with 83 skipped. Changed-file formatting,
 links, anchors, strip-only syntax and diff checks passed.
+
+### Fifth Home review and corrections
+
+At `abf3784db` the independent lifecycle pass ran 39 checks and the
+separate policy sitting ran 79. Neither found a material gap. The
+surface reviewer ran 144 scenarios with 1,776 successful assertions
+and separately demonstrated a missed restart notice when a new domain
+was off the first page.
+
+Use the same fixed restart sentence in the chat and the Web list.
+The list keeps it visible across pages while any saved name is outside
+the effective set. It coexists with a save or sync notice. Both layout
+tests failed before the correction. All 72 selected checks passed after
+it. In a guarded PTY, open the permissions command with 127 domains,
+change the file externally to add the last domain and press `r`.
+The restart message reached the first page in all four runs (80 × 24
+and 100 × 30, alternate screen and inline). Each process exited 0
+without network activity.
+
+The rerun passed all 28 workspace checks and seven builds. CLI passed
+33,455 tests with 83 skipped. Formatting, links, anchors, strip-only
+syntax and diff checks passed for the changed files.

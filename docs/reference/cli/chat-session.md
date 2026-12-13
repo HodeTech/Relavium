@@ -1051,7 +1051,9 @@ during [qualification](../../roadmap/phases/mvp-7/qualification.md).
   Edit a linked config manually or replace the link with a regular file.
 - **In scope** means inside this invocation's global ceiling. Each tool
   still needs its own grant. **Next launch** means the new name cannot
-  be used here. Copy any unsent draft before restarting.
+  be used here. When a refresh finds such a name, the restart notice stays
+  above the list even if that name is on another page. Copy any unsent
+  draft before restarting.
 - Select a domain and press `d` to review removal. Press `r` to refresh.
   A removal takes effect even if a replacement session fails. Other
   processes see it at refresh or rebuild. An admitted request can finish.

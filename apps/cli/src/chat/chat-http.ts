@@ -1,8 +1,7 @@
 import { chatHttpPermits } from '@relavium/shared';
 import { loadChatConfig, unreadableChatPolicy, type LoadedConfig } from '../config/load.js';
 
-export const IGNORED_DOMAINS =
-  'Added HTTP domains take effect next launch. Restart Relavium to use them.';
+export const IGNORED_DOMAINS = 'Added HTTP domains need a restart to take effect.';
 
 export interface ChatHttpAccess {
   domains(): readonly string[];

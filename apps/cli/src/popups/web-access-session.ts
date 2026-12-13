@@ -1,5 +1,6 @@
 import { extractChatHttpAuthority, normalizeChatHttpDomain } from '@relavium/shared';
 
+import { IGNORED_DOMAINS } from '../chat/chat-http.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
@@ -79,19 +80,22 @@ export function openWebAccess(
       const { saved } = current;
       effective = current.effective;
       domains = saved;
+      const active = new Set(effective);
+      const restart = saved.some((domain) => !active.has(domain));
       if (focus !== undefined)
         context.setContent(LIST, { kind: 'loading', what: 'Refreshing domains' });
       context.setContent(
         LIST,
         {
           kind: 'list',
-          lead: source + ' · Chat HTTP off · ' + refreshHint,
+          lead:
+            source + ' · Chat HTTP off · ' + refreshHint + (restart ? ' · ' + IGNORED_DOMAINS : ''),
           initialRow: focus,
           rows: [
             ...saved.map((domain) => ({
               id: domain,
               label: domain,
-              tag: effective.includes(domain) ? 'in scope' : 'next launch',
+              tag: active.has(domain) ? 'in scope' : 'next launch',
               ...(domain.length > 41 ? { effect: domain } : {}),
             })),
             { id: 'add', label: 'Add an exact domain' },
@@ -286,7 +290,7 @@ export function openWebAccess(
             outcome === 'unconfirmed'
               ? 'Written. Disk sync unconfirmed. Check before restart.'
               : action === 'add'
-                ? 'Saved for next launch. Keep your draft before restart.'
+                ? 'Saved. Copy any unsent draft before restarting.'
                 : 'Global allowance removed.',
           );
         } catch (error) {

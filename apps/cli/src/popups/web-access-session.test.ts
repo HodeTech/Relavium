@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../process/cli-error.js';
 import { exitKey } from '../render/tui/legend.js';
+import { IGNORED_DOMAINS } from '../chat/chat-http.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadChatConfig } from '../config/load.js';
 import {
@@ -221,6 +222,50 @@ describe('Web access in /permissions', () => {
       expect(paint()).toContain('In scope this launch.');
     },
   );
+  it.each(['overlay', 'replace'] as const)(
+    'keeps the restart notice above a full list after external additions in %s',
+    async (placement) => {
+      const initial = [
+        'old.example',
+        ...Array.from({ length: 126 }, (_, i) => 'docs-' + i + '.example'),
+      ];
+      const write = (domains: string[]) =>
+        writeFileSync(file, original.replace('["old.example"]', JSON.stringify(domains)));
+      write(initial);
+      const f = await open();
+      const geometry = popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement,
+        rail: true,
+      });
+      const paint = () => {
+        const frame = f.host.getSnapshot().frame;
+        if (!frame || !geometry.fits) throw new Error('Missing popup');
+        const { state } = currentStep(frame);
+        return popupBody(state.content, { selected: state.selected, offset: 0 }, geometry)
+          .lines.map((line) => line.text)
+          .join(' ')
+          .replace(/\s+/gu, ' ');
+      };
+      expect(paint()).not.toContain(IGNORED_DOMAINS);
+      write([...initial, 'added.example']);
+      f.key('r');
+      expect(paint()).toContain('old.example');
+      expect(paint()).not.toContain('added.example');
+      expect(paint()).toContain(IGNORED_DOMAINS);
+      expect(f.http.domains()).toEqual(initial);
+      f.key('', { end: true });
+      expect(paint()).toContain(IGNORED_DOMAINS);
+      f.key('r');
+      expect(paint().split(IGNORED_DOMAINS)).toHaveLength(2);
+      write(initial);
+      f.key('r');
+      expect(paint()).not.toContain(IGNORED_DOMAINS);
+    },
+  );
+
   it('shows a private-entry problem immediately and clears it before a valid retry', async () => {
     const f = await open();
     f.key('l');
