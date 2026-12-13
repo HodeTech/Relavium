@@ -2,6 +2,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { vi, it, describe, expect, beforeEach, afterEach } from 'vitest';
+import { captureIo } from '../test-support.js';
+import { scriptedResolver } from '../chat/test-support.js';
+import { driveHome } from '../home/drive-home.js';
+import { chatCommand } from '../commands/chat.js';
 import { loadChatConfig } from '../config/load.js';
 import { loadInitialChatConfig } from '../chat/chat-http.js';
 import * as configWrites from '../config/write.js';
@@ -181,6 +185,51 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
     expect(b.permits()).toBe(true);
     expect(a.permits()).toBe(false);
   });
+  it.each(['home', 'chat'])(
+    'completes retirement before %s can refuse a later startup check',
+    async (surface) => {
+      const a = await start();
+      a.allow();
+      save([]);
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const folder = join(cwd, '.relavium');
+      mkdirSync(folder);
+      const deps = {
+        io: { ...captureIo().io, stdinIsTty: true, stdoutIsTty: true },
+        global: {
+          cwd,
+          configPath: undefined,
+          json: false,
+          color: false,
+          verbosity: 'normal' as const,
+        },
+        providers: scriptedResolver([]),
+        openSessionStore: () => {
+          throw new Error('Unexpected session');
+        },
+      };
+      try {
+        if (surface === 'home') {
+          writeFileSync(
+            join(folder, 'project.toml'),
+            '[chat]\nextra_roots = [' + JSON.stringify(home) + ']\n',
+          );
+          await expect(driveHome({ ...deps, homeDir: home })).rejects.toThrow(/filesystem roots/u);
+        } else {
+          await expect(chatCommand({ agent: undefined, model: ' ' }, deps)).rejects.toThrow(
+            /exact model ID/u,
+          );
+        }
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(folder, { recursive: true });
+      }
+      save([host]);
+      expect(a.permits()).toBe(false);
+      expect((await start()).permits()).toBe(false);
+    },
+  );
   it('requires a tool refresh when registration is paused', async () => {
     const a = await start(cwd, false);
     a.allow();

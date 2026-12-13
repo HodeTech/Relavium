@@ -143,7 +143,10 @@ export function openWebAccess(
         {
           kind: 'list',
           lead:
-            source + ' · Chat HTTP off · ' + listHint + (restart ? ' · ' + IGNORED_DOMAINS : ''),
+            source +
+            (pages ? ' · Page access per project · ' : ' · Chat HTTP off · ') +
+            listHint +
+            (restart ? ' · ' + IGNORED_DOMAINS : ''),
           initialRow: focus ?? saved[0],
           rows: [
             ...(port.search
@@ -256,7 +259,9 @@ export function openWebAccess(
               ]
             : [
                 'Blocks new requests here now. Other sessions must refresh. Already sent requests may finish.',
-                'Retires page selections across projects. Re-adding needs a fresh launch and project selection.',
+                (port.standardFile ?? !port.explicit)
+                  ? 'Retires page selections across projects. Re-adding needs a fresh launch and project selection.'
+                  : 'Only this file changes. Standard project page selections stay in place.',
                 'Manual edits take effect on observation. Removal and restoration between reads cannot be detected.',
                 'Adding it again requires a new launch.',
               ]),
@@ -426,7 +431,9 @@ export function openWebAccess(
       owner,
       async () => {
         await port.ready();
-        if (!context.signal.aborted) list(context, initialRow);
+        if (context.signal.aborted) return;
+        const readPages = initialRow === 'link' && pages;
+        if (list(context, readPages ? 'pages' : initialRow) && readPages) readPages.pages(context);
       },
       () => {
         if (!context.signal.aborted)

@@ -1,4 +1,4 @@
-import type { Agent, ReasoningEffort } from '@relavium/shared';
+import type { Agent, ChatMode, ReasoningEffort } from '@relavium/shared';
 
 import { AGENT_TOOLS_MAX, agentDetailOf, type AgentDetail } from '../history/agents-model.js';
 import { scrubbedBounded } from '../history/run-detail-model.js';
@@ -25,6 +25,7 @@ const SOURCE_LABEL_CHARS = 256;
  * embedding that does not know) simply marks nothing and names no file.
  */
 export interface BoundAgentFacts {
+  readonly mode?: ChatMode;
   /**
    * The tool ids the session actually OFFERS the model: the declared grant after the host narrowed it to what it wires
    * (`BuiltChatSession.wiredTools`). Absent ⇒ the host did not say, so no tool is marked.
@@ -99,7 +100,12 @@ export function boundAgentView(
   sessionEffort: ReasoningEffort | undefined,
   facts: BoundAgentFacts = {},
 ): BoundAgentView {
-  const network = facts.networkTool ? facts.wiredTools?.filter(facts.networkTool) : undefined;
+  const wired = facts.wiredTools?.filter((id) => {
+    if (id !== 'http_request') return true;
+    if (facts.mode === 'plan') return false;
+    return facts.mode !== 'auto' || (isBuiltInChatAgent(agent) && facts.networkTool?.(id) === true);
+  });
+  const network = facts.networkTool ? wired?.filter(facts.networkTool) : undefined;
   return {
     ...(network?.length
       ? {
@@ -114,7 +120,7 @@ export function boundAgentView(
     builtIn: isBuiltInChatAgent(agent),
     detail: agentDetailOf(agent),
     sessionEffort,
-    toolOffer: facts.wiredTools === undefined ? undefined : toolOfferOf(agent, facts.wiredTools),
+    toolOffer: wired === undefined ? undefined : toolOfferOf(agent, wired),
     ...(facts.wiredTools?.includes('text_perspectives') === true
       ? { textPerspectivesAvailable: true as const }
       : {}),

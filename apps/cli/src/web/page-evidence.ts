@@ -72,6 +72,12 @@ async function decode(
 // status alone does not make a sign-in wall or an error document useful.
 function unavailable(value: string) {
   const lead = value.trimStart().replace(/^#{1,6}\s+/u, '');
+  if (
+    /^\d+\s+(?:ns|µs|ms|s|sec|seconds?|minutes?|hours?|days?|[kmgt]?i?b|bytes?|saniye|dakika|saat|gün)\b/iu.test(
+      lead,
+    )
+  )
+    return false;
   return (
     /^(?:40[0134]|50[0-4]|access denied|(?:sign|log) in to continue|page not found|(?:please )?enable javascript|javascript (?:is )?required)\b/iu.test(
       lead,
@@ -80,6 +86,12 @@ function unavailable(value: string) {
       lead,
     )
   );
+}
+
+function unfinishedValue(line: string) {
+  // A unit may follow on a separate line even with markup or a footnote.
+  const end = line.replace(/\[(?:sup|sub) [^\]\n]*\]/gu, '').replace(/\]\([^()\n]*\)/gu, ']');
+  return !end.trim() || /\p{N}[\p{P}\p{S}\s]*$/u.test(end);
 }
 
 /** Cut only between lines or complete sentences. Never end an excerpt
@@ -149,7 +161,7 @@ export async function extractPage(
   if (data.cut || parts.length < lines.length) {
     // A line boundary can be inside a quantity. Drop dangling values
     // when the next line cannot fit, including at the byte boundary.
-    while (parts.length && /(?:^|\p{N})\s*$/u.test(parts.at(-1) ?? '')) parts.pop();
+    while (parts.length && unfinishedValue(parts.at(-1) ?? '')) parts.pop();
   }
   const passage = parts.join('\n').trimEnd();
   if (!passage.trim() || (type === 'text/html' && !passage.replaceAll('|', '').trim()))

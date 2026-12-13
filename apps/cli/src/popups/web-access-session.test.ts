@@ -768,6 +768,22 @@ describe('Web access in /permissions', () => {
     expect(f.step()).toBe(0);
     expect(saved()).toBe(original);
   });
+  it.each([true, false])(
+    'describes page retirement only for the standard target (standard %s)',
+    async (standard) => {
+      const selected = standard ? file : join(home, 'alternate.toml');
+      if (!standard) writeFileSync(selected, original, { mode: 0o600 });
+      const f = await open('home', create(selected).web);
+      try {
+        f.key('d');
+        const review = JSON.stringify(f.content());
+        expect(review.includes('Retires page selections')).toBe(standard);
+        expect(review.includes('Only this file changes')).toBe(!standard);
+      } finally {
+        f.host.dispose();
+      }
+    },
+  );
   it('targets only the chosen global file and keeps a successful removal sticky across restoration', async () => {
     const selected = join(home, 'selected.toml');
     writeFileSync(selected, original, { mode: 0o600 });

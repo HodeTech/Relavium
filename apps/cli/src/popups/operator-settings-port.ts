@@ -62,6 +62,7 @@ function checkPageRefresh(http: import('../chat/chat-http.js').ChatHttpAccess) {
 export class PagesRetiredError extends Error {}
 
 export interface WebPermissionsPort {
+  readonly standardFile?: boolean;
   readonly recent?: () => readonly string[];
   readonly pages?: () => PageSettings;
   readonly runtimeTools?: boolean;
@@ -171,6 +172,7 @@ export function createOperatorSettingsPort(
   const observer = startingModeConfigObserver(runtime.authority);
   const mcpAccess = catalogOptions?.network?.keyedOnly ? undefined : catalogOptions?.network;
   const explicit = global.configPath !== undefined;
+  const standardFile = runtime.configPath === globalConfigPath(runtime.homeDir);
   const writeOptions = (): OperatorSettingWriteOptions => ({
     cwd,
     targetDirectories: runtime.configWriteDirectories(cwd),
@@ -189,6 +191,7 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {
+      standardFile,
       ...(mcpAccess && catalogOptions && !explicit
         ? {
             runtimeTools: true,
@@ -270,7 +273,7 @@ export function createOperatorSettingsPort(
                 };
                 const retired =
                   action === 'remove' &&
-                  runtime.configPath === globalConfigPath(runtime.homeDir) &&
+                  standardFile &&
                   retirePageHosts(runtime.homeDir, edit.domains, validate);
                 let result;
                 try {

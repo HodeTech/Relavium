@@ -269,6 +269,25 @@ describe('static page corpus v1', () => {
       await extract('<title>Handling 404 errors</title><main>Return status 404.</main>'),
     ).toBeDefined();
   });
+  it('distinguishes a measured value from a status code in a title', async () => {
+    expect(
+      await extract('<title>500 ms timeout</title><main>Set it to 500 ms.</main>'),
+    ).toBeDefined();
+    expect(
+      await extract('<title>500 Internal Server Error</title><main>Retry.</main>'),
+    ).toBeUndefined();
+  });
+  it('withholds annotated quantities when the unit would be outside the excerpt', async () => {
+    for (const lead of ['intro\n'.repeat(399), 'ç'.repeat(7700) + '\n']) {
+      const tail = 'seconds. ' + 'x'.repeat(4096);
+      const markdown = await extract(lead + 'Timeout: **30**\n' + tail, 'text/markdown');
+      const html = await extract(
+        '<main><pre>' + lead + '</pre>Timeout: 30<sup>1</sup><br>' + tail + '</main>',
+      );
+      for (const result of [markdown, html])
+        expect(result).toMatchObject({ excerpt: true, text: lead.trimEnd() });
+    }
+  });
   it('omits a partial quantity at both the line and byte limit', async () => {
     for (const lead of ['intro\n'.repeat(399), 'ç'.repeat(7700) + '\n']) {
       const result = await extract(

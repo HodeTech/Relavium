@@ -311,7 +311,7 @@ export function pageControls(
         pages(ctx, adding || !site ? undefined : origin(site));
         ctx.notifyHost(
           adding
-            ? 'Domains saved for next launch. Pages still off.'
+            ? 'New sites saved. Select them here for next launch.'
             : 'Project page access updated.',
         );
       } catch (error) {

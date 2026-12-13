@@ -17,14 +17,22 @@ import { mcpAuthorityExists } from '../mcp/authority-store.js';
 
 /** A valid operator layer can retire a generation even when a repository
  * layer subsequently fails. Await that retirement before reporting the
- * original error. Keep successful config reads synchronous. */
-export function loadInitialChatConfig(options: LoadConfigOptions): LoadedConfig | Promise<never> {
+ * original error. Return the configuration together with its completed launch pin. */
+interface ChatStart {
+  readonly loaded: LoadedConfig;
+  readonly pages: PageLaunch | undefined;
+}
+export function loadInitialChatConfig(
+  options: LoadConfigOptions,
+  enabled = false,
+): ChatStart | Promise<ChatStart> {
   const homeDir = resolveHomeDir(options);
   const standard = resolve(globalConfigDir(homeDir), 'config.toml');
-  if (resolve(options.configPath ?? standard) !== standard) return loadChatConfig(options);
+  if (resolve(options.configPath ?? standard) !== standard)
+    return { loaded: loadChatConfig(options), pages: undefined };
   let observed: Pick<LoadedConfig, 'globalConfigPath' | 'globalConfig' | 'homeDir'> | undefined;
   try {
-    return loadChatConfig(options, {
+    const loaded = loadChatConfig(options, {
       accept(globalConfig) {
         observed = { homeDir, globalConfigPath: standard, globalConfig };
       },
@@ -32,6 +40,10 @@ export function loadInitialChatConfig(options: LoadConfigOptions): LoadedConfig 
         observed = undefined;
       },
     });
+    // Complete reconciliation before any model, workspace or session check
+    // can abort this launch. An empty home retains synchronous startup.
+    const pending = pendingPageLaunch(loaded, enabled && options.configPath === undefined);
+    return pending ? pending.then((pages) => ({ loaded, pages })) : { loaded, pages: undefined };
   } catch (error) {
     const pending = observed && pendingPageLaunch(observed, false);
     if (pending)
@@ -50,7 +62,7 @@ export function loadInitialChatConfig(options: LoadConfigOptions): LoadedConfig 
 
 /** No added asynchronous boundary before loading Home or taking ownership
  * of one-shot stdin on a fresh installation. */
-export function pendingPageLaunch(
+function pendingPageLaunch(
   initial: Pick<LoadedConfig, 'globalConfigPath' | 'globalConfig' | 'homeDir'>,
   enabled: boolean,
 ) {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Agent } from '@relavium/shared';
 
 import { AGENT_TOOLS_MAX } from '../history/agents-model.js';
+import { buildDefaultChatAgent } from './default-agent.js';
 import { boundAgentView } from './bound-agent-view.js';
 
 /**
@@ -23,6 +24,23 @@ const definition = (over: Partial<Agent> = {}): Agent => ({
 });
 
 describe('the tools the chat does not offer', () => {
+  it.each(['ask', 'auto', 'plan', 'accept-edits'] as const)(
+    'distinguishes approved pages and authored HTTP in %s',
+    (mode) => {
+      const wiredTools = ['http_request'];
+      const builtIn = boundAgentView(buildDefaultChatAgent('claude-sonnet-4-6'), undefined, {
+        wiredTools,
+        mode,
+        networkTool: (id) => id === 'http_request',
+      });
+      expect(builtIn.runtimeNetwork?.tools).toEqual(mode === 'plan' ? undefined : wiredTools);
+      const authored = boundAgentView(definition({ tools: wiredTools }), undefined, {
+        wiredTools,
+        mode,
+      });
+      expect(authored.toolOffer?.offered).toBe(mode === 'auto' || mode === 'plan' ? 0 : 1);
+    },
+  );
   it('says nothing when the host did not say: no marks, no counts', () => {
     expect(boundAgentView(definition(), undefined).toolOffer).toBeUndefined();
     expect(boundAgentView(definition(), undefined, {}).toolOffer).toBeUndefined();

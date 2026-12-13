@@ -6136,6 +6136,19 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         expect(sends).toEqual([[name, args]]);
         expect(effects).toEqual([[tool, 3, args]]);
         if (action.startsWith('sse-')) expect(destination.resumes()).toBe(1);
+        if (action === 'throttle' || action === 'sse-throttle' || action === 'refused') {
+          const display = [...store.getSnapshot().toolDisplays.values()].find(
+            (d) => d.toolId === tool,
+          );
+          if (!display) throw new Error('Missing search attempt.');
+          const fields = built.networkReview?.sources?.details(display.callId);
+          expect(fields?.filter((field) => field.name === 'Search attempt')).toHaveLength(1);
+          if (action === 'throttle')
+            expect(fields).toContainEqual({
+              name: 'Outcome',
+              value: 'Search rate limited. Try again later.',
+            });
+        }
         if (action === 'too-large' || action === 'sse-large' || action === 'sse-throttle') {
           expect(requests).toHaveLength(1);
           return;

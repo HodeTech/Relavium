@@ -314,13 +314,23 @@ export function createNetworkSession(
               stopSearch = active;
               failed = true;
               summary = 'Search rate limited. Try again later.';
+              sources.guided(ctx.effectAttempt?.toolCallId, summary, '', false);
               return {
                 source: 'Exa MCP · web_search_exa',
                 kind: 'Rate limited',
                 notice: 'Stop searching. Do not retry or use another service.',
               };
             }
-            if (sent) throw error;
+            if (sent) {
+              if (guided)
+                sources.guided(
+                  ctx.effectAttempt?.toolCallId,
+                  summary ?? 'Sent · Outcome unknown. Check before trying again.',
+                  '',
+                  false,
+                );
+              throw error;
+            }
             // Without the one-shot admission no send can have started.
             closed = true;
             throw new ToolUnavailableError(id, 'mcp');

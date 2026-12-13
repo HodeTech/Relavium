@@ -103,6 +103,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       channel: ReturnType<typeof createNativePromptChannel>;
       profile: import('../web/keyed-account.js').KeyedProfile;
     },
+    pages = false,
   ) => {
     const authored = keyed?.authored;
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
@@ -144,7 +145,15 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
                       autoAccepted: false,
                     }),
                   }
-                : policy,
+                : pages
+                  ? {
+                      ...policy,
+                      profiles: {
+                        ...policy.profiles,
+                        pages: { current: () => true, egress: offlineWebEgress() },
+                      },
+                    }
+                  : policy,
             configuredAuto: () => auto?.configured === true,
           }
         : undefined,
@@ -550,6 +559,19 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
+  it('opens project page settings directly from the known URL shortcut', async () => {
+    const ui = await open('home', true, undefined, false, undefined, true);
+    try {
+      ui.choose('link');
+      await ui.until('Read pages');
+      ui.escape();
+      await ui.until('Domains');
+      expect(ui.rows().highlighted).toBe('pages');
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      ui.host.dispose();
+    }
+  });
   it('keeps production closed, still offers domain management and returns to the right row', async () => {
     const ui = await open('home', false);
     try {

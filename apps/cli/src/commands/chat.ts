@@ -236,7 +236,7 @@ import {
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
-import { IGNORED_DOMAINS, loadInitialChatConfig, pendingPageLaunch } from '../chat/chat-http.js';
+import { IGNORED_DOMAINS, loadInitialChatConfig } from '../chat/chat-http.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import {
   chatDriverPreferenceFields,
@@ -1130,28 +1130,27 @@ async function chatCommandBody(
 
   // Config (2.B): a malformed layer is exit 2; the project dir powers bare-id --agent discovery, homeDir
   // locates ~/.relavium/history.db (2.H/ADR-0050).
-  const startingConfig = loadInitialChatConfig({
-    cwd: deps.global.cwd,
-    configPath: deps.global.configPath,
-  });
-  let loadedConfig = readProjectModelDefault(
-    startingConfig instanceof Promise ? await startingConfig : startingConfig,
+  const startingConfig = loadInitialChatConfig(
+    {
+      cwd: deps.global.cwd,
+      configPath: deps.global.configPath,
+    },
+    interactive && !!deps.networkProfiles?.pages,
   );
+  const { loaded, pages } =
+    startingConfig instanceof Promise ? await startingConfig : startingConfig;
+  let loadedConfig = readProjectModelDefault(loaded);
   const { projectConfigDir, homeDir } = loadedConfig;
   const candidates = entryModelCandidates(args, homeDir, deps.invocation);
   let { config } = loadedConfig;
   // A one-shot `--mode auto` run is admitted here, before any key is read, session opened or model asked (ADR-0174 §3.5): the operator's current
   // acceptance, or this run's own `--accept-auto-risks`. It writes nothing.
   const unattendedAuto = printing && args.mode === 'auto';
-  const pages = pendingPageLaunch(
-    loadedConfig,
-    interactive && !!deps.networkProfiles?.pages && deps.global.configPath === undefined,
-  );
   const startingModes = createStartingModeRuntime(
     loadedConfig,
     interactive,
     unattendedAuto ? { acceptedByFlag: args.acceptAutoRisks !== undefined } : undefined,
-    pages ? await pages : undefined,
+    pages,
   );
   if (unattendedAuto) admitUnattendedAuto(startingModes);
   // The prompt is read after the admission: a refused run must not wait on, or consume, a piped stdin.
@@ -1681,23 +1680,21 @@ async function chatResumeCommandBody(
 
   const grants = admitFsInvocation(deps.global);
   const homeDir = resolveHomeDir({});
-  const startingConfig = loadInitialChatConfig({
-    cwd: homeDir,
-    home: homeDir,
-    configPath: deps.global.configPath,
-  });
-  const initial = startingConfig instanceof Promise ? await startingConfig : startingConfig;
-  const pages = pendingPageLaunch(
-    initial,
-    chatIsInteractive(deps.io, deps.global) &&
-      !!deps.networkProfiles?.pages &&
-      deps.global.configPath === undefined,
+  const startingConfig = loadInitialChatConfig(
+    {
+      cwd: homeDir,
+      home: homeDir,
+      configPath: deps.global.configPath,
+    },
+    chatIsInteractive(deps.io, deps.global) && !!deps.networkProfiles?.pages,
   );
+  const { loaded: initial, pages } =
+    startingConfig instanceof Promise ? await startingConfig : startingConfig;
   const startingModes = createStartingModeRuntime(
     initial,
     chatIsInteractive(deps.io, deps.global),
     undefined,
-    pages ? await pages : undefined,
+    pages,
   );
   const opened =
     ownership === undefined
@@ -3369,11 +3366,8 @@ export function createChatLineHandler(
   const boundAgent = (): BoundAgentView =>
     boundAgentView(built.agent, store.getSnapshot().reasoningEffort, {
       networkTool: built.networkReview?.networkTool,
-      wiredTools: built.wiredTools.filter(
-        (id) =>
-          id !== 'http_request' ||
-          (store.getSnapshot().mode !== 'plan' && store.getSnapshot().mode !== 'auto'),
-      ),
+      wiredTools: built.wiredTools,
+      mode: store.getSnapshot().mode,
       sourceLabel: built.agentSourceLabel,
     });
 

@@ -117,7 +117,7 @@ import {
   chatDriverPreferenceFields,
 } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
-import { IGNORED_DOMAINS, loadInitialChatConfig, pendingPageLaunch } from '../chat/chat-http.js';
+import { IGNORED_DOMAINS, loadInitialChatConfig } from '../chat/chat-http.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -435,13 +435,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? randomUUID;
   let initialConfig: ReturnType<typeof loadChatConfig>;
+  let pages: import('../web/page-permissions.js').PageLaunch | undefined;
   try {
-    const startingConfig = loadInitialChatConfig({
-      cwd: deps.global.cwd,
-      configPath: deps.global.configPath,
-      ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
-    });
-    initialConfig = startingConfig instanceof Promise ? await startingConfig : startingConfig;
+    const startingConfig = loadInitialChatConfig(
+      {
+        cwd: deps.global.cwd,
+        configPath: deps.global.configPath,
+        ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
+      },
+      !!deps.networkReview?.profiles.pages,
+    );
+    ({ loaded: initialConfig, pages } =
+      startingConfig instanceof Promise ? await startingConfig : startingConfig);
   } catch (cause) {
     if (!(cause instanceof McpRegistrationCollisionError) || deps.global.configPath !== undefined)
       throw cause;
@@ -474,16 +479,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   });
   let confinementCheck: ReturnType<typeof setImmediate> | undefined;
   let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
-  const pages = pendingPageLaunch(
-    initialConfig,
-    !!deps.networkReview?.profiles.pages && deps.global.configPath === undefined,
-  );
-  const startingModes = createStartingModeRuntime(
-    initialConfig,
-    true,
-    undefined,
-    pages ? await pages : undefined,
-  );
+  const startingModes = createStartingModeRuntime(initialConfig, true, undefined, pages);
   const configReadObserver = startingModeConfigObserver(startingModes.authority);
   // "This directory", ONCE (MVP-11 unit 7, round 2): the canonical spelling of the directory the Home was opened in, the very root a run
   // records (`projectRootOf`) and the `working_dir` a chat records. Every reader that asks whether a run is this directory's (the lists,
