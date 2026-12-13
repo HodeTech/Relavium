@@ -209,12 +209,14 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           phase: 'completed',
           callId,
           toolId: toolCall.name,
-          outcome: 'success',
+          outcome: result.events.result.success ? 'success' : 'failure',
           summary: result.events.result.outputSummary,
         });
         return result;
       } catch (error) {
-        const summary = ctx.reviewNetwork ? ctx.networkReceipt?.() : returnedRefusalSummary(error);
+        const summary = ctx.reviewNetwork
+          ? ctx.networkReceipt?.().summary
+          : returnedRefusalSummary(error);
         observe(ctx, {
           phase: 'completed',
           callId,
@@ -585,6 +587,7 @@ async function dispatch(
   let primaryFailure = false;
   let outputMapped: unknown;
   let bounded: Awaited<ReturnType<typeof boundForModel>>;
+  let failedResponse = false;
   let mediaAttachments: readonly DurableMediaPart[] = [];
   let ask: SessionAskRecord | undefined;
   const publish = (value: ToolPreview): ToolApprovalLiveContext => {
@@ -828,8 +831,13 @@ async function dispatch(
           ctx.readScope
         )
           host.fs?.acknowledgeReadResult?.(ctx.readScope, output);
-        if (network !== undefined)
-          bounded = { ...bounded, summary: ctx.networkReceipt?.() ?? 'Network request completed.' };
+        if (network !== undefined) {
+          // A remote refusal consumes the attempt. Commit the content-free
+          // effect separately from whether the service supplied a useful result.
+          const receipt = ctx.networkReceipt?.();
+          failedResponse = receipt?.failed === true;
+          bounded = { ...bounded, summary: receipt?.summary ?? 'Network request completed.' };
+        }
         if (tier !== undefined) {
           if (network === undefined)
             await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
@@ -837,7 +845,7 @@ async function dispatch(
         }
         throwIfAborted(ctx, def.id);
         // Provisional always authority is committed only once a real non-replay call succeeds.
-        if (prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
+        if (!failedResponse && prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
       } else {
         const retained: ReplayEnvelope = replayed;
         outputMapped = retained.outputMapping === null ? retained.value : retained.mapped;
@@ -852,6 +860,7 @@ async function dispatch(
         type: 'tool_result',
         toolCallId: toolCall.id,
         result: bounded.value,
+        ...(failedResponse ? { isError: true } : {}),
       };
       return {
         output: outputMapped,
@@ -866,7 +875,7 @@ async function dispatch(
               ? {}
               : sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
           },
-          result: { toolId: def.id, success: true, outputSummary: bounded.summary },
+          result: { toolId: def.id, success: !failedResponse, outputSummary: bounded.summary },
         },
       };
     } catch (cause) {

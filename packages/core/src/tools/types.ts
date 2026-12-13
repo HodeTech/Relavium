@@ -933,7 +933,7 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
   /** Content-free host receipt. Never take display strings from the server. */
-  readonly networkReceipt?: () => string;
+  readonly networkReceipt?: () => { readonly summary: string; readonly failed: boolean };
   readonly signal?: AbortSignalLike;
 }
 
