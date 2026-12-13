@@ -196,7 +196,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
                   responseCheck = check;
                   return native.openConnection(admitted, requestSignal, work);
                 },
-                admission?.assertCurrent,
+                admission?.assertCurrent.bind(admission),
               );
             const start = () => {
               checkDispatch();

@@ -158,6 +158,7 @@ describe.skipIf(process.platform === 'win32')(
             endpoint,
             purpose: 'session' as const,
             assertCurrent() {
+              expect(this.endpoint).toBe(endpoint);
               if (!current) throw new Error('withdrawn');
             },
           };
