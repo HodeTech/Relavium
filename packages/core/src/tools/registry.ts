@@ -885,6 +885,17 @@ async function dispatch(
       !replayHit
     )
       throw cause;
+    // A transport may time out with AbortError while the caller is still
+    // active. An admitted write then has an uncertain outcome.
+    if (
+      network !== undefined &&
+      tier !== undefined &&
+      dispatchStarted &&
+      ctx.signal?.aborted !== true &&
+      !neverLeftTheProcess(cause) &&
+      !(cause instanceof ToolEffectNeedsAttentionError)
+    )
+      throw new ToolNetworkOutcomeUnknownError(def.id);
     if (isAbort(cause, ctx)) {
       if (
         cause instanceof ToolCommandStoppedError &&
@@ -896,14 +907,6 @@ async function dispatch(
         });
       throw new ToolCancelledError(def.id, cause);
     }
-    if (
-      network !== undefined &&
-      tier !== undefined &&
-      dispatchStarted &&
-      !neverLeftTheProcess(cause) &&
-      !(cause instanceof ToolEffectNeedsAttentionError)
-    )
-      throw new ToolNetworkOutcomeUnknownError(def.id);
     // ADR-0174 §3.6: a model's command that was stopped or could not start is the one failure after effect admission that stays
     // itself, so the model is told what happened. The journal row was settled above; it is never retried or replayed.
     if (cause instanceof ToolCommandStoppedError && isModelCommand(def) && !replayHit) throw cause;

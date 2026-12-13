@@ -1091,7 +1091,11 @@ function throwMappedChainError(
       usage.overflow = { error: mapped, entry };
     throw mapped;
   }
-  const withheld = usage.withheldNetwork ?? networkHandoffFailure(params, request);
+  // A changed binding can stop key lookup before admission. After admission a
+  // later change tells us nothing about delivery of the earlier attempt.
+  const withheld =
+    usage.withheldNetwork ??
+    (usage.modelRequestAdmitted ? undefined : networkHandoffFailure(params, request));
   if (withheld !== undefined) throw handoffError(withheld);
   const code = codeForLlmError(error);
   const privateRequest =
@@ -1377,7 +1381,7 @@ function jsonBytes(value: unknown): number {
 }
 
 export const NETWORK_RESULT_WITHHELD =
-  'Network request completed. Results withheld because a model destination changed. Check the target and /models before continuing. Do not repeat the request.';
+  'Network request completed. Results withheld from the next model attempt because a destination changed. Earlier attempts may have received them. Check the target and /models. Do not repeat the request.';
 
 function handoffError(message: string): AgentTurnError {
   return new AgentTurnError(
@@ -1402,7 +1406,7 @@ function networkHandoffFailure(params: AgentTurnParams, request: LlmRequest): st
   if (calls.size === 0 || params.networkRecipientsCurrent()) return undefined;
   return completed
     ? NETWORK_RESULT_WITHHELD
-    : 'Network request details withheld because a model destination changed. Review /models before continuing.';
+    : 'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.';
 }
 
 function isChatWebTool(name: string): boolean {
@@ -2506,6 +2510,7 @@ interface TurnUsageAccumulator {
   /** Exact escape from this turn's current pre-attempt budget/money boundary. */
   preAttemptFailure?: { readonly error: unknown };
   withheldNetwork?: string;
+  modelRequestAdmitted?: boolean;
   /** Exact failed official provider attempt, independent of earlier engagement in this turn. */
   overflowAttempt?: {
     readonly error: LlmError;
@@ -2955,9 +2960,12 @@ async function driveAgentTurn(
                 }),
               );
             }
-            if (request.tools === undefined) return true;
-            const advertise = params.captureToolAdvertisement?.();
-            return advertise === undefined || request.tools.every(({ name }) => advertise(name));
+            if (request.tools !== undefined) {
+              const advertise = params.captureToolAdvertisement?.();
+              if (advertise && !request.tools.every(({ name }) => advertise(name))) return false;
+            }
+            usage.modelRequestAdmitted = true;
+            return true;
           },
         }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
@@ -3233,6 +3241,7 @@ async function driveAgentTurn(
       // call may have produced nothing yet (ADR-0082 §4).
       const turnCommitted = toolTurn > 0;
       const request = round.request;
+      usage.modelRequestAdmitted = false;
       // Key resolution can itself refuse a changed binding, before native admission.
       const withheld = networkHandoffFailure(params, request);
       if (withheld !== undefined) throw handoffError(withheld);

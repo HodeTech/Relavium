@@ -650,17 +650,25 @@ confirmer and decline unreviewable requests. The registry suppresses
 generic spill, uses a content-free summary and empty public input, and
 settles a committed network effect with a content-free receipt. It can
 deliver bounded untrusted content to the reviewed model plan only.
-The session's optional `networkRecipientsCurrent` check runs at provider
-admission whenever the request contains a Web call, including a
-refusal or a continuation that offers no tools. A change in the
-recipient plan withholds that handoff. Withdrawal or suspension
-retires the open review immediately. Recovery requires a new review.
+The session's optional `networkRecipientsCurrent` check runs before
+key resolution and at provider admission when the request contains a
+Web call, including a refusal or a continuation that offers no tools.
+A changed recipient plan prevents the next handoff. An earlier model
+attempt can already have the result. A provider failure after admission
+keeps its own classification even if the binding subsequently changes.
+
+An explicit refusal by the person can continue the conversation.
+A confidentiality refusal, withdrawal or suspension ends the affected
+turn without another model request. Retire an open review immediately.
+Recovery requires a new review.
 
 Cancellation while waiting for preparation discards the new claim
 before dispatch. A failed reviewed write after dispatch with no
 confirmed outcome is `effect_uncertain` in the registry. The turn
 reports `effect_needs_attention` and directs the person to check the
-target before repeating the action.
+target before repeating the action. This includes a transport `AbortError`
+while the caller's signal remains live. A confirmed missing capability
+discards the prepared claim.
 
 Live authority changes only at explicit rebuild/refresh, not file watching. Old
 and pending hosts share it, so failed replacement cannot restore a grant. A
