@@ -178,6 +178,16 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
     view().change('remove', accept);
     expect(view().state).toBe('empty');
   });
+  it('explains how to finish cleanup without removing the new key', async () => {
+    const { accountFailure } = await import('./keyed-setup.js');
+    const error = new SearchAccountError('cleanup');
+    for (const action of ['save', 'finish', 'cleanup'] as const) {
+      expect(accountFailure(error, action)).toContain('Retry cleanup');
+      expect(accountFailure(error, action)).not.toMatch(/remov/iu);
+    }
+    expect(accountFailure(error, 'remove')).toContain('Remove key');
+    expect(accountFailure(error, 'discard')).toContain('Discard pending key');
+  });
   it.each(['remove', 'save'] as const)('keeps cleanup recoverable after a failed %s', (action) => {
     view().change('save', accept, first);
     const earlier = key();

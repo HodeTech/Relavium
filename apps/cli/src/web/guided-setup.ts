@@ -134,6 +134,11 @@ export function readGuidedSetup(
             'Stop Search in Auto for ' + exactMcpReviewValue(name) + '?',
             ...scopeLines,
             'Withdraw any Auto approval for this connection only.',
+            ...(route === 'exa-api'
+              ? [
+                  'Exa API stays selected and can still use credits in Auto. Choose Turn off search to stop new project searches.',
+                ]
+              : []),
             'Existing requests may finish. Interactive approvals stay separate.',
           ],
           publish() {
@@ -197,6 +202,14 @@ export function readGuidedSetup(
       reason: 'Cannot read the project Search selection. Check local permissions.',
       saved: false,
       selected: false,
+    };
+  if (access?.keyedOnly)
+    return {
+      ...base,
+      saved: false,
+      selected: false,
+      reason:
+        'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
     };
   // A broken or unavailable profile must not prevent a restrictive project edit.
   try {

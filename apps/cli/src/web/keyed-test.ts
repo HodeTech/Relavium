@@ -13,7 +13,8 @@ import type { KeyedSearchBinding } from './project-search.js';
 import { prepareKeyedQuery } from './search-request.js';
 import { sendKeyedSearch, searchOutcomes, searchSummary } from './keyed-transport.js';
 
-const timestamp = z.number().int().safe().nonnegative();
+const timestamp = z.number().int().safe().nonnegative().max(8640000000000000);
+const maxOpen = 64;
 const attempt = permissionSubject(
   'destination',
   ['management', 'exa-api-test'],
@@ -23,6 +24,10 @@ const attempt = permissionSubject(
       binding: permissionDigest,
       started: timestamp,
       checked: timestamp.nullable(),
+      // Preserve uncertain outcomes even if older records have fallen
+      // outside the bounded set that can still settle individually.
+      unresolved: z.boolean().optional(),
+      previous: z.array(z.string().uuid()).max(maxOpen).optional(),
       outcome: z.discriminatedUnion('phase', [
         z.object({ phase: z.literal('prepared') }).strict(),
         z
@@ -43,11 +48,16 @@ export function searchTestStatus(home: string, binding?: KeyedSearchBinding) {
   const prior = row.value;
   const same = !!prior && prior.binding === binding?.version;
   const last = prior?.outcome;
-  const pending = row.state === 'review_required' || last?.phase === 'prepared';
-  const summary = pending
+  const open = row.state === 'review_required' || last?.phase === 'prepared';
+  const earlier = prior?.unresolved === true || !!prior?.previous?.length;
+  const unknown =
+    last?.phase === 'settled' &&
+    last.sent &&
+    ['timeout', 'cancelled', 'unavailable'].includes(last.state);
+  const pending = open || earlier || unknown;
+  const latest = open
     ? uncertain
-    : last?.phase === 'settled' &&
-        (same || (last.sent && ['timeout', 'cancelled', 'unavailable'].includes(last.state)))
+    : last?.phase === 'settled' && (same || unknown)
       ? same
         ? searchSummary(last)
         : uncertain
@@ -55,8 +65,15 @@ export function searchTestStatus(home: string, binding?: KeyedSearchBinding) {
   return {
     version: row.version,
     checked: same ? (prior?.checked ?? undefined) : undefined,
-    summary,
+    summary: earlier
+      ? [latest, 'Earlier test still unconfirmed. Check account credits.'].filter(Boolean).join(' ')
+      : latest,
     pending,
+    outstanding: [
+      ...(prior?.previous ?? []),
+      ...(prior && last?.phase === 'prepared' ? [prior.id] : []),
+    ],
+    unresolved: row.state === 'review_required' || prior?.unresolved === true || unknown,
   };
 }
 
@@ -86,6 +103,8 @@ export function prepareSearchTest(
         binding: binding.version,
         started: Date.now(),
         checked: before.checked ?? null,
+        previous: before.outstanding.slice(-maxOpen),
+        unresolved: before.unresolved || before.outstanding.length > maxOpen,
         outcome: { phase: 'prepared' as const },
       };
       check();
@@ -110,7 +129,28 @@ export function prepareSearchTest(
       identify: () => 'test',
     });
     const settled = withMcpOperatorClaim(home, (verify) => {
-      if (readPermission(home, attempt).version !== prepared.version) return false;
+      const row = readPermission(home, attempt);
+      const head = row.value;
+      if (!head) return false;
+      if (head.id !== prepared.data.id) {
+        // A superseded caller can clear only its own pending entry. It
+        // never verifies the account or changes the most recent outcome.
+        if (!head.previous?.includes(prepared.data.id)) return false;
+        const unknown = reply.sent && ['timeout', 'cancelled', 'unavailable'].includes(reply.state);
+        replacePermission(
+          home,
+          attempt,
+          row.version,
+          {
+            ...head,
+            previous: head.previous.filter((id) => id !== prepared.data.id),
+            unresolved: head.unresolved === true || unknown,
+          },
+          verify,
+        );
+        return false;
+      }
+      if (head.outcome.phase !== 'prepared' || head.binding !== binding.version) return false;
       let cancelled = signal.aborted;
       if (!cancelled) {
         try {
@@ -127,8 +167,8 @@ export function prepareSearchTest(
       replacePermission(
         home,
         attempt,
-        prepared.version,
-        { ...prepared.data, checked, outcome: { phase: 'settled', state, sent: reply.sent } },
+        row.version,
+        { ...head, checked, outcome: { phase: 'settled', state, sent: reply.sent } },
         verify,
       );
       return !cancelled;

@@ -6211,7 +6211,9 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     'old',
     'local',
     'authored',
+    'authored-resume',
     'ungranted',
+    'ungranted-resume',
     'unknown',
   ] as const)('respects the reviewed billing boundary in %s', async (action) => {
     const { nodeEgressDeps } = await import('@relavium/db');
@@ -6242,9 +6244,15 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     const auto = ['auto', 'cap', 'account', 'interactive-only', 'automatic', 'old'].includes(
       action,
     );
-    const hidden = ['interactive-only', 'automatic', 'off', 'plan', 'local', 'ungranted'].includes(
-      action,
-    );
+    const hidden = [
+      'interactive-only',
+      'automatic',
+      'off',
+      'plan',
+      'local',
+      'ungranted',
+      'ungranted-resume',
+    ].includes(action);
     const { providers: base, requests } = capturingResolver([
       ...(hidden
         ? []
@@ -6321,7 +6329,8 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
               : 'ask',
       );
       const file = join(home, 'custom.agent.yaml');
-      const authored = action === 'authored' || action === 'ungranted';
+      const granted = action === 'authored' || action === 'authored-resume';
+      const authored = granted || action === 'ungranted' || action === 'ungranted-resume';
       if (authored)
         writeFileSync(
           file,
@@ -6330,11 +6339,11 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
             'model: ' + model,
             'provider: ' + provider,
             'system_prompt: test agent',
-            'tools: [' + (action === 'authored' ? search : 'read_file') + ']',
+            'tools: [' + (granted ? search : 'read_file') + ']',
             '',
           ].join('\n'),
         );
-      const built = await buildChatSession({
+      const fresh = await buildChatSession({
         agentRef: authored ? file : undefined,
         cwd: home,
         instructions: noInstructions,
@@ -6350,7 +6359,54 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
           ? {}
           : { networkProfiles: { current: () => true, enabled: () => false, keyed: profile } }),
       });
+      const resumed = action === 'authored-resume' || action === 'ungranted-resume';
+      const resume = async () => {
+        fresh.session.cancel();
+        await fresh.recordedEvents;
+        await fresh.closeMcp?.();
+        await fresh.closeOutputStore?.();
+        const date = '2026-06-25T00:00:00.000Z';
+        return buildResumedChatSession({
+          operatorHomeDir: home,
+          instructions: noInstructions,
+          chat: EMPTY_CHAT,
+          requestContext: 'chat',
+          noticeSurface: 'tui',
+          now: () => Date.parse(date),
+          startingMode,
+          providers,
+          networkProfiles: { current: () => true, enabled: () => false, keyed: profile },
+          record: {
+            id: fresh.sessionId,
+            agentSlug: fresh.agent.id,
+            agentSnapshot: fresh.agent,
+            context: fresh.context,
+            status: 'ended',
+            totalInputTokens: 1,
+            totalOutputTokens: 1,
+            totalCostMicrocents: 0,
+            totalConservativeMicrocents: 0,
+            createdAt: date,
+            updatedAt: date,
+          },
+          messages: [],
+        });
+      };
+      const built = resumed ? await resume() : fresh;
       try {
+        if (granted) {
+          const access = built.networkReview;
+          if (!access?.keyedOnly) throw new Error('Missing authored review.');
+          const { readGuidedSetup } = await import('../web/guided-setup.js');
+          const settings = readGuidedSetup(
+            context,
+            { assertAdmitting: accept },
+            { ...access, tty: { isTTY: true } },
+          );
+          expect(settings.keyed?.tag).toBe('Selected');
+          expect(settings.reason).toContain('built-in chat agent');
+          expect(settings).not.toHaveProperty('save');
+        } else if (authored) expect(built.networkReview).toBeUndefined();
         const journaled = vi.fn();
         built.attachEffectJournal((correlation) => {
           const journal = createInMemoryEffectJournal(correlation);
@@ -6380,7 +6436,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
         );
         if (action === 'automatic')
           control.applyTurnPolicy('ask', { ignoreStandingGrants: true, automaticDelivery: true });
-        built.session.start();
+        if (!resumed) built.session.start();
         const completion = built.session.sendMessage('find the guide');
         if (!hidden && (!auto || action === 'old')) {
           await vi.waitFor(

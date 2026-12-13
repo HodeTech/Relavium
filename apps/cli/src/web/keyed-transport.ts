@@ -111,10 +111,19 @@ function refusal(status: number): SearchOutcome {
  * credential is attached only to the pinned native request. */
 export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchReply> {
   const { home, binding, profile, query, signal } = options;
+  const deadline = performance.now() + 15000;
   let sent = false;
   let stopped: SearchOutcome | undefined;
   let reflected: ReturnType<typeof mcpResponseCredentialCheck> | undefined;
   const result = (state: SearchOutcome): SearchReply => ({ state, sent });
+  // OS keychain and journal access can block the event loop. An armed
+  // timer alone cannot prevent a late, potentially billable native send.
+  const timely = () => {
+    if (performance.now() >= deadline) {
+      stopped = 'timeout';
+      throw new Error('Search timed out.');
+    }
+  };
   const check = () => {
     if (signal?.aborted) throw new SearchAccountError('changed');
     options.current();
@@ -125,9 +134,10 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
     const body = JSON.stringify(query);
     if (!admitted || JSON.stringify(admitted) !== body) return result('invalid');
     check();
-    return await withEgressTimeout(
+    timely();
+    const reply = await withEgressTimeout(
       signal,
-      15000,
+      Math.max(1, Math.ceil(deadline - performance.now())),
       async (inner, work) => {
         inner.addEventListener(
           'abort',
@@ -158,7 +168,13 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
                     hop.body !== body
                   )
                     throw new SearchAccountError('changed');
-                  check();
+                  try {
+                    check();
+                  } catch (error) {
+                    stopped = 'changed';
+                    throw error;
+                  }
+                  timely();
                 };
                 ready();
                 let key: string;
@@ -176,6 +192,8 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
                 ready();
                 abort.throwIfAborted();
                 options.admit();
+                timely();
+                abort.throwIfAborted();
                 sent = true;
                 return nodeEgressDeps.openConnection(
                   { ...hop, headers: { ...hop.headers, 'x-api-key': key } },
@@ -224,8 +242,12 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
       },
       options.work,
     );
+    if (signal?.aborted) return result('cancelled');
+    timely();
+    return reply;
   } catch (error) {
     if (signal?.aborted) return result('cancelled');
+    if (performance.now() >= deadline) return result('timeout');
     if (stopped) return result(stopped);
     if (error instanceof SafeEgressError) {
       if (error.code === 'too_large') return result('oversize');

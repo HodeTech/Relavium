@@ -2725,16 +2725,17 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       tools: deps.tools,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
-      ...(builtInChat &&
-      opts.networkProfiles &&
-      !opts.disableMcp &&
+      ...(opts.networkProfiles &&
+      !opts.oneShot &&
+      ((builtInChat && !opts.disableMcp) ||
+        (opts.networkProfiles.keyed && agent.tools?.includes('web_search'))) &&
       !opts.toolHost &&
       opts.requestContext === 'chat'
         ? {
             networkReview: {
               profiles: opts.networkProfiles,
               guidedVersion: attachedMcp?.networkSession?.guidedVersion,
-              networkTool: deps.networkTools?.includes,
+              ...(builtInChat ? { networkTool: deps.networkTools?.includes } : { keyedOnly: true }),
               tty: process.stdin,
               recipients: () => chatWebRecipients(agent, providers, sessionId),
             },
@@ -3539,12 +3540,15 @@ export async function buildResumedChatSession(
       emitSessionEvent: emit,
       resumeState,
       nextSequenceNumber,
-      ...(builtInChat && opts.networkProfiles && !opts.toolHost && opts.requestContext === 'chat'
+      ...(opts.networkProfiles &&
+      (builtInChat || (opts.networkProfiles.keyed && agent.tools?.includes('web_search'))) &&
+      !opts.toolHost &&
+      opts.requestContext === 'chat'
         ? {
             networkReview: {
               profiles: opts.networkProfiles,
               guidedVersion: attachedMcp?.networkSession?.guidedVersion,
-              networkTool: deps.networkTools?.includes,
+              ...(builtInChat ? { networkTool: deps.networkTools?.includes } : { keyedOnly: true }),
               tty: process.stdin,
               recipients: () => chatWebRecipients(agent, providers, record.id),
             },

@@ -153,6 +153,7 @@ export function createOperatorSettingsPort(
   },
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
+  const mcpAccess = catalogOptions?.network?.keyedOnly ? undefined : catalogOptions?.network;
   const explicit = global.configPath !== undefined;
   const writeOptions = (): OperatorSettingWriteOptions => ({
     cwd,
@@ -172,7 +173,7 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {
-      ...(catalogOptions?.network && !explicit
+      ...(mcpAccess && catalogOptions && !explicit
         ? {
             runtimeTools: true,
             ...(catalogOptions.configuredAuto
@@ -257,7 +258,7 @@ export function createOperatorSettingsPort(
           ...(explicit ? { configPath: runtime.configPath } : {}),
         },
         page,
-        explicit ? undefined : catalogOptions?.network,
+        explicit ? undefined : mcpAccess,
       );
     },
     ...(explicit
@@ -288,21 +289,19 @@ export function createOperatorSettingsPort(
                   ? {}
                   : { native: catalogOptions.nativeProcesses }),
               },
-              catalogOptions?.network?.profiles,
+              mcpAccess?.profiles,
             );
           },
-          ...(catalogOptions?.network?.tty.isTTY === true
+          ...(mcpAccess?.tty.isTTY === true
             ? {
                 mcpAuto: async (selected: ScopedMcpReview, signal: AbortSignal) => {
                   const { prepareMcpAutoReview } = await import('../mcp/network-review.js');
                   signal.throwIfAborted();
                   assertAdmitting();
-                  if (!catalogOptions.network)
-                    throw new CliError('invalid_invocation', 'Network tools unavailable.');
                   const prepared = prepareMcpAutoReview(
                     { home: runtime.homeDir, cwd },
                     selected,
-                    catalogOptions.network,
+                    mcpAccess,
                   );
                   return {
                     ...prepared,

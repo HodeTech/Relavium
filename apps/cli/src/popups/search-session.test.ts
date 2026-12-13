@@ -266,6 +266,17 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await vi.waitFor(() => expect(input.getSnapshot().kind).toBe('password'));
         input.shown(input.getSnapshot());
         now += 2000;
+        input.paste(key);
+        input.input('', { ...submit, return: false, escape: true });
+        await ui.until('With my search key');
+        expect(keys.size).toBe(0);
+        ui.choose('save');
+        await ui.until('Review key change');
+        ui.confirm();
+        await vi.waitFor(() => expect(input.getSnapshot().kind).toBe('password'));
+        input.shown(input.getSnapshot());
+        now += 2000;
+        expect(input.getSnapshot().display).toBe('');
         expect(input.paste('a'.repeat(1025))).toBe(true);
         expect(input.getSnapshot().display).toBe('');
         input.input('', { ...submit, return: false, backspace: true });
@@ -291,6 +302,14 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('Project');
         expect(projectSearch(context).value?.route).toBe('exa-api');
         expect(ui.rows().highlighted).toBe('key');
+        ui.choose('details');
+        await ui.until('Details');
+        const info = JSON.stringify(ui.step().state.content);
+        expect(info).toContain('Exa API');
+        expect(info).toContain('charged');
+        expect(info).not.toContain('twice via MCP');
+        ui.escape();
+        await ui.until('Project');
         ui.choose('key');
         await ui.until('With my search key');
         ui.choose('remove');
@@ -300,6 +319,18 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('With my search key');
         expect(keys.size).toBe(1);
         expect(connect).not.toHaveBeenCalled();
+        ui.choose('save');
+        await ui.until('Review key change');
+        ui.confirm();
+        await vi.waitFor(() => expect(input.getSnapshot().kind).toBe('password'));
+        input.shown(input.getSnapshot());
+        now += 2000;
+        input.paste(key);
+        input.input('c', { ...submit, return: false, ctrl: true });
+        await vi.waitFor(() => expect(input.getSnapshot().active).toBe(false));
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(ui.host.getSnapshot().frame).toBeUndefined();
+        expect(keys.size).toBe(1);
       } finally {
         ui.host.dispose();
       }
@@ -925,6 +956,45 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     read().auto?.().publish();
     expect(networkAutoPermission(context, registrationName, 'project').state).toBe('approved');
   };
+  it('distinguishes stopping a saved MCP Auto grant from stopping active keyed Search', async () => {
+    await setupAuto();
+    const { keyedBinding, searchAccount } = await import('../web/keyed-account.js');
+    const keys = new Map<string, string>();
+    const profile = {
+      current: () => true,
+      noninteractive: () => true,
+      keychain: () => ({
+        get: (id: string) => keys.get(id) ?? null,
+        set: (id: string, value: string) => {
+          keys.set(id, value);
+        },
+        delete: (id: string) => keys.delete(id),
+      }),
+    };
+    searchAccount(context.home, profile).change('save', accept, 'masked-synthetic-value');
+    const source = keyedBinding(context.home, profile);
+    if (!source) throw new Error('No test binding.');
+    prepareSearchChoice(context, projectSearch(context).version, {
+      source,
+      recipients: policy.recipients(),
+    }).publish(accept);
+    const ui = await open('home-chat', true, undefined, false, {
+      channel: createNativePromptChannel(),
+      profile,
+    });
+    try {
+      expect(JSON.stringify(ui.step().state.content)).toContain('Stop MCP Search in Auto');
+      ui.choose('stop');
+      await ui.until('Stop Auto');
+      expect(JSON.stringify(ui.step().state.content)).toContain('Exa API stays selected');
+      ui.confirm();
+      await ui.until('Project');
+      expect(projectSearch(context).value?.route).toBe('exa-api');
+      expect(auto().state).toBe('off');
+    } finally {
+      ui.host.dispose();
+    }
+  });
   it.each(['home-chat', 'standalone-chat'] as const)(
     'directs a text-only model to /models and keeps the off switch in %s',
     async (surface) => {

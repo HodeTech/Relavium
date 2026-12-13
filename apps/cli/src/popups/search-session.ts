@@ -3,7 +3,7 @@ import { McpListingUnavailable } from '../mcp/attachment-authority.js';
 import { McpRegistrationRestrictedError } from '../config/write.js';
 import { mcpRestrictionNotice } from './mcp-restriction.js';
 import { keyHint } from '../render/tui/legend.js';
-import { accountFailure } from '../web/keyed-setup.js';
+import { accountFailure, searchAccountTerms } from '../web/keyed-setup.js';
 import type { GuidedSetup, UseSearchReview } from '../web/guided-setup.js';
 import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
 import type { WebPermissionsPort } from './operator-settings-port.js';
@@ -137,7 +137,9 @@ function routes(
         : []),
       ...(state.stops?.map(({ id, label, version, needsReview }, i) => ({
         id,
-        label: 'Stop Search in Auto' + (state.stops && state.stops.length > 1 ? ' ' + (i + 1) : ''),
+        label:
+          (state.route === 'exa-api' ? 'Stop MCP Search in Auto' : 'Stop Search in Auto') +
+          (state.stops && state.stops.length > 1 ? ' ' + (i + 1) : ''),
         detail: state.stops && state.stops.length > 1 ? label : undefined,
         tag:
           needsReview || state.version === undefined || state.reviewVersion === version
@@ -400,6 +402,15 @@ export function openSearchSession(
         'Unavailable · Keyed search has not been qualified in this build.',
         'Exa API uses account credits. No key is read here.',
       );
+    if (id === 'details' && current.route === 'exa-api')
+      return info(
+        ctx,
+        'This project · ' + current.project,
+        ...searchAccountTerms,
+        'Up to 600 characters and 75 words. Five results by default, ten at most. Up to three searches per turn.',
+        'Auto can spend credits on queued turns. No automatic fallback.',
+        'Results go to approved models. Model processing may cost money. Chat history and terminal scrollback can retain facts and links.',
+      );
     if (id === 'details')
       return info(
         ctx,
@@ -548,9 +559,10 @@ export function openSearchSession(
               message =
                 action.id === 'test'
                   ? 'Test unconfirmed. Check account status before retrying.'
-                  : accountFailure(error);
+                  : accountFailure(error, action.id);
             }
             signal.throwIfAborted();
+            if (action.id === 'save' && message === undefined) return;
             committed = message ?? 'Test changed. Check account status.';
             if (action.id === 'save') {
               restore?.(committed);

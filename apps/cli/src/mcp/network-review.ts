@@ -26,6 +26,8 @@ import type { McpRegistrationContext } from './registrations.js';
 
 export interface NetworkReviewAccess {
   readonly profiles: NetworkMcpProfiles;
+  /** An explicit authored web_search grant does not include managed MCP. */
+  readonly keyedOnly?: boolean;
   /** Display only. A namespaced tool ID alone cannot identify a guided attachment. */
   readonly networkTool?: ((id: string) => boolean) | undefined;
   readonly guidedVersion?: ((id: string) => string | undefined) | undefined;

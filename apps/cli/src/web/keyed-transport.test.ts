@@ -82,6 +82,31 @@ describe.skipIf(process.platform === 'win32')(
       vi.restoreAllMocks();
       rmSync(home, { recursive: true, force: true });
     });
+    it.each(['chat', 'test'])(
+      'counts synchronous custody time before %s admission',
+      async (path) => {
+        vi.useFakeTimers({ toFake: ['performance'] });
+        const read = keys.get.bind(keys);
+        vi.spyOn(keys, 'get').mockImplementation((id) => {
+          if (id.startsWith('search:')) vi.advanceTimersByTime(15001);
+          return read(id);
+        });
+        if (path === 'chat') expect(await request()).toEqual({ state: 'timeout', sent: false });
+        else expect(await test()(new AbortController().signal)).toBe('Timed out. Search not sent.');
+        expect(nodeEgressDeps.openConnection).not.toHaveBeenCalled();
+      },
+    );
+    it('includes synchronous response completion in the deadline', async () => {
+      vi.useFakeTimers({ toFake: ['performance'] });
+      const dispose = vi.fn(() => {
+        vi.advanceTimersByTime(15000);
+      });
+      vi.mocked(nodeEgressDeps.openConnection).mockResolvedValue(
+        reply(200, JSON.stringify(payload), dispose),
+      );
+      expect(await request()).toEqual({ state: 'timeout', sent: true });
+      expect(dispose).toHaveBeenCalledOnce();
+    });
     it('sends the exact UTF-8 POST only once without following hits', async () => {
       const mock = vi
         .mocked(nodeEgressDeps.openConnection)
@@ -156,7 +181,7 @@ describe.skipIf(process.platform === 'win32')(
         searchAccount(home, profile).change('save', accept, 'new-example');
         return Promise.resolve(['93.184.216.34']);
       });
-      expect(await request()).toMatchObject({ sent: false });
+      expect(await request()).toEqual({ state: 'changed', sent: false });
       expect(nodeEgressDeps.openConnection).not.toHaveBeenCalled();
     });
     it('journals before admission and never reuses a confirmation', async () => {
@@ -198,6 +223,9 @@ describe.skipIf(process.platform === 'win32')(
       expect(await test()(cancel.signal)).toBeUndefined();
       expect(searchTestStatus(home, active()).checked).toBe(prior);
       expect(searchTestStatus(home, active()).summary).toContain('Outcome unknown');
+      mock.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+      await test()(new AbortController().signal);
+      expect(searchTestStatus(home, active()).summary).toContain('Earlier test');
       searchAccount(home, profile).change('save', accept, 'new-example');
       expect(searchTestStatus(home, active()).checked).toBeUndefined();
     });
@@ -219,10 +247,14 @@ describe.skipIf(process.platform === 'win32')(
       await vi.waitFor(() => expect(mock).toHaveBeenCalledOnce());
       expect(searchTestStatus(home, active()).summary).toContain('Previous test');
       expect(await test()(signal)).toContain('credits unavailable');
+      expect(searchTestStatus(home, active()).pending).toBe(true);
+      expect(searchTestStatus(home, active()).summary).toContain('Earlier test');
       respond(reply(200, JSON.stringify(payload)));
       expect(await first).toBeUndefined();
       expect(searchTestStatus(home, active()).summary).toContain('credits unavailable');
       expect(mock).toHaveBeenCalledTimes(2);
+      expect(searchTestStatus(home, active()).pending).toBe(false);
+      expect(searchTestStatus(home, active()).checked).toBeUndefined();
     });
   },
 );

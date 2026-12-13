@@ -5,7 +5,7 @@ import type { NetworkReviewAccess } from '../mcp/network-review.js';
 import { exactMcpReviewValue } from '../mcp/registration-review.js';
 import type { McpRegistrationContext } from '../mcp/registrations.js';
 import type { PopupOrigin } from '../popups/frame-model.js';
-import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import {
   keyedBinding,
   searchAccount,
@@ -37,7 +37,7 @@ export interface KeyedSetup {
   readonly readiness?: ReturnType<typeof searchReadiness>['state'];
 }
 
-const terms = [
+export const searchAccountTerms = [
   'Exa API · POST ' + EXA_SEARCH_ENDPOINT,
   'Exa receives your search key, exact public query and result count. Search type auto, highlights only. No location or device ID added.',
   'Your Exa account may be charged separately from model costs. The model budget does not cap search charges.',
@@ -50,7 +50,7 @@ const actionNames = {
   cleanup: 'Retry cleanup',
 };
 
-export function accountFailure(error: unknown) {
+export function accountFailure(error: unknown, action: Action['id']) {
   if (error instanceof SearchAccountError) {
     switch (error.reason) {
       case 'locked':
@@ -58,7 +58,9 @@ export function accountFailure(error: unknown) {
       case 'incomplete':
         return 'Key change incomplete. Reload to finish or discard.';
       case 'cleanup':
-        return 'Key cleanup pending. Reload and retry removal.';
+        if (action === 'remove') return 'Removal incomplete. Choose Remove key again.';
+        if (action === 'discard') return 'Discard incomplete. Choose Discard pending key again.';
+        return 'Key saved. Choose Retry cleanup for the retired key.';
       case 'lost':
         return 'Key missing or changed. Remove it before saving again.';
       case 'invalid':
@@ -87,11 +89,14 @@ async function enterKey(
     signal.throwIfAborted();
     const value = await flow.password({
       message: 'Exa API key',
+      escape: 'back',
       maxLength: 1024,
       validate: (value) => (searchKeyInput.safeParse(value).success ? undefined : 'Invalid key'),
       rejected: 'Enter one complete API key without spaces.',
     });
-    if (typeof value !== 'string' || input.aborted || signal.aborted) return 'Key entry cancelled.';
+    if (input.aborted || signal.aborted) return undefined;
+    if (value === NATIVE_PROMPT_BACK) return 'Key entry cancelled.';
+    if (typeof value !== 'string') return undefined;
     commit(value);
     return 'Key saved · not checked. Select it separately for this project.';
   } finally {
@@ -142,7 +147,7 @@ export function readKeyedSetup(
           ...scopeLines,
           ...(id === 'save' || id === 'finish'
             ? [
-                ...terms,
+                ...searchAccountTerms,
                 'Use the OS keychain for this operator. No search or test is sent. Saving does not enable Search.',
                 ...(id === 'save'
                   ? ['Enter the key in the masked field after confirming.']
@@ -195,7 +200,13 @@ export function readKeyedSetup(
                 : account.state === 'repair'
                   ? 'Review local key storage'
                   : 'Key change incomplete';
-    const lines = [...scopeLines, ...terms, state, ...(test.summary ? [test.summary] : []), count];
+    const lines = [
+      ...scopeLines,
+      ...searchAccountTerms,
+      state,
+      ...(test.summary ? [test.summary] : []),
+      count,
+    ];
     const recipients = source ? reviewedRecipients(() => access?.recipients()) : undefined;
     const selected = !!(
       source &&
@@ -250,7 +261,7 @@ export function readKeyedSetup(
         id: 'test',
         label: 'Test key · may use credits',
         lines: [
-          ...terms,
+          ...searchAccountTerms,
           'Send once · “' + ACCOUNT_TEST_PHRASE + '” · one result. No model receives it.',
           'This test may use search credits. No project access granted.',
           state,
@@ -267,7 +278,7 @@ export function readKeyedSetup(
           label: 'Use in this project',
           lines: [
             ...scopeLines,
-            ...terms,
+            ...searchAccountTerms,
             state,
             'Results go to ' +
               recipients.labels.map(exactMcpReviewValue).join(', ') +
