@@ -8,6 +8,7 @@ export interface ChatHttpAccess {
   domains(): readonly string[];
   suspended(): boolean;
   permits(url: string): boolean;
+  observe(listener: () => void): () => void;
 }
 
 export interface ChatBuild {
@@ -28,6 +29,10 @@ export class ChatHttpInvocation {
   #accepted: readonly string[];
   #suspended = false;
   #latest: object | undefined;
+  readonly #listeners = new Set<() => void>();
+  #refreshPending(): void {
+    for (const listener of [...this.#listeners]) listener();
+  }
 
   constructor(initial: LoadedConfig) {
     this.#home = initial.homeDir;
@@ -39,6 +44,12 @@ export class ChatHttpInvocation {
   readonly #access: ChatHttpAccess = Object.freeze({
     domains: () => (this.#suspended ? NONE : this.#accepted),
     suspended: () => this.#suspended,
+    observe: (listener: () => void) => {
+      this.#listeners.add(listener);
+      return () => {
+        this.#listeners.delete(listener);
+      };
+    },
     permits: (url: string) => !this.#suspended && chatHttpPermits(this.#accepted, url),
   });
 
@@ -56,9 +67,11 @@ export class ChatHttpInvocation {
           this.#accepted = Object.freeze(this.#accepted.filter((domain) => observed.has(domain)));
           ignoredAddition = observed.size > this.#accepted.length;
           this.#suspended = false;
+          this.#refreshPending();
         },
         suspend: () => {
           this.#suspended = true;
+          this.#refreshPending();
         },
       },
     );

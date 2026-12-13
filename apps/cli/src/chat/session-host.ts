@@ -918,37 +918,38 @@ function buildSessionRuntime(
       let completed:
         | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
         | undefined;
-      const outcome = await innerRegistry.dispatch(call, {
-        ...ctx,
-        ...(http !== undefined && call.name === 'http_request'
-          ? { reviewNetwork: http.review }
-          : {}),
-        ...(undo === undefined || ctx.onToolLiveEvent === undefined
-          ? {}
-          : {
-              onToolLiveEvent: (event) => {
-                if (event.phase === 'completed' && event.outcome === 'success') completed = event;
-                else ctx.onToolLiveEvent?.(event);
-              },
-            }),
-        beforeDispatch: (toolId, target) => {
-          if (toolId === 'http_request') {
-            if (http === undefined)
-              throw new ToolExecutionError(toolId, 'HTTP is unavailable for this chat.');
-            http.admit(target);
-          }
-          ctx.beforeDispatch?.(toolId, target);
-          assertDurableDispatch(toolId);
-          activateUndo();
-          if (opts.startingMode !== undefined)
-            assertStartingModeDispatch(
-              opts.startingMode.authority,
-              ctx.approval?.confirm,
-              toolId,
-              governed,
-            );
-        },
-      });
+      const pending = call.name === 'http_request' ? http?.pending(ctx.approval) : undefined;
+      const outcome = await innerRegistry
+        .dispatch(call, {
+          ...ctx,
+          ...pending?.context,
+          ...(undo === undefined || ctx.onToolLiveEvent === undefined
+            ? {}
+            : {
+                onToolLiveEvent: (event) => {
+                  if (event.phase === 'completed' && event.outcome === 'success') completed = event;
+                  else ctx.onToolLiveEvent?.(event);
+                },
+              }),
+          beforeDispatch: (toolId, target) => {
+            if (toolId === 'http_request') {
+              if (pending === undefined)
+                throw new ToolExecutionError(toolId, 'HTTP is unavailable for this chat.');
+              pending.admit(target);
+            }
+            ctx.beforeDispatch?.(toolId, target);
+            assertDurableDispatch(toolId);
+            activateUndo();
+            if (opts.startingMode !== undefined)
+              assertStartingModeDispatch(
+                opts.startingMode.authority,
+                ctx.approval?.confirm,
+                toolId,
+                governed,
+              );
+          },
+        })
+        .finally(() => pending?.close());
       const coverage = toolUndoOutcome(outcome.output);
       const summary =
         coverage?.state === 'uncovered'

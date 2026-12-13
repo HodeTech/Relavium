@@ -874,6 +874,63 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       expect(f.store.getSnapshot().review).toBeUndefined();
     });
 
+    it('preserves soft-wrap spaces in otherwise identical HTTP approvals', async () => {
+      const f = fixture(host, true, false);
+      await f.ready();
+      const url = 'https://docs.example/guide';
+      const frames: string[] = [];
+      for (const space of ['', ' ']) {
+        const body =
+          'abc de'.repeat(121) +
+          'XX' +
+          space +
+          '界' +
+          'abc de'.repeat(11) +
+          'abcd' +
+          (space ? '' : ' ') +
+          '界END';
+        const privateReview = httpDisclosure(
+          { url, method: 'POST', body },
+          { url },
+          'primary anthropic/"model"',
+        );
+        const answer = f.store.requestApproval(
+          { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+          false,
+          undefined,
+          {
+            callId: 'http' + String(space.length),
+            preview: { kind: 'operation', target: 'docs.example', fields: [] },
+            privateReview,
+          },
+          undefined,
+          { why: 'mode_ask', onShown: () => undefined },
+        );
+        await settle();
+        f.input.push('v');
+        await vi.waitFor(() => expect(f.store.getSnapshot().review?.screen).toBe('full'));
+        await settle();
+        f.input.push('\x1b[6~');
+        await vi.waitFor(() => {
+          const review = f.store.getSnapshot().review;
+          expect(review && reviewInspected(review)).toBe(true);
+        });
+        await settle();
+        const lines =
+          f
+            .rawFrameWith('[Ctrl+Y] Allow')
+            ?.split('\n')
+            .filter((line) => line.includes('Body'))
+            .join('\n') ?? '';
+        expect(lines).toContain('END');
+        frames.push(lines);
+        f.input.push(CTRL_N);
+        await answer;
+        await settle();
+      }
+      expect(frames[0]).not.toBe(frames[1]);
+    });
+
     it('offers Allow again once the whole target has been read in the full view', async () => {
       const f = fixture(host, true, false);
       await f.ready();

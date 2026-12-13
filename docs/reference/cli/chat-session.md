@@ -1051,7 +1051,10 @@ invocation. A failed global read suspends HTTP until a successful refresh.
 In Ask and Accept Edits, read the method, effective HTTPS URL and port,
 headers, body, possible changes and model recipients. Use `v` to inspect
 the whole request when the card shortens it. Allow once becomes available
-after every field of the request has been drawn. No decision is reusable. The
+after every field of the request has been drawn. A space on the
+boundary of two screen rows appears as `<SP>` on the next row.
+Losing access closes the pending card. Restoring access requires a
+new review. No decision is reusable. The
 [registry](../shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)
 keeps this disclosure separate from public tool details.
 
@@ -1592,7 +1595,7 @@ describes how eligible verify commands run on a qualified profile.
 
 | Where | Text |
 |-------|------|
-| The effect under the list, the startup-default confirmation | `Acts on its own: edits, commands, network and MCP run unasked. It asks only before admin rights, secret files, instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.` |
+| The effect under the list, the startup-default confirmation | `Acts on its own. Edits, commands and MCP run unasked. Authored HTTP is off. It asks only before admin rights, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.` |
 | The `auto` row of `/mode` before the acceptance | the verb reads `Enter review risks` (not `Enter use in this chat`); the four `Risk:` rows below show under the highlighted row |
 | The `auto` row of `/mode` after the acceptance | `Risks accepted · /settings` in place of the four `Risk:` rows |
 | The notification after a change into `auto` | `auto mode · acts on its own; asks only at hard stops` |

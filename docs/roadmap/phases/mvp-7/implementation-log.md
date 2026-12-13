@@ -284,3 +284,27 @@ paint, network and model time. Each cell gives median / p95 / max in ms.
   tasks (24 cached) and all seven builds. The CLI ran uncached with
   13 workers, 33,345 passes and 83 skips. Formatting, changed links
   and diff checks passed.
+
+### Row 13b review and corrections
+
+At `ceb3f4331` the engine and terminal reviewers and the separate
+configuration and egress reviewer withheld acceptance. Four regression
+cases reproduced the original send after cancellation and stale card
+problems before the first correction.
+
+| Observation | Correction and evidence |
+|---|---|
+| Stopping a turn during effect preparation still entered the POST transport. | Recheck cancellation before admission inside the discard boundary. The core test observes prepare and discard, with no admission. The chat test checks zero sends and one discard. |
+| A changed model destination could receive the arguments of a refused GET. A completed POST lost the explanation for withheld delivery. | Inspect the actual request history before each handoff, including refusals. Use a host-authored reason for a withheld result. A GET and a POST with changed recipients make only their first model request. |
+| A failed POST with an unknown outcome suggested resending. | Classify a reviewed write that fails after dispatch as needing attention. The failing transport case makes one call and ends with `effect_needs_attention`. |
+| The selected global file could switch startup mode from Ask to Auto while a resume was opening the store. | Capture both initial ceilings before opening history. An intervening preference change refuses the build before the resumed host starts. |
+| An open card survived suspension or withdrawal. An incomplete model resolver could stand in for a current recipient. | Invalidate the pending review on loss of authority. Restoration leaves the previous approval closed. Require positive freshness and endpoint identity for each recipient, including fallbacks. |
+| Ink trimmed a space at a wrapped row boundary. Two bodies with different data could look identical. | Move those spaces to the next row with an explicit marker. Both rendered hosts distinguish the bodies with a wide character beside the boundary. Correct the Auto text and print-mode exclusions in the two CLI references. |
+
+The 17 targeted regressions and controls passed across five suites.
+The full type check subsequently caught two incomplete test fixtures.
+They now supply the fallback attempt count and the presentation
+acknowledgement required by the production types.
+After correcting the fixtures, all 28 workspace tasks and all seven
+builds passed. The uncached CLI suite passed 33,352 cases with 83 skips.
+The import fence and the bundle closure check passed.

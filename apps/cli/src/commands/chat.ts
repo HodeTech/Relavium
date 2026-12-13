@@ -235,7 +235,7 @@ import {
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
-import { ChatHttpInvocation, IGNORED_DOMAINS } from '../chat/chat-http.js';
+import { IGNORED_DOMAINS } from '../chat/chat-http.js';
 import {
   loadChatConfig,
   loadResolvedConfig,
@@ -1675,7 +1675,7 @@ async function chatResumeCommandBody(
     home: homeDir,
     configPath: deps.global.configPath,
   });
-  const http = new ChatHttpInvocation(initial);
+  const startingModes = createStartingModeRuntime(initial, chatIsInteractive(deps.io, deps.global));
   const opened =
     ownership === undefined
       ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
@@ -1751,7 +1751,6 @@ async function chatResumeCommandBody(
     let providers: ProviderResolver;
     let mcpSecretResolver: McpSecretResolver;
     let consentGate: NonNullable<BuildChatSessionOptions['consentGate']>;
-    let startingModes: StartingModeRuntime;
 
     let built: BuiltChatSession;
     const delegationPort = chatIsInteractive(deps.io, deps.global)
@@ -1809,13 +1808,7 @@ async function chatResumeCommandBody(
           'This legacy session has an ambiguous workspace alias and cannot be safely resumed.',
         );
       }
-      let loadedConfig = http.begin(originalCwd).loaded;
-      startingModes = createStartingModeRuntime(
-        loadedConfig,
-        chatIsInteractive(deps.io, deps.global),
-        undefined,
-        http,
-      );
+      let loadedConfig = startingModes.forBuild(originalCwd).loaded;
       ({ config, projectConfigDir } = loadedConfig);
       fsPolicy = admitChatFsPolicy(grants, originalCwd, config.chat.extraRoots);
       // What the banner shortens the session's directory against: the directory the resume was LAUNCHED from, before the session re-anchors it.

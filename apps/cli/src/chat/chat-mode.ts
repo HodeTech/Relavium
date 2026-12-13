@@ -418,7 +418,7 @@ export interface TurnPolicyDeps {
   readonly automaticDelivery?: boolean;
   /**
    * A one-shot run started with `--mode auto` (ADR-0174 §3.5): no person can answer ({@link TurnPolicyDeps.canAsk} is `false`), yet the mode is
-   * `auto` by the run's own argument and the acceptance. `auto` then acts on its own and advertises every granted tool, and each action that would
+   * `auto` by the run's own argument and the acceptance. `auto` then acts on its own and advertises eligible granted tools, and each action that would
    * have reached a card (a hard stop, a protected path, an instruction file) is refused as `unavailable` with its fixed words, never asked.
    */
   readonly unattendedAuto?: boolean;
@@ -487,7 +487,7 @@ export interface TurnPolicyDeps {
  * Setting ANY policy activates the fail-closed approval regime (the dispatch context's `approval` is present),
  * so a governed dispatch always requires a `confirm` decision — the reason a wiring bug can never let `plan`
  * write. `plan` also hides governed tools from the model (best-effort); `ask`/`accept-edits`/`auto` advertise
- * every granted tool and rely on `confirm`.
+ * eligible granted tools with the additional Web restrictions below.
  */
 export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): SessionTurnPolicy {
   const canAsk = deps.canAsk !== false;
@@ -514,7 +514,7 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
 
 /**
  * The advertise-filter for a mode: `plan` — and any mode with no one to ask — offers only non-governed tools;
- * the others offer all.
+ * the remaining modes apply their Web and host filters separately.
  */
 function advertiseFor(
   mode: ChatMode,
@@ -524,7 +524,7 @@ function advertiseFor(
   if (mode === 'plan' || !canAsk) {
     return (toolId) => !governed.has(toolId);
   }
-  return undefined; // ask / accept-edits / auto advertise every granted tool — the confirm floor gates them
+  return undefined; // No further restriction at this layer.
 }
 
 /**

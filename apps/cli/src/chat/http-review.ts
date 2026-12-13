@@ -4,6 +4,8 @@ import {
   type AgentDefinition,
   type PolicyTarget,
   type ToolPreview,
+  type ToolApprovalContext,
+  type ConfirmActionHook,
 } from '@relavium/core';
 import { toolProtocolRestriction } from '@relavium/llm';
 import { extractChatHttpAuthority, isBuiltInLlmProviderId } from '@relavium/shared';
@@ -147,37 +149,80 @@ export function authoredHttp(
     )
       return undefined;
     const endpoint = providers.endpointBaseIdentity?.(provider);
+    if (!endpoint || providers.endpointCurrent === undefined) return undefined;
     labels.push(
       (i === 0 ? 'primary ' : 'fallback ' + String(i) + ' ') +
         provider +
         '/' +
         JSON.stringify(model) +
-        (endpoint === undefined ? '' : ' at ' + endpoint),
+        ' at ' +
+        endpoint,
     );
     checks.push(
       () =>
         providers.endpointKind?.(provider) === 'official' &&
-        providers.endpointCurrent?.(provider) !== false &&
+        providers.endpointCurrent?.(provider) === true &&
         providers.endpointBaseIdentity?.(provider) === endpoint,
     );
   }
-  const current = () => checks.every((check) => check());
+  const current = () => {
+    try {
+      return checks.every((check) => check());
+    } catch {
+      return false;
+    }
+  };
   const recipients = labels.join(', ');
-  let exposed = false;
   const assertAllowed = (target: PolicyTarget) => {
     if (target.url === undefined || !access.permits(target.url) || !current()) refuse(revoked);
   };
   return Object.freeze({
     ceiling: access.domains(),
     available: () => access.domains().length > 0 && current(),
-    recipientsCurrent: () => !exposed || current(),
-    review: (args: unknown, target: PolicyTarget) => {
-      assertAllowed(target);
-      return httpDisclosure(args, target, recipients);
-    },
-    admit: (target: PolicyTarget) => {
-      assertAllowed(target);
-      exposed = true;
+    recipientsCurrent: current,
+    pending: (approval: ToolApprovalContext | undefined) => {
+      const invalidate = new AbortController();
+      const stop = () => invalidate.abort();
+      let unsubscribe: (() => void) | undefined;
+      const original = approval?.confirm;
+      const confirm: ConfirmActionHook = async (request, signal, live) => {
+        if (!original || !live?.privateReview) return refuse(unsafeRequest);
+        if (signal?.aborted) stop();
+        signal?.addEventListener('abort', stop);
+        try {
+          const decision = await original(request, invalidate.signal, live);
+          if (!invalidate.signal.aborted || signal?.aborted) return decision;
+        } catch (error) {
+          if (!invalidate.signal.aborted || signal?.aborted) throw error;
+        } finally {
+          signal?.removeEventListener('abort', stop);
+        }
+        return { outcome: 'reject', denialClass: 'mode', reason: revoked };
+      };
+      const close = () => {
+        unsubscribe?.();
+        unsubscribe = undefined;
+      };
+      return {
+        context: {
+          ...(original === undefined ? {} : { approval: { ...approval, confirm } }),
+          reviewNetwork: (args: unknown, target: PolicyTarget) => {
+            assertAllowed(target);
+            const preview = httpDisclosure(args, target, recipients);
+            const url = target.url;
+            unsubscribe = access.observe(() => {
+              if (url === undefined || !access.permits(url) || !current()) stop();
+            });
+            return preview;
+          },
+        },
+        admit: (target: PolicyTarget) => {
+          if (invalidate.signal.aborted || !unsubscribe) refuse(revoked);
+          assertAllowed(target);
+          close();
+        },
+        close,
+      };
     },
   });
 }

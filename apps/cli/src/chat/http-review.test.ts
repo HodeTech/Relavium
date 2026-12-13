@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ToolDeniedByUserError } from '@relavium/core';
-import { httpDisclosure } from './http-review.js';
+import { scriptedProvider, scriptedResolver } from './test-support.js';
+import { authoredHttp, httpDisclosure } from './http-review.js';
 import { networkReviewDocument } from '../render/tui/tool-review-projection.js';
 import {
   acknowledgeToolReview,
@@ -33,6 +34,38 @@ describe('one reviewed HTTP request', () => {
     expect(() => httpDisclosure(args, { url: args.url }, destination)).toThrow(
       ToolDeniedByUserError,
     );
+  });
+  it('requires identity and freshness proof for primary and fallback even when the endpoint is official', () => {
+    const access = {
+      domains: () => ['docs.example'],
+      permits: () => true,
+      suspended: () => false,
+      observe: () => () => undefined,
+    };
+    const plan = {
+      provider: 'anthropic' as const,
+      model: 'claude-sonnet-4-6',
+      tools: ['http_request'],
+      fallback_chain: [{ provider: 'openai' as const, model: 'gpt-5', max_attempts: 1 }],
+    };
+    const base = {
+      ...scriptedResolver([]),
+      resolveProvider: () => scriptedProvider([]),
+      endpointKind: () => 'official' as const,
+    };
+    const endpointBaseIdentity = (id: string) => 'https://' + id + '.example';
+    expect(authoredHttp(access, plan, { ...base, endpointBaseIdentity })).toBeUndefined();
+    expect(authoredHttp(access, plan, { ...base, endpointCurrent: () => true })).toBeUndefined();
+    let live = true;
+    const profile = authoredHttp(access, plan, {
+      ...base,
+      endpointBaseIdentity,
+      endpointCurrent: (id) => id !== 'openai' || live,
+    });
+    expect(profile?.available()).toBe(true);
+    live = false;
+    expect(profile?.available()).toBe(false);
+    expect(profile?.recipientsCurrent()).toBe(false);
   });
   it('checks the immutable admitted destination and preserves the exact query', () => {
     expect(() => httpDisclosure({ url }, { url: 'https://other.example' }, destination)).toThrow(

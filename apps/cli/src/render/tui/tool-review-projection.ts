@@ -746,7 +746,8 @@ function emitReviewRow(
       const char = String.fromCodePoint(field.text.codePointAt(position) ?? 0);
       masked += escapeReviewCharacter(
         char,
-        isTrailingCharacter(line, field, position),
+        (page.document.network === true && position === start) ||
+          isTrailingCharacter(line, field, position),
         page.numeric,
         codePointBefore(field.text, position),
         codePointAt(field.text, position + char.length),
@@ -775,6 +776,7 @@ function tokenAt(
   line: ReviewSourceLine,
   field: ReviewField,
   position: number,
+  rowStart = false,
 ): { readonly token: string; readonly next: number } {
   const mask = page.reveal ? undefined : maskAt(field.masks, position);
   const char = String.fromCodePoint(field.text.codePointAt(position) ?? 0);
@@ -782,7 +784,8 @@ function tokenAt(
     ? {
         token: escapeReviewCharacter(
           char,
-          isTrailingCharacter(line, field, position),
+          (page.document.network === true && rowStart) ||
+            isTrailingCharacter(line, field, position),
           page.numeric,
           codePointBefore(field.text, position),
           codePointAt(field.text, position + char.length),
@@ -809,7 +812,7 @@ function projectReviewRow(
       page.valid = false;
       break;
     }
-    const { token, next } = tokenAt(page, line, field, position);
+    const { token, next } = tokenAt(page, line, field, position, position === start);
     const tokenWidth = displayWidth(token);
     if (sum + tokenWidth > page.columns) {
       if (parts.length === 0) page.valid = false;
@@ -857,6 +860,18 @@ function projectReviewRow(
         width = shorterWidth;
       }
     }
+  }
+  // Ink trims trailing blanks. Keep a network field's wrap-boundary spaces
+  // for the next row, where a leading space is drawn explicitly as <SP>.
+  if (page.document.network === true && parts.at(-1) === ' ') {
+    while (parts.at(-1) === ' ') {
+      parts.pop();
+      ends.pop();
+    }
+    position = ends.at(-1) ?? start;
+    text = label + parts.join('');
+    width = displayWidth(text);
+    if (width > page.columns) page.valid = false;
   }
   if (page.valid && parts.length === 0 && start < line.end) page.valid = false;
   return { start, position, text, width };

@@ -4107,6 +4107,44 @@ describe('chatCommand', () => {
     expect(existsSync(marker)).toBe(true);
   }, 10000);
 
+  it('does not acquire a new Auto default during resume selection', async () => {
+    const configPath = join(home, 'chosen.toml');
+    const { AUTO_RISKS_VERSION } = await import('@relavium/shared');
+    const save = (mode: string) =>
+      writeFileSync(
+        configPath,
+        '[preferences]\ndefault_mode="' +
+          mode +
+          '"\nauto_risks_accepted=' +
+          String(AUTO_RISKS_VERSION),
+      );
+    save('ask');
+    const { d, store } = deps(['/exit'], []);
+    const global = { ...d.global, configPath };
+    await chatCommand({ agent: undefined }, { ...d, global });
+    const sessionId = store.listSessions()[0]?.id;
+    if (!sessionId) throw new Error('Missing saved session');
+    const buildResumedSession = vi.fn(buildResumedChatSession);
+    await expect(
+      chatResumeCommand(
+        { sessionId },
+        {
+          ...d,
+          ...INERT_HOIST,
+          global,
+          buildResumedSession,
+          invocation: createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() }),
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          openSessionStore: () => {
+            save('auto');
+            return { store, db: client.db, close: () => undefined };
+          },
+        },
+      ),
+    ).rejects.toThrow('Starting auto mode is no longer admitted');
+    expect(buildResumedSession).not.toHaveBeenCalled();
+  });
+
   it.each(['fresh', 'resumed'] as const)(
     'shares the pinned HTTP ceiling through %s, clear and reseat',
     async (entry) => {
