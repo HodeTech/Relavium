@@ -45,12 +45,15 @@ export function openMcpAttachmentEditor(
       TOOLS,
       {
         kind: 'list',
-        lead: 'Toggle the exact tools to attach.',
+        lead:
+          'Toggle the exact tools to attach.' +
+          (prepared?.omitted() ? ' ' + prepared.omitted() + ' unavailable or outside scope.' : ''),
         initialRow: selected,
         rows: [
           ...available.map((id) => ({
             id,
             label: id,
+            detail: prepared?.summary(id),
             tag: chosen.has(id) ? 'selected' : undefined,
           })),
           { id: NEXT, label: 'Review selected tools', pinned: true },
@@ -156,7 +159,7 @@ export function openMcpAttachmentEditor(
           if (scope === undefined) return;
           context.setContent(
             DISCOVERY_REVIEW,
-            { kind: 'loading', what: 'Preparing local program review' },
+            { kind: 'loading', what: 'Preparing connection review' },
             [],
             false,
           );
@@ -177,7 +180,9 @@ export function openMcpAttachmentEditor(
             report([
               ...prepared.lines,
               'Run a fresh check and attach these tools if their identity and schema still match:',
-              ...chosen,
+              ...[...chosen].map((id) =>
+                prepared?.summary(id) ? id + ' · ' + prepared.summary(id) : id,
+              ),
             ]),
             [],
             'review',

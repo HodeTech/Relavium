@@ -3,6 +3,7 @@ import { McpAuthorityDatabaseError } from '@relavium/db';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { wrapRows, type PopupContent } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
+import { openMcpAutoEditor } from './mcp-auto-editor.js';
 import { openMcpAttachmentEditor } from './mcp-attachment-editor.js';
 import { openMcpRegistrationEditor } from './mcp-registration-editor.js';
 import { scrubPopupText } from './popup-text.js';
@@ -63,10 +64,13 @@ export function openMcpManagement(
   request: SettingsOpenRequest,
   parent?: PopupContext,
   reopenAt?: McpRegistrationSelection,
+  restore?: (selection?: McpRegistrationSelection) => void,
 ): PopupOpenResult {
   const { host, origin, port } = request;
   const read = port.operator?.mcp;
   const detach = port.operator?.mcpDetach;
+  const stopAuto = port.operator?.mcpStopAuto;
+  const auto = parent === undefined ? port.operator?.mcpAuto : undefined;
   const attach = parent === undefined ? port.operator?.mcpAttach : undefined;
   const prepareCredential = parent === undefined ? port.operator?.mcpCredential : undefined;
   const prepareTest = parent === undefined ? port.operator?.mcpTest : undefined;
@@ -91,7 +95,9 @@ export function openMcpManagement(
       }
     | undefined;
   let savedTest: McpRegistrationSelection | undefined;
-  let withdrawal: { item: Item; attachment: Item['attachments'][number] } | undefined;
+  let withdrawal:
+    | { item: Item; attachment: Item['attachments'][number]; autoVersion?: string }
+    | undefined;
   const showActions = (context: PopupContext, item: Item) => {
     if (item.registrationCollision !== undefined) {
       const canRestrict =
@@ -134,6 +140,9 @@ export function openMcpManagement(
                     ? ''
                     : ` · ${item.tools} ${item.tools === 1 ? 'tool' : 'tools'}`),
           },
+          ...(parent && restore && port.operator?.mcpPrepare
+            ? [{ id: 'manage', label: 'Manage in /mcp' }]
+            : []),
           ...(prepareTest === undefined ||
           item.state === 'disabled' ||
           item.needsCredentialRepair ||
@@ -168,7 +177,7 @@ export function openMcpManagement(
           item.state === 'disabled' ||
           item.needsCredentialRepair ||
           item.needsNamedEnvironment ||
-          item.transport !== 'stdio' ||
+          (item.transport !== 'stdio' && !item.networkAvailable) ||
           item.namespace.startsWith('legacy/')
             ? []
             : [{ id: 'attach', label: 'Attach tools to built-in chat' }]),
@@ -195,6 +204,26 @@ export function openMcpManagement(
                     ]),
                 { id: 'remove', label: 'Remove registration' },
               ]),
+          ...item.attachments.flatMap((att) => [
+            ...(att.auto && auto && item.networkAvailable && att.state === 'approved'
+              ? [
+                  {
+                    id: 'auto/' + att.scope,
+                    label: 'Choose ' + att.scope + ' tools for Auto',
+                    detail: att.auto.state.replaceAll('_', ' '),
+                  },
+                ]
+              : []),
+            ...(att.auto && att.auto.state !== 'off' && stopAuto
+              ? [
+                  {
+                    id: 'stop/' + att.scope,
+                    label: 'Stop Auto use · ' + att.scope,
+                    detail: 'Keep the attachment for reviewed calls',
+                  },
+                ]
+              : []),
+          ]),
           ...(detach === undefined
             ? []
             : item.attachments.map(({ scope, tools }) => ({
@@ -382,7 +411,7 @@ export function openMcpManagement(
           content: report([]),
           holds: 'chord',
           chordOnDemand: true,
-          chord: { verb: 'detach' },
+          chord: { verb: 'confirm' },
           enter: 'review',
         },
         {
@@ -440,7 +469,13 @@ export function openMcpManagement(
           return;
         }
         if (context.stepIndex() === WITHDRAW && withdrawal !== undefined) {
-          if (!armReviewedAction(context, WITHDRAW, 'Detach reviewed tools?'))
+          if (
+            !armReviewedAction(
+              context,
+              WITHDRAW,
+              withdrawal.autoVersion ? 'Stop Auto for these tools?' : 'Detach reviewed tools?',
+            )
+          )
             context.notify('Read the full withdrawal before confirming.');
           return;
         }
@@ -457,6 +492,28 @@ export function openMcpManagement(
             } else showCredentialReview(context, item, name, action === 'remove');
             return;
           }
+          if (mutation === 'manage' && parent && restore) {
+            parent.close();
+            openMcpManagement(request, undefined, item, restore);
+            return;
+          }
+          const forAuto = item.attachments.find((att) => mutation === 'auto/' + att.scope);
+          if (forAuto && auto) {
+            openMcpAutoEditor(
+              context,
+              origin,
+              {
+                namespace: item.namespace,
+                source: item.source,
+                scope: forAuto.scope,
+                revision: forAuto.revision,
+              },
+              auto,
+              port.workOwner,
+              () => show(context, item, true),
+            );
+            return;
+          }
           if (mutation === 'attach' && attach !== undefined) {
             openMcpAttachmentEditor(
               context,
@@ -465,8 +522,8 @@ export function openMcpManagement(
               attach,
               port.workOwner,
               () => {
-                context.goToStep(LIST);
-                show(context);
+                if (item.transport === 'stdio') context.goToStep(LIST);
+                show(context, item, item.transport !== 'stdio');
               },
             );
             return;
@@ -581,12 +638,52 @@ export function openMcpManagement(
                 ...item.attachments.flatMap(({ scope, retiredToolIds }) =>
                   retiredToolIds.map((id) => `${scope} tool needs review: ${id}`),
                 ),
-                ...(item.transport === 'stdio'
+                ...item.attachments.flatMap((att) =>
+                  att.networkPurpose
+                    ? [
+                        att.scope +
+                          ' · ' +
+                          (att.networkPurpose === 'guided-search'
+                            ? 'Project Search only'
+                            : 'Network tools') +
+                          ' · ' +
+                          att.state.replaceAll('_', ' '),
+                        ...att.toolIds.map(
+                          (id) =>
+                            id +
+                            ' · Auto ' +
+                            (att.auto?.state === 'review_required' || !att.auto
+                              ? 'needs review'
+                              : att.auto.ids.includes(id)
+                                ? 'allowed'
+                                : 'off'),
+                        ),
+                        'Attachment alone does not establish readiness in this chat.',
+                      ]
+                    : [],
+                ),
+                ...(item.transport === 'stdio' || item.networkAvailable
                   ? []
-                  : ['Network attachment is awaiting the MCP policy review.']),
+                  : ['Network tools unavailable for built-in chat.']),
               ]),
             );
             context.goToStep(DETAIL);
+            return;
+          }
+          const stop = item.attachments.find((att) => mutation === 'stop/' + att.scope);
+          if (stop?.auto && stopAuto) {
+            withdrawal = { item, attachment: stop, autoVersion: stop.auto.version };
+            context.setContent(
+              WITHDRAW,
+              report([
+                'Stop Auto use · ' + item.serverId + ' · ' + item.source + ' · ' + stop.scope,
+                ...stop.auto.ids,
+                'End unattended use for new calls. Keep the attachment for Ask and Accept Edits. Calls already sent may complete.',
+              ]),
+              [],
+              'review',
+            );
+            context.goToStep(WITHDRAW);
             return;
           }
           const attachment = item.attachments.find(({ scope }) => row?.id === 'detach/' + scope);
@@ -599,8 +696,11 @@ export function openMcpManagement(
               'Scope: ' + attachment.scope,
               'Selected tools: ' + attachment.tools,
               ...attachment.toolIds,
+              ...(attachment.networkPurpose ? ['Dependent Auto access ends too.'] : []),
               'The current grant ends for new calls. Any call already dispatched keeps its outcome.',
             ]),
+            [],
+            'review',
           );
           context.goToStep(WITHDRAW);
           return;
@@ -646,7 +746,7 @@ export function openMcpManagement(
           if (prepared.maskedInput) {
             const reopen = (message: string) => {
               const selection = items.find((item) => idFor(item) === selected);
-              const opened = openMcpManagement(request, undefined, selection);
+              const opened = openMcpManagement(request, undefined, selection, restore);
               if (opened.opened) opened.context.notify(message);
               else port.announce(message);
             };
@@ -763,13 +863,24 @@ export function openMcpManagement(
         }
         const picked = withdrawal;
         withdrawal = undefined;
-        if (picked === undefined || detach === undefined || context.stepIndex() !== WITHDRAW)
-          return;
-        const { item, attachment } = picked;
+        if (picked === undefined || context.stepIndex() !== WITHDRAW) return;
+        const { item, attachment, autoVersion } = picked;
+        const action =
+          autoVersion && stopAuto
+            ? (selected: Parameters<typeof stopAuto>[0], signal: AbortSignal) =>
+                stopAuto(selected, autoVersion, signal)
+            : autoVersion
+              ? undefined
+              : detach;
+        if (!action) return;
+        const message = autoVersion ? 'MCP Auto use stopped.' : 'MCP tools detached.';
         context.goToStep(LIST);
         context.setContent(
           LIST,
-          { kind: 'loading', what: 'Withdrawing MCP attachment' },
+          {
+            kind: 'loading',
+            what: autoVersion ? 'Stopping Auto use' : 'Withdrawing MCP attachment',
+          },
           [],
           false,
         );
@@ -777,7 +888,7 @@ export function openMcpManagement(
           port.workOwner,
           context.signal,
           async () => {
-            await detach(
+            await action(
               {
                 namespace: item.namespace,
                 source: item.source,
@@ -787,18 +898,26 @@ export function openMcpManagement(
               context.signal,
             );
             if (context.signal.aborted) {
-              port.announce('MCP tools detached.');
+              port.announce(message);
               return;
             }
             show(context);
-            context.notify('MCP tools detached.');
+            context.notify(message);
           },
           () => {
             if (context.signal.aborted) return;
             show(context);
-            context.notify('The MCP attachment changed or could not be withdrawn.');
+            context.notify(
+              autoVersion
+                ? 'Reload the Auto decision and try again.'
+                : 'The MCP attachment changed or could not be withdrawn.',
+            );
           },
         );
+      },
+      closed(reason) {
+        if (!parent && reason === 'escape')
+          restore?.(items.find((item) => idFor(item) === selected) ?? reopenAt);
       },
       stepChanged: (context, from, to) => {
         if (from === CREDENTIAL_PATH) credentialPath = undefined;

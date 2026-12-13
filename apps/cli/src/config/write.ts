@@ -936,6 +936,8 @@ export function prepareMcpRegistration(
               if (change.action === 'remove') {
                 withdrawOperatorRegistrationAttachments(home, name, admit);
                 withdrawn = true;
+              } else if (changed && previous && previous.transport !== 'stdio') {
+                withdrawOperatorRegistrationAttachments(home, name, admit, 'auto');
               }
               admit();
             },

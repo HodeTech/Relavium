@@ -5,6 +5,11 @@ import { INGRESS_BOUNDS } from '@relavium/mcp';
 import { canonicalJson } from '@relavium/shared';
 import { z } from 'zod';
 
+import {
+  permissionDigest,
+  permissionSubject,
+  withdrawDependentPermission,
+} from './anchored-permission.js';
 import { publishMcpAttachmentAnchor } from './attachment-anchor.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 
@@ -22,6 +27,7 @@ export const attachmentSchema = z
     registrationName: z.string().min(1).max(128).optional(),
     registrationSource: z.enum(['operator', 'workspace', 'project']).optional(),
     scope: z.enum(['operator', 'project']).optional(),
+    networkPurpose: z.enum(['tools', 'guided-search']).optional(),
     proof: z.string().regex(HEX),
     registrationRevision: z.string().regex(HEX),
     protocolVersion: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
@@ -56,12 +62,30 @@ export function readOperatorRegistrationAttachments(home: string, name: string) 
   );
 }
 
+const unattended = z
+  .object({
+    attachment: permissionDigest,
+    recipients: permissionDigest,
+    ids: z
+      .array(z.string().min(1).max(128))
+      .min(1)
+      .max(INGRESS_BOUNDS.toolsPerServer)
+      .refine((ids) => new Set(ids).size === ids.length),
+  })
+  .strict();
+
+export function autoSubject(subject: string) {
+  return permissionSubject('unattended', ['network-tools', subject], unattended);
+}
+
 export function publishWithdrawal(
   home: string,
   store: McpAuthorityDatabase,
   row: McpAuthorityDecision<z.infer<typeof attachmentSchema>> & { readonly subject: string },
   verify: () => void,
 ): string {
+  if (row.payload.networkPurpose)
+    withdrawDependentPermission(home, store, autoSubject(row.subject), verify);
   const payload = { ...row.payload, decisionId: randomUUID() };
   const anchor = anchorDigest(row.subject, row.revision + 1, 'withdrawn', payload);
   publishMcpAttachmentAnchor(home, row.subject, anchor, verify);
@@ -78,6 +102,7 @@ export function withdrawOperatorRegistrationAttachments(
   home: string,
   name: string,
   verify: () => void,
+  scope: 'all' | 'auto' = 'all',
 ): void {
   withLocalMcpAuthority(
     home,
@@ -87,7 +112,9 @@ export function withdrawOperatorRegistrationAttachments(
         const rows = store.operatorRegistrationAttachments(name, attachmentSchema);
         for (const row of rows) {
           verify();
-          publishWithdrawal(home, store, row, verify);
+          if (scope === 'all') publishWithdrawal(home, store, row, verify);
+          else if (row.payload.networkPurpose)
+            withdrawDependentPermission(home, store, autoSubject(row.subject), verify);
         }
       }),
     true,

@@ -12,7 +12,8 @@ import {
   mcpAttachmentSubject,
   mcpAttachmentProjectIdentity,
   type McpAttachmentScope,
-  type McpAttachmentTarget,
+  GUIDED_SEARCH_TOOL,
+  type AttachmentTarget,
 } from './attachment-target.js';
 import {
   mcpAttachmentAnchorReader,
@@ -21,11 +22,13 @@ import {
 } from './attachment-anchor.js';
 import {
   anchorDigest,
+  autoSubject,
   attachmentSchema,
   attachmentSubject,
   publishWithdrawal,
   type McpAttachedTool,
 } from './attachment-records.js';
+import { withdrawDependentPermission } from './anchored-permission.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 import type { McpRegistrationContext } from './registrations.js';
 
@@ -64,7 +67,7 @@ function inspectSubject(
   };
 }
 
-export function mcpAttachmentVersion(target: McpAttachmentTarget): string | undefined {
+export function mcpAttachmentVersion(target: AttachmentTarget): string | undefined {
   const home = resolveHomeDir(target.context);
   return (
     withLocalMcpAuthority(
@@ -130,17 +133,26 @@ export class McpAttachmentTooLargeError extends Error {
 }
 
 export function approveMcpAttachment(
-  target: McpAttachmentTarget,
+  target: AttachmentTarget,
   live: McpDiscovery,
   toolIds: readonly string[],
   expected: string | undefined,
   assertCurrent: () => void,
 ): string {
   const home = resolveHomeDir(target.context);
-  if (target.testOnly === true) throw new McpAuthorityDatabaseError('conflict');
+  if (!('network' in target) && target.testOnly === true)
+    throw new McpAuthorityDatabaseError('conflict');
   const allowed = new Set(toolIds);
   const tools = mcpLiveToolProofs(target.id, live).filter(({ id }) => allowed.has(id));
-  if (tools.length !== allowed.size || tools.length === 0)
+  if (
+    'network' in target &&
+    target.network.purpose === 'guided-search' &&
+    (tools.length !== 1 ||
+      tools[0]?.name !== GUIDED_SEARCH_TOOL ||
+      tools[0].schema !== target.network.guidedSchema)
+  )
+    throw new McpAuthorityDatabaseError('conflict');
+  if (tools.length !== allowed.size || tools.length === 0 || toolIds.length !== allowed.size)
     throw new McpAuthorityDatabaseError('conflict');
   return withMcpOperatorClaim(
     home,
@@ -154,12 +166,21 @@ export function approveMcpAttachment(
         const token =
           current?.token ?? reviewToken(undefined, readMcpAttachmentAnchor(home, target.subject));
         if (token !== expected) throw new McpAuthorityDatabaseError('conflict');
+        // A dedicated search attachment must first be detached before it can
+        // become a general tool attachment or replace one in this scope.
+        if (
+          'network' in target &&
+          current?.state === 'approved' &&
+          current.payload.networkPurpose !== target.network.purpose
+        )
+          throw new McpAuthorityDatabaseError('conflict');
         const previousRevision = current?.revision ?? 0;
         const payload = attachmentSchema.parse({
           decisionId: randomUUID(),
           registrationName: target.name,
           registrationSource: target.entry.source,
           scope: target.scope,
+          ...('network' in target ? { networkPurpose: target.network.purpose } : {}),
           proof: target.proof,
           registrationRevision: target.registrationRevision,
           protocolVersion: live.identity.protocolVersion,
@@ -167,6 +188,8 @@ export function approveMcpAttachment(
         });
         // Match mcp-authority-store.decisionRow before changing the independent marker.
         if (JSON.stringify(payload).length > 64 * 1024) throw new McpAttachmentTooLargeError();
+        if (current?.payload.networkPurpose)
+          withdrawDependentPermission(home, store, autoSubject(target.subject), verify);
         const anchor = anchorDigest(target.subject, previousRevision + 1, 'approved', payload);
         publishMcpAttachmentAnchor(home, target.subject, anchor, verify);
         store.append(subject, previousRevision, {

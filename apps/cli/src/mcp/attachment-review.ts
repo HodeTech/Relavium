@@ -7,7 +7,15 @@ import {
   mcpLiveToolProofs,
   type McpAttachedTool,
 } from './attachment-authority.js';
-import { prepareMcpAttachmentTarget, type McpAttachmentScope } from './attachment-target.js';
+import { networkReviewTools, networkScopeLines } from './network-review.js';
+import {
+  currentMcpAttachmentTarget,
+  prepareNetworkAttachmentTarget,
+  type NetworkMcpProfiles,
+  type NetworkMcpPurpose,
+  prepareMcpAttachmentTarget,
+  type McpAttachmentScope,
+} from './attachment-target.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
 import { findMcpSelection, type McpRegistrationSelection } from './registration-review.js';
 import type { McpRegistrationContext } from './registrations.js';
@@ -18,25 +26,62 @@ export async function prepareMcpAttachmentReview(
   selection: McpRegistrationSelection,
   scope: McpAttachmentScope,
   owner: Parameters<typeof prepareMcpConnectionReview>[2],
+  profiles?: NetworkMcpProfiles,
+  purpose: NetworkMcpPurpose = 'tools',
 ) {
   const row = findMcpSelection(context, selection);
-  if (row?.registration.transport !== 'stdio' || selection.namespace.startsWith('legacy/'))
+  if (
+    !row ||
+    selection.namespace.startsWith('legacy/') ||
+    (purpose === 'guided-search' && row.registration.transport === 'stdio')
+  )
     throw new McpAuthorityDatabaseError('conflict');
-  const target = await prepareMcpAttachmentTarget(context, row, scope).catch((error: unknown) => {
-    if (error instanceof StdioResolutionError) throw new McpAuthorityDatabaseError('conflict');
-    throw error;
-  });
+  const target =
+    row.registration.transport !== 'stdio'
+      ? profiles && prepareNetworkAttachmentTarget(context, row, scope, profiles, purpose)
+      : await prepareMcpAttachmentTarget(context, row, scope).catch((error: unknown) => {
+          if (error instanceof StdioResolutionError)
+            throw new McpAuthorityDatabaseError('conflict');
+          throw error;
+        });
   if (target === undefined) throw new McpAuthorityDatabaseError('conflict');
   const version = mcpAttachmentVersion(target);
-  const test = await prepareMcpConnectionReview(context, selection, owner);
+  const test = await prepareMcpConnectionReview(context, selection, {
+    ...owner,
+    assertAdmitting() {
+      owner.assertAdmitting();
+      if ('network' in target && !currentMcpAttachmentTarget(target))
+        throw new McpAuthorityDatabaseError('conflict');
+    },
+  });
+  const summaries = new Map<string, string>();
+  let omitted = 0;
   let discovered: readonly McpAttachedTool[] = [];
   let protocol: string | undefined;
   return {
-    lines: [...test.lines, 'Attachment scope: ' + scope],
+    lines: [
+      ...test.lines,
+      'Attachment scope: ' + scope,
+      ...('network' in target
+        ? [
+            ...networkScopeLines(target),
+            'Attach checks the listing again. Eligible chats can connect for discovery on startup or refresh. Auto requires a separate choice.',
+          ]
+        : []),
+    ],
+    summary: (id: string) => summaries.get(id),
+    omitted: () => omitted,
     async discover(signal: AbortSignal): Promise<readonly string[]> {
       await test.run(signal, (live, current) => {
         if (!current()) throw new McpAuthorityDatabaseError('conflict');
-        discovered = mcpLiveToolProofs(target.id, live);
+        summaries.clear();
+        if ('network' in target) {
+          const review = networkReviewTools(target, live);
+          discovered = review.tools;
+          omitted = review.omitted;
+          for (const tool of discovered)
+            summaries.set(tool.id, tool.name + ' · ' + (review.summaries.get(tool.id) ?? ''));
+        } else discovered = mcpLiveToolProofs(target.id, live);
         protocol = live.identity.protocolVersion;
       });
       if (discovered.length === 0) throw new McpAuthorityDatabaseError('conflict');
@@ -51,7 +96,12 @@ export async function prepareMcpAttachmentReview(
       let committed: string | undefined;
       await test
         .run(signal, (live, current) => {
-          const fresh = new Map(mcpLiveToolProofs(target.id, live).map((tool) => [tool.id, tool]));
+          const fresh = new Map(
+            ('network' in target
+              ? networkReviewTools(target, live).tools
+              : mcpLiveToolProofs(target.id, live)
+            ).map((tool) => [tool.id, tool]),
+          );
           if (
             selected.length === 0 ||
             live.identity.protocolVersion !== protocol ||

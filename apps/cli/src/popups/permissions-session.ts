@@ -45,6 +45,7 @@ import {
 } from './permissions-popup.js';
 import type { PopupContent } from './frame-model.js';
 import { openWebAccess } from './web-access-session.js';
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { openMcpManagement } from './mcp-management-session.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { faultCode, startPopupWork } from './popup-work.js';
@@ -132,7 +133,13 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
         return;
       }
       if (key === 'm' && port.operator?.mcp !== undefined) {
-        openMcpManagement(request, context);
+        const launch = (permissions: PopupContext, selection?: McpRegistrationSelection) => {
+          openMcpManagement(request, permissions, selection, (current) => {
+            const reopened = openPermissionsPopup(request);
+            if (reopened.opened) launch(reopened.context, current);
+          });
+        };
+        launch(context);
         return;
       }
       if (key === DECISIONS_CONTROL.key && snapshot?.decisions !== undefined) {

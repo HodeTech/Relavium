@@ -1,9 +1,8 @@
-import { compareCodeUnits } from '@relavium/shared';
-import { soleMcpSecretName } from './secret-reference.js';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  compareCodeUnits,
   canonicalJson,
   GlobalConfigSchema,
   mcpServerNamespace,
@@ -23,6 +22,8 @@ import { CONSENT_PATH_UNSHOWN, exactPath } from '../engine/mcp-consent-gate.js';
 import { scrubPopupText } from '../popups/popup-text.js';
 import { CliError } from '../process/cli-error.js';
 import { mcpDigest } from './authority-store.js';
+import { assertSafeNetworkEndpoint } from './endpoint.js';
+import { inspectMcpNetworkCredential, readMcpNetworkTarget } from './network-custody.js';
 import { hasUnsafeMcpRegistrationFields } from './registration-field-safety.js';
 import {
   readMcpRegistrations,
@@ -30,6 +31,7 @@ import {
   type McpRegistrationContext,
 } from './registrations.js';
 import { operatorMcpRegistrationVersion } from './registration-version.js';
+import { soleMcpSecretName } from './secret-reference.js';
 import { inspectStdioSecret } from './stdio-custody.js';
 
 export type McpAttachmentScope = 'operator' | 'project';
@@ -214,19 +216,154 @@ function spawnProof(
   ]);
 }
 
+export const GUIDED_SEARCH_ENDPOINT = 'https://mcp.exa.ai/mcp';
+export const GUIDED_SEARCH_TOOL = 'web_search_exa';
+
+/** Supplied by the host only for independently qualified profiles.
+ * No config, environment or registration value can supply this port. */
+export interface NetworkMcpProfiles {
+  readonly current: () => boolean;
+  readonly enabled: (
+    transport: 'http' | 'sse' | 'websocket',
+    local: boolean,
+    bearer: boolean,
+  ) => boolean;
+  readonly guidedSchema?: string;
+}
+
+export type NetworkMcpPurpose = 'tools' | 'guided-search';
+
+export interface NetworkAttachmentTarget extends Omit<McpAttachmentTarget, 'spawn' | 'testOnly'> {
+  readonly network: {
+    readonly purpose: NetworkMcpPurpose;
+    readonly endpoint: string;
+    readonly profiles: NetworkMcpProfiles;
+    readonly bindingVersion?: string;
+    readonly continuationPath?: string;
+    readonly guidedSchema?: string;
+  };
+}
+
+export type AttachmentTarget = McpAttachmentTarget | NetworkAttachmentTarget;
+
+/** Derive the proof from the selected source, exact registration, credential
+ * binding and reviewed profile. This projection never connects or reads a key. */
+export function prepareNetworkAttachmentTarget(
+  context: McpRegistrationContext,
+  entry: LocalMcpRegistration,
+  scope: McpAttachmentScope,
+  profiles: NetworkMcpProfiles,
+  purpose: NetworkMcpPurpose,
+): NetworkAttachmentTarget | undefined {
+  const { registration, source } = entry;
+  const { name, transport, url, auth } = registration;
+  if (
+    !profiles.current() ||
+    context.configPath !== undefined ||
+    source === 'operator-alternate' ||
+    (scope === 'operator' && source !== 'operator') ||
+    transport === 'stdio' ||
+    registration.disabled === true ||
+    !url ||
+    hasUnsafeMcpRegistrationFields(registration)
+  )
+    return undefined;
+  const id = mcpServerNamespace(name);
+  const subject = mcpAttachmentSubject(context, name, scope);
+  const registrationRevision = registrationSnapshot(context, entry);
+  if (!subject || !registrationRevision) return undefined;
+  const local =
+    assertSafeNetworkEndpoint(id, url, transport, registration.allow_local_endpoint === true) !==
+    undefined;
+  if (
+    (local && (source !== 'operator' || auth !== undefined)) ||
+    !profiles.enabled(transport, local, auth !== undefined)
+  )
+    return undefined;
+  const endpoint = new URL(url).href;
+  if (endpoint.includes('#') || scrubPopupText(endpoint) !== endpoint) return undefined;
+  const binding = auth === undefined ? undefined : readMcpNetworkTarget(context, name, entry);
+  const status = binding && inspectMcpNetworkCredential(resolveHomeDir(context), binding);
+  if (auth !== undefined && !status?.ready) return undefined;
+  const guidedSchema = purpose === 'guided-search' ? profiles.guidedSchema : undefined;
+  if (
+    purpose === 'guided-search' &&
+    (scope !== 'project' ||
+      source !== 'operator' ||
+      transport !== 'http' ||
+      url !== GUIDED_SEARCH_ENDPOINT ||
+      auth !== undefined ||
+      registration.allow_local_endpoint === true ||
+      !guidedSchema ||
+      !/^[0-9a-f]{64}$/u.test(guidedSchema))
+  )
+    return undefined;
+  const proof = mcpDigest([
+    'mcp-network-tools-v1',
+    subject,
+    source,
+    registrationRevision,
+    transport,
+    endpoint,
+    status?.bindingVersion ?? null,
+    status?.continuationPath ?? null,
+    purpose,
+    guidedSchema ?? null,
+  ]);
+  return {
+    context,
+    name,
+    id,
+    scope,
+    subject,
+    entry,
+    registrationRevision,
+    proof,
+    network: {
+      purpose,
+      endpoint,
+      profiles,
+      ...(guidedSchema === undefined ? {} : { guidedSchema }),
+      ...(status === undefined ? {} : { bindingVersion: status.bindingVersion }),
+      ...(status?.continuationPath === undefined
+        ? {}
+        : { continuationPath: status.continuationPath }),
+    },
+  };
+}
+
 /** Synchronous final check while holding the cooperating operator claim. */
-export function currentMcpAttachmentTarget(target: McpAttachmentTarget): boolean {
+export function currentMcpAttachmentTarget(target: AttachmentTarget): boolean {
   try {
-    const { context, name, scope, entry, spawn } = target;
+    const { context, name, scope, entry } = target;
     const current = readMcpRegistrations(context).find(
       ({ registration }) => registration.name === name,
     );
+    if (current === undefined || current.source !== entry.source) return false;
+    if ('network' in target) {
+      const next = prepareNetworkAttachmentTarget(
+        context,
+        current,
+        scope,
+        target.network.profiles,
+        target.network.purpose,
+      );
+      return (
+        next !== undefined &&
+        next.proof === target.proof &&
+        next.subject === target.subject &&
+        next.registrationRevision === target.registrationRevision &&
+        next.id === target.id &&
+        next.network.endpoint === target.network.endpoint &&
+        next.network.bindingVersion === target.network.bindingVersion &&
+        next.network.guidedSchema === target.network.guidedSchema &&
+        canonicalJson(current.registration) === canonicalJson(entry.registration)
+      );
+    }
     return (
-      current !== undefined &&
-      current.source === entry.source &&
       mcpAttachmentSubject(context, name, scope) === target.subject &&
       registrationSnapshot(context, current) === target.registrationRevision &&
-      spawnProof(resolveHomeDir(context), current, spawn) === target.proof
+      spawnProof(resolveHomeDir(context), current, target.spawn) === target.proof
     );
   } catch {
     return false;

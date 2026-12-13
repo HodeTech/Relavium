@@ -20,6 +20,11 @@ import type { NativeProcessController } from '../process/native-process-owner.js
 import type { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
 import type { prepareMcpConnectionReview } from '../mcp/connection-review.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import type {
+  NetworkReviewAccess,
+  ScopedMcpReview,
+  prepareMcpAutoReview,
+} from '../mcp/network-review.js';
 import type { McpAttachmentScope } from '../mcp/attachment-target.js';
 import type { PopupOrigin } from './frame-model.js';
 import type { GlobalOptions } from '../process/options.js';
@@ -91,6 +96,15 @@ export interface OperatorSettingsPort {
     scope: McpAttachmentScope,
     signal: AbortSignal,
   ) => ReturnType<typeof prepareMcpAttachmentReview>;
+  readonly mcpAuto?: (
+    selected: ScopedMcpReview,
+    signal: AbortSignal,
+  ) => Promise<ReturnType<typeof prepareMcpAutoReview>>;
+  readonly mcpStopAuto?: (
+    selected: ScopedMcpReview,
+    version: string,
+    signal: AbortSignal,
+  ) => Promise<void>;
   readonly mcpCredential?: (
     selection: McpRegistrationSelection,
     name: string,
@@ -131,6 +145,7 @@ export function createOperatorSettingsPort(
     readonly work?: EgressWorkOptions;
     readonly nativeProcesses?: NativeProcessController;
     readonly mcpPrompts?: NativePromptFlow;
+    readonly network?: NetworkReviewAccess;
   },
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
@@ -213,6 +228,7 @@ export function createOperatorSettingsPort(
           ...(explicit ? { configPath: runtime.configPath } : {}),
         },
         page,
+        explicit ? undefined : catalogOptions?.network,
       );
     },
     ...(explicit
@@ -232,12 +248,57 @@ export function createOperatorSettingsPort(
           mcpAttach: async (selection, scope, signal) => {
             const { prepareMcpAttachmentReview } = await import('../mcp/attachment-review.js');
             signal.throwIfAborted();
-            return prepareMcpAttachmentReview({ home: runtime.homeDir, cwd }, selection, scope, {
-              assertAdmitting,
-              ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
-              ...(catalogOptions?.nativeProcesses === undefined
-                ? {}
-                : { native: catalogOptions.nativeProcesses }),
+            return prepareMcpAttachmentReview(
+              { home: runtime.homeDir, cwd },
+              selection,
+              scope,
+              {
+                assertAdmitting,
+                ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
+                ...(catalogOptions?.nativeProcesses === undefined
+                  ? {}
+                  : { native: catalogOptions.nativeProcesses }),
+              },
+              catalogOptions?.network?.profiles,
+            );
+          },
+          ...(catalogOptions?.network?.tty.isTTY === true
+            ? {
+                mcpAuto: async (selected: ScopedMcpReview, signal: AbortSignal) => {
+                  const { prepareMcpAutoReview } = await import('../mcp/network-review.js');
+                  signal.throwIfAborted();
+                  assertAdmitting();
+                  if (!catalogOptions.network)
+                    throw new CliError('invalid_invocation', 'Network tools unavailable.');
+                  const prepared = prepareMcpAutoReview(
+                    { home: runtime.homeDir, cwd },
+                    selected,
+                    catalogOptions.network,
+                  );
+                  return {
+                    ...prepared,
+                    review(ids: readonly string[]) {
+                      const checked = prepared.review(ids);
+                      return {
+                        ...checked,
+                        publish(current: () => void) {
+                          return checked.publish(() => {
+                            signal.throwIfAborted();
+                            assertAdmitting();
+                            current();
+                          });
+                        },
+                      };
+                    },
+                  };
+                },
+              }
+            : {}),
+          mcpStopAuto: async (selected, version, signal) => {
+            const { stopMcpAuto } = await import('../mcp/network-review.js');
+            stopMcpAuto({ home: runtime.homeDir, cwd }, selected, version, () => {
+              signal.throwIfAborted();
+              assertAdmitting();
             });
           },
           ...(catalogOptions?.mcpPrompts === undefined

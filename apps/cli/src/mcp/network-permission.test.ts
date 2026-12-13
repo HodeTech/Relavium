@@ -1,0 +1,443 @@
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { McpDiscovery } from '@relavium/mcp';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { loadResolvedConfig } from '../config/load.js';
+import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
+import { ENTER, DOWN, settingsRig } from '../popups/settings.test-support.js';
+import { currentStep } from '../popups/popup-reducer.js';
+import { networkReviewTools } from './network-review.js';
+import {
+  prepareSearchChoice,
+  projectSearch,
+  selectedSearchCurrent,
+} from '../web/project-search.js';
+import { prepareMcpRegistration } from '../config/write.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import {
+  approveMcpAttachment,
+  mcpAttachmentVersion,
+  mcpLiveToolProofs,
+  withdrawMcpAttachment,
+} from './attachment-authority.js';
+import {
+  currentMcpAttachmentTarget,
+  GUIDED_SEARCH_ENDPOINT,
+  prepareNetworkAttachmentTarget,
+  type NetworkMcpProfiles,
+  type NetworkMcpPurpose,
+} from './attachment-target.js';
+import {
+  networkAutoPermission,
+  permittedNetworkTools,
+  prepareNetworkAuto,
+  withdrawNetworkAuto,
+} from './network-permission.js';
+import { readMcpRegistrations } from './registrations.js';
+import { mcpToolRetirements } from './tool-retirement.js';
+
+const discovery: McpDiscovery = {
+  identity: { protocolVersion: '2025-11-25', peerVersion: 'offline', toolListRevision: 0 },
+  tools: ['lookup', 'publish', 'web_search_exa'].map((name) => ({
+    name,
+    inputSchema: { type: 'object' },
+  })),
+};
+const accept = () => {};
+const recipients = { proof: 'f'.repeat(64), current: () => true };
+const registration = { name: 'team', transport: 'http', url: 'https://docs.example/mcp' } as const;
+const lookup = 'mcp_team_lookup';
+const publish = 'mcp_team_publish';
+const search = 'mcp_team_web_search_exa';
+
+describe.skipIf(process.platform === 'win32')(
+  'independent network MCP decisions in the owned operator store',
+  () => {
+    let home: string;
+    let context: { home: string; cwd: string };
+    let profiles: NetworkMcpProfiles;
+    beforeEach(async () => {
+      await preparePermissionState();
+      home = mkdtempSync(join(tmpdir(), 'network-permission-'));
+      context = { home, cwd: join(home, 'work') };
+      mkdirSync(context.cwd);
+      profiles = {
+        current: () => true,
+        enabled: (transport, local, bearer) => transport === 'http' && !local && !bearer,
+        guidedSchema:
+          mcpLiveToolProofs('team', discovery).find((t) => t.id === search)?.schema ?? '',
+      };
+      prepareMcpRegistration(context, { action: 'add', registration }).publish();
+    });
+    afterEach(() => rmSync(home, { recursive: true, force: true }));
+    const target = (
+      scope: 'project' | 'operator' = 'project',
+      purpose: NetworkMcpPurpose = 'tools',
+    ) => {
+      const [entry] = readMcpRegistrations(context);
+      if (!entry) throw new Error('missing fixture');
+      const value = prepareNetworkAttachmentTarget(context, entry, scope, profiles, purpose);
+      if (!value) throw new Error('no target');
+      return value;
+    };
+    const grant = () => {
+      const selected = target();
+      const version = approveMcpAttachment(
+        selected,
+        discovery,
+        [lookup, publish],
+        undefined,
+        accept,
+      );
+      const prepare = () => prepareNetworkAuto(selected, version, recipients, { isTTY: true });
+      const auto = prepare().review([lookup]).publish(accept);
+      return {
+        selected,
+        version,
+        prepare,
+        auto,
+        read: () =>
+          permittedNetworkTools(selected, version, { version: auto, recipients: recipients.proof }),
+      };
+    };
+    it('keeps an exact subset and checks both approvals after a second terminal changes it', () => {
+      const { selected, version, prepare, auto, read } = grant();
+      expect(read()).toEqual([lookup]);
+      expect(permittedNetworkTools(selected, version)).toEqual([lookup, publish]);
+      expect(
+        permittedNetworkTools(selected, version, { version: auto, recipients: 'e'.repeat(64) }),
+      ).toEqual([]);
+      expect(() => prepareNetworkAuto(selected, version, recipients, {})).toThrow();
+      for (const ids of [[], [search], [lookup, lookup]])
+        expect(() => prepare().review(ids)).toThrow();
+      const original = [publish];
+      const pending = prepare().review(original);
+      original.push(lookup);
+      expect(pending.selected).toEqual([publish]);
+      const off = withdrawNetworkAuto({ ...context }, 'team', 'project', auto, accept);
+      expect(read()).toEqual([]);
+      expect(permittedNetworkTools(selected, version)).toEqual([lookup, publish]);
+      expect(() => pending.publish(accept)).toThrow();
+      expect(() => withdrawNetworkAuto(context, 'team', 'project', auto, accept)).toThrow();
+      expect(networkAutoPermission(context, 'team', 'project')).toMatchObject({
+        state: 'off',
+        version: off,
+      });
+      const second = prepare().review([lookup]).publish(accept);
+      expect(read()).toEqual([]);
+      expect(
+        permittedNetworkTools(selected, version, { version: second, recipients: recipients.proof }),
+      ).toEqual([lookup]);
+    });
+    it('invalidates stale consent, retired tools, disabled registrations and changed policy', () => {
+      const { selected, version, read, prepare } = grant();
+      const pending = prepare().review([lookup]);
+      mcpToolRetirements(context, { subject: selected.subject, token: version }).record(
+        [lookup],
+        accept,
+      );
+      expect(read()).toEqual([]);
+      expect(permittedNetworkTools(selected, version)).toEqual([publish]);
+      expect(() => pending.publish(accept)).toThrow();
+      prepareMcpRegistration(context, { action: 'disable', name: 'team' }).publish();
+      expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+      prepareMcpRegistration(context, { action: 'enable', name: 'team' }).publish();
+      expect(currentMcpAttachmentTarget(selected)).toBe(false);
+      expect(permittedNetworkTools(selected, version)).toEqual([]);
+      profiles = { ...profiles, current: () => false };
+      expect(() => target()).toThrow('no target');
+    });
+    it('never exposes the operator fallback through project withdrawal or a restored database', () => {
+      const global = target('operator');
+      const wider = approveMcpAttachment(global, discovery, [publish], undefined, accept);
+      expect(permittedNetworkTools(global, wider)).toEqual([publish]);
+      const { selected, version, read } = grant();
+      expect(permittedNetworkTools(global, wider)).toEqual([]);
+      const db = join(home, '.relavium', 'mcp-authority.db');
+      const snapshot = readFileSync(db);
+      const withdrawn = withdrawMcpAttachment(context, 'team', 'project', version, accept);
+      expect(read()).toEqual([]);
+      expect(permittedNetworkTools(global, wider)).toEqual([]);
+      const next = approveMcpAttachment(selected, discovery, [lookup, publish], withdrawn, accept);
+      expect(permittedNetworkTools(selected, next)).toEqual([lookup, publish]);
+      const stale = networkAutoPermission(context, 'team', 'project');
+      expect(stale.state).toBe('off');
+      expect(
+        permittedNetworkTools(selected, next, {
+          version: stale.version,
+          recipients: recipients.proof,
+        }),
+      ).toEqual([]);
+      writeFileSync(db, snapshot);
+      expect(read()).toEqual([]);
+      expect(permittedNetworkTools(global, wider)).toEqual([]);
+    });
+    it('refuses alternate sources, renamed projects and changes after a review', () => {
+      const { selected, version, read, prepare } = grant();
+      const pending = prepare().review([lookup]);
+      const entry = selected.entry;
+      expect(
+        prepareNetworkAttachmentTarget(
+          { ...context, configPath: join(home, '.relavium', 'config.toml') },
+          entry,
+          'project',
+          profiles,
+          'tools',
+        ),
+      ).toBeUndefined();
+      expect(() =>
+        pending.publish(() => {
+          throw new Error('closed');
+        }),
+      ).toThrow('closed');
+      expect(read()).toEqual([lookup]);
+      renameSync(context.cwd, join(home, 'renamed'));
+      mkdirSync(context.cwd);
+      expect(read()).toEqual([]);
+      expect(() => pending.publish(accept)).toThrow();
+      expect(permittedNetworkTools(selected, version)).toEqual([]);
+      expect(mcpAttachmentVersion(target())).toBeUndefined();
+    });
+    it('offers only unique supported tools and derives summaries without using descriptions', () => {
+      const selected = target();
+      const review = networkReviewTools(selected, {
+        ...discovery,
+        tools: [
+          {
+            name: 'lookup',
+            description: 'untrusted',
+            inputSchema: {
+              type: 'object',
+              properties: { topic: { type: 'string' } },
+              required: ['topic'],
+            },
+          },
+          { name: 'publish', inputSchema: { type: 'object' } },
+          { name: 'publish', inputSchema: { type: 'object' } },
+          { name: 'invalid', inputSchema: { type: 'object', oneOf: [] } },
+        ],
+      });
+      expect(review.tools.map((tool) => tool.id)).toEqual([lookup]);
+      expect(review.summaries.get(lookup)).toBe('1 input field, 1 required');
+      expect(review.omitted).toBe(3);
+    });
+    it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+      '%s manages distinct Auto consent without another connection',
+      async (surface) => {
+        const selected = target();
+        const token = approveMcpAttachment(
+          selected,
+          discovery,
+          [lookup, publish],
+          undefined,
+          accept,
+        );
+        const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
+        const operator = createOperatorSettingsPort(
+          runtime,
+          context.cwd,
+          { configPath: undefined },
+          accept,
+          undefined,
+          {
+            network: {
+              profiles,
+              tty: { isTTY: true },
+              recipients: () => ({ ...recipients, labels: ['Approved model'] }),
+            },
+          },
+        );
+        const rig = settingsRig();
+        const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
+          rig.settle();
+          rig.press(input, button);
+        };
+        const choose = (id: string) => {
+          for (let n = 0; n < rig.rows().all.length && rig.rows().highlighted !== id; n++)
+            key(DOWN);
+          expect(rig.rows().highlighted).toBe(id);
+          key();
+        };
+        const confirm = () => {
+          const frame = rig.host.getSnapshot().frame;
+          if (!frame) throw new Error('missing review');
+          expect(currentStep(frame).state.content.kind).toBe('report');
+          for (let i = 0; i < 8; i++) key(DOWN);
+          key();
+          key({ ctrl: true }, 'y');
+        };
+        try {
+          expect(rig.open({ operator }, 'mcp', surface).opened).toBe(true);
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe('server/operator/team'));
+          key();
+          choose('auto/project');
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe(lookup));
+          expect(rig.rows().all.join(' ')).toContain('0 selected');
+          choose(lookup);
+          choose('review');
+          expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+          confirm();
+          await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('Stop Auto use'));
+          expect(networkAutoPermission(context, 'team', 'project').value?.ids).toEqual([lookup]);
+          choose('stop/project');
+          confirm();
+          await vi.waitFor(() =>
+            expect(networkAutoPermission(context, 'team', 'project').state).toBe('off'),
+          );
+          expect(permittedNetworkTools(selected, token)).toEqual([lookup, publish]);
+        } finally {
+          rig.host.dispose();
+        }
+      },
+    );
+    it('returns to the same limited permissions row after full management', async () => {
+      prepareMcpRegistration(context, {
+        action: 'add',
+        registration: { ...registration, name: 'other' },
+      }).publish();
+      const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
+      const operator = createOperatorSettingsPort(
+        runtime,
+        context.cwd,
+        { configPath: undefined },
+        accept,
+      );
+      const rig = settingsRig();
+      const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
+        rig.settle();
+        rig.press(input, button);
+      };
+      const choose = (id: string) => {
+        for (let n = 0; n < rig.rows().all.length && rig.rows().highlighted !== id; n++) key(DOWN);
+        expect(rig.rows().highlighted).toBe(id);
+        key();
+      };
+      try {
+        expect(
+          rig.open(
+            {
+              operator,
+              permissions: {
+                port: {
+                  surface: 'chat',
+                  load: () => ({ session: [] }),
+                  withdraw: () => ({ tone: 'done', text: 'Done' }),
+                },
+                mode: () => 'ask',
+              },
+            },
+            'permissions',
+          ).opened,
+        ).toBe(true);
+        key({}, 'm');
+        await vi.waitFor(() => expect(rig.rows().all.length).toBeGreaterThan(2));
+        const frame = rig.host.getSnapshot().frame;
+        if (!frame) throw new Error('missing frame');
+        key(DOWN);
+        const selected = rig.rows().highlighted;
+        expect(selected).toContain('server/operator/');
+        key();
+        expect(rig.rows().all.join(' ')).not.toContain('Test connection');
+        choose('manage');
+        await vi.waitFor(() => expect(rig.rows().highlighted).toBe(selected));
+        key();
+        expect(rig.rows().all.join(' ')).toContain('Test connection');
+        key({ escape: true });
+        key({ escape: true });
+        await vi.waitFor(() => expect(rig.rows().highlighted).toBe(selected));
+        key();
+        expect(rig.rows().all.join(' ')).toContain('Manage in /mcp');
+      } finally {
+        rig.host.dispose();
+      }
+    });
+    it('publishes one exact project choice and rejects a stale review across routes', () => {
+      prepareMcpRegistration(context, {
+        action: 'edit',
+        registration: { ...registration, url: GUIDED_SEARCH_ENDPOINT },
+      }).publish();
+      const selected = target('project', 'guided-search');
+      const attachment = approveMcpAttachment(selected, discovery, [search], undefined, accept);
+      const live = { route: 'exa-mcp', target: selected, attachment } as const;
+      let valid = true;
+      const key = { route: 'exa-api', version: 'a'.repeat(64), current: () => valid } as const;
+      const plan = { ...recipients, labels: ['Approved model'] };
+      const off = projectSearch(context);
+      expect(off.state).toBe('off');
+      const enable = (version: string) =>
+        prepareSearchChoice(context, version, { source: live, recipients: plan });
+      const change = (version: string) =>
+        prepareSearchChoice(context, version, { source: key, recipients: plan });
+      const active = (revision: string) => selectedSearchCurrent(context, revision, live, plan);
+      const pending = enable(off.version);
+      expect(active(off.version)).toBe(false);
+      const first = pending.publish(accept);
+      expect(active(first)).toBe(true);
+      expect(selectedSearchCurrent(context, first, key, plan)).toBe(false);
+      expect(selectedSearchCurrent(context, first, live, { ...plan, proof: '0'.repeat(64) })).toBe(
+        false,
+      );
+      const outdated = change(first);
+      prepareNetworkAuto(selected, attachment, plan, { isTTY: true })
+        .review([search])
+        .publish(accept);
+      expect(() => outdated.publish(accept)).toThrow();
+      expect(active(first)).toBe(true);
+      const interrupted = change(first);
+      expect(interrupted.previousAuto).toBe('approved');
+      expect(() =>
+        interrupted.publish(() => {
+          throw new Error('closed');
+        }),
+      ).toThrow('closed');
+      expect(active(first)).toBe(true);
+      const other = change(first).publish(accept);
+      expect(() => interrupted.publish(accept)).toThrow();
+      expect(active(first)).toBe(false);
+      expect(active(other)).toBe(false);
+      expect(selectedSearchCurrent(context, other, key, plan)).toBe(true);
+      valid = false;
+      expect(selectedSearchCurrent(context, other, key, plan)).toBe(false);
+      expect(active(other)).toBe(false);
+      const renew = enable(other);
+      expect(renew.nextAuto).toBe('approved');
+      const again = renew.publish(accept);
+      expect(active(first)).toBe(false);
+      expect(active(again)).toBe(true);
+      const db = join(home, '.relavium', 'mcp-authority.db');
+      const snapshot = readFileSync(db);
+      const stopped = prepareSearchChoice(context, again, null).publish(accept);
+      expect(active(again)).toBe(false);
+      expect(projectSearch(context)).toMatchObject({ state: 'off', version: stopped });
+      expect(networkAutoPermission(context, 'team', 'project').state).toBe('approved');
+      writeFileSync(db, snapshot);
+      expect(active(again)).toBe(false);
+      expect(projectSearch(context).state).toBe('review_required');
+      expect(() => projectSearch({ ...context, configPath: 'other' })).toThrow();
+    });
+    it('pins the guided profile to one project tool and the entire reviewed schema', () => {
+      expect(() => target('project', 'guided-search')).toThrow('no target');
+      prepareMcpRegistration(context, {
+        action: 'edit',
+        registration: { ...registration, url: GUIDED_SEARCH_ENDPOINT },
+      }).publish();
+      expect(() => target('operator', 'guided-search')).toThrow('no target');
+      const selected = target('project', 'guided-search');
+      expect(() =>
+        approveMcpAttachment(selected, discovery, [lookup, search], undefined, accept),
+      ).toThrow();
+      const changed = {
+        ...discovery,
+        tools: [
+          { name: 'web_search_exa', inputSchema: { type: 'object', additionalProperties: false } },
+        ],
+      };
+      expect(() => approveMcpAttachment(selected, changed, [search], undefined, accept)).toThrow();
+      const version = approveMcpAttachment(selected, discovery, [search], undefined, accept);
+      expect(() => approveMcpAttachment(target(), discovery, [publish], version, accept)).toThrow();
+      expect(permittedNetworkTools(target(), version)).toEqual([]);
+    });
+  },
+);

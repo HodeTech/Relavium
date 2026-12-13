@@ -1,7 +1,9 @@
 import { resolveHomeDir } from '../config/load.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
-import { prepareMcpAttachmentTarget } from './attachment-target.js';
+import { networkAutoForSubject } from './network-permission.js';
+import type { NetworkReviewAccess } from './network-review.js';
+import { prepareNetworkAttachmentTarget, prepareMcpAttachmentTarget } from './attachment-target.js';
 import { readMcpDiscoverySummaries } from './discovery-cache.js';
 import { mcpToolRetirements } from './tool-retirement.js';
 import { readMcpNetworkManagement } from './network-custody.js';
@@ -27,6 +29,7 @@ export interface McpManagementPageRequest {
 export async function readMcpManagementView(
   context: McpRegistrationContext,
   request: McpManagementPageRequest = {},
+  access?: NetworkReviewAccess,
 ) {
   const home = resolveHomeDir(context);
   const { entries: all, conflicted } = readMcpRegistrationInventory(context);
@@ -72,11 +75,44 @@ export async function readMcpManagementView(
           const decision = decisions?.get(row.registration.name)?.[scope];
           if (decision?.state !== 'approved') return undefined;
           let matchesProof = false;
+          const purpose = decision.payload.networkPurpose;
+          let auto:
+            | {
+                readonly version: string;
+                readonly state: 'off' | 'review_required' | 'approved';
+                readonly ids: readonly string[];
+              }
+            | undefined;
+          if (purpose && !repairOnly) {
+            try {
+              const saved = networkAutoForSubject(home, decision.subject);
+              const same = saved.value?.attachment === decision.token;
+              auto = {
+                version: saved.version,
+                state: same
+                  ? saved.state
+                  : saved.state === 'review_required'
+                    ? 'review_required'
+                    : 'off',
+                ids: same
+                  ? (saved.value?.ids.filter((id) => !containsCredentialText(id)) ?? [])
+                  : [],
+              };
+              const plan = access?.recipients();
+              if (same && (!plan?.current() || saved.value?.recipients !== plan.proof))
+                auto = { ...auto, state: 'review_required' };
+            } catch {
+              // Keep the attachment reachable for withdrawal.
+            }
+          }
           let retired: readonly string[] | undefined;
           try {
             retired = mcpToolRetirements(context, decision).read();
             if (decision.current) {
-              const target = await prepareMcpAttachmentTarget(context, row, scope);
+              const target = purpose
+                ? access &&
+                  prepareNetworkAttachmentTarget(context, row, scope, access.profiles, purpose)
+                : await prepareMcpAttachmentTarget(context, row, scope);
               matchesProof =
                 target?.proof === decision.payload.proof &&
                 target.registrationRevision === decision.payload.registrationRevision;
@@ -87,6 +123,19 @@ export async function readMcpManagementView(
           return {
             scope,
             revision: decision.token,
+            ...(purpose ? { networkPurpose: purpose } : {}),
+            ...(auto
+              ? {
+                  auto:
+                    matchesProof && !retired?.length
+                      ? auto
+                      : {
+                          ...auto,
+                          state:
+                            auto.state === 'off' ? ('off' as const) : ('review_required' as const),
+                        },
+                }
+              : {}),
             tools: decision.payload.tools.length,
             toolIds: repairOnly
               ? []
@@ -107,6 +156,15 @@ export async function readMcpManagementView(
       return {
         ...safe,
         namespace: row.namespace,
+        ...(access?.profiles.current() &&
+        row.registration.transport !== 'stdio' &&
+        access.profiles.enabled(
+          row.registration.transport,
+          row.registration.allow_local_endpoint === true,
+          row.registration.auth !== undefined,
+        )
+          ? { networkAvailable: true as const }
+          : {}),
         ...(conflicted
           ? { registrationCollision: row.ambiguous ? ('ambiguous' as const) : ('blocked' as const) }
           : {}),

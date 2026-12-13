@@ -10,7 +10,15 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import { connectAttachedMcp } from '../mcp/attached-client.js';
 import { approveMcpAttachment, inspectMcpAttachment } from '../mcp/attachment-authority.js';
 import { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
-import { prepareMcpAttachmentTarget } from '../mcp/attachment-target.js';
+import {
+  networkAutoPermission,
+  permittedNetworkTools,
+  prepareNetworkAuto,
+} from '../mcp/network-permission.js';
+import {
+  prepareNetworkAttachmentTarget,
+  prepareMcpAttachmentTarget,
+} from '../mcp/attachment-target.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { inspectStdioSecret } from '../mcp/stdio-custody.js';
 import { mcpSecretAccount } from '../secrets/mcp-secret.js';
@@ -107,6 +115,69 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     prepareMcpRegistration(context, { action: 'add', registration: local }).publish();
   });
 
+  it('exposes an independent Auto revision and stops only that decision without connecting', async () => {
+    const connect = vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue(undefined);
+    const scope = 'operator';
+    prepareMcpRegistration(context, {
+      action: 'edit',
+      registration: { name: local.name, transport: 'http', url: 'https://docs.example/mcp' },
+    }).publish();
+    const [entry] = readMcpRegistrations(context);
+    if (!entry) throw new Error('missing registration');
+    const target = prepareNetworkAttachmentTarget(
+      context,
+      entry,
+      scope,
+      { current: () => true, enabled: () => true },
+      'tools',
+    );
+    if (!target) throw new Error('missing target');
+    const attachment = approveMcpAttachment(
+      target,
+      {
+        identity: { protocolVersion: '2025-11-25', peerVersion: 'test', toolListRevision: 0 },
+        tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+      },
+      tools,
+      undefined,
+      () => {},
+    );
+    const auto = prepareNetworkAuto(
+      target,
+      attachment,
+      { current: () => true, proof: 'e'.repeat(64) },
+      { isTTY: true },
+    )
+      .review(tools)
+      .publish(() => {});
+    expect(await run('list')).toMatchObject({
+      code: 0,
+      record: {
+        registrations: [
+          { attachments: [{ revision: attachment, auto: { version: auto, ids: tools } }] },
+        ],
+      },
+    });
+    const withdraw = (ifRevision: string, force: boolean) =>
+      run('detach', { scope, autoOnly: true, ifRevision, force });
+    expect(await withdraw(attachment, true)).toMatchObject({
+      code: 2,
+      record: { reason: 'revision_changed' },
+    });
+    expect(await withdraw(auto, false)).toMatchObject({
+      code: 2,
+      record: { reason: 'confirmation_required' },
+    });
+    expect(networkAutoPermission(context, local.name, scope).state).toBe('approved');
+    expect(await withdraw(auto, true)).toMatchObject({ code: 0, record: { autoOnly: true } });
+    expect(networkAutoPermission(context, local.name, scope).state).toBe('off');
+    expect(permittedNetworkTools(target, attachment)).toEqual(tools);
+    expect(await run('attach', { scope, tool: tools })).toMatchObject({
+      code: 2,
+      record: { reason: 'network_activation_gated' },
+    });
+    expect(connect).not.toHaveBeenCalled();
+  });
   it.each([true, false])(
     'reports incomplete discovery separately from no tool capability (tools=%s)',
     async (hasTools) => {

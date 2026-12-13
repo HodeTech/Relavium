@@ -249,6 +249,21 @@ export function mcpRegistrationCommand(
                     (row.attachment === 'detached'
                       ? ''
                       : ` · ${row.attachment.replaceAll('_', ' ')}`) +
+                    row.attachments
+                      .map(
+                        (att) =>
+                          '\n  ' +
+                          att.scope +
+                          ' attachment revision ' +
+                          att.revision +
+                          (att.auto
+                            ? '\n  Auto ' +
+                              att.auto.state.replaceAll('_', ' ') +
+                              ' · revision ' +
+                              att.auto.version
+                            : ''),
+                      )
+                      .join('') +
                     (row.needsCredentialRepair ? ' · repair connection' : '') +
                     (row.credentialRevision === undefined
                       ? ''

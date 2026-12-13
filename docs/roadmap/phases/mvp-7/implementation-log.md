@@ -1201,3 +1201,39 @@ review navigation, duplicate feedback and pending changes.
 This closes the controlled G30 Home increment. It does not authorize a
 production transport, establish accessibility on real assistive devices
 or replace the integrated qualification protocol.
+
+## Units 3a and 5a · Project choice and network management
+
+This increment starts from `2566b5c26`. It combines the local decisions for
+[one search route](search.md#project-selection-and-failure-recovery) with
+[network authority and management](network-mcp.md#complete-authority-and-management).
+The next increment owns the guided wizard, request review, limits, evidence
+and runtime admission. A choice here identifies a binding. It cannot
+connect a server, grant an account or add a tool to a model request.
+
+- One project revision refers to either an exact guided attachment or a
+  host-verified account revision and its result recipients. A switch pins
+  the previous and proposed MCP Auto decisions. Turning Search off keeps
+  separate approvals visible for independent withdrawal.
+- Network attachment proof includes source, registration revision, endpoint,
+  transport, scope, applicable credential binding and purpose. A dedicated
+  search attachment requires the single reviewed schema. A stale project
+  decision continues to shadow an operator decision.
+- Home and both chat surfaces share the local management projection and
+  separate TTY subset review. The permissions view can transfer to full
+  management and return. The [shell contract](../../../reference/cli/commands.md#mvp-9-mcp-commands)
+  exposes a conditional Auto withdrawal. Managed disable, replacement
+  and detach withdraw dependent Auto permission.
+- The operator journal and independent local markers cover both decisions.
+  Controlled tests use temporary homes, synthetic discovery, the popup
+  host and shell dispatch. Cases include restored rows, stale confirmations,
+  a replacement project root and independent withdrawal on all three
+  surfaces. No production profile is supplied. No key or provider request
+  is needed for the management checks.
+
+The first workspace checks caught an incomplete test fixture and the
+independent command grammar fixture needed a second detach example.
+After correction, all 116 grammar cases passed. The workspace passed all
+28 lint, typecheck and test tasks and all seven builds. The CLI reported
+33,515 passed and 83 skipped. Formatting, type stripping, local links and
+anchors passed on the changed files.

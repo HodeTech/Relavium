@@ -27,10 +27,14 @@ import {
 } from '../mcp/attachment-authority.js';
 import {
   currentMcpAttachmentTarget,
+  prepareNetworkAttachmentTarget,
+  type NetworkMcpProfiles,
   prepareMcpAttachmentTarget,
 } from '../mcp/attachment-target.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
-import { readMcpRegistrations } from '../mcp/registrations.js';
+import { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
+import { networkAutoPermission, withdrawNetworkAuto } from '../mcp/network-permission.js';
+import { mcpRegistrationSelectionNamespace, readMcpRegistrations } from '../mcp/registrations.js';
 import { mcpToolRetirements } from '../mcp/tool-retirement.js';
 import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-review.js';
 import { CliError } from '../process/cli-error.js';
@@ -45,7 +49,8 @@ import type { CommandInput, DispatchContext } from './input.js';
 
 async function selectTools(
   tty: NonNullable<ReturnType<typeof mcpInteractiveTerminal>>,
-  tools: readonly McpAttachedTool[],
+  tools: readonly Pick<McpAttachedTool, 'id'>[],
+  summary?: (id: string) => string | undefined,
 ): Promise<readonly string[]> {
   const { lifetime, input, output } = tty;
   const { work, terminalIo } = lifetime;
@@ -57,7 +62,10 @@ async function selectTools(
     (signal) =>
       multiselect({
         message: 'Choose the tools to attach',
-        options: tools.map(({ id }) => ({ value: id, label: id })),
+        options: tools.map(({ id }) => ({
+          value: id,
+          label: summary?.(id) ? id + ' · ' + summary(id) : id,
+        })),
         required: true,
         maxItems: Math.max(2, Math.min(12, (output.rows || 14) - 10)),
         input,
@@ -73,6 +81,7 @@ export function mcpAttachmentCommand(
   action: McpAttachmentAction,
   input: CommandInput,
   ctx: DispatchContext,
+  profiles?: NetworkMcpProfiles,
 ): Promise<ExitCode> {
   return withCommandLifetime(ctx, async (owned) => {
     const { global, io, commandLifetime } = owned;
@@ -133,8 +142,20 @@ export function mcpAttachmentCommand(
           );
         if (existing === undefined)
           return refuse('attachment_unknown', 'No attachment is recorded for that name and scope.');
+        const auto =
+          input.options['autoOnly'] === true
+            ? networkAutoPermission(context, name, scope)
+            : undefined;
+        if (
+          auto &&
+          (existing.state !== 'approved' ||
+            !existing.payload.networkPurpose ||
+            auto.state === 'off' ||
+            (auto.value && auto.value.attachment !== existing.token))
+        )
+          return refuse('auto_unknown', 'No current Auto decision for this scope.');
         const supplied = input.options['ifRevision'];
-        if (supplied !== undefined && supplied !== existing.token)
+        if (supplied !== undefined && supplied !== (auto?.version ?? existing.token))
           return refuse('revision_changed', 'Refresh the attachment revision and retry.', true);
         if (tty === undefined && (supplied === undefined || input.options['force'] !== true))
           return refuse(
@@ -147,17 +168,33 @@ export function mcpAttachmentCommand(
             [
               'Registration: ' + name,
               'Attachment scope: ' + scope,
-              ...existing.payload.tools.map(({ id }) => id),
+              ...(auto
+                ? ['Stop Auto use only. Keep the attachment.', ...(auto.value?.ids ?? [])]
+                : existing.payload.tools.map(({ id }) => id)),
             ],
             {
               title: 'MCP attachment review',
-              question: 'Detach these tools from built-in chat?',
-              label: 'Detach tools',
+              question: auto
+                ? 'Stop Auto use for this attachment?'
+                : 'Detach these tools from built-in chat?',
+              label: auto ? 'Stop Auto' : 'Detach tools',
             },
           );
           if (reviewed === 'terminal_changed')
             return refuse('terminal_changed', 'Resize the terminal and review again.');
           if (reviewed !== 'approved') return cancelled();
+        }
+        if (auto) {
+          const revision = withdrawNetworkAuto(context, name, scope, auto.version, () => {
+            assertAdmitting();
+            const latest = inspectMcpAttachment(context, name, scope);
+            if (latest?.state !== 'approved' || latest.token !== existing.token)
+              throw new McpAuthorityDatabaseError('conflict');
+          });
+          return report(
+            { status: 'ok', outcome: 'committed', scope, revision, autoOnly: true },
+            'MCP Auto use stopped. The attachment is unchanged.',
+          );
         }
         return committed(
           withdrawMcpAttachment(context, name, scope, existing.token, assertAdmitting),
@@ -169,12 +206,12 @@ export function mcpAttachmentCommand(
       );
       if (entry === undefined || entry.registration.disabled === true)
         return refuse('registration_unavailable', 'Choose an enabled MCP registration.');
-      if (entry.registration.transport !== 'stdio')
-        return refuse(
-          'network_activation_gated',
-          'Built-in network MCP attachment awaits the network policy review.',
-        );
-      const target = await prepareMcpAttachmentTarget(context, entry, scope);
+      if (entry.registration.transport !== 'stdio' && !profiles?.current())
+        return refuse('network_activation_gated', 'Network tools unavailable for built-in chat.');
+      const target =
+        entry.registration.transport === 'stdio'
+          ? await prepareMcpAttachmentTarget(context, entry, scope)
+          : profiles && prepareNetworkAttachmentTarget(context, entry, scope, profiles, 'tools');
       if (target === undefined)
         return refuse(
           'attachment_target_unavailable',
@@ -215,6 +252,51 @@ export function mcpAttachmentCommand(
         return refuse(
           'interactive_approval_required',
           'Approve an exact tool selection in an interactive terminal.',
+        );
+      }
+      if ('network' in target) {
+        const signal = tty.lifetime.work.signal;
+        const operation = await prepareMcpAttachmentReview(
+          context,
+          { source: entry.source, namespace: mcpRegistrationSelectionNamespace(name) },
+          scope,
+          { assertAdmitting, work: tty.lifetime.work.work },
+          profiles,
+        );
+        const connect = await reviewMcpDecision(tty, operation.lines, {
+          title: 'Network MCP discovery',
+          question: 'Connect and list available tools?',
+          label: 'Discover tools',
+        });
+        if (connect !== 'approved') return cancelled();
+        const offered = await operation.discover(signal);
+        const chosen = tools.length
+          ? tools
+          : await selectTools(
+              tty,
+              offered.map((id) => ({ id })),
+              operation.summary,
+            );
+        if (!chosen.length) return cancelled();
+        if (chosen.some((id) => !offered.includes(id)))
+          return refuse('tool_unavailable', 'Choose only current supported tools.');
+        const approve = await reviewMcpDecision(
+          tty,
+          [
+            ...operation.lines,
+            'Unavailable or outside scope · ' + operation.omitted(),
+            ...chosen.map((id) => id + ' · ' + (operation.summary(id) ?? '')),
+          ],
+          {
+            title: 'Network MCP attachment',
+            question: 'Check again and attach this selection?',
+            label: 'Attach tools',
+          },
+        );
+        if (approve !== 'approved') return cancelled();
+        return committed(
+          await operation.publish(chosen, signal),
+          'MCP attachment saved. Review Auto separately in /mcp.',
         );
       }
       const supplied = input.options['allowMcpStdio'];
