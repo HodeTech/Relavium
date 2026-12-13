@@ -23,6 +23,7 @@ export interface NetworkTool {
   readonly target: NetworkAttachmentTarget;
   readonly name: string;
   readonly original: ToolDef;
+  readonly selection?: string;
   readonly live: McpClient;
   readonly available: () => boolean;
   readonly retain: () => () => void;
@@ -91,6 +92,10 @@ export function createNetworkSession(
     recipients,
     mode,
     includes: (id: string) => tools.has(id),
+    guidedVersion: (id: string) => {
+      const tool = tools.get(id);
+      return tool?.target.network.purpose === 'guided-search' ? tool.selection : undefined;
+    },
     failed,
     invalidate,
     watch: (check: () => void) => {

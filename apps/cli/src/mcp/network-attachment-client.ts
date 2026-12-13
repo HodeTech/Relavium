@@ -201,6 +201,7 @@ export async function openNetworkAttachment(
       return session.register({
         target,
         original,
+        ...(selection ? { selection } : {}),
         live,
         name: descriptor.name,
         available: () => available().has(original.id),

@@ -2662,6 +2662,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {
             networkReview: {
               profiles: opts.networkProfiles,
+              guidedVersion: attachedMcp?.networkSession?.guidedVersion,
               tty: process.stdin,
               recipients: () => chatWebRecipients(agent, providers, sessionId),
             },
@@ -3445,6 +3446,7 @@ export async function buildResumedChatSession(
         ? {
             networkReview: {
               profiles: opts.networkProfiles,
+              guidedVersion: attachedMcp?.networkSession?.guidedVersion,
               tty: process.stdin,
               recipients: () => chatWebRecipients(agent, providers, record.id),
             },

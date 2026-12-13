@@ -279,6 +279,7 @@ function guided(
       chat && id
         ? searchReadiness({
             ...chat,
+            inRegistry: chat.inRegistry && access.guidedVersion?.(id) === version,
             choice: { route: 'exa-mcp', id, approvedInAuto: allowed },
             authored: false,
             granted: true,

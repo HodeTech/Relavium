@@ -5897,6 +5897,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           commandPaths: undefined,
           autoAcceptance: runtime.authority.acceptance,
         });
+        if (action === 'allow' || action === 'resume' || action === 'general') {
+          expect(built.networkReview?.guidedVersion?.(tool)).toBe(
+            guided ? projectSearch(context).version : undefined,
+          );
+        }
         if (action === 'auto-explicit') {
           const { refreshToolMode } = await import('./starting-mode.js');
           expect(control.configuredAuto()).toBe(true);

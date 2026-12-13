@@ -258,22 +258,36 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('Allow in Auto');
         ui.confirm();
         await ui.until('Project');
-        const status = (mode: 'plan' | 'auto' | 'ask', inRegistry: boolean, autoAccepted = true) =>
+        const { namespacedId } = await import('@relavium/mcp');
+        // Only this unrelated general server is live during a switch.
+        const alias = namespacedId('exa-search_web', 'search_exa');
+        expect(alias).toBe('mcp_exa-search_web_search_exa');
+        const revision = projectSearch(context).version;
+        const status = (
+          mode: 'plan' | 'auto' | 'ask',
+          inRegistry: boolean,
+          autoAccepted = true,
+          connected: string | null = revision,
+        ) =>
           readGuidedSetup(
             context,
             { assertAdmitting: accept },
             {
               ...policy,
+              ...(connected === null ? {} : { guidedVersion: () => connected }),
               chat: (id) => ({
                 mode,
                 toolModel: true,
-                inRegistry: inRegistry && id === 'mcp_exa-search_web_search_exa',
+                inRegistry: inRegistry && id === alias,
                 autoAccepted,
               }),
             },
           ).readiness;
         expect(status('plan', true)).toBe('plan');
         expect(status('ask', false)).toBe('refresh');
+        expect(status('ask', true, true, null)).toBe('refresh');
+        expect(status('ask', true, true, 'old')).toBe('refresh');
+        expect(status('ask', true)).toBe('ready');
         expect(status('auto', true, false)).toBe('auto-blocked');
         expect(status('auto', true)).toBe('ready');
         expect(auto().value?.ids).toEqual(['mcp_exa-search_web_search_exa']);
