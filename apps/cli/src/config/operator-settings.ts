@@ -535,6 +535,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
 ];
 
 export const OTHER_OPERATOR_SETTINGS = {
+  'chat_http.allowed_domains': 'Global file only pending the Web permissions editor',
   'preferences.default_model': 'Models popup',
   'preferences.default_provider': 'Models popup',
   'preferences.default_model_deployment': 'Models popup',

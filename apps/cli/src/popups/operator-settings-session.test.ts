@@ -122,6 +122,7 @@ describe('operator Settings', () => {
   it('covers every supported operator config field with an editor or an explicit disposition', () => {
     const { shape } = GlobalConfigSchema;
     const tables = [
+      'chat_http',
       'preferences',
       'instructions',
       'notes',

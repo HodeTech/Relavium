@@ -293,12 +293,15 @@ export function loadRepositoryConfig(cwd: string, home: string) {
 }
 
 type OperatorSetting =
+  | 'chat_http'
   | 'standard_env_key_consent'
   | 'keychain_unavailable_acknowledged'
   | 'auto_risks_accepted';
 
 function projectOperatorPreference(data: unknown): OperatorSetting | undefined {
-  if (typeof data !== 'object' || data === null || !('preferences' in data)) return undefined;
+  if (typeof data !== 'object' || data === null) return undefined;
+  if (Object.hasOwn(data, 'chat_http')) return 'chat_http';
+  if (!('preferences' in data)) return undefined;
   const preferences: unknown = data.preferences;
   if (typeof preferences !== 'object' || preferences === null) return undefined;
   if (Object.hasOwn(preferences, 'standard_env_key_consent')) return 'standard_env_key_consent';
@@ -311,6 +314,7 @@ function projectOperatorPreference(data: unknown): OperatorSetting | undefined {
 /** Inspect only schema-owned path segments; authored unknown keys are never promoted to diagnostics. */
 function operatorIssue(error: ZodError): OperatorSetting | undefined {
   for (const issue of error.issues) {
+    if (issue.path[0] === 'chat_http') return 'chat_http';
     if (issue.path[0] !== 'preferences') continue;
     if (issue.path[1] === 'standard_env_key_consent') return 'standard_env_key_consent';
     if (issue.path[1] === 'keychain_unavailable_acknowledged')

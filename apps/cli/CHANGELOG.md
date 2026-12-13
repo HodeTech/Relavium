@@ -19,6 +19,10 @@ MVP-6 conversational authoring is built on `development`; see its
 
 ### Added
 
+- Global config accepts [`[chat_http].allowed_domains`](../../docs/reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences).
+  Only exact DNS names are valid. Project and workspace files cannot set
+  this limit. The setting alone enables no tool or connection. Before
+  returning to an older CLI, back up the file and remove the whole table.
 - `relavium provider checks` shows local diagnostic history, including
   unresolved requests. Use `--page` and `--json` to inspect older checks.
   Reading history needs no provider access.

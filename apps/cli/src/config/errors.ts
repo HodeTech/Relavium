@@ -24,19 +24,23 @@ export class ConfigError extends CliError {
 export class OperatorConfigError extends ConfigError {
   constructor(
     setting:
+      | 'chat_http'
       | 'standard_env_key_consent'
       | 'keychain_unavailable_acknowledged'
       | 'auto_risks_accepted',
     placement: boolean,
   ) {
-    const prefix = `[preferences].${setting}`;
+    const prefix =
+      setting === 'chat_http' ? '[chat_http].allowed_domains' : `[preferences].${setting}`;
     const repair = placement
       ? 'Remove it from project/workspace config and configure it only in the selected global config.'
-      : setting === 'standard_env_key_consent'
-        ? 'Use only anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", gemini = "GEMINI_API_KEY", or deepseek = "DEEPSEEK_API_KEY"; remove invalid entries from the selected global config.'
-        : setting === 'auto_risks_accepted'
-          ? 'Set it to a whole number of at least 1, or remove it from the selected global config.'
-          : 'Set it to true or false, or remove it from the selected global config.';
+      : setting === 'chat_http'
+        ? 'Use up to 128 exact public DNS names without URLs or ports, or remove the chat_http table from the selected global config.'
+        : setting === 'standard_env_key_consent'
+          ? 'Use only anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", gemini = "GEMINI_API_KEY", or deepseek = "DEEPSEEK_API_KEY"; remove invalid entries from the selected global config.'
+          : setting === 'auto_risks_accepted'
+            ? 'Set it to a whole number of at least 1, or remove it from the selected global config.'
+            : 'Set it to true or false, or remove it from the selected global config.';
     super('', `${prefix} is invalid. ${repair}`, { pathFree: true });
     this.name = 'OperatorConfigError';
   }
