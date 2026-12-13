@@ -1866,3 +1866,271 @@ result and durable receipt in Ask, Accept Edits, Plan and Auto. Cover
 automatic delivery and resume. Version the expanded Auto acceptance and
 prove that the old acceptance has no new power. Keep the controlled profile
 out of ordinary CLI composition until qualification.
+
+### Session build through `ea5154d8d`
+
+Version two of the [Auto disclosure](../../../reference/cli/command-permissions.md#the-acceptance)
+applies across hosts. Earlier acceptance is insufficient. Four fixtures
+in the first full run still used version one as current. Correcting them
+to use the shared constant cleared all 36 tests in the affected files.
+The full run passed 28 workspace tasks and seven builds. The CLI passed
+33,699 tests and skipped 83.
+
+The controlled suite exercised 23 paths on the default chat builder, a
+scripted model and an installed SDK talking to synthetic endpoints at
+the native connection boundary. The mixed case ran a real stdio fixture
+alongside the network connection. The tests checked the actual offer,
+ephemeral review, expanded arguments, model continuation, content-free
+events, withdrawal, resume and loss of recipient approval. No external
+server, paid account or user credential participated.
+
+In a local untraced projection trial with five warmups and 30 measured
+iterations, the 262,029-byte single excerpt took 2.4/2.5/2.7 ms for
+guided text and 2.0/2.1/2.1 ms for typed hits (p50/p95/max). Five
+passages totaling 261,549 bytes took 10.2/10.7/10.7 and 8.6/8.8/8.8 ms.
+At 1,048,389 bytes one excerpt took 2.4/2.7/2.7 and 1.9/2.1/2.1 ms.
+Five totaling 1,047,949 bytes took 10.1/11.3/11.3 and 8.5/8.7/9.0 ms.
+These synthetic repeated-word inputs exercise bounded projection only.
+They do not measure terminal latency or qualify a provider.
+
+### First session review at `ea5154d8d`
+
+The independent UX and policy sittings found that an automatic worker
+result in Auto uses a temporary Ask policy. The original test used Auto
+directly and missed a network offer and potential prompt. The UX review
+also reproduced loss of the current mode after a failed standalone tool
+refresh. A queued draft stayed paused but a configured Auto default
+could replace an explicit Ask choice. Without a queue, the chat closed.
+
+The rigor sitting found that hidden tools could return on a connection
+held through Plan. A failed connection or incompatible listing left no
+explanation. A fourth search in the same batch incorrectly referred to
+model settings. The policy and UX reviewers found the previous turn's
+limit or refusal could suggest an unnecessary reconnect. A trial with
+1,100,000 bytes of response metadata also exceeded the guided target
+despite the small text excerpt.
+
+The fixes through `3056307e6` withhold the tools through automatic
+delivery, preserve the current mode and pending queue on refresh failure,
+and pause further attachment attempts for that recovery. Retire stale
+clients independently, keep cleanup owned, and report missing tools in
+chat and diagnostics. Count the guided POST body across frames, reset
+capacity on settlement and explain the limit when a batch exceeds it.
+All 36 focused checks passed after rebuilding core, including a dynamic
+MCP recipient change. The workspace passed 28 tasks and seven builds.
+Core passed 6,534 with one skip. The CLI passed 33,704 with 83 skips.
+
+A separate local experiment repeated the controlled session using a
+second Node process on the same temporary operator home. A withdrawal
+from journal preparation preceded admission and yielded zero tool sends.
+A synchronous attempt inside the admission claim conflicted as expected.
+After the native entry returned, withdrawal while the reply was pending
+left exactly one tool send and no further offer. Both before and after
+cases passed again on the corrected tree. The experiment used an
+instrumented test copy, a real local permission store and synthetic
+network responses. Platform and installed-entry coverage remain separate.
+
+### Second session review at `3056307e6`
+
+The separate policy sitting passed 126 offline checks with no finding.
+The rigor reviewer passed the 26 controlled sessions and used three more
+cases to inspect a later model turn. A rate limit and an MCP refusal
+both appeared as successes in its receipt history. The UX reviewer found
+that an explicit return to Auto could inherit the old startup origin,
+and an unrelated network attachment could lose its only refresh action
+when guided search was unavailable in Auto.
+
+Keep a completed send distinct from a successful result. The registry
+uses a host outcome for the live view, tool result, event and compact
+history. The mode control supplies the live origin, including after a
+temporary delivery policy, and both chat hosts offer tool refresh from
+Permissions independently of Search. Forty focused checks passed,
+including the subsequent model request and both terminal placements.
+The fixes through `64695cb37` passed the workspace tasks and builds.
+The CLI passed 33,708 tests with 83 skips.
+
+### Third session review at `64695cb37`
+
+The rigor reviewer reproduced an over-limit guided reply after an SSE
+resumption. A 429 on the continuation started a second GET and waited for
+the deadline. The policy sitting passed 88 checks and traced a separate
+case where a server listing change blocked the send but left the private
+approval open. The UX reviewer reproduced a lost paused queue in both
+fresh and resumed standalone chat when a provider connection disappeared
+before tool refresh.
+
+The correction links priming and continuation bytes to the same SDK call,
+keeps the original outcome uncertain on a failed resumption, and stops
+the active work immediately on a refusal or byte overrun. The first
+implementation of the cumulative bound still waited for 15 seconds
+on oversize. The corrected offline case finished in under 300 ms in
+the focused run. The listing listener clears just the affected pending
+review even without cached discovery. Standalone refresh uses the existing
+interactive missing-connection guard on both attempts and retains the
+paused queue. The focused checks passed 44 cases including successful,
+oversize and throttled continuations and an observed listing change.
+The correction at `a2a9a7feb` passed 28 tasks and seven builds.
+The CLI passed 33,714 checks with 83 skips.
+
+### Fourth session review at `a2a9a7feb`
+
+The independent policy sitting passed 170 checks. The rigor and usability
+review passed 137 and identified two misleading actions. A legacy SSE
+server can take sends on a different path from its stream. A text-only
+model could show a refresh action instead of a model repair.
+
+Separate the registered stream from the POST destination. Show the
+approved path for a bound credential or the permitted origin and server
+choice for an uncredentialed continuation. Omit session parameters.
+Explain possible external charges. Both chat hosts direct an unsupported
+model to `/models` and keep withdrawal available. The three focused
+files passed 331 checks with one skip.
+At `06f9d2f8c`, 28 workspace tasks and seven builds passed.
+The CLI passed 33,718 tests with 83 skips.
+
+### Fifth session review at `06f9d2f8c`
+
+The policy reviewer reproduced the loss of the destination, port and
+recipient count once a long MCP approval scrolled. The separate rigor
+review found a paused draft could be lost after a second invocation
+changed the starting default from Ask to accepted Auto. The reviewers
+passed 268 and 142 offline checks respectively.
+
+Keep the reviewed origin, port, effect and additional recipient count in
+the repeated target. Check the later page on an 80 × 24 screen. Both
+hosts still reread settings during refresh but resolve the current mode
+without trying to start a newly configured Auto. The real standalone
+command regression originally ended after one drive instead of two.
+The corrected path keeps Ask and its queue through a simulated failure
+of the first rebuild. Reject a broken configuration before standalone
+teardown. A further check showed an unpaused queue could still run after
+that refusal. Pause it in place. All seven focused checks passed.
+At `b3b5ec26e`, 28 workspace tasks and seven builds passed.
+The CLI passed 33,721 checks with 83 skips.
+
+### Sixth session review at `b3b5ec26e`
+
+The independent policy sitting passed 123 checks. The rigor reviewer
+passed 33 focused tests and traced a missed exit in the actual Ink
+handler. The standalone command preserved the queue but the mounted
+app still exited on return from a refused refresh. Both new mounted
+refusal cases failed on that revision. Keep the chat mounted unless
+refresh actually requested the swap. All four accepted and refused
+cases passed on the two terminal placements. Both refusal cases typed
+and submitted a new line afterwards. The reviewer independently checked
+both revisions with a synthetic callback comparison.
+At `51d303d98` all 28 validation tasks and seven builds passed.
+The CLI passed 33,725 checks with 83 skips.
+
+### Seventh session review at `51d303d98`
+
+The separate policy sitting passed 67 checks. The rigor and UX reviewer
+passed 43 including the two host placements for the standalone app.
+Four additional in-memory Home Ink checks ran at 80 × 24 with and without
+the MCP action. Each dispatched the live Ask selection from Permissions
+and accepted a new message after a synthetic rebuild failure. Neither
+reviewer reported an attributable finding.
+
+### Eighth session review at `51d303d98`
+
+The rigor and UX reviewer passed 90 checks with no finding. The policy
+reviewer passed 46 and identified a case in which all network tool names
+collide. The definitions were hidden but their clients retained the
+previous mode for discovery.
+
+A controlled session attached `team/read_doc` and `team_read/doc`. Both
+produce `mcp_team_read_doc`. With an invalidated listing after switching
+from Ask to Plan the regression counted two attempts to refresh discovery.
+Immediately retire a network client whose entire approved set collides.
+Keep cleanup with its session and report both failed attachments. The
+corrected test recorded two closes, no further listing and no invocation.
+All 33 controlled sessions passed.
+At `2d58c44b5` the 28 validation tasks and seven builds passed.
+The CLI passed 33,726 checks with 83 skips.
+
+### Ninth session review at `2d58c44b5`
+
+The separate policy sitting passed 13 checks including both new guards.
+The rigor reviewer identified the corresponding one-sided display case.
+A general tool can already be live under the name of a newly selected
+guided tool. The ID alone could report the new selection ready before a
+refresh. The dispatch capability remained with the original server.
+
+Three setup cases reported ready for the unrelated tool before the fix.
+Require the exact selection revision on the guided wrapper as well as
+current availability in both chat hosts. Check it on new and resumed
+sessions. The three setup and 33 controlled sessions passed.
+At `c25722e64` all 28 tasks and seven builds passed.
+The CLI passed 33,726 checks with 83 skips.
+
+### Tenth session review at `c25722e64`
+
+The policy reviewer reproduced a delivery turn that lost its temporary
+restrictions after the second acceptance read narrowed Auto to Ask.
+The rigor reviewer found the historic no-network prompt still in the
+request, the effective MCP tools absent from `/agent` and the timeout
+reason missing from search receipts.
+
+Keep the guard across the last read and restore the live mode. A real
+worker completion with acceptance withdrawn as the parent turn begins
+still excludes the new tools. The following turn uses Ask. The current
+prompt refers to tools offered on this request. Adapt recognized older
+prompts on the runtime copy, preserving the saved definition. The agent
+view lists current network tools separately. A simulated 15-second
+deadline before and after admission now shows the timeout and the send
+state. The focused run passed 42 checks.
+At `d057c1c98`, 28 validation tasks and seven builds passed.
+The CLI passed 33,730 checks and skipped 83.
+
+### Eleventh session review at `d057c1c98`
+
+The policy sitting passed 53 cases. The rigor reviewer reproduced a
+difference between the initial settings read and the chat-specific check
+when a previously present global file disappeared. A separate offline
+probe showed a 69-character MCP tool name could reach an adapter with a
+64-character limit.
+
+The standalone regression failed when the settings file moved. Use the
+same invocation-aware policy observation before leaving the old chat.
+All seven focused refresh cases then passed.
+At `0ed1c6c6e` all 28 tasks and seven builds passed with 33,731 CLI
+checks and 83 skips.
+
+Limit the complete network tool ID to the common 64-character ceiling
+at review and on earlier grants. Keep shorter tools and surface omissions
+in the listing and diagnostics. Never shorten an ID. Seven checks passed,
+including 64 and 65 characters, one usable sibling, no usable name and
+the three Search setup surfaces. At `e23cf704d` all 28 tasks and seven
+builds passed with 33,733 CLI checks and 83 skips.
+
+### Twelfth session review at `e23cf704d`
+
+The independent policy sitting passed 59 checks. The rigor and UX
+reviewer passed 56. No blocker, high, medium or regression remained.
+One low concerned the route to the length explanation. A fresh quick
+`/doctor` report has no MCP rows, while its deeper tier requires
+separate consent. Put the omitted count and reason directly in the
+local notice. Both hosts now point to `/agent` and `/mcp` at refresh.
+All seven focused checks passed, including the notice with and without
+a surviving tool.
+At `0fc2c2a05` all 28 tasks and seven builds passed. The CLI passed
+33,733 tests and skipped 83.
+
+### Thirteenth session review at `0fc2c2a05`
+
+The separate policy sitting passed 87 offline cases. The fresh rigor
+and UX reviewer passed 54 and rechecked the earlier notice. Neither
+found a blocker, high, medium or regression. The remaining low concerned
+two servers with a shared tool ID and a distinct usable sibling on each.
+Only the shared ID disappeared, without explaining why.
+
+Both complete and partial collision tests missed the notice before the
+fix. Show an explicit local warning for a duplicate MCP tool ID. Both
+cases then passed, with both distinct tools still offered in the partial
+case. The change affects observations and notices only.
+At `7d296c57d` the reviewer independently rechecked both tests and
+closed the low. The workspace passed 28 tasks and seven builds. The CLI
+passed 33,734 checks with 83 skips. Rounds twelve and thirteen close
+the controlled session increment. Full command entry, including standalone
+profile injection, the installed package and platform qualification
+remain part of unit 6. No production profile has been activated.
