@@ -98,6 +98,7 @@ import {
   ToolCommandStoppedError,
   ToolDeniedByUserError,
   ToolDispatchError,
+  ToolPolicyError,
 } from '../tools/errors.js';
 import type {
   ToolCallPart,
@@ -1565,15 +1566,23 @@ function toolFailureMessage(
   throw new AgentTurnError(
     code,
     params.networkRecipientsCurrent !== undefined && isChatWebTool(params, toolId)
-      ? code === 'effect_needs_attention'
-        ? 'The network request may have taken effect. Check the target before repeating it.'
-        : code === 'tool_denied'
-          ? err instanceof ToolDeniedByUserError && err.networkStop === 'search_limit'
-            ? 'Search limit reached for this turn. Ask again in a new message if needed.'
-            : err instanceof ToolDeniedByUserError && err.networkStop === 'search_stopped'
-              ? 'Search stopped for this turn. Check the previous search before trying again.'
-              : 'Network request denied. Review permissions and /models before continuing.'
-          : 'The network request failed. Check permissions before trying again.'
+      ? toolId === 'http_request' &&
+        err instanceof ToolPolicyError &&
+        err.reason === 'domain_not_allowed'
+        ? 'Site not allowed. Review domains in /permissions. Additions need a restart.'
+        : code === 'effect_needs_attention'
+          ? 'The network request may have taken effect. Check the target before repeating it.'
+          : code === 'tool_denied'
+            ? err instanceof ToolDeniedByUserError && err.networkStop === 'page_limit'
+              ? 'Page limit reached for this turn. Ask again in a new message if needed.'
+              : err instanceof ToolDeniedByUserError && err.networkStop === 'page_access'
+                ? 'Site not allowed. Check Read pages in /permissions. New domains need a restart.'
+                : err instanceof ToolDeniedByUserError && err.networkStop === 'search_limit'
+                  ? 'Search limit reached for this turn. Ask again in a new message if needed.'
+                  : err instanceof ToolDeniedByUserError && err.networkStop === 'search_stopped'
+                    ? 'Search stopped for this turn. Check the previous search before trying again.'
+                    : 'Network request denied. Review permissions and /models before continuing.'
+            : 'The network request failed. Check permissions before trying again.'
       : isPrivateContextTool(toolId)
         ? isNotesTool(toolId)
           ? 'The Notes tool request failed.'
