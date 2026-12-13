@@ -541,7 +541,9 @@ async function dispatch(
 ): Promise<ToolDispatchOutcome> {
   throwIfAborted(ctx, undefined);
   const def = resolveGrantedTool(tools, toolCall, ctx);
-  const privatePayload = def.source === 'builtin' && isPrivateContextTool(def.id);
+  const network = ctx.reviewNetwork;
+  const privatePayload =
+    network !== undefined || (def.source === 'builtin' && isPrivateContextTool(def.id));
   if (def.source === 'builtin' && def.id === PROPOSE_NOTE && ctx.noteProposal?.admit() === false) {
     const result = NOTE_PROPOSAL_RESULTS.limit;
     return {
@@ -647,11 +649,27 @@ async function dispatch(
           preparedCommand = await def.prepareCommand(args, host, ctx);
           throwIfAborted(ctx, def.id);
         }
+        const privateReview = network?.(args, target);
+        if (
+          privateReview !== undefined &&
+          (preview === undefined || ctx.approval?.confirm === undefined)
+        )
+          throw new ToolDeniedByUserError(
+            def.id,
+            'no_approval_hook',
+            'Network review is unavailable.',
+          );
         const decision = await confirmDispatch(
           def,
           target,
           ctx,
-          preview === undefined ? undefined : Object.freeze({ callId, preview }),
+          preview === undefined
+            ? undefined
+            : Object.freeze({
+                callId,
+                preview,
+                ...(privateReview === undefined ? {} : { privateReview }),
+              }),
           preparedCommand?.facts,
           prepared,
         );
@@ -802,8 +820,12 @@ async function dispatch(
           ctx.readScope
         )
           host.fs?.acknowledgeReadResult?.(ctx.readScope, output);
-        if (tier !== undefined)
-          await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
+        if (network !== undefined) bounded = { ...bounded, summary: 'Network request completed.' };
+        if (tier !== undefined) {
+          if (network === undefined)
+            await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
+          else await settleCommitted(ctx, def.id, { ...bounded, value: null }, null, null);
+        }
         throwIfAborted(ctx, def.id);
         // Provisional always authority is committed only once a real non-replay call succeeds.
         if (prepared?.didMutate?.() !== false) onDispatchSucceeded?.();

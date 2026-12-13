@@ -471,6 +471,68 @@ describe('ToolRegistry — run_command allowlist', () => {
 /* --- http_request egress policy --- */
 
 describe('ToolRegistry — http_request egress policy', () => {
+  it('keeps reviewed network data out of previews, spill, events and settled receipts', async () => {
+    const observed: unknown[] = [];
+    const settled: unknown[] = [];
+    const spill = vi.fn(() => Promise.resolve({ ref: 'spill://unused', byteLength: 123 }));
+    const base = ctx();
+    const url = 'https://api.example.com/path?private-canary';
+    const reg = registry(
+      stubHost({
+        egress: {
+          fetch: () =>
+            Promise.resolve({
+              status: 200,
+              headers: {},
+              body: 'result-canary' + 'x'.repeat(80000),
+            }),
+        },
+        outputStore: { spill },
+      }),
+    );
+    const result = await reg.dispatch(
+      call('http_request', {
+        url,
+        method: 'POST',
+        body: 'private-canary',
+        headers: { Accept: 'text/plain' },
+      }),
+      {
+        ...base,
+        toolPolicy: { allowedDomains: ['api.example.com'] },
+        effects: {
+          ...base.effects,
+          settle: async (...args) => {
+            settled.push(args[3]);
+            await base.effects.settle(...args);
+          },
+        },
+        onToolLiveEvent: (event) => observed.push(event),
+        reviewNetwork: (args, target) => {
+          expect(args).toMatchObject({ url, body: 'private-canary' });
+          expect(Object.isFrozen(args)).toBe(true);
+          if (typeof args !== 'object' || args === null || !('headers' in args))
+            throw new Error('Missing headers');
+          expect(Object.isFrozen(args.headers)).toBe(true);
+          expect(target.url).toBe(url);
+          return { kind: 'operation', target: url, fields: [] };
+        },
+        approval: {
+          confirm: (_request, _signal, live) => {
+            expect(live?.privateReview?.target).toBe(url);
+            expect(live?.preview.target).toBe('api.example.com');
+            return Promise.resolve({ outcome: 'approve' });
+          },
+        },
+      },
+    );
+    expect(spill).not.toHaveBeenCalled();
+    expect(settled).toHaveLength(1);
+    expect(result.events.call.toolInput).toEqual({});
+    expect(JSON.stringify([observed, settled, result.events])).not.toContain('canary');
+    expect(JSON.stringify(unwrapUntrusted(result.toolResult).result)).toContain('result-canary');
+  });
+
   it('owns the admitted target through approval and dispatch even when its producer reuses storage', async () => {
     const http = BUILTIN_TOOLS.find((tool) => tool.id === 'http_request');
     if (http === undefined) throw new Error('Missing built-in HTTP fixture');

@@ -288,6 +288,7 @@ export interface AgentTurnParams {
   /** LLM-visible tool defs for the request (already normalized + narrowed to the node's grant). */
   readonly tools?: readonly LlmToolDef[];
   /** Recheck host-owned visibility for provider requests made after the first tool round. */
+  readonly networkRecipientsCurrent?: () => boolean;
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /** The ordered fallback plan (primary + fallbacks), providers already resolved to instances. */
@@ -1092,7 +1093,12 @@ function throwMappedChainError(
   const privateRequest =
     params.privateContext === true ||
     request.messages.some(({ content }) =>
-      content.some((part) => part.type === 'tool_call' && isPrivateContextTool(part.name)),
+      content.some(
+        (part) =>
+          part.type === 'tool_call' &&
+          (isPrivateContextTool(part.name) ||
+            (params.networkRecipientsCurrent !== undefined && isChatWebTool(part.name))),
+      ),
     );
   let message = error.message;
   const declined = scopedChargeUncertainty(error)?.refusalStatus;
@@ -1366,6 +1372,10 @@ function jsonBytes(value: unknown): number {
   return bytes;
 }
 
+function isChatWebTool(name: string): boolean {
+  return name === 'http_request' || name === 'web_search';
+}
+
 function sessionToolHistoryEntry(
   id: string,
   resolvedName: string,
@@ -1375,7 +1385,7 @@ function sessionToolHistoryEntry(
   outcome: SessionToolHistoryEntry['result']['outcome'] = result.isError === true ? 'error' : 'ok',
   ask?: SessionAskRecord,
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName);
+  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -1455,15 +1465,20 @@ function toolFailureMessage(
   if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
     // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
     // free-form error message; every other recoverable failure keeps its own reason-only message.
-    const text = isPrivateContextTool(toolId)
-      ? isNotesTool(toolId)
-        ? 'The Notes tool request was refused.'
-        : 'The skill tool request was refused.'
-      : err instanceof ToolDeniedByUserError
-        ? deniedResultText(err)
-        : err instanceof ToolCommandStoppedError
-          ? commandStoppedText(err)
-          : err.message;
+    const text =
+      params.networkRecipientsCurrent !== undefined && isChatWebTool(toolId)
+        ? err instanceof ToolDeniedByUserError
+          ? deniedResultText(err)
+          : 'The network request was refused. Do not try another tool to send it.'
+        : isPrivateContextTool(toolId)
+          ? isNotesTool(toolId)
+            ? 'The Notes tool request was refused.'
+            : 'The skill tool request was refused.'
+          : err instanceof ToolDeniedByUserError
+            ? deniedResultText(err)
+            : err instanceof ToolCommandStoppedError
+              ? commandStoppedText(err)
+              : err.message;
     emitToolOutcome(params, {
       type: 'agent:tool_result',
       nodeId: params.nodeId,
@@ -1485,13 +1500,15 @@ function toolFailureMessage(
       : { code: 'internal' as const, retryable: false };
   throw new AgentTurnError(
     code,
-    isPrivateContextTool(toolId)
-      ? isNotesTool(toolId)
-        ? 'The Notes tool request failed.'
-        : 'The skill tool request failed.'
-      : err instanceof Error
-        ? err.message
-        : 'tool dispatch failed',
+    params.networkRecipientsCurrent !== undefined && isChatWebTool(toolId)
+      ? 'The network request failed. Check permissions before trying again.'
+      : isPrivateContextTool(toolId)
+        ? isNotesTool(toolId)
+          ? 'The Notes tool request failed.'
+          : 'The skill tool request failed.'
+        : err instanceof Error
+          ? err.message
+          : 'tool dispatch failed',
     retryable,
   );
 }
@@ -1920,7 +1937,7 @@ function unfinishedToolHistoryEntry(
   call: ToolCallPart,
   outcome: SessionToolHistoryEntry['result']['outcome'],
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName);
+  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -2868,7 +2885,9 @@ async function driveAgentTurn(
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
-    ...(catalogDraft === undefined && params.captureToolAdvertisement === undefined
+    ...(catalogDraft === undefined &&
+    params.captureToolAdvertisement === undefined &&
+    params.networkRecipientsCurrent === undefined
       ? {}
       : {
           admitRequest: (request: LlmRequest) => {
@@ -2886,6 +2905,16 @@ async function driveAgentTurn(
                 );
               }
             }
+            if (params.networkRecipientsCurrent?.() === false)
+              throw new LlmProviderError(
+                makeLlmError({
+                  provider: primary.provider.id,
+                  kind: 'bad_request',
+                  code: 'network_recipient_changed',
+                  message:
+                    'Network results withheld because a model destination changed. Review /models before continuing.',
+                }),
+              );
             if (request.tools === undefined) return true;
             const advertise = params.captureToolAdvertisement?.();
             return advertise === undefined || request.tools.every(({ name }) => advertise(name));

@@ -331,6 +331,7 @@ interface ToolDispatchContext {
   readonly askUserTurn?: AskUserTurnState; // the per-turn skip state (no card count), built once per session turn and shared by reference; travels WITH askUser
   readonly limits?: ToolResultLimits;      // the result-bounding ceilings; absent ⇒ DEFAULT_TOOL_RESULT_LIMITS
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void; // synchronous admission immediately before dispatch
+  readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview; // trusted local inspection only
   readonly signal?: AbortSignalLike;
 }
 ```
@@ -634,11 +635,23 @@ During argument admission the registry copies and freezes the known fields
 and a separate copy of the argument vector before any await. One-argument
 callbacks remain compatible. The CLI wrapper forwards both arguments.
 
-For G30 activation the CLI must check HTTP against current
-non-suspended authority after approval and effect preparation, then invoke
+In the [controlled G30 path](../cli/chat-session.md#authored-http-review),
+the CLI checks HTTP against current non-suspended authority after approval
+and effect preparation, then invokes
 the existing journal callback. Refusal discards any prepared effect under the
 existing protocol. A static host allowlist remains an earlier ceiling. The
 check applies only to chat HTTP, independently of search and MCP.
+
+The trusted host can supply a per-call `reviewNetwork` function. It sees
+validated inputs and the owned policy target before the approval hook.
+Its return travels only in `ToolApprovalLiveContext.privateReview`.
+Keep the ordinary preview, observer and events separate. Require a
+confirmer and decline unreviewable requests. The registry suppresses
+generic spill, uses a content-free summary and empty public input, and
+settles a committed network effect with a content-free receipt. It can
+deliver bounded untrusted content to the reviewed model plan only.
+The session's optional `networkRecipientsCurrent` check runs at provider
+admission even for a continuation that offers no tools.
 
 Live authority changes only at explicit rebuild/refresh, not file watching. Old
 and pending hosts share it, so failed replacement cannot restore a grant. A
@@ -781,6 +794,7 @@ interface ToolPreview {
   readonly diff?: ToolFileDiff;
 }
 interface ToolApprovalLiveContext {
+  readonly privateReview?: ToolPreview;
   readonly callId: string;
   readonly preview: ToolPreview;
 }

@@ -480,6 +480,8 @@ export interface SessionDeps {
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;
   /** Capture host-managed tool visibility before constructing a provider request. */
+  /** Revalidate the reviewed recipient set, including tool-less follow-ups. */
+  readonly networkRecipientsCurrent?: () => boolean;
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /**
@@ -2741,6 +2743,9 @@ export class AgentSession {
       system: this.#systemPrompt(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
+      ...(this.#deps.networkRecipientsCurrent === undefined
+        ? {}
+        : { networkRecipientsCurrent: this.#deps.networkRecipientsCurrent }),
       ...(this.#deps.captureToolAdvertisement === undefined
         ? {}
         : {

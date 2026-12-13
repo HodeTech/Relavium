@@ -351,6 +351,8 @@ export interface ToolPreparedCall<Result = unknown> {
   release(): void | Promise<void>;
 }
 export interface ToolApprovalLiveContext {
+  /** Local, single-call disclosure. Never forwarded to observers or durable events. */
+  readonly privateReview?: ToolPreview;
   readonly callId: string;
   readonly preview: ToolPreview;
 }
@@ -928,6 +930,8 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
    * Replayed results do not dispatch and do not invoke this hook. Must not perform asynchronous work.
    */
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void;
+  /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
+  readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
   readonly signal?: AbortSignalLike;
 }
 

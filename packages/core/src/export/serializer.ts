@@ -77,6 +77,8 @@ function textOf(content: readonly SessionContentPart[]): string {
  */
 const SESSION_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'ask_user',
+  'http_request',
+  'web_search',
   'text_perspectives',
   'list_agents',
   'invoke_agent',

@@ -244,6 +244,21 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
     expect(JSON.stringify(def.workflow.nodes[1])).not.toMatch(/delegate_task|run_workflow/u);
   });
 
+  it.each(['http_request', 'web_search'])(
+    'does not turn a chat %s call into a workflow grant',
+    (name) => {
+      const def = sessionToWorkflow(session(), [
+        msg(0, 'user', [{ type: 'text', text: 'lookup' }]),
+        msg(1, 'assistant', [{ type: 'tool_call', id: 'session-tool:1:0', name, argsBytes: 0 }]),
+        msg(2, 'tool', [
+          { type: 'tool_result', toolCallId: 'session-tool:1:0', resultBytes: 0, outcome: 'ok' },
+        ]),
+        msg(3, 'assistant', [{ type: 'text', text: 'done' }]),
+      ]);
+      expect(def.workflow.nodes[1]).toMatchObject({ tools: [] });
+    },
+  );
+
   it('omits ask_user from a node’s tools: a workflow node cannot ask a question (ADR-0132 §1)', () => {
     const def = sessionToWorkflow(session(), [
       msg(0, 'user', [{ type: 'text', text: 'which one' }]),
