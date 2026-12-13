@@ -2130,13 +2130,22 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
     return { answered: () => answered };
   };
 
-  it.each([CTRL_Y, '\x1b[121;5u'])(
-    'keeps a refused network chord visibly locked through repeats (%j)',
-    async (key) => {
+  it.each(
+    [CTRL_Y, '\x1b[121;5u'].flatMap((key) =>
+      [false, true].map((beforeCard) => ({ key, beforeCard })),
+    ),
+  )(
+    'keeps a refused network chord visibly locked through repeats ($key, before card $beforeCard)',
+    async ({ key, beforeCard }) => {
       fakeClock();
       try {
         const f = fixture(host, true, false, undefined, {}, DEFAULT_APPROVAL_GUARD);
         await f.ready();
+        const start = performance.now();
+        if (beforeCard) {
+          await press(f, key);
+          vi.advanceTimersByTime(250);
+        }
         const url = 'https://docs.example/read';
         const pending = f.store.requestApproval(
           { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
@@ -2154,9 +2163,9 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
         );
         await vi.waitFor(() => expect(f.text()).toContain('Allow once'));
         await pause(60);
-        await press(f, key);
+        if (!beforeCard) await press(f, key);
         const held = f.store.answerLock.read();
-        vi.advanceTimersByTime(650);
+        vi.advanceTimersByTime(beforeCard ? 1700 - (performance.now() - start) : 650);
         await press(f, key);
         await pause(60);
         expect(f.store.getSnapshot().approval).toBeDefined();

@@ -447,3 +447,23 @@ regressions failed as expected and all 24 selected tests then passed.
 
 All 28 workspace checks and seven builds passed. The CLI passed
 33,375 tests with 83 skipped. Formatting and changed links passed.
+
+### Row 13b fifth review and corrections
+
+At `4d0acc680` the policy sitting found no remaining issue. The engine
+and surface reviewers reproduced two further boundaries. Five new
+regressions failed and all 31 focused tests passed after correction.
+
+- Both terminals interpreted the first repeat of Ctrl+Y held before
+  the card as an answer at 1,700 ms. Carry that chord's time through
+  the shared input history. The mounted tests show the card 250 ms
+  after the press, check both encodings and exercise release and retry.
+- A final native binding refusal can still occur after request admission.
+  Use dispatch evidence from the current attempt. With an offline native
+  adapter, changing the recipient before lookup or at the final binding
+  check produced one model send and the withheld-delivery warning.
+  A provider authentication failure after delivery retained its class
+  and counted two sends. Every scenario performed one simulated write.
+
+All 28 workspace checks and seven builds passed. Core passed 6,527
+tests with one skipped and the CLI passed 33,379 with 83 skipped.

@@ -1203,7 +1203,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const chatStore = controller.getSnapshot().session?.store;
     if (props.inputEnabled?.() === false) {
       cancelSelectionDrag();
-      chatStore?.noteForeignInput();
+      chatStore?.noteForeignInput(input, key);
       return;
     }
     // Ink raw mode parses Ctrl-Z as Ctrl+`z` (some harnesses surface the literal SUB byte). Consume it BEFORE mouse,
@@ -1212,7 +1212,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       input === '\x1a' ||
       (key.ctrl === true && key.meta !== true && input.toLowerCase() === 'z')
     ) {
-      chatStore?.noteForeignInput();
+      chatStore?.noteForeignInput(input, key);
       chatStore?.invalidateToolReview();
       homeFrame.invalidate();
       cardFrame.invalidate();
@@ -1244,7 +1244,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     }
     if (controller.getSnapshot().nativeActionBusy) {
-      chatStore?.noteForeignInput();
+      chatStore?.noteForeignInput(input, key);
       return;
     }
     // An open popup owns every key (ADR-0148 §2): this root is the one reader and routes them to it, as it routes them to a card. A mouse

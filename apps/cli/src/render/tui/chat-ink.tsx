@@ -3038,7 +3038,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!acceptsInput()) {
       cancelSelectionDrag();
       if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
-        props.store.noteForeignInput();
+        props.store.noteForeignInput(char, key);
       return;
     }
     // Raw Ink input represents Ctrl-Z as Ctrl+`z` (and a few test streams retain the literal SUB byte). It must win
@@ -3054,7 +3054,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // Before activation only the interrupt is live, and it ends the session: nothing is on screen yet that could be lost.
     if (!activationReady.current) {
       if (interrupt) cancelOnce();
-      else props.store.noteForeignInput();
+      else props.store.noteForeignInput(char, key);
       return;
     }
     // Mouse reports (Step 5): the alt screen enables mouse reporting, so a wheel/click arrives in EVERY state —

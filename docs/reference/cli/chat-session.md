@@ -1058,7 +1058,8 @@ The full view numbers the bytes of the displayed values and identifies
 the first unread range, including after a jump or search. The destination
 remains visible. If an early Ctrl+Y is refused, release the keys and
 wait for the `(wait)` mark to disappear. Each refused press restarts
-the two-second interval.
+the two-second interval. The same guard applies when Ctrl+Y was
+pressed before the network card appeared.
 Losing access closes the pending card. Restoring access requires a
 new review. No decision is reusable. The
 [registry](../shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)

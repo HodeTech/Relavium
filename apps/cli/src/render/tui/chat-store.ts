@@ -363,7 +363,7 @@ export interface ChatStoreController extends ChatStore {
    * A paste reached the chat: it is typing, so it is a foreign key for the guards (a `Ctrl+Y` or `Ctrl+G` within the next second and a half is
    * not an answer), exactly as a typed key is when no card owns it. The paste itself goes wherever the host sends it.
    */
-  noteForeignInput: () => void;
+  noteForeignInput: (input?: string, key?: ChordKey) => void;
   /** An Enter spent on the composer or picker cannot repeat into a question that opens next. */
   noteClaimedEnter: () => void;
   /** Bind whether the question card's exact frame has been acknowledged visible (the host component owns the measurement). */
@@ -862,11 +862,17 @@ export function createChatStore(
     flush();
   };
 
+  // Every input owner, including a popup, can precede an HTTP card.
+  // Keep the stamp on the shared history across host replacements.
+  const observeAllowChord = (now: number, input?: string, key?: ChordKey): void => {
+    if (input === 'y' && key?.ctrl === true && key.meta !== true) keyHistory.lastAllowChordAt = now;
+  };
   const consumeHeldQueueInput = (
     input: string,
     key: ChordKey,
     now = performance.now(),
   ): boolean => {
+    observeAllowChord(now, input, key);
     if (key.escape !== true || key.eventType === 'press') claimedQueueEscape.typed();
     if (key.escape === true && key.eventType === 'press') reportedQueueEscapeClaimed = false;
     const heldEscape =
@@ -1805,6 +1811,12 @@ export function createChatStore(
           ...(presentation === undefined ? {} : { why: presentation.why }),
         };
         alwaysAsk = undefined;
+        // A first repeat can arrive after the ordinary typing window.
+        if (disclosure && keyHistory.lastAllowChordAt !== undefined)
+          keyHistory.lastResolvedAt = Math.max(
+            keyHistory.lastResolvedAt,
+            keyHistory.lastAllowChordAt,
+          );
         refusalNoted = false; // a card of its own gets its own note
         state = approvalOpened(state, Date.now());
         const fallback = {
@@ -1883,8 +1895,9 @@ export function createChatStore(
         state = approvalOpened(state, Date.now());
         flush();
       }),
-    noteForeignInput: () => {
+    noteForeignInput: (input, key) => {
       const now = performance.now();
+      observeAllowChord(now, input, key);
       claimedQueueEscape.typed();
       claimedQueueLetter = undefined;
       claimedQueueInput.typed();
