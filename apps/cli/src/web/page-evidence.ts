@@ -89,6 +89,31 @@ function unavailable(value: string) {
   );
 }
 
+// Markdown tables can omit the outside pipes. Only treat lines as
+// complete rows after a matching header and a separator of the same width.
+function markdownRows(lines: readonly string[]) {
+  const rows = new Set<number>();
+  const cells = (line: string) =>
+    line
+      .trim()
+      .replace(/^\||\|$/gu, '')
+      .split('|');
+  let width = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const columns = cells(lines[i] ?? '');
+    if (width && columns.length === width) rows.add(i + 1);
+    else width = 0;
+    if (
+      i > 0 &&
+      columns.length > 1 &&
+      columns.every((cell) => /^:?-+:?$/u.test(cell.trim())) &&
+      cells(lines[i - 1] ?? '').length === columns.length
+    )
+      width = columns.length;
+  }
+  return rows;
+}
+
 function unfinishedValue(line: string, type: PageType, following: string | undefined) {
   // A Markdown newline is often just a soft wrap. Do not try to
   // interpret every possible annotation following a numeric value.
@@ -172,7 +197,12 @@ export async function extractPage(
     // when the next line cannot fit, including at the byte boundary.
     // Only use parser line numbers when the text projection preserved
     // line boundaries. A complete row may derive its unit from a header.
-    const rows = text === original.trimEnd() ? data.rows : undefined;
+    const rows =
+      type === 'text/markdown'
+        ? markdownRows(parts)
+        : text === original.trimEnd()
+          ? data.rows
+          : undefined;
     while (
       parts.length &&
       !rows?.has(parts.length) &&

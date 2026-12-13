@@ -70,6 +70,7 @@ export interface WebPermissionsPort {
   readonly standardFile?: boolean;
   readonly recent?: () => readonly string[];
   readonly pages?: () => PageSettings;
+  readonly pagesVisible?: () => boolean;
   readonly runtimeTools?: boolean;
   readonly configuredAuto?: () => boolean;
   search?(this: void, signal: AbortSignal): Promise<import('../web/guided-setup.js').GuidedSetup>;
@@ -205,8 +206,10 @@ export function createOperatorSettingsPort(
               : {}),
           }
         : {}),
-      ...(!explicit && (mcpAccess?.profiles.pages || hasPageChoices({ home: runtime.homeDir, cwd }))
+      ...(!explicit
         ? {
+            pagesVisible: () =>
+              !!mcpAccess?.profiles.pages || hasPageChoices({ home: runtime.homeDir, cwd }),
             ...(mcpAccess?.profiles.pages
               ? { recent: () => mcpAccess.sources?.hosts() ?? [] }
               : {}),

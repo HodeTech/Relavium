@@ -296,6 +296,17 @@ describe('static page corpus v1', () => {
       await extract('<title>500 Internal Server Error</title><main>Retry.</main>'),
     ).toBeUndefined();
   });
+  it('keeps whole numeric rows in a Markdown table without outside pipes', async () => {
+    const lines = [
+      'Operation | Timeout (ms)',
+      '--- | ---',
+      ...Array.from({ length: 401 }, (_, i) => 'op' + String(i + 1) + ' | 30'),
+    ];
+    expect(await extract(lines.join('\n'), 'text/markdown')).toMatchObject({
+      excerpt: true,
+      text: lines.slice(0, 400).join('\n'),
+    });
+  });
   it('retains complete items in a long numbered Markdown list', async () => {
     const rows = Array.from(
       { length: 401 },

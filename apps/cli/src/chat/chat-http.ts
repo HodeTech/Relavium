@@ -12,7 +12,7 @@ import {
 
 export const IGNORED_DOMAINS = 'Added HTTP domains need a restart to take effect.';
 
-import type { PageLaunch } from '../web/page-permissions.js';
+import { observePageRemovals, pageLaunch, type PageLaunch } from '../web/page-permissions.js';
 import { mcpAuthorityExists } from '../mcp/authority-store.js';
 
 /** A valid operator layer can retire a generation even when a repository
@@ -43,7 +43,9 @@ export function loadInitialChatConfig(
     // Complete reconciliation before any model, workspace or session check
     // can abort this launch. An empty home retains synchronous startup.
     const pending = pendingPageLaunch(loaded, enabled && options.configPath === undefined);
-    return pending ? pending.then((pages) => ({ loaded, pages })) : { loaded, pages: undefined };
+    return pending
+      ? pending.then((pages) => ({ loaded, pages }))
+      : { loaded, pages: observePageRemovals(homeDir) };
   } catch (error) {
     const pending = observed && pendingPageLaunch(observed, false);
     if (pending)
@@ -69,11 +71,9 @@ function pendingPageLaunch(
   try {
     if (!enabled && !mcpAuthorityExists(initial.homeDir)) return undefined;
   } catch {
-    return undefined;
+    // Unreadable private state is not proof of an empty operator home.
   }
-  return import('../web/page-permissions.js').then(({ pageLaunch }) =>
-    pageLaunch(initial, enabled),
-  );
+  return pageLaunch(initial, enabled);
 }
 
 export interface ChatHttpAccess {

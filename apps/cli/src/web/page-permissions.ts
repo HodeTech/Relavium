@@ -90,6 +90,25 @@ export async function pageLaunch(
 ): Promise<PageLaunch | undefined> {
   const home = initial.homeDir;
   if (initial.globalConfigPath !== globalConfigPath(home)) return undefined;
+  const launch = observePages(home, enabled);
+  await preparePermissionState();
+  const initialDomains = initial.globalConfig?.chat_http?.allowed_domains ?? [];
+  launch.refresh(initialDomains);
+  for (const delay of [20, 60, 120]) {
+    if (!launch.pending()) break;
+    await setTimeout(delay);
+    launch.refresh(initialDomains);
+  }
+  return launch;
+}
+
+/** Even an empty home can gain its first project choice in a second
+ * process. Observe removals without creating a journal or granting access. */
+export function observePageRemovals(home: string): PageLaunch {
+  return observePages(home, false);
+}
+
+function observePages(home: string, enabled: boolean): PageLaunch {
   let first: Record<string, string> | undefined;
   // While publication is blocked, remember only generations that survived
   // every observation. A re-add cannot undo an earlier removal on retry.
@@ -136,14 +155,6 @@ export async function pageLaunch(
       }
     }
   };
-  await preparePermissionState();
-  const initialDomains = initial.globalConfig?.chat_http?.allowed_domains ?? [];
-  refresh(initialDomains);
-  for (const delay of [20, 60, 120]) {
-    if (!pending) break;
-    await setTimeout(delay);
-    refresh(initialDomains);
-  }
   return {
     refresh,
     pending: () => !!pending,

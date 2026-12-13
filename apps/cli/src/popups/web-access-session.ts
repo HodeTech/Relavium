@@ -85,7 +85,7 @@ export function openWebAccess(
     : refreshHint;
   const searchAction = port.search ? [{ key: 's', verb: 'search' }] : [];
   const pages = port.pages ? pageControls(port, repair, olderVersion) : undefined;
-  const actions = [...controls, ...searchAction, ...(pages ? [{ key: 'p', verb: 'pages' }] : [])];
+  let showPages = false;
   const search = (context: PopupContext) => {
     const read = port.search;
     if (!read) return;
@@ -132,6 +132,12 @@ export function openWebAccess(
       const current = port.refresh(() => {
         restart = true;
       });
+      showPages = !!pages && (port.pagesVisible?.() ?? true);
+      const actions = [
+        ...controls,
+        ...searchAction,
+        ...(showPages ? [{ key: 'p', verb: 'pages' }] : []),
+      ];
       const { saved } = current;
       effective = current.effective;
       domains = saved;
@@ -144,10 +150,10 @@ export function openWebAccess(
           kind: 'list',
           lead:
             source +
-            (pages ? ' · Page access per project · ' : ' · Chat HTTP off · ') +
+            (showPages ? ' · Page access per project · ' : ' · Chat HTTP off · ') +
             listHint +
             (restart ? ' · ' + IGNORED_DOMAINS : ''),
-          initialRow: focus ?? saved[0],
+          initialRow: focus === 'link' && showPages ? 'pages' : (focus ?? saved[0]),
           rows: [
             ...(port.search
               ? [
@@ -160,7 +166,7 @@ export function openWebAccess(
                   },
                 ]
               : []),
-            ...(pages
+            ...(showPages
               ? [
                   {
                     id: 'pages',
@@ -265,7 +271,7 @@ export function openWebAccess(
                 'Manual edits take effect on observation. Removal and restoration between reads cannot be detected.',
                 'Adding it again requires a new launch.',
               ]),
-          pages
+          showPages
             ? 'Built-in page access uses separate project settings.'
             : 'Chat HTTP is disabled in this build.',
           ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
@@ -335,7 +341,7 @@ export function openWebAccess(
     {
       control(context, key, row) {
         if (context.stepIndex() !== LIST) return pages?.control(context, key, row);
-        if (key === 'p') pages?.pages(context);
+        if (key === 'p' && showPages) pages?.pages(context);
         if (key === 's') search(context);
         if (key === 'r') list(context);
         if (key === 'a') context.goToStep(DOMAIN);
@@ -432,8 +438,7 @@ export function openWebAccess(
       async () => {
         await port.ready();
         if (context.signal.aborted) return;
-        const readPages = initialRow === 'link' && pages;
-        if (list(context, readPages ? 'pages' : initialRow) && readPages) readPages.pages(context);
+        if (list(context, initialRow) && initialRow === 'link' && showPages) pages?.pages(context);
       },
       () => {
         if (!context.signal.aborted)

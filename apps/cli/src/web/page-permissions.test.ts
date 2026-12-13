@@ -258,6 +258,40 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
     expect(c.permits()).toBe(true);
     expect(a.permits()).toBe(false);
   });
+  it.each(['default', 'explicit', 'alternate'])(
+    'observes withdrawals from a %s window opened before the journal exists',
+    async (source) => {
+      const configPath =
+        source === 'default'
+          ? undefined
+          : source === 'explicit'
+            ? globalConfigPath(home)
+            : join(home, 'other.toml');
+      if (source === 'alternate' && configPath) writeFileSync(configPath, '', { mode: 0o600 });
+      const startState = loadInitialChatConfig({ home, cwd, configPath });
+      expect(startState).not.toBeInstanceOf(Promise);
+      const { loaded, pages } = await startState;
+      const runtime = createStartingModeRuntime(loaded, true, undefined, pages);
+      const web = createOperatorSettingsPort(runtime, cwd, { configPath }, () => {}).web;
+      if (!web) throw new Error('Missing domain editor');
+      await web.ready();
+      expect(web.pagesVisible?.()).toBeFalsy();
+      const b = await start();
+      b.allow();
+      expect(b.permits()).toBe(true);
+      expect(web.pagesVisible?.()).toBe(source === 'default' ? true : undefined);
+      if (source === 'default') {
+        expect(web.pages?.().canSelect).toBe(false);
+        expect(web.pages?.().destinations.find((d) => d.name === host)?.selected).toBe(true);
+      }
+      save([]);
+      expect(web.refresh().saved).toEqual([]);
+      save([host]);
+      expect(b.permits()).toBe(source === 'alternate');
+      expect((await start()).permits()).toBe(source === 'alternate');
+      expect(web.pagesVisible?.()).toBeFalsy();
+    },
+  );
   it('keeps verified choices available for withdrawal when the profile is absent', async () => {
     const a = await start();
     a.allow();
