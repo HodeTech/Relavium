@@ -895,3 +895,37 @@ refreshed its 127 rows. All eight processes exited 0.
 
 All 28 workspace checks and seven builds passed. CLI reported 33,461
 passing tests and 83 skipped.
+
+### Eighth Home review and corrections
+
+At `b925ceab4` the policy reviewer ran 81 offline tests and the surface
+reviewer ran 115. Both passed. The lifecycle review ran 52 targeted
+checks and independently exercised overlapping teardown. A late close
+after `/clear` could erase a subsequent model switch's retirement state.
+Escape or one interrupt could then leave a retired session on screen.
+Two interrupts could send a cancellation into it and lose the paused
+queue. A separate delayed candidate close also outlived Home shutdown.
+
+Use the same identity check when cleaning up a predecessor after a clear
+or switch. Track discarded replacements and superseded first builds until
+disposal. Keep background retirement bounded. Shutdown waits for cleanup
+scheduled during a swap without holding the composer closed on return.
+
+In the new controller test, hold two successive closes and finish the
+first during the second. Before correction all three cancellations failed
+and the uninterrupted control passed. After the ownership fix, holding
+candidate disposal separately exposed three early shutdowns. A superseded
+initial build also returned early in its own test. Five focused suites
+passed 170 checks with the corrections.
+
+A local offline matrix using the CLI controller, chat store and queue
+ran 48 cases. Complete, reject or time out the previous close before the
+switch, during the drain, after the key or after the switch. Cross each
+with Esc, one interrupt, two interrupts and uninterrupted adoption. Verify
+the selected session, no command to the closing writer, one paused draft,
+publication only in the control and a joined disposal at shutdown.
+All 48 passed.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,466
+passing tests and 83 skipped. Formatting, strip-only syntax, link,
+anchor and diff checks passed.

@@ -1501,6 +1501,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     settlingSwaps.add(work);
     void work.finally(() => settlingSwaps.delete(work)).catch(failHome);
   };
+  const disposeCandidate = (session: HomeChatSession): void => {
+    trackSwap(session.teardown().catch(() => undefined));
+  };
   let pendingSwap: AbortController | undefined;
   let nativeInFlight: Promise<void> | undefined;
   const activatedSessions = new WeakSet<HomeChatSession>();
@@ -2551,6 +2554,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       .catch(failHome); // Escaping snapshot/continuation faults belong to the actual Home lifetime.
   };
 
+  // A clear or a switch without a retained writer can publish while its predecessor
+  // closes. A late close (or its deadline) belongs only to that predecessor.
+  const finishRetirement = (old: HomeChatSession, pending: Promise<void>): void => {
+    trackSwap(
+      boundTeardown(pending)
+        .finally(() => {
+          if (activeTeardown === pending) activeTeardown = undefined;
+          if (tearingDown === old) tearingDown = undefined;
+        })
+        .catch(() => undefined),
+    );
+  };
+
   // `/clear` (ADR-0062 §7) — swap the current in-Home chat for a FRESH session, STAYING in chat (the defining
   // difference from endChat, which returns to the bare Home). BUILD-FIRST: the old session stays live + rendered
   // while the fresh one builds, so a build failure leaves the user in a working, resumable conversation rather than
@@ -2604,12 +2620,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       const discarded = discardQueuedDrafts(old.store);
       const td = old.teardown();
       activeTeardown = td;
-      void boundTeardown(td)
-        .finally(() => {
-          if (activeTeardown === td) activeTeardown = undefined;
-          tearingDown = undefined;
-        })
-        .catch(() => undefined);
+      finishRetirement(old, td);
       cancelFired = false; // the fresh session starts with a clean cancel latch (parity with endChat)
       fresh.store.notice(clearedNotice()); // say in the fresh transcript that the prior (resumable) conversation is saved
       if (discarded > 0) fresh.store.notice(discardedQueueNotice(discarded));
@@ -2697,13 +2708,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             return pending;
           };
           if (next.startReseated === undefined) {
-            const pending = retire();
-            void boundTeardown(pending)
-              .finally(() => {
-                if (activeTeardown === pending) activeTeardown = undefined;
-                if (tearingDown === old) tearingDown = undefined;
-              })
-              .catch(() => undefined);
+            finishRetirement(old, retire());
           } else {
             let retired = false;
             const ready = await next
@@ -2744,7 +2749,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               next.buildCurrent?.() === false
             ) {
               const pendingQueue = next.store.getSnapshot().queue;
-              void next.teardown().catch(() => undefined);
+              disposeCandidate(next);
               if (!exiting && state.session === old) {
                 if (tearingDown === old) {
                   if (carried > 0) recoveryQueues.set(oldId, pendingQueue);
@@ -3913,11 +3918,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         const current = buildInFlight === build;
         if (current) buildInFlight = undefined;
         if (!current || exiting || state.exitGuard === 'stopping') {
-          void built.teardown().catch(() => undefined); // exited (or leaving, the run being stopped) mid-build ⇒ reclaim the just-built session
+          disposeCandidate(built); // exited (or leaving, the run being stopped) mid-build ⇒ reclaim the just-built session
           return;
         }
         if (built.buildCurrent?.() === false) {
-          void built.teardown().catch(() => undefined);
+          disposeCandidate(built);
           failed(new Error('A newer chat selection superseded this one.'));
           return;
         }
@@ -6046,8 +6051,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         const built = await pending.catch(() => undefined);
         if (built !== undefined) await built.teardown().catch(() => undefined);
       }
-      await Promise.allSettled(settlingSwaps);
       await nativeInFlight?.catch(() => undefined);
+      // A swap can schedule candidate disposal while the first batch is settling.
+      while (settlingSwaps.size > 0) await Promise.allSettled(settlingSwaps);
     },
   };
 }

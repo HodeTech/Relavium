@@ -1544,6 +1544,33 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(c.getSnapshot().session).toBeUndefined();
   });
 
+  it('joins disposal of a superseded initial build even after Home is usable again', async () => {
+    const made = makeSession();
+    let release = (): void => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const teardown = vi.fn(() => pending);
+    const c = createHomeController({
+      startChat: () => Promise.resolve({ ...made.session, buildCurrent: () => false, teardown }),
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    type(c, 'hi');
+    c.handleKey('', ENTER);
+    await vi.waitFor(() => expect(teardown).toHaveBeenCalledOnce());
+    expect(c.getSnapshot().mode).toBe('home');
+    const done = vi.fn();
+    const stop = c.teardownActive().then(done);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(done).not.toHaveBeenCalled();
+    release();
+    await stop;
+    expect(done).toHaveBeenCalledOnce();
+    expect(made.lines).toEqual([]);
+  });
+
   it('teardownActive during a build-in-flight (a signal while loading) reaps the just-built session — no orphan', async () => {
     let resolveBuild: (s: HomeChatSession) => void = () => undefined;
     const made = makeSession();

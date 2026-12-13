@@ -443,6 +443,88 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     },
   );
 
+  it.each(['escape', 'interrupt', 'double-interrupt', 'finish'])(
+    'keeps the newer writer drain owned when a previous clear finishes (%s)',
+    async (action) => {
+      function holdClose(session: ReturnType<typeof chatSession>) {
+        let release = (): void => undefined;
+        session.teardown.mockReturnValue(
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+        );
+        return () => release();
+      }
+      const prior = chatSession('claude-opus-4-8', 'prior');
+      const active = chatSession('claude-opus-4-8');
+      const next = chatSession('gpt-5');
+      const restored = chatSession('claude-opus-4-8');
+      const finishClear = holdClose(prior);
+      const finishSwitch = holdClose(active);
+      const dispose = action === 'finish' ? undefined : holdClose(next);
+      const persist = vi.fn();
+      const replacement: HomeChatSession = {
+        ...next.session,
+        async startReseated(drain) {
+          if (!(await drain())) return false;
+          persist();
+          return true;
+        },
+      };
+      const { c, typeLine, opened } = await inChat(
+        {
+          models: homeModels().port,
+          reseatChat: () => Promise.resolve(replacement),
+          pickSession: () => Promise.resolve('sess-A'),
+          resumeChat: () => Promise.resolve(restored.session),
+        },
+        {
+          ...prior.session,
+          shouldStop: () => prior.lines.includes('/clear'),
+          stopReason: () => 'clear',
+          clear: () => Promise.resolve(active.session),
+        },
+      );
+      typeLine('/clear');
+      await flush();
+      expect(c.getSnapshot().session).toBe(active.session);
+      expect(prior.teardown).toHaveBeenCalledOnce();
+      expect(queueDraft(active.store, 'Still queued', [], true)).toBe(true);
+      const items = active.store.getSnapshot().queue.items;
+      typeLine('/models');
+      membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      await flush();
+      expect(active.teardown).toHaveBeenCalledOnce();
+      finishClear();
+      await flush();
+      if (action === 'escape') c.handleKey('', { escape: true });
+      if (action.includes('interrupt')) c.handleKey('c', { ctrl: true });
+      if (action === 'double-interrupt') c.handleKey('c', { ctrl: true });
+      finishSwitch();
+      await flush();
+      expect(active.lines).not.toContain('/cancel');
+      expect(persist).toHaveBeenCalledTimes(action === 'finish' ? 1 : 0);
+      if (action !== 'finish') {
+        expect(c.getSnapshot()).toMatchObject({ mode: 'home', interruptArmed: false });
+        expect(next.teardown).toHaveBeenCalledOnce();
+        typeLine('/resume');
+        await flush();
+      }
+      const expected = action === 'finish' ? replacement : restored.session;
+      expect(c.getSnapshot().session).toBe(expected);
+      expect(expected.store.getSnapshot().queue).toMatchObject({ items, paused: true });
+      if (dispose) {
+        const closed = vi.fn();
+        const shutdown = c.teardownActive().then(closed);
+        await flush();
+        expect(closed).not.toHaveBeenCalled();
+        dispose();
+        await shutdown;
+        expect(closed).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
   it.each(['writer-timeout', 'persistence-failure', 'interrupt'])(
     'recovers the paused queue after a failed switch (%s)',
     async (failure) => {
