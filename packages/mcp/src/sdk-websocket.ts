@@ -5,7 +5,7 @@ import { WebSocketClientTransport } from '@modelcontextprotocol/sdk/client/webso
 import type { AbortSignalLike } from '@relavium/shared';
 
 import type { McpConnection } from './connection.js';
-import { MCP_DEADLINES } from './deadlines.js';
+import { MCP_DEADLINES, McpAbortedError } from './deadlines.js';
 import { McpConnectError, McpError } from './errors.js';
 import { connectSdkTransport } from './sdk-stdio.js';
 import { SdkTransportOwner } from './sdk-work.js';
@@ -68,11 +68,21 @@ export async function openWebSocketConnection(
   try {
     const transport = new WebSocketClientTransport(endpoint);
     const guard = spec.guardNative;
+    let connecting = signal;
+    // Host admission can synchronously cancel the handshake. Later requests
+    // have their own signals and must not inherit the old connect lifetime.
+    const guarded = guard
+      ? <T>(start: () => T) =>
+          guard(() => {
+            if (connecting?.aborted) throw new McpAbortedError(serverId, 'connect');
+            return start();
+          })
+      : undefined;
     const owner = new SdkTransportOwner(
       transport,
       work,
       undefined,
-      guard ? { guardStart: (start) => guard(start), guardSend: (send) => guard(send) } : {},
+      guarded ? { guardStart: guarded, guardSend: guarded } : {},
     );
     return connectSdkTransport(
       serverId,
@@ -82,7 +92,10 @@ export async function openWebSocketConnection(
         ...(signal === undefined ? {} : { signal }),
       },
       owner,
-    );
+    ).then((connection) => {
+      connecting = undefined;
+      return connection;
+    });
   } catch (error) {
     work.seal();
     throw error;

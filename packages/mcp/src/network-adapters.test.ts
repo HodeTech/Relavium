@@ -199,36 +199,22 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
     Reflect.set(globalThis, 'WebSocket', saved);
   });
 
-  it('holds native admission across the actual SDK socket constructor and each local frame', async () => {
-    let verifyGuard = true;
-    let allowed = false;
-    let held = false;
-    const sent: string[] = [];
-    let connections = 0;
-    const guardNative = <T>(enter: () => T) => {
-      if (!allowed || held) throw new Error('unavailable');
-      held = true;
-      try {
-        return enter();
-      } finally {
-        held = false;
-      }
-    };
+  function installSocket(sent: string[], observe: () => void, opened: () => void) {
     const envelope = z.object({ method: z.string(), id: z.number().optional() });
     class LocalSocket {
       onopen?: () => void;
       onclose?: () => void;
       onmessage?: (event: { data: string }) => void;
       constructor() {
-        expect(held).toBe(verifyGuard);
-        connections++;
+        observe();
+        opened();
         queueMicrotask(() => this.onopen?.());
       }
       close() {
         queueMicrotask(() => this.onclose?.());
       }
       send(data: string) {
-        expect(held).toBe(verifyGuard);
+        observe();
         const { method, id } = envelope.parse(JSON.parse(data));
         sent.push(method);
         if (id === undefined) return;
@@ -248,6 +234,67 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
       }
     }
     Reflect.set(globalThis, 'WebSocket', LocalSocket);
+  }
+  it.each([1, 2, 3, 4])(
+    'refuses a cancelled native WebSocket entry at guard %i',
+    async (stopAt) => {
+      const frames: string[] = [];
+      const opened = vi.fn();
+      installSocket(frames, () => {}, opened);
+      const connect = new AbortController();
+      const listing = new AbortController();
+      let count = 0;
+      const pending = openWebSocketConnection(
+        'ws',
+        {
+          url: 'ws://localhost/mcp',
+          connectTimeoutMs: 1000,
+          guardNative<T>(enter: () => T) {
+            if (++count === stopAt) (stopAt === 4 ? listing : connect).abort();
+            return enter();
+          },
+        },
+        connect.signal,
+      );
+      if (stopAt < 4) await expect(pending).rejects.toBeInstanceOf(McpAbortedError);
+      else {
+        const client = await pending;
+        try {
+          connect.abort();
+          await expect(client.listTools(listing.signal)).rejects.toBeInstanceOf(McpAbortedError);
+          expect(frames).not.toContain('tools/list');
+          await expect(client.listTools()).resolves.toHaveLength(1);
+        } finally {
+          await client.close();
+        }
+      }
+      expect(opened).toHaveBeenCalledTimes(stopAt === 1 ? 0 : 1);
+      if (stopAt <= 2) expect(frames).not.toContain('initialize');
+      if (stopAt <= 3) expect(frames).not.toContain('notifications/initialized');
+    },
+  );
+  it('holds native admission across the actual SDK socket constructor and each local frame', async () => {
+    let verifyGuard = true;
+    let allowed = false;
+    let held = false;
+    const sent: string[] = [];
+    let connections = 0;
+    const guardNative = <T>(enter: () => T) => {
+      if (!allowed || held) throw new Error('unavailable');
+      held = true;
+      try {
+        return enter();
+      } finally {
+        held = false;
+      }
+    };
+    installSocket(
+      sent,
+      () => expect(held).toBe(verifyGuard),
+      () => {
+        connections++;
+      },
+    );
     const open = () =>
       openWebSocketConnection('ws', {
         url: 'ws://localhost/mcp',

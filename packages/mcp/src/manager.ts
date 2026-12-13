@@ -430,6 +430,7 @@ export async function startMcpClient(
         snapshot === undefined
       )
         return Promise.reject(new McpNoConnectionError(input.server));
+      let settled = false;
       try {
         const args = definition.parseArgs(input.args);
         if (!review) return call({ server, tool, args }, signal, options);
@@ -438,7 +439,7 @@ export async function startMcpClient(
           throw new McpNoConnectionError(server);
         const { current, admit } = review;
         const assertLive = () => {
-          if (signal?.aborted || snapshot !== readDiscovery(server))
+          if (settled || signal?.aborted || snapshot !== readDiscovery(server))
             throw new McpNoConnectionError(server);
         };
         current();
@@ -453,6 +454,7 @@ export async function startMcpClient(
           },
           checkRequest(name, actual, continuation) {
             if (
+              settled ||
               signal?.aborted ||
               name !== tool ||
               snapshot !== readDiscovery(server) ||
@@ -468,11 +470,16 @@ export async function startMcpClient(
               sent = true;
             }
           },
-        }).then((result) => {
-          if (!sent) throw new McpNoConnectionError(server);
-          return result;
-        });
+        })
+          .finally(() => {
+            settled = true;
+          })
+          .then((result) => {
+            if (!sent) throw new McpNoConnectionError(server);
+            return result;
+          });
       } catch {
+        settled = true;
         return Promise.reject(new McpNoConnectionError(input.server));
       }
     },

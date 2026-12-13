@@ -621,14 +621,18 @@ class SdkConnection implements McpConnection {
         phase,
         window,
         () => {
-          invocation = this.#owner.invoke(callOptions, () => {
-            // The trusted aggregate transfer can synchronously cancel before SDK entry.
-            if (signal?.aborted === true) throw new McpAbortedError(this.#serverId, phase);
-            return send({
-              timeout: remainingMs(window) + SDK_TIMER_MARGIN_MS,
-              ...(bridged.signal === undefined ? {} : { signal: bridged.signal }),
-            });
-          });
+          invocation = this.#owner.invoke(
+            callOptions,
+            () => {
+              // The trusted aggregate transfer can synchronously cancel before SDK entry.
+              if (signal?.aborted === true) throw new McpAbortedError(this.#serverId, phase);
+              return send({
+                timeout: remainingMs(window) + SDK_TIMER_MARGIN_MS,
+                ...(bridged.signal === undefined ? {} : { signal: bridged.signal }),
+              });
+            },
+            signal,
+          );
           if (signal?.aborted === true) invocation.retire();
           return invocation.raw;
         },

@@ -1,3 +1,4 @@
+import type { AbortSignalLike } from '@relavium/shared';
 import type {
   Transport,
   TransportSendOptions,
@@ -166,7 +167,10 @@ class RequestWork {
   retired = false;
 
   readonly checkRequest: McpNetworkCallOptions['checkRequest'];
-  constructor(options: McpNetworkCallOptions | undefined) {
+  constructor(
+    options: McpNetworkCallOptions | undefined,
+    readonly signal?: AbortSignalLike,
+  ) {
     this.checkRequest = options?.checkRequest;
     this.work = new McpWorkScope(options);
   }
@@ -416,9 +420,10 @@ export class SdkTransportOwner {
   invoke<T>(
     options: McpNetworkCallOptions | undefined,
     send: () => Promise<T>,
+    signal?: AbortSignalLike,
   ): SdkRequestInvocation<T> {
     this.#assertOpen();
-    const state = new RequestWork(options);
+    const state = new RequestWork(options, signal);
     // A synchronous host transfer may itself retire the manager. Close the still-empty
     // transferred scope on refusal rather than leaving an unentered lifetime owed forever.
     try {
@@ -589,11 +594,16 @@ export class SdkTransportOwner {
         const guard = this.#nativeClose?.guardSend;
         if (guard)
           return guard(() => {
-            send.assertActive();
-            this.#assertOpen();
+            const active = () => {
+              send.assertActive();
+              this.#assertOpen();
+              // The guard can abort before invoke() has returned the retire handle.
+              // The cancellation message itself keeps its separate lifetime.
+              if (ordinary && state?.signal?.aborted) throw new McpLifetimeError('retired');
+            };
+            active();
             this.#dispatchGuard(message)?.();
-            send.assertActive();
-            this.#assertOpen();
+            active();
             return dispatch();
           });
         const admission = this.#stdioToolAdmission;

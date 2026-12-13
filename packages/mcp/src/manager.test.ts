@@ -124,6 +124,59 @@ describe('startMcpClient', () => {
     }
   });
 
+  it.each(['reject', 'throw', 'missing', 'success'])(
+    'retires native review on %s settlement',
+    async (outcome) => {
+      let late: (() => void) | undefined;
+      let guard:
+        | Parameters<NonNullable<McpConnection['installNetworkToolAdmission']>>[0]
+        | undefined;
+      const connection: McpConnection = {
+        ...fakeConnection([t('one')]),
+        discoveryIdentity: () => ({
+          protocolVersion: '2025-11-25',
+          peerVersion: 'fixture',
+          toolListRevision: 0,
+        }),
+        installNetworkToolAdmission(check) {
+          guard = check;
+          return true;
+        },
+        callTool(name, args, _signal, options) {
+          late = () => guard?.(name, args, options?.checkRequest, outcome === 'success');
+          if (outcome === 'throw') throw new Error('not sent');
+          if (outcome === 'reject') return Promise.reject(new Error('not sent'));
+          if (outcome === 'success') guard?.(name, args, options?.checkRequest);
+          return Promise.resolve({ content: [], isError: false });
+        },
+      };
+      const client = await startMcpClient([
+        { id: 'fixture', reviewedNetwork: true, open: () => Promise.resolve(connection) },
+      ]);
+      try {
+        const [def] = client.toolDefs;
+        if (!def) throw new Error('missing definition');
+        const admit = vi.fn();
+        const current = vi.fn();
+        const call = client.capability.callDiscovered?.(
+          def,
+          { server: 'fixture', tool: 'one', args: {} },
+          undefined,
+          undefined,
+          { current, admit },
+        );
+        if (outcome === 'success') await expect(call).resolves.toBeDefined();
+        else await expect(call).rejects.toThrow();
+        current.mockClear();
+        expect(late).toBeDefined();
+        expect(late).toThrow();
+        expect(current).not.toHaveBeenCalled();
+        expect(admit).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
+      } finally {
+        await client.close();
+      }
+    },
+  );
   it('rejects incomplete request proofs, cancellation, changed arguments and ambiguous refreshed tools', async () => {
     let revision = 0;
     let tools = [t('one'), t('two')];
