@@ -160,6 +160,7 @@ export function createNetworkSession(
       let sent = false;
       let closed = false;
       let summary: string | undefined;
+      let failed = false;
       let status: number | undefined;
       const onStatus = (code: number) => {
         if (!closed && sent && status === undefined) status = code;
@@ -237,6 +238,7 @@ export function createNetworkSession(
           } catch (error) {
             if (sent && guided && status === 429 && !ctx.signal?.aborted) {
               stopSearch = active;
+              failed = true;
               summary = 'Search rate limited. Try again later.';
               return {
                 source: 'Exa MCP · web_search_exa',
@@ -258,12 +260,18 @@ export function createNetworkSession(
           }
           if (!sent) return refuse(id);
           if (!guided) {
-            summary = 'MCP server replied.';
+            failed =
+              typeof result === 'object' &&
+              result !== null &&
+              'isError' in result &&
+              result.isError === true;
+            summary = failed ? 'MCP server reported an error.' : 'MCP server replied.';
             return result;
           }
           const evidence = readGuidedReply(result, ctx.signal);
           if (evidence.kind === 'No usable response') {
             stopSearch = active;
+            failed = true;
             summary = 'Search sent. No usable response. Check the service before trying again.';
           } else
             summary =
@@ -276,8 +284,12 @@ export function createNetworkSession(
       return {
         context: {
           reviewNetwork,
-          networkReceipt: () =>
-            summary ?? (sent ? 'Sent · Outcome unknown. Check before trying again.' : 'Not sent.'),
+          networkReceipt: () => ({
+            failed,
+            summary:
+              summary ??
+              (sent ? 'Sent · Outcome unknown. Check before trying again.' : 'Not sent.'),
+          }),
         },
         admit() {
           if (!serialized || approved) return refuse(id);

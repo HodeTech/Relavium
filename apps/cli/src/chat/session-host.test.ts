@@ -5542,6 +5542,8 @@ describe('createChatModeControl: `auto` needs the operator’s current acceptanc
 describe.skipIf(process.platform === 'win32')('controlled built-in network sessions', () => {
   it.each([
     'allow',
+    'general-refusal',
+    'auto-explicit',
     'too-large',
     'auto-batch',
     'plan-transition',
@@ -5584,7 +5586,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     const home = mkdtempSync(join(tmpdir(), 'relavium-network-chat-'));
     const context = { home, cwd: home };
     const query = 'Public guide phrase';
-    const guided = action !== 'general';
+    const guided = action !== 'general' && action !== 'general-refusal';
     const name = guided ? 'web_search_exa' : 'lookup';
     const tool = 'mcp_team_' + name;
     const listing = {
@@ -5616,7 +5618,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         return {
           content: [{ type: 'text', text: 'Offline excerpt canary' }],
           ...(action === 'too-large' ? { _meta: { info: 'x'.repeat(1100000) } } : {}),
-          isError: action === 'refused',
+          isError: action === 'refused' || action === 'general-refusal',
         };
       },
       action === 'throttle' ? 429 : 200,
@@ -5656,6 +5658,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
                 ]
               : []),
             textTurn('done'),
+            textTurn('later'),
           ],
     );
     const providers = {
@@ -5708,8 +5711,15 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
         prepareAutoRisksAccepted(action === 'auto-old' ? 1 : 2, home).publish();
       }
+      if (action === 'auto-explicit') {
+        const { prepareAutoRisksAccepted } = await import('../config/write.js');
+        prepareAutoRisksAccepted(2, home, undefined, undefined, undefined, 'auto').publish();
+      }
       const runtime = createStartingModeRuntime(loadChatConfig(context), true);
-      const startingMode = runtime.authority.explicit(mode);
+      const startingMode =
+        action === 'auto-explicit'
+          ? runtime.forBuild(home).startingMode
+          : runtime.authority.explicit(mode);
       const mixed = async () => {
         if (action !== 'mixed') return {};
         const { fileURLToPath } = await import('node:url');
@@ -5825,6 +5835,22 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           commandPaths: undefined,
           autoAcceptance: runtime.authority.acceptance,
         });
+        if (action === 'auto-explicit') {
+          const { refreshToolMode } = await import('./starting-mode.js');
+          expect(control.configuredAuto()).toBe(true);
+          expect(control.onModeChange('ask')).toBe(true);
+          const { prepareAutoRisksAccepted } = await import('../config/write.js');
+          prepareAutoRisksAccepted(2, home, undefined, undefined, undefined, 'ask').publish();
+          const current = runtime.forBuild(home).startingMode;
+          expect(control.onModeChange('auto')).toBe(true);
+          expect(control.configuredAuto()).toBe(false);
+          expect(refreshToolMode(current, 'configured-auto').mode).toBe('ask');
+          expect(refreshToolMode(current, 'auto')).toMatchObject({
+            mode: 'auto',
+            origin: 'explicit',
+          });
+          expect(refreshToolMode(startingMode, 'auto').origin).toBe('explicit');
+        }
         if (action === 'automatic')
           control.applyTurnPolicy('ask', { ignoreStandingGrants: true, automaticDelivery: true });
         if (action === 'incompatible') {
@@ -5915,8 +5941,15 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(requests).toHaveLength(1);
           return;
         }
+        if (action === 'throttle' || action === 'refused' || action === 'general-refusal') {
+          expect(JSON.stringify(requests[1]?.messages)).toContain('"isError":true');
+          await built.session.sendMessage('follow up');
+          expect(JSON.stringify(requests[2]?.messages)).toContain('other_tool — error');
+          expect(sends).toHaveLength(1);
+          if (action === 'general-refusal') return;
+        }
         if (action === 'throttle' || action === 'refused') {
-          expect(requests).toHaveLength(2);
+          expect(requests).toHaveLength(3);
           expect(requests[1]?.tools?.some((t) => t.name === tool)).toBe(false);
           expect(JSON.stringify(requests[1]?.messages)).toContain(
             action === 'throttle' ? 'Rate limited' : 'No usable response',
@@ -5936,6 +5969,14 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         await built.closeOutputStore?.();
         const events = await built.recordedEvents;
         const end = events.find((e) => e.type === 'session:turn_completed');
+        if (action === 'throttle' || action === 'refused' || action === 'general-refusal') {
+          expect(end?.toolHistory).toMatchObject([
+            { call: { argsBytes: 0 }, result: { resultBytes: 0, outcome: 'error' } },
+          ]);
+          expect(events.find((e) => e.type === 'agent:tool_result')).toMatchObject({
+            success: false,
+          });
+        }
         if (action === 'auto-batch') expect(end?.error?.message).toContain('Search limit reached');
         expect(JSON.stringify(events)).not.toContain(query);
         expect(JSON.stringify(events)).not.toContain('Offline excerpt canary');

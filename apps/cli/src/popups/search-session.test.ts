@@ -91,7 +91,11 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     vi.restoreAllMocks();
     rmSync(context.home, { recursive: true, force: true });
   });
-  const open = async (surface: SettingsSurface = 'home', qualified = true) => {
+  const open = async (
+    surface: SettingsSurface = 'home',
+    qualified = true,
+    auto?: { configured: boolean },
+  ) => {
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
     const runtime = createStartingModeRuntime(loadChatConfig(context), true);
     const models = fakeModels({ scope: surface === 'home' ? 'home' : 'chat' });
@@ -101,8 +105,21 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       { configPath: undefined },
       accept,
       undefined,
-      qualified ? { network: policy } : undefined,
+      qualified ? { network: policy, configuredAuto: () => auto?.configured === true } : undefined,
     );
+    const search = operator.web?.search;
+    const web =
+      operator.web && search && auto
+        ? {
+            ...operator.web,
+            search: async (signal: AbortSignal) => ({
+              ...(await search(signal)),
+              route: 'exa-mcp' as const,
+              selected: true,
+              readiness: 'auto-blocked' as const,
+            }),
+          }
+        : operator.web;
     const key = (input = '', options: Parameters<typeof rig.press>[1] = {}) => {
       rig.settle();
       rig.press(input, options);
@@ -146,7 +163,11 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     expect(
       rig.open(
         {
-          operator: { ...operator, activeMode: () => 'ask' },
+          operator: {
+            ...operator,
+            ...(web ? { web } : {}),
+            activeMode: () => (auto ? 'auto' : 'ask'),
+          },
           models: models.member,
           permissions: {
             port: {
@@ -322,6 +343,28 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
             reasoningEffort: 'medium',
           },
         ]);
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'refreshes other approved tools even when Search is off in Auto in %s',
+    async (surface) => {
+      const auto = { configured: true };
+      const ui = await open(surface, true, auto);
+      try {
+        expect(JSON.stringify(ui.step().state.content)).toContain('Other approved servers');
+        ui.escape();
+        await ui.until('Domains');
+        ui.escape();
+        await ui.until('Permissions');
+        for (const renderer of ['alt', 'inline'] as const)
+          expect(ui.screen(renderer)).toContain('Refresh tools');
+        auto.configured = false;
+        ui.key('t');
+        expect(ui.models.switched).toMatchObject([{ refreshTools: 'auto' }]);
         expect(connect).not.toHaveBeenCalled();
       } finally {
         ui.host.dispose();

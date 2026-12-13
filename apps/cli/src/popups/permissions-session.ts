@@ -69,9 +69,34 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
   /** The bare Home has no chat: a `project` port draws the Home's read-only report (the repository's allowlist), which has no row and no key. */
   const forHome = permissions.port.surface === 'project';
   const web = port.operator?.web;
+  const { models, operator } = port;
+  const switchModel = models?.switchModel;
+  const activeMode = operator?.activeMode;
+  const refreshTools =
+    web?.runtimeTools && models?.scope === 'chat' && switchModel && activeMode
+      ? () => {
+          const modelId = models.current();
+          const provider = models.currentProvider();
+          const effort = models.currentEffort();
+          if (!modelId || !provider)
+            return port.announce('No active model. Open a new chat to refresh tools.');
+          const mode = activeMode();
+          if (mode === 'plan')
+            return port.announce('Switch to Ask before connecting network tools.');
+          switchModel({
+            modelId,
+            provider,
+            refreshTools: mode === 'auto' && web.configuredAuto?.() ? 'configured-auto' : mode,
+            ...(effort ? { reasoningEffort: effort } : {}),
+          });
+        }
+      : undefined;
   const network = [
     ...(web === undefined ? [] : [{ key: 'w', verb: 'Web access' }]),
-    ...(port.operator?.mcp === undefined ? [] : [{ key: 'm', verb: 'MCP permissions' }]),
+    ...(port.operator?.mcp === undefined
+      ? []
+      : [{ key: 'm', verb: refreshTools ? 'MCP' : 'MCP permissions' }]),
+    ...(refreshTools ? [{ key: 't', verb: 'Refresh tools' }] : []),
   ];
 
   /** The lists read now, or `undefined` when the port threw (a defect: nothing it could not read is shown). */
@@ -144,27 +169,12 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
           returnToSearch,
         );
       };
+      if (key === 't' && refreshTools) {
+        context.close();
+        refreshTools();
+        return;
+      }
       if (key === 'w' && web !== undefined) {
-        const { models, operator } = port;
-        const switchModel = models?.switchModel;
-        const activeMode = operator?.activeMode;
-        const refreshTools =
-          web.runtimeTools && models?.scope === 'chat' && switchModel && activeMode
-            ? () => {
-                const modelId = models.current();
-                const provider = models.currentProvider();
-                const effort = models.currentEffort();
-                if (!modelId || !provider)
-                  return port.announce('No active model. Open a new chat to refresh tools.');
-                const mode = activeMode();
-                switchModel({
-                  modelId,
-                  provider,
-                  refreshTools: mode === 'auto' && web.configuredAuto ? 'configured-auto' : mode,
-                  ...(effort ? { reasoningEffort: effort } : {}),
-                });
-              }
-            : undefined;
         const member = port.mode;
         openWebAccess(
           context,

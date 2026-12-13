@@ -135,11 +135,17 @@ function routes(
       ...(state.readiness === 'plan' && actions?.ask
         ? [{ id: 'ask', label: 'Switch to Ask', detail: 'This chat · Review each call' }]
         : []),
-      ...(actions &&
-      state.readiness !== 'plan' &&
-      state.readiness !== 'model' &&
-      state.readiness !== 'auto-blocked'
-        ? [{ id: 'refresh-tools', label: 'Refresh tools', detail: 'Reconnect approved servers' }]
+      ...(actions && state.readiness !== 'plan' && state.readiness !== 'model'
+        ? [
+            {
+              id: 'refresh-tools',
+              label: 'Refresh tools',
+              detail:
+                state.readiness === 'auto-blocked'
+                  ? 'Other approved servers'
+                  : 'Reconnect approved servers',
+            },
+          ]
         : []),
       ...(manage && state.manage
         ? [{ id: 'manage', label: 'Manage connection', detail: 'Saved · Exa MCP' }]

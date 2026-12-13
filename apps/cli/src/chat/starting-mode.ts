@@ -218,7 +218,7 @@ export interface ChatModeSelection {
  * cannot turn a Plan or Ask chat into an unattended one during a rebuild. */
 export type RefreshMode = ChatMode | 'configured-auto';
 export function refreshToolMode(start: ChatModeSelection, mode?: RefreshMode): ChatModeSelection {
-  if (mode === undefined || start.mode === mode) return start;
+  if (mode === undefined || (start.mode === mode && mode !== 'auto')) return start;
   const { authority } = start;
   if (mode === 'configured-auto' && start.mode === 'auto') return start;
   const next =

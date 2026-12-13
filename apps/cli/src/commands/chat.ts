@@ -2506,7 +2506,7 @@ export function createChatModeControl(
      */
     readonly autoAcceptance?: AutoAcceptance;
   },
-): ChatModeControl {
+): ChatModeControl & { readonly configuredAuto: () => boolean } {
   // The interactive prompt is the store's `requestApproval`, answered by the ink UI / Home controller. On a
   // NON-interactive driver (plain non-TTY, or `--json`) NOTHING answers it — `store.requestApproval` would
   // return an unanswerable promise and DEADLOCK the turn (High 9). So a non-interactive session uses a
@@ -2573,6 +2573,7 @@ export function createChatModeControl(
     : unattendedAuto
       ? 'auto'
       : 'ask';
+  let configuredAuto = initialMode === 'auto' && built.startingMode?.origin === 'configured';
   store.setMode(initialMode);
   applyChatMode(
     modeEnv,
@@ -2624,6 +2625,7 @@ export function createChatModeControl(
   function narrowAuto(): void {
     if (!interactive || store.getSnapshot().mode !== 'auto') return;
     if (modeEnv.autoAcceptance.reread()) return;
+    configuredAuto = false;
     opts.recordModeChange?.('auto', 'ask');
     store.setMode('ask');
     applyChatMode(modeEnv, 'ask');
@@ -2635,6 +2637,7 @@ export function createChatModeControl(
   }
   return {
     reviewer,
+    configuredAuto: () => configuredAuto,
     commandApprovals: modeEnv.cache,
     noteUndoWrite: () => {
       // In `auto` no command asks for its class: the kind is paused all the same, and the note would be false.
@@ -2647,7 +2650,13 @@ export function createChatModeControl(
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
     },
     applyTurnPolicy: (next, options) => {
-      applyChatMode(modeEnv, next, undefined, undefined, options);
+      applyChatMode(
+        modeEnv,
+        next,
+        configuredAuto && next === 'auto' ? built.startingMode : undefined,
+        undefined,
+        options,
+      );
     },
     beforeTurn: narrowAuto,
     onModeChange: (requested, via) => {
@@ -2688,6 +2697,7 @@ export function createChatModeControl(
           return false;
         }
       }
+      configuredAuto = false;
       store.setMode(effective);
       // `auto` is only reached after the read above found it accepted: it is not read a second time, so the footer and the policy agree.
       applyChatMode(modeEnv, effective, undefined, effective === 'auto' ? true : undefined);
@@ -4651,9 +4661,7 @@ export function createChatLineHandler(
                     {
                       ...(built.networkReview
                         ? {
-                            configuredAuto:
-                              built.startingMode?.mode === 'auto' &&
-                              built.startingMode.origin === 'configured',
+                            configuredAuto: modeControl.configuredAuto,
                             network: {
                               ...built.networkReview,
                               chat: (id: string) => ({
