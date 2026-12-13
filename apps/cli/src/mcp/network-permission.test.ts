@@ -11,6 +11,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createChatStore } from '../render/tui/chat-store.js';
+import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
+import { reviewScreen } from '../render/tui/tool-review-view.js';
 import { networkDisclosure } from './network-disclosure.js';
 import { offlineMcpEndpoint } from './network-fixture.test-support.js';
 import { startMcpClient, type McpDiscovery } from '@relavium/mcp';
@@ -145,6 +148,44 @@ describe.skipIf(process.platform === 'win32')(
         expect(JSON.stringify(preview)).not.toContain('a'.repeat(64));
       },
     );
+    it('pins the send origin, effect and recipients on later MCP approval pages', async () => {
+      const base = target();
+      const endpoint = 'https://team.example:8443/mcp';
+      const privateReview = networkDisclosure(
+        lookup,
+        {
+          ...base,
+          entry: { ...base.entry, registration: { ...registration, url: endpoint } },
+          network: { ...base.network, endpoint },
+        },
+        'lookup',
+        { query: 'guide '.repeat(300) },
+        { ...recipients, labels: ['Main', 'Fallback'] },
+      );
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      const answer = store.requestApproval(
+        { toolId: lookup, action: 'egress', preview: {} },
+        false,
+        undefined,
+        { callId: 'long', preview: { kind: 'operation', fields: [] }, privateReview },
+      );
+      const snapshot = store.getSnapshot();
+      if (!snapshot.review) throw new Error('missing review');
+      const view = reviewScreen(
+        {
+          ...snapshot,
+          review: { ...snapshot.review, screen: 'full', cursor: { line: 5, offset: 0 } },
+        },
+        { cols: 80, rows: 24 },
+        false,
+      );
+      const title = view.chrome?.header.join(' ');
+      expect(title).toContain('2 models');
+      expect(title).toContain('team.example:8443');
+      expect(title).toContain('May change remote data');
+      store.answerApproval({ outcome: 'reject' });
+      await answer;
+    });
     const grant = () => {
       const selected = target();
       const version = approveMcpAttachment(

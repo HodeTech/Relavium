@@ -250,7 +250,6 @@ import {
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import {
   createStartingModeRuntime,
-  refreshToolMode,
   startingModeConfigObserver,
   type StartingModeRuntime,
 } from '../chat/starting-mode.js';
@@ -4498,6 +4497,22 @@ export function createChatLineHandler(
       return clearRequested ? 'clear' : 'exit';
     },
     onReseat: (target) => {
+      // Standalone drains the writer before building. Reject an unreadable
+      // configuration while the old queue can still stay in this chat.
+      if (target.refreshTools && wiring.startingModes) {
+        try {
+          for (const directory of wiring.startingModes.configWriteDirectories(
+            built.context.workingDir,
+          ))
+            wiring.startingModes.read(directory);
+        } catch {
+          store.updateQueue(pauseQueue);
+          store.notice(
+            'Cannot refresh tools. Check the configuration and try again. This chat stays open.',
+          );
+          return;
+        }
+      }
       reseatRequested = target;
       stop = true;
     },
@@ -5255,7 +5270,7 @@ async function buildReseatWiring(
       );
   };
   checkConnection();
-  let start = deps.startingModes.forBuild(deps.global.cwd);
+  let start = deps.startingModes.forBuild(deps.global.cwd, undefined, target?.refreshTools);
   const loaded = loadSessionSpendSnapshot(deps.opened.db, deps.opened.store, oldSessionId);
   if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
     // The session we just drove is gone / has no snapshot — cannot resume it under a new model. Loud: runReplLoop
@@ -5286,7 +5301,7 @@ async function buildReseatWiring(
           },
         };
   if (record.context.workingDir !== deps.global.cwd)
-    start = deps.startingModes.forBuild(record.context.workingDir);
+    start = deps.startingModes.forBuild(record.context.workingDir, undefined, target?.refreshTools);
   // Re-read the user-pricing overlay FRESH from the shared db (mirrors buildFreshChatWiring) so a mid-session
   // `models pricing` write applies to the reseated session. Empty ⇒ omitted (unknown models degrade to allow).
   const resolvePrice = readUserPricingOverlay(deps.opened.db);
@@ -5318,7 +5333,7 @@ async function buildReseatWiring(
       ...(deps.global.json
         ? {}
         : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
-      startingMode: refreshToolMode(start.startingMode, target?.refreshTools),
+      startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
       operatorHomeDir: deps.homeDir,

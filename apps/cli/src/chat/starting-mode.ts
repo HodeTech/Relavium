@@ -74,6 +74,7 @@ export interface StartingModeRuntime {
   forBuild(
     cwd: string,
     onIgnored?: PendingDomainNotice,
+    refresh?: RefreshMode,
   ): ChatBuild & {
     readonly startingMode: ChatModeSelection;
     readonly preference: StartingModePreference;
@@ -183,15 +184,22 @@ export function createStartingModeRuntime(
     httpSuspended: () => http.suspended(),
     withdrawHttp: (domains: readonly string[]) => http.withdraw(domains),
     resolve: (cwd: string) => select(read(cwd)),
-    forBuild(cwd: string, onIgnored?: PendingDomainNotice) {
+    forBuild(cwd: string, onIgnored?: PendingDomainNotice, refresh?: RefreshMode) {
       try {
         const build = refreshHttp(cwd, onIgnored);
-        const selected = select(build.loaded);
+        // Tool refresh must observe restrictions, but does not start a new
+        // chat. An unrelated default may have been enabled by another process.
+        const preference = startingModePreference(build.loaded);
+        const selected =
+          refresh === undefined ||
+          (refresh === 'configured-auto' && authority.canStartAuto(preference))
+            ? select(build.loaded)
+            : { preference, startingMode: authority.withheldAsk() };
         return Object.freeze({
           ...build,
           ...selected,
           startingMode: Object.freeze({
-            ...selected.startingMode,
+            ...refreshToolMode(selected.startingMode, refresh),
             http: build.http,
             ignoredAddition: build.ignoredAddition,
           }),
@@ -302,6 +310,15 @@ export class StartingModeAuthority {
     return true;
   }
 
+  canStartAuto(preference: StartingModePreference): boolean {
+    return (
+      this.autoAdmitted &&
+      preference.source === 'global' &&
+      preference.globalMode === 'auto' &&
+      preference.mode === 'auto'
+    );
+  }
+
   /** Strict reloads never restore authority. A failed or narrower build revokes before construction. */
   resolve(read: () => StartingModePreference): ChatModeSelection {
     let preference: StartingModePreference;
@@ -313,10 +330,7 @@ export class StartingModeAuthority {
     }
     this.observe(preference);
     if (!this.interactive) return this.selection('ask', 'configured');
-    if (
-      preference.mode === 'auto' &&
-      (!this.autoAdmitted || preference.source !== 'global' || preference.globalMode !== 'auto')
-    ) {
+    if (preference.mode === 'auto' && !this.canStartAuto(preference)) {
       this.revoke();
       throw new CliError(
         'invalid_invocation',

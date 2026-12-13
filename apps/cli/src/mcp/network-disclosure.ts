@@ -15,9 +15,19 @@ export function networkDisclosure(
 ): ToolPreview {
   const { network, entry } = target;
   const guided = network.purpose === 'guided-search';
-  const action = guided
-    ? 'Search without an account - Exa MCP'
-    : 'Network MCP - May change remote data';
+  const route = new URL(network.endpoint);
+  const port =
+    route.port || (route.protocol === 'https:' || route.protocol === 'wss:' ? '443' : '80');
+  // The full view repeats the target on every page. Keep the reviewed
+  // origin, effect and any additional recipients there as arguments scroll.
+  const action =
+    (recipients.labels.length > 1 ? String(recipients.labels.length) + ' models - ' : '') +
+    route.protocol +
+    '//' +
+    route.hostname +
+    ':' +
+    port +
+    (guided ? ' - Search without an account - Exa MCP' : ' - May change remote data');
   // Legacy SSE carries notifications on the registered stream. Tool
   // messages use a distinct POST destination. Never inspect or display
   // server-issued session parameters in the private review.
@@ -28,11 +38,8 @@ export function networkDisclosure(
           {
             name: 'Send',
             value: network.continuationPath
-              ? 'POST ' +
-                new URL(network.endpoint).origin +
-                network.continuationPath +
-                ' (approved path)'
-              : 'POST to a server-selected path on ' + new URL(network.endpoint).origin,
+              ? 'POST ' + route.origin + network.continuationPath + ' (approved path)'
+              : 'POST to a server-selected path on ' + route.origin,
           },
         ]
       : [{ name: 'Send', value: network.endpoint }];

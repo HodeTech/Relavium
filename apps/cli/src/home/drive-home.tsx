@@ -118,11 +118,7 @@ import {
 } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import { IGNORED_DOMAINS } from '../chat/chat-http.js';
-import {
-  createStartingModeRuntime,
-  refreshToolMode,
-  startingModeConfigObserver,
-} from '../chat/starting-mode.js';
+import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
 import { admitFsInvocation, admitChatFsPolicy } from '../engine/tool-host/fs-admission.js';
@@ -1999,14 +1995,21 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       signal: AbortSignal | undefined,
       factory: (
         host: SessionHostOwner | undefined,
-        refresh: typeof startingModes.forBuild,
+        refresh: (
+          cwd: string,
+          mode?: ReseatTarget['refreshTools'],
+        ) => ReturnType<typeof startingModes.forBuild>,
       ) => Promise<HomeChatSession>,
     ): Promise<HomeChatSession> => {
       let restart: (() => boolean) | undefined;
-      const refresh = (cwd: string) =>
-        startingModes.forBuild(cwd, (current) => {
-          restart = current;
-        });
+      const refresh = (cwd: string, mode?: ReseatTarget['refreshTools']) =>
+        startingModes.forBuild(
+          cwd,
+          (current) => {
+            restart = current;
+          },
+          mode,
+        );
       let pendingWork: SessionWorkOwner | undefined;
       try {
         const candidate = await constructChat(async (host) => {
@@ -2051,7 +2054,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
       constructPendingChat(restoreSignal, async (host, refresh) => {
-        let start = refresh(deps.global.cwd);
+        let start = refresh(deps.global.cwd, target?.refreshTools);
         if (target?.connectionCurrent?.() === false)
           throw new CliError(
             'invalid_invocation',
@@ -2086,7 +2089,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 },
         };
         if (record.context.workingDir !== deps.global.cwd)
-          start = refresh(record.context.workingDir);
+          start = refresh(record.context.workingDir, target?.refreshTools);
         const resolvePrice = readUserPricingOverlay(opened.db);
         // The store's SEED comes from the build (it needs `built.resumeState`), so it cannot exist before the build —
         // yet a governor/effort callback could fire DURING it. Every notice sink here goes through this one indirection:
@@ -2124,7 +2127,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onRequestContextFault: noteToStore,
             onRequestContextSent: noteToStore,
             ...(deps.networkReview ? { networkProfiles: deps.networkReview.profiles } : {}),
-            startingMode: refreshToolMode(start.startingMode, target?.refreshTools),
+            startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             delegation: delegationPort.delegates,
             operatorHomeDir: homeDir,
