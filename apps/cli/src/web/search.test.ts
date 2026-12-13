@@ -1,0 +1,232 @@
+import { describe, expect, it } from 'vitest';
+import { buildServerToolDefs } from '@relavium/mcp';
+import { guidedEvidence, keyedEvidence, searchDestination } from './search-evidence.js';
+import { prepareGuidedQuery, prepareKeyedQuery } from './search-request.js';
+import { createWebTurns, searchReadiness, type SearchFacts } from './web-turn.js';
+
+describe('public search request', () => {
+  const query = '  İstanbul 🐈  ';
+  const parse = (value: unknown) => value;
+  it('validates the expanded phrase with the actual compiled parser', () => {
+    const { admitted } = buildServerToolDefs('guide', [
+      {
+        name: 'web_search_exa',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['query', 'objective'],
+          properties: {
+            query: { type: 'string' },
+            objective: { type: 'string' },
+            numResults: { type: 'integer' },
+          },
+        },
+      },
+    ]);
+    const [def] = admitted.keys();
+    if (!def) throw new Error('missing compiler');
+    const accepted = prepareGuidedQuery({ query }, (value) => def.parseArgs(value));
+    expect(accepted).toEqual({ query, objective: query, numResults: 5 });
+    expect(Object.isFrozen(accepted)).toBe(true);
+    expect(
+      prepareGuidedQuery({ query }, () => ({ ...accepted, objective: 'different' })),
+    ).toBeUndefined();
+    expect(
+      prepareGuidedQuery({ query }, () => {
+        throw new Error('refused');
+      }),
+    ).toBeUndefined();
+    for (const extra of [
+      { maxResults: 5 },
+      { objective: query },
+      { numResults: 5 },
+      { anything: null },
+    ])
+      expect(prepareGuidedQuery({ query, ...extra }, parse)).toBeUndefined();
+  });
+  it.each([
+    '',
+    '   ',
+    '\n',
+    '\u202ehidden',
+    '\ud800',
+    '\u200b',
+    'Bearer private-phrase-01234567890',
+    '𐍈'.repeat(601),
+    'word '.repeat(76),
+  ])('refuses a non-public or oversized phrase %#', (query) => {
+    expect(prepareGuidedQuery({ query }, parse)).toBeUndefined();
+    expect(prepareKeyedQuery({ query })).toBeUndefined();
+  });
+  it('uses the fixed query mode and accepts only the bounded count', () => {
+    const keyed = prepareKeyedQuery({ query });
+    expect(keyed).toEqual({ query, numResults: 5, type: 'auto', contents: { highlights: true } });
+    expect(Object.isFrozen(keyed?.contents)).toBe(true);
+    expect(prepareKeyedQuery({ query: '𐍈'.repeat(600), maxResults: 10 })).toBeDefined();
+    expect(prepareKeyedQuery({ query: 'word '.repeat(75) })).toBeDefined();
+    for (const maxResults of [0, 1.5, 11, null, '1'])
+      expect(prepareKeyedQuery({ query, maxResults })).toBeUndefined();
+    expect(prepareKeyedQuery({ query, endpoint: 'https://example.org/' })).toBeUndefined();
+  });
+});
+
+describe('root chat Web allowance', () => {
+  it('counts admitted attempts once, keeps cancellation free, and separates turns', () => {
+    const chat = createWebTurns();
+    const turn = chat.begin();
+    const cancelled = turn.reserve('search');
+    expect(turn.reserve('page')).toBeUndefined();
+    cancelled?.release();
+    for (let i = 0; i < 3; i++) {
+      const reservation = turn.reserve('search');
+      cancelled?.release();
+      expect(turn.status('page')).toBe('busy');
+      expect(reservation?.admit()).toBe(true);
+      expect(reservation?.admit()).toBe(false);
+      reservation?.release();
+    }
+    expect(turn.status('search')).toBe('limit');
+    for (let i = 0; i < 5; i++) {
+      const reservation = turn.reserve('page');
+      expect(reservation?.admit()).toBe(true);
+      reservation?.release();
+    }
+    expect(turn.status('page')).toBe('limit');
+    const later = chat.begin();
+    const stale = later.reserve('search');
+    const next = chat.begin();
+    expect(next.reserve('search')).toBeUndefined();
+    expect(stale?.admit()).toBe(false);
+    stale?.release();
+    expect(next.status('search')).toBe('available');
+    chat.invalidate();
+    expect(next.status('search')).toBe('expired');
+  });
+  const facts: SearchFacts = {
+    choice: { route: 'exa-mcp', id: 'mcp_exa_web_search_exa', approvedInAuto: true },
+    mode: 'ask',
+    authored: false,
+    granted: true,
+    qualified: true,
+    recipientsCurrent: true,
+    toolModel: true,
+    inRegistry: true,
+    autoAccepted: true,
+    automaticDelivery: false,
+    interactive: true,
+    allowance: 'available',
+  };
+  const cases: readonly [Partial<SearchFacts>, string][] = [
+    [{}, 'ready'],
+    [{ mode: 'accept-edits' }, 'ready'],
+    [{ mode: 'plan' }, 'plan'],
+    [{ mode: 'auto' }, 'ready'],
+    [{ mode: 'auto', autoAccepted: false }, 'auto-blocked'],
+    [{ mode: 'auto', automaticDelivery: true }, 'auto-blocked'],
+    [
+      { mode: 'auto', choice: { route: 'exa-mcp', id: 'tool', approvedInAuto: false } },
+      'auto-blocked',
+    ],
+    [{ choice: 'off' }, 'off'],
+    [{ choice: 'review' }, 'review'],
+    [{ authored: true }, 'not-granted'],
+    [{ granted: false }, 'not-granted'],
+    [{ qualified: false }, 'unavailable'],
+    [{ interactive: false }, 'unavailable'],
+    [{ toolModel: false }, 'model'],
+    [{ recipientsCurrent: false }, 'review'],
+    [{ inRegistry: false }, 'refresh'],
+    [{ allowance: 'limit' }, 'limit'],
+    [{ allowance: 'busy' }, 'busy'],
+    [{ allowance: 'expired' }, 'expired'],
+  ];
+  it.each(cases)('projects exactly one state for %j', (change, expected) => {
+    expect(searchReadiness({ ...facts, ...change }).state).toBe(expected);
+  });
+  it('keeps an authored agent on the keyed definition', () => {
+    expect(searchReadiness({ ...facts, authored: true, choice: { route: 'exa-api' } })).toEqual({
+      state: 'ready',
+      route: 'exa-api',
+      id: 'web_search',
+    });
+  });
+});
+
+describe('bounded search evidence', () => {
+  const id = (i: number) => 'K7.' + (i + 1);
+  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  const long = 'Atlas "\t🌊\\'.repeat(3000);
+  it('distributes space across complete links, even with escapes and a long first passage', () => {
+    const text = Array.from(
+      { length: 5 },
+      (_, i) =>
+        'Title: Guide ' +
+        i +
+        '\nURL: https://docs.example/' +
+        i +
+        '\nText: excerpt-' +
+        i +
+        ' ' +
+        (i === 0 ? long : long.slice(0, 360)),
+    ).join('\n');
+    const result = guidedEvidence(text);
+    expect(result?.kind).toBe('Unverified server text');
+    expect(result?.truncated).toBe(true);
+    expect(size(result)).toBeLessThanOrEqual(8192);
+    expect(result?.text).not.toMatch(/\p{Cs}/u);
+    for (let i = 0; i < 5; i++)
+      expect(result?.text).toContain('https://docs.example/' + i + '\nText: excerpt-' + i);
+    expect(result).not.toHaveProperty('results');
+  });
+  it('keeps ambiguous text a single observation with no partial link or inferred count', () => {
+    const result = guidedEvidence(
+      'Title: A\nURL: https://docs.example/a\nText: A\nURL: https://docs.example/' +
+        'abc/'.repeat(3000),
+    );
+    expect(result?.truncated).toBe(true);
+    expect(result?.text).not.toContain('abc/');
+    expect(result?.text).toContain('https://docs.example/a');
+    expect(guidedEvidence('no results')).toEqual(
+      expect.objectContaining({ text: 'no results', truncated: false }),
+    );
+    expect(guidedEvidence('')).toBeUndefined();
+    expect(guidedEvidence(long.repeat(90))).toBeUndefined();
+  });
+  it.each([
+    'http://docs.example/',
+    'https://127.0.0.1/',
+    'https://docs.example/?token=private',
+    'https://docs.example/%0A',
+    'https://me@docs.example/',
+    'https://docs.example/%ZZ',
+  ])('drops an unusable destination %#', (url) => expect(searchDestination(url)).toBeUndefined());
+  it('distinguishes empty, filtered, malformed and complete provider results', () => {
+    expect(keyedEvidence({ results: [] }, 5, id).state).toBe('empty');
+    expect(keyedEvidence({ results: [{}] }, 5, id).state).toBe('unusable');
+    for (const raw of [
+      null,
+      { results: 0 },
+      { results: [], error: 'refused' },
+      { results: [{}, {}] },
+    ])
+      expect(keyedEvidence(raw, 1, id).state).toBe('invalid');
+    const url = 'https://docs.example/guide';
+    const result = keyedEvidence({ results: [{ url }, { url }, {}] }, 5, id);
+    if (result.state !== 'results') throw new Error('expected results');
+    expect(result.evidence.results).toEqual([{ url, id: 'K7.1', title: '', snippet: null }]);
+    expect(result.evidence.omitted).toBe(2);
+  });
+  it('keeps whole destinations ahead of excerpts in provider order', () => {
+    const results = Array.from({ length: 10 }, (_, i) => ({
+      title: 'Guide ' + i,
+      url: 'https://docs.example/' + i,
+      highlights: [long],
+    }));
+    const result = keyedEvidence({ results }, 10, id);
+    if (result.state !== 'results') throw new Error('expected hits');
+    expect(result.evidence.results.map((row) => row.url)).toEqual(results.map((row) => row.url));
+    expect(result.evidence.results.every((row) => row.snippet?.includes('Atlas'))).toBe(true);
+    expect(result.evidence.truncated).toBe(true);
+    expect(size(result.evidence)).toBeLessThanOrEqual(8192);
+  });
+});

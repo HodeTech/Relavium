@@ -47,7 +47,7 @@ export const TEXT_ENTRY_LIMIT = 4096;
 
 /** A letter key the step lists, and what it does (`[r] again`). */
 export interface PopupControl {
-  /** One lower-case letter or digit. */
+  /** One lower-case letter, digit or a literal space. */
   readonly key: string;
   readonly verb: string;
   /** A labelled held-key repeat or release must not run this control. */
@@ -1340,7 +1340,12 @@ function stepItems(
     });
   for (const control of spec.controls ?? [])
     items.push({
-      keys: control.deleteKey === true ? [control.key, POPUP_KEYS.delete] : control.key,
+      keys:
+        control.deleteKey === true
+          ? [control.key, POPUP_KEYS.delete]
+          : control.key === ' '
+            ? 'Space'
+            : control.key,
       verb: control.verb,
     });
   return items;

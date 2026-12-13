@@ -1,0 +1,471 @@
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import { keyHint } from '../render/tui/legend.js';
+import type { GuidedSetup, UseSearchReview } from '../web/guided-setup.js';
+import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
+import type { WebPermissionsPort } from './operator-settings-port.js';
+import type { PopupContext } from './popup-host.js';
+import type { PopupStep } from './popup-reducer.js';
+import { scrubPopupText } from './popup-text.js';
+import { macrotask, startPopupWork, type PopupWorkOwner } from './popup-work.js';
+import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
+
+const ROUTES = 0,
+  INFO = 1,
+  SAVE = 2,
+  CHECK = 3,
+  TOOL = 4,
+  USE = 5,
+  AUTO = 6,
+  ALLOW = 7,
+  STOP = 8,
+  OFF = 9,
+  WORK = 10,
+  RETRY = 11;
+const choose = { key: ' ', verb: 'select', firstPressOnly: true } as const;
+
+function report(lines: readonly string[]): PopupContent {
+  return {
+    kind: 'report',
+    page: true,
+    lines: lines.flatMap((line) => wrapRows(scrubPopupText(line), SETTINGS_REPORT_WIDTH)),
+  };
+}
+
+function confirm(name: string, verb: string, back = ROUTES): PopupStep {
+  return {
+    name,
+    back,
+    content: report([]),
+    holds: 'chord',
+    chordOnDemand: true,
+    chord: { verb, deny: 'cancel' },
+    enter: 'review',
+  };
+}
+
+function routes(state: GuidedSetup, origin: PopupOrigin, manage: boolean): PopupContent {
+  const guided = state.selected
+    ? 'Selected'
+    : state.route === 'exa-mcp'
+      ? 'Needs review'
+      : state.reason
+        ? 'Unavailable'
+        : state.reuse
+          ? 'Saved · inactive'
+          : state.saved
+            ? 'Finish setup'
+            : 'Limited free access';
+  const status = state.selected
+    ? origin === 'home'
+      ? 'Selected for this project · Check at chat start'
+      : 'Selected · Check tools in a new chat'
+    : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
+  return {
+    kind: 'list',
+    lead: status,
+    initialRow: state.route === 'exa-api' ? 'key' : 'guide',
+    rows: [
+      { id: 'guide', label: 'Without an account', detail: 'Exa MCP', tag: guided },
+      {
+        id: 'key',
+        label: 'With my search key',
+        detail: 'Exa API · Uses credits',
+        tag: state.route === 'exa-api' ? 'Selected' : 'Unavailable',
+      },
+      { id: 'link', label: 'Read a known URL', detail: 'Choose a site' },
+      { id: 'details', label: 'Limits and data use', detail: 'Public text only' },
+      ...(state.selected && !state.allowed
+        ? [{ id: 'auto', label: 'Use in Auto', detail: 'Off in Auto' }]
+        : []),
+      ...(state.stop
+        ? [
+            {
+              id: 'stop',
+              label: 'Stop MCP Auto access',
+              detail: state.allowed && state.selected ? 'Approved' : 'Saved · inactive',
+            },
+          ]
+        : []),
+      ...(state.offReview ? [{ id: 'off', label: 'Turn off search', detail: 'This project' }] : []),
+      ...(manage && state.manage
+        ? [{ id: 'manage', label: 'Manage connection', detail: 'Saved · Exa MCP' }]
+        : []),
+    ],
+  };
+}
+
+/** One child slot under Permissions. No connection starts until the check
+ * review is acknowledged. Each async action owns exactly one abort signal. */
+export function openSearchSession(
+  parent: PopupContext,
+  origin: PopupOrigin,
+  read: NonNullable<WebPermissionsPort['search']>,
+  owner: PopupWorkOwner | undefined,
+  back: (focus: string) => void,
+  manage?: (selection: McpRegistrationSelection) => void,
+) {
+  let state: GuidedSetup | undefined;
+  let use: UseSearchReview | undefined;
+  let checked = false;
+  let work: AbortController | undefined;
+  let pending:
+    | { step: number; question: string; run: (signal: AbortSignal) => Promise<void> }
+    | undefined;
+
+  const run = (
+    ctx: PopupContext,
+    what: string,
+    operation: (signal: AbortSignal) => Promise<void>,
+    failure: string,
+    step = WORK,
+    recheck = false,
+  ) => {
+    work?.abort();
+    const active = new AbortController();
+    work = active;
+    const { signal } = active;
+    pending = undefined;
+    ctx.discardNotices();
+    ctx.setContent(step, { kind: 'loading', what }, [], false);
+    ctx.goToStep(step);
+    const failed = () => {
+      if (signal.aborted) return;
+      ctx.setContent(
+        RETRY,
+        {
+          kind: 'list',
+          lead: failure,
+          rows: [
+            recheck
+              ? { id: 'recheck', label: 'Check again', detail: 'Review before connecting' }
+              : { id: 'retry', label: 'Reload Search settings' },
+            { id: 'leave', label: 'Continue without changes' },
+          ],
+        },
+        [],
+        'choose',
+      );
+      ctx.goToStep(RETRY);
+    };
+    startPopupWork(
+      owner,
+      async () => {
+        await macrotask();
+        if (signal.aborted) return;
+        try {
+          await operation(signal);
+        } catch {
+          failed();
+        }
+      },
+      failed,
+    );
+  };
+  const show = (ctx: PopupContext, next: GuidedSetup) => {
+    state = next;
+    use = undefined;
+    checked = false;
+    ctx.setContent(ROUTES, routes(next, origin, !!manage), [], 'open');
+    ctx.goToStep(ROUTES);
+  };
+  const load = (ctx: PopupContext) =>
+    run(
+      ctx,
+      'Reading project Search',
+      async (signal) => {
+        const next = await read(signal);
+        if (!signal.aborted) show(ctx, next);
+      },
+      'Cannot read Search. Check project permissions.',
+      ROUTES,
+    );
+  const info = (ctx: PopupContext, ...lines: string[]) => {
+    ctx.setContent(INFO, report(lines));
+    ctx.goToStep(INFO);
+  };
+  const review = (
+    ctx: PopupContext,
+    step: number,
+    lines: readonly string[],
+    question: string,
+    action: (signal: AbortSignal) => Promise<void>,
+  ) => {
+    pending = { step, question, run: action };
+    ctx.discardNotices();
+    ctx.setContent(step, report(lines), [], 'confirm');
+    ctx.goToStep(step);
+  };
+  const tool = (ctx: PopupContext, step: number) => {
+    if (ctx.stepIndex() !== step) ctx.setContent(step, { kind: 'loading', what: 'Choosing tool' });
+    const auto = step === AUTO;
+    const rows = [
+      {
+        id: 'tool',
+        label: (checked ? '[x] ' : '[ ] ') + (auto ? 'Use in Auto' : 'Search the web'),
+        detail: 'web_search_exa',
+        controls: [choose],
+        enterVerb: 'select',
+      },
+      {
+        id: 'review',
+        label: auto ? 'Review Auto access' : 'Use in this project',
+        enterVerb: 'review',
+      },
+      ...(auto ? [{ id: 'skip', label: 'Skip', detail: 'Keep interactive search' }] : []),
+    ];
+    ctx.setContent(
+      step,
+      {
+        kind: 'list',
+        lead: auto
+          ? 'Selected · Auto can run on queued turns'
+          : 'Exa MCP · No account · Other tools stay off',
+        rows,
+      },
+      [],
+      'choose',
+    );
+    ctx.goToStep(step);
+  };
+  const check = async (ctx: PopupContext, next: GuidedSetup, signal: AbortSignal) => {
+    const discovery = await next.checkTools?.();
+    signal.throwIfAborted();
+    if (!discovery) {
+      show(ctx, next);
+      return;
+    }
+    review(ctx, CHECK, discovery.lines, 'Connect to Exa and check tools now?', async (signal) => {
+      const result = await discovery.discover(signal);
+      signal.throwIfAborted();
+      use = result;
+      checked = false;
+      tool(ctx, TOOL);
+    });
+  };
+  const open = async (ctx: PopupContext, id: string, current: GuidedSetup, signal: AbortSignal) => {
+    if (id === 'key')
+      return info(
+        ctx,
+        'Unavailable · Keyed search has not been qualified in this build.',
+        'Exa API uses account credits. No key is read here.',
+      );
+    if (id === 'details')
+      return info(
+        ctx,
+        'This project · ' + current.project,
+        'Use public text only. Exa receives the phrase twice via MCP, as query and objective.',
+        'Limited free access. No automatic switch to paid search.',
+        'Up to 600 characters and 75 words. Five results requested per MCP search.',
+        'Model providers may charge for processing results. Chat history and terminal scrollback can retain facts and links.',
+        'A connection check sends no search. Independent MCP tools keep their own permissions.',
+      );
+    if (id === 'stop' || id === 'off') {
+      const edit = id === 'stop' ? current.stop : current.offReview;
+      if (!edit) return;
+      review(
+        ctx,
+        id === 'stop' ? STOP : OFF,
+        edit.lines,
+        id === 'stop' ? 'Stop MCP Auto for this project?' : 'Turn off Search for this project?',
+        async (signal) => {
+          edit.publish();
+          ctx.notifyHost(
+            id === 'stop' ? 'Project MCP Auto stopped.' : 'Search turned off for this project.',
+          );
+          const next = await read(signal);
+          if (!signal.aborted) show(ctx, next);
+        },
+      );
+      return;
+    }
+    if (current.reason)
+      return info(
+        ctx,
+        current.reason,
+        'No connection made.',
+        'You can still manage exact domains in Web access.',
+      );
+    if (current.save) {
+      const edit = current.save();
+      review(ctx, SAVE, edit.lines, 'Save connection without contacting Exa?', async (signal) => {
+        const result = edit.publish();
+        if (result === 'unconfirmed') ctx.notifyHost('Connection written. Disk sync unconfirmed.');
+        const next = await read(signal);
+        signal.throwIfAborted();
+        if (result === 'unconfirmed' || next.version !== current.version) return show(ctx, next);
+        state = next;
+        await check(ctx, next, signal);
+      });
+    } else if (current.checkTools) await check(ctx, current, signal);
+    else if (current.reuse) {
+      use = current.reuse();
+      checked = false;
+      tool(ctx, TOOL);
+    } else if (current.auto) {
+      checked = false;
+      tool(ctx, AUTO);
+    } else
+      info(
+        ctx,
+        'Selected · Exa MCP · No account',
+        'Project · ' + current.project,
+        'Auto approval saved. Auto also requires global risk acceptance.',
+        'Eligible chats check tools at startup. Ask and Accept Edits review each call.',
+      );
+  };
+  const opened = parent.openChild(
+    {
+      id: 'search-setup',
+      title: 'Search the web',
+      origin,
+      rail: 'path',
+      steps: [
+        { name: 'Project', content: { kind: 'loading', what: 'Reading Search' }, exitVerb: 'back' },
+        { name: 'Details', back: ROUTES, content: report([]) },
+        confirm('Save connection', 'save'),
+        confirm('Check available tools', 'check'),
+        { name: 'Use in this project', back: ROUTES, content: report([]) },
+        confirm('Review Search', 'use', TOOL),
+        { name: 'Use in Auto', back: ROUTES, content: report([]) },
+        confirm('Allow in Auto', 'allow', AUTO),
+        confirm('Stop Auto', 'stop'),
+        confirm('Turn off search', 'turn off'),
+        { name: 'Working', back: ROUTES, content: { kind: 'loading', what: 'Preparing' } },
+        { name: 'Needs review', back: ROUTES, content: report([]) },
+      ],
+    },
+    {
+      control(ctx, key, row) {
+        const step = ctx.stepIndex();
+        if (key === ' ' && (step === TOOL || step === AUTO) && row?.id === 'tool') {
+          checked = !checked;
+          tool(ctx, step);
+        }
+      },
+      enter(ctx, row) {
+        const step = ctx.stepIndex();
+        if (step === RETRY) {
+          if (row?.id === 'leave') parent.close();
+          else if (row?.id === 'recheck')
+            run(
+              ctx,
+              'Reading saved connection',
+              async (signal) => {
+                const next = await read(signal);
+                signal.throwIfAborted();
+                state = next;
+                await check(ctx, next, signal);
+              },
+              'Reload Search settings before trying again.',
+            );
+          else load(ctx);
+          return;
+        }
+        const current = state;
+        if (!current) return;
+        if (step === ROUTES && row) {
+          if (row.id === 'link') {
+            ctx.close();
+            back('link');
+            return;
+          }
+          if (row.id === 'manage' && current.manage && manage) {
+            ctx.close();
+            manage(current.manage);
+            return;
+          }
+          run(
+            ctx,
+            'Preparing review',
+            (signal) => open(ctx, row.id, current, signal),
+            'Check Search settings and try again.',
+          );
+          return;
+        }
+        if (step === TOOL || step === AUTO) {
+          if (row?.id === 'tool') {
+            checked = !checked;
+            tool(ctx, step);
+            return;
+          }
+          if (row?.id === 'skip') {
+            load(ctx);
+            return;
+          }
+          if (!checked) {
+            ctx.notify('Select the tool first.');
+            return;
+          }
+          if (row?.id !== 'review') return;
+          const proposal = use;
+          if (step === TOOL && proposal) {
+            review(
+              ctx,
+              USE,
+              proposal.lines,
+              'Use Exa MCP for Search in this project?',
+              async (signal) => {
+                const version = await proposal.publish(signal);
+                const next = await read(signal);
+                signal.throwIfAborted();
+                show(ctx, next);
+                if (next.version === version && next.selected && next.auto) tool(ctx, AUTO);
+              },
+            );
+          } else if (step === AUTO && current.auto) {
+            try {
+              const edit = current.auto();
+              review(ctx, ALLOW, edit.lines, 'Allow project Search in Auto?', async (signal) => {
+                edit.publish();
+                ctx.notifyHost('Auto saved. Global acceptance also required.');
+                const next = await read(signal);
+                if (!signal.aborted) show(ctx, next);
+              });
+            } catch {
+              load(ctx);
+              ctx.notify('Check the selection and review again.');
+            }
+          }
+          return;
+        }
+        if (!pending || pending.step !== step) return;
+        if (!ctx.reportRead()) {
+          ctx.notify('Read the entire review first.');
+          return;
+        }
+        ctx.discardNotices();
+        ctx.setContent(step, report([pending.question]), [], false);
+        if (!ctx.armReviewedChord()) load(ctx);
+      },
+      chord(ctx) {
+        const edit = pending;
+        if (!edit || edit.step !== ctx.stepIndex()) return;
+        const network = edit.step === CHECK || (edit.step === USE && !!state?.checkTools);
+        run(
+          ctx,
+          network
+            ? keyHint([{ text: 'Checking tools' }, { keys: 'Esc', verb: 'stop' }])
+            : 'Applying change',
+          edit.run,
+          network
+            ? edit.step === CHECK
+              ? 'Connection saved · Check failed'
+              : 'Selection unconfirmed. Check saved access.'
+            : 'Change unconfirmed. Reload Search settings.',
+          WORK,
+          network,
+        );
+      },
+      stepChanged(ctx, _from, to) {
+        pending = undefined;
+        work?.abort();
+        if (to === ROUTES) load(ctx);
+      },
+      closed(reason) {
+        work?.abort();
+        if (reason === 'escape') back('search');
+      },
+    },
+  );
+  if (opened.opened) load(opened.context);
+}

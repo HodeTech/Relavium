@@ -1,0 +1,330 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { McpDiscovery } from '@relavium/mcp';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { loadChatConfig } from '../config/load.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import * as local from '../mcp/anchored-permission.js';
+import * as servers from '../engine/mcp-servers.js';
+import { mcpLiveToolProofs, inspectMcpAttachment } from '../mcp/attachment-authority.js';
+import { networkAutoPermission } from '../mcp/network-permission.js';
+import { readMcpRegistrations } from '../mcp/registrations.js';
+import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
+import { readGuidedSetup } from '../web/guided-setup.js';
+import { projectSearch, prepareSearchChoice } from '../web/project-search.js';
+import { createOperatorSettingsPort } from './operator-settings-port.js';
+import { currentStep } from './popup-reducer.js';
+import type { SettingsSurface } from './settings-port.js';
+import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
+
+const name = 'exa-search';
+const live: McpDiscovery = {
+  identity: { protocolVersion: '2025-11-25', peerVersion: 'offline', toolListRevision: 0 },
+  tools: ['web_search_exa', 'other'].map((name) => ({ name, inputSchema: { type: 'object' } })),
+};
+const accept = () => {};
+const policy = {
+  profiles: {
+    current: () => true,
+    enabled: () => true,
+    guidedSchema: mcpLiveToolProofs(name, live)[0]?.schema ?? '',
+  },
+  tty: { isTTY: true },
+  recipients: () => ({ proof: 'd'.repeat(64), labels: ['Approved model'], current: () => true }),
+};
+function offline() {
+  return vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+    capability: { call: () => Promise.reject(new Error('unexpected invocation')) },
+    toolDefs: [],
+    skipped: [],
+    toolIdsByServer: new Map(),
+    childPids: [],
+    readDiscovery: () => live,
+    close: () => Promise.resolve(),
+  });
+}
+describe.skipIf(process.platform === 'win32')('project Search setup', () => {
+  let context: { home: string; cwd: string };
+  let connect: ReturnType<typeof offline>;
+  const read = () => readGuidedSetup(context, { assertAdmitting: accept }, policy);
+  const auto = () => networkAutoPermission(context, name, 'project');
+  beforeEach(async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'search-setup-'));
+    context = { home, cwd: join(home, 'work') };
+    mkdirSync(context.cwd);
+    connect = offline();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(context.home, { recursive: true, force: true });
+  });
+  const open = async (surface: SettingsSurface = 'home', qualified = true) => {
+    const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
+    const runtime = createStartingModeRuntime(loadChatConfig(context), true);
+    const operator = createOperatorSettingsPort(
+      runtime,
+      context.cwd,
+      { configPath: undefined },
+      accept,
+      undefined,
+      qualified ? { network: policy } : undefined,
+    );
+    const key = (input = '', options: Parameters<typeof rig.press>[1] = {}) => {
+      rig.settle();
+      rig.press(input, options);
+    };
+    const enter = () => key('', ENTER);
+    const escape = () => key('', ESC);
+    const step = () => {
+      const frame = rig.host.getSnapshot().frame;
+      if (!frame) throw new Error('unexpected close');
+      return currentStep(frame);
+    };
+    const screen = (renderer: 'alt' | 'inline') => {
+      const { frame, notice } = rig.host.getSnapshot();
+      return popupBoxOf(
+        frame,
+        { renderer, color: false, size: { cols: 80, rows: 24 } },
+        notice,
+      ).rows.join('\n');
+    };
+    const until = async (name: string) =>
+      vi.waitFor(
+        () => {
+          expect(step().spec.name, screen('inline')).toBe(name);
+          expect(step().state.content.kind).not.toBe('loading');
+        },
+        { interval: 8, timeout: 2500 },
+      );
+    const choose = (id: string) => {
+      key('', { home: true });
+      for (let i = 0; i < rig.rows().all.length && rig.rows().highlighted !== id; i++)
+        key('', DOWN);
+      expect(rig.rows().highlighted).toBe(id);
+      enter();
+    };
+    const confirm = () => {
+      expect(step().state.content.kind).toBe('report');
+      for (let i = 0; i < 34; i++) key('', DOWN);
+      enter();
+      key('y', { ctrl: true });
+    };
+    expect(
+      rig.open(
+        {
+          operator,
+          permissions: {
+            port: {
+              surface: surface === 'home' ? 'project' : 'chat',
+              load: () => ({ session: [] }),
+              withdraw: () => {
+                throw new Error('unexpected');
+              },
+            },
+          },
+        },
+        'permissions',
+        surface,
+      ).opened,
+    ).toBe(true);
+    key('w');
+    await until('Domains');
+    key('s');
+    await until('Project');
+    return { ...rig, key, enter, escape, choose, step, screen, until, confirm };
+  };
+  it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+    'reviews each boundary independently from %s',
+    async (surface) => {
+      const ui = await open(surface);
+      try {
+        expect(ui.rows().highlighted).toBe('guide');
+        for (const renderer of ['alt', 'inline'] as const)
+          expect(ui.screen(renderer)).toContain('Without an account');
+        ui.enter();
+        await ui.until('Save connection');
+        expect(readMcpRegistrations(context)).toHaveLength(0);
+        ui.confirm();
+        await ui.until('Check available tools');
+        expect(connect).not.toHaveBeenCalled();
+        expect(readMcpRegistrations(context)).toHaveLength(1);
+        ui.confirm();
+        await ui.until('Use in this project');
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(ui.rows().all[0]).toContain('[ ]');
+        ui.choose('review');
+        expect(ui.step().spec.name).toBe('Use in this project');
+        ui.key('', { home: true });
+        ui.key(' ');
+        expect(ui.rows().all[0]).toContain('[x]');
+        ui.choose('review');
+        await ui.until('Review Search');
+        expect(JSON.stringify(ui.step().state.content)).toContain('Approved\\\\u0020model');
+        expect(projectSearch(context).state).toBe('off');
+        ui.confirm();
+        await ui.until('Use in Auto');
+        expect(connect).toHaveBeenCalledTimes(2);
+        expect(read().selected).toBe(true);
+        expect(auto().state).toBe('off');
+        expect(ui.rows().all[0]).toContain('[ ]');
+        ui.enter();
+        ui.choose('review');
+        await ui.until('Allow in Auto');
+        ui.confirm();
+        await ui.until('Project');
+        expect(auto().value?.ids).toEqual(['mcp_exa-search_web_search_exa']);
+        ui.choose('off');
+        await ui.until('Turn off search');
+        ui.confirm();
+        await ui.until('Project');
+        expect(projectSearch(context).state).toBe('off');
+        expect(auto().state).toBe('approved');
+        ui.choose('guide');
+        await ui.until('Use in this project');
+        ui.enter();
+        ui.choose('review');
+        expect(JSON.stringify(ui.step().state.content)).toContain('Resume the existing Auto');
+        ui.confirm();
+        await ui.until('Project');
+        expect(read().selected).toBe(true);
+        expect(connect).toHaveBeenCalledTimes(2);
+        ui.choose('stop');
+        await ui.until('Stop Auto');
+        ui.confirm();
+        await ui.until('Project');
+        expect(auto().state).toBe('off');
+        expect(read().selected).toBe(true);
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
+  it('keeps production closed, still offers domain management and returns to the right row', async () => {
+    const ui = await open('home', false);
+    try {
+      ui.enter();
+      await ui.until('Details');
+      expect(JSON.stringify(ui.step().state.content)).toContain('qualified');
+      ui.escape();
+      await ui.until('Project');
+      ui.choose('link');
+      await ui.until('Domains');
+      expect(ui.rows().highlighted).toBe('link');
+      ui.key('s');
+      await ui.until('Project');
+      ui.escape();
+      await ui.until('Domains');
+      expect(ui.rows().highlighted).toBe('search');
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      ui.host.dispose();
+    }
+  });
+  it('keeps the completed save and stops before discovery', async () => {
+    const ui = await open();
+    try {
+      ui.enter();
+      await ui.until('Save connection');
+      ui.confirm();
+      await ui.until('Check available tools');
+      ui.escape();
+      await ui.until('Project');
+      expect(ui.screen('alt')).toContain('Finish setup');
+      expect(ui.screen('inline')).toContain('Manage connection');
+      ui.enter();
+      await ui.until('Check available tools');
+      ui.confirm();
+      ui.escape();
+      await ui.until('Project');
+      expect(connect).not.toHaveBeenCalled();
+      expect(inspectMcpAttachment(context, name, 'project')).toBeUndefined();
+    } finally {
+      ui.host.dispose();
+    }
+  });
+  it('requires a fresh check after failure and allows skipping Auto', async () => {
+    read().save?.().publish();
+    connect.mockRejectedValueOnce(new Error('private detail'));
+    const ui = await open();
+    try {
+      ui.enter();
+      await ui.until('Check available tools');
+      ui.confirm();
+      await ui.until('Needs review');
+      expect(ui.screen('alt')).toContain('Connection saved');
+      expect(ui.screen('inline')).not.toContain('private detail');
+      ui.enter();
+      await ui.until('Check available tools');
+      expect(connect).toHaveBeenCalledTimes(1);
+      ui.confirm();
+      await ui.until('Use in this project');
+      ui.enter();
+      ui.choose('review');
+      ui.confirm();
+      await ui.until('Use in Auto');
+      ui.choose('skip');
+      await ui.until('Project');
+      expect(read().selected).toBe(true);
+      expect(auto().state).toBe('off');
+      expect(ui.screen('inline')).toContain('Off in Auto');
+    } finally {
+      ui.host.dispose();
+    }
+  });
+  it('does not select an attachment after a failed second publication', async () => {
+    read().save?.().publish();
+    const signal = new AbortController().signal;
+    const review = await read().checkTools?.();
+    if (!review) throw new Error('no check');
+    const use = await review.discover(signal);
+    vi.spyOn(local, 'replacePermission').mockImplementationOnce(() => {
+      throw new Error('interrupted');
+    });
+    await expect(use.publish(signal)).rejects.toThrow();
+    expect(inspectMcpAttachment(context, name, 'project')?.state).toBe('approved');
+    expect(read().selected).toBe(false);
+    expect(auto().state).toBe('off');
+    const resume = read().reuse?.();
+    if (!resume) throw new Error('missing review');
+    await resume.publish(signal);
+    expect(read().selected).toBe(true);
+    expect(connect).toHaveBeenCalledTimes(2);
+  });
+  it('refuses stale recipients and permission to use Auto after a switch', async () => {
+    read().save?.().publish();
+    const signal = new AbortController().signal;
+    const review = await read().checkTools?.();
+    if (!review) throw new Error('no check');
+    const use = await review.discover(signal);
+    const original = policy.recipients();
+    vi.spyOn(policy, 'recipients').mockReturnValueOnce({ ...original, proof: 'a'.repeat(64) });
+    await expect(use.publish(signal)).rejects.toThrow();
+    expect(connect).toHaveBeenCalledTimes(1);
+    await use.publish(signal);
+    const current = read();
+    const approval = current.auto?.();
+    if (!approval || !current.offReview) throw new Error('missing decisions');
+    current.offReview.publish();
+    expect(() => approval.publish()).toThrow();
+    expect(auto().state).toBe('off');
+  });
+  it('rejects a changed project choice before the second listing', async () => {
+    const first = read();
+    first.save?.().publish();
+    const signal = new AbortController().signal;
+    const review = await read().checkTools?.();
+    if (!review) throw new Error('no check');
+    const use = await review.discover(signal);
+    prepareSearchChoice(context, first.version, {
+      source: { route: 'exa-api', version: 'b'.repeat(64), current: () => true },
+      recipients: policy.recipients(),
+    }).publish(accept);
+    await expect(use.publish(signal)).rejects.toThrow();
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(projectSearch(context).value?.route).toBe('exa-api');
+    expect(inspectMcpAttachment(context, name, 'project')).toBeUndefined();
+  });
+});

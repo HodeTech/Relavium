@@ -1,0 +1,93 @@
+import type { ChatMode } from '@relavium/shared';
+
+type Capability = 'search' | 'page';
+type Allowance = 'available' | 'busy' | 'expired' | 'limit';
+const limits = { search: 3, page: 5 } as const;
+
+/** One instance per root chat. Only a new user submission starts a turn.
+ * A cancelled operation still occupies the slot until its own cleanup. */
+export function createWebTurns() {
+  let current: object | undefined;
+  let active: object | undefined;
+  return {
+    begin() {
+      const turn = {};
+      current = turn;
+      const attempts = { search: 0, page: 0 };
+      const status = (kind: Capability): Allowance => {
+        if (current !== turn) return 'expired';
+        if (active) return 'busy';
+        if (attempts[kind] >= limits[kind]) return 'limit';
+        return 'available';
+      };
+      return {
+        status,
+        reserve(kind: Capability) {
+          if (status(kind) !== 'available') return undefined;
+          const token = {};
+          active = token;
+          let sent = false;
+          return {
+            /** Synchronous with native admission. A late failure still costs one attempt. */
+            admit() {
+              if (active !== token || current !== turn || sent) return false;
+              sent = true;
+              attempts[kind]++;
+              return true;
+            },
+            release() {
+              if (active === token) active = undefined;
+            },
+          };
+        },
+      };
+    },
+    invalidate() {
+      current = undefined;
+    },
+  };
+}
+
+type SearchSelection =
+  | { readonly route: 'exa-mcp'; readonly id: string; readonly approvedInAuto: boolean }
+  | { readonly route: 'exa-api' };
+
+export interface SearchFacts {
+  readonly choice: SearchSelection | 'off' | 'review';
+  readonly mode: ChatMode;
+  readonly authored: boolean;
+  readonly granted: boolean;
+  readonly qualified: boolean;
+  readonly recipientsCurrent: boolean;
+  readonly toolModel: boolean;
+  readonly inRegistry: boolean;
+  readonly autoAccepted: boolean;
+  readonly automaticDelivery: boolean;
+  readonly interactive: boolean;
+  readonly allowance: Allowance;
+}
+
+/** Display and offer only. Dispatch needs the original live authority again. */
+export function searchReadiness(facts: SearchFacts) {
+  const { choice, mode } = facts;
+  if (choice === 'off') return { state: 'off' } as const;
+  if (choice === 'review') return { state: 'review' } as const;
+  if (!facts.qualified || !facts.interactive) return { state: 'unavailable' } as const;
+  if (!facts.granted || (facts.authored && choice.route === 'exa-mcp'))
+    return { state: 'not-granted' } as const;
+  if (mode === 'plan') return { state: 'plan' } as const;
+  if (!facts.toolModel) return { state: 'model' } as const;
+  if (!facts.recipientsCurrent) return { state: 'review' } as const;
+  if (
+    mode === 'auto' &&
+    (facts.automaticDelivery ||
+      !facts.autoAccepted ||
+      (choice.route === 'exa-mcp' && !choice.approvedInAuto))
+  )
+    return { state: 'auto-blocked' } as const;
+  if (!facts.inRegistry) return { state: 'refresh' } as const;
+  if (facts.allowance !== 'available') return { state: facts.allowance } as const;
+  return choice.route === 'exa-mcp'
+    ? ({ state: 'ready', route: 'exa-mcp', id: choice.id } as const)
+    : ({ state: 'ready', route: 'exa-api', id: 'web_search' } as const);
+}

@@ -640,7 +640,7 @@ describe('Web access in /permissions', () => {
       for (const key of [{ downArrow: true }, { end: true }]) {
         f.key('', key);
         expect(step().enter).toBe('open');
-        expect(step().controls?.map(({ key }) => key)).toEqual(['a', 'l', 'r']);
+        expect(step().controls?.map(({ key }) => key)).toEqual(['a', 'l', 'r', 's']);
         f.key('d');
         expect(f.step()).toBe(0);
       }

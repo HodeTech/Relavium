@@ -107,6 +107,8 @@ export async function prepareMcpAttachmentReview(
       : []),
   ];
   return {
+    destinationLines: test.destinationLines,
+    replacementLines: replacement.lines,
     lines: [...test.lines, ...scopeLines],
     attachLines: [
       ...test.destinationLines,

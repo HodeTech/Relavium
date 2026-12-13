@@ -48,6 +48,7 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
 }
 
 export interface WebPermissionsPort {
+  search?(this: void, signal: AbortSignal): Promise<import('../web/guided-setup.js').GuidedSetup>;
   readonly explicit: boolean;
   ready(): Promise<void>;
   suspended(): boolean;
@@ -170,6 +171,22 @@ export function createOperatorSettingsPort(
     web: {
       explicit,
       suspended: () => runtime.httpSuspended(),
+      ...(!explicit
+        ? {
+            async search(signal: AbortSignal) {
+              const { readGuidedSetup } = await import('../web/guided-setup.js');
+              signal.throwIfAborted();
+              return readGuidedSetup(
+                { home: runtime.homeDir, cwd },
+                {
+                  assertAdmitting,
+                  ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
+                },
+                catalogOptions?.network,
+              );
+            },
+          }
+        : {}),
       async ready() {
         const { preparePermissionState } =
           await import('../engine/tool-host/fs-native-metadata.js');

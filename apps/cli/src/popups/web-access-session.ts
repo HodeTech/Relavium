@@ -14,6 +14,8 @@ import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js'
 import type { WebPermissionsPort } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { startPopupWork, type PopupWorkOwner } from './popup-work.js';
+import { openSearchSession } from './search-session.js';
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
 const LIST = 0;
@@ -64,7 +66,22 @@ export function openWebAccess(
   origin: PopupOrigin,
   port: WebPermissionsPort,
   owner?: PopupWorkOwner,
+  manage?: (selection: McpRegistrationSelection) => void,
+  initialRow?: string,
 ): PopupOpenResult {
+  const actions = port.search ? [...controls, { key: 's', verb: 'search' }] : controls;
+  const search = (context: PopupContext) => {
+    if (!port.search) return;
+    context.close();
+    openSearchSession(
+      parent,
+      origin,
+      port.search,
+      owner,
+      (focus) => openWebAccess(parent, origin, port, owner, manage, focus),
+      manage,
+    );
+  };
   let pending:
     | { action: 'add' | 'remove'; domain: string; edit: ReturnType<WebPermissionsPort['prepare']> }
     | undefined;
@@ -93,25 +110,36 @@ export function openWebAccess(
           kind: 'list',
           lead:
             source + ' · Chat HTTP off · ' + refreshHint + (restart ? ' · ' + IGNORED_DOMAINS : ''),
-          initialRow: focus,
+          initialRow: focus ?? saved[0],
           rows: [
+            ...(port.search
+              ? [
+                  {
+                    id: 'search',
+                    label: 'Search the web',
+                    detail: 'Project',
+                    controls: actions,
+                    enterVerb: 'open',
+                  },
+                ]
+              : []),
             ...saved.map((domain) => ({
               id: domain,
               label: domain,
               tag: active.has(domain) ? 'in scope' : 'next launch',
               ...(domain.length > 41 ? { effect: domain } : {}),
             })),
-            { id: 'add', label: 'Add an exact domain', controls, enterVerb: 'open' },
+            { id: 'add', label: 'Add an exact domain', controls: actions, enterVerb: 'open' },
             {
               id: 'link',
               label: 'Use host from HTTPS link',
               detail: 'local only',
-              controls,
+              controls: actions,
               enterVerb: 'open',
             },
           ],
         },
-        saved.length ? [...controls, { key: 'd', verb: 'remove' }] : controls,
+        saved.length ? [...actions, { key: 'd', verb: 'remove' }] : actions,
         'review',
       );
     } catch (error) {
@@ -247,6 +275,7 @@ export function openWebAccess(
     {
       control(context, key, row) {
         if (context.stepIndex() !== LIST) return;
+        if (key === 's') search(context);
         if (key === 'r') list(context);
         if (key === 'a') context.goToStep(DOMAIN);
         if (key === 'l') context.goToStep(LINK);
@@ -255,7 +284,8 @@ export function openWebAccess(
       enter(context, row, entry) {
         const step = context.stepIndex();
         if (step === LIST) {
-          if (row?.id === 'add') context.goToStep(DOMAIN);
+          if (row?.id === 'search') search(context);
+          else if (row?.id === 'add') context.goToStep(DOMAIN);
           else if (row?.id === 'link') context.goToStep(LINK);
           else if (row && domains.includes(row.id)) review(context, 'remove', row.id);
           return;
@@ -335,7 +365,7 @@ export function openWebAccess(
       owner,
       async () => {
         await port.ready();
-        if (!context.signal.aborted) list(context);
+        if (!context.signal.aborted) list(context, initialRow);
       },
       () => {
         if (!context.signal.aborted)
