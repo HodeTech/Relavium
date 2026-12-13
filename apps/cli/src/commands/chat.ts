@@ -4509,8 +4509,11 @@ export function createChatLineHandler(
         try {
           for (const directory of wiring.startingModes.configWriteDirectories(
             built.context.workingDir,
-          ))
-            wiring.startingModes.read(directory);
+          )) {
+            // Use the same observation as forBuild. A previously present
+            // global file cannot silently become a fresh empty policy.
+            wiring.startingModes.refreshHttp(directory);
+          }
         } catch {
           store.updateQueue(pauseQueue);
           store.notice(

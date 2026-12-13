@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -3790,40 +3791,44 @@ describe('chatCommand', () => {
     },
   );
 
-  it('keeps the chat open when a broken configuration prevents tool refresh', async () => {
-    const configPath = join(home, 'chosen.toml');
-    writeFileSync(configPath, '[preferences]');
-    const { d } = deps([], [textTurn('first reply')]);
-    const drive: ChatDriver = async (ctx) => {
-      ctx.startSession();
-      void ctx.onActivated?.(() => !ctx.shouldStop());
-      await ctx.processLine('first');
-      expect(queueDraft(ctx.store, 'later', [], true)).toBe(true);
-      writeFileSync(configPath, '[preferences');
-      ctx.onReseat?.({ modelId: 'claude-haiku-5-5', provider: 'anthropic', refreshTools: 'ask' });
-      expect(ctx.shouldStop()).toBe(false);
-      expect(ctx.store.getSnapshot().queue).toMatchObject({
-        paused: true,
-        items: [{ text: 'later' }],
-      });
-      expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain(
-        'Cannot refresh tools',
-      );
-      return { kind: 'exit' };
-    };
-    expect(
-      await chatCommand(
-        { agent: undefined },
-        {
-          ...d,
-          ...INERT_HOIST,
-          global: { ...d.global, configPath },
-          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
-          drive,
-        },
-      ),
-    ).toBe(EXIT_CODES.chatEnded);
-  });
+  it.each(['invalid', 'missing'])(
+    'keeps the chat open when a %s configuration prevents tool refresh',
+    async (state) => {
+      const configPath = join(home, 'chosen.toml');
+      writeFileSync(configPath, '[preferences]');
+      const { d } = deps([], [textTurn('first reply')]);
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        await ctx.processLine('first');
+        expect(queueDraft(ctx.store, 'later', [], true)).toBe(true);
+        if (state === 'missing') renameSync(configPath, configPath + '.moved');
+        else writeFileSync(configPath, '[preferences');
+        ctx.onReseat?.({ modelId: 'claude-haiku-5-5', provider: 'anthropic', refreshTools: 'ask' });
+        expect(ctx.shouldStop()).toBe(false);
+        expect(ctx.store.getSnapshot().queue).toMatchObject({
+          paused: true,
+          items: [{ text: 'later' }],
+        });
+        expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain(
+          'Cannot refresh tools',
+        );
+        return { kind: 'exit' };
+      };
+      expect(
+        await chatCommand(
+          { agent: undefined },
+          {
+            ...d,
+            ...INERT_HOIST,
+            global: { ...d.global, configPath },
+            io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+            drive,
+          },
+        ),
+      ).toBe(EXIT_CODES.chatEnded);
+    },
+  );
   it.each([false, true])(
     'keeps paused drafts and the send guard after tool refresh loses a key (recovery %s)',
     async (recover) => {
