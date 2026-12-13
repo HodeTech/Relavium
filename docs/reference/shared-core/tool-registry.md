@@ -291,10 +291,12 @@ member names of one object project alike and would leave one member for two argu
 is refused with a loop-correctable `ToolArgsInvalidError` before anything is prepared or dispatched. It
 names the affected arguments through the same masker, since an open schema lets the model choose an
 argument's name. Immediately before step 5, after any asynchronous approval and preparation,
-the registry invokes the optional trusted `ctx.beforeDispatch(toolId)` synchronously for **every actual
+the registry invokes the optional trusted `ctx.beforeDispatch(toolId, target)` synchronously for **every actual
 dispatch**, including unjournaled tools. No asynchronous work may occur in that hook. It uses the resolved
-registry id and does not run for a retained-result replay. A refusal proves no dispatch started: a prepared
-claim is discarded, with a failed discard conservatively retaining the unresolved claim. This admission
+registry id and the [frozen target](#proposed-wave-3-http-authority-and-secret-provenance).
+Existing callbacks can ignore the second argument. A retained-result replay skips this hook.
+A refusal proves no dispatch started. The registry discards a prepared claim.
+If discard fails, the claim remains unresolved. This admission
 check does not guard settlement of an effect that already started. Session hosts use it to enforce their
 live durability latch independently of journal tier or cached effect identity.
 
@@ -328,7 +330,7 @@ interface ToolDispatchContext {
   readonly askUser?: AskUserDelegate;      // engine delegate (ask_user, ADR-0132): the host's question card; absent ⇒ the tool is never offered
   readonly askUserTurn?: AskUserTurnState; // the per-turn skip state (no card count), built once per session turn and shared by reference; travels WITH askUser
   readonly limits?: ToolResultLimits;      // the result-bounding ceilings; absent ⇒ DEFAULT_TOOL_RESULT_LIMITS
-  readonly beforeDispatch?: (toolId: ToolId) => void; // synchronous trusted admission immediately before actual dispatch
+  readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void; // synchronous admission immediately before dispatch
   readonly signal?: AbortSignalLike;
 }
 ```

@@ -62,6 +62,22 @@ establish equivalent structure, excerpt quality or event-loop latency.
 The [quality corpus](qualification.md#answer-and-extraction-quality)
 and dependency decision precede HTML activation.
 
+In a second isolated trial both parsers retained the annotated passage
+in 30 synthetic documents and yielded no body text in ten empty or
+excluded examples. This checks normalization and sample code indentation
+before integration. It does not exercise the excerpt cutoff, renderer,
+network response classification or model.
+
+A depth counter alone rejected the repeated malformed fragment because
+it counted the unclosed formatting tag in every paragraph. A bounded
+stack that closes through the matching tag retained the passage and
+stopped a nested fixture at level 129. Using the same paired method on
+the first and third fragments above, yielding between 8 KiB writes
+took 7.70 and 7.98 ms at p95. The longest synchronous write took 0.49 ms
+across both, compared with 7.36 ms for one large write. Cancellation
+after the first chunk stopped the next write. Recheck these results
+with the actual extraction code and the event loop before activation.
+
 ## Implementation sequence
 
 1. Land 13a in shared, core and the CLI forwarding boundary. Verify the
@@ -158,3 +174,19 @@ this increment. Workflow comparisons remain unchanged.
   (28/28 tasks, 24 cached, 46,488 tests passed and 96 skipped).
   The CLI ran uncached with 11 workers. All seven builds passed.
   The engine dependency check, import fence and bundle closure passed.
+
+### Row 13a review
+
+The first cumulative review covered `a7595b0a5..1905bb11b`. The engine
+reader found two one-argument call examples left in the canonical tool
+reference. Both now match the exported type. The CLI reader reproduced
+a recovery problem. Removing only the setting from a project file leaves
+a forbidden empty table. The diagnostic now asks for the entire table to
+be removed. Both new tests failed before correction, then the 88 targeted
+cases passed. The separate config-trust and egress sitting reported no
+finding in this scope. Activation and the later host sitting remain open.
+
+The corrected build passed 28 workspace tasks and seven builds with
+33,311 CLI tests passing and 83 skipped. In the compiled CLI an empty
+project table produced the new instruction with exit 2. Removing the
+table restored exit 0 in the same temporary home.
