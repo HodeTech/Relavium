@@ -5298,6 +5298,9 @@ async function buildReseatWiring(
     deps.buildResumedSession({
       ...(target === undefined || target.refreshTools !== undefined ? {} : { reseated: true }),
       ...(target?.recoverTools ? { pauseAttachments: true } : {}),
+      ...(target?.refreshTools !== undefined
+        ? { deferMissingKey: chatIsInteractive(deps.io, deps.global) }
+        : {}),
       requestContext: 'chat',
       notesConfig: start.loaded.config.notes,
       undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
@@ -5421,6 +5424,12 @@ async function buildReseatWiring(
     reviewer: () => reviewerFactsOf(resumed, seeded.store.reviewerState),
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.
+  const sendGuard =
+    resumed.connectionNotice !== undefined
+      ? () => resumed.connectionNotice
+      : resumed.missingKeyProvider === undefined
+        ? undefined
+        : missingKeyGuard(deps.providers, resumed.missingKeyProvider);
   const fromModel = loaded.session.agentSnapshot.model;
   const modelSwitchIntro =
     target === undefined
@@ -5487,8 +5496,11 @@ async function buildReseatWiring(
       )
         void resumed.announceContextLoaded?.();
     },
-    onActivated: (isActive, flushNotice) =>
-      reconcileResumedSessionEffects({
+    ...(sendGuard ? { sendGuard } : {}),
+    onActivated: (isActive, flushNotice) => {
+      const blocked = sendGuard?.();
+      if (blocked) seeded.store.notice(blocked);
+      return reconcileResumedSessionEffects({
         io: deps.io,
         ...(resumed.workOwner === undefined ? {} : { owner: resumed.workOwner }),
         db: deps.opened.db,
@@ -5500,7 +5512,8 @@ async function buildReseatWiring(
           if (chatIsInteractive(deps.io, deps.global)) return seeded.store.notice(text);
           else return deps.io.writeErrAcknowledged(`${text}\n`);
         },
-      }),
+      });
+    },
     intro: modelSwitchIntro,
     // The picker's `boundModel` is now the SWITCHED model — a further reseat marks it as the ✓ "you are here".
     modelCatalog: buildChatModelsPort(

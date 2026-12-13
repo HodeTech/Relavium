@@ -92,6 +92,15 @@ function usesEventFraming(
   return sse;
 }
 
+export interface GuidedReply {
+  readonly onStatus: (status: number, continuation: boolean) => void;
+  readonly onLimit: () => void;
+}
+interface GuidedAllowance extends GuidedReply {
+  remaining: number;
+}
+const guidedLimit = 1024 * 1024;
+
 /** Local checks for one previously reviewed server. No credential, request
  * payload or surface configuration is part of the native-entry guard. */
 export interface McpNetworkAdmission {
@@ -99,9 +108,9 @@ export interface McpNetworkAdmission {
   readonly home: string;
   readonly endpoint: string;
   readonly purpose: 'listing' | 'session';
-  /** The sole active guided lookup can observe its POST status. Capture
-   * the receiver before the hop so a late reply cannot mark a new turn. */
-  readonly captureStatus?: () => ((status: number) => void) | undefined;
+  /** Only the guided search profile provides a call observer. A continuation
+   * cannot turn a failed read into a refusal of the original POST. */
+  readonly captureGuidedReply?: () => GuidedReply | undefined;
   readonly assertCurrent: () => void;
 }
 
@@ -146,6 +155,9 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
   if (bearer !== undefined && localEndpoint !== undefined)
     throw new SafeEgressError('insecure_url', 'MCP Bearer authentication requires public HTTPS.');
   const maxMessageBytes = config.maxMessageBytes ?? INGRESS_BOUNDS.transportMessageBytes;
+  // The SDK reuses the call's dispatch guard for resumptions. A single
+  // allowance follows the initial guided POST and every continuation GET.
+  const bodies = new WeakMap<NonNullable<McpFetchWorkOptions['assertDispatch']>, GuidedAllowance>();
   return async (input, init, options) => {
     let work: EgressWorkScope | undefined;
     try {
@@ -213,8 +225,22 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
             return admission ? enterMcpNetwork(admission, start) : start();
           },
         };
-        const status =
-          method === 'POST' && options?.assertDispatch ? admission?.captureStatus?.() : undefined;
+        const guard = options?.assertDispatch;
+        let allowance: GuidedAllowance | undefined;
+        if (guard && admission?.captureGuidedReply) {
+          allowance = bodies.get(guard);
+          if (!allowance) {
+            const reply = admission.captureGuidedReply();
+            if (!reply || method !== 'POST')
+              throw new SafeEgressError('network', 'No active search request.');
+            allowance = { ...reply, remaining: guidedLimit };
+            bodies.set(guard, allowance);
+          }
+          if (allowance.remaining <= 0) {
+            allowance.onLimit();
+            throw new McpMessageTooLargeError(guidedLimit);
+          }
+        }
         const hop = await scope.retainWork(() =>
           connectValidated(
             url,
@@ -250,7 +276,8 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
           );
         }
         try {
-          status?.(hop.status);
+          allowance?.onStatus(hop.status, method === 'GET');
+          assertActive(signal);
         } catch (error) {
           hop.dispose();
           throw error;
@@ -263,7 +290,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
           method,
           config.transport,
           responseCheck,
-          status ? 1024 * 1024 : undefined,
+          allowance,
         );
       });
       return await raceCancellation(raw, signal);
@@ -341,7 +368,7 @@ function toResponse(
   method: EgressMethod,
   transport: McpHttpTransport | undefined,
   check?: McpResponseCredentialCheck,
-  maxBodyBytes?: number,
+  allowance?: GuidedAllowance,
 ): Response {
   if (hop.status < 200 || hop.status > 599) {
     hop.dispose();
@@ -380,7 +407,7 @@ function toResponse(
       signal,
       check,
       requireJson,
-      maxBodyBytes,
+      allowance,
     );
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (error) {
@@ -426,7 +453,7 @@ function hopBodyToStream(
   signal: AbortSignal,
   check: McpResponseCredentialCheck | undefined,
   requireJson: boolean,
-  maxBodyBytes?: number,
+  allowance?: GuidedAllowance,
 ): { readonly stream: ReadableStream<Uint8Array>; readonly close: () => void } {
   const body = parent.fork();
   let iterator: AsyncIterator<Uint8Array>;
@@ -445,7 +472,6 @@ function hopBodyToStream(
   let disposed = false;
   let returned = false;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-  let received = 0;
   const meter = check === undefined ? new McpFrameMeter(maxMessageBytes, eventStream) : undefined;
   const dispose = (): void => {
     if (disposed) return;
@@ -504,9 +530,12 @@ function hopBodyToStream(
             finish();
             value.close();
           } else {
-            if (maxBodyBytes !== undefined) {
-              received += next.value.byteLength;
-              if (received > maxBodyBytes) throw new McpMessageTooLargeError(maxBodyBytes);
+            if (allowance) {
+              allowance.remaining -= next.value.byteLength;
+              if (allowance.remaining < 0) {
+                allowance.onLimit();
+                throw new McpMessageTooLargeError(guidedLimit);
+              }
             }
             if (meter !== undefined) {
               for (let offset = 0; offset < next.value.length; )

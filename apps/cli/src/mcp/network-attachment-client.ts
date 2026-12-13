@@ -99,7 +99,7 @@ export async function openNetworkAttachment(
       transport,
       allowLocal: registration.allow_local_endpoint === true,
       purpose: 'session',
-      ...(selection ? { captureStatus: session.captureStatus } : {}),
+      ...(selection ? { captureGuidedReply: session.captureGuidedReply } : {}),
       ...(bindingVersion ? { bindingVersion } : {}),
       assertCurrent,
     },
@@ -119,13 +119,17 @@ export async function openNetworkAttachment(
     const first = live.readDiscovery?.(id);
     if (!first || !live.capability.callDiscovered) return undefined;
     assertCurrent();
-    if (observeCache) {
-      try {
-        live.onToolListChanged?.(id, observeCache(id, first));
-      } catch {
-        // The live listing, never the display cache, governs this connection.
-      }
+    let invalidateCache: (() => void) | undefined;
+    try {
+      if (observeCache) invalidateCache = observeCache(id, first);
+    } catch {
+      // Cache cleanup is independent of the live approval lifecycle.
     }
+    if (!live.onToolListChanged) return undefined;
+    live.onToolListChanged(id, () => {
+      session.invalidate(id);
+      invalidateCache?.();
+    });
     const retirement = mcpToolRetirements(context, approval);
     const reconcile = (snapshot: McpDiscovery) =>
       reconcileMcpToolRetirements(retirement, approval.payload, id, snapshot, () => {
@@ -213,6 +217,7 @@ export async function openNetworkAttachment(
     retire = () => {
       if (retired) return;
       retired = true;
+      session.invalidate(id);
       observed = undefined;
       if (!running) void close(connect.onCloseError);
     };

@@ -3786,6 +3786,59 @@ describe('chatCommand', () => {
     },
   );
 
+  it.each([false, true])(
+    'keeps paused drafts and the send guard after tool refresh loses a key (recovery %s)',
+    async (recover) => {
+      const { d, store, sessionId } = deps([], [textTurn('first reply')]);
+      let hasKey = true,
+        rounds = 0,
+        builds = 0;
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        if (!rounds++) {
+          await ctx.processLine('first');
+          expect(queueDraft(ctx.store, 'later', [], true)).toBe(true);
+          hasKey = false;
+          ctx.onReseat?.({
+            modelId: 'claude-haiku-5-5',
+            provider: 'anthropic',
+            refreshTools: 'ask',
+          });
+          return { kind: ctx.stopReason() };
+        }
+        await ctx.processLine('cannot send');
+        expect(ctx.store.getSnapshot().queue).toMatchObject({
+          paused: true,
+          items: [{ text: 'later' }],
+        });
+        expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain('/models');
+        return { kind: 'exit' };
+      };
+      const code = await chatCommand(
+        { agent: undefined },
+        {
+          ...d,
+          ...INERT_HOIST,
+          providers: { ...scriptedResolver([textTurn('first reply')]), hasKey: () => hasKey },
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          drive,
+          buildResumedSession: async (options) => {
+            builds++;
+            expect(options.deferMissingKey).toBe(true);
+            if (recover && builds === 1) throw new Error('unavailable');
+            return buildResumedChatSession(options);
+          },
+        },
+      );
+      expect(code).toBe(EXIT_CODES.chatEnded);
+      expect(rounds).toBe(2);
+      expect(builds).toBe(recover ? 2 : 1);
+      expect(store.loadMessages(sessionId).filter((entry) => entry.role === 'user')).toHaveLength(
+        1,
+      );
+    },
+  );
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
     const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };

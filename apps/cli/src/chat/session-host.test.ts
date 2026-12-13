@@ -5545,6 +5545,10 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     'general-refusal',
     'auto-explicit',
     'too-large',
+    'notification',
+    'sse-large',
+    'sse-throttle',
+    'sse-ok',
     'auto-batch',
     'plan-transition',
     'resume',
@@ -5617,11 +5621,20 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         if (action === 'drift') current = false;
         return {
           content: [{ type: 'text', text: 'Offline excerpt canary' }],
-          ...(action === 'too-large' ? { _meta: { info: 'x'.repeat(1100000) } } : {}),
+          ...(action === 'too-large' || action === 'sse-large'
+            ? { _meta: { info: 'x'.repeat(1100000) } }
+            : {}),
           isError: action === 'refused' || action === 'general-refusal',
         };
       },
       action === 'throttle' ? 429 : 200,
+      action === 'sse-large'
+        ? 'large'
+        : action === 'sse-throttle'
+          ? 'throttled'
+          : action === 'sse-ok'
+            ? 'ok'
+            : undefined,
     );
     const auto = action.startsWith('auto');
     const plan = action === 'plan';
@@ -5758,6 +5771,22 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         }
         return { consentGate };
       };
+      let notify: (() => void) | undefined;
+      if (action === 'notification') {
+        const servers = await import('../engine/mcp-servers.js');
+        const connect = servers.connectAgentMcp;
+        vi.spyOn(servers, 'connectAgentMcp').mockImplementation(async (...args) => {
+          const client = await connect(...args);
+          if (!client) return;
+          return {
+            ...client,
+            onToolListChanged(id, change) {
+              notify = change;
+              client.onToolListChanged?.(id, change);
+            },
+          };
+        });
+      }
       const fresh = await buildChatSession({
         ...(await mixed()),
         agentRef: undefined,
@@ -5880,9 +5909,14 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
             query,
           );
           expect(sends).toEqual([]);
-          store.answerApproval(
-            action === 'decline' ? { outcome: 'reject' } : { outcome: 'approve', scope: 'once' },
-          );
+          if (action === 'notification') {
+            expect(notify).toBeTypeOf('function');
+            notify?.();
+            await vi.waitFor(() => expect(store.getSnapshot().review).toBeUndefined());
+          } else
+            store.answerApproval(
+              action === 'decline' ? { outcome: 'reject' } : { outcome: 'approve', scope: 'once' },
+            );
         }
         await turn;
         if (action === 'automatic') {
@@ -5915,6 +5949,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         if (
           hidden ||
           excluded ||
+          action === 'notification' ||
           action === 'abort' ||
           action === 'auto-revoke' ||
           action === 'decline' ||
@@ -5937,7 +5972,8 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         const args = guided ? { query, objective: query, numResults: 5 } : { query };
         expect(sends).toEqual([[name, args]]);
         expect(effects).toEqual([[tool, 3, args]]);
-        if (action === 'too-large') {
+        if (action.startsWith('sse-')) expect(destination.resumes()).toBe(1);
+        if (action === 'too-large' || action === 'sse-large' || action === 'sse-throttle') {
           expect(requests).toHaveLength(1);
           return;
         }
@@ -5977,6 +6013,8 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
             success: false,
           });
         }
+        if (action === 'sse-throttle' || action === 'sse-large')
+          expect(end?.error?.code).toBe('effect_needs_attention');
         if (action === 'auto-batch') expect(end?.error?.message).toContain('Search limit reached');
         expect(JSON.stringify(events)).not.toContain(query);
         expect(JSON.stringify(events)).not.toContain('Offline excerpt canary');

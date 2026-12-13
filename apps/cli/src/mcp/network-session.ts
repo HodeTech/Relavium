@@ -45,6 +45,11 @@ export function createNetworkSession(
   initial: ChatModeSelection,
 ) {
   const tools = new Map<string, NetworkTool>();
+  const reviews = new Map<AbortController, string>();
+  const invalidate = (server?: string) => {
+    for (const [controller, id] of reviews)
+      if (server === undefined || server === id) controller.abort();
+  };
   const failed = new Set<string>();
   const checkClients = new Set<() => void>();
   const pending = new WeakMap<
@@ -57,7 +62,7 @@ export function createNetworkSession(
   const turns = createWebTurns();
   let turn: CallState | undefined;
   let stopSearch: CallState | undefined;
-  let observer: ((status: number) => void) | undefined;
+  let observer: import('../engine/mcp-fetch.js').GuidedReply | undefined;
   const searchAvailable = () =>
     !turn || (stopSearch !== turn && turn.status('search') === 'available');
   let selection: ChatModeSelection | undefined = initial;
@@ -87,6 +92,7 @@ export function createNetworkSession(
     mode,
     includes: (id: string) => tools.has(id),
     failed,
+    invalidate,
     watch: (check: () => void) => {
       checkClients.add(check);
     },
@@ -95,6 +101,7 @@ export function createNetworkSession(
     suspended: () => selection === undefined,
     policyChanged(next: SessionTurnPolicy | undefined) {
       if (next === policy && next) return;
+      invalidate();
       turns.invalidate();
       turn = undefined;
       policy = next;
@@ -110,7 +117,7 @@ export function createNetworkSession(
       stopSearch = undefined;
     },
     searchAvailable,
-    captureStatus: () => observer,
+    captureGuidedReply: () => observer,
     register(tool: NetworkTool): ToolDef {
       const { original, target } = tool;
       const { id } = original;
@@ -152,6 +159,29 @@ export function createNetworkSession(
       const captured = policy;
       const confirm = approval?.confirm;
       const snapshot = live.readDiscovery?.(target.id);
+      const review = new AbortController();
+      const cancelReview = () => review.abort();
+      const reviewOnce: NonNullable<ToolApprovalContext['confirm']> = async (
+        request,
+        signal,
+        fields,
+      ) => {
+        if (!confirm || !fields?.privateReview) return refuse(id);
+        current();
+        if (signal?.aborted) cancelReview();
+        signal?.addEventListener('abort', cancelReview);
+        reviews.set(review, target.id);
+        try {
+          const result = await confirm(request, review.signal, fields);
+          if (!review.signal.aborted || signal?.aborted) return result;
+        } catch (error) {
+          if (!review.signal.aborted || signal?.aborted) throw error;
+        } finally {
+          reviews.delete(review);
+          signal?.removeEventListener('abort', cancelReview);
+        }
+        return refuse(id);
+      };
       let reservation: ReturnType<CallState['reserve']>;
       let input: unknown;
       let serialized: string | undefined;
@@ -162,12 +192,11 @@ export function createNetworkSession(
       let summary: string | undefined;
       let failed = false;
       let status: number | undefined;
-      const onStatus = (code: number) => {
-        if (!closed && sent && status === undefined) status = code;
-      };
+
       const current = () => {
         if (
           closed ||
+          review.signal.aborted ||
           !confirm ||
           captured?.confirm !== confirm ||
           !active ||
@@ -215,10 +244,32 @@ export function createNetworkSession(
           const deadline = guided ? new AbortController() : undefined;
           const cancel = () => deadline?.abort();
           const timer = deadline ? setTimeout(cancel, 15000) : undefined;
+          const onStatus = (code: number, continuation: boolean) => {
+            if (closed || !sent) return;
+            if (!continuation) {
+              status ??= code;
+              return;
+            }
+            if (code >= 400) {
+              summary =
+                code === 429
+                  ? 'Reply rate limited. Search sent · Outcome unknown. Check before trying again.'
+                  : 'Reply unavailable. Search sent · Outcome unknown. Check before trying again.';
+              cancel();
+            }
+          };
           let result: unknown;
           try {
             if (deadline) {
-              observer = onStatus;
+              observer = {
+                onStatus,
+                onLimit() {
+                  if (closed) return;
+                  summary =
+                    'Reply too large. Search sent · Outcome unknown. Check before trying again.';
+                  cancel();
+                },
+              };
               ctx.signal?.addEventListener('abort', cancel);
               if (ctx.signal?.aborted) cancel();
             }
@@ -254,7 +305,7 @@ export function createNetworkSession(
             release();
             if (deadline) {
               clearTimeout(timer);
-              if (observer === onStatus) observer = undefined;
+              if (observer?.onStatus === onStatus) observer = undefined;
               ctx.signal?.removeEventListener('abort', cancel);
             }
           }
@@ -283,6 +334,7 @@ export function createNetworkSession(
       });
       return {
         context: {
+          ...(confirm ? { approval: { ...approval, confirm: reviewOnce } } : {}),
           reviewNetwork,
           networkReceipt: () => ({
             failed,
@@ -298,6 +350,7 @@ export function createNetworkSession(
         },
         close() {
           closed = true;
+          reviews.delete(review);
           pending.delete(reviewNetwork);
           reservation?.release();
         },
