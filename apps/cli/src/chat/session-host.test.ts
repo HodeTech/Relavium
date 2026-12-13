@@ -5554,6 +5554,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     'timeout-before',
     'timeout-after',
     'collision',
+    'partial-collision',
     'plan-transition',
     'resume',
     'mixed',
@@ -5595,7 +5596,8 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     const context = { home, cwd: home };
     const query = 'Public guide phrase';
     const longName = 'find_all_customer_support_tickets_linked_to_a_project_record';
-    const collision = action === 'collision';
+    const partial = action === 'partial-collision';
+    const collision = partial || action === 'collision';
     const guided =
       !collision && action !== 'long-only' && action !== 'general' && action !== 'general-refusal';
     const name = guided
@@ -5730,7 +5732,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
       const attachment = approveMcpAttachment(
         target,
         listing,
-        action === 'general' ? [tool, 'mcp_team_' + longName] : [tool],
+        action === 'general'
+          ? [tool, 'mcp_team_' + longName]
+          : partial
+            ? [tool, 'mcp_team_publish']
+            : [tool],
         undefined,
         accept,
       );
@@ -5745,7 +5751,13 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         const second =
           other && prepareNetworkAttachmentTarget(context, other, 'project', profiles, 'tools');
         if (!second) throw new Error('missing next registration');
-        approveMcpAttachment(second, listing, [tool], undefined, accept);
+        approveMcpAttachment(
+          second,
+          listing,
+          partial ? [tool, 'mcp_team_read_publish'] : [tool],
+          undefined,
+          accept,
+        );
       }
       if (auto && action !== 'auto-without-grant')
         prepareNetworkAuto(target, attachment, recipients, { isTTY: true })
@@ -5984,7 +5996,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
             'Some MCP tools are unavailable',
           );
         }
-        if (collision) {
+        if (collision)
+          expect(JSON.stringify(store.getSnapshot().state.transcript)).toContain(
+            'Duplicate MCP tool IDs',
+          );
+        if (collision && !partial) {
           expect(destination.methods.filter((method) => method === 'tools/list')).toHaveLength(2);
           expect(control.onModeChange('plan')).toBe(true);
           stale = true;
@@ -6053,6 +6069,14 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(built.wiredTools).toContain(tool);
         const offered = requests[0]?.tools ?? [];
         expect(offered.some(({ name }) => name === tool)).toBe(!hidden);
+        if (partial) {
+          expect(offered.map((t) => t.name)).toEqual(
+            expect.arrayContaining(['mcp_team_publish', 'mcp_team_read_publish']),
+          );
+          expect(closed).not.toHaveBeenCalled();
+          expect(sends).toHaveLength(0);
+          return;
+        }
         expect(offered.map((t) => t.name)).not.toContain('mcp_team_publish');
         if (action === 'general') {
           expect(offered.map((t) => t.name)).not.toContain('mcp_team_' + longName);
@@ -6066,8 +6090,8 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(relist).not.toHaveBeenCalled();
           expect(closed).toHaveBeenCalledTimes(2);
           expect(built.mcpAttachmentObservations?.()).toEqual([
-            { server: 'team', failed: true },
-            { server: 'team_read', failed: true },
+            { server: 'team', failed: true, collision: true },
+            { server: 'team_read', failed: true, collision: true },
           ]);
           expect(sends).toHaveLength(0);
           return;

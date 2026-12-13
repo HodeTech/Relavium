@@ -2582,12 +2582,17 @@ export function createChatModeControl(
   );
   // A configured `auto` start without the operator's current acceptance began in `ask` (ADR-0174 §3): one notice says why, never a refusal.
   const attachments = interactive ? built.mcpAttachmentObservations?.() : undefined;
-  if (attachments?.some((row) => row.failed || row.incompatible)) {
+  if (attachments?.some((row) => row.failed || row.incompatible || row.collision)) {
     const count = attachments.reduce((sum, row) => sum + (row.incompatible ?? 0), 0);
     const reason = count
       ? ` ${count} ${count === 1 ? 'tool ID exceeds' : 'tool IDs exceed'} 64 characters.`
       : '';
-    store.notice('Some MCP tools are unavailable.' + reason + ' Review /mcp before reconnecting.');
+    const conflict = attachments.some((row) => row.collision)
+      ? ' Duplicate MCP tool IDs were hidden.'
+      : '';
+    store.notice(
+      'Some MCP tools are unavailable.' + reason + conflict + ' Review /mcp before reconnecting.',
+    );
   }
   if (interactive && built.startingMode?.ignoredAddition === true) store.notice(IGNORED_DOMAINS);
   if (interactive && built.startingMode?.acceptanceNotice !== undefined)

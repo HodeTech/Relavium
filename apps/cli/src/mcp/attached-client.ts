@@ -47,6 +47,7 @@ export interface AttachedServer {
 export interface McpAttachmentObservation {
   readonly server: string;
   readonly failed?: true;
+  readonly collision?: true;
   readonly incompatible?: number;
   readonly tools?: number;
 }
@@ -296,11 +297,13 @@ export async function connectAttachedMcp(
     await close(options.onCloseError);
     throw error;
   }
-  const failures = [...(network?.failed ?? [])].map(([server, reason]) => ({
-    server,
-    ...reason,
-    failed: true as const,
-  }));
+  const failures: McpAttachmentObservation[] = [...(network?.failed ?? [])].map(
+    ([server, reason]) => ({
+      server,
+      ...reason,
+      failed: true as const,
+    }),
+  );
   if (clients.size === 0 && !failures.length) return undefined;
   const candidates = [...clients.values()];
   const unique = new Set<string>();
@@ -313,10 +316,12 @@ export async function connectAttachedMcp(
   // No network client may outlive its turn policy. If every definition
   // collided there will be no wrapper to carry the policy into the session.
   // Retire synchronously and keep its close owned by the aggregate.
+  const overlapping = new Set<string>();
   const connected = candidates.filter(({ client, retire, target }) => {
+    if (client.toolDefs.some(({ id }) => collisions.has(id))) overlapping.add(target.id);
     if (!retire || client.toolDefs.some(({ id }) => !collisions.has(id))) return true;
     retire();
-    failures.push({ server: target.id, failed: true });
+    failures.push({ server: target.id, failed: true, collision: true });
     return false;
   });
   const capabilities = new Map(
@@ -369,6 +374,7 @@ export async function connectAttachedMcp(
         return {
           server: target.id,
           ...(incompatible ? { incompatible } : {}),
+          ...(overlapping.has(target.id) ? { collision: true as const } : {}),
           ...(ids === undefined
             ? {}
             : { tools: [...ids].filter((id) => !collisions.has(id)).length }),
