@@ -262,6 +262,7 @@ flowchart TD
 | 0216 | [Run enabled Web and MCP tools without Auto prompts](0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) | Accepted | 2026-12-13 |
 | 0217 | [Bind chat network access to the reviewed request](0217-bind-chat-network-access-to-the-reviewed-request.md) | Accepted | 2026-12-13 |
 | 0218 | [Isolate search credentials and journal account tests](0218-isolate-search-credentials-and-journal-account-tests.md) | Accepted | 2026-12-13 |
+| 0219 | [Read static pages as bounded live evidence](0219-read-static-pages-as-bounded-live-evidence.md) | Accepted | 2026-12-13 |
 
 ## Creating a new ADR
 
