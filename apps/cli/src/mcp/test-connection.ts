@@ -148,7 +148,10 @@ export async function testMcpConnection(
           ? 'complete'
           : 'partial',
       authentication: registration.auth === undefined ? 'none' : 'bearer_sent',
-      tools: client.toolDefs.length,
+      tools:
+        options.networkAdmission?.purpose === 'listing'
+          ? (live?.tools.length ?? 0)
+          : client.toolDefs.length,
       skipped: client.skipped.length,
       cached,
     };

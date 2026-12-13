@@ -103,11 +103,17 @@ export interface McpNetworkAdmission {
 }
 
 export function enterMcpNetwork<T>(authority: McpNetworkAdmission, start: () => T): T {
-  return withMcpOperatorClaim(authority.home, (verify) => {
-    authority.assertCurrent();
-    verify();
-    return start();
-  });
+  const listing = authority.purpose === 'listing';
+  if (listing) authority.assertCurrent();
+  return withMcpOperatorClaim(
+    authority.home,
+    (verify) => {
+      authority.assertCurrent();
+      verify();
+      return start();
+    },
+    listing,
+  );
 }
 
 export interface McpFetchConfig {

@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { offlineMcpEndpoint } from './network-fixture.test-support.js';
 import { startMcpClient, type McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -125,6 +126,36 @@ describe.skipIf(process.platform === 'win32')(
           permittedNetworkTools(selected, version, { version: auto, recipients: recipients.proof }),
       };
     };
+    it('admits the first project-only attachment listing without creating operator state during review', async () => {
+      const fresh = join(home, 'fresh');
+      mkdirSync(fresh, { mode: 0o700 });
+      const project = join(context.cwd, '.relavium');
+      mkdirSync(project);
+      writeFileSync(
+        join(project, 'project.toml'),
+        '[[mcp_servers]]\nname="team"\ntransport="http"\nurl="https://docs.example/mcp"\n',
+      );
+      const { resolve, start, methods } = offlineMcpEndpoint(discovery);
+      const review = await prepareMcpAttachmentReview(
+        { cwd: context.cwd, home: fresh },
+        { source: 'project', namespace: 'team' },
+        'project',
+        { assertAdmitting: accept },
+        profiles,
+      );
+      const root = join(fresh, '.relavium');
+      expect(existsSync(root)).toBe(false);
+      await expect(review.discover(new AbortController().signal)).resolves.toEqual([
+        lookup,
+        publish,
+        search,
+      ]);
+      expect(resolve).toHaveBeenCalled();
+      expect(start).toHaveBeenCalled();
+      expect(methods).toEqual(['initialize', 'notifications/initialized', 'tools/list']);
+      expect(existsSync(root)).toBe(true);
+      expect(existsSync(join(root, 'config.toml'))).toBe(false);
+    });
     it('keeps an exact subset and checks both approvals after a second terminal changes it', () => {
       const { selected, version, prepare, auto, read } = grant();
       expect(read()).toEqual([lookup]);

@@ -562,6 +562,7 @@ function buildNetworkConfig(
     id: serverId,
     ...(bearer === undefined ? {} : { authenticated: true as const }),
     ...(admission?.purpose === 'session' ? { reviewedNetwork: true as const } : {}),
+    ...(admission?.purpose === 'listing' ? { discoveryOnly: true as const } : {}),
     ...toolsAllowlistFields(ref),
     // A parameter, not a capture — see the stdio sibling for what a zero-argument closure silently costs.
     open: async (signal, parent) => {

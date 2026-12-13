@@ -1,6 +1,8 @@
 import { parseWorkflow, type WorkflowDefinition } from '@relavium/core';
 import {
   McpError,
+  startMcpClient,
+  buildServerToolDefs,
   McpDeadlineError,
   type McpClient,
   type McpConnection,
@@ -57,6 +59,65 @@ const PASS_CONSENT = (): Promise<ReadonlyMap<string, ResolvedStdioSpawn>> =>
   Promise.resolve(new Map());
 
 describe('resolveServerConfigs', () => {
+  it('keeps attachment listing usable without granting either form of invocation', async () => {
+    const endpoint = 'https://lookup.example/mcp';
+    const registration = { name: 'lookup', transport: 'http' as const, url: endpoint };
+    const ref = resolveMcpServerRef({ ref: 'lookup' }, [registration]);
+    if (!ref.id) throw new Error('missing server');
+    const id = ref.id;
+    let sends = 0;
+    const [config] = resolveServerConfigs(
+      [ref],
+      '/unused',
+      undefined,
+      {
+        http: () =>
+          Promise.resolve({
+            listTools: () => Promise.resolve([{ name: 'lookup', inputSchema: { type: 'object' } }]),
+            discoveryIdentity: () => ({
+              protocolVersion: '2025-11-25',
+              peerVersion: 'fixture',
+              toolListRevision: 0,
+            }),
+            callTool: () => {
+              sends++;
+              return Promise.resolve({ content: [], isError: false });
+            },
+            close: () => Promise.resolve(),
+          }),
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        server: id,
+        registrationName: registration.name,
+        transport: registration.transport,
+        endpoint,
+        home: '/unused',
+        purpose: 'listing',
+        allowLocal: false,
+        assertCurrent: () => {},
+      },
+    );
+    if (!config) throw new Error('no config');
+    const client = await startMcpClient([{ ...config, captureDiscovery: true }]);
+    try {
+      const tools = client.readDiscovery?.(id)?.tools;
+      if (!tools) throw new Error('listing unavailable');
+      expect(tools).toHaveLength(1);
+      const [def] = buildServerToolDefs(id, tools).defs;
+      if (!def) throw new Error('no fixture');
+      const input = { server: id, tool: 'lookup', args: {} };
+      await expect(client.capability.call(input)).rejects.toThrow();
+      await expect(client.capability.callDiscovered?.(def, input)).rejects.toThrow();
+      expect(sends).toBe(0);
+      expect(client.toolDefs).toEqual([]);
+    } finally {
+      await client.close();
+    }
+  });
   it('binds a single reviewed network server without admitting an inline or changed registration', async () => {
     const endpoint = 'https://lookup.example/mcp';
     const registration = { name: 'lookup', transport: 'http' as const, url: endpoint };

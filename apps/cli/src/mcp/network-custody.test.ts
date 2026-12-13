@@ -220,7 +220,7 @@ describe.skipIf(process.platform === 'win32')(
             },
           });
           await expect(fetch(endpoint)).resolves.toHaveProperty('status', 204);
-          expect(current).toHaveBeenCalledTimes(2);
+          expect(current).toHaveBeenCalledTimes(3);
           const send = { method: 'POST' };
           const path = 'https://tools.example/messages?session=1';
           if (transport === 'sse')
