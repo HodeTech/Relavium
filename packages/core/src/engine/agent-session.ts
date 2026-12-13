@@ -487,6 +487,7 @@ export interface SessionDeps {
     readonly includes: (id: string) => boolean;
     readonly policyChanged: (policy: SessionTurnPolicy | undefined) => void;
     readonly begin: (policy: SessionTurnPolicy | undefined) => void;
+    readonly end: () => void;
   };
   /** Capture host-managed tool visibility before constructing a provider request. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
@@ -1341,6 +1342,7 @@ export class AgentSession {
       }
       this.#settleTurnError(err, lifecycleObserverFailure);
     } finally {
+      this.#deps.networkTools?.end();
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
       this.#textPerspectiveTurn = undefined;

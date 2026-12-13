@@ -55,6 +55,7 @@ function modelStream(name = 'http_request', id = 'a') {
 }
 
 it.each([
+  'after a network MCP call',
   'before lookup',
   'during final binding check',
   'during final credential check without a metadata change',
@@ -63,6 +64,7 @@ it.each([
   'after denial and new ID',
   'after write and reused ID',
 ] as const)('reports actual Web result delivery when a recipient changes %s', async (stage) => {
+  const web = stage === 'after a network MCP call' ? 'mcp_team_lookup' : 'http_request';
   const declined = stage === 'after denial and reused ID' || stage === 'after denial and new ID';
   const readNext = declined || stage === 'after write and reused ID';
   let current = true;
@@ -73,7 +75,7 @@ it.each([
   const adapter = createAnthropicAdapter({
     fetch: () => {
       sends++;
-      if (sends === 1) return Promise.resolve(modelStream());
+      if (sends === 1) return Promise.resolve(modelStream(web));
       if (sends === 2 && readNext)
         return Promise.resolve(
           modelStream('read_file', stage === 'after denial and new ID' ? 'b' : 'a'),
@@ -112,14 +114,14 @@ it.each([
     emit: () => {},
     registry: {
       has: () => true,
-      list: () => ['http_request', 'read_file'],
+      list: () => [web, 'read_file'],
       dispatch: (call) => {
         if (call.name === 'read_file') current = false;
         else {
-          expect(call.name).toBe('http_request');
+          expect(call.name).toBe(web);
           if (declined) throw new ToolDeniedByUserError(call.name, 'user_rejected', 'declined');
           writes++;
-          if (stage === 'before lookup') current = false;
+          if (stage === 'before lookup' || stage === 'after a network MCP call') current = false;
         }
         return Promise.resolve({
           output: 'ok',
@@ -135,7 +137,7 @@ it.each([
     },
     dispatchContext: {
       nodeId: 'network',
-      grantedToolIds: new Set(['http_request', 'read_file']),
+      grantedToolIds: new Set([web, 'read_file']),
       config: {},
       toolPolicy: {},
       fsScope: 'sandboxed',
@@ -144,6 +146,7 @@ it.each([
       effectSlot: 0,
     },
     limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+    networkTool: (id) => id === 'mcp_team_lookup',
     networkRecipientsCurrent: () => current,
   });
   await expect(turn).rejects.toMatchObject(
@@ -158,7 +161,7 @@ it.each([
         : { code: 'validation', message: NETWORK_RESULT_WITHHELD },
   );
   expect(writes).toBe(declined ? 0 : 1);
-  expect(lookups).toBe(stage === 'before lookup' ? 1 : 2);
+  expect(lookups).toBe(stage === 'before lookup' || stage === 'after a network MCP call' ? 1 : 2);
   expect(checks).toBe(lookups);
   expect(sends).toBe(stage === 'after dispatch' || readNext ? 2 : 1);
 });

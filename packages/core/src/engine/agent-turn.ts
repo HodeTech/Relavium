@@ -1568,7 +1568,11 @@ function toolFailureMessage(
       ? code === 'effect_needs_attention'
         ? 'The network request may have taken effect. Check the target before repeating it.'
         : code === 'tool_denied'
-          ? 'Network request denied. Review permissions and /models before continuing.'
+          ? err instanceof ToolDeniedByUserError && err.networkStop === 'search_limit'
+            ? 'Search limit reached for this turn. Ask again in a new message if needed.'
+            : err instanceof ToolDeniedByUserError && err.networkStop === 'search_stopped'
+              ? 'Search stopped for this turn. Check the previous search before trying again.'
+              : 'Network request denied. Review permissions and /models before continuing.'
           : 'The network request failed. Check permissions before trying again.'
       : isPrivateContextTool(toolId)
         ? isNotesTool(toolId)
