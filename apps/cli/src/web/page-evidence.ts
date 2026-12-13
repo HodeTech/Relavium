@@ -36,23 +36,27 @@ export interface PageEvidence {
 
 // Recognize explicit failure envelopes at the top level. A nested
 // example in documentation is not the status of the document itself.
-function failedResponse(json: object) {
-  const failed = (value: unknown) =>
-    (typeof value === 'number' || typeof value === 'string') &&
-    /^[45][0-9]{2}$/u.test(String(value).trim());
-  return (
-    'error' in json ||
-    'errors' in json ||
-    ('status' in json &&
-      (failed(json.status) || json.status === 'error' || json.status === 'failed')) ||
-    ('statusCode' in json && failed(json.statusCode)) ||
-    ('status_code' in json && failed(json.status_code)) ||
-    ('code' in json &&
-      failed(json.code) &&
-      ('message' in json || 'detail' in json || 'title' in json)) ||
-    ('success' in json && json.success === false) ||
-    ('ok' in json && json.ok === false)
-  );
+function usableJson(json: unknown) {
+  if (!json || typeof json !== 'object') return false;
+  if (Array.isArray(json)) return json.length > 0;
+  const keys = Object.keys(json);
+  let errorCode = false,
+    description = false;
+  for (const key of keys) {
+    const name = key.trim().toLowerCase();
+    if (name === 'error' || name === 'errors') return false;
+    if (name === 'message' || name === 'detail' || name === 'title') description = true;
+    const value: unknown = Reflect.get(json, key);
+    if ((name === 'success' || name === 'ok') && value === false) return false;
+    if (name !== 'status' && name !== 'statuscode' && name !== 'status_code' && name !== 'code')
+      continue;
+    if (typeof value !== 'number' && typeof value !== 'string') continue;
+    const status = String(value).trim().toLowerCase();
+    const failed = /^(?:[45][0-9]{2}|error|failed|failure)$/u.test(status);
+    if (failed && name !== 'code') return false;
+    if (failed) errorCode = true;
+  }
+  return keys.length > 0 && !(errorCode && description);
 }
 
 async function decode(
@@ -73,8 +77,7 @@ async function decode(
     } catch {
       return undefined;
     }
-    if (!json || typeof json !== 'object' || failedResponse(json) || !Object.keys(json).length)
-      return undefined;
+    if (!usableJson(json)) return undefined;
   } else if (/^\s*(?:<!doctype\s+html|<html\b|<script\b|%PDF-)/iu.test(text)) return undefined;
   return { text: text.slice(0, 24 * 1024), title: '', cut: text.length > 24 * 1024 };
 }

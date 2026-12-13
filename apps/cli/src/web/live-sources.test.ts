@@ -177,6 +177,47 @@ describe('host observations', () => {
     }
     store.sealToolPreviews();
   });
+  it('finds a whole flag across the preview boundary only in bounded live evidence', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const book = liveSources();
+    store.bindSources?.(book);
+    book.begin();
+    const call = { callId: 'guide', toolId: 'http_request' };
+    store.applyToolLiveEvent({ ...call, phase: 'started' });
+    const flag = '--timeout=30';
+    const text =
+      'a'.repeat(4089) + ' ' + flag + '\nName | Latency\n' + 'b'.repeat(4060) + ' | 30 ms';
+    const read = page(book.identifier(), url, text);
+    book.page(call.callId, 'Read', read, read);
+    store.applyToolLiveEvent({ ...call, phase: 'completed', outcome: 'success' });
+    store.openDetails(call.callId);
+    store.bindReviewVisibility(() => true);
+    store.handleReviewInput('/', {});
+    for (const ch of flag) store.handleReviewInput(ch, {});
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().review?.message).toBe('Match found');
+    const fields = book.details(call.callId);
+    expect(fields).toContainEqual({ name: 'Page text', value: text });
+    expect(createReviewDocument({ kind: 'operation', fields }).valid).toBe(false);
+    const masked = [
+      { name: 'Page text', value: 'c'.repeat(4089) + ' password=synthetic-example\nDone' },
+    ];
+    const doc = createReviewDocument({ kind: 'operation', fields: masked }, { evidence: masked });
+    expect(doc.valid).toBe(true);
+    expect(doc.masks.length).toBeGreaterThan(0);
+    const oversized = [{ name: 'Page text', value: 'x'.repeat(16385) }];
+    expect(
+      createReviewDocument({ kind: 'operation', fields: oversized }, { evidence: oversized }).valid,
+    ).toBe(false);
+    const large = Array.from({ length: 3 }, () => ({
+      name: 'Page text',
+      value: 'x'.repeat(12000),
+    }));
+    expect(
+      createReviewDocument({ kind: 'operation', fields: large }, { evidence: large }).valid,
+    ).toBe(false);
+    store.sealToolPreviews();
+  });
   it('expires all hits of the same call together', () => {
     const book = liveSources();
     book.begin();
@@ -219,6 +260,8 @@ describe('host observations', () => {
         .join(''),
     ).toBe(text);
     expect(fields.every((f) => !/[\p{Cs}]/u.test(f.value))).toBe(true);
-    expect(createReviewDocument({ kind: 'operation', fields }).valid).toBe(true);
+    expect(createReviewDocument({ kind: 'operation', fields }, { evidence: fields }).valid).toBe(
+      true,
+    );
   });
 });

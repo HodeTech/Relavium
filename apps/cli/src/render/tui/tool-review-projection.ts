@@ -349,7 +349,7 @@ function buildReviewDocument(
     fullRemainingBytes: [0],
     changeStarts: [],
   });
-  if (!validPreviewBounds(preview) || !validPreviewDiff(preview)) return invalid();
+  if (!validPreviewBounds(preview, evidence) || !validPreviewDiff(preview)) return invalid();
   const fields: ReviewField[] = [],
     lines: ReviewSourceLine[] = [],
     masks: ReviewMask[] = [];
@@ -1091,11 +1091,23 @@ function diffLineMark(kind: PreviewDiffLine['kind']): string {
   if (kind === 'removed') return '-';
   return kind === 'added' ? '+' : '=';
 }
-function validPreviewBounds(preview: ToolPreview): boolean {
+function validPreviewBounds(
+  preview: ToolPreview,
+  evidence?: ReadonlySet<ToolPreview['fields'][number]>,
+): boolean {
+  // Only read-only, host-added evidence can occupy one complete page
+  // field. Keep the ordinary preview and approval limits unchanged.
+  if (preview.fields.length > 64) return false;
+  let remaining = 32 * 1024;
+  for (const field of preview.fields) {
+    if (field.name.length > 256) return false;
+    if (evidence?.has(field)) {
+      remaining -= field.value.length;
+      if (remaining < 0 || field.value.length > 16 * 1024) return false;
+    } else if (field.value.length > 4096) return false;
+  }
   return (
     (preview.target?.length ?? 0) <= 4096 &&
-    preview.fields.length <= 64 &&
-    !preview.fields.some((field) => field.name.length > 256 || field.value.length > 4096) &&
     (preview.diff?.before?.length ?? 0) <= 8 * 1024 * 1024 &&
     (preview.diff?.after.length ?? 0) <= 8 * 1024 * 1024 &&
     (preview.diff?.lines.length ?? 0) <= 200_000

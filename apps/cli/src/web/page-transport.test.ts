@@ -87,6 +87,11 @@ describe.skipIf(process.platform === 'win32')('one approved public GET', () => {
       response('application/json', '{"statusCode":429,"message":"Try again later"}'),
       'No usable text',
     ],
+    [
+      response('application/json', '{"status":"ERROR","message":"Service unavailable"}'),
+      'No usable text',
+    ],
+    [response('application/json', '{"Status":"  FaIlEd  ","message":"No page"}'), 'No usable text'],
     [response('application/pdf', 'private'), 'Unsupported format'],
     [response('text/plain; charset=latin1', 'secret'), 'UTF-8'],
     [response('text/html', '<script>fake</script>'), 'No usable text'],

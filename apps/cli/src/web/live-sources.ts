@@ -226,20 +226,9 @@ export function liveSources() {
             value: item.text,
           });
       }
-      return fields.flatMap(({ name, value }) => {
-        const parts: { name: string; value: string }[] = [];
-        let start = 0;
-        while (start < value.length) {
-          let end = Math.min(start + 4096, value.length);
-          if (end < value.length && (value.codePointAt(end - 1) ?? 0) > 0xffff) end--;
-          parts.push({
-            name: start ? name + ' (continued)' : name,
-            value: value.slice(start, end),
-          });
-          start = end;
-        }
-        return parts;
-      });
+      // The reader masks and searches each complete value. Splitting
+      // at the tool preview limit would cut a line or identifier in two.
+      return fields;
     },
   };
 }
