@@ -535,6 +535,69 @@ describe.skipIf(process.platform === 'win32')(
       },
     );
 
+    it.each(['disable', 'remove', 'add'] as const)(
+      'checks saved network decisions on %s after a direct config edit',
+      (action) => {
+        const { prepare } = grant();
+        const file = join(home, '.relavium', 'config.toml');
+        const local = { name: 'team', transport: 'stdio', command: process.execPath } as const;
+        writeFileSync(
+          file,
+          action === 'add'
+            ? ''
+            : '[[mcp_servers]]\nname="team"\ntransport="stdio"\ncommand=' +
+                JSON.stringify(process.execPath) +
+                '\n',
+        );
+        const change =
+          action === 'add' ? { action, registration: local } : { action, name: 'team' };
+        const draft = () => prepareMcpRegistration(context, change);
+        const review = () =>
+          prepareMcpRegistrationReview(
+            context,
+            action === 'add'
+              ? {
+                  action,
+                  name: 'team',
+                  transport: 'stdio',
+                  target: process.execPath,
+                }
+              : { action, selection: { namespace: 'team', source: 'operator' } },
+          );
+        const dry = draft();
+        const pending = review();
+        expect(pending.lines.join(' ')).toContain('withdraws dependent Auto');
+        const saved = networkAutoPermission(context, 'team', 'project');
+        withdrawNetworkAuto(context, 'team', 'project', saved.version, accept);
+        expect(draft().revision).not.toBe(dry.revision);
+        expect(() => pending.publish(accept)).toThrow();
+        expect(() => prepare()).toThrow();
+      },
+    );
+    it.each(['disable', 'edit', 'add'] as const)(
+      'withdraws a prior network grant on managed %s despite a manual transport change',
+      (action) => {
+        grant();
+        const file = join(home, '.relavium', 'config.toml');
+        writeFileSync(
+          file,
+          action === 'add'
+            ? ''
+            : '[[mcp_servers]]\nname="team"\ntransport="stdio"\ncommand="program"\n',
+        );
+        const draft = prepareMcpRegistration(
+          context,
+          action === 'disable'
+            ? { action, name: 'team' }
+            : {
+                action,
+                registration: { name: 'team', transport: 'stdio', command: process.execPath },
+              },
+        );
+        draft.publish();
+        expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+      },
+    );
     it('compares a registration preview with the current Auto decision', () => {
       const { prepare, read } = grant();
       const preview = prepareMcpRegistrationReview(context, {

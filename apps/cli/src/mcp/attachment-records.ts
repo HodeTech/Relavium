@@ -12,7 +12,7 @@ import {
   withdrawDependentPermission,
 } from './anchored-permission.js';
 import { publishMcpAttachmentAnchor } from './attachment-anchor.js';
-import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
+import { mcpAuthorityExists, mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 
 const HEX = /^[0-9a-f]{64}$/u;
 const toolSchema = z
@@ -56,6 +56,7 @@ export function attachmentSubject(subject: string) {
 }
 
 export function readOperatorRegistrationAttachments(home: string, name: string) {
+  if (!mcpAuthorityExists(home)) return [];
   return (
     withLocalMcpAuthority(home, false, (store) =>
       store.operatorRegistrationAttachments(name, attachmentSchema).map((row) => ({

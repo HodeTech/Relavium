@@ -1394,3 +1394,19 @@ The retirement and real popup tests reproduced the errors before the
 correction. Both focused suites then passed all 47 tests.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,542 passed and 83 skipped.
+
+### Eighth management review at `710eb6bc7`
+
+The separate policy sitting passed 303 tests across 15 suites. The
+rigor reviewer showed that changing the transport in TOML by hand could
+leave a saved Auto decision behind on a managed disable. The changed
+transport already suspended execution. The preview promised withdrawal.
+
+Derive the impact message, conditional shell revision and withdrawal
+from the same snapshot of saved attachments. Compare again under the
+operator claim. Include a same-name add after manual removal and preserve
+the keyless path when no private journal exists. The six new tests failed
+on the prior implementation. Four focused suites passed all 74 tests
+after the change.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,548 passed and 83 skipped.

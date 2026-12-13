@@ -786,6 +786,9 @@ export interface PreparedMcpRegistration extends PreparedConfigWrite {
   readonly revision: string;
   readonly previous: McpServerRegistration | undefined;
   readonly candidate: McpServerRegistration | undefined;
+  readonly affected: ReturnType<typeof readOperatorRegistrationAttachments>;
+  readonly withdrawsAuto: boolean;
+  readonly changed: boolean;
 }
 
 /** Compare and publish a closed MCP mutation in the canonical operator config only. */
@@ -876,23 +879,29 @@ export function prepareMcpRegistration(
     if (current.dev !== homeIdentity.dev || current.ino !== homeIdentity.ino)
       throw new ConfigWriteRefusedError();
   };
-  const affectedAttachments = () =>
+  const affectedAttachments = () => readOperatorRegistrationAttachments(home, name);
+  const snapshot = (attachments: PreparedMcpRegistration['affected']) =>
     JSON.stringify(
-      readOperatorRegistrationAttachments(home, name)
+      attachments
         .map(
           ({ subject, revision, payload, autoVersion }) =>
             [subject, revision, payload.decisionId, autoVersion] as const,
         )
         .sort(([left], [right]) => left.localeCompare(right)),
     );
-  const impacted = change.action === 'add' ? undefined : affectedAttachments();
+  // Decisions outlive a manual edit or removal of the TOML row. The
+  // reviewed impact and the write must refer to the same saved decisions.
+  const affected = affectedAttachments();
+  const impacted = snapshot(affected);
   const changed =
     stringifyToml({ mcp_servers: previous === undefined ? [] : [previous] }) !==
     stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
+  const withdrawsAuto =
+    changed && affected.some(({ payload }) => payload.networkPurpose !== undefined);
   // A shell dry run may be confirmed in a different process. Include the
   // dependent network decisions even when the config bytes have not changed.
   const reviewRevision =
-    previous && previous.transport !== 'stdio' && changed && impacted && impacted !== '[]'
+    changed && affected.length > 0
       ? revision +
         '.' +
         createHash('sha256')
@@ -911,6 +920,9 @@ export function prepareMcpRegistration(
   let published = false;
   return {
     revision: reviewRevision,
+    affected,
+    withdrawsAuto,
+    changed,
     previous,
     candidate,
     rewriteNeeded: before !== undefined,
@@ -952,13 +964,13 @@ export function prepareMcpRegistration(
             text,
             () => {
               admit();
-              if (impacted !== undefined && impacted !== affectedAttachments())
+              if (impacted !== snapshot(affectedAttachments()))
                 throw new ConfigRevisionChangedError(target);
               if (changed) advanceOperatorMcpRegistration(home, name, admit);
               if (change.action === 'remove') {
                 withdrawOperatorRegistrationAttachments(home, name, admit);
                 withdrawn = true;
-              } else if (changed && previous && previous.transport !== 'stdio') {
+              } else if (withdrawsAuto) {
                 withdrawOperatorRegistrationAttachments(home, name, admit, 'auto');
               }
               admit();

@@ -10,7 +10,6 @@ import {
   type PreparedMcpRegistration,
 } from '../config/write.js';
 import { discoverMcpRegistrationReferences } from '../workflows/catalog.js';
-import { readOperatorRegistrationAttachments } from './attachment-records.js';
 import { inspectMcpNetworkCredential, readMcpWithdrawalTarget } from './network-custody.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { CliError } from '../process/cli-error.js';
@@ -75,8 +74,8 @@ export function describeMcpRegistrationImpact(
   draft: PreparedMcpRegistration,
   action: McpRegistrationChange['action'],
 ): readonly string[] {
-  const row = draft.previous;
-  if (row === undefined) return [];
+  const row = draft.previous ?? draft.candidate;
+  if (!row || (!draft.previous && !draft.affected.length)) return [];
   const home = resolveHomeDir(context);
   const project = loadRepositoryConfig(context.cwd, home).projectConfigDir;
   const referenceLines =
@@ -86,7 +85,7 @@ export function describeMcpRegistrationImpact(
           { projectConfigDir: project, cwd: context.cwd, homeDir: home },
           row.name,
         ).map((path) => 'Project reference: ' + path);
-  const scoped = readOperatorRegistrationAttachments(home, row.name);
+  const scoped = draft.affected;
   const privateRegistration = mcpRegistrationSelectionNamespace(row.name).startsWith('legacy/');
   const attachments = scoped.map(({ payload }) => {
     const tools = payload.tools.map(({ id }) => id);
@@ -97,19 +96,18 @@ export function describeMcpRegistrationImpact(
     return (payload.scope === 'operator' ? 'Operator' : 'Project') + ' attachment: ' + details;
   });
   const custody =
-    row.auth === undefined
+    !draft.previous || row.auth === undefined
       ? undefined
       : readMcpWithdrawalTarget(context, row.name, row.auth.secret, 'operator');
   const active = custody === undefined ? undefined : inspectMcpNetworkCredential(home, custody);
-  const stdio = stdioCredentialNames(row);
+  const stdio = draft.previous ? stdioCredentialNames(row) : [];
   return [
     ...referenceLines,
     ...attachments,
-    ...(scoped.some((entry) => entry.payload.networkPurpose) &&
-    (action === 'remove' || JSON.stringify(draft.previous) !== JSON.stringify(draft.candidate))
+    ...(draft.withdrawsAuto
       ? ['This change also withdraws dependent Auto permissions in all listed scopes.']
       : []),
-    ...(row.auth === undefined
+    ...(!draft.previous || row.auth === undefined
       ? []
       : [
           containsCredentialText(row.auth.secret)
@@ -125,7 +123,7 @@ export function describeMcpRegistrationImpact(
     ...(action === 'remove' && scoped.length > 0
       ? ['Removing withdraws the listed attachments.']
       : []),
-    ...(scoped.length === 0 || action === 'remove'
+    ...(!draft.changed || scoped.length === 0 || action === 'remove'
       ? []
       : ['Changing the registration suspends its reviewed tools pending a new approval.']),
     ...(custody === undefined && stdio.length === 0

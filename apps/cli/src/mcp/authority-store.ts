@@ -19,8 +19,8 @@ import { hasSupportedKeyStorage } from '../providers/draft-registry.js';
 
 const FILE = 'mcp-authority.db';
 
-/** For an explicit connection check only. A missing journal has no approvals
- * to retire. Any existing object must still go through verified storage. */
+/** For non-granting operations. A missing journal has no approvals to
+ * retire. Any existing object must still go through verified storage. */
 export function mcpAuthorityExists(home: string): boolean {
   return lstatSync(join(globalConfigDir(home), FILE), { throwIfNoEntry: false }) !== undefined;
 }

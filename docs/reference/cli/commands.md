@@ -2376,6 +2376,10 @@ It conflicts with `--allow-local-endpoint`. Replacing or clearing confirmed
 fields keeps the same publication and fresh-consent rules. When the list
 withholds an operator registration name, pass its `legacy/<digest>` identifier
 to `disable` or `remove`. Enable and disable never change authored project files.
+Registration previews include dependent attachment revisions. A change
+withdraws saved network Auto permissions for that operator registration
+even if the TOML entry was manually removed or changed to another transport.
+Request a fresh preview if either the config or its attachments changed.
 Unattended permission is available from
 the management surface after the network policy gate and has its own TTY
 confirmation.
