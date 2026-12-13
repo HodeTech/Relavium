@@ -21,6 +21,7 @@ import { readMcpManagementView } from '../mcp/management-view.js';
 import { networkAutoPermission } from '../mcp/network-permission.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
+import * as setup from '../web/guided-setup.js';
 import { readGuidedSetup } from '../web/guided-setup.js';
 import { projectSearch, prepareSearchChoice } from '../web/project-search.js';
 import { createOperatorSettingsPort } from './operator-settings-port.js';
@@ -745,6 +746,62 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     expect(next.stops).toHaveLength(1);
     next.stops?.[0]?.publish();
     expect(networkAutoPermission(context, 'other', 'project').state).toBe('off');
+  });
+  it.each([
+    ['save', 'Connection saved'],
+    ['select', 'Search selection saved'],
+    ['reuse', 'Search selection saved'],
+    ['off', 'Search turned off'],
+    ['stop', 'Search Auto stopped'],
+    ['auto', 'Auto saved'],
+  ] as const)('keeps the committed %s outcome when local reload fails', async (action, outcome) => {
+    if (action === 'off' || action === 'stop' || action === 'auto') await setupAuto();
+    if (action === 'reuse') {
+      await setupAuto();
+      read().offReview?.publish();
+    }
+    if (action === 'auto') read().stops?.[0]?.publish();
+    if (action === 'select') read().save?.().publish();
+    const ui = await open();
+    try {
+      if (action === 'off' || action === 'stop') {
+        ui.choose(action);
+        await ui.until(action === 'off' ? 'Turn off search' : 'Stop Auto');
+      } else {
+        ui.enter();
+        if (action === 'save') await ui.until('Save connection');
+        else {
+          if (action === 'select') {
+            await ui.until('Check available tools');
+            ui.confirm();
+          }
+          await ui.until(action === 'auto' ? 'Use in Auto' : 'Use in this project');
+          ui.enter();
+          ui.choose('review');
+        }
+      }
+      vi.spyOn(setup, 'readGuidedSetup').mockImplementationOnce(() => {
+        throw new Error('private reload failure');
+      });
+      ui.confirm();
+      await ui.until('Needs review');
+      for (const renderer of ['alt', 'inline'] as const) {
+        const screen = ui.screen(renderer);
+        expect(screen).toContain(outcome);
+        expect(screen).toContain('Refresh failed.');
+        expect(screen).toContain('Reload Search settings');
+        expect(screen).not.toMatch(/unconfirmed|private reload/iu);
+      }
+      ui.enter();
+      await ui.until('Project');
+      if (action === 'save') expect(read().saved).toBe(true);
+      if (action === 'select' || action === 'reuse') expect(read().selected).toBe(true);
+      if (action === 'off') expect(projectSearch(context).state).toBe('off');
+      if (action === 'stop' || action === 'auto')
+        expect(auto().state).toBe(action === 'stop' ? 'off' : 'approved');
+    } finally {
+      ui.host.dispose();
+    }
   });
   it('rejects a changed project choice before the second listing', async () => {
     const first = read();

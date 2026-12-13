@@ -110,13 +110,23 @@ export function openSearchSession(
   let state: GuidedSetup | undefined;
   let use: UseSearchReview | undefined;
   let checked = false;
-  let attached = false;
+  // An edit and the following refresh are independent observations. Remember
+  // each committed boundary even if the next local read cannot complete.
+  let committed: string | undefined;
   let stillSaved: (() => boolean) | undefined;
   let work: AbortController | undefined;
   let pending:
     | { step: number; question: string; run: (signal: AbortSignal) => Promise<void> }
     | undefined;
 
+  const reload = async (signal: AbortSignal) => {
+    try {
+      return await read(signal);
+    } catch (error) {
+      if (!signal.aborted && committed) committed += ' Refresh failed.';
+      throw error;
+    }
+  };
   const run = (
     ctx: PopupContext,
     what: string,
@@ -130,7 +140,7 @@ export function openSearchSession(
     work = active;
     const { signal } = active;
     pending = undefined;
-    attached = false;
+    committed = undefined;
     ctx.discardNotices();
     ctx.setContent(step, { kind: 'loading', what }, [], false);
     ctx.goToStep(step);
@@ -148,11 +158,10 @@ export function openSearchSession(
               ? mcpRestrictionNotice(cause)
               : incompatible && (!recheck || retryCheck)
                 ? 'No compatible search tool found. Check /mcp.'
-                : attached
-                  ? 'Attachment saved · Reload to check Search selection.'
-                  : recheck && !retryCheck
+                : (committed ??
+                  (recheck && !retryCheck
                     ? 'Connection or access changed. Reload settings.'
-                    : failure,
+                    : failure)),
           rows: [
             retryCheck
               ? { id: 'recheck', label: 'Check again', detail: 'Review before connecting' }
@@ -191,7 +200,7 @@ export function openSearchSession(
       ctx,
       'Reading project Search',
       async (signal) => {
-        const next = await read(signal);
+        const next = await reload(signal);
         if (!signal.aborted) show(ctx, next);
       },
       'Cannot read Search. Check project permissions.',
@@ -295,12 +304,11 @@ export function openSearchSession(
         stop ? 'Stop Search in Auto for this connection?' : 'Turn off Search for this project?',
         async (signal) => {
           edit.publish();
-          ctx.notifyHost(
-            stop
-              ? 'Search Auto stopped for this connection.'
-              : 'Search turned off for this project.',
-          );
-          const next = await read(signal);
+          committed = stop
+            ? 'Search Auto stopped for this connection.'
+            : 'Search turned off for this project.';
+          ctx.notifyHost(committed);
+          const next = await reload(signal);
           if (!signal.aborted) show(ctx, next);
         },
       );
@@ -317,8 +325,12 @@ export function openSearchSession(
       const edit = current.save();
       review(ctx, SAVE, edit.lines, 'Save connection without contacting Exa?', async (signal) => {
         const result = edit.publish();
-        if (result === 'unconfirmed') ctx.notifyHost('Connection written. Disk sync unconfirmed.');
-        const next = await read(signal);
+        committed =
+          result === 'unconfirmed'
+            ? 'Connection written. Disk sync unconfirmed.'
+            : 'Connection saved.';
+        if (result === 'unconfirmed') ctx.notifyHost(committed);
+        const next = await reload(signal);
         signal.throwIfAborted();
         if (result === 'unconfirmed' || next.version !== current.version) return show(ctx, next);
         state = next;
@@ -379,7 +391,7 @@ export function openSearchSession(
               ctx,
               'Reading saved connection',
               async (signal) => {
-                const next = await read(signal);
+                const next = await reload(signal);
                 signal.throwIfAborted();
                 state = next;
                 await check(ctx, next, signal);
@@ -434,9 +446,12 @@ export function openSearchSession(
               'Use Exa MCP for Search in this project?',
               async (signal) => {
                 const version = await proposal.publish(signal, () => {
-                  if (!signal.aborted) attached = true;
+                  if (!signal.aborted)
+                    committed = 'Attachment saved · Reload to check Search selection.';
                 });
-                const next = await read(signal);
+                signal.throwIfAborted();
+                committed = 'Search selection saved.';
+                const next = await reload(signal);
                 signal.throwIfAborted();
                 show(ctx, next);
                 if (next.version === version && next.selected && next.auto) tool(ctx, AUTO);
@@ -447,8 +462,9 @@ export function openSearchSession(
               const edit = current.auto();
               review(ctx, ALLOW, edit.lines, 'Allow project Search in Auto?', async (signal) => {
                 edit.publish();
-                ctx.notifyHost('Auto saved. Global acceptance also required.');
-                const next = await read(signal);
+                committed = 'Auto saved. Global acceptance also required.';
+                ctx.notifyHost(committed);
+                const next = await reload(signal);
                 if (!signal.aborted) show(ctx, next);
               });
             } catch {
