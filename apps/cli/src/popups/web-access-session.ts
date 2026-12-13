@@ -72,6 +72,7 @@ export function openWebAccess(
   let effective: readonly string[] = [];
   const source = port.explicit ? 'Selected global file (--config)' : 'Global config';
   const list = (context: PopupContext, focus?: string): boolean => {
+    context.discardNotices();
     pending = undefined;
     domains = [];
     effective = [];
@@ -100,8 +101,14 @@ export function openWebAccess(
               tag: active.has(domain) ? 'in scope' : 'next launch',
               ...(domain.length > 41 ? { effect: domain } : {}),
             })),
-            { id: 'add', label: 'Add an exact domain' },
-            { id: 'link', label: 'Use host from HTTPS link', detail: 'local only' },
+            { id: 'add', label: 'Add an exact domain', controls, enterVerb: 'open' },
+            {
+              id: 'link',
+              label: 'Use host from HTTPS link',
+              detail: 'local only',
+              controls,
+              enterVerb: 'open',
+            },
           ],
         },
         saved.length ? [...controls, { key: 'd', verb: 'remove' }] : controls,
@@ -137,6 +144,7 @@ export function openWebAccess(
     if (list(context)) context.notify(repair(error));
   };
   const review = (context: PopupContext, action: 'add' | 'remove', domain: string): void => {
+    context.discardNotices();
     try {
       const current = port.refresh();
       if (action === 'add' && current.saved.includes(domain)) {
@@ -257,6 +265,7 @@ export function openWebAccess(
             context.notify('Read the entire review before confirming.');
             return;
           }
+          context.discardNotices();
           context.setContent(
             REVIEW,
             report([

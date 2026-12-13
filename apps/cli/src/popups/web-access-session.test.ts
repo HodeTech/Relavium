@@ -626,6 +626,57 @@ describe('Web access in /permissions', () => {
     expect(saved()).toBe(original);
   });
 
+  it.each(['overlay', 'replace'] as const)(
+    'limits edit results and keys to the current Web choice in %s',
+    async (placement) => {
+      const f = await open('home', undefined, placement);
+      const step = () => {
+        const frame = f.host.getSnapshot().frame;
+        if (!frame) throw new Error('Missing Web access');
+        return currentStep(frame).spec;
+      };
+      expect(step().controls?.map(({ key }) => key)).toContain('d');
+      for (const key of [{ downArrow: true }, { end: true }]) {
+        f.key('', key);
+        expect(step().enter).toBe('open');
+        expect(step().controls?.map(({ key }) => key)).toEqual(['a', 'l', 'r']);
+        f.key('d');
+        expect(f.step()).toBe(0);
+      }
+      f.key('a');
+      f.paste('old.example');
+      f.enter();
+      expect(f.host.getSnapshot().notice).toBe('This domain is already saved.');
+      writeFileSync(file, original.replace('"old.example"', ''));
+      f.key('r');
+      expect(f.host.getSnapshot().notice).toBeUndefined();
+      expect(f.rowsWithStatus()).not.toContain('old.example in scope');
+    },
+  );
+
+  it.each(['overlay', 'replace'] as const)(
+    'starts a second removal without the first confirmation in %s',
+    async (placement) => {
+      writeFileSync(file, original.replace('"old.example"', '"old.example","second.example"'));
+      const f = await open('home', undefined, placement);
+      f.key('d');
+      f.enter();
+      f.save();
+      expect(f.host.getSnapshot().notice).toBe('Global allowance removed.');
+      expect(f.http.domains()).toEqual(['second.example']);
+      f.key('d');
+      expect(f.step()).toBe(3);
+      expect(JSON.stringify(f.content())).toContain('second.example');
+      expect(f.host.getSnapshot().notice).toBeUndefined();
+      expect(f.notifications.getSnapshot().queued).toBe(0);
+      expect(saved()).toContain('second.example');
+      f.enter();
+      f.save();
+      expect(f.http.domains()).toEqual([]);
+      expect(saved()).not.toContain('second.example');
+    },
+  );
+
   it('keeps a sync warning distinct from a confirmed save', async () => {
     const publish = vi.fn(() => 'unconfirmed' as const);
     const f = await open('home', {

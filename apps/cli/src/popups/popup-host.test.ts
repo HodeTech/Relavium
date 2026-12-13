@@ -718,6 +718,27 @@ describe('a stack of depth two closes as one (ADR-0148 §2, §5; cannot arise in
     return { ...r, closed, opener: opened.context };
   }
 
+  it('discards feedback only from the popup that owns a superseded action', () => {
+    const r = rig();
+    const parent = r.host.openForUser(spec({ title: '/parent' }));
+    if (!parent.opened) throw new Error('parent');
+    const child = parent.context.openChild(spec({ id: 'child', title: '/child' }));
+    if (!child.opened) throw new Error('child');
+    child.context.notify('Old action');
+    parent.context.notify('Parent feedback');
+    child.context.notify('Old retry');
+    r.notifications.notify('Host feedback');
+    expect(r.notifications.getSnapshot().queued).toBe(3);
+    child.context.discardNotices();
+    expect(r.notifications.getSnapshot().current?.text).toBe('Parent feedback');
+    expect(r.notifications.getSnapshot().queued).toBe(1);
+    child.context.close();
+    child.context.discardNotices();
+    parent.context.discardNotices();
+    expect(r.notifications.getSnapshot().current?.text).toBe('Host feedback');
+    expect(r.notifications.getSnapshot().queued).toBe(0);
+  });
+
   it('a sheet arriving closes the child, then its opener, and names the opener', () => {
     const r = stacked();
     r.host.sheetArrived();

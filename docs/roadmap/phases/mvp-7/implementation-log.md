@@ -1139,3 +1139,22 @@ The 17 editor, popup and permissions suites passed 486 tests afterwards.
 All 28 workspace checks and seven builds passed. CLI reported 33,494
 passing tests with 83 skipped. Formatting, strip-only syntax, link,
 anchor and diff checks passed.
+
+### Seventeenth Home review and corrections
+
+At `20de308dd` the independent policy sitting passed 314 checks in
+14 suites. The lifecycle reviewer passed 163 in six suites and the
+interface reviewer passed 255 focused tests. The latter reproduced
+stale feedback during two consecutive domain removals and inaccurate
+controls on the two input rows.
+
+Drop the Web editor's own obsolete feedback on refresh, review and
+confirmation. Keep messages from the parent popup and the host. The
+two input rows advertise Enter to open and omit the removal action.
+The four placement checks failed before correction. The expanded
+18 suites passed 519 tests, including notification ownership, rapid
+removals with separate confirmation and refresh after a duplicate.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,499
+passing tests with 83 skipped. Formatting, strip-only syntax, link,
+anchor and diff checks passed.
