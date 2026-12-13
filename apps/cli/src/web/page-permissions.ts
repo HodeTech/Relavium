@@ -312,7 +312,9 @@ export function pageSettings(
             ? 'Needs review'
             : permission.state === 'review_required'
               ? 'Check permissions'
-              : 'Off here';
+              : active
+                ? 'Off here'
+                : 'Off · Next launch only';
       return { name, port, active, selected: !!entry, status, approved };
     });
   });

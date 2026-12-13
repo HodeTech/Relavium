@@ -56,6 +56,11 @@ export function pageControls(
   port: WebPermissionsPort,
   repair: (error: unknown) => string,
   olderVersion: string,
+  manual: (
+    context: PopupContext,
+    kind: 'domain' | 'link',
+    back: (ctx: PopupContext) => void,
+  ) => void,
 ) {
   let state: PageSettings | undefined;
   let site: Site | undefined;
@@ -284,7 +289,10 @@ export function pageControls(
     enter(ctx: PopupContext, row?: PopupListRow, entry?: string) {
       const step = ctx.stepIndex();
       if ((step === PAGES || step === RECENT) && (row?.id === 'domain' || row?.id === 'link')) {
-        ctx.goToStep(row.id === 'domain' ? 1 : 2);
+        const focus = row.id;
+        manual(ctx, focus, (context) =>
+          step === RECENT ? recent(context, focus) : pages(context, focus),
+        );
         return;
       }
       if (step === PAGES) {

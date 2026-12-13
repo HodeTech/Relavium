@@ -84,7 +84,13 @@ export function openWebAccess(
       ])
     : refreshHint;
   const searchAction = port.search ? [{ key: 's', verb: 'search' }] : [];
-  const pages = port.pages ? pageControls(port, repair, olderVersion) : undefined;
+  let cancelEntry: ((ctx: PopupContext) => void) | undefined;
+  const pages = port.pages
+    ? pageControls(port, repair, olderVersion, (context, kind, back) => {
+        cancelEntry = back;
+        context.goToStep(kind === 'domain' ? DOMAIN : LINK);
+      })
+    : undefined;
   let showPages = false;
   const search = (context: PopupContext) => {
     const read = port.search;
@@ -127,6 +133,7 @@ export function openWebAccess(
     pending = undefined;
     domains = [];
     effective = [];
+    cancelEntry = undefined;
     let restart = false;
     try {
       const current = port.refresh(() => {
@@ -420,7 +427,10 @@ export function openWebAccess(
       },
       stepChanged(context, from, to) {
         pages?.changed(context, from, to);
-        if (to === LIST && from !== LIST) list(context);
+        if (to === LIST && from !== LIST) {
+          const back = cancelEntry;
+          if (list(context) && showPages) back?.(context);
+        }
       },
       chordRefused(context) {
         if ((context.stepIndex() ?? 0) > REVIEW) pages?.pages(context);

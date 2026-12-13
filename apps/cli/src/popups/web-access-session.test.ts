@@ -185,6 +185,61 @@ describe('Web access in /permissions', () => {
     };
   };
   describe.skipIf(process.platform === 'win32')('project page selection', () => {
+    it.each(['home-chat', 'standalone-chat'] as const)(
+      'returns to the originating page list and preserves current selections in %s',
+      async (surface) => {
+        const ui = await controlled(surface);
+        try {
+          ui.choose('domain');
+          ui.key('', ESC);
+          expect(ui.step()).toBe(4);
+          expect(ui.rows().highlighted).toBe('domain');
+          ui.sources.search(
+            'sample',
+            'Results',
+            [
+              {
+                id: ui.sources.identifier(),
+                title: 'Guide',
+                url: 'https://new.example/guide',
+                snippet: null,
+              },
+            ],
+            false,
+          );
+          ui.choose('recent');
+          ui.key(' ');
+          ui.choose('link');
+          ui.paste('https://other.example/hidden');
+          ui.key('', ESC);
+          expect(ui.step()).toBe(7);
+          expect(ui.rows().highlighted).toBe('link');
+          expect(ui.rowsWithStatus()).toContain('new.example Selected');
+          ui.choose('domain');
+          ui.paste('other.example');
+          ui.enter();
+          expect(ui.step()).toBe(3);
+          ui.key('', ESC);
+          expect(ui.step()).toBe(7);
+          expect(ui.rowsWithStatus()).toContain('new.example Selected');
+          ui.choose('link');
+          ui.sources.clear();
+          ui.key('', ESC);
+          expect(ui.step()).toBe(7);
+          expect(JSON.stringify(ui.content())).not.toContain('new.example');
+          ui.key('', ESC);
+          ui.key('', ESC);
+          expect(ui.step()).toBe(0);
+          ui.key('l');
+          ui.key('', ESC);
+          expect(ui.step()).toBe(0);
+          expect(saved()).toBe(original);
+          expect(ui.egress.resolveHost).not.toHaveBeenCalled();
+        } finally {
+          ui.host.dispose();
+        }
+      },
+    );
     it.each(['offline', 'recipients', 'profile'])(
       'keeps withdrawal available after a %s failure',
       async (reason) => {
@@ -331,6 +386,8 @@ describe('Web access in /permissions', () => {
           expect(JSON.stringify(ui.content())).toContain('[chat_http]');
           expect(saved()).toBe(original);
           ui.confirm();
+          expect(ui.rowsWithStatus()).toContain('old.example:443 Off here');
+          expect(ui.rowsWithStatus()).toContain('one.example:443 Off · Next launch only');
           expect(saved()).toContain('one.example');
           expect(saved()).toContain('two.example');
           expect(saved()).not.toMatch(/private-path|three.example|fake.example/u);
