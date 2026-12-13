@@ -622,6 +622,42 @@ describe('Home configured starting modes and frozen clear binding', () => {
   );
 
   it.each([false, true])(
+    'permits a mode change in a resumed chat while the cancelled clear still drains, owned=%s',
+    async (owned) => {
+      const pending = deferred();
+      const f = await fixture({
+        owned,
+        mode: 'ask',
+        beforeFreshReturn: async (_built, n) => {
+          if (n === 2) await pending.promise;
+        },
+      });
+      try {
+        f.command('first');
+        await f.ready();
+        f.command('/clear');
+        await vi.waitFor(() => expect(f.fresh).toHaveLength(2));
+        const controller = f.props.controller;
+        controller.handleKey('c', { ctrl: true });
+        controller.handleKey('c', { ctrl: true });
+        await vi.waitFor(() => expect(controller.getSnapshot().mode).toBe('home'));
+        const resumed = await f.resume();
+        expect(resumed.store.getSnapshot().mode).toBe('ask');
+        controller.handleKey('', { tab: true, shift: true });
+        expect(resumed.store.getSnapshot().mode).toBe('plan');
+        expect(f.freshOptions[1]?.mcpConnectSignal?.aborted).toBe(true);
+        pending.release();
+        f.command('continue');
+        expect(await f.ready()).toBe(resumed);
+        expect(resumed.store.getSnapshot().mode).toBe('plan');
+      } finally {
+        pending.release();
+        await f.close();
+      }
+    },
+  );
+
+  it.each([false, true])(
     'discards an older clear after a newer build fails, owned=%s',
     async (owned) => {
       const pending = deferred();

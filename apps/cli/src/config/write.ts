@@ -468,7 +468,7 @@ export function prepareChatHttpDomains(
   action: 'add' | 'remove',
   input: readonly string[],
   options: OperatorSettingWriteOptions,
-): PreparedConfigWrite {
+): PreparedConfigWrite & { readonly domains: readonly string[] } {
   const domains = new Set<string>();
   if (input.length === 0 || input.length > 128)
     throw new CliError('invalid_invocation', 'Choose between 1 and 128 domains.');
@@ -478,7 +478,7 @@ export function prepareChatHttpDomains(
       throw new CliError('invalid_invocation', 'Choose distinct exact DNS names.');
     domains.add(host);
   }
-  return prepareWrite(
+  const edit = prepareWrite(
     (existing) => {
       const next = new Set(existing.chat_http?.allowed_domains);
       for (const domain of domains) {
@@ -503,6 +503,7 @@ export function prepareChatHttpDomains(
     options.observer,
     (existing, candidate) => validateSettingContext(options, existing, candidate, []),
   );
+  return { ...edit, domains: Object.freeze([...domains]) };
 }
 
 export interface PreparedOperatorSetting extends PreparedConfigWrite {

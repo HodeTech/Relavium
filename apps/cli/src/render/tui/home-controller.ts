@@ -1493,6 +1493,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let tearingDown: HomeChatSession | undefined;
   let activeTeardown: Promise<void> | undefined; // the in-flight teardown of `tearingDown`, so a signal can await it
   let buildInFlight: Promise<HomeChatSession> | undefined; // a `loading`-state build, so a signal can reap it
+  // Cancellation releases the input gate immediately. A retired swap still
+  // owns its candidate through disposal, including during a signal shutdown.
+  const settlingSwaps = new Set<Promise<void>>();
+  const trackSwap = (work: Promise<void>): void => {
+    settlingSwaps.add(work);
+    void work.finally(() => settlingSwaps.delete(work)).catch(failHome);
+  };
   let pendingClear: AbortController | undefined;
   let nativeInFlight: Promise<void> | undefined;
   const activatedSessions = new WeakSet<HomeChatSession>();
@@ -2575,7 +2582,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       );
       set({ submitBusy: false });
     };
-    void build.then((fresh) => {
+    const settled = build.then((fresh) => {
       // A newer /clear may already have failed, leaving the same old session in front.
       if (
         buildInFlight !== build ||
@@ -2585,9 +2592,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         state.session !== old ||
         fresh.buildCurrent?.() === false
       ) {
-        void fresh.teardown().catch(() => undefined);
         keepPrior();
-        return;
+        return fresh.teardown().catch(() => undefined);
       }
       pendingClear = undefined;
       buildInFlight = undefined;
@@ -2620,7 +2626,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         attachments: [], // pending `@`/`!` attachments must not leak into the fresh conversation
       });
       activateSession(fresh, () => set({ submitBusy: false }));
+      return undefined;
     }, keepPrior);
+    trackSwap(settled);
   };
 
   // Reseat the in-Home chat onto a NEW model (ADR-0059) — the counterpart of the standalone `/models` reseat, built
@@ -2654,7 +2662,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           ? reseat(oldId, target, carriedTranscript)
           : reseat(oldId, target, carriedTranscript, context);
     buildInFlight = build;
-    void build
+    const settled = build
       .then(
         async (next) => {
           if (exiting) {
@@ -2792,8 +2800,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       )
       .finally(() => {
         if (buildInFlight === build) buildInFlight = undefined;
-      })
-      .catch(failHome);
+      });
+    trackSwap(settled);
   };
 
   // Drive one chat turn; on success end the chat if `/exit`/`/cancel` ran, on an escaping error tear the session
@@ -5187,7 +5195,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const cancelActive = (active: HomeChatSession): void => {
     if (cancelFired) return;
     cancelFired = true;
+    buildInFlight = undefined;
     pendingClear?.abort();
+    pendingClear = undefined;
     void sendChatLine(active, '/cancel');
   };
   // Where the person is. An open card is not a context of its own here: it implies a running turn, and the host settles it (an
@@ -6007,6 +6017,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         const built = await pending.catch(() => undefined);
         if (built !== undefined) await built.teardown().catch(() => undefined);
       }
+      await Promise.allSettled(settlingSwaps);
       await nativeInFlight?.catch(() => undefined);
     },
   };

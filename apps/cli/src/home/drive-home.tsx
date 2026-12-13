@@ -1855,6 +1855,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildSession ?? buildChatSession)({
             requestContext: 'chat',
+            ...(clearSignal === undefined ? {} : { mcpConnectSignal: clearSignal }),
             notesConfig: start.loaded.config.notes,
             undoConfig: start.loaded.config.undo,
             deferInstructionsUntilPaint: true,

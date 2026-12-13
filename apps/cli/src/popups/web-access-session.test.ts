@@ -397,6 +397,22 @@ describe('Web access in /permissions', () => {
     expect(realpathSync(selected)).toBe(file);
     expect(saved()).toBe(original);
   });
+  it('withdraws every canonical host before a file can be restored between refreshes', async () => {
+    const initial = original.replace('"old.example"', '"old.example","second.example"');
+    writeFileSync(file, initial);
+    const { web, http } = create();
+    await web.ready();
+    expect(http.domains()).toEqual(['old.example', 'second.example']);
+    const input = ['OLD.Example.', 'second.example'];
+    const edit = web.prepare('remove', input);
+    input.length = 0;
+    expect(edit.publish()).toBe('confirmed');
+    expect(saved()).not.toMatch(/old\.example|second\.example/);
+    expect(http.domains()).toEqual([]);
+    writeFileSync(file, initial);
+    expect(web.refresh()).toEqual({ saved: ['old.example', 'second.example'], effective: [] });
+  });
+
   it('binds a batch to one current review, including a concurrent refresh', async () => {
     const { web } = create();
     await web.ready();

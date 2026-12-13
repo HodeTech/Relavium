@@ -165,9 +165,8 @@ export function createOperatorSettingsPort(
       },
       prepare(action, domains) {
         assertAdmitting();
-        const selected = [...domains];
         const observed = runtime.refreshHttp(cwd);
-        const edit = prepareChatHttpDomains(action, selected, writeOptions());
+        const edit = prepareChatHttpDomains(action, domains, writeOptions());
         return {
           rewrite: edit.rewriteNeeded,
           publish() {
@@ -183,7 +182,7 @@ export function createOperatorSettingsPort(
                   check();
                   verify();
                 });
-                if (action === 'remove') runtime.withdrawHttp(selected);
+                if (action === 'remove') runtime.withdrawHttp(edit.domains);
                 return result.durability;
               },
               true,

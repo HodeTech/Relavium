@@ -730,3 +730,47 @@ On the corrected tree all 28 workspace checks and seven builds passed.
 The CLI passed 33,437 tests with 83 skipped, including all 125 Home
 driver cases. Changed-file formatting, links, anchors, strip-only syntax
 and diff checks passed.
+
+### Third Home review and corrections
+
+At `785996fd7` the separate policy review passed 64 checks. The surface
+reader checked 48 projections and reproduced an inconsistent removal
+through the batch port. The lifecycle reader ran 11 controls and
+reproduced an idle resumed chat that could not change mode.
+
+- Use the writer's frozen set of canonical names for live withdrawal.
+  Removing a mixed-case name with a final dot and a second name now
+  retires both before a refresh. Restoring the file cannot revive either.
+- On terminal cancellation release the active swap gate and track
+  cleanup separately. Resume before the cancelled builder settles.
+  Shift+Tab changes the new chat to Plan and the late result cannot
+  replace it. Forward cancellation to discovery even where the embedder
+  supplies no owner. Shutdown still waits for disposal of a late result.
+- The batch control and both ownership variants failed before these
+  corrections and passed afterwards. The additional shutdown control
+  needed a live initial session in its fixture. Once it stopped only on
+  the first command, both shutdown controls passed.
+
+### Keyboard readiness
+
+Repeat the 80 × 24 process comparison at `785996fd7` against
+`a7595b0a5`, now measuring from spawn to the first typed text in
+the composer. After seeing the heading, wait until the PTY disables
+canonical input and echo. This avoids mistaking the terminal's own
+echo for the renderer. In the empty profile dismiss initial setup
+and allow 70 ms for Escape before typing. Send a fixed eight-character
+probe without submitting it. Clear it before exit. All 120 launches
+exited with code 0 under the offline guard. The blocked keyring probe
+counts matched, with zero network operations.
+
+| 30 alternating pairs per state | Baseline p50 / p95 / max ms | Candidate p50 / p95 / max ms | Paired difference p50 / p95 / max ms | Probes per process |
+|---|---:|---:|---:|---:|
+| Empty | 760.47 / 789.93 / 799.72 | 759.04 / 798.24 / 825.44 | −3.76 / 22.27 / 67.56 | 12 |
+| Saved Ask and setup skipped | 674.36 / 717.29 / 718.97 | 673.49 / 714.70 / 716.34 | −3.11 / 19.41 / 20.02 | 4 |
+
+Both paired p95 differences met the 100 ms target for these profiles.
+The local fixture does not cover populated MCP and provider catalogs.
+
+After the third corrections all 28 workspace tasks and seven builds
+passed. The CLI passed 33,441 tests with 83 skipped. Changed-file
+formatting, links, anchors, strip-only syntax and diff checks passed.
