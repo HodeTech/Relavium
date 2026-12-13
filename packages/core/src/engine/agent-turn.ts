@@ -1091,11 +1091,11 @@ function throwMappedChainError(
       usage.overflow = { error: mapped, entry };
     throw mapped;
   }
-  // A changed binding can stop key lookup before admission. After admission a
+  // A changed binding can stop key lookup before admission. After dispatch a
   // later change tells us nothing about delivery of the earlier attempt.
   const withheld =
     usage.withheldNetwork ??
-    (usage.modelRequestAdmitted ? undefined : networkHandoffFailure(params, request));
+    (usage.modelRequestInvoked ? undefined : networkHandoffFailure(params, request));
   if (withheld !== undefined) throw handoffError(withheld);
   const code = codeForLlmError(error);
   const privateRequest =
@@ -2522,7 +2522,7 @@ interface TurnUsageAccumulator {
   /** Exact escape from this turn's current pre-attempt budget/money boundary. */
   preAttemptFailure?: { readonly error: unknown };
   withheldNetwork?: string;
-  modelRequestAdmitted?: boolean;
+  modelRequestInvoked?: boolean;
   /** Exact failed official provider attempt, independent of earlier engagement in this turn. */
   overflowAttempt?: {
     readonly error: LlmError;
@@ -2665,6 +2665,11 @@ async function driveAgentTurn(
     // the next entry's streamed tokens would be mis-attributed to a provider that never ran.
     if (record.outcome === 'skipped') return;
     const lateReceipt = record.receiptFinal === true;
+    // A native adapter may decline a binding after request admission.
+    // Only this attempt's dispatch evidence can establish possible delivery.
+    if (!lateReceipt && params.networkRecipientsCurrent)
+      usage.modelRequestInvoked =
+        record.providerInvoked === true || record.deliveryUncertain === true;
     if (!lateReceipt && record.deliveryUncertain === true) usage.deliveryUncertain = true;
     const receipt =
       lateReceipt && record.preAttemptInfo !== undefined
@@ -2946,7 +2951,7 @@ async function driveAgentTurn(
           // Each retry and fallback resolves credentials again after the
           // asynchronous spend and usage gates. Reset admission per attempt.
           keyFor: (provider: ProviderId) => {
-            usage.modelRequestAdmitted = false;
+            usage.modelRequestInvoked = false;
             const withheld = usage.withheldNetwork ?? networkHandoffFailure(params, round.request);
             if (withheld !== undefined) {
               usage.withheldNetwork = withheld;
@@ -2991,7 +2996,6 @@ async function driveAgentTurn(
               const advertise = params.captureToolAdvertisement?.();
               if (advertise && !request.tools.every(({ name }) => advertise(name))) return false;
             }
-            usage.modelRequestAdmitted = true;
             return true;
           },
         }),
@@ -3268,7 +3272,7 @@ async function driveAgentTurn(
       // call may have produced nothing yet (ADR-0082 §4).
       const turnCommitted = toolTurn > 0;
       const request = round.request;
-      usage.modelRequestAdmitted = false;
+      usage.modelRequestInvoked = false;
       // Key resolution can itself refuse a changed binding, before native admission.
       const withheld = networkHandoffFailure(params, request);
       if (withheld !== undefined) throw handoffError(withheld);

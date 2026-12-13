@@ -655,8 +655,10 @@ key resolution and at provider admission when the request contains a
 Web call, including a refusal or a continuation that offers no tools.
 Recheck before every retry and fallback credential lookup. A changed
 recipient plan prevents the next handoff. An earlier model
-attempt can already have the result. A provider failure after admission
-keeps its own classification even if the binding subsequently changes.
+attempt can already have the result. Use the current attempt's invocation
+and uncertainty evidence, since the final native binding check can still
+prevent delivery. A provider failure after dispatch keeps its own
+classification even if the binding subsequently changes.
 
 An explicit refusal by the person can continue the conversation.
 A confidentiality refusal, invalid arguments, withdrawal or suspension
