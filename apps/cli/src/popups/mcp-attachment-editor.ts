@@ -1,4 +1,4 @@
-import { McpAttachmentTooLargeError } from '../mcp/attachment-authority.js';
+import { McpListingUnavailable, McpAttachmentTooLargeError } from '../mcp/attachment-authority.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 import { McpError } from '@relavium/mcp';
 
@@ -40,6 +40,7 @@ export function openMcpAttachmentEditor(
   let available: readonly string[] = [];
   const chosen = new Set<string>();
   let work: AbortController | undefined;
+  let observed = false;
   const showTools = (context: PopupContext, selected?: string) => {
     context.setContent(
       TOOLS,
@@ -89,6 +90,11 @@ export function openMcpAttachmentEditor(
         try {
           await operation();
         } catch (error) {
+          if (error instanceof McpListingUnavailable) {
+            if (!signal.aborted && context.stepIndex() === step)
+              context.setContent(step, report([error.message]), [], false);
+            return;
+          }
           if (error instanceof McpAttachmentTooLargeError) {
             if (!signal.aborted && context.stepIndex() === step) {
               context.goToStep(TOOLS);
@@ -227,6 +233,7 @@ export function openMcpAttachmentEditor(
           const signal = begin(context);
           chosen.clear();
           available = [];
+          observed = true;
           reviewWork(context, TOOLS, signal, async () => {
             const result = await review.discover(signal);
             if (signal.aborted || context.stepIndex() !== TOOLS) return;
@@ -252,11 +259,17 @@ export function openMcpAttachmentEditor(
             const message = 'MCP tools attached for eligible chat sessions.';
             if (context.signal.aborted) parent.notify(message);
             else context.close(message);
-            refresh();
           };
           await review.publish([...chosen], signal, committed);
           committed();
         });
+      },
+      closed() {
+        work?.abort();
+        if (observed && !parent.signal.aborted) {
+          observed = false;
+          refresh();
+        }
       },
       stepChanged(context, from, to) {
         work?.abort();

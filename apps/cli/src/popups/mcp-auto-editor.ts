@@ -38,7 +38,7 @@ export function openMcpAutoEditor(
         rows: [
           ...prepared.offered.map((id) => ({
             id,
-            label: id,
+            label: prepared?.describe(id) ?? id,
             tag: chosen.has(id) ? 'selected' : undefined,
           })),
           {
@@ -98,7 +98,11 @@ export function openMcpAutoEditor(
               decision = prepared.review([...chosen]);
               context.setContent(
                 REVIEW,
-                report([...prepared.lines, 'Allow only these tools in Auto', ...decision.selected]),
+                report([
+                  ...prepared.lines,
+                  'Allow only these tools in Auto',
+                  ...decision.selected.map(prepared.describe),
+                ]),
                 [],
                 'review',
               );

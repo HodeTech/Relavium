@@ -35,9 +35,10 @@ import type { McpRegistrationContext } from './registrations.js';
 export type { McpAttachedTool } from './attachment-records.js';
 
 export function mcpLiveToolProofs(server: string, live: McpDiscovery): readonly McpAttachedTool[] {
+  const ambiguous = new Set(live.ambiguousIds);
   return live.tools.flatMap((tool) => {
     const id = namespacedId(server, tool.name);
-    return id === undefined || containsCredentialText(tool.name)
+    return id === undefined || ambiguous.has(id) || containsCredentialText(tool.name)
       ? []
       : [{ id, name: tool.name, schema: mcpDigest([canonicalJson(tool.inputSchema)]) }];
   });
@@ -125,6 +126,20 @@ export function readMcpAttachmentDecisions(
     return result;
   };
   return withLocalMcpAuthority(home, false, inspect) ?? inspect();
+}
+
+export class McpListingUnavailable extends Error {
+  readonly reason: 'discovery_incomplete' | 'no_eligible_tools';
+  readonly omitted: number;
+  constructor(complete: boolean, omitted: number) {
+    super(
+      complete
+        ? 'No eligible tools. ' + omitted + ' unavailable or outside scope.'
+        : 'The tool listing was incomplete. Check the connection and try again.',
+    );
+    this.reason = complete ? 'no_eligible_tools' : 'discovery_incomplete';
+    this.omitted = omitted;
+  }
 }
 
 export class McpAttachmentTooLargeError extends Error {

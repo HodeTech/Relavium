@@ -168,6 +168,14 @@ export async function readMcpManagementView(
       return {
         ...safe,
         namespace: row.namespace,
+        // The row summary follows project precedence. A saved decision in
+        // another scope remains separately inspectable and revocable.
+        unattended:
+          decisions === undefined || scoped?.[effectiveScope]?.state === 'repair_required'
+            ? 'review_required'
+            : !effective?.networkPurpose || effective.auto?.state === 'off'
+              ? 'none'
+              : (effective.auto?.state ?? 'review_required'),
         ...(access?.profiles.current() &&
         row.registration.transport !== 'stdio' &&
         access.profiles.enabled(

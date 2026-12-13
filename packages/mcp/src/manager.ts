@@ -14,7 +14,7 @@ import {
   McpError,
   McpNoConnectionError,
 } from './errors.js';
-import { buildServerToolDefs } from './tool-mapping.js';
+import { buildServerToolDefs, namespacedId } from './tool-mapping.js';
 
 /**
  * The host-facing entry point for the inbound MCP layer
@@ -61,6 +61,9 @@ export interface McpDiscovery {
   readonly tools: readonly DiscoveredTool[];
   /** Enumeration completed, but one or more descriptors could not be admitted. */
   readonly hasUnadmittedTools?: true;
+  /** Additional evidence for host management. Never retain rejected schemas. */
+  readonly omittedCount?: number;
+  readonly ambiguousIds?: readonly string[];
 }
 
 export interface McpClient {
@@ -137,16 +140,30 @@ async function readToolListing(
 }
 
 function completeDiscovery(
+  serverId: string,
   tools: readonly DiscoveredTool[],
   identity: McpDiscoveryIdentity | undefined,
   shaped: ReturnType<typeof buildServerToolDefs>,
 ): McpDiscovery | undefined {
   if (identity === undefined) return undefined;
-  const completeAdmission = shaped.admitted.size === tools.length;
+  if (shaped.admitted.size === tools.length) return { identity, tools };
+  // Bound memory by the admitted definitions. A rejected sibling may
+  // share a model-visible ID, including through punctuation normalization.
+  const counts = new Map<string, number>();
+  for (const def of shaped.admitted.keys()) counts.set(def.id, 0);
+  for (const tool of tools) {
+    const id = namespacedId(serverId, tool.name);
+    if (id === undefined) continue;
+    const n = counts.get(id);
+    if (n !== undefined) counts.set(id, n + 1);
+  }
+  const ambiguousIds = [...counts].flatMap(([id, n]) => (n > 1 ? [id] : []));
   return {
     identity,
-    tools: completeAdmission ? tools : [...shaped.admitted.values()],
-    ...(completeAdmission ? {} : { hasUnadmittedTools: true }),
+    tools: [...shaped.admitted.values()],
+    hasUnadmittedTools: true,
+    omittedCount: tools.length - shaped.admitted.size,
+    ...(ambiguousIds.length ? { ambiguousIds } : {}),
   };
 }
 
@@ -305,7 +322,7 @@ export async function startMcpClient(
     if (result.status !== 'fulfilled') continue; // unreachable — a rejection already threw above
     const { server, tools, identity } = result.value;
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
-    const discovery = completeDiscovery(tools, identity, shaped);
+    const discovery = completeDiscovery(server.id, tools, identity, shaped);
     if (
       (server.captureDiscovery === true || server.authenticated === true) &&
       discovery !== undefined
@@ -445,6 +462,7 @@ export async function startMcpClient(
         .then(({ tools, identity }) => {
           if (closing !== undefined || refreshSignal?.aborted === true) return undefined;
           const discovery = completeDiscovery(
+            server.id,
             tools,
             identity,
             buildServerToolDefs(server.id, tools, server.toolsAllowlist),
@@ -466,7 +484,13 @@ export async function startMcpClient(
             );
             const names = new Set(retained.map(({ name }) => name));
             for (const name of approved.keys()) if (!names.has(name)) approved.delete(name);
-            discoveries.set(serverId, { ...discovery, tools: retained });
+            const omittedCount =
+              (discovery.omittedCount ?? 0) + discovery.tools.length - retained.length;
+            discoveries.set(serverId, {
+              ...discovery,
+              tools: retained,
+              ...(omittedCount ? { omittedCount, hasUnadmittedTools: true } : {}),
+            });
           }
           return readDiscovery(serverId);
         })

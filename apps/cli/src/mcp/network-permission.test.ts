@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { McpDiscovery } from '@relavium/mcp';
+import { startMcpClient, type McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
@@ -230,6 +230,82 @@ describe.skipIf(process.platform === 'win32')(
       expect(review.summaries.get(lookup)).toBe('1 input field, 1 required');
       expect(review.omitted).toBe(3);
     });
+    it('separates original names from normalized IDs when reviewing Auto', () => {
+      const selected = target();
+      const listing = {
+        ...discovery,
+        tools: [{ name: 'docs.lookup', inputSchema: { type: 'object' } }],
+      };
+      const revision = approveMcpAttachment(
+        selected,
+        listing,
+        ['mcp_team_docs_lookup'],
+        undefined,
+        accept,
+      );
+      const auto = prepareMcpAutoReview(
+        context,
+        { namespace: 'team', source: 'operator', scope: 'project', revision },
+        {
+          profiles,
+          tty: { isTTY: true },
+          recipients: () => ({ ...recipients, labels: ['Approved model'] }),
+        },
+      );
+      expect(auto.describe('mcp_team_docs_lookup')).toContain('"docs.lookup"');
+      expect(auto.lines.join(' ')).toContain('server may charge');
+    });
+    it.each(['duplicate', 'empty', 'unsupported', 'partial'] as const)(
+      'handles %s through captured manager discovery',
+      async (kind) => {
+        const { read } = grant();
+        const tools =
+          kind === 'empty'
+            ? []
+            : kind === 'unsupported'
+              ? [{ name: 'unsupported', inputSchema: { type: 'object', oneOf: [] } }]
+              : [
+                  { name: 'lookup', inputSchema: { type: 'object' } },
+                  { name: 'lookup', inputSchema: { type: 'object', additionalProperties: false } },
+                  { name: 'unsupported', inputSchema: { type: 'object', oneOf: [] } },
+                  { name: 'publish', inputSchema: { type: 'object' } },
+                ];
+        vi.spyOn(servers, 'connectAgentMcp').mockImplementation(async () => {
+          const client = await startMcpClient([
+            {
+              id: 'team',
+              captureDiscovery: true,
+              open: () =>
+                Promise.resolve({
+                  listTools: () => Promise.resolve(tools),
+                  discoverTools: () => Promise.resolve({ tools, complete: kind !== 'partial' }),
+                  discoveryIdentity: () => discovery.identity,
+                  callTool: () => Promise.reject(new Error('unexpected call')),
+                  close: () => Promise.resolve(),
+                }),
+            },
+          ]);
+          return { ...client, childPids: [] };
+        });
+        const review = await prepareMcpAttachmentReview(
+          context,
+          { namespace: 'team', source: 'operator' },
+          'project',
+          { assertAdmitting: accept },
+          profiles,
+        );
+        const checked = review.discover(new AbortController().signal);
+        if (kind === 'duplicate') {
+          expect(await checked).toEqual([publish]);
+          expect(review.omitted()).toBe(3);
+        } else
+          await expect(checked).rejects.toMatchObject({
+            reason: kind === 'partial' ? 'discovery_incomplete' : 'no_eligible_tools',
+            omitted: kind === 'unsupported' ? 1 : 0,
+          });
+        expect(read()).toEqual(kind === 'partial' ? [lookup] : []);
+      },
+    );
     it.each(['home', 'home-chat', 'standalone-chat'] as const)(
       '%s manages distinct Auto consent without another connection',
       async (surface) => {
@@ -299,6 +375,91 @@ describe.skipIf(process.platform === 'win32')(
         }
       },
     );
+    it.each(['attach', 'test'] as const)(
+      'reloads the parent after an uncached %s retires the only tool',
+      async (action) => {
+        const selected = target();
+        const revision = approveMcpAttachment(selected, discovery, [lookup], undefined, accept);
+        prepareNetworkAuto(selected, revision, recipients, { isTTY: true })
+          .review([lookup])
+          .publish(accept);
+        const listing = {
+          identity: discovery.identity,
+          tools: [],
+          hasUnadmittedTools: true as const,
+          omittedCount: 1,
+        };
+        const connect = vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+          capability: { call: () => Promise.reject(new Error('unexpected tool call')) },
+          childPids: [],
+          toolDefs: [],
+          skipped: [{ server: 'team', name: 'unsupported', reason: 'unsupported' }],
+          toolIdsByServer: new Map(),
+          readDiscovery: () => listing,
+          close: () => Promise.resolve(),
+        });
+        const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
+        const operator = createOperatorSettingsPort(
+          runtime,
+          context.cwd,
+          { configPath: undefined },
+          accept,
+          undefined,
+          {
+            network: {
+              profiles,
+              tty: { isTTY: true },
+              recipients: () => ({ ...recipients, labels: ['Approved model'] }),
+            },
+          },
+        );
+        const rig = settingsRig();
+        const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
+          rig.settle();
+          rig.press(input, button);
+        };
+        const report = () => {
+          const frame = rig.host.getSnapshot().frame;
+          if (!frame) return '';
+          const content = currentStep(frame).state.content;
+          return content.kind === 'report' ? content.lines.join(' ') : '';
+        };
+        try {
+          rig.open({ operator }, 'mcp', 'home');
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe('server/operator/team'));
+          key();
+          expect(rig.rows().all.join(' ')).toContain('tools for Auto');
+          for (let i = 0; i < rig.rows().all.length && rig.rows().highlighted !== action; i++)
+            key(DOWN);
+          expect(rig.rows().highlighted).toBe(action);
+          key();
+          if (action === 'attach') key();
+          await vi.waitFor(() => expect(report()).toContain('grants no tool access'));
+          for (let i = 0; i < 24; i++) key(DOWN);
+          key();
+          key({ ctrl: true }, 'y');
+          await vi.waitFor(() =>
+            expect(report()).toContain(
+              action === 'attach' ? 'No eligible tools. 1 unavailable' : 'Discovery: partial',
+            ),
+          );
+          if (action === 'attach') {
+            key({ escape: true });
+            key({ escape: true });
+          }
+          key({ escape: true });
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe('overview'));
+          expect(rig.rows().all.join(' ')).not.toContain('tools for Auto');
+          key();
+          expect(report()).not.toContain('Auto allowed');
+          expect(report()).toContain('needs review');
+          expect(connect).toHaveBeenCalledOnce();
+        } finally {
+          rig.host.dispose();
+        }
+      },
+    );
+
     it('binds the displayed scope to the canonical root and fences targets across project changes', () => {
       mkdirSync(join(context.cwd, '.relavium'));
       const parent = context.cwd;
@@ -390,6 +551,7 @@ describe.skipIf(process.platform === 'win32')(
           recipients: () => ({ ...recipients, labels: ['Approved model'] }),
         };
         const status = await readMcpManagementView(context, {}, access);
+        expect(status.registrations[0]?.unattended).toBe('approved');
         expect(
           status.registrations[0]?.attachments.find((att) => att.scope === 'project'),
         ).toMatchObject({

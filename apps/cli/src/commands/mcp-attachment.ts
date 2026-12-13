@@ -18,6 +18,7 @@ import {
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   approveMcpAttachment,
+  McpListingUnavailable,
   McpAttachmentTooLargeError,
   inspectMcpAttachment,
   mcpLiveToolProofs,
@@ -407,6 +408,16 @@ export function mcpAttachmentCommand(
           'revision_changed',
           'Refresh the attachment and live discovery before retrying.',
           true,
+        );
+      if (error instanceof McpListingUnavailable)
+        return report(
+          {
+            status: 'refused',
+            reason: error.reason,
+            ...(error.reason === 'no_eligible_tools' ? { omitted: error.omitted } : {}),
+          },
+          error.message,
+          EXIT_CODES.invalidInvocation,
         );
       if (error instanceof McpAttachmentTooLargeError)
         return refuse('selection_too_large', error.message);

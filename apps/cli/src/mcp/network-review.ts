@@ -65,7 +65,7 @@ export function networkReviewTools(target: NetworkAttachmentTarget, live: McpDis
       (!guided ||
         (tool.name === GUIDED_SEARCH_TOOL && tool.schema === target.network.guidedSchema)),
   );
-  return { tools, summaries, omitted: live.tools.length - tools.length };
+  return { tools, summaries, omitted: (live.omittedCount ?? 0) + live.tools.length - tools.length };
 }
 
 export function networkScopeLines(target: NetworkAttachmentTarget) {
@@ -87,6 +87,9 @@ export function networkScopeLines(target: NetworkAttachmentTarget) {
         ]
       : []),
     'Tools can send data or change remote state.',
+    target.network.purpose === 'tools'
+      ? 'The server may charge for calls, including queued Auto calls. Model budgets do not cap those charges.'
+      : 'Limited account-free access. No automatic switch to paid search.',
     'Messages and terminal scrollback may retain facts and links.',
   ];
 }
@@ -116,7 +119,13 @@ export function prepareMcpAutoReview(
   if (!target || !recipients?.labels.length) return permissionConflict();
   const prepared = prepareNetworkAuto(target, selected.revision, recipients, access.tty);
   if (!prepared.offered.length) return permissionConflict();
+  const names = new Map(
+    decision.payload.tools
+      .filter((t) => prepared.offered.includes(t.id))
+      .map((t) => [t.id, exactMcpReviewValue(t.name)]),
+  );
   return {
+    describe: (id: string) => id + ' · ' + (names.get(id) ?? permissionConflict()),
     lines: [
       'Registration · ' + exactMcpReviewValue(target.name) + ' · ' + row.source,
       ...networkScopeLines(target),

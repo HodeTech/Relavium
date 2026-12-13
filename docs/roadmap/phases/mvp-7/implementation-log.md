@@ -1256,3 +1256,31 @@ The focused network, registration, shell and stdio suites passed 38 tests
 using temporary homes and controlled discovery. No live query was sent.
 All 28 workspace tasks and seven builds passed, with 33,520 CLI tests
 passed and 83 skipped.
+
+### Second management review at `bd393a2b0`
+
+Three fresh reviewers exercised the integrated code, including a separate
+policy sitting. They reproduced a difference between calling the review
+helper on a raw listing and going through the real MCP manager. The manager
+had already removed skipped descriptors. That erased the original omitted
+count and allowed the first descriptor with an ambiguous ID to look unique.
+The manager now keeps only a count and affected admitted IDs alongside
+the original filtered snapshot. Both network selection and tool retirement
+consume this evidence. Initial discovery and refresh tests include duplicate
+names, two names with one normalized ID and an unsupported schema.
+
+- Derive the registration's unattended status from the effective scope.
+  A saved decision which cannot be established locally needs review.
+  Shell tests check the same summary before and after stop.
+- Refresh the underlying list when discovery may retire a tool, including
+  after dismissal and a noncached connection check. Exercise both paths
+  with the actual popup. Separate an empty list and excluded tools from
+  an incomplete observation. Only a completed listing can retire tools.
+- Show the original quoted tool name along with its model ID in Auto.
+  Describe possible third-party charges on ordinary servers and distinguish
+  the dedicated account-free route.
+
+The focused pass included 23 manager tests, 23 network management tests,
+nine shell management tests and 14 registration editor tests.
+All 28 workspace validation tasks and seven builds passed. The CLI ran
+33,527 passing tests with 83 skips.

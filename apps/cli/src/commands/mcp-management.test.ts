@@ -154,7 +154,10 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
       code: 0,
       record: {
         registrations: [
-          { attachments: [{ revision: attachment, auto: { version: auto, ids: tools } }] },
+          {
+            unattended: 'review_required',
+            attachments: [{ revision: attachment, auto: { version: auto, ids: tools } }],
+          },
         ],
       },
     });
@@ -172,6 +175,10 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     expect(await withdraw(auto, true)).toMatchObject({ code: 0, record: { autoOnly: true } });
     expect(networkAutoPermission(context, local.name, scope).state).toBe('off');
     expect(permittedNetworkTools(target, attachment)).toEqual(tools);
+    expect(await run('list')).toMatchObject({
+      code: 0,
+      record: { registrations: [{ unattended: 'none' }] },
+    });
     expect(await run('attach', { scope, tool: tools })).toMatchObject({
       code: 2,
       record: { reason: 'network_activation_gated' },

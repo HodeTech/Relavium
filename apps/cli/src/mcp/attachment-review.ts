@@ -2,6 +2,7 @@ import { McpAuthorityDatabaseError } from '@relavium/db';
 
 import { StdioResolutionError } from '../engine/mcp-consent.js';
 import {
+  McpListingUnavailable,
   approveMcpAttachment,
   mcpAttachmentVersion,
   mcpLiveToolProofs,
@@ -17,7 +18,11 @@ import {
   type McpAttachmentScope,
 } from './attachment-target.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
-import { findMcpSelection, type McpRegistrationSelection } from './registration-review.js';
+import {
+  exactMcpReviewValue,
+  findMcpSelection,
+  type McpRegistrationSelection,
+} from './registration-review.js';
 import type { McpRegistrationContext } from './registrations.js';
 
 /** Home owns the separate spawn review, exact tool selection, and final attachment review. */
@@ -95,11 +100,17 @@ export async function prepareMcpAttachmentReview(
           discovered = review.tools;
           omitted = review.omitted;
           for (const tool of discovered)
-            summaries.set(tool.id, tool.name + ' · ' + (review.summaries.get(tool.id) ?? ''));
+            summaries.set(
+              tool.id,
+              exactMcpReviewValue(tool.name) + ' · ' + (review.summaries.get(tool.id) ?? ''),
+            );
         } else discovered = mcpLiveToolProofs(target.id, live);
         protocol = live.identity.protocolVersion;
       });
-      if (discovered.length === 0) throw new McpAuthorityDatabaseError('conflict');
+      if (discovered.length === 0) {
+        if ('network' in target) throw new McpListingUnavailable(protocol !== undefined, omitted);
+        throw new McpAuthorityDatabaseError('conflict');
+      }
       return discovered.map(({ id }) => id);
     },
     async publish(

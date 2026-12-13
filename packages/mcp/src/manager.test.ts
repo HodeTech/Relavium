@@ -38,6 +38,39 @@ const t = (name: string): DiscoveredTool => ({
 });
 
 describe('startMcpClient', () => {
+  it('preserves ambiguity evidence and counts for the captured listing and its refresh', async () => {
+    const descriptor = [
+      t('echo'),
+      t('note.title'),
+      t('note_title'),
+      t('echo'),
+      { name: 'invalid', inputSchema: { type: 'object', oneOf: [] } },
+    ];
+    let revision = 0;
+    const connection = {
+      ...fakeConnection(descriptor),
+      discoveryIdentity: () => ({
+        protocolVersion: '2025-11-25',
+        peerVersion: 'test',
+        toolListRevision: revision,
+      }),
+    };
+    const client = await startMcpClient([
+      { id: 'fixture', captureDiscovery: true, open: () => Promise.resolve(connection) },
+    ]);
+    try {
+      const expected = {
+        omittedCount: 3,
+        hasUnadmittedTools: true,
+        ambiguousIds: ['mcp_fixture_echo', 'mcp_fixture_note_title'],
+      };
+      expect(client.readDiscovery?.('fixture')).toMatchObject(expected);
+      revision++;
+      expect(await client.refreshDiscovery?.('fixture')).toMatchObject(expected);
+    } finally {
+      await client.close();
+    }
+  });
   it('retries a cancelled changed listing on a later safe turn', async () => {
     let revision = 0;
     let entered: (() => void) | undefined;
