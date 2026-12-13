@@ -42,6 +42,18 @@ export function liveSources() {
     bytes = 0;
   let closed = false;
   const size = (item: Entry) => Buffer.byteLength(JSON.stringify(item));
+  // A search and all its hits share one details row. Remove the
+  // complete group whether the source budget or the row limit wins.
+  const retire = (call: string, expired: Set<string>) => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const item = entries[i];
+      if (!item || item.call !== call) continue;
+      entries.splice(i, 1);
+      bytes -= size(item);
+      expired.add(call);
+      for (const other of entries) if (relatedEntries(item, other)) expired.add(other.call);
+    }
+  };
   const record = (call: string | undefined, outcome: string, item: Observation) => {
     if (closed || !call || call.length > 1024) return;
     const entry = { ...item, call, turn, outcome };
@@ -51,23 +63,9 @@ export function liveSources() {
     bytes += length;
     const expired = new Set<string>();
     while (bytes > 128 * 1024 || entries.length > 32) {
-      const first = entries.shift();
+      const first = entries[0];
       if (!first) break;
-      const retire = (item: Entry) => {
-        expired.add(item.call);
-        for (const other of entries) if (relatedEntries(item, other)) expired.add(other.call);
-      };
-      retire(first);
-      bytes -= size(first);
-      // Hits are appended together. Retire a complete search so that
-      // /details never presents a partial result as the whole call.
-      while (entries[0]?.call === first.call) {
-        const sibling = entries.shift();
-        if (sibling) {
-          retire(sibling);
-          bytes -= size(sibling);
-        }
-      }
+      retire(first.call, expired);
     }
     expire(expired);
   };
@@ -82,6 +80,11 @@ export function liveSources() {
       return () => {
         listeners.delete(listener);
       };
+    },
+    discard(call: string) {
+      const expired = new Set<string>();
+      retire(call, expired);
+      expire(expired);
     },
     clear() {
       closed = true;

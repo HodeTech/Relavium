@@ -218,6 +218,53 @@ describe('host observations', () => {
     ).toBe(false);
     store.sealToolPreviews();
   });
+  it('expires every hit and reference when ordinary calls evict its details row', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const book = liveSources();
+    store.bindSources?.(book);
+    book.begin();
+    const hit = book.identifier();
+    const search = { callId: 'search', toolId: 'web_search' };
+    store.applyToolLiveEvent({ ...search, phase: 'started' });
+    book.search(
+      search.callId,
+      'Results',
+      [
+        { id: hit, url, title: 'Guide', snippet: 'Earlier text' },
+        { id: book.identifier(), url: 'https://archive.example/', title: 'Archive', snippet: null },
+      ],
+      false,
+    );
+    store.applyToolLiveEvent({ ...search, phase: 'completed', outcome: 'success' });
+    book.begin();
+    const load = { callId: 'read', toolId: 'http_request' };
+    store.applyToolLiveEvent({ ...load, phase: 'started' });
+    const read = page(book.identifier());
+    book.page(load.callId, 'Read', read, read);
+    store.applyToolLiveEvent({ ...load, phase: 'completed', outcome: 'success' });
+    store.openDetails(load.callId);
+    const displayed = () => JSON.stringify(store.getSnapshot().review?.document?.preview.fields);
+    const local = (i: number) => {
+      const call = { callId: 'local-' + String(i), toolId: 'read_file' };
+      store.applyToolLiveEvent({ ...call, phase: 'started' });
+      store.applyToolLiveEvent({ ...call, phase: 'completed', outcome: 'success' });
+    };
+    for (let i = 0; i < 62; i++) local(i);
+    expect(displayed()).toContain(hit);
+    expect(book.hosts()).toEqual(['docs.example', 'archive.example']);
+    local(62);
+    expect(store.getSnapshot().toolDisplays.has(search.callId)).toBe(false);
+    expect(book.hosts()).toEqual([]);
+    expect(book.details(search.callId)).toEqual([]);
+    expect(displayed()).not.toContain(hit);
+    expect(displayed()).toContain(read.text);
+    local(63);
+    expect(store.getSnapshot().toolDisplays.has(load.callId)).toBe(true);
+    store.closeDetails();
+    local(64);
+    expect(book.details(load.callId)).toEqual([]);
+    store.sealToolPreviews();
+  });
   it('expires all hits of the same call together', () => {
     const book = liveSources();
     book.begin();

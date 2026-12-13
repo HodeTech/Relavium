@@ -832,7 +832,10 @@ export function createChatStore(
         const summary = { ...value };
         delete summary.document;
         toolDisplays.set(id, summary);
-      } else toolDisplays.delete(id);
+      } else {
+        toolDisplays.delete(id);
+        if (value?.hadSources) sources?.discard(id);
+      }
     }
     const reviewedKept = [...toolDisplays].filter(
       ([id, value]) => value.reviewed === true && id !== pinnedCallId,
