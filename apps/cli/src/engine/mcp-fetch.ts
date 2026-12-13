@@ -178,7 +178,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
         }
         let responseCheck: McpResponseCredentialCheck | undefined;
         const deps: EgressDeps = {
-          resolveHost: native.resolveHost,
+          resolveHost: (hostname) => native.resolveHost(hostname),
           openConnection(request, requestSignal, work) {
             const checkDispatch = () => {
               assertActive(requestSignal);

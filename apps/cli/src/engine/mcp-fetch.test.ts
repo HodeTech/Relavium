@@ -76,6 +76,22 @@ describe('createMcpFetch — the pinned hop', () => {
     expect(opened[0]?.scheme).toBe('https');
   });
 
+  it('preserves the receiver of an injected resolver and connection opener', async () => {
+    const { deps, opened } = fakeDeps({ status: 204 });
+    class Adapter implements EgressDeps {
+      readonly #addresses = ['93.184.216.34'];
+      readonly #native = deps;
+      resolveHost() {
+        return Promise.resolve(this.#addresses);
+      }
+      openConnection(request: HopRequest, signal: AbortSignal) {
+        return this.#native.openConnection(request, signal);
+      }
+    }
+    const fetch = createMcpFetch({ deps: new Adapter() });
+    await expect(fetch('https://api.example/mcp')).resolves.toHaveProperty('status', 204);
+    expect(opened).toHaveLength(1);
+  });
   it('REFUSES a hostname that resolves to a private address — the rebind the old floor could not see', async () => {
     // The authored host is public, so the pre-connect admission passes it. Only the dialer sees the answer.
     const { deps, opened } = fakeDeps({ resolve: { 'public-looking.example': ['127.0.0.1'] } });
