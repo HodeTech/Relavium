@@ -12,6 +12,7 @@ import { join } from 'node:path';
 
 import type { AgentDefinition, SessionTurnPolicy } from '@relavium/core';
 import { createClient, createSessionStore, runMigrations } from '@relavium/db';
+import { startMcpClient } from '@relavium/mcp';
 import { AgentSchema, type ChatMode } from '@relavium/shared';
 import { render, type Instance } from 'ink';
 import { createElement } from 'react';
@@ -26,6 +27,7 @@ import { assertStartingModeDispatch } from '../chat/starting-mode.js';
 import * as osKeychain from '../secrets/os-keychain.js';
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
 import { CliError } from '../process/errors.js';
+import { claimSessionWriter } from '../history/session-writer.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { acknowledgeWrite } from '../process/io.js';
 import { stripTerminalControls } from '../render/sanitize.js';
@@ -65,6 +67,8 @@ async function fixture(
     readonly owned?: boolean;
     readonly seedAgent?: AgentDefinition;
     readonly refuseFreshAttempt?: number;
+    readonly claimWriter?: boolean;
+    readonly buildResumed?: typeof buildResumedChatSession;
     readonly beforeFreshReturn?: (
       built: BuiltChatSession,
       attempt: number,
@@ -249,7 +253,17 @@ async function fixture(
             endpointBaseIdentity: () => 'https://api.anthropic.com',
             endpointCurrent: () => true,
           },
-    openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
+    openSessionStore: () => ({
+      store,
+      db: client.db,
+      close: () => undefined,
+      ...(options.claimWriter
+        ? {
+            claimSessionWriter: (sessionId: string) =>
+              claimSessionWriter(join(home, '.relavium'), sessionId),
+          }
+        : {}),
+    }),
     now: () => 1_750_000_000_000 + tick++,
     uuid: () => `home-starting-${id++}`,
     buildSession: async (buildOptions) => {
@@ -263,7 +277,7 @@ async function fixture(
     },
     buildResumedSession: async (buildOptions) => {
       resumedOptions.push(buildOptions);
-      const built = await buildResumedChatSession(
+      const built = await (options.buildResumed ?? buildResumedChatSession)(
         web === undefined
           ? buildOptions
           : {
@@ -650,6 +664,135 @@ describe('Home configured starting modes and frozen clear binding', () => {
         f.command('continue');
         expect(await f.ready()).toBe(resumed);
         expect(resumed.store.getSnapshot().mode).toBe('plan');
+      } finally {
+        pending.release();
+        await f.close();
+      }
+    },
+  );
+
+  it.each(['clear', 'switch'] as const)(
+    'keeps the prior chat usable after one interrupt during a %s',
+    async (kind) => {
+      const waiting = deferred();
+      const pending = deferred();
+      const pause = () => {
+        waiting.release();
+        return pending.promise;
+      };
+      const f = await fixture({
+        owned: true,
+        claimWriter: true,
+        mode: 'ask',
+        beforeFreshReturn: (_built, n) => (n === 2 ? pause() : undefined),
+        buildResumed: async (options) => {
+          const built = await buildResumedChatSession(options);
+          if (options.reseated) await pause();
+          return built;
+        },
+      });
+      try {
+        f.command('first');
+        const original = await f.ready();
+        if (kind === 'clear') f.command('/clear');
+        else await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+        await waiting.promise;
+        const controller = f.props.controller;
+        await vi.waitFor(() => expect(controller.getSnapshot().nativeActionBusy).toBe(false));
+        controller.handleKey('c', { ctrl: true });
+        const options = kind === 'clear' ? f.freshOptions[1] : f.resumedOptions[0];
+        expect(options?.mcpConnectSignal?.aborted).toBe(true);
+        pending.release();
+        expect(await f.ready()).toBe(original);
+        f.command('next');
+        expect(await f.ready()).toBe(original);
+        expect(f.publications).toHaveLength(1);
+        expect(f.store.loadSession(original.sessionId)?.agentSnapshot?.model).toBe(
+          f.fresh[0]?.built.agent.model,
+        );
+      } finally {
+        pending.release();
+        await f.close();
+      }
+    },
+  );
+
+  it.each([
+    { owned: false, claimWriter: false },
+    { owned: true, claimWriter: false },
+    { owned: false, claimWriter: true },
+    { owned: true, claimWriter: true },
+  ])(
+    'ends a pending model switch without reopening MCP or changing history ($owned, $claimWriter)',
+    async ({ owned, claimWriter }) => {
+      const pending = deferred();
+      const waiting = deferred();
+      const settled = deferred();
+      const open = vi.fn(() =>
+        Promise.resolve({
+          listTools: () => Promise.resolve([]),
+          callTool: () => Promise.resolve({ content: [], isError: false }),
+          close: () => Promise.resolve(),
+        }),
+      );
+      const f = await fixture({
+        owned,
+        claimWriter,
+        seedAgent: AgentSchema.parse({
+          id: 'agent-home',
+          model: 'claude-haiku-5-5',
+          provider: 'anthropic',
+          system_prompt: 'Test.',
+          tools: [],
+          mcp_servers: [{ id: 'fixture', transport: 'stdio', command: 'fixture' }],
+        }),
+        buildResumed: async (options) => {
+          const switchModel = options.reseated;
+          const build = async () =>
+            buildResumedChatSession({
+              ...options,
+              consentGate: async () => {
+                if (switchModel && claimWriter) {
+                  waiting.release();
+                  await pending.promise;
+                }
+                return new Map();
+              },
+              startMcpClient: () => startMcpClient([{ id: 'fixture', open }]),
+            });
+          try {
+            const built = await build();
+            if (switchModel && !claimWriter) {
+              waiting.release();
+              await pending.promise;
+            }
+            return built;
+          } finally {
+            if (switchModel) settled.release();
+          }
+        },
+      });
+      try {
+        const first = await f.resume();
+        expect(open).toHaveBeenCalledOnce();
+        await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+        await waiting.promise;
+        const controller = f.props.controller;
+        await vi.waitFor(() => expect(controller.getSnapshot().nativeActionBusy).toBe(false));
+        const opened = open.mock.calls.length;
+        controller.handleKey('c', { ctrl: true });
+        controller.handleKey('c', { ctrl: true });
+        await vi.waitFor(() => expect(controller.getSnapshot().mode).toBe('home'));
+        pending.release();
+        await settled.promise;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(open).toHaveBeenCalledTimes(opened);
+        expect(f.store.loadSession(first.sessionId)).toMatchObject({
+          status: 'ended',
+          agentSnapshot: { model: 'claude-haiku-5-5' },
+        });
+        expect(f.publications).toHaveLength(1);
+        expect(f.resumedOptions[1]?.mcpConnectSignal?.aborted).toBe(true);
       } finally {
         pending.release();
         await f.close();

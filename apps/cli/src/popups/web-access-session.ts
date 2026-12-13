@@ -52,7 +52,7 @@ function repair(error: unknown): string {
   if (error instanceof RepositoryConfigTargetError)
     return 'Use a global file outside project settings.';
   if (error instanceof CliError && error.code === 'invalid_invocation')
-    return 'Already allowed or at the 128-domain limit. Check the list.';
+    return 'Already allowed or at the 128-domain limit.';
   return 'Check global settings and refresh before retrying.';
 }
 
@@ -284,7 +284,7 @@ export function openWebAccess(
           list(context, action === 'add' ? domain : undefined);
           context.notify(
             outcome === 'unconfirmed'
-              ? 'Written. Disk sync unconfirmed. Recheck before restart.'
+              ? 'Written. Disk sync unconfirmed. Check before restart.'
               : action === 'add'
                 ? 'Saved for next launch. Keep your draft before restart.'
                 : 'Global allowance removed.',

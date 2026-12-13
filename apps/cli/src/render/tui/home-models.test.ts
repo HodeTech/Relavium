@@ -318,6 +318,10 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       'sess-A',
       { modelId: 'gpt-5', provider: 'openai', reasoningEffort: 'high' },
       carried,
+      undefined,
+      undefined,
+      undefined,
+      expect.any(AbortSignal),
     );
     expect(carried).not.toHaveLength(0);
     expect(a.teardown).toHaveBeenCalledTimes(1);

@@ -774,3 +774,42 @@ The local fixture does not cover populated MCP and provider catalogs.
 After the third corrections all 28 workspace tasks and seven builds
 passed. The CLI passed 33,441 tests with 83 skipped. Changed-file
 formatting, links, anchors, strip-only syntax and diff checks passed.
+
+### Fourth Home review and corrections
+
+At `26e036e08` the separate policy reviewer ran 86 controls. This
+reader and the lifecycle reviewer both found that ending a chat
+during a model change could still open the replacement's MCP client.
+The lifecycle reviewer ran 16 existing checks and reproduced the late
+open with a real session writer claim and an offline client. With a
+store without the claim, the late result could also overwrite the
+saved model. The surface reader projected 2,016 frames in 144 scenarios
+and found two clipped messages at the terminal floor.
+
+- Give both clear and model switch an abort signal through discovery,
+  persistence and publication. A first interrupt stops the replacement
+  and keeps the old chat. A second closes it. The four regression
+  cases cover both ownership modes and a real writer claim versus a
+  store without one. Hold consent or the completed builder until after
+  Home returns. Assert no new client opens after cancellation and the
+  original model remains in history. Single-interrupt checks submit
+  another turn on the original chat.
+- Applying the same signal lifetime to a successful resume initially
+  broke 14 tests. The picker ends its own work on close, before adoption.
+  Keep that cancellation check inside the picker. The controller owns
+  the model switch through publication. The corrected focused suites
+  passed 200 checks plus the two single-interrupt cases.
+- A size-limit refusal and a disk-sync warning lost part of their text
+  at 80 columns. Test the rendered notice with the exit key present in
+  both placements. The tests first reproduced both cutoffs. The shorter
+  sentences and the other repair messages fit.
+
+A focused V8 run across 12 suites passed 341 checks. It covered 299/314
+lines and 88/102 branches in the Web editor, 70/70 and 26/27 in the
+invocation ceiling and 15/16 and 7/7 in renderer preparation. These
+numbers describe that test selection only. They do not establish the
+separate repository coverage gates.
+
+The corrected workspace passed 28 checks and seven builds, including
+33,453 passing CLI tests with 83 skipped. Changed-file formatting,
+links, anchors, strip-only syntax and diff checks passed.

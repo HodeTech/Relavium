@@ -2203,7 +2203,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           transferred = true;
           return await wireHomeChatSession(built, store, {
             open: false,
-            current: start.current,
+            // The picker releases its signal on successful close, before adoption.
+            // Only the controller's model switch owns a signal across publication.
+            current: initialRestore
+              ? start.current
+              : () => !restoreSignal?.aborted && start.current(),
             initialSequenceNumber: built.nextSequenceNumber,
             writerResume: {
               spend: built.resumeState,
@@ -2226,6 +2230,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       contextState?: ChatRequestContext,
       undo?: ChatUndo,
       projectConfinementObservation?: ProjectConfinementObservation,
+      swapSignal?: AbortSignal,
     ) => {
       const previous = controller?.getSnapshot().session;
       if (previous?.sessionId !== sessionId)
@@ -2238,7 +2243,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           transcript,
           false,
           undefined,
-          undefined,
+          swapSignal,
           contextState,
           undo,
           projectConfinementObservation,

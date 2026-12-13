@@ -11,15 +11,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { CliError } from '../process/cli-error.js';
+import { exitKey } from '../render/tui/legend.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadChatConfig } from '../config/load.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
+  ConfigWriteSizeError,
+  RepositoryConfigTargetError,
   prepareChatHttpDomains,
 } from '../config/write.js';
 import { createOperatorSettingsPort, type WebPermissionsPort } from './operator-settings-port.js';
-import { popupBody } from './frame-model.js';
+import { popupBody, popupFrameLines } from './frame-model.js';
 import { popupGeometry } from './geometry.js';
 import { currentStep } from './popup-reducer.js';
 import type { SettingsSurface } from './settings-port.js';
@@ -379,6 +383,71 @@ describe('Web access in /permissions', () => {
     expect(web.refresh()).toEqual({ saved: ['old.example'], effective: [] });
     expect(create(selected).http.domains()).toEqual(['old.example']);
   });
+  const expectVisibleNotice = (notice: string | undefined) => {
+    expect(notice).toBeTruthy();
+    if (!notice) throw new Error('Expected feedback');
+    for (const placement of ['overlay', 'replace'] as const) {
+      const geometry = popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement,
+        rail: true,
+      });
+      if (!geometry.fits) throw new Error('Expected prompt to fit');
+      const frame = popupFrameLines(
+        {
+          title: 'Web access',
+          origin: 'home',
+          steps: ['Domains', 'Review'],
+          stepIndex: 0,
+          legend: { exit: exitKey.close(), items: [] },
+          notice,
+        },
+        popupBody(
+          { kind: 'loading', what: 'Reading permissions' },
+          { selected: 0, offset: 0 },
+          geometry,
+        ),
+        geometry,
+      );
+      expect(frame.find((row) => row.kind === 'notice')?.text).toContain(notice);
+    }
+  };
+  it.each([
+    new ConfigWriteRefusedError(),
+    new ConfigWriteSizeError('/private'),
+    new RepositoryConfigTargetError('/private'),
+    new CliError('invalid_invocation', 'private'),
+    new Error('private'),
+  ])('shows a complete safe repair after a failed domain review (%#)', async (error) => {
+    const f = await open('home', {
+      prepare: () => {
+        throw error;
+      },
+    });
+    f.enter();
+    const notice = f.host.getSnapshot().notice;
+    expectVisibleNotice(notice);
+    expect(notice).not.toContain('private');
+    expect(saved()).toBe(original);
+  });
+
+  it('checks the already-saved status on the keyboard path through Add', async () => {
+    const f = await open();
+    f.key('', { downArrow: true });
+    f.enter();
+    expect(f.step()).toBe(1);
+    f.paste('OLD.EXAMPLE.');
+    f.enter();
+    expect(f.step()).toBe(0);
+    expect(f.host.getSnapshot().notice).toBe('This domain is already saved.');
+    f.key('', { end: true });
+    f.enter();
+    expect(f.step()).toBe(2);
+    expect(saved()).toBe(original);
+  });
+
   it('keeps a sync warning distinct from a confirmed save', async () => {
     const publish = vi.fn(() => 'unconfirmed' as const);
     const f = await open('home', { prepare: () => ({ rewrite: true, publish }) });
@@ -387,6 +456,7 @@ describe('Web access in /permissions', () => {
     f.save();
     expect(publish).toHaveBeenCalledOnce();
     expect(JSON.stringify(f.host.getSnapshot().notice)).toContain('sync unconfirmed');
+    expectVisibleNotice(f.host.getSnapshot().notice);
   });
   it('refuses an intentional config link and preserves its referent', () => {
     const selected = join(home, 'operator-link.toml');
