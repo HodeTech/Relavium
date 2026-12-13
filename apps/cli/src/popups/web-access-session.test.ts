@@ -325,6 +325,70 @@ describe('Web access in /permissions', () => {
     },
   );
 
+  it.each(['overlay', 'replace'] as const)(
+    'keeps exactly one restart notice when the global read succeeds and the project read fails in %s',
+    async (placement) => {
+      const f = await open(
+        placement === 'overlay' ? 'home' : 'standalone-chat',
+        undefined,
+        placement,
+      );
+      const project = join(cwd, '.relavium', 'project.toml');
+      mkdirSync(join(cwd, '.relavium'));
+      const paint = () => {
+        const frame = f.host.getSnapshot().frame;
+        const geometry = popupGeometry({
+          columns: 80,
+          rows: 24,
+          kind: 'standard',
+          placement,
+          rail: true,
+        });
+        if (!frame || !geometry.fits) throw new Error('Missing popup');
+        const { state } = currentStep(frame);
+        return popupBody(state.content, { selected: state.selected, offset: 0 }, geometry)
+          .lines.map((line) => line.text)
+          .join(' ')
+          .replace(/\s+/gu, ' ');
+      };
+      writeFileSync(file, original.replace('old.example', 'new.example'));
+      for (const config of ['broken [', '[chat_http]']) {
+        writeFileSync(project, config);
+        f.key('r');
+        expect(f.http.domains()).toEqual([]);
+        expect(f.http.suspended()).toBe(false);
+        expect(paint()).toContain('Could not refresh Web access.');
+        expect(paint().split(IGNORED_DOMAINS)).toHaveLength(2);
+        expect(paint()).not.toContain('new.example');
+      }
+      writeFileSync(file, 'invalid [');
+      f.key('r');
+      expect(paint()).toContain('suspended');
+      expect(paint()).not.toContain(IGNORED_DOMAINS);
+      writeFileSync(file, original.replace('"old.example"', ''));
+      f.key('r');
+      expect(paint()).not.toContain(IGNORED_DOMAINS);
+    },
+  );
+
+  it.each(['add', 'remove'])(
+    'reports pending external changes in the %s confirmation',
+    async (action) => {
+      const f = await open();
+      writeFileSync(file, original.replace('"old.example"', '"old.example","other.example"'));
+      if (action === 'add') {
+        f.key('a');
+        f.paste('third.example');
+        f.enter();
+      } else f.key('d');
+      expect(f.step()).toBe(3);
+      const review = f.content();
+      expect(
+        review?.kind === 'report' && review.lines.join(' ').split(IGNORED_DOMAINS),
+      ).toHaveLength(2);
+    },
+  );
+
   it('distinguishes suspension from project refusal after a valid global read', async () => {
     const f = await open();
     writeFileSync(file, '[chat_http]\nallowed_domains=["private.internal"]');
@@ -525,7 +589,9 @@ describe('Web access in /permissions', () => {
 
   it('keeps a sync warning distinct from a confirmed save', async () => {
     const publish = vi.fn(() => 'unconfirmed' as const);
-    const f = await open('home', { prepare: () => ({ rewrite: true, publish }) });
+    const f = await open('home', {
+      prepare: () => ({ rewrite: true, ignoredAddition: false, publish }),
+    });
     f.key('d');
     f.enter();
     f.save();

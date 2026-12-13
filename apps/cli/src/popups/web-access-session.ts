@@ -75,13 +75,15 @@ export function openWebAccess(
     pending = undefined;
     domains = [];
     effective = [];
+    let restart = false;
     try {
-      const current = port.refresh();
+      const current = port.refresh(() => {
+        restart = true;
+      });
       const { saved } = current;
       effective = current.effective;
       domains = saved;
       const active = new Set(effective);
-      const restart = saved.some((domain) => !active.has(domain));
       if (focus !== undefined)
         context.setContent(LIST, { kind: 'loading', what: 'Refreshing domains' });
       context.setContent(
@@ -118,6 +120,7 @@ export function openWebAccess(
         report([
           suspended ? 'Web access suspended.' : 'Could not refresh Web access.',
           detail,
+          ...(!suspended && restart ? [IGNORED_DOMAINS] : []),
           refreshHint,
         ]),
         [refresh],
@@ -150,6 +153,7 @@ export function openWebAccess(
           domain,
           'Exact name on all HTTPS ports. Subdomains excluded.',
           source + ' · across projects',
+          ...(edit.ignoredAddition ? [IGNORED_DOMAINS] : []),
           ...(action === 'remove'
             ? [effective.includes(domain) ? 'In scope this launch.' : 'Saved for next launch only.']
             : []),

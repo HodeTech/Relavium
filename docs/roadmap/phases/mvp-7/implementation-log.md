@@ -1101,3 +1101,21 @@ including observer disposal.
 All 28 workspace checks and seven builds passed, including 41 mounted
 Home cases. CLI reported 33,485 passing tests with 83 skipped.
 Formatting, strip-only syntax, link, anchor and diff checks passed.
+
+### Fifteenth Home review and correction
+
+At `16818c2a7` the independent policy sitting passed 242 tests across
+12 suites. The lifecycle reviewer passed 129 in five suites and the
+interface reviewer passed 242 in six. The latter also reproduced the
+lost notice inside Web access itself on both layouts when a valid
+global read preceded a failed project read.
+
+Carry the same global observation into the Web editor. Include the
+restart notice once beside project repair guidance and in a pending
+edit review. A suspended global read cannot assert a new addition.
+Both placement tests and both edit reviews failed before correction.
+All 134 checks across seven selected suites passed afterwards.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,489
+passing tests with 83 skipped. Formatting, strip-only syntax, link,
+anchor and diff checks passed.

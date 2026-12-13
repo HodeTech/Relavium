@@ -46,12 +46,17 @@ export interface WebPermissionsPort {
   readonly explicit: boolean;
   ready(): Promise<void>;
   suspended(): boolean;
-  refresh(): { readonly saved: readonly string[]; readonly effective: readonly string[] };
+  /** The global policy can change even when a later project read throws. */
+  refresh(onIgnored?: () => void): {
+    readonly saved: readonly string[];
+    readonly effective: readonly string[];
+  };
   prepare(
     action: 'add' | 'remove',
     domains: readonly string[],
   ): {
     readonly rewrite: boolean;
+    readonly ignoredAddition: boolean;
     publish(): 'confirmed' | 'unconfirmed';
   };
 }
@@ -155,9 +160,9 @@ export function createOperatorSettingsPort(
           await import('../engine/tool-host/fs-native-metadata.js');
         await preparePermissionState();
       },
-      refresh() {
+      refresh(onIgnored) {
         assertAdmitting();
-        const { loaded, http } = runtime.refreshHttp(cwd);
+        const { loaded, http } = runtime.refreshHttp(cwd, onIgnored);
         return {
           saved: loaded.globalConfig?.chat_http?.allowed_domains ?? [],
           effective: http.domains(),
@@ -169,6 +174,7 @@ export function createOperatorSettingsPort(
         const edit = prepareChatHttpDomains(action, domains, writeOptions());
         return {
           rewrite: edit.rewriteNeeded,
+          ignoredAddition: observed.ignoredAddition,
           publish() {
             const check = () => {
               assertAdmitting();

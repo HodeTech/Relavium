@@ -67,7 +67,7 @@ export interface StartingModeRuntime {
   /** The current and initial lookup starts can discover different repository layers. */
   configWriteDirectories(cwd: string): readonly string[];
   read(cwd: string): LoadedConfig;
-  refreshHttp(cwd: string): ChatBuild;
+  refreshHttp(cwd: string, onIgnored?: PendingDomainNotice): ChatBuild;
   observeHttp(listener: () => void): () => void;
   httpSuspended(): boolean;
   withdrawHttp(domains: readonly string[]): void;
