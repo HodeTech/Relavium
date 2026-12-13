@@ -22,6 +22,21 @@ const excluded = new Set([
   'audio',
   'video',
 ]);
+// Replaced content can separate visible tokens even though the reader
+// cannot represent its visual meaning. Never concatenate across it.
+const replaced = new Set([
+  'svg',
+  'img',
+  'canvas',
+  'iframe',
+  'object',
+  'embed',
+  'audio',
+  'video',
+  'button',
+  'select',
+  'textarea',
+]);
 const empty = new Set([
   'area',
   'base',
@@ -110,6 +125,7 @@ interface Frame {
   readonly name: string;
   readonly row?: { cells: number } | undefined;
   readonly hidden: boolean;
+  readonly foreign: boolean;
   readonly head: boolean;
   readonly title: boolean;
   readonly annotation?: string | undefined;
@@ -132,7 +148,7 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
     invalid = true;
     parser.stop();
   };
-  parser.on('startTag', ({ tagName: name, attrs }) => {
+  parser.on('startTag', ({ tagName: name, attrs, selfClosing }) => {
     if (stack.length >= 128 || attrs.length > 256) return reject();
     if (name === 'body' && stack.at(-1)?.head) {
       const i = stack.findLastIndex((frame) => frame.name === 'head');
@@ -144,9 +160,8 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
       attrs.some((a) => a.name === 'type' && a.value.toLowerCase() === 'password')
     )
       return reject();
-    const hidden =
+    const concealed =
       !!parent?.hidden ||
-      excluded.has(name) ||
       attrs.some(
         ({ name: key, value }) =>
           key === 'hidden' ||
@@ -156,6 +171,14 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
           (key === 'style' && /(?:display\s*:\s*none|visibility\s*:\s*hidden)/iu.test(value)),
       );
     const head = name === 'head' || !!parent?.head;
+    const hidden = concealed || excluded.has(name);
+    const foreign = !!parent?.foreign || name === 'svg' || name === 'math';
+    if (!concealed && !head) {
+      // A linear text projection would change fractions, exponents and
+      // readings into a single fabricated value.
+      if (name === 'math' || name === 'ruby') return reject();
+      if (replaced.has(name)) target().gap();
+    }
     const row = name === 'tr' ? { cells: 0 } : parent?.row;
     const cell = name === 'td' || name === 'th';
     if (row && !hidden && name === 'pre') return reject();
@@ -176,9 +199,10 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
           name === 'article' ||
           attrs.some((a) => a.name === 'role' && a.value === 'main')));
     if (content && !head && !hidden) preferred = true;
-    if (!empty.has(name))
+    if (!empty.has(name) && !(foreign && selfClosing))
       stack.push({
         name,
+        foreign,
         hidden,
         head,
         content,

@@ -202,6 +202,27 @@ describe('static page corpus v1', () => {
       excerpt: false,
     });
   });
+  it('withholds visible formulae and ruby text that need spatial layout', async () => {
+    for (const expression of [
+      '<math><mfrac><mn>1</mn><mn>2</mn></mfrac></math>',
+      '<math><msup><mn>2</mn><mn>3</mn></msup></math>',
+      '<ruby>30<rt>3</rt></ruby>',
+    ]) {
+      expect(
+        await extract('<main>Polling interval: ' + expression + ' seconds.</main>'),
+      ).toBeUndefined();
+    }
+    const hidden = '<span hidden><math><mn>5</mn></math></span>';
+    expect((await extract('<main>' + hidden + 'Wait 30 seconds.</main>'))?.text).toBe(
+      'Wait 30 seconds.',
+    );
+  });
+  it.each(['<svg/>', '<svg><path/></svg>', '<img alt="or">', '<canvas>0</canvas>'])(
+    'does not fuse numbers across an omitted visual %s',
+    async (visual) => {
+      expect((await extract('<main>Versions 1' + visual + '2</main>'))?.text).toBe('Versions 1 2');
+    },
+  );
   it('keeps superscripts, footnotes and revisions distinct from values', async () => {
     expect(
       (await extract('<main>Timeout: 30<sup><a href="#fn1">1</a></sup> ms</main>'))?.text,
