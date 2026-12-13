@@ -77,7 +77,10 @@ it('actual frozen quote assigns to the inferred shape without duplicating constr
     quote: { amount: { kind: 'representable', microcents: 10 } },
   });
   if (parsed.kind !== 'quoted') throw new Error('expected quoted');
-  expect(Object.isFrozen(parsed.quote.provenance.entries[0]?.estimate.basis)).toBe(true);
+  const estimate = parsed.quote.provenance.entries[0]?.estimate;
+  if (estimate === undefined || estimate.kind === 'scoped_route')
+    throw new Error('expected model estimate');
+  expect(Object.isFrozen(estimate.basis)).toBe(true);
 });
 it('unsafe arithmetic keeps finite large provenance but omits the monetary amount', () => {
   const parsed = AllowanceQuoteResultSchema.parse(quote(prices, Number.MAX_VALUE));

@@ -2,6 +2,7 @@ import type { LlmResult } from '@relavium/llm';
 
 import type { DoctorPort, DoctorSurface } from '../../../popups/doctor-port.js';
 import {
+  diagnosticFixture,
   PONG,
   recordingProvider,
   stubProbes,
@@ -36,6 +37,7 @@ export function doctorPortFor(surface: DoctorSurface, fixture: DoctorFixture): D
   return {
     scope: {},
     surface,
+    diagnostics: diagnosticFixture(),
     resultKey: surface === 'home' ? 'home' : 'matrix-session',
     probes: stubProbes(seam.resolver, {
       ...(fixture === 'failing'
@@ -60,7 +62,7 @@ export const doctorPopupBox = (variant: Variant, live?: PopupFrame, locked = fal
 export const DOCTOR_LANDMARKS = {
   checks: 'doctor: all checks passed',
   detail: 'Keys stored in the OS keychain can be read.',
-  line: 'Sends one small request per provider, with its key, to:',
+  line: '1 potentially paid text check · with key · ping · 10 s each',
   running: 'Asking each provider with its key',
   done: 'Deep check, ',
   empty: 'No provider has a key, so the deep check has nothing to send.',

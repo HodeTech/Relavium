@@ -1,7 +1,8 @@
 import type { EffortGateResult } from '@relavium/core';
 import {
   catalogModel,
-  effortTiersFor as seamEffortTiersFor,
+  acceptedTiers,
+  type ProviderId,
   reasoningControlShape,
   reasoningWithheldByCap,
   wireValueFor,
@@ -9,6 +10,7 @@ import {
 } from '@relavium/llm';
 import {
   EFFORT_TIER_HINT,
+  isBuiltInLlmProviderId,
   REASONING_EFFORTS,
   type MediaBilledModality,
   type ReasoningEffort,
@@ -90,8 +92,17 @@ export type { NoticeSurface };
  * The refresh is `relavium models refresh` in the shell and the `/models` popup's `Refresh the list` row in the interactive chat, which has
  * `/models` on both of its surfaces.
  */
-export function effortUnavailableNote(model: string, surface: NoticeSurface = 'shell'): string {
-  if (catalogModel(model) !== undefined)
+export function effortUnavailableNote(
+  model: string,
+  surface: NoticeSurface = 'shell',
+  provider?: ProviderId,
+): string {
+  if (provider !== undefined && !isBuiltInLlmProviderId(provider)) {
+    return surface === 'tui'
+      ? 'Reasoning effort is unverified for this connection. Using the provider default · /models'
+      : 'Reasoning effort is unverified for this connection. Using the provider default.';
+  }
+  if (catalogModel(model, provider) !== undefined)
     return `${safeModel(model)} publishes no controllable reasoning tier — a tier would be ignored.`;
   const refresh =
     surface === 'tui'
@@ -112,11 +123,12 @@ export function effortRejectedNote(
   requested: ReasoningEffort,
   accepted: Iterable<ReasoningEffort>,
   surface: NoticeSurface = 'shell',
+  provider?: ProviderId,
 ): string {
   const offered = new Set(accepted);
   const list = REASONING_EFFORTS.filter((tier) => offered.has(tier));
   return list.length === 0
-    ? effortUnavailableNote(model, surface)
+    ? effortUnavailableNote(model, surface, provider)
     : `${safeModel(model)} does not accept reasoning effort '${requested}' — it takes ${list.join(', ')}. No tier is sent.`;
 }
 
@@ -140,21 +152,21 @@ export function effortRejectedNote(
  * verbatim. Empty for all three "nothing to offer" cases; the surfaces distinguish WHY in what they SAY (see
  * {@link effortUnavailableNote}). The seam ({@link acceptedTiers}) is unchanged — this is presentation only.
  */
-export function effortTiersFor(model: string): readonly ReasoningEffort[] {
-  const entry = catalogModel(model);
-  const accepted = seamEffortTiersFor(model);
-  const shape = reasoningControlShape(entry?.reasoning);
+export function effortTiersFor(model: string, provider?: ProviderId): readonly ReasoningEffort[] {
+  const entry = catalogModel(model, provider);
+  if (entry === undefined) return [];
+  const shape = reasoningControlShape(entry.reasoning);
   if (shape === 'none') return [];
+  const accepted = acceptedTiers(entry.provider, entry.reasoning);
   if (shape === 'budget') {
     // A continuous budget → off/on. BOTH states must be reachable for a real choice; else nothing to pick.
     return accepted.has('off') && accepted.has(CANONICAL_ON_TIER) ? ['off', CANONICAL_ON_TIER] : [];
   }
   // graded: keep one representative tier per distinct WIRE value (see the doc for how the representative is chosen).
-  const provider = entry?.provider ?? 'openai';
   const repByWire = new Map<string, ReasoningEffort>();
   for (const tier of REASONING_EFFORTS) {
     if (tier === 'off' || !accepted.has(tier)) continue;
-    const wire = wireValueFor(provider, tier);
+    const wire = wireValueFor(entry.provider, tier, entry.reasoning);
     if (wire === undefined) continue;
     const cur = repByWire.get(wire);
     // Ascending order, so a later tier is HIGHER. Overwrite unless the current rep is already the name-match for
@@ -204,9 +216,10 @@ export function projectEffortToRow(
     return rows.includes(CANONICAL_ON_TIER) ? CANONICAL_ON_TIER : undefined;
   }
   const provider = entry?.provider ?? 'openai';
-  const wire = wireValueFor(provider, tier);
+  const wire = wireValueFor(provider, tier, entry?.reasoning);
   return rows.find(
-    (r): r is Exclude<ReasoningEffort, 'off'> => r !== 'off' && wireValueFor(provider, r) === wire,
+    (r): r is Exclude<ReasoningEffort, 'off'> =>
+      r !== 'off' && wireValueFor(provider, r, entry?.reasoning) === wire,
   );
 }
 
@@ -221,12 +234,13 @@ export function effortWithheldNote(
   result: EffortGateResult,
   model: string,
   surface: NoticeSurface = 'shell',
+  provider?: ProviderId,
 ): string {
   switch (result.kind) {
     case 'rejected':
-      return effortRejectedNote(model, result.requested, result.accepted, surface);
+      return effortRejectedNote(model, result.requested, result.accepted, surface, provider);
     case 'uncontrollable':
-      return effortUnavailableNote(model, surface);
+      return effortUnavailableNote(model, surface, provider);
     case 'capped':
       return effortCappedNote(model, result.requested, result.maxTokens);
     default:

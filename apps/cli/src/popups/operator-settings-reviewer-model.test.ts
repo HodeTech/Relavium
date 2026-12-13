@@ -56,6 +56,7 @@ const MODELS = (over: Partial<ModelsSettingsPort> = {}): ModelsSettingsPort => (
   refresh: () => Promise.resolve({ providers: [] }),
   current: () => FLASH,
   currentProvider: () => 'gemini',
+  endpointKind: () => 'official',
   currentEffort: () => undefined,
   providerName: (id) => (id === 'gemini' ? 'Gemini' : id),
   ...over,
@@ -198,6 +199,15 @@ describe('the reviewer’s model in operator Settings', () => {
     }
     expect(seen.has(PRO)).toBe(false);
     expect(test.rows().all.join('\n')).toContain(PRO);
+    expect(test.bytes()).toBe('');
+  });
+
+  it('withholds reviewer models when the connected provider has a custom recipient', () => {
+    const test = rig({ models: MODELS({ endpointKind: () => 'custom' }) });
+    test.openPicker();
+    test.key('', DOWN);
+    expect(test.rows().highlighted).toBe(REVIEWER_SESSION_ROW);
+    expect(test.rows().all.join('\n')).toContain('reviewer requests are unverified');
     expect(test.bytes()).toBe('');
   });
 

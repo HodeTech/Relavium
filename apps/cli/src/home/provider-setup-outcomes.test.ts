@@ -59,6 +59,7 @@ const store: ProviderStore = {
   upsert: () => {
     throw new Error('unexpected');
   },
+  beginNativeKeyChange: () => {},
   setKeychainRef: () => {},
   clearKeychainRef: () => {},
 };

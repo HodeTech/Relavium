@@ -59,6 +59,7 @@ function adapterFor(deps: EgressDeps) {
   return createOpenAiAdapter({
     baseURL: 'https://fixture.example/v1',
     fetch: createValidatedFetch(deps),
+    fetchChecksBeforeDispatch: true,
   });
 }
 

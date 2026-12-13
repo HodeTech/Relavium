@@ -1,158 +1,47 @@
-import Database from 'better-sqlite3';
-import { and, eq, isNull, sql } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { join } from 'node:path';
-import { existsSync } from 'node:fs';
-import { createModelMetadataStore, llmProviders, modelCatalog } from '@relavium/db';
-import { catalogModel, catalogModelIds, type ProviderId } from '@relavium/llm';
+import type { ProviderId } from '@relavium/llm';
+import { isBuiltInLlmProviderId } from '@relavium/shared';
+import {
+  parseQualifiedModelReference,
+  ProviderIdentitySchema,
+  ProviderRouteIdSchema,
+  UpstreamModelIdSchema,
+} from '@relavium/shared/provider-definition';
 
-import { globalConfigDir } from '../config/paths.js';
-import { installCatalogFromDb } from '../engine/catalog-metadata.js';
+import {
+  exactModelMembership,
+  legacyModelMembership,
+  modelMembership,
+  manualEnvironmentSelection,
+  readMembershipRows,
+  retainedProviders,
+  UNAVAILABLE_MODEL,
+  usableLegacyModelId,
+  type EntryModelSelection,
+} from '../engine/chat-model-membership.js';
 import {
   KNOWN_PROVIDER_IDS,
   KNOWN_PROVIDERS,
   providerKeyAvailability,
   providerKeyAvailabilityMessage,
+  providerModelAvailable,
+  bindSessionModelDeployment,
+  unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
 import { CliError } from '../process/cli-error.js';
 import type { CliInvocation } from '../process/invocation.js';
-import { withSynchronousResource } from '../process/synchronous-resource.js';
-
-export interface EntryModelSelection {
-  readonly modelId: string;
-  readonly provider: ProviderId;
-}
 
 export function entryProvider(value: string): ProviderId {
   const trimmed = value.trim();
   if (trimmed.length === 0)
     throw new CliError('invalid_invocation', 'chat: --provider needs a provider id.');
-  const provider = KNOWN_PROVIDER_IDS.find((id) => id === trimmed);
-  if (provider === undefined)
+  const provider = ProviderIdentitySchema.safeParse(trimmed);
+  if (!provider.success)
     throw new CliError(
       'invalid_invocation',
-      'chat: unknown provider. List providers with relavium provider list.',
+      'chat: unknown provider or inactive connection. List providers with relavium provider list or inspect a draft with relavium provider explain <id>.',
     );
-  return provider;
-}
-
-type MembershipRow = {
-  readonly modelId: string;
-  readonly provider: string;
-  readonly source: string;
-  readonly visible: boolean;
-  readonly tokenRatesStated: boolean;
-};
-
-function hasColumn(columns: unknown, name: string): boolean {
-  return (
-    Array.isArray(columns) &&
-    columns.some(
-      (column: unknown) =>
-        column !== null && typeof column === 'object' && 'name' in column && column.name === name,
-    )
-  );
-}
-
-/** Read only matching operator catalogue rows, without initializing or migrating a session database. */
-function readMembershipRows(
-  homeDir: string,
-  modelId: string,
-  invocation: CliInvocation | undefined,
-): readonly MembershipRow[] {
-  const path = join(globalConfigDir(homeDir), 'history.db');
-  if (!existsSync(path)) return [];
-  return withSynchronousResource(
-    invocation,
-    (captureClose) => {
-      try {
-        const sqlite = new Database(path, {
-          readonly: true,
-          fileMustExist: true,
-        });
-        const close = () => sqlite.close();
-        captureClose(close);
-        return { sqlite, close };
-      } catch (cause) {
-        if (!existsSync(path)) return { sqlite: undefined, close: () => undefined };
-        if (!(cause instanceof Database.SqliteError) || cause.code !== 'SQLITE_CANTOPEN')
-          throw cause;
-        return { sqlite: undefined, close: () => undefined };
-      }
-    },
-    ({ sqlite }) => {
-      if (sqlite === undefined) return [];
-      const db = drizzle(sqlite);
-      try {
-        // Use the same authoritative refreshed metadata and admission checks as session pricing.
-        installCatalogFromDb(createModelMetadataStore(db, { now: Date.now }));
-      } catch (cause) {
-        // Legacy stores may have no model_metadata table. The packaged and file-cache catalogue still answer.
-        if (!(cause instanceof Database.SqliteError) || cause.code !== 'SQLITE_ERROR') throw cause;
-      }
-      try {
-        const columns: unknown = sqlite.pragma('table_info(model_catalog)');
-        // SQLite lower() only folds ASCII. Use the same fold as the in-memory catalogue.
-        sqlite.function('relavium_model_fold', { deterministic: true }, (value) =>
-          typeof value === 'string' ? value.toLowerCase() : null,
-        );
-        return db
-          .select({
-            modelId: modelCatalog.modelId,
-            provider: llmProviders.name,
-            source: modelCatalog.source,
-            visible: hasColumn(columns, 'visible') ? modelCatalog.visible : sql<boolean>`1`,
-            tokenRatesStated: hasColumn(columns, 'token_rates_stated')
-              ? modelCatalog.tokenRatesStated
-              : sql<number>`1`.mapWith(Boolean),
-          })
-          .from(modelCatalog)
-          .innerJoin(llmProviders, eq(llmProviders.id, modelCatalog.providerId))
-          .where(
-            and(
-              eq(modelCatalog.isActive, true),
-              isNull(modelCatalog.deletedAt),
-              isNull(llmProviders.deletedAt),
-              eq(llmProviders.isActive, true),
-              sql`relavium_model_fold(${modelCatalog.modelId}) = ${modelId}`,
-            ),
-          )
-          .all();
-      } catch (cause) {
-        // Old or empty stores do not have all of the catalogue fields yet.
-        if (!(cause instanceof Database.SqliteError) || cause.code !== 'SQLITE_ERROR') throw cause;
-        return [];
-      }
-    },
-  );
-}
-
-/** Provider-qualified membership survives the display catalogue's model-id deduplication. */
-export function modelMembership(
-  requested: string,
-  rows: readonly MembershipRow[],
-): readonly EntryModelSelection[] {
-  const id = requested.toLowerCase();
-  const canonicalId = catalogModelIds().find((candidate) => candidate.toLowerCase() === id);
-  const catalogued = canonicalId === undefined ? undefined : catalogModel(canonicalId);
-  const candidates: EntryModelSelection[] = [];
-  for (const provider of KNOWN_PROVIDER_IDS) {
-    // Described IDs use provider-specific wire metadata and a model-keyed catalogue price.
-    if (catalogued !== undefined && catalogued.provider !== provider) continue;
-    const offered = rows.filter(
-      (row) => row.provider === provider && row.modelId.toLowerCase() === id,
-    );
-    if (offered.some((row) => !row.visible)) continue;
-    const live = offered.find((row) => row.source === 'live');
-    const authored = offered.find(
-      (row) => row.source === 'user' && row.tokenRatesStated && catalogued === undefined,
-    );
-    const modelId =
-      catalogued?.provider === provider ? catalogued.modelId : (live?.modelId ?? authored?.modelId);
-    if (modelId !== undefined) candidates.push({ provider, modelId });
-  }
-  return candidates;
+  return provider.data;
 }
 
 export function entryModelCandidates(
@@ -161,41 +50,150 @@ export function entryModelCandidates(
   invocation: CliInvocation | undefined,
 ): readonly EntryModelSelection[] | undefined {
   const { model, provider } = selection;
-  if (model === undefined) {
+  if (provider !== undefined && !isBuiltInLlmProviderId(provider)) {
+    const exact = UpstreamModelIdSchema.safeParse(model);
+    if (!exact.success)
+      throw new CliError(
+        'invalid_invocation',
+        'chat: choose the exact upstream model with --model for this provider.',
+      );
+    return [{ provider, modelId: exact.data }];
+  }
+  if (model === undefined)
     return provider === undefined
       ? undefined
       : [{ provider, modelId: KNOWN_PROVIDERS[provider].starterModel }];
-  }
-  const candidates = modelMembership(
-    model,
-    readMembershipRows(homeDir, model.toLowerCase(), invocation),
-  ).filter((candidate) => provider === undefined || candidate.provider === provider);
-  if (candidates.length === 0)
+  if (!usableLegacyModelId(model))
     throw new CliError(
       'invalid_invocation',
-      'chat: no model matches this selection. List models with relavium models.',
+      'chat: use a visible, exact model ID from relavium models.',
     );
-  return candidates;
+  if (provider !== undefined) {
+    const rows = readMembershipRows(homeDir, [model], invocation, provider);
+    const manual = manualEnvironmentSelection(provider, model, rows);
+    if (manual !== undefined) return [manual];
+    const candidates = modelMembership(model, rows, provider);
+    if (candidates.length > 0) return candidates;
+    throw new CliError(
+      'invalid_invocation',
+      'chat: this provider has no matching model. Check case and spelling in relavium models. Environment checks last for one invocation. For a new ID, save a provider key and run relavium models refresh.',
+    );
+  }
+
+  const qualified = parseQualifiedModelReference(model);
+  const qualifiedProvider = KNOWN_PROVIDER_IDS.find((id) => id === qualified?.provider);
+  const lookupIds = [model];
+  if (qualified !== undefined) lookupIds.push(qualified.model);
+  const rows = readMembershipRows(homeDir, lookupIds, invocation, undefined, qualified);
+  const bare = exactModelMembership(model, rows);
+  const named =
+    qualified === undefined || qualifiedProvider === undefined
+      ? []
+      : exactModelMembership(qualified.model, rows, qualifiedProvider);
+  if (bare.length > 0 && named.length > 0)
+    throw new CliError(
+      'invalid_invocation',
+      'chat: this ID matches both a complete model ID and a provider/model pair. Pass the intended provider with --provider and its exact upstream model ID.',
+    );
+  // History and drafts are ambiguity evidence only. An unavailable exact
+  // spelling cannot be redirected through either qualification or case folding.
+  const retainedFull = retainedProviders(model, rows).size > 0;
+  const retainedPair =
+    qualified !== undefined &&
+    retainedProviders(qualified.model, rows, qualified.provider).size > 0;
+  if ((named.length > 0 && retainedFull) || (bare.length > 0 && retainedPair))
+    throw new CliError(
+      'invalid_invocation',
+      'chat: this spelling also identifies an unavailable model selection. Pass the intended provider with --provider and its exact upstream model ID.',
+    );
+  if (bare.length > 0) return bare;
+  if (named.length > 0) return named;
+  if (qualified !== undefined && qualifiedProvider === undefined && !retainedFull)
+    return [{ provider: qualified.provider, modelId: qualified.model }];
+  if (retainedFull || retainedPair) throw new CliError('invalid_invocation', UNAVAILABLE_MODEL);
+  const legacy = legacyModelMembership(model, rows);
+  if (legacy.length > 0) return legacy;
+  throw new CliError(
+    'invalid_invocation',
+    'chat: no model matches this selection. List models with relavium models.',
+  );
 }
 
 export function resolveEntryModel(
   candidates: readonly EntryModelSelection[] | undefined,
   providers: ProviderResolver,
+  route?: string,
 ): EntryModelSelection | undefined {
+  if (route !== undefined) {
+    const candidate = candidates?.length === 1 ? candidates[0] : undefined;
+    if (
+      candidate === undefined ||
+      isBuiltInLlmProviderId(candidate.provider) ||
+      !ProviderRouteIdSchema.safeParse(route).success
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'chat: choose an exact custom provider, model and route.',
+      );
+    const reference = providers.inspectReviewedRoute?.(candidate.provider, route);
+    if (reference !== undefined) {
+      const deployment = {
+        provider: candidate.provider,
+        model: candidate.modelId,
+        route,
+        routeKey: reference.routeKey,
+      };
+      if (
+        providerModelAvailable(
+          bindSessionModelDeployment(providers, deployment),
+          candidate.provider,
+          candidate.modelId,
+        )
+      )
+        return { ...candidate, deployment };
+    }
+    throw new CliError(
+      'invalid_invocation',
+      'chat: this model has no usable connection on the selected route. Inspect the route with relavium provider explain.',
+    );
+  }
   if (candidates === undefined) return undefined;
-  const observations = candidates.map((candidate) => ({
-    candidate,
-    availability: providerKeyAvailability(providers, candidate.provider),
-  }));
-  const usable = observations.filter(({ availability }) => availability.status === 'usable');
-  if (usable.length === 1) return usable[0]?.candidate;
+  const observations = candidates.map((candidate) => {
+    const availability = isBuiltInLlmProviderId(candidate.provider)
+      ? providerKeyAvailability(providers, candidate.provider)
+      : undefined;
+    return { candidate, availability };
+  });
+  const usable = observations.filter(({ candidate, availability }) =>
+    availability === undefined
+      ? providerModelAvailable(providers, candidate.provider, candidate.modelId)
+      : availability.status === 'usable' &&
+        (candidate.admittedBy?.(availability.source.kind) ?? true),
+  );
+  if (usable.length === 1 && usable[0] !== undefined) {
+    const { provider, modelId } = usable[0].candidate;
+    return { provider, modelId };
+  }
   const only = observations.length === 1 ? observations[0] : undefined;
+  if (only?.availability?.status === 'usable' && only.candidate.admittedBy !== undefined)
+    throw new CliError('invalid_invocation', UNAVAILABLE_MODEL);
+  if (only !== undefined && only.availability === undefined)
+    throw new CliError(
+      'invalid_invocation',
+      unavailableProviderMessage(
+        {
+          provider: only.candidate.provider,
+          model: only.candidate.modelId,
+        },
+        providers.credentialSurface ?? 'shell',
+      ),
+    );
   if (only !== undefined)
     throw new CliError(
       'invalid_invocation',
       providerKeyAvailabilityMessage(
         only.candidate.provider,
-        only.availability,
+        only.availability ?? { status: 'missing', keychainHealth: 'unknown' },
         providers.credentialSurface,
       ),
     );

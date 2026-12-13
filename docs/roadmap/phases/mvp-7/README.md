@@ -1,0 +1,25 @@
+# MVP-7 design guide
+
+> Status: Search and Auto experience selected, rollout proposed · 2026-12-13
+
+Start with the [phase plan](../mvp-7.md) for scope, dependencies, the
+proposed mode matrix and acceptance by unit. The [current roadmap](../../current.md)
+owns live status. This guide covers the CLI side of the
+[agent session](../../../glossary.md#core-concepts).
+
+| Page | Use it to |
+|---|---|
+| [Baseline](baseline.md) | Reproduce the local evidence, compare provider constraints and review alternatives. |
+| [Search study](../../../analysis/web-search-2026-12-13.md) | Compare no-account access, free quotas and measured retrieval of official documents. |
+| [Auto study](../../../analysis/auto-network-approvals-2026-12-13.md) | Trace [ADR-0216](../../../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) from policy evidence to the [interruption test](qualification.md#auto-interruption-test). |
+| [Search implementation guide](search.md) | Apply [ADR-0215](../../../decisions/0215-offer-account-free-search-through-one-selected-route.md) to selection, review, recovery, evidence and offline fixtures. |
+| [Optional search backups](search-routing.md) | Review a possible change to the single-provider rule, with a second pilot, consent flow and stop conditions. |
+| [Experience](experience.md) | Walk the first run, approvals, source inspection, recovery and keyboard interaction. |
+| [Web execution](web-execution.md) | Trace G30, the provider request, extraction, data lifetime and resource limits. |
+| [Network MCP](network-mcp.md) | Complete the MVP-9 dependency from attachment to withdrawal and remote outcome. |
+| [Qualification](qualification.md) | Plan implementation tests, terminal trials, performance measurements, rollback and handover. |
+
+Terminal sketches illustrate the proposed copy and layout. The
+[CLI surface language](../../../reference/cli/surface-language.md) governs
+rendering. Contract changes belong in the linked reference pages when their
+decisions land.

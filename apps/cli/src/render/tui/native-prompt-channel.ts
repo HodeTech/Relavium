@@ -132,12 +132,23 @@ export interface NativePromptOption {
   readonly value: string;
   readonly label: string;
   readonly hint?: string;
+  /** Heading before this option in a framed select. Headings have no input target. */
+  readonly section?: string;
   /**
    * The AFFIRMATIVE of a consent answered by `Enter` (the first-run environment key's `Use it`; ADR-0148 §3): `Enter` on it counts only when
    * the approval card's input layers pass ({@link GUARDED_SELECT_GUARD}) on the frame the person was shown; a refused `Enter` is dropped with
    * no word (and restarts the lockout when it came inside it). Every other option of the select answers on `Enter` as before.
    */
   readonly guarded?: true;
+}
+
+/** Add a visible heading to the first option of a nonempty framed section. */
+export function promptSection(
+  title: string,
+  options: readonly NativePromptOption[],
+): readonly NativePromptOption[] {
+  const [first, ...remaining] = options;
+  return first === undefined ? [] : [{ ...first, section: title }, ...remaining];
 }
 /**
  * A flow that is a POPUP rather than a card ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -202,7 +213,8 @@ export interface NativePromptSnapshot {
   readonly picker?: Pick<
     NativePickerSnapshot,
     'allDirectories' | 'page' | 'cursor' | 'loading' | 'hasNext' | 'hasPrevious' | 'retryable'
-  >;
+  > &
+    Pick<NativePickerOptions, 'purpose'>;
   readonly message: string;
   readonly note: string;
   readonly options: readonly NativePromptOption[];
@@ -655,6 +667,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         value: option.value,
         label: sanitizeInline(option.label),
         ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
+        ...(option.section === undefined ? {} : { section: sanitizeInline(option.section) }),
         ...(option.guarded === true ? { guarded: true as const } : {}),
       })),
       selected,
@@ -795,11 +808,12 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
   /** Whether a chord card is open: what a `Ctrl+Y` would try to answer. */
   const onChordCard = (): boolean => snapshot.kind === 'chord' && settle !== undefined;
   /**
-   * In a popup, an arrow past the end of the picker's list does nothing (ADR-0148 §3); the picker itself wraps, as a card does, so the key
-   * is not given to it.
+   * Session pickers wrap in cards and stop at the ends of a popup page.
+   * Searchable option pickers own navigation across their page boundaries.
    */
   const pickerStops = (key: Key): boolean =>
     snapshot.popup !== undefined &&
+    snapshot.picker?.purpose !== 'choose' &&
     ((key.upArrow && snapshot.selected <= 0) ||
       (key.downArrow && snapshot.selected >= snapshot.options.length - 1));
   /** A submit of a text or password prompt: the caller's validator decides, and a rejection stays visible until the person edits. */
@@ -1074,7 +1088,9 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
               selected: state.selected,
               display: state.display,
               error: state.error,
+              escape: options.escape ?? 'cancel',
               picker: {
+                ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
                 allDirectories: state.allDirectories,
                 page: state.page,
                 cursor: state.cursor,

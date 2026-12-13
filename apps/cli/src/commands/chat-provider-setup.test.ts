@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChatSession, buildResumedChatSession } from '../chat/session-host.js';
-import { scriptedProvider, textTurn } from '../chat/test-support.js';
+import { offlineResolution, scriptedProvider, textTurn } from '../chat/test-support.js';
 import { writeGlobalPreferences } from '../config/write.js';
 import {
   createProviderResolver,
@@ -126,7 +126,10 @@ describe('standalone chat credential setup integration', () => {
         standardEnvPolicy: policy,
         credentialSurface: 'standalone-chat',
       });
-      providers = { ...actual, resolveProvider: (id) => (id === 'openai' ? adapter : undefined) };
+      providers = {
+        ...actual,
+        ...offlineResolution((id) => (id === 'openai' ? adapter : undefined)),
+      };
       return { providers, prepareInteractiveSetup: setup };
     };
     const deps: ChatCommandDeps = {
@@ -139,6 +142,30 @@ describe('standalone chat credential setup integration', () => {
     };
     return { deps, store, close, open, setup, keys, env, providers: () => providers };
   }
+
+  it('refuses an unavailable ordered model before interactive setup or credential lookup', async () => {
+    const f = fixture({ projectModel: 'gpt-no-binding' });
+    const resolveModelEntry = vi.fn(() => undefined);
+    const keyFor = vi.fn(() => 'synthetic');
+    const resolveProvider = vi.fn(() => undefined);
+    await expect(
+      chatCommand(
+        { agent: undefined },
+        {
+          ...f.deps,
+          uuid: () => 'startup-session',
+          providers: { resolveModelEntry, resolveProvider, keyFor },
+        },
+      ),
+    ).rejects.toThrow(/no active connection/u);
+    expect(resolveModelEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ owner: 'startup-session' }),
+    );
+    expect(resolveProvider).not.toHaveBeenCalled();
+    expect(keyFor).not.toHaveBeenCalled();
+    expect(f.setup).not.toHaveBeenCalled();
+    expect(f.open).not.toHaveBeenCalled();
+  });
 
   it.each([false, true])(
     'reloads fresh saved/ephemeral defaults before host construction and retains project model override (ephemeral=%s)',
@@ -209,7 +236,7 @@ describe('standalone chat credential setup integration', () => {
     const machine = createProviderResolver({ OPENAI_API_KEY: first });
     const provider = scriptedProvider([], 'openai');
     const resolveKeys = vi.fn(() => ({
-      providers: { ...machine, resolveProvider: () => provider },
+      providers: { ...machine, ...offlineResolution(() => provider) },
       prepareInteractiveSetup: f.setup,
     }));
     expect(
@@ -256,7 +283,7 @@ describe('standalone chat credential setup integration', () => {
         {
           ...f.deps,
           resolveKeys: () => ({}),
-          providers: { ...initial, resolveProvider: () => scripted },
+          providers: { ...initial, ...offlineResolution(() => scripted) },
           drive: async (ctx) => {
             ctx.startSession();
             await ctx.onActivated?.(() => !ctx.shouldStop());

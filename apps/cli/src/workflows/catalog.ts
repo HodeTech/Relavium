@@ -138,6 +138,42 @@ export function discoverCatalog(opts: {
   return entries.sort((a, b) => byCodeUnit(a.slug, b.slug));
 }
 
+/** Inspect authored MCP registration references through the same bounded catalog read. */
+export function discoverMcpRegistrationReferences(
+  opts: {
+    readonly projectConfigDir: string;
+    readonly cwd: string;
+    readonly homeDir: string;
+  },
+  name: string,
+): readonly string[] {
+  const uses = (agent: AgentDefinition) =>
+    agent.mcp_servers?.some((server) => 'ref' in server && server.ref === name) === true;
+  const agents = discoverAgentDefinitions(opts).flatMap(({ entry, agent }) =>
+    agent !== undefined && uses(agent) ? [entry.path] : [],
+  );
+  const workflows = scanCatalogDirectory({ ...opts, kind: 'workflows' });
+  if (workflows === undefined) return agents;
+  const referenceBudget = newScanBudget('agents');
+  return [
+    ...agents,
+    ...workflows.names.flatMap((file) => {
+      const path = join(workflows.dir, file);
+      const text = readCatalogText(path, opts.cwd, workflows.root, workflows.budget, opts.homeDir);
+      if (!text.ok) return [];
+      try {
+        const authored = parseWorkflow(text.yaml, { source: text.rel });
+        const { definition } = resolveWorkflowAgents(authored, path, opts.homeDir, referenceBudget);
+        return definition.workflow.agents?.some((entry) => !('$ref' in entry) && uses(entry))
+          ? [text.rel]
+          : [];
+      } catch {
+        return [];
+      }
+    }),
+  ];
+}
+
 /** One agent file of the catalog: its entry, and the parsed definition when (and only when) the file is valid. */
 export interface AgentCatalogItem {
   readonly entry: CatalogEntry;
@@ -802,13 +838,13 @@ export function resolveWorkflowAgents(
   definition: WorkflowDefinition,
   sourcePath: string,
   homeDir: string,
+  budget = newScanBudget('agents'),
 ): ResolvedWorkflowAgents {
   const entries = definition.workflow.agents ?? [];
   const refs = entries.filter((agent) => '$ref' in agent);
   if (refs.length === 0) return { definition };
   if (refs.length > 64) refuseReference('too many external agent references (maximum 64).');
   const { sourceDirectory, root } = referenceRoot(sourcePath, homeDir);
-  const budget = newScanBudget('agents');
   const ids = new Set<string>();
   const seenFiles = new Set<string>();
   const digest = createHash('sha256').update('relavium-workflow-references-v1\0');

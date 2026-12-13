@@ -171,6 +171,9 @@ const ANSWERS: Readonly<Record<string, (home: Home) => void | Promise<void>>> = 
   settings: (home) => {
     expect(home.controller.getSnapshot().notice).toBe('Settings are not available here.');
   },
+  mcp: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe('Settings are not available here.');
+  },
   skills: (home) => {
     expect(home.controller.getSnapshot().notice).toBe('Skills are unavailable for this folder.');
   },
@@ -428,10 +431,10 @@ describe('a word the registry does not know', () => {
     ['/exit now', '/exit accepts no arguments here. Start a chat to use them.'],
     ['/doctor why is this slow', '/doctor accepts no arguments here. Start a chat to use them.'],
     // A lower-case word the registry does not know names the word, and not the sentence after it.
-    ['/tmp has junk, please clean it', 'Unknown command: /tmp. /help lists the commands.'],
     ['/nosuchword and then some text', 'Unknown command: /nosuchword. /help lists the commands.'],
     // A near miss keeps its suggestion, with text after it as well.
     ['/inti the project please', 'Unknown command. Did you mean /init?'],
+    ['/tmp has junk, please clean it', 'Unknown command. Did you mean /mcp?'],
   ])(
     'a line that opens with a slash word and goes on as text (%s) is answered by its first word, and starts no chat',
     (line, notice) => {

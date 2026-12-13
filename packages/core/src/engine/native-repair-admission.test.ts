@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { UsageCoverageFold, unwiredEffectJournal } from '@relavium/shared';
 import { createOpenAiAdapter } from '@relavium/llm/adapters';
 import type { ModelPricing, PreparedOutputCapPlan } from '@relavium/llm';
@@ -14,7 +14,13 @@ import {
 } from './agent-turn.js';
 import { MoneyDurability, type SettledAttemptDraft } from './money-durability.js';
 
-const model = 'native-repair-admission';
+let model = 'native-repair-admission';
+let cases = 0;
+beforeEach(() => {
+  cases += 1;
+  model = 'native-repair-admission-' + String(cases);
+  prices.set(model, { ...price, nativeId: model, displayName: model });
+});
 const price: ModelPricing = {
   provider: 'openai',
   nativeId: model,
@@ -30,7 +36,7 @@ const prices = new Map([
   ['native-repair-fallback', { ...price, nativeId: 'native-repair-fallback' }],
 ]);
 function fixture({
-  custom = true,
+  custom = false,
   cap = 20,
   final = 'zero',
   failDisposition = false,
@@ -38,6 +44,7 @@ function fixture({
   pause = false,
   hold,
   fallback = false,
+  ambiguous = false,
 }: {
   custom?: boolean;
   cap?: number;
@@ -47,6 +54,7 @@ function fixture({
   pause?: boolean;
   hold?: 'admission' | 'pending';
   fallback?: boolean;
+  ambiguous?: boolean;
 } = {}) {
   const controller = new AbortController();
   let release!: () => void;
@@ -98,9 +106,12 @@ function fixture({
     maxRetries: 0,
     fetch: (_url, init) => {
       calls++;
+      if (ambiguous) return Promise.resolve(new Response('', { status: 503 }));
       if (typeof init?.body !== 'string') throw new Error('expected native JSON request');
       bodies.push(init.body);
-      if (calls === 1)
+      const sent: unknown = JSON.parse(init.body);
+      if (calls === 1) {
+        expect(sent).toMatchObject({ temperature: 0.7 });
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -113,6 +124,8 @@ function fixture({
             { status: 400, headers: { 'content-type': 'application/json' } },
           ),
         );
+      }
+      if (!fallback) expect(sent).not.toHaveProperty('temperature');
       if (final === 'failure')
         return Promise.resolve(
           new Response(JSON.stringify({ error: { message: 'invalid authorization' } }), {
@@ -144,7 +157,7 @@ function fixture({
     temperature: 0.7,
     maxTokens: 10,
     planEntries: [
-      { provider, model, maxAttempts: 1 },
+      { provider, model, maxAttempts: 2 },
       ...(fallback ? [{ provider, model: 'native-repair-fallback', maxAttempts: 1 }] : []),
     ],
     chainCapabilities: {
@@ -201,6 +214,8 @@ function fixture({
       admissions++;
       if (info.route !== 'text') throw new Error('expected text invocation');
       plans.push(info.outputCapPlan);
+      // Another operation can consume headroom between the official refusal and its repair.
+      if (pause && admissions === 2) governor.updateCost(1);
       const admission = await governor.checkPreEgress(info);
       if (admissions === 2 && hold === 'admission') await held;
       if (admissions === 2 && cancelBeforeRepair) controller.abort();
@@ -252,11 +267,11 @@ for (const custom of [false, true])
       it(`actual SDK ${custom ? 'custom' : 'official'} repair reserves each call (cap=${cap}, final=${final})`, async () => {
         const h = fixture({ custom, cap, final });
         const outcome = await captureAgentTurnOutcome(h.params);
-        const blocked = custom && cap === 10;
+        const blocked = custom;
         expect(outcome.kind).toBe(blocked ? 'failed' : 'succeeded');
         expect(h.calls()).toBe(blocked ? 1 : 2);
-        expect(h.admissions()).toBe(2);
-        expect(h.plans[1]).toBe(h.plans[0]);
+        expect(h.admissions()).toBe(custom ? 1 : 2);
+        if (!custom) expect(h.plans[1]).toBe(h.plans[0]);
         expect(Object.isFrozen(h.plans[0])).toBe(true);
         expect(h.governor.conservativeCostMicrocents).toBe(custom ? 10 : 0);
         expect(h.cost()).toBe(!blocked && final === 'positive' ? 2 : 0);
@@ -281,10 +296,10 @@ for (const custom of [false, true])
     const h = fixture({ custom, final: 'failure' });
     const outcome = await captureAgentTurnOutcome(h.params);
     expect(outcome.kind).toBe('failed');
-    expect(h.calls()).toBe(2);
-    expect(h.actions).toEqual(custom ? ['conservative', 'conservative'] : ['release', 'release']);
-    expect(h.governor.conservativeCostMicrocents).toBe(custom ? 20 : 0);
-    expect(h.fold.snapshot().coverage.unknownCalls).toBe(custom ? 2 : 0);
+    expect(h.calls()).toBe(custom ? 1 : 2);
+    expect(h.actions).toEqual(custom ? ['conservative'] : ['release', 'release']);
+    expect(h.governor.conservativeCostMicrocents).toBe(custom ? 10 : 0);
+    expect(h.fold.snapshot().coverage.unknownCalls).toBe(custom ? 1 : 0);
     expect(h.settlements).toEqual([]);
   });
 
@@ -293,9 +308,9 @@ it('failed native predecessor durability blocks repair before fresh admission or
   expect((await captureAgentTurnOutcome(h.params)).kind).toBe('failed');
   expect(h.calls()).toBe(1);
   expect(h.admissions()).toBe(1);
-  expect(h.actions).toEqual(['conservative']);
+  expect(h.actions).toEqual(['release']);
   expect(h.money.durabilityBroken).toBe(true);
-  expect(h.governor.conservativeCostMicrocents).toBe(10);
+  expect(h.governor.conservativeCostMicrocents).toBe(0);
 });
 
 it('cancellation during fresh native admission releases only that uninvoked repair', async () => {
@@ -303,12 +318,12 @@ it('cancellation during fresh native admission releases only that uninvoked repa
   expect((await captureAgentTurnOutcome(h.params)).kind).toBe('failed');
   expect(h.calls()).toBe(1);
   expect(h.admissions()).toBe(2);
-  expect(h.actions).toEqual(['conservative', 'release']);
-  expect(h.governor.conservativeCostMicrocents).toBe(10);
+  expect(h.actions).toEqual(['release', 'release']);
+  expect(h.governor.conservativeCostMicrocents).toBe(0);
   expect(h.fold.snapshot().coverage).toEqual({
     unverified: false,
     pendingInvocations: 0,
-    unknownCalls: 1,
+    unknownCalls: 0,
   });
 });
 
@@ -321,7 +336,7 @@ it('native repair capacity refusal preserves budget pause provenance', async () 
     expect(outcome.error).toMatchObject({ name: 'BudgetPauseError' });
   }
   expect(h.calls()).toBe(1);
-  expect(h.governor.conservativeCostMicrocents).toBe(10);
+  expect(h.governor.conservativeCostMicrocents).toBe(0);
 });
 
 for (const hold of ['admission', 'pending'] as const)
@@ -341,12 +356,12 @@ for (const hold of ['admission', 'pending'] as const)
     while (h.retained.size > 0) await Promise.allSettled([...h.retained]);
     await h.money.join();
     expect(h.calls()).toBe(1);
-    expect(h.actions).toEqual(['conservative', 'release']);
-    expect(h.governor.conservativeCostMicrocents).toBe(10);
+    expect(h.actions).toEqual(['release', 'release']);
+    expect(h.governor.conservativeCostMicrocents).toBe(0);
     expect(h.fold.snapshot().coverage).toEqual({
       unverified: false,
       pendingInvocations: 0,
-      unknownCalls: 1,
+      unknownCalls: 0,
     });
   });
 
@@ -360,23 +375,27 @@ it('a repair admission completing after a newer fallback settles cannot consume 
   expect(outcome.kind).toBe('succeeded');
   expect(h.calls()).toBe(2);
   expect(h.admissions()).toBe(3);
-  expect(h.actions).toEqual(['conservative', 'actual:0']);
+  expect(h.actions).toEqual(['release', 'actual:0']);
   h.release();
   while (h.retained.size > 0) await Promise.allSettled([...h.retained]);
   await h.money.join();
-  expect(h.actions).toEqual(['conservative', 'actual:0', 'release']);
-  expect(h.governor.conservativeCostMicrocents).toBe(10);
+  expect(h.actions).toEqual(['release', 'actual:0', 'release']);
+  expect(h.governor.conservativeCostMicrocents).toBe(0);
   expect(h.fold.snapshot().coverage).toEqual({
     unverified: false,
     pendingInvocations: 0,
-    unknownCalls: 1,
+    unknownCalls: 0,
   });
 });
 
 for (const custom of [false, true])
-  for (const cap of [10, 20])
-    it(`actual workflow persists native repair exposure (custom=${custom}, cap=${cap})`, async () => {
-      const h = fixture({ custom });
+  for (const { cap, ambiguous } of [
+    { cap: 10, ambiguous: false },
+    { cap: 20, ambiguous: false },
+    { cap: 30, ambiguous: true },
+  ])
+    it(`workflow persists native exposure (custom=${custom}, cap=${cap}, ambiguous=${ambiguous})`, async () => {
+      const h = fixture({ custom, ambiguous });
       const actualPrices = new Map([[model, { ...price, inputPerMtokMicrocents: 0 }]]);
       const store = new InMemoryRunStore(),
         host = createInMemoryHost({ store });
@@ -404,7 +423,15 @@ for (const custom of [false, true])
                 max_tokens: 10,
               },
             ],
-            nodes: [{ id: 'a', type: 'agent', agent_ref: 'a', prompt_template: 'hi' }],
+            nodes: [
+              {
+                id: 'a',
+                type: 'agent',
+                agent_ref: 'a',
+                prompt_template: 'hi',
+                ...(ambiguous ? { retry: { max: 3, backoff: 'linear', backoff_ms: 1 } } : {}),
+              },
+            ],
             edges: [],
           },
         }),
@@ -413,20 +440,20 @@ for (const custom of [false, true])
         workflow,
       });
       for await (const event of handle.events) expect(event.runId).toBe(handle.runId);
-      const blocked = custom && cap === 10;
+      const blocked = ambiguous || custom;
       const events = store.eventsFor(handle.runId);
       expect(events.at(-1)?.type).toBe(blocked ? 'run:failed' : 'run:completed');
       expect(h.calls()).toBe(blocked ? 1 : 2);
       const cp = await host.checkpointer.load(handle.runId);
       expect(cp?.cumulativeCostMicrocents).toBe(0);
-      expect(cp?.conservativeCostMicrocents).toBe(custom ? 10 : 0);
+      expect(cp?.conservativeCostMicrocents).toBe(custom || ambiguous ? 10 : 0);
       expect(cp?.usageCoverage?.coverage).toEqual({
         unverified: false,
         pendingInvocations: 0,
-        unknownCalls: custom ? 1 : 0,
+        unknownCalls: custom || ambiguous ? 1 : 0,
       });
       expect(events.filter((event) => event.type === 'budget:estimate_committed')).toHaveLength(
-        custom ? 1 : 0,
+        custom || ambiguous ? 1 : 0,
       );
       expect(await handle.depart()).toMatchObject({ moneyDurability: 'durable' });
     });

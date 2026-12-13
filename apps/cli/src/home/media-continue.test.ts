@@ -58,7 +58,7 @@ function rig(reply: HostedLaunch | Error = STARTED) {
     (request: HostedResumeRequest | HostedMediaResumeRequest) => Promise<HostedLaunch>
   >(() => (reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply)));
   const deps: MediaContinueDeps = {
-    host: { resume },
+    host: { resume, canReadParkedMedia: () => true },
     flow: channel.flow,
   };
   return { channel, resume, deps };
@@ -71,6 +71,17 @@ async function asked(channel: ReturnType<typeof createNativePromptChannel>) {
 }
 
 describe('the question', () => {
+  it('does not open the prompt if the original account can no longer be verified', async () => {
+    const { channel, resume } = rig();
+    const result = await runMediaContinue(
+      { host: { resume, canReadParkedMedia: () => false }, flow: channel.flow },
+      RUN,
+    );
+    expect(result).toMatch(/verify the original account.*provider/i);
+    expect(channel.ui.getSnapshot().active).toBe(false);
+    expect(resume).not.toHaveBeenCalled();
+  });
+
   it('names the run by its first eight characters, says it waits for media jobs, asks to continue it here, and says what a Yes costs before it is given', () => {
     expect(mediaContinueQuestion(RUN)).toBe(
       'Run 0b8f3a52 is waiting for media jobs. Continue it here? ' +
@@ -202,7 +213,10 @@ describe('a left secret field', () => {
         return STARTED;
       },
     );
-    const answer = runMediaContinue({ host: { resume }, flow: channel.flow }, RUN);
+    const answer = runMediaContinue(
+      { host: { resume, canReadParkedMedia: () => true }, flow: channel.flow },
+      RUN,
+    );
     await asked(channel);
     channel.ui.input('', UP);
     channel.ui.input('', ENTER); // Yes

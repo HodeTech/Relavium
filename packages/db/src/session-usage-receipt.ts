@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   UsageDispositionSchema,
   UsageInvocationSchema,
   UsageModelSchema,
@@ -8,7 +9,13 @@ import {
 import { and, eq, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
-import { agentSessions, sessionUsageCoverage, sessionUsageInvocations } from './schema.js';
+import { captureSessionAttempt, settleSelectedAttempt } from './model-selection-store.js';
+import {
+  agentSessions,
+  sessionModelAttempts,
+  sessionUsageCoverage,
+  sessionUsageInvocations,
+} from './schema.js';
 import { reserveOneShotSessionEffectTurnKey } from './session-effect-turns.js';
 import { SessionUsageError, withSessionUsageWrite } from './session-usage-write.js';
 
@@ -19,6 +26,8 @@ export interface SessionUsageReceipt {
   readonly invocation: UsageInvocation;
 }
 export interface SessionUsageInvocationInput {
+  /** Present only for a producer admitted against a versioned session selection. */
+  readonly selection?: { readonly revision: number; readonly slot: number };
   readonly sessionId: string;
   readonly model: string;
   readonly producerId: string;
@@ -44,6 +53,9 @@ export function createFreshOneShotUsageOwner(
 
 interface ReceiptAuthority {
   readonly db: Db;
+  readonly selected: boolean;
+  disposition?: string;
+  completed?: string;
   retired: boolean;
 }
 // Weak keys, never a completed-invocation registry. Only a still-held live receipt retains its entry.
@@ -54,6 +66,34 @@ function authority(db: Db, receipt: SessionUsageReceipt): ReceiptAuthority {
   if (held === undefined || held.db !== db) throw new SessionUsageError('receipt_invalid');
   return held;
 }
+export function settlementGuard(db: Db, receipt: SessionUsageReceipt | undefined) {
+  return receipt !== undefined && authority(db, receipt).selected
+    ? settleSelectedAttempt
+    : undefined;
+}
+
+function setDisposition(
+  tx: TxDb,
+  receipt: SessionUsageReceipt,
+  state: UsageDisposition['kind'] | 'complete',
+  totals?: { inputTokens: number; outputTokens: number; costMicrocents: number; priced: boolean },
+) {
+  const changed = tx
+    .update(sessionModelAttempts)
+    .set({ state, ...totals })
+    .where(
+      and(
+        eq(sessionModelAttempts.sessionId, receipt.sessionId),
+        eq(sessionModelAttempts.ordinal, receipt.invocation.ordinal),
+        eq(sessionModelAttempts.producerId, receipt.invocation.producerId),
+        eq(sessionModelAttempts.model, receipt.model),
+        sql`${sessionModelAttempts.state} in ('pending','incomplete')`,
+      ),
+    )
+    .run();
+  if (changed.changes !== 1) throw new SessionUsageError('receipt_invalid');
+}
+
 function identityWhere(receipt: SessionUsageReceipt) {
   return and(
     eq(sessionUsageInvocations.sessionId, receipt.sessionId),
@@ -115,49 +155,76 @@ export function beginSessionUsageInvocation(
     (oneShotOwners.get(ownerAuthority) !== db || ownerAuthority.sessionId !== input.sessionId)
   )
     throw new SessionUsageError('receipt_invalid');
-  const model = UsageModelSchema.parse(input.model);
-  const context = UsageInvocationSchema.parse({
+  const selection = input.selection;
+  const revision = selection?.revision;
+  const slot = selection?.slot;
+  if (
+    selection !== undefined &&
+    (ownerAuthority !== undefined || typeof revision !== 'number' || typeof slot !== 'number')
+  )
+    throw new SessionUsageError('receipt_invalid');
+  const parsedModel = UsageModelSchema.safeParse(input.model);
+  const parsedContext = UsageInvocationSchema.safeParse({
     producerId: input.producerId,
     ordinal: 1,
     dispatchId: input.dispatchId,
     round: input.round,
     chainAttempt: input.chainAttempt,
   });
-  const receipt = withSessionUsageWrite(db, [input.sessionId], (tx) => {
-    const owner = tx
-      .select({
-        highWater: agentSessions.usageInvocationHighWater,
-        deletedAt: agentSessions.deletedAt,
-      })
-      .from(agentSessions)
-      .where(eq(agentSessions.id, input.sessionId))
-      .get();
-    if (
-      owner === undefined ||
-      (owner.deletedAt !== null && ownerAuthority === undefined) ||
-      !Number.isSafeInteger(owner.highWater) ||
-      owner.highWater < 0
-    )
-      throw new SessionUsageError('history_invalid');
-    if (owner.highWater === Number.MAX_SAFE_INTEGER)
-      throw new SessionUsageError('revision_exhausted');
-    const invocation = Object.freeze({ ...context, ordinal: owner.highWater + 1 });
-    const result = Object.freeze({ sessionId: input.sessionId, model, invocation });
-    tx.update(agentSessions)
-      .set({ usageInvocationHighWater: invocation.ordinal })
-      .where(eq(agentSessions.id, input.sessionId))
-      .run();
-    tx.insert(sessionUsageInvocations)
-      .values({ sessionId: input.sessionId, model, ...invocation })
-      .run();
-    tx.insert(sessionUsageCoverage)
-      .values({ sessionId: input.sessionId, model })
-      .onConflictDoNothing()
-      .run();
-    changeCoverage(tx, result, 1, 0);
-    return result;
-  });
-  authorities.set(receipt, { db, retired: false });
+  if (!parsedModel.success || !parsedContext.success)
+    throw new SessionUsageError('receipt_invalid');
+  const model = parsedModel.data;
+  const context = parsedContext.data;
+  const receipt = withSessionUsageWrite(
+    db,
+    [input.sessionId],
+    (tx) => {
+      const owner = tx
+        .select({
+          highWater: agentSessions.usageInvocationHighWater,
+          deletedAt: agentSessions.deletedAt,
+        })
+        .from(agentSessions)
+        .where(eq(agentSessions.id, input.sessionId))
+        .get();
+      if (
+        owner === undefined ||
+        (owner.deletedAt !== null && ownerAuthority === undefined) ||
+        !Number.isSafeInteger(owner.highWater) ||
+        owner.highWater < 0
+      )
+        throw new SessionUsageError('history_invalid');
+      if (owner.highWater === Number.MAX_SAFE_INTEGER)
+        throw new SessionUsageError('revision_exhausted');
+      const invocation = Object.freeze({ ...context, ordinal: owner.highWater + 1 });
+      const result = Object.freeze({ sessionId: input.sessionId, model, invocation });
+      tx.update(agentSessions)
+        .set({ usageInvocationHighWater: invocation.ordinal })
+        .where(eq(agentSessions.id, input.sessionId))
+        .run();
+      tx.insert(sessionUsageInvocations)
+        .values({ sessionId: input.sessionId, model, ...invocation })
+        .run();
+      tx.insert(sessionUsageCoverage)
+        .values({ sessionId: input.sessionId, model })
+        .onConflictDoNothing()
+        .run();
+      if (revision !== undefined && slot !== undefined)
+        captureSessionAttempt(
+          tx,
+          input.sessionId,
+          model,
+          invocation.producerId,
+          invocation.ordinal,
+          revision,
+          slot,
+        );
+      changeCoverage(tx, result, 1, 0);
+      return result;
+    },
+    revision,
+  );
+  authorities.set(receipt, { db, retired: false, selected: revision !== undefined });
   return receipt;
 }
 
@@ -166,23 +233,65 @@ export function disposeSessionUsageInvocation(
   receipt: SessionUsageReceipt,
   value: UsageDisposition,
 ): boolean {
-  const disposition = UsageDispositionSchema.parse(value);
+  const parsed = UsageDispositionSchema.safeParse(value);
+  if (!parsed.success) throw new SessionUsageError('receipt_invalid');
+  const disposition = parsed.data;
   const held = authority(db, receipt);
+  const summary = held.selected ? canonicalJson(disposition) : undefined;
+  if (held.selected && (held.retired || held.disposition !== undefined)) {
+    // A timeout/cancellation may publish a provisional missing receipt and
+    // later report different incomplete evidence. Coverage stays unknown
+    // once. Only the still-live owner can refine it before final retirement.
+    if (!held.retired && disposition.kind === 'incomplete') {
+      if (summary !== undefined) held.disposition = summary;
+      return false;
+    }
+    if (held.disposition !== summary || held.completed !== undefined)
+      throw new SessionUsageError('receipt_invalid');
+    return false;
+  }
   if (held.retired) return false;
-  const accepted = withSessionUsageWrite(db, [receipt.sessionId], (tx) => {
-    const current = state(tx, receipt);
-    if (current === 'incomplete') return false;
-    changeCoverage(tx, receipt, -1, disposition.kind === 'incomplete' ? 1 : 0);
-    if (disposition.kind === 'incomplete') {
-      tx.update(sessionUsageInvocations)
-        .set({ coverageState: 'incomplete' })
-        .where(identityWhere(receipt))
-        .run();
-    } else tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
-    return true;
-  });
+  const accepted = withSessionUsageWrite(
+    db,
+    [receipt.sessionId],
+    (tx) => {
+      const current = state(tx, receipt);
+      if (current === 'incomplete') return false;
+      if (held.selected) setDisposition(tx, receipt, disposition.kind);
+      changeCoverage(tx, receipt, -1, disposition.kind === 'incomplete' ? 1 : 0);
+      if (disposition.kind === 'incomplete') {
+        tx.update(sessionUsageInvocations)
+          .set({ coverageState: 'incomplete' })
+          .where(identityWhere(receipt))
+          .run();
+      } else tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
+      return true;
+    },
+    settlementGuard(db, receipt),
+  );
+  if (accepted && summary !== undefined) held.disposition = summary;
   if (accepted && disposition.kind !== 'incomplete') held.retired = true;
   return accepted;
+}
+
+type SelectedTotals = Pick<
+  import('./session-store.js').SessionCostEntry,
+  | 'inputTokens'
+  | 'outputTokens'
+  | 'costMicrocents'
+  | 'priced'
+  | 'cacheReadTokens'
+  | 'cacheWriteTokens'
+>;
+function totalsSummary(totals: SelectedTotals) {
+  return canonicalJson([
+    totals.inputTokens,
+    totals.outputTokens,
+    totals.costMicrocents,
+    totals.priced,
+    totals.cacheReadTokens ?? 0,
+    totals.cacheWriteTokens ?? 0,
+  ]);
 }
 
 /** Called ONLY inside recordSessionCost's owning transaction, before either actual-money write. */
@@ -192,28 +301,46 @@ export function completeSessionUsageInvocation(
   receipt: SessionUsageReceipt,
   sessionId: string,
   model: string,
-): boolean {
+  totals: SelectedTotals,
+): false | (() => void) {
   const held = authority(db, receipt);
   if (receipt.sessionId !== sessionId || receipt.model !== model)
     throw new SessionUsageError('receipt_invalid');
-  if (held.retired) return false;
+  if (held.retired) {
+    if (held.selected && held.completed !== totalsSummary(totals))
+      throw new SessionUsageError('receipt_invalid');
+    return false;
+  }
   const current = state(tx, receipt);
+  if (held.selected)
+    setDisposition(tx, receipt, 'complete', {
+      inputTokens: totals.inputTokens,
+      outputTokens: totals.outputTokens,
+      costMicrocents: totals.costMicrocents,
+      priced: totals.priced,
+    });
   changeCoverage(tx, receipt, current === 'pending' ? -1 : 0, current === 'incomplete' ? -1 : 0);
   tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
-  return true;
-}
-/** Authority is consumed only AFTER the entire actual-cost transaction successfully commits. */
-export function acknowledgeSessionUsageComplete(db: Db, receipt: SessionUsageReceipt): void {
-  authority(db, receipt).retired = true;
+  const summary = held.selected ? totalsSummary(totals) : undefined;
+  // The caller invokes this only after both cost writes have committed.
+  return () => {
+    held.retired = true;
+    if (summary !== undefined) held.completed = summary;
+  };
 }
 
 export function retireSessionUsageInvocation(db: Db, receipt: SessionUsageReceipt): void {
   const held = authority(db, receipt);
   if (held.retired) return;
-  withSessionUsageWrite(db, [receipt.sessionId], (tx) => {
-    state(tx, receipt);
-    tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
-  });
+  withSessionUsageWrite(
+    db,
+    [receipt.sessionId],
+    (tx) => {
+      state(tx, receipt);
+      tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
+    },
+    settlementGuard(db, receipt),
+  );
   // Retirement cannot erase pending possibility or an established unknown call. No reload grants authority.
   held.retired = true;
 }

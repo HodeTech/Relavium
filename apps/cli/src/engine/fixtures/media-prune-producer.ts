@@ -1,5 +1,5 @@
 process.send?.({ phase: 'worker-entry' });
-const { FilesystemMediaStore } = await import('@relavium/db');
+const { FilesystemMediaStore } = await import('@relavium/db/media-store');
 process.send?.({ phase: 'store-imported' });
 
 const root = process.argv[2];

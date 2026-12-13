@@ -119,8 +119,13 @@ export function shiftOriginalColumns(mappings, counts) {
   return encodeMappings(lines);
 }
 
-/** Sources rotated by one: with two or more distinct sources, no source keeps its index. */
-export function rotateSources(sources) {
+/** Displace every source. For a split chunk containing only one source, substitute
+ * a different original from this product's other maps at the same index. */
+export function rotateSources(sources, alternative) {
+  if (sources.length === 1 && typeof alternative === 'string' && alternative !== sources[0])
+    // Retain the original in the manifest for revision verification. No mapping
+    // points at the new index, so the anchor must still fail symbolication.
+    return [alternative, sources[0]];
   assert.ok(
     sources.length >= 2 && new Set(sources).size === sources.length,
     'PACKED_CLI_MAP_CONTROL_SOURCES',
@@ -300,6 +305,10 @@ async function runControls(context, state) {
     .sort();
   assert.ok(chunks.length > 0, 'PACKED_CLI_MAP_CONTROL_NO_ANCHOR_CHUNK');
   state.chunks = chunks.length;
+  const alternative = readdirSync(join(staging, 'maps'))
+    .sort()
+    .flatMap((name) => mapsOf(name).sources)
+    .find((source) => !anchorSources.has(source));
   const plain = sealed.outputs
     .map((output) => basename(output.path))
     .filter((name) => !chunks.includes(name))
@@ -526,7 +535,10 @@ async function runControls(context, state) {
       'PACKED_CLI_SYMBOLICATION_ANCHOR_UNMAPPED',
       (
         await resealed('sources-rotated', {
-          changeMap: { chunk, change: (map) => ({ ...map, sources: rotateSources(map.sources) }) },
+          changeMap: {
+            chunk,
+            change: (map) => ({ ...map, sources: rotateSources(map.sources, alternative) }),
+          },
           changed: [`dist/${chunk}.map`],
         })
       ).code,

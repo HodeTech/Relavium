@@ -1,0 +1,665 @@
+import { hasRouteEnvironmentCredential } from './route-credential.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { join } from 'node:path';
+
+import {
+  createProviderObservationStore,
+  createSignedCatalogTrustReader,
+  isOwnedStorageFailure,
+  openReadOnlyClient,
+  RoutePriceOverrideError,
+  type Db,
+  type EgressWorkOptions,
+  type ProviderObservationKey,
+  type TxDb,
+} from '@relavium/db';
+import { createProviderDraftStore, ProviderDraftStorageError } from '@relavium/db/provider-drafts';
+import type { LlmProvider, ProviderId } from '@relavium/llm';
+import {
+  CustomProviderIdentitySchema,
+  UpstreamModelIdSchema,
+  resolveProviderProfile,
+  type ReviewedModelDeployment,
+  type ProviderDefinitionV1,
+} from '@relavium/shared/provider-definition';
+import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
+
+import {
+  permitsPublishedRouteModel,
+  readPublishedModelRoster,
+  type PublishedModelRoster,
+} from '../engine/published-model-roster.js';
+import {
+  bundledProviderSetup,
+  bundledToolQualification,
+} from '../engine/signed-catalog/setup-proposals.js';
+import {
+  catalogUptimeMs,
+  readCatalogExecutionAuthority,
+} from '../engine/signed-catalog/catalog-install.js';
+import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
+import { CatalogWireError } from '../engine/signed-catalog/wire-json.js';
+import { CLI_VERSION } from '../version.js';
+import { globalConfigDir } from '../config/paths.js';
+import type { RefreshProviderResult } from '../engine/model-refresh.js';
+import { prepareReviewedProviderRegistry, reviewedAccountTargets } from './connection-inventory.js';
+import { reviewedInventory } from './reviewed-inventory.js';
+import { MAX_CONCURRENT_ACCOUNT_CHECKS } from './route-discovery.js';
+import { refreshReviewedProviderModels } from './reviewed-model-refresh.js';
+import { reviewedModelEffortTiers } from './route-adapter.js';
+import { isProviderModelRetired } from './model-lifecycle.js';
+import {
+  admitProviderRoute,
+  ProviderRouteAdmissionError,
+  type AdmittedProviderRoute,
+} from './approved-route.js';
+import { catalogModelTools } from './catalog-model-tools.js';
+import {
+  createGovernedRouteAdapter,
+  readRouteAccountLimits,
+  reviewedModelRateReader,
+  type ReviewedModelPrice,
+} from './route-spending.js';
+
+export interface ReviewedRouteInspection extends ProviderObservationKey {
+  readonly routeKey: string;
+  readonly draftRevision: number;
+  readonly definitionSha256: string;
+}
+
+function projectRouteInspection(
+  connection: ReturnType<typeof openReviewedRoute>,
+): ReviewedRouteInspection {
+  return {
+    providerUuid: connection.providerUuid,
+    routeId: connection.route.route,
+    routeKey: connection.routeKey,
+    draftRevision: connection.draftRevision,
+    definitionSha256: connection.definitionSha256,
+    approvalRevision: connection.approvalRevision,
+    bindingRevision: connection.keyBindingRevision ?? 0,
+  };
+}
+
+export interface ReviewedModelResolverOptions {
+  readonly home: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly bindingPolicy?: string;
+  readonly ownerScope?: string;
+}
+
+export function reviewedRouteOptions(
+  home: string,
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Omit<ReviewedModelResolverOptions, 'env'> {
+  const policy = env['RELAVIUM_PROVIDER_BINDING_POLICY'];
+  return { home, cwd, ...(policy === undefined || policy === '' ? {} : { bindingPolicy: policy }) };
+}
+
+function openReviewedRoute(
+  options: ReviewedModelResolverOptions,
+  directory: string,
+  provider: ProviderId,
+  route: string,
+  operation: 'generate' | 'discover' = 'generate',
+  now?: () => number,
+) {
+  return admitProviderRoute(
+    {
+      ...options,
+      directory,
+      provider,
+      route,
+      operation,
+      ...(options.bindingPolicy === undefined ? {} : { policyFile: options.bindingPolicy }),
+    },
+    now === undefined ? {} : { now },
+  );
+}
+
+function readRegistry<T>(directory: string, read: (db: Db) => T): T {
+  const opened = openReadOnlyClient(join(directory, 'history.db'));
+  try {
+    return read(opened.db);
+  } finally {
+    opened.sqlite.close();
+  }
+}
+
+function canUsePublishedToolQualification(connection: AdmittedProviderRoute): boolean {
+  return (
+    connection.catalogManaged === true &&
+    connection.credentialSource === 'keychain' &&
+    connection.policyAuthority === undefined
+  );
+}
+
+function isToolRoundTrip(
+  lookup: PublishedModelRoster['hasToolQualification'],
+  provider: ProviderId,
+  route: string,
+  model: string,
+): boolean {
+  return lookup?.(catalogDeploymentId(provider, route, model)) === true;
+}
+
+function modelTools(
+  connection: AdmittedProviderRoute,
+  model: string,
+  published: ProviderDefinitionV1 | undefined,
+  now: number,
+  roundTripVerified: boolean,
+) {
+  const { route } = connection.route;
+  const matches = ({ id, route: name = 'default' }: { id: string; route?: string | undefined }) =>
+    id === model && name === route;
+  const declared = connection.definition.models?.find(matches);
+  if (!canUsePublishedToolQualification(connection)) return declared?.capabilities?.tools;
+  if (published === undefined) return undefined;
+  return catalogModelTools(
+    connection.definition,
+    published,
+    declared,
+    published.models?.find(matches),
+    route,
+    now,
+    roundTripVerified,
+  );
+}
+
+function assertPublishedTools(
+  transaction: TxDb,
+  connection: AdmittedProviderRoute,
+  directory: string,
+  model: string,
+  signal: AbortSignal,
+) {
+  const { provider, route } = connection.route;
+  const now = Date.now();
+  const profile = catalogChannelProfile('stable');
+  try {
+    const trust =
+      profile === undefined
+        ? undefined
+        : readCatalogExecutionAuthority(
+            {
+              directory: join(directory, 'catalog-objects'),
+              store: createSignedCatalogTrustReader(transaction),
+              policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
+              now: () => now,
+              uptimeMs: catalogUptimeMs,
+              signal,
+            },
+            true,
+          );
+    const deployment = catalogDeploymentId(provider, route, model);
+    const published =
+      trust === undefined
+        ? bundledProviderSetup(provider)
+        : trust.selected?.providerDefinitions.find(({ id }) => id === provider);
+    const roundTrip =
+      trust === undefined
+        ? bundledToolQualification(deployment)
+        : trust.selected?.hasToolQualification(deployment) === true;
+    if (
+      modelTools(connection, model, published, now, roundTrip) === true &&
+      (trust === undefined ||
+        (trust.selected?.hasRoute(connection.routeKey, deployment) === true &&
+          !trust.revocations.some(({ kind, id }) =>
+            kind === 'provider'
+              ? id === provider
+              : kind === 'route'
+                ? id === provider + '/' + route
+                : id === deployment,
+          )))
+    )
+      return;
+  } catch (error) {
+    if (!(error instanceof CatalogWireError)) throw error;
+  }
+  throw new ProviderRouteAdmissionError('route_changed');
+}
+
+function withPublishedToolQualification(
+  connection: AdmittedProviderRoute,
+  directory: string,
+  model: string,
+  tools: boolean,
+): AdmittedProviderRoute {
+  if (!canUsePublishedToolQualification(connection)) return connection;
+  const { route } = connection.route;
+  return {
+    ...connection,
+    definition: {
+      ...connection.definition,
+      models:
+        connection.definition.models?.map((entry) =>
+          entry.id === model && (entry.route ?? 'default') === route
+            ? {
+                ...entry,
+                capabilities: {
+                  ...entry.capabilities,
+                  tools,
+                  ...(entry.capabilities?.tools === true ? {} : { parallel_tools: false }),
+                },
+              }
+            : entry,
+        ) ?? [],
+    },
+    startConnection: (signal, start, assertDeployment) =>
+      connection.startConnection(signal, start, (transaction) => {
+        assertDeployment?.(transaction);
+        if (tools) assertPublishedTools(transaction, connection, directory, model, signal);
+      }),
+  };
+}
+
+/** Resolve a unique declared deployment without sampling a key. */
+export function createReviewedModelResolver(options: ReviewedModelResolverOptions) {
+  const directory = globalConfigDir(options.home);
+  const ownerScopeSha256 = createHash('sha256')
+    .update(JSON.stringify(['reviewed-model-owner-v1', options.ownerScope ?? randomUUID()]), 'utf8')
+    .digest('hex');
+  const cache = new Map<
+    string,
+    {
+      readonly adapter: LlmProvider;
+      readonly assertCurrent: (
+        signal: AbortSignal,
+        published: ProviderDefinitionV1 | undefined,
+        roundTrip: boolean,
+      ) => void;
+    }
+  >();
+  const declaredRoutes = (provider: ProviderId, model: string) =>
+    readRegistry(directory, (db) => {
+      const draft = createProviderDraftStore(db).get(provider);
+      if (draft === undefined)
+        return { routes: [], published: undefined, toolQualification: undefined };
+      const now = Date.now();
+      // Admission separately verifies any name collision. Operator-owned routes
+      // must never acquire a public account listing, tool proof or deployment.
+      const roster =
+        draft.origin === 'operator' ? undefined : readPublishedModelRoster(db, directory, now);
+      const routes = (draft.definition.models ?? [])
+        .filter((item) => item.id === model)
+        .map(({ route }) => route ?? 'default')
+        .filter(
+          (route) =>
+            roster === undefined ||
+            permitsPublishedRouteModel(roster, draft.definition, route, model, now),
+        );
+      return {
+        routes,
+        published: roster?.definitions.find(({ id }) => id === provider),
+        toolQualification: roster?.hasToolQualification,
+      };
+    });
+  const resolve = (
+    provider: ProviderId,
+    model: string | undefined,
+    selected?: ReviewedModelDeployment,
+  ): LlmProvider | undefined => {
+    if (
+      !CustomProviderIdentitySchema.safeParse(provider).success ||
+      !UpstreamModelIdSchema.safeParse(model).success ||
+      model === undefined
+    )
+      return undefined;
+    if (selected !== undefined && (selected.provider !== provider || selected.model !== model))
+      return undefined;
+    let candidates: ReturnType<typeof declaredRoutes>;
+    try {
+      candidates = declaredRoutes(provider, model);
+    } catch (error) {
+      if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+        return undefined;
+      throw error;
+    }
+    const { routes: declared, published, toolQualification } = candidates;
+    const route =
+      selected === undefined
+        ? declared.length === 1
+          ? declared[0]
+          : undefined
+        : declared.includes(selected.route)
+          ? selected.route
+          : undefined;
+    if (route === undefined) return undefined;
+    const roundTrip = isToolRoundTrip(toolQualification, provider, route, model);
+    const key = JSON.stringify([provider, route, model, selected]);
+    const saved = cache.get(key);
+    if (saved !== undefined) {
+      try {
+        saved.assertCurrent(new AbortController().signal, published, roundTrip);
+        return saved.adapter;
+      } catch (error) {
+        if (!(error instanceof ProviderRouteAdmissionError)) throw error;
+        cache.delete(key);
+      }
+    }
+    try {
+      const approved = openReviewedRoute(options, directory, provider, route);
+      if (selected !== undefined && selected.routeKey !== approved.routeKey) return undefined;
+      const account = readRegistry(directory, (db) =>
+        readRouteAccountLimits(db, approved, model, published !== undefined),
+      );
+      if (account.excluded) return undefined;
+      const tools = modelTools(approved, model, published, Date.now(), roundTrip) === true;
+      const connection = withPublishedToolQualification(approved, directory, model, tools);
+      const adapter = createGovernedRouteAdapter(connection, model, {
+        directory,
+        ownerScopeSha256,
+      });
+      if (adapter !== undefined) {
+        const declaration = connection.definition.models?.find(
+          (item) => item.id === model && (item.route ?? 'default') === route,
+        );
+        cache.set(key, {
+          adapter,
+          assertCurrent: (signal, current, currentRoundTrip) => {
+            connection.assertCurrent(signal);
+            if (
+              !isDeepStrictEqual(
+                readRegistry(directory, (db) =>
+                  readRouteAccountLimits(db, approved, model, current !== undefined),
+                ),
+                account,
+              )
+            )
+              throw new ProviderRouteAdmissionError('route_changed');
+            if (
+              canUsePublishedToolQualification(approved) &&
+              (modelTools(approved, model, current, Date.now(), currentRoundTrip) === true) !==
+                tools
+            )
+              throw new ProviderRouteAdmissionError('route_changed');
+            if (declaration !== undefined && isProviderModelRetired(declaration, Date.now()))
+              throw new ProviderRouteAdmissionError('model_retired');
+          },
+        });
+      }
+      return adapter;
+    } catch (error) {
+      if (
+        error instanceof ProviderRouteAdmissionError ||
+        error instanceof ProviderDraftStorageError ||
+        error instanceof RoutePriceOverrideError ||
+        isOwnedStorageFailure(error)
+      )
+        return undefined;
+      throw error;
+    }
+  };
+  const inspectRoute = (
+    provider: ProviderId,
+    route: string,
+  ):
+    | (ReviewedRouteInspection & {
+        readonly modelPrices: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
+        readonly catalogToolQualification: boolean;
+      })
+    | undefined => {
+    try {
+      const connection = openReviewedRoute(options, directory, provider, route);
+      if (
+        connection.credentialSource === 'environment' &&
+        !hasRouteEnvironmentCredential(options.env, provider, route, connection.routeKey)
+      )
+        return undefined;
+      return {
+        ...projectRouteInspection(connection),
+        catalogToolQualification: canUsePublishedToolQualification(connection),
+        modelPrices: (db, now) => reviewedModelRateReader(connection, db, directory, now),
+      };
+    } catch (error) {
+      if (
+        error instanceof ProviderRouteAdmissionError ||
+        error instanceof ProviderDraftStorageError ||
+        isOwnedStorageFailure(error)
+      )
+        return undefined;
+      throw error;
+    }
+  };
+  const inspectDiscovery = (
+    provider: ProviderId,
+    route: string,
+  ): ReviewedRouteInspection | undefined => {
+    try {
+      const connection = openReviewedRoute(options, directory, provider, route, 'discover');
+      if (
+        connection.credentialSource === 'environment' &&
+        !hasRouteEnvironmentCredential(options.env, provider, route, connection.routeKey)
+      )
+        return undefined;
+      return projectRouteInspection(connection);
+    } catch (error) {
+      if (
+        error instanceof ProviderRouteAdmissionError ||
+        error instanceof ProviderDraftStorageError ||
+        isOwnedStorageFailure(error)
+      )
+        return undefined;
+      throw error;
+    }
+  };
+  const inspectEffort = (selected: ReviewedModelDeployment) => {
+    try {
+      const connection = openReviewedRoute(options, directory, selected.provider, selected.route);
+      if (
+        connection.routeKey !== selected.routeKey ||
+        (connection.credentialSource === 'environment' &&
+          !hasRouteEnvironmentCredential(
+            options.env,
+            selected.provider,
+            selected.route,
+            connection.routeKey,
+          ))
+      )
+        return [];
+      const entry = connection.definition.models?.find(
+        (model) => model.id === selected.model && (model.route ?? 'default') === selected.route,
+      );
+      const profile = resolveProviderProfile(connection.definition, selected.route, selected.model);
+      if (entry === undefined || profile === undefined || isProviderModelRetired(entry, Date.now()))
+        return [];
+      const account = readRegistry(directory, (db) =>
+        readRouteAccountLimits(db, connection, selected.model, connection.catalogManaged === true),
+      );
+      if (account.excluded || account.capabilities?.reasoning === false) return [];
+      const accepted = reviewedModelEffortTiers(entry, profile);
+      if (!connection.catalogManaged || accepted.length === 0) return accepted;
+      const { routes, published } = declaredRoutes(selected.provider, selected.model);
+      if (!routes.includes(selected.route) || published === undefined) return [];
+      const publishedProfile = resolveProviderProfile(published, selected.route, selected.model);
+      const publishedEntry = published.models?.find(
+        (model) => model.id === selected.model && (model.route ?? 'default') === selected.route,
+      );
+      if (publishedEntry === undefined || publishedProfile === undefined) return [];
+      const publishedTiers = reviewedModelEffortTiers(publishedEntry, publishedProfile);
+      return accepted.filter((tier) => publishedTiers.includes(tier));
+    } catch (error) {
+      if (
+        error instanceof ProviderRouteAdmissionError ||
+        error instanceof ProviderDraftStorageError ||
+        isOwnedStorageFailure(error)
+      )
+        return [];
+      throw error;
+    }
+  };
+  const inspectTools = (selected: ReviewedModelDeployment): boolean | undefined => {
+    try {
+      const connection = openReviewedRoute(options, directory, selected.provider, selected.route);
+      if (connection.routeKey === selected.routeKey) {
+        const { published, toolQualification } = declaredRoutes(selected.provider, selected.model);
+        const account = readRegistry(directory, (db) =>
+          readRouteAccountLimits(db, connection, selected.model, published !== undefined),
+        );
+        if (account.excluded || account.capabilities?.tools === false) return false;
+        return modelTools(
+          connection,
+          selected.model,
+          published,
+          Date.now(),
+          isToolRoundTrip(toolQualification, selected.provider, selected.route, selected.model),
+        );
+      }
+    } catch (error) {
+      if (
+        !(error instanceof ProviderRouteAdmissionError) &&
+        !(error instanceof ProviderDraftStorageError) &&
+        !isOwnedStorageFailure(error)
+      )
+        throw error;
+    }
+    return undefined;
+  };
+  const inspectPrice = (selected: ReviewedModelDeployment) => {
+    try {
+      const connection = openReviewedRoute(options, directory, selected.provider, selected.route);
+      if (
+        connection.routeKey !== selected.routeKey ||
+        connection.credentialSource === 'environment'
+      )
+        return undefined;
+      const reader = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        return reviewedModelRateReader(
+          connection,
+          reader.db,
+          directory,
+          Date.now(),
+        )(selected.model);
+      } finally {
+        reader.sqlite.close();
+      }
+    } catch (error) {
+      if (
+        error instanceof ProviderRouteAdmissionError ||
+        error instanceof ProviderDraftStorageError ||
+        error instanceof RoutePriceOverrideError ||
+        isOwnedStorageFailure(error)
+      )
+        return undefined;
+      throw error;
+    }
+  };
+  const inspectModel = (
+    provider: ProviderId,
+    model: string,
+  ): ReviewedModelDeployment | undefined => {
+    try {
+      const { routes } = declaredRoutes(provider, model);
+      const route = routes.length === 1 ? routes[0] : undefined;
+      if (route === undefined) return undefined;
+      const ready = inspectRoute(provider, route);
+      return ready === undefined ? undefined : { provider, model, route, routeKey: ready.routeKey };
+    } catch (error) {
+      if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+        return undefined;
+      throw error;
+    }
+  };
+  const refreshReviewedModels = async (
+    db: Db,
+    now: () => number,
+    signal: AbortSignal,
+    work?: EgressWorkOptions,
+    staleOnly = false,
+  ): Promise<readonly RefreshProviderResult[]> => {
+    const preparation = prepareReviewedProviderRegistry(db);
+    if (preparation !== undefined) await preparation;
+    signal.throwIfAborted();
+    const checkedAt = now();
+    const targets = reviewedAccountTargets(db, checkedAt, directory);
+    if (targets.length === 0) return [];
+    const cacheFailure = { status: 'failed', error: 'Could not save the account check.' } as const;
+    let routes: { provider: string; route: string }[];
+    try {
+      const observations = createProviderObservationStore(db);
+      observations.assertAvailable();
+      const headers = observations.headers(
+        staleOnly ? targets.flatMap(({ key }) => (key === undefined ? [] : [key])) : [],
+      );
+      routes = targets.flatMap(({ provider, route, key }) => {
+        const prior = key === undefined ? undefined : headers.get(key);
+        return prior !== undefined &&
+          checkedAt >= prior.checkedAt &&
+          checkedAt - prior.checkedAt < 24 * 60 * 60 * 1000
+          ? []
+          : [{ provider, route }];
+      });
+    } catch (error) {
+      if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+        return targets.map(({ provider, route }) => ({ provider, route, ...cacheFailure }));
+      throw error;
+    }
+    const refresh = async (
+      target: (typeof routes)[number],
+    ): Promise<RefreshProviderResult | undefined> => {
+      try {
+        const { provider, route } = target;
+        const connection = openReviewedRoute(options, directory, provider, route, 'discover', now);
+        if (connection.credentialSource === 'environment')
+          return { ...target, status: 'skipped-no-key' };
+        const { result, superseded } = await refreshReviewedProviderModels(
+          db,
+          connection,
+          now,
+          signal,
+          work,
+          undefined,
+          false,
+        );
+        signal.throwIfAborted();
+        if (superseded) return { ...target, status: 'superseded' };
+        if (result.kind === 'unsupported') return { ...target, status: 'skipped-unsupported' };
+        if (result.kind === 'complete') return { ...target, status: 'refreshed' };
+        return {
+          ...target,
+          status: 'failed',
+          ...(result.reason === 'credential_refused' ? { reason: 'credential-refused' } : {}),
+        };
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof ProviderRouteAdmissionError)
+          return { ...target, status: 'failed', reason: 'registration-changed' };
+        if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+          return { ...target, ...cacheFailure };
+        throw error;
+      }
+    };
+    const results: RefreshProviderResult[] = [];
+    for (let at = 0; at < routes.length; at += MAX_CONCURRENT_ACCOUNT_CHECKS) {
+      signal.throwIfAborted();
+      // Join the batch before unwinding so a sibling cannot retain this database after the popup closes.
+      const batch = await Promise.allSettled(
+        routes.slice(at, at + MAX_CONCURRENT_ACCOUNT_CHECKS).map(refresh),
+      );
+      signal.throwIfAborted();
+      for (const result of batch) {
+        if (result.status === 'rejected') throw result.reason;
+        if (result.value !== undefined) results.push(result.value);
+      }
+    }
+    return results;
+  };
+  return Object.assign(resolve, {
+    inspectRoute,
+    inspectInventory: (db: Db) =>
+      options.bindingPolicy === undefined && catalogChannelProfile('stable') === undefined
+        ? reviewedInventory(db, directory, options.env)
+        : undefined,
+    inspectDiscovery,
+    inspectEffort,
+    inspectTools,
+    inspectModel,
+    inspectPrice,
+    refreshReviewedModels,
+  });
+}

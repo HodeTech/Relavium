@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -6,7 +14,7 @@ import type { ProviderStore } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigError } from '../config/errors.js';
-import { globalConfigPath } from '../config/write.js';
+import { globalConfigPath, prepareGlobalPreferences } from '../config/write.js';
 import { loadConfigFile } from '../config/load.js';
 import { GlobalConfigSchema } from '@relavium/shared';
 import { createProviderResolver } from '../engine/providers.js';
@@ -45,6 +53,7 @@ const store: ProviderStore = {
   upsert: () => {
     throw new Error('unexpected');
   },
+  beginNativeKeyChange: () => {},
   setKeychainRef: () => {},
   clearKeychainRef: () => {},
 };
@@ -120,6 +129,22 @@ describe('provider setup coordinator', () => {
     return { deps, policy, resolver, ...scripted };
   }
 
+  it('includes and focuses the missing native provider requested by model repair', async () => {
+    const f = fixture([NATIVE_PROMPT_CANCEL]);
+    const select = vi.fn(f.deps.flow.select);
+    await createProviderSetupCoordinator({
+      ...f.deps,
+      flow: { ...f.deps.flow, select },
+      portable: {
+        list: () => [],
+        open: () => Promise.resolve(undefined),
+        openCatalogUpdate: () => Promise.resolve(undefined),
+      },
+    }).run('explicit', undefined, 'gemini');
+    expect(select.mock.calls[0]?.[0].initialValue).toBe('gemini');
+    expect(select.mock.calls[0]?.[0].options.map(({ value }) => value)).toContain('gemini');
+  });
+
   it('suppresses setup when any env key works even if the keychain is unavailable', async () => {
     const f = fixture([], {
       env: { RELAVIUM_OPENAI_API_KEY: 'never-display-this' },
@@ -148,6 +173,122 @@ describe('provider setup coordinator', () => {
     expect(restarted.allows('openai', 'OPENAI_API_KEY')).toBe(true);
     expect(f.messages.join(' ')).not.toContain('never-display-this');
   });
+
+  it('checks only the selected native account and offers its current models', async () => {
+    const f = fixture(['openai', 'refresh_models', 'choose_model', 'gpt-5'], {
+      env: { RELAVIUM_OPENAI_API_KEY: 'fixture-key' },
+    });
+    const refreshNative = vi.fn(() =>
+      Promise.resolve({ providers: [{ provider: 'openai', status: 'refreshed' as const }] }),
+    );
+    const saveDefault = vi.fn(() => Promise.resolve({ kind: 'ephemeral' as const }));
+    const coordinator = createProviderSetupCoordinator({
+      ...f.deps,
+      nativeModels: {
+        refreshNative,
+        saveDefault,
+        load: () => ({
+          refreshedAt: undefined,
+          entries: [
+            {
+              provider: 'openai',
+              modelId: 'gpt-6.1-terra',
+              displayName: 'Terra fixture',
+              available: true,
+              priceKnown: false,
+              pricingSource: 'none',
+              deprecated: false,
+              toolRestriction: 'Tools need Responses',
+            },
+            {
+              provider: 'openai',
+              modelId: 'gpt-5',
+              displayName: 'GPT-5',
+              available: true,
+              priceKnown: true,
+              pricingSource: 'catalog',
+              deprecated: false,
+            },
+          ],
+        }),
+      },
+    });
+    expect(await coordinator.run('explicit')).toEqual({ status: 'ready', changed: true });
+    expect(refreshNative).toHaveBeenCalledOnce();
+    expect(refreshNative).toHaveBeenCalledWith('openai', expect.any(AbortSignal));
+    expect(saveDefault).toHaveBeenCalledWith('gpt-5', 'openai', expect.any(Function));
+    expect(f.messages).toContain('Account model check completed.');
+    expect(f.messages.join(' ')).not.toContain('Terra fixture');
+    expect(f.messages.join('\n')).not.toContain('fixture-key');
+  });
+
+  it.each(['binding', 'limits', 'default', 'late binding', 'late default'])(
+    'refuses a changed native choice through publication (%s)',
+    async (race) => {
+      const f = fixture(['openai', 'choose_model', 'gpt-5', 'cancel'], {
+        env: { RELAVIUM_OPENAI_API_KEY: 'fixture-key' },
+      });
+      const original = '[preferences]\ndefault_model = "earlier"\n';
+      const other = '[preferences]\ndefault_model = "concurrent"\n';
+      mkdirSync(join(home, '.relavium'));
+      const path = globalConfigPath(home);
+      writeFileSync(path, original);
+      let generation = 1;
+      let output = 512;
+      const select = f.flow.select;
+      const saveDefault = vi.fn(async (model: string, provider: string, admit: () => void) => {
+        const prepared = prepareGlobalPreferences(
+          { defaultModel: model, defaultProvider: provider },
+          home,
+        );
+        if (race === 'late binding') generation++;
+        if (race === 'late default') writeFileSync(path, other);
+        await Promise.resolve();
+        return { kind: 'saved' as const, ...prepared.publish(admit) };
+      });
+      const coordinator = createProviderSetupCoordinator({
+        ...f.deps,
+        flow: {
+          ...f.flow,
+          select: async (request) => {
+            const answer = await select(request);
+            if (answer === 'gpt-5') {
+              if (race === 'binding') generation++;
+              if (race === 'limits') output++;
+              if (race === 'default') writeFileSync(path, other);
+            }
+            return answer;
+          },
+        },
+        nativeModels: {
+          load: () => ({
+            refreshedAt: undefined,
+            entries: [
+              {
+                modelId: 'gpt-5',
+                provider: 'openai',
+                displayName: 'GPT-5',
+                available: true,
+                deprecated: false,
+                priceKnown: true,
+                pricingSource: 'catalog',
+                connectionRevision: String(generation),
+                maxOutputTokens: output,
+              },
+            ],
+          }),
+          refreshNative: () => Promise.resolve({ providers: [] }),
+          saveDefault,
+        },
+      });
+      await coordinator.run('explicit');
+      expect(saveDefault).toHaveBeenCalledTimes(race.startsWith('late') ? 1 : 0);
+      expect(f.messages).toContain(
+        'The connection, model or default changed. Choose a current model.',
+      );
+      expect(readFileSync(path, 'utf8')).toBe(race.endsWith('default') ? other : original);
+    },
+  );
 
   it('defers cancellation and allows explicit provider selection to reoffer consent', async () => {
     const f = fixture([NATIVE_PROMPT_CANCEL, 'openai', 'use'], {
@@ -235,7 +376,7 @@ describe('provider setup coordinator', () => {
     const f = fixture(['openai']);
     const resolver = {
       ...f.resolver,
-      availability: (id: 'anthropic' | 'openai' | 'gemini' | 'deepseek') =>
+      availability: (id: string) =>
         id === 'openai'
           ? {
               status: 'ineligible-custom-endpoint' as const,
@@ -340,6 +481,50 @@ describe('provider setup coordinator', () => {
       expect(text).not.toContain('open `/providers`');
       expect(text).not.toContain("provider 'anthropic'");
     });
+
+    it.each(['keep', 'remove'] as const)(
+      'honors %s for a saved built-in key under its custody claim',
+      async (answer) => {
+        let held = false;
+        const archive = vi.fn(() => expect(held).toBe(true));
+        const localKeychain = {
+          ...keychain,
+          get: () => 'fixture-native-key',
+          delete: vi.fn(() => {
+            expect(held).toBe(true);
+            return true;
+          }),
+          claimBuiltIn: () => {
+            held = true;
+            return Promise.resolve({
+              verify: () => held,
+              close: () => {
+                held = false;
+              },
+            });
+          },
+        };
+        const f = fixture(['openai', 'remove_key', answer, 'done'], { keychain: localKeychain });
+        const select = f.flow.select;
+        const outcome = await createProviderSetupCoordinator({
+          ...f.deps,
+          popup: true,
+          archiveNativeConnection: archive,
+          wizard: { ...f.deps.wizard, keychain: localKeychain },
+          flow: {
+            ...f.flow,
+            select: (request) => {
+              if (request.message === 'Remove OpenAI and its saved key?') expect(held).toBe(true);
+              return select(request);
+            },
+          },
+        }).run('explicit');
+        expect(archive).toHaveBeenCalledTimes(answer === 'remove' ? 1 : 0);
+        expect(localKeychain.delete).toHaveBeenCalledTimes(answer === 'remove' ? 1 : 0);
+        expect(outcome.changed).toBe(answer === 'remove');
+        expect(held).toBe(false);
+      },
+    );
 
     it('offers an environment key that was declined with Not now again, and Enter on its row asks for the consent again', async () => {
       const f = fixture(['defer', 'openai', 'use'], {
@@ -463,7 +648,7 @@ describe('provider setup coordinator', () => {
     const KEYCHAIN_CARD = 'The OS keychain is unavailable, so a key cannot be stored.';
     const customEndpointResolver = (f: ReturnType<typeof fixture>) => ({
       ...f.resolver,
-      availability: (id: 'anthropic' | 'openai' | 'gemini' | 'deepseek') =>
+      availability: (id: string) =>
         id === 'anthropic'
           ? {
               status: 'ineligible-custom-endpoint' as const,

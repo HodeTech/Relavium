@@ -14,12 +14,19 @@
 //
 // Fail-fast: any startup error exits non-zero so the spawning host's fail-loud connect surfaces it.
 import process from 'node:process';
+import { existsSync } from 'node:fs';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
 const server = new McpServer({ name: 'echo-fixture', version: '1.0.0' });
+const trigger = process.argv[2];
+const updatedArgs =
+  process.argv[3] === 'unsupported'
+    ? { a: z.union([z.number(), z.string()]), b: z.number() }
+    : { a: z.number(), b: z.number(), c: z.number() };
+const startsChanged = trigger !== undefined && existsSync(trigger);
 
 server.registerTool(
   'echo',
@@ -27,11 +34,11 @@ server.registerTool(
   ({ text }) => ({ content: [{ type: 'text', text }] }),
 );
 
-server.registerTool(
+const addition = server.registerTool(
   'add',
   {
     description: 'Add two integers and return the sum as text.',
-    inputSchema: { a: z.number(), b: z.number() },
+    inputSchema: startsChanged ? updatedArgs : { a: z.number(), b: z.number() },
   },
   ({ a, b }) => ({ content: [{ type: 'text', text: String(a + b) }] }),
 );
@@ -45,3 +52,12 @@ server.registerTool(
 );
 
 await server.connect(new StdioServerTransport());
+
+if (trigger !== undefined && !startsChanged) {
+  const timer = setInterval(() => {
+    if (!existsSync(trigger)) return;
+    clearInterval(timer);
+    addition.update({ paramsSchema: updatedArgs });
+  }, 10);
+  timer.unref();
+}

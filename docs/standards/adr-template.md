@@ -22,7 +22,8 @@ the point.
 Status enum (use one):
   - Proposed                 — drafted for a still-open decision, awaiting Accept.
   - Accepted                 — settled; the project follows this decision (default).
-  - Deprecated               — historical; followed for a time but no longer.
+  - Withdrawn                — closed before adoption. Keep the proposal and record why.
+  - Deprecated               — historical. Followed for a time and since retired.
   - Superseded by [ADR-XXXX] — overridden by a later ADR; old body preserved.
 
 This is the condensed MADR form used across the whole decisions/ corpus: Context,

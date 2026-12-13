@@ -5,7 +5,10 @@ process.send?.({ phase: 'loader-entry' });
 // register() is available at the supported Node 22.13 floor; registerHooks() is not.
 // Causal children inherit the phase runtime and must use its pinned source/dependency loader.
 if (process.env['RELAVIUM_USAGE_RUNTIME'] === undefined)
-  register('./media-prune-loader.ts', import.meta.url);
+  register(
+    '../../../../../tools/fs-policy-controls/fixtures/media-source-loader.mjs',
+    import.meta.url,
+  );
 else {
   // eslint-disable-next-line no-restricted-syntax -- this exact local tools register is a causal-only source fence, not a provider module
   await import(

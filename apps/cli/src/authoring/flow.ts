@@ -46,6 +46,7 @@ import { AuthoringError, detectAndParse, type AuthoredKind } from '@relavium/aut
 import { PrivateDraftStore } from './private-drafts-store.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
+import { assertCatalogDraftBindings } from './catalog-draft-route.js';
 import { canTestDraft, testDraftOnText } from './draft-sample.js';
 import {
   bundledTemplates,
@@ -1080,13 +1081,25 @@ function reviewDetails(
       ? 'No model required'
       : `Model routes: ${draft.routes.length} · tools: ${draft.tools.length}`,
     ...disclosures,
+    ...(draft.catalogBindings?.some(({ accountListing }) => accountListing === 'unchecked') === true
+      ? ['Account list not checked. Provider access applies.']
+      : []),
+    ...(draft.reviewOnly === true && draft.catalogBindings !== undefined
+      ? ['Preview only for this connection. Text test and durable Keep are unavailable.']
+      : []),
     ...(draft.notices.length === 0 ? [] : [`${draft.notices.length} advisories · review details`]),
     ...(plan ? ['Plan mode: draft and inspect only.'] : []),
     ...(needsReview && !plan ? ['Review the full destination before saving.'] : []),
   ];
 }
 function privateKeepChoices(port: AuthoringPort, draft: ArtifactDraft, plan: boolean) {
-  if (draft.reviewOnly !== true || port.privateStore === undefined || plan) return [];
+  if (
+    draft.reviewOnly !== true ||
+    draft.catalogBindings !== undefined ||
+    port.privateStore === undefined ||
+    plan
+  )
+    return [];
   if (port.currentIsKept())
     return [
       {
@@ -1108,6 +1121,11 @@ function reviewCloseLabel(port: AuthoringPort, draft: ArtifactDraft, plan: boole
   return draft.reviewOnly === true || plan ? 'Keep in memory and close' : 'Keep draft and close';
 }
 async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: ReviewState) {
+  assertCatalogDraftBindings(
+    state.draft.catalogBindings,
+    port.options,
+    state.draft.reviewOnly !== true,
+  );
   const destination = reviewDestination(state.draft, port);
   const requiresDetails = destinationNeedsDetails(destination);
   const needsReview =
@@ -1297,6 +1315,7 @@ function canKeepLibraryDefinition(
     port.current() === draft &&
     hasLiveDraftOwner(port.options) &&
     draft.reviewOnly === true &&
+    draft.catalogBindings === undefined &&
     draft.generated &&
     draft.tools.length === 0 &&
     port.options.canSave?.() !== false
@@ -1633,6 +1652,7 @@ async function promptKeepReviewedPrivate(
   if (
     id !== undefined &&
     draft.reviewOnly === true &&
+    draft.catalogBindings === undefined &&
     !port.currentIsKept() &&
     port.options.canSave?.() !== false &&
     port.privateStore !== undefined
@@ -1780,7 +1800,7 @@ export async function prepareForegroundDraft(
   port: AuthoringPort,
   request: DirectAuthoringRequest,
   signal: AbortSignal,
-  onPreparing?: () => void,
+  beforeRequest?: PrivateDraftOptions['beforeRequest'],
 ): Promise<ForegroundDraftResult> {
   const prior = port.current();
   if (prior !== undefined && !explicitlyReplacesDraft(request.description))
@@ -1795,11 +1815,10 @@ export async function prepareForegroundDraft(
     resolveProjectConfigDir(port.options.cwd, port.options.home);
   }
   port.options.assertAdmitting?.();
-  onPreparing?.();
   const candidate = await generatePrivateDraft(
     request.kind,
     request.description,
-    privateOptions(port),
+    { ...privateOptions(port), ...(beforeRequest === undefined ? {} : { beforeRequest }) },
     signal,
     project && request.kind === 'workflow',
   );
@@ -1812,6 +1831,7 @@ export async function prepareForegroundDraft(
         detectAndParse(candidate.draft.content, 'generated artifact', draftSuffix(request.kind)),
         true,
         port.options,
+        candidate.draft.catalogBindings,
       )
     : candidate.draft;
   if (signal.aborted || port.current() !== prior) return { kind: 'cancelled' };

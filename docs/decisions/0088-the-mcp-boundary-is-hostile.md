@@ -451,3 +451,7 @@ are in [MCP integration](../reference/shared-core/mcp-integration.md#invocation-
 ## Wave 3 decision acceptance — 2026-10-16
 
 > Amended 2026-10-16: [ADR-0110](0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md) is accepted by the maintainer. Fatal cleanup follows actual native ownership: SDK-backed MCP owns its live PID, not a detached POSIX process group. Windows uses the verified absolute teardown facility. Bounded process termination never certifies an MCP close acknowledgement or universal descendant containment. The approved [execution plan](../roadmap/phases/phase-2.5.5-hardening-and-remediation.md#proposed-implementation-increments) owns implementation and review gates; this note does not claim implementation landing.
+
+## MCP management amendment — 2026-12-07
+
+[ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md) takes up the deferred typed network Bearer reference and discovery cache for MVP-9. The pinned dialer, redirect refusal, transport limits, duplicate-name refusal and tool-definition admission in this ADR apply to the new paths.

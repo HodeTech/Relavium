@@ -8,7 +8,7 @@ import {
   createMediaVerifier,
   type AbortSignalLike,
   type DurableMediaMeta,
-} from '@relavium/shared';
+} from '@relavium/shared/media-store';
 
 import { exactStats, MediaStoreFilesystemError, MediaStorePaths } from './media-store-paths.js';
 

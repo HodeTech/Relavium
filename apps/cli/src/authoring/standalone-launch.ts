@@ -108,21 +108,21 @@ export function workflowProgress(
   const running = nodes.filter((node) => node.status === 'running');
   const done = nodes.filter((node) => node.status === 'completed').length;
   const failed = nodes.filter((node) => node.status === 'failed').length;
+  const failedSuffix = failed === 0 ? '' : ` · ${failed} failed`;
+  const activeNames = running
+    .slice(0, 2)
+    .map((node) => flowText(node.nodeId))
+    .join(', ');
+  const moreActive = running.length > 2 ? ' …' : '';
   return {
     headline:
       nodes.length === 0
         ? 'Starting workflow…'
-        : `Workflow · ${done} done · ${running.length} active${failed === 0 ? '' : ` · ${failed} failed`}`,
+        : `Workflow · ${done} done · ${running.length} active${failedSuffix}`,
     note:
       running.length === 0
         ? 'Waiting for the next durable update.'
-        : clipLine(
-            `Active: ${running
-              .slice(0, 2)
-              .map((node) => flowText(node.nodeId))
-              .join(', ')}${running.length > 2 ? ' …' : ''}`,
-            48,
-          ),
+        : clipLine(`Active: ${activeNames}${moreActive}`, 48),
   };
 }
 

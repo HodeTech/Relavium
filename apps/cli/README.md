@@ -137,7 +137,8 @@ placeholder; archived model context and exports retain their canonical content.
 | `relavium provider add <id>`     | Register a provider.                                        |
 | `relavium provider set-key <id>` | Store a key in the OS keychain (read from **stdin**).       |
 | `relavium provider remove-key <id>` | Delete a key from the keychain.                          |
-| `relavium provider test <id>`    | Verify a key with a minimal live request.                  |
+| `relavium provider test <id>`    | Built-in IDs can incur charges, even at a custom URL. Separate imported IDs check a listing. |
+| `relavium provider checks`       | Read local check history, including unresolved requests. |
 
 The global flags `--json`, `--cwd`, `--config`, `--no-color`, `--verbose` (`-v`), and `--quiet` (`-q`)
 apply throughout. Run `relavium --help` or `relavium <command> --help` for the full surface.

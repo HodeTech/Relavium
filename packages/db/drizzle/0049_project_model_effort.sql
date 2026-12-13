@@ -1,0 +1,1 @@
+ALTER TABLE `project_chat_model_defaults` ADD `reasoning_effort` text;

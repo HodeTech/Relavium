@@ -16,6 +16,7 @@ import { createInMemoryHost } from '@relavium/core';
 import type { LlmProvider } from '@relavium/llm';
 import { expect, it, vi } from 'vitest';
 import { buildEngine } from '../engine/build-engine.js';
+import { offlineResolution } from '../chat/test-support.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 
 import { REPORT, REPORT_WORKFLOW } from './report-fixture.test-support.js';
@@ -119,7 +120,7 @@ it.each([false, true])(
       host: createInMemoryHost(
         store === undefined ? {} : { store, runLeases: createRunLeasePort(store) },
       ),
-      providers: { ...resolver, resolveProvider: () => provider, keyFor: () => 'synthetic' },
+      providers: { ...resolver, ...offlineResolution(() => provider), keyFor: () => 'synthetic' },
       ...(marked
         ? {
             checkDispatchAdmission: (_nodeId, config, candidate) => {

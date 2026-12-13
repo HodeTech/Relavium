@@ -33,7 +33,7 @@ catalog:
   '@types/node': ^22
   drizzle-kit: ^0.31.10
   # Runtime
-  zod: ^3.23.0
+  zod: ^3.25.76
   # The engine's YAML loader — pure-JS, confined to @relavium/core (ADR-0035). Decodes an
   # authored `.relavium.yaml` to a plain JS object that the strict WorkflowSchema validates.
   yaml: ^2.9.0

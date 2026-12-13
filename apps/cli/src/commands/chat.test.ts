@@ -1,3 +1,4 @@
+import { queueDraft } from '../render/tui/queue-host.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { noInstructions } from '../instructions/options.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -311,6 +312,18 @@ describe('chatCommand', () => {
     return { d, out, err, store, sessionId: 'id-0' };
   }
 
+  it('inspects receipts in plain chat without dispatch or combined release', async () => {
+    const { d, err, store, sessionId } = deps(
+      ['/cost --receipts', '/cost --receipts --release', '/exit'],
+      [],
+    );
+    const release = vi.spyOn(store, 'releaseSessionConservativeCommitments');
+    await chatCommand({ agent: undefined }, d);
+    expect(err()).toContain('No open USD receipts');
+    expect(err()).toContain('Nothing was released');
+    expect(release).not.toHaveBeenCalled();
+    expect(store.loadMessages(sessionId)).toHaveLength(0);
+  });
   it('runs a one-turn chat, persists the exchange, and exits 4 on /exit', async () => {
     const { d, store, sessionId } = deps(['hello', '/exit'], [textTurn('hi there')]);
     const code = await chatCommand({ agent: undefined }, d);
@@ -544,7 +557,16 @@ describe('chatCommand', () => {
       if (deepseekRow === undefined) throw new Error('Missing DeepSeek fixture');
       const store = createSessionStore(file.db);
       const openSessionStore = () => ({ store, db: file.db, close: () => undefined });
-      const providers = scriptedResolver([textTurn('first'), textTurn('next')], 'deepseek');
+      // Explicit compatibility for an unbound historical ID. Never infer this provider.
+      const providers = {
+        ...scriptedResolver([textTurn('first'), textTurn('next')], 'deepseek'),
+        availability: () =>
+          ({
+            status: 'usable',
+            source: { kind: 'standard-env', name: 'DEEPSEEK_API_KEY' },
+            keychainHealth: 'available',
+          }) as const,
+      };
       const { d, out, sessionId } = deps([], [], { openSessionStore, providers });
       const global = { ...d.global, json: true };
       expect(
@@ -616,30 +638,99 @@ describe('chatCommand', () => {
     expect(out()).toBe('');
   });
 
-  it('admits known offline model flags for a first run and rejects unknown flags before key lookup', async () => {
-    const resolveKeys = vi.fn(() => ({}));
-    const { d, store, sessionId } = deps([], [textTurn('ready')], { resolveKeys });
-    await expect(
-      chatCommand({ agent: undefined, model: 'not-in-catalog', print: 'hello' }, d),
-    ).rejects.toThrow('no model matches this selection');
-    expect(resolveKeys).not.toHaveBeenCalled();
-    expect(store.loadFull(sessionId)).toBeUndefined();
-    expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
-    expect(
-      await chatCommand(
-        {
-          agent: undefined,
-          model: 'CLAUDE-SONNET-4-6',
-          provider: 'anthropic',
-          print: 'hello',
-          noInstructions: true,
-        },
-        d,
-      ),
-    ).toBe(EXIT_CODES.success);
-    expect(resolveKeys).toHaveBeenCalledOnce();
-    expect(store.loadFull(sessionId)?.session.status).toBe('ended');
-  });
+  it.each([
+    { model: 'CLAUDE-SONNET-4-6', provider: 'anthropic' as const },
+    { model: 'anthropic/claude-sonnet-4-6' },
+  ])(
+    'admits a known offline model $model and refuses unknown entries before key lookup',
+    async (selection) => {
+      const resolveKeys = vi.fn(() => ({}));
+      const { d, store, sessionId } = deps([], [textTurn('ready')], { resolveKeys });
+      await expect(
+        chatCommand({ agent: undefined, model: 'not-in-catalog', print: 'hello' }, d),
+      ).rejects.toThrow('no model matches this selection');
+      expect(resolveKeys).not.toHaveBeenCalled();
+      expect(store.loadFull(sessionId)).toBeUndefined();
+      expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
+      expect(
+        await chatCommand(
+          {
+            agent: undefined,
+            ...selection,
+            print: 'hello',
+            noInstructions: true,
+          },
+          d,
+        ),
+      ).toBe(EXIT_CODES.success);
+      expect(resolveKeys).toHaveBeenCalledOnce();
+      expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+    },
+  );
+
+  it.each(['authored fallback', 'configured provider', 'retained default'] as const)(
+    'refuses a disconnected %s before automatic interactive setup',
+    async (source) => {
+      const agent =
+        source === 'authored fallback' ? join(cwd, 'inactive-fallback.agent.yaml') : undefined;
+      if (agent === undefined) {
+        const configDir = join(home, '.relavium');
+        mkdirSync(configDir, { recursive: true });
+        const provider =
+          source === 'configured provider' ? 'default_provider = "example-relay"\n' : '';
+        writeFileSync(
+          join(configDir, 'config.toml'),
+          `[preferences]\n${provider}default_model = "example/Exact-Model"\n`,
+        );
+        if (source === 'retained default') {
+          const history = createClient(join(configDir, 'history.db'));
+          try {
+            runMigrations(history.db);
+            const storeDeps = { uuid: randomUUID, now: Date.now };
+            const registered = createProviderStore(history.db, storeDeps).upsert({
+              name: 'example-relay',
+              displayName: 'Fixture relay',
+              baseUrl: 'https://example.com/v1',
+            });
+            createModelCatalogStore(history.db, storeDeps).replaceProviderModels(
+              registered.id,
+              [{ modelId: 'example/Exact-Model', displayName: 'Fixture model' }],
+              1,
+            );
+          } finally {
+            history.sqlite.close();
+          }
+        }
+      } else {
+        writeFileSync(
+          agent,
+          MCP_AGENT_YAML +
+            '\nfallback_chain: [{ provider: example-relay, model: example/Exact-Model, max_attempts: 1 }]\n',
+        );
+      }
+      const hasKey = vi.fn(() => true);
+      const prepareInteractiveSetup = vi.fn(() =>
+        Promise.resolve({ status: 'ready' as const, changed: false }),
+      );
+      const { d, store, sessionId } = deps([], [], {
+        providers: { ...scriptedResolver([textTurn('unused')]), hasKey },
+        resolveKeys: () => ({ prepareInteractiveSetup }),
+      });
+      await expect(
+        chatCommand(
+          { agent },
+          { ...d, ...INERT_HOIST, io: { ...d.io, stdinIsTty: true, stdoutIsTty: true } },
+        ),
+      ).rejects.toThrow(
+        source === 'retained default'
+          ? /The exact model selection is unavailable/u
+          : /'example-relay' has no active connection/u,
+      );
+      expect(prepareInteractiveSetup).not.toHaveBeenCalled();
+      expect(hasKey).not.toHaveBeenCalled();
+      expect(store.loadFull(sessionId)).toBeUndefined();
+    },
+  );
 
   it('refuses authored stdio in print mode before running an MCP consent gate', async () => {
     const agentRef = join(cwd, 'stdio.agent.yaml');
@@ -3545,6 +3636,98 @@ describe('chatCommand', () => {
     expect(full?.session.totalCostMicrocents).toBeGreaterThan(0); // both turns' cost accrued (carried, not reset)
   });
 
+  it.each(['teardown', 'build'])(
+    'refuses a changed account during standalone /models %s',
+    async (phase) => {
+      const { d, err, store } = deps([], [textTurn('hello')]);
+      const io = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
+      let current = true;
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        await ctx.processLine('hello');
+        ctx.onReseat?.({
+          modelId: 'claude-opus-4-8',
+          provider: 'anthropic',
+          connectionCurrent: () => current,
+        });
+        if (phase === 'teardown') current = false;
+        return { kind: ctx.stopReason() };
+      };
+      const buildResumedSession = vi.fn<typeof buildResumedChatSession>(async (options) => {
+        const built = await buildResumedChatSession(options);
+        current = false;
+        return built;
+      });
+      await chatCommand(
+        { agent: undefined },
+        { ...d, ...INERT_HOIST, io, drive, buildResumedSession },
+      );
+      expect(buildResumedSession).toHaveBeenCalledTimes(phase === 'build' ? 1 : 0);
+      expect(err()).toContain('The selected connection changed');
+      expect(err()).toContain('relavium chat resume id-0');
+      expect(store.loadFull('id-0')?.session.agentSnapshot?.model).not.toBe('claude-opus-4-8');
+    },
+  );
+
+  it.each(['build', 'publication'])(
+    'returns paused drafts and file references to the saved model on %s failure',
+    async (failure) => {
+      const { d, store, sessionId } = deps([], [textTurn('hello')]);
+      const attachment = {
+        kind: 'file' as const,
+        path: 'report.txt',
+        content: 'private draft',
+        sizeBytes: 13,
+        canonicalTouch: join(cwd, 'report.txt'),
+      };
+      let rounds = 0;
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        if (rounds++ === 0) {
+          await ctx.processLine('first');
+          expect(queueDraft(ctx.store, 'review @report.txt', [attachment], true)).toBe(true);
+          ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+          return { kind: ctx.stopReason() };
+        }
+        expect(ctx.store.getSnapshot().queue).toMatchObject({
+          paused: true,
+          items: [
+            {
+              text: 'review @report.txt',
+              attachments: [{ path: 'report.txt', canonicalTouch: attachment.canonicalTouch }],
+            },
+          ],
+        });
+        expect(ctx.intro).toContain('Model switch failed');
+        return { kind: 'exit' };
+      };
+      const result = await chatCommand(
+        { agent: undefined },
+        {
+          ...d,
+          ...INERT_HOIST,
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          drive,
+          buildResumedSession: async (options) => {
+            if (options.reseated) {
+              if (failure === 'build') throw new Error('cannot build');
+              vi.spyOn(store, 'updateSession').mockImplementationOnce(() => {
+                throw new Error('cannot publish');
+              });
+            }
+            return buildResumedChatSession(options);
+          },
+        },
+      );
+      expect(result).toBe(EXIT_CODES.chatEnded);
+      expect(rounds).toBe(2);
+      expect(store.loadFull(sessionId)?.session.agentSnapshot?.model).toBe('claude-haiku-5-5');
+      expect(store.loadMessages(sessionId)).toHaveLength(2);
+    },
+  );
+
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
     const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
@@ -4241,6 +4424,61 @@ describe('chatResumeCommand (2.N)', () => {
       err,
     };
   }
+
+  it('restores a disconnected chat with an interactive repair before any new provider checks', async () => {
+    const store = createSessionStore(client.db);
+    expect(
+      await chatCommand(
+        { agent: undefined },
+        freshDeps(['hello', '/exit'], [textTurn('saved reply')], store),
+      ),
+    ).toBe(EXIT_CODES.chatEnded);
+    const before = store.loadFull('id-0');
+    if (before?.session.agentSnapshot === undefined) throw new Error('Missing saved agent.');
+    client.sqlite.prepare('UPDATE agent_sessions SET agent_snapshot = ? WHERE id = ?').run(
+      JSON.stringify({
+        ...before.session.agentSnapshot,
+        fallback_chain: [
+          { provider: 'example-relay', model: 'example/Exact-Model', max_attempts: 1 },
+        ],
+      }),
+      'id-0',
+    );
+    const { d, err } = resumeDeps([], [], store);
+    const hasKey = vi.fn(() => true);
+    const keyFor = vi.fn(() => 'local-fixture');
+    const prepareInteractiveSetup = vi.fn(() =>
+      Promise.resolve({ status: 'ready' as const, changed: false }),
+    );
+    const drive: ChatDriver = async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      const notices = () =>
+        ctx.store.getSnapshot().state.transcript.filter((entry) => entry.role === 'notice');
+      expect(notices().some((entry) => entry.text.includes('This chat'))).toBe(true);
+      await ctx.processLine('a blocked retry');
+      expect(notices().some((entry) => entry.text.includes('Open /models'))).toBe(true);
+      return { kind: 'exit' };
+    };
+    expect(
+      await chatResumeCommand(
+        { sessionId: 'id-0' },
+        {
+          ...d,
+          ...INERT_HOIST,
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          providers: { ...scriptedResolver([]), hasKey, keyFor },
+          resolveKeys: () => ({ prepareInteractiveSetup }),
+          drive,
+        },
+      ),
+    ).toBe(EXIT_CODES.chatEnded);
+    expect(prepareInteractiveSetup).not.toHaveBeenCalled();
+    expect(hasKey).not.toHaveBeenCalled();
+    expect(keyFor).not.toHaveBeenCalled();
+    expect(err()).not.toContain('This chat');
+    expect(store.loadFull('id-0')?.messages).toEqual(before.messages);
+  });
 
   it.each([false, true])(
     'discloses and sweeps only after the resumed driver activates (interactive=%s)',
@@ -5032,6 +5270,20 @@ describe('makePlainPrinter', () => {
     expect(out()).toBe('');
   });
 
+  it('warns plain readers before a retry when delivery is uncertain', () => {
+    const { io, err, out } = captureIo();
+    makePlainPrinter(io)({
+      type: 'session:turn_completed',
+      ...STAMP,
+      stopReason: 'error',
+      deliveryUncertain: true,
+      tokensUsed: { input: 0, output: 0 },
+      error: { code: 'provider_unavailable', message: 'private', retryable: true },
+    });
+    expect(err()).toContain('Check provider usage');
+    expect(out()).not.toContain('retry');
+    expect(out()).not.toContain('private');
+  });
   it('emits a bare newline on a successful turn completion', () => {
     const { io, out } = captureIo();
     makePlainPrinter(io)({

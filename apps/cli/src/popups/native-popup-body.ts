@@ -37,7 +37,7 @@ import {
 import { nativeLeave, type NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { glyph } from '../render/tui/glyphs.js';
-import { clipLine, type SheetLine } from '../render/tui/sheet-frame.js';
+import { clipLine, titleRule, type SheetLine } from '../render/tui/sheet-frame.js';
 import { displayWidth, fitColumns } from '../render/tui/viewport.js';
 import { fittedLegendItems, popupNoticeLegend, popupText, wrapRows } from './frame-model.js';
 import type { PopupBoxGeometry, PopupPlacement } from './geometry.js';
@@ -101,6 +101,7 @@ export const NATIVE_PICKER_NONE_HERE = keyHint([
 
 /** What the picker's page says when it has no row: {@link NATIVE_PICKER_NONE_HERE} in this directory with nothing typed, else {@link NATIVE_PICKER_EMPTY}. */
 export function pickerEmptyText(snapshot: NativePromptSnapshot): string {
+  if (snapshot.picker?.purpose === 'choose') return 'No matches';
   const here = snapshot.picker?.allDirectories !== true && snapshot.display === '';
   return here ? NATIVE_PICKER_NONE_HERE : NATIVE_PICKER_EMPTY;
 }
@@ -187,12 +188,15 @@ function selectOptionRows(
   const selected = index === snapshot.selected;
   const hint = option.hint === undefined ? '' : `  ${popupText(option.hint)}`;
   const marker = selected ? glyph('selection') : ' ';
-  return wrapRows(`${popupText(option.label)}${hint}`, Math.max(1, width - OPTION_HANG)).map(
+  const rows = wrapRows(`${popupText(option.label)}${hint}`, Math.max(1, width - OPTION_HANG)).map(
     (row, at): SheetLine => ({
       kind: selected ? 'selected' : 'row',
       text: `${at === 0 ? marker : ' '} ${row}`,
     }),
   );
+  return option.section === undefined
+    ? rows
+    : [titleRule(popupText(option.section), width), ...rows];
 }
 
 /** One row of the picker as its rows: the marker and the label (wrapped, hanging), then its hint dim on rows of its own, as the card draws it. */
@@ -285,14 +289,29 @@ function listLayout(
   options: readonly (readonly SheetLine[])[],
   selected: number,
   budget: number,
+  sectionContinuation?: readonly (readonly SheetLine[])[],
 ): { readonly lines: readonly SheetLine[]; readonly page: number | undefined } | undefined {
   const heights = options.map((rows) => rows.length);
   if (budget < listNeed(heights)) return undefined;
-  const window = nativeOptionWindow(heights, selected, budget);
-  if (window === undefined) return undefined;
+  const original = nativeOptionWindow(heights, selected, budget);
+  if (original === undefined) return undefined;
+  let window = original;
+  let heading: readonly SheetLine[] = [];
+  const continuation = sectionContinuation?.[original.start];
+  if (continuation !== undefined && continuation.length > 0) {
+    const narrower = nativeOptionWindow(heights, selected, budget - continuation.length);
+    if (narrower !== undefined) {
+      const nextHeading = sectionContinuation?.[narrower.start] ?? [];
+      if (nextHeading.length <= continuation.length) {
+        window = narrower;
+        heading = nextHeading;
+      }
+    }
+  }
   const lines: SheetLine[] = [];
   if (window.start > 0)
     lines.push({ kind: 'marker', text: `  ${glyph('moreAbove')} ${String(window.start)} more` });
+  lines.push(...heading);
   for (let index = window.start; index < window.end; index += 1)
     lines.push(...(options[index] ?? []));
   if (window.end < options.length)
@@ -321,7 +340,24 @@ function selectLayout(
   const below = errorRows(snapshot, width);
   const options = snapshot.options.map((_, index) => selectOptionRows(snapshot, index, width));
   const budget = Math.min(geometry.listRows, geometry.bodyRows - above.length - below.length);
-  const list = listLayout(options, snapshot.selected, budget);
+  const hasSections = snapshot.options.some(({ section }) => section !== undefined);
+  let heading: readonly SheetLine[] = [];
+  const sectionContinuation = hasSections
+    ? snapshot.options.map(({ section }) => {
+        if (section === undefined) return heading;
+        heading = [titleRule(popupText(section), width)];
+        return [];
+      })
+    : undefined;
+  const list =
+    listLayout(options, snapshot.selected, budget, sectionContinuation) ??
+    (hasSections
+      ? listLayout(
+          options.map((rows) => rows.filter(({ kind }) => kind !== 'rule')),
+          snapshot.selected,
+          budget,
+        )
+      : undefined);
   if (list === undefined) return OFF_PAGE;
   return { lines: [...above, ...list.lines, ...below], fits: true, page: list.page };
 }
@@ -389,7 +425,14 @@ function pickerFilterRow(snapshot: NativePromptSnapshot, width: number): string 
 
 /** What the picker's page says instead of rows: loading, a failed read, or no row. */
 function pickerStateRows(snapshot: NativePromptSnapshot, width: number): SheetLine[] {
-  if (snapshot.picker?.loading === true) return [{ kind: 'message', text: NATIVE_PICKER_LOADING }];
+  if (snapshot.picker?.loading === true) {
+    return [
+      {
+        kind: 'message',
+        text: snapshot.picker.purpose === 'choose' ? 'Loading options…' : NATIVE_PICKER_LOADING,
+      },
+    ];
+  }
   if (snapshot.error !== '') return errorRows(snapshot, width);
   if (snapshot.options.length === 0) return [{ kind: 'text', text: pickerEmptyText(snapshot) }];
   return [];
@@ -401,10 +444,11 @@ function pickerLayout(
   geometry: NativeBodyGeometry,
 ): NativeBodyLayout {
   const width = geometry.innerWidth;
+  const page = `Page ${String(snapshot.picker?.page ?? 1)}`;
   const scope = snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory';
   const head: SheetLine[] = [
     ...wrapped('message', popupText(snapshot.message), width),
-    { kind: 'text', text: `${scope} · Page ${String(snapshot.picker?.page ?? 1)}` },
+    { kind: 'text', text: snapshot.picker?.purpose === 'choose' ? page : `${scope} · ${page}` },
     { kind: 'row', text: pickerFilterRow(snapshot, width) },
     ...pickerStateRows(snapshot, width),
   ];
@@ -509,10 +553,10 @@ export function pinnedBodyRows(naturalRows: number, pin: NativePopupPin | undefi
 export function pinnedTop(
   geometry: PopupBoxGeometry,
   pin: NativePopupPin | undefined,
-  terminalRows: number,
+  availableRows: number,
 ): number {
   if (pin === undefined || geometry.placement !== 'overlay') return geometry.top;
-  return pin.top + geometry.height <= terminalRows ? pin.top : geometry.top;
+  return pin.top + geometry.height <= availableRows ? pin.top : geometry.top;
 }
 
 /**
@@ -560,16 +604,16 @@ export function pickerLegendParts(snapshot: NativePromptSnapshot): {
   readonly exit: LegendExit;
 } {
   const { before, exit } = nativeLeave(snapshot.escape === 'back');
+  const choose = snapshot.picker?.purpose === 'choose';
   const resume: readonly LegendItem[] = pickerCanResume(snapshot)
-    ? [{ keys: 'Enter', verb: 'resume' }]
+    ? [{ keys: 'Enter', verb: choose ? 'choose' : 'resume' }]
     : [];
   if (snapshot.error === '')
     return {
       items: [
         { keys: '↑/↓', verb: 'select' },
         ...resume,
-        scopeKey(snapshot),
-        { keys: 'PgUp/PgDn', verb: 'page' },
+        ...(choose ? [] : [scopeKey(snapshot), { keys: 'PgUp/PgDn', verb: 'page' }]),
         ...before,
       ],
       exit,

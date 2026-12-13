@@ -763,13 +763,21 @@ describe('Gemini adapter — request building (buildGeminiRequest)', () => {
     expect(
       buildGeminiRequest({ ...req, reasoningEffort: 'high' }).config['thinkingConfig'],
     ).toEqual({ thinkingLevel: 'HIGH', includeThoughts: true });
-    // Gemini's ladder stops at HIGH — `max` coarsens onto it, honestly.
+    // This model's highest documented level is HIGH.
     expect(buildGeminiRequest({ ...req, reasoningEffort: 'max' }).config['thinkingConfig']).toEqual(
       {
         thinkingLevel: 'HIGH',
         includeThoughts: true,
       },
     );
+  });
+
+  it('uses XHIGH for Max when the exact Gemini model documents it', () => {
+    for (const model of ['gemini-4-neon', 'gemini-4-hydrogen']) {
+      expect(
+        buildGeminiRequest({ ...REQ, model, reasoningEffort: 'max' }).config['thinkingConfig'],
+      ).toEqual({ thinkingLevel: 'XHIGH', includeThoughts: true });
+    }
   });
 
   it('gemini-2.5-pro CANNOT be turned off — the field is WITHHELD, never downgraded to MINIMAL', () => {
@@ -1316,26 +1324,26 @@ describe('Gemini adapter — generateMedia (Imagen, sync, 1.AH A2)', () => {
     });
   });
 
-  it('maps a no-image response to a typed bad_request LlmProviderError', async () => {
+  it('maps a no-image response to a typed outcome_unknown LlmProviderError', async () => {
     const transport = fakeImageTransport({ generatedImages: [] });
     await expect(genMedia(createGeminiAdapter({ transport }), IMG_REQ, 'k')).rejects.toMatchObject({
-      llmError: { kind: 'bad_request' },
+      llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
     });
   });
 
-  it('maps an entirely-absent generatedImages field to bad_request (optional-chain short-circuit)', async () => {
+  it('maps an entirely-absent generatedImages field to outcome_unknown (optional-chain short-circuit)', async () => {
     const transport = fakeImageTransport({});
     await expect(genMedia(createGeminiAdapter({ transport }), IMG_REQ, 'k')).rejects.toMatchObject({
-      llmError: { kind: 'bad_request' },
+      llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
     });
   });
 
-  it('does NOT mistake a present-but-empty raiFilteredReason for content_filter (→ bad_request)', async () => {
+  it('does NOT mistake a present-but-empty raiFilteredReason for content_filter (→ outcome_unknown)', async () => {
     // The content_filter guard requires a NON-empty reason; an empty one is a contract violation, not a
-    // safety block, so it must fall through to the generic no-data bad_request.
+    // safety block, so it must fall through to the generic no-data outcome_unknown.
     const transport = fakeImageTransport({ generatedImages: [{ raiFilteredReason: '' }] });
     await expect(genMedia(createGeminiAdapter({ transport }), IMG_REQ, 'k')).rejects.toMatchObject({
-      llmError: { kind: 'bad_request' },
+      llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
     });
   });
 
@@ -1423,12 +1431,12 @@ describe('Gemini adapter — generateMedia/pollMediaJob (Veo video, async LRO, 1
     expect(transport.lastVideoRequest?.config['durationSeconds']).toBeUndefined();
   });
 
-  it('generateMedia (video) maps a missing operation name to a typed bad_request', async () => {
+  it('generateMedia (video) maps a missing operation name to a typed outcome_unknown', async () => {
     const transport = fakeVideoTransport({ operation: { name: '' } });
     await expect(
       genMedia(createGeminiAdapter({ transport }), VIDEO_REQ, 'k'),
     ).rejects.toMatchObject({
-      llmError: { kind: 'bad_request' },
+      llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
     });
   });
 

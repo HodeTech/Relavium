@@ -3,8 +3,11 @@ import type { AbortSignalLike } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import type { AbortControllerLike } from './attempt-deadline.js';
+import { createOpenAiAdapter } from './adapters/openai.js';
 import { CostTracker } from './cost-tracker.js';
+import { ModelInteraction, requestInteraction } from './interaction.js';
 import type { ModelPricing } from './pricing.js';
+import { bindReviewedEfforts } from './reasoning-wire.js';
 import {
   FallbackChain,
   stripReasoningParts,
@@ -91,6 +94,36 @@ function makeProvider(opts: {
 function entry(fake: FakeProvider, model: string, maxAttempts = 1): FallbackPlanEntry {
   return { provider: fake.provider, model, maxAttempts };
 }
+
+describe('request admission at provider dispatch', () => {
+  it('refuses an unchanged prepared request after tools are withdrawn while its key resolves', async () => {
+    const fake = makeProvider({ id: 'openai', generate: resolves('fixture') });
+    let accepted = true;
+    const attempts: AttemptRecord[] = [];
+    const chain = new FallbackChain([entry(fake, 'gpt-4o')], {
+      keyFor: async () => {
+        await Promise.resolve();
+        accepted = false;
+        return 'fixture';
+      },
+      sleep: () => Promise.resolve(),
+      admitRequest: (request) => request.tools === undefined || accepted,
+      onAttempt: (record) => attempts.push(record),
+    });
+    await expect(
+      chain.generate({
+        model: 'gpt-4o',
+        messages: [],
+        tools: [
+          { name: 'mcp_fixture_echo', description: 'Fixture', parameters: { type: 'object' } },
+        ],
+      }),
+    ).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
+    expect(fake.calls).toHaveLength(0);
+    expect(attempts).toEqual([expect.objectContaining({ providerInvoked: false })]);
+    expect(attempts[0]).not.toHaveProperty('usage');
+  });
+});
 
 const USAGE: Usage = { inputTokens: 1000, outputTokens: 500 };
 
@@ -647,6 +680,61 @@ describe('FallbackChain — ADR-0030 strip-on-failover', () => {
     expect(second.find((p) => p.type === 'tool_call')).toMatchObject({ signature: 'g' });
   });
 
+  it('skips a known incompatible wire before key lookup and admits only the authorized fallback', async () => {
+    const keys: ProviderId[] = [];
+    const { options, trace } = makeOptions({
+      keyFor: (id) => {
+        keys.push(id);
+        return 'fixture';
+      },
+    });
+    const primary: FallbackPlanEntry = {
+      provider: createOpenAiAdapter({ fetch: () => Promise.reject(new Error('unexpected send')) }),
+      model: 'gpt-6.1-terra',
+      maxAttempts: 1,
+    };
+    const req: LlmRequest = {
+      ...userReq,
+      tools: [{ name: 'read_file', parameters: { type: 'object' } }],
+    };
+    await expect(new FallbackChain([primary], options).generate(req)).rejects.toMatchObject({
+      llmError: { kind: 'bad_request', code: 'tools_require_responses', retryable: false },
+    });
+    expect(keys).toEqual([]);
+    const backup = makeProvider({ id: 'anthropic', generate: resolves('ok') });
+    const result = await new FallbackChain(
+      [primary, entry(backup, 'claude-opus-4-8')],
+      options,
+    ).generate(req);
+    expect(result.content).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(keys).toEqual(['anthropic']);
+    expect(trace.filter((r) => r.outcome === 'skipped')).toHaveLength(2);
+    const native = {
+      ...userReq,
+      providerOptions: {
+        tools: [
+          { type: 'function', function: { name: 'read_file', parameters: { type: 'object' } } },
+        ],
+      },
+    };
+    await expect(new FallbackChain([primary], options).generate(native)).rejects.toMatchObject({
+      llmError: { code: 'tools_require_responses' },
+    });
+    const incapable = entry(
+      makeProvider({ id: 'anthropic', supports: { tools: false }, generate: resolves('unused') }),
+      'claude-opus-4-8',
+    );
+    for (const entries of [
+      [primary, incapable],
+      [incapable, primary],
+    ]) {
+      await expect(new FallbackChain(entries, options).generate(req)).rejects.toThrow(
+        /'tools' capability not supported/,
+      );
+    }
+    expect(keys).toEqual(['anthropic']);
+  });
+
   it('skips a MODEL the catalog says rejects tools, for free, even on a tool-capable provider (CR-51)', async () => {
     // The whole point of `CR-51`. The provider flags say Gemini does tools — and it does; the live-translate
     // model does not, which is a fact only the per-model catalog carries. (`gpt-3.5-turbo` was the example until
@@ -858,6 +946,22 @@ describe('withEntryModel (ADR-0066 §4 — per-fallback-entry reasoning gate)', 
     expect('reasoningEffort' in withEntryModel(req, 'some-custom-endpoint-model')).toBe(false);
   });
 
+  it('qualifies a colliding model id independently for each reviewed adapter', () => {
+    const model = 'gpt-5.5';
+    const request: LlmRequest = {
+      model,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      reasoningEffort: 'high',
+    };
+    const primary = bindReviewedEfforts(makeProvider({ id: 'openai' }).provider, model, {
+      high: 'high',
+    });
+    const otherRoute = bindReviewedEfforts(makeProvider({ id: 'openai' }).provider, model, {});
+    expect(withEntryModel(request, model, primary).reasoningEffort).toBe('high');
+    expect(withEntryModel(request, model, otherRoute).reasoningEffort).toBeUndefined();
+    expect(withEntryModel(request, 'gpt-5.4-pro', primary).reasoningEffort).toBeUndefined();
+  });
+
   it('KEEPS a tier the fallback model DOES accept', () => {
     const req: LlmRequest = {
       model: 'gpt-5.5',
@@ -1008,6 +1112,85 @@ describe('FallbackChain.generate — auth handling', () => {
 // --- backoff + rate-limit cooldown -----------------------------------------------------------
 
 describe('FallbackChain — backoff and cooldown', () => {
+  for (const path of ['generate', 'stream'] as const)
+    it.each([2, 2000])(
+      `keeps a pinned ${path} tool round on the fallback after %i ms`,
+      async (elapsed) => {
+        let clock = 0;
+        const interaction = new ModelInteraction();
+        const { options, trace } = makeOptions({ interaction, now: () => clock, cooldownMs: 1000 });
+        const primary = makeProvider({
+          id: 'anthropic',
+          generate: rejects('anthropic', 'rate_limit'),
+          stream: () => streamFrom([errChunk('anthropic', 'rate_limit')]),
+        });
+        const tool = {
+          type: 'tool_call' as const,
+          id: 'c',
+          name: 'echo',
+          args: {},
+          signature: 'issued',
+        };
+        const fallback = makeProvider({
+          id: 'openai',
+          generate: (request, _key, call) => {
+            if (call === 1) requestInteraction(request)?.pin();
+            return Promise.resolve(
+              call === 1
+                ? { ...result(''), content: [tool], stopReason: 'tool_use' }
+                : result('done'),
+            );
+          },
+          stream: (request, _key, call) => {
+            if (call !== 1) return streamFrom([STOP_CHUNK]);
+            requestInteraction(request)?.pin();
+            return streamFrom([
+              { type: 'tool_call_start', id: tool.id, name: tool.name },
+              { type: 'tool_call_delta', id: tool.id, argsJsonDelta: '{}' },
+              { type: 'tool_call_end', id: tool.id, signature: tool.signature },
+              { type: 'stop', stopReason: 'tool_use', usage: { kind: 'complete', usage: USAGE } },
+            ]);
+          },
+        });
+        const chain = new FallbackChain(
+          [entry(primary, 'claude-opus-4-8'), entry(fallback, 'gpt-5.5')],
+          options,
+        );
+        const send = async (request: LlmRequest) =>
+          path === 'generate'
+            ? chain.generate(request)
+            : (await collect(chain.stream(request))).at(-1);
+        expect(await send(userReq)).toMatchObject({ stopReason: 'tool_use' });
+        const issuer = requestInteraction(reqAt(fallback.calls, 0));
+        expect(issuer?.pinned).toBe(true);
+        clock += elapsed;
+        expect(
+          await send({
+            ...userReq,
+            messages: [
+              ...userReq.messages,
+              { role: 'assistant', content: [tool] },
+              {
+                role: 'tool',
+                content: [{ type: 'tool_result', toolCallId: tool.id, result: 'ok' }],
+              },
+            ],
+          }),
+        ).toMatchObject({ stopReason: 'stop' });
+        expect(trace.map(({ provider, outcome }) => [provider, outcome])).toEqual([
+          ['anthropic', 'failed'],
+          ['openai', 'succeeded'],
+          ['anthropic', 'skipped'],
+          ['openai', 'succeeded'],
+        ]);
+        const second = reqAt(fallback.calls, 1);
+        expect(requestInteraction(second)).toBe(issuer);
+        expect(second.messages[1]?.content).toEqual([tool]);
+        interaction.close();
+        expect(issuer?.active).toBe(false);
+      },
+    );
+
   it('exhausts the entry budget with exponential backoff between attempts, then advances', async () => {
     const primary = makeProvider({ id: 'anthropic', generate: rejects('anthropic', 'overloaded') });
     const fallback = makeProvider({ id: 'openai', generate: resolves('ok') });
@@ -1285,6 +1468,27 @@ describe('FallbackChain — backoff and cooldown', () => {
 
     expect(sleeps).toEqual([100, 200, 250]); // linear 100/200/300 capped at 250
   });
+
+  it.each(['generate', 'stream'] as const)(
+    'clears cooldown after a successful %s retry on the same binding',
+    async (mode) => {
+      const primary = makeProvider({
+        id: 'openai',
+        generate: (_req, _key, call) =>
+          call === 1 ? rejectsWithRetryAfter('openai', 1000)() : resolves('ok')(),
+        stream: (_req, _key, call) =>
+          streamFrom([call === 1 ? errChunk('openai', 'rate_limit') : STOP_CHUNK]),
+      });
+      const { options } = makeOptions({ now: () => 0, cooldownMs: 30000 });
+      const chain = new FallbackChain([entry(primary, 'gpt-4o', 2)], options);
+      for (let round = 0; round < 2; round++) {
+        if (mode === 'generate')
+          await expect(chain.generate(userReq)).resolves.toMatchObject({ stopReason: 'stop' });
+        else expect((await collect(chain.stream(userReq))).at(-1)).toMatchObject({ type: 'stop' });
+      }
+      expect(primary.calls).toHaveLength(3);
+    },
+  );
 
   it('parks a rate-limited provider in cooldown so the next call skips it', async () => {
     let clock = 0;
@@ -2330,6 +2534,26 @@ describe('FallbackChain media egress re-materialization (D7/D8)', () => {
     await chain.generate(handleReq); // a later call on the SAME instance
     expect(resolveCount).toBe(1); // the provider ref was cached + reused (no re-upload)
     expect(sentSource(provider, 1)).toEqual({ kind: 'url', url: 'https://files.openai/abc' });
+  });
+
+  it('requires fresh media for the exact bound account and never reuses an earlier reference after failure', async () => {
+    const fake = makeProvider({ id: 'openai', capabilities: MEDIA_CAPS, generate: resolves('ok') });
+    const seen: (string | undefined)[] = [];
+    const { options } = makeOptions({
+      resolveForEgress: (_handle, _provider, binding) => {
+        seen.push(binding);
+        if (seen.length === 2) return Promise.reject(new Error('expired'));
+        return Promise.resolve({ kind: 'url', url: 'https://files.openai/current' });
+      },
+    });
+    const chain = new FallbackChain(
+      [{ ...entry(fake, 'gpt-x'), provider: { ...fake.provider, attemptBinding: 'account-3' } }],
+      options,
+    );
+    await chain.generate(handleReq);
+    await expect(chain.generate(handleReq)).rejects.toThrow();
+    expect(seen).toEqual(['account-3', 'account-3']);
+    expect(fake.calls).toHaveLength(1);
   });
 
   it('never caches a base64 source (byte-free sidecar) — re-resolves on each call', async () => {

@@ -292,11 +292,11 @@ describe('the line’s failures, and the line that was overtaken', () => {
 });
 
 describe('the deep run counts what it retained, on every path', () => {
-  it('every request goes through the owner’s retained work, once per provider named', async () => {
+  it('the provider call, its work and its late receipt are all retained', async () => {
     const { r, retained, anthropic } = await opened();
     await answerTheLine(r);
     expect(anthropic.requests).toHaveLength(1);
-    expect(retained()).toBe(1);
+    expect(retained()).toBe(3);
     expect(r.words()).toContain('Anthropic key works');
     expect(deepRunInFlight(r.scope)).toBe(false);
   });

@@ -7,6 +7,14 @@ This page owns the data profile and protocol qualification. The seam owns
 the request, chunks and usage contracts. Assert the actual wire request
 and its normalized result in the adapter tests.
 
+The [contract exporter](../../../tools/model-catalog/export-contract.mjs)
+ships the runtime profile resolver and cases for equal upstream IDs on
+different protocols, route collisions, misplaced evidence and prices,
+unknown behavior and withdrawal scope. A valid profile describes the
+wire format. Model controls, price coverage, tools, streaming and the
+consumer must each qualify independently. See
+[activation evidence](../../roadmap/phases/mvp-9/implementation-log.md).
+
 ## Protocols and presets
 
 Operations are relative to the approved API base. Built-in routes retain
@@ -50,7 +58,39 @@ combinations. Requests remain bound to approved routes, protected output
 caps, the host's auth and header ownership, the engine's deadlines and
 usage contract. Portable profiles contain only the specified data.
 
+Chat Completions accepts the `openai`, `deepseek` and `evren` usage
+layouts and the corresponding `openai-effort`, `deepseek-thinking` and
+`evren-thinking` controls. Responses accepts `responses` and
+`openai-effort`. Anthropic Messages and Gemini use their own layouts and
+thinking controls. All protocols accept `omit` for reasoning control.
+The named `deepseek` and `evren` error profiles apply to Chat Completions.
+An exact model override must fit every declared route for that model.
+The profiled DeepSeek path requires a qualified explicit thinking-off
+setting when sending tools. DeepSeek thinking with tools requires native
+reasoning replay across requests and keeps separate qualification.
+An explicit strict OpenAI schema needs closed objects and a complete
+required-property list. The adapter validates these constraints before
+egress and preserves the authored schema. [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/#tool-calls) · [OpenAI strict schemas](https://developers.openai.com/api/docs/guides/function-calling#strict-mode)
+
 ## Streaming and failure
+
+- For a metered Chat route with a positive reservation and no qualified
+  `include_usage` option, the host requests one JSON completion. It checks
+  the receipt before emitting reasoning, text, tool calls and a stop to the
+  stream consumer. An absent receipt never triggers a second send. The
+  [spending rules](provider-and-model-resolution.md#spending-state) govern
+  incomplete evidence. Cache preferences do not establish a cache miss.
+- A Chat `[DONE]` marker or a Responses terminal event ends the wait for
+  network input. Check already buffered frames for conflicts and cancel
+  the reader. The Responses frame limit accommodates escaped terminal
+  text and its envelope. The reviewed host counts every wire byte, including
+  repeated text and event headers. A successful Responses event stream has
+  a 64 MiB limit. Other reviewed provider replies retain the 8 MiB limit.
+  A smaller approved `max_response_bytes` always wins. The adapter accepts
+  up to 4,194,304 text code units subject to those independent wire limits.
+  A failed
+  response may carry final usage for the verified model and response.
+  A mismatched identity cannot establish a charge for the approved model.
 
 - Responses maps text, function-call arguments and item identities from typed
   SSE events. Process one terminal outcome. Use the qualified stateless
@@ -61,7 +101,23 @@ usage contract. Portable profiles contain only the specified data.
   tool-argument assembly, absolute attempt deadline and idle bound.
   Validate cumulative totals and disjoint cache/reasoning quantities.
   Contradictions and incomplete terminal usage use the existing coverage
-  types. A late frame cannot reopen a settled attempt.
+  types. Conflicting usage from a second terminal receipt for the same
+  response downgrades settlement. An unrelated or malformed trailing event
+  preserves independently confirmed counters. A late frame cannot reopen
+  an attempt.
+- A profiled adapter marks dispatch before entering a fetcher unless a
+  reviewed transport owns the final start check and acknowledgement.
+  Authenticated transports must bind the attached credential before
+  returning the response. Only explicitly keyless transports omit this step.
+- The profiled transport checks the attached credential against decoded
+  response fields before text, reasoning or tool data is published. Text
+  screening keeps a partial match across frames and leaves ordinary
+  deltas progressive. An opaque Responses continuation carries the
+  serialized replay size in its ephemeral handle for request estimation.
+- The native transport refuses authenticated profiled routes while Node HTTP
+  or stream diagnostics are active. Clear those categories from
+  `NODE_DEBUG` and restart the command. The transport checks this before
+  resolving an address or reading a credential.
 - Normalize bounded reasons `invalid_key`, `permission_denied`,
   `model_unavailable`, `feature_unsupported`, `terms_required`,
   `quota_exhausted`, `rate_limited`, `overloaded`, `network`,
@@ -70,6 +126,10 @@ usage contract. Portable profiles contain only the specified data.
   Definitive auth, quota, terms and validation failures return a repair.
   An unconfirmed potentially billed outcome prevents automatic repeat
   or fallback. A successful probe cannot change production retries.
+  A portable HTTP 429 carries any bounded retry hint as information while
+  the request's billing outcome stays uncertain. Named profiles distinguish
+  observed account balance and credits refusals. Account terms and request
+  status need independently qualified protocol evidence.
 
 ## Discovery and provider qualification
 
@@ -81,7 +141,7 @@ separate. Capabilities, account availability and rate authority stay distinct.
 [Anthropic models API](https://platform.claude.com/docs/en/api/models/list) ·
 [Gemini models API](https://aistudio.google.com/api-reference/models)
 
-### Evren qualification
+### EVREN qualification
 
 Use this profile as an acceptance case for native credits, account-scoped
 discovery and ambiguous outcomes. The public API schema observed on
@@ -93,10 +153,19 @@ shape. An admitted, authorized account supplies conformance evidence.
 |---|---|
 | `GET /models` | Check the approved API-key header and dated task, capability and limit fields using an authorized restricted account. Route only qualified chat entries into the picker. Keep source and returned model identities distinct from the operator's alias. |
 | `POST /chat/completions` | Verify `max_tokens`, a bounded SSE stream with keepalives, qualified usage and the observed reasoning fields. Gate any optional parameter against the individual model profile. The output budget includes reasoning when the provider counts it against the bound. |
-| `GET /quota` and native rates | Verify account scope, available credits, reset evidence, provider currency scale and meter semantics. A default or alias whose routed model cannot be bounded across eligible pricing and features remains unavailable to strict runs. Preserve gateway-provided routing attribution as observation. |
+| `GET /v1/quota` | The CLI supports an explicit account-usage refresh over the approved public HTTPS EVREN route with a current OS keychain binding. Read `remaining_cr` as a decimal string in CR, `daily_remaining_tokens` as a nonnegative integer and `daily_reset_at` as a provider timestamp, displayed in UTC. The daily allowance is shared by the account’s API keys. Missing or invalid fields stay unknown. The request uses the provider transport with a four-second deadline and 32 KiB response ceiling, subject to any tighter approved route limits. |
 | `GET /terms/status` and a terms-required outcome | Check published terms, access requirements and claims for that account before activation. Show the provider-owned terms action. Accepting terms stays with the user. An imported profile cannot automate this action. |
 | `GET /requests/{request_id}` and `execution_unknown` | Test mapping a possibly billed outcome using fixtures first. Require authenticated read-only status support over the approved route and an explicit operator request. Record the provider request id under the diagnostic retention policy. Suppress automatic repeat or fallback while settlement remains unknown. |
 | Rate limit, insufficient credit and post-dispatch input reduction | Separate retryable throttling, a quota reset, and an insufficient-credit refusal. Surface a qualified provider signal that input was reduced without logging the input. Where the requested feature or usage cannot be verified, preserve incomplete evidence. |
+
+The `evren` profile uses the [OpenAI Chat Completions token
+layout](llm-provider-seam.md#6-usage) for terminal usage. It has no
+independent credit settlement normalizer.
+An account balance, request usage tokens, or a provisional tariff amount alone
+cannot establish what was collected for that request. With no qualified
+settlement source, Relavium records charge evidence as unverified and does
+not use this profile for a financial cap that requires a qualified tariff and
+settlement basis.
 
 Treat native credits as a separate unit and require positive evidence for any
 free class. Record applicable data-use and retention terms before a public
@@ -122,6 +191,13 @@ No qualified token/request bound means no implicit generation. Per-step
 result is `pass`, `fail`, `unsupported`, `skipped_budget` or `inconclusive`.
 Retain checked time, latency, profile and binding revision and typed
 status class. Use synthetic content and export no raw payload or secrets.
+
+The shell's regular text probe uses one fixed synthetic prompt, an input
+allowance of 256 tokens, no tools and at most 128 output tokens. The
+route's verified context, output and spending limits can narrow that
+allowance. The 30-second probe deadline starts before spending admission.
+Use fixture-owned admission for protocol tests and the live spending
+authority for a real request.
 
 Keep independent adapter golden fixtures and compare baseline built-in
 requests field-for-field. Model evidence, estimation and cancellation

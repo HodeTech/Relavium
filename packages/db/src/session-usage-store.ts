@@ -1,7 +1,12 @@
-import { type AgentSessionRecord, type UsageDisposition } from '@relavium/shared';
+import {
+  type LocalModelSelection,
+  type AgentSessionRecord,
+  type UsageDisposition,
+} from '@relavium/shared';
 import { eq } from 'drizzle-orm';
 
 import type { Db } from './client.js';
+import { publishFreshSelection } from './model-selection-store.js';
 import { agentSessions } from './schema.js';
 import { toAgentSessionRow } from './session-store.js';
 import { SessionUsageError, withSessionUsageWrite } from './session-usage-write.js';
@@ -41,7 +46,10 @@ export interface SessionUsageStore {
    * resume/reseat/import or generic createSession. Throws SessionUsageError on existing ids,
    * historical fields, or nested transactions; ordinary persistence validation/faults propagate.
    */
-  readonly createFreshSession: (seed: FreshSessionSeed) => void;
+  readonly createFreshSession: (
+    seed: FreshSessionSeed,
+    selection?: Extract<LocalModelSelection, { scope: 'session' }>,
+  ) => void;
   /** Read-only, one SQLite snapshot, never an acknowledgement or receipt capability. */
   readonly loadCoverage: (sessionId: string) => SessionUsageSnapshot | undefined;
 }
@@ -64,7 +72,7 @@ export function createSessionUsageStore(db: Db): SessionUsageStore {
     beginInvocation: (input, owner) => beginSessionUsageInvocation(db, input, owner),
     disposition: (receipt, disposition) => disposeSessionUsageInvocation(db, receipt, disposition),
     retire: (receipt) => retireSessionUsageInvocation(db, receipt),
-    createFreshSession: (seed) => {
+    createFreshSession: (seed, selection) => {
       if (Object.keys(seed).some((key) => !FRESH_FIELDS.has(key)))
         throw new SessionUsageError('not_fresh');
       const row = toAgentSessionRow({
@@ -76,24 +84,34 @@ export function createSessionUsageStore(db: Db): SessionUsageStore {
         totalConservativeMicrocents: 0,
         updatedAt: seed.createdAt,
       });
-      withSessionUsageWrite(db, [row.id], (tx) => {
-        // Physical existence includes tombstones: loadSession deliberately hides those rows.
-        if (
-          tx
-            .select({ id: agentSessions.id })
-            .from(agentSessions)
+      withSessionUsageWrite(
+        db,
+        [row.id],
+        (tx) => {
+          // Physical existence includes tombstones: loadSession deliberately hides those rows.
+          if (
+            tx
+              .select({ id: agentSessions.id })
+              .from(agentSessions)
+              .where(eq(agentSessions.id, row.id))
+              .get() !== undefined
+          ) {
+            throw new SessionUsageError('not_fresh');
+          }
+          tx.insert(agentSessions)
+            .values(selection === undefined ? row : { ...row, agentSnapshot: null })
+            .run();
+          // The ONLY clearing write: this transaction just inserted a genuinely new, empty owner.
+          tx.update(agentSessions)
+            .set({ usageUnverified: false })
             .where(eq(agentSessions.id, row.id))
-            .get() !== undefined
-        ) {
-          throw new SessionUsageError('not_fresh');
-        }
-        tx.insert(agentSessions).values(row).run();
-        // The ONLY clearing write: this transaction just inserted a genuinely new, empty owner.
-        tx.update(agentSessions)
-          .set({ usageUnverified: false })
-          .where(eq(agentSessions.id, row.id))
-          .run();
-      });
+            .run();
+        },
+        undefined,
+        selection === undefined
+          ? undefined
+          : (tx) => publishFreshSelection(tx, row.id, row.agentSnapshot, selection),
+      );
     },
     loadCoverage: (sessionId) => db.transaction((tx) => readSessionCoverage(tx, sessionId)),
   };

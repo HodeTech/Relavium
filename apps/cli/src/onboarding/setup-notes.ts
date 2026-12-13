@@ -23,7 +23,9 @@ export const KEY_STEP_NOTE_PREFIX = 'Stored in your OS keychain, never on disk.'
  * What the key step says about the key before it is pasted (ADR-0146 §6, G20): where it is kept and the one place it is sent. `host` is the
  * origin that will receive it, as the provider resolver pinned it (a stored custom endpoint changes it).
  */
-export function keyStepNote(host: string): string {
+export function keyStepNote(host: string, preflight = false, replacing = false): string {
+  if (!preflight)
+    return `${KEY_STEP_NOTE_PREFIX} ${replacing ? 'Replace the key' : 'Save'} for ${host}. No test request or charge.`;
   return `${KEY_STEP_NOTE_PREFIX} Sent only to ${host}, once, to check it.`;
 }
 

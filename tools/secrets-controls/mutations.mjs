@@ -863,7 +863,7 @@ export const mutations = [
     '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
     '',
     ['apps/cli/src/commands/chat.test.ts'],
-    201,
+    212,
     "reports fixed continuity and review notice on stderr after live 'human' /export",
     'W2_EXPORT_LIVE_NOTICE',
     [
@@ -883,7 +883,7 @@ export const mutations = [
     '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
     '        deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);\n',
     ['apps/cli/src/commands/chat.test.ts'],
-    201,
+    212,
     "renders the live export 'success' through the interactive transcript",
     'W2_EXPORT_LIVE_RENDERED_NOTICE',
   ),
@@ -1872,7 +1872,7 @@ export const mutations = [
     '    wiring.startingModes?.read(deps.global.cwd) ??\n',
     '',
     ['apps/cli/src/commands/chat-starting-mode.test.ts'],
-    21,
+    23,
     "revokes configured auto after '/export' observes 'plan', preserving explicit current choice",
     'W2_STARTUP_LIVE_CONFIG_OBSERVATION',
     [
@@ -1893,7 +1893,7 @@ export const mutations = [
       '        }\n',
     '',
     ['apps/cli/src/commands/chat-starting-mode.test.ts', 'apps/cli/src/home/starting-mode.test.ts'],
-    34,
+    37,
     "revokes configured auto after '/doctor' observes 'plan', preserving explicit current choice",
     'W2_STARTUP_LIVE_CONFIG_OBSERVATION',
     [

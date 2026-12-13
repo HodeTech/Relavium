@@ -3,7 +3,7 @@ import {
   LlmProviderError,
   type LlmProvider,
   type LlmRequest,
-  type ProviderId,
+  type BuiltInProviderId,
   type StreamChunk,
 } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,14 +74,18 @@ function requireProvider(provider: LlmProvider | undefined): LlmProvider {
   return provider;
 }
 
-function assertTrustedLegacy(client: DbClient, store: ProviderStore, provider: ProviderId): void {
+function assertTrustedLegacy(
+  client: DbClient,
+  store: ProviderStore,
+  provider: BuiltInProviderId,
+): void {
   expect(store.get(provider)?.defaultHeaders).toEqual(LEGACY_HEADERS);
   expect(store.list()).toHaveLength(1);
   expect(store.list()[0]?.defaultHeaders).toEqual(LEGACY_HEADERS);
   expect(client.db.select().from(llmProviders).get()?.defaultHeaders).toBe(LEGACY_HEADERS_JSON);
 }
 
-function assertEffectiveHeaders(capture: CapturedRequest, provider: ProviderId): void {
+function assertEffectiveHeaders(capture: CapturedRequest, provider: BuiltInProviderId): void {
   const headers = capture.request.headers;
   for (const name of Object.keys(LEGACY_HEADERS)) {
     expect(headers.has(name), 'FS_CAUSAL_PROVIDER_HEADER_WIRE: legacy header name').toBe(false);
@@ -102,7 +106,10 @@ function assertEffectiveHeaders(capture: CapturedRequest, provider: ProviderId):
     expect(headers.has('authorization')).toBe(false);
   } else if (provider === 'gemini') {
     expect(headers.get('x-goog-api-key')).toBe(SYNTHETIC_PROVIDER_KEY);
-    expect(headers.get('x-goog-api-client')).toBeTruthy();
+    if (capture.request.method === 'GET') {
+      expect(capture.request.redirect).toBe('error');
+      expect(headers.has('x-goog-api-client')).toBe(false);
+    } else expect(headers.get('x-goog-api-client')).toBeTruthy();
   } else {
     expect(headers.get('authorization')).toBe(`Bearer ${SYNTHETIC_PROVIDER_KEY}`);
     expect(headers.get('accept')).toBe('application/json');
@@ -182,7 +189,7 @@ async function assertRefusedOperation(
   });
 }
 
-function defaultUrl(provider: ProviderId, operation: Operation, model: string): string {
+function defaultUrl(provider: BuiltInProviderId, operation: Operation, model: string): string {
   switch (provider) {
     case 'openai':
       return `https://api.openai.com/v1/${operation === 'listModels' ? 'models' : 'chat/completions'}`;
@@ -192,12 +199,12 @@ function defaultUrl(provider: ProviderId, operation: Operation, model: string): 
       return `https://api.anthropic.com/v1/${operation === 'listModels' ? 'models' : 'messages'}`;
     case 'gemini':
       return operation === 'listModels'
-        ? 'https://generativelanguage.googleapis.com/v1beta/models'
+        ? 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=500'
         : `https://generativelanguage.googleapis.com/v1beta/models/${model}:${operation === 'stream' ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
   }
 }
 
-function defaultRefusal(provider: ProviderId): Response {
+function defaultRefusal(provider: BuiltInProviderId): Response {
   if (provider === 'anthropic') {
     return Response.json(
       { type: 'error', error: { type: 'invalid_request_error', message: 'offline refusal' } },
@@ -213,7 +220,7 @@ function defaultRefusal(provider: ProviderId): Response {
   return offlineOpenAiRefusal();
 }
 
-describe('legacy provider headers remain dormant through actual host factories and installed SDK HTTP (ADR-0108)', () => {
+describe('legacy provider headers remain dormant through actual host factories and recorded HTTP (ADR-0108)', () => {
   beforeEach(() => {
     isolateSdkEnvironment();
   });
@@ -309,7 +316,7 @@ describe('legacy provider headers remain dormant through actual host factories a
           expect(recorder.captures).toHaveLength(1);
           expect(customTrap.calls()).toBe(0);
           const capture = recorder.captures[0];
-          if (capture === undefined) throw new Error('missing official SDK HTTP capture');
+          if (capture === undefined) throw new Error('missing official HTTP capture');
           assertEffectiveHeaders(capture, provider);
           if (operation === 'listModels') expect(capture.body).toBe('');
           else expect(capture.body).not.toBe('');

@@ -15,7 +15,10 @@ import {
 // wiring) is exercised deterministically — without a real TLS handshake (the default deps keep verification
 // ON, so a self-signed localhost cert cannot be trusted, and a trusted cert cannot be injected). The
 // fakeDeps tests never reach the real openConnection, so the mock is inert for them. (E43-7)
-vi.mock('node:https', () => ({ request: vi.fn() }));
+vi.mock('node:https', async (load) => ({
+  ...(await load<typeof import('node:https')>()),
+  request: vi.fn(),
+}));
 
 const PUBLIC_IP = '203.0.113.10'; // TEST-NET-3 documentation range — not in any SSRF private block
 const PUBLIC_IP_2 = '198.51.100.7'; // TEST-NET-2 — a second public address for redirect targets
@@ -702,7 +705,9 @@ function fakeIncoming(status: number, chunks: readonly Uint8Array[] = []): FakeI
  * in this one helper rather than inline at each call site.
  */
 function stubClientRequest(): ReturnType<typeof httpsRequest> {
-  return { on: vi.fn(), end: vi.fn() } as unknown as ReturnType<typeof httpsRequest>;
+  return { on: vi.fn(), setHeader: vi.fn(), end: vi.fn() } as unknown as ReturnType<
+    typeof httpsRequest
+  >;
 }
 
 /**

@@ -24,10 +24,10 @@
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 
-import type { ModelCatalogEntry, ProviderId } from '@relavium/llm';
+import type { ProviderId } from '@relavium/llm';
 
 import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
-import type { RefreshReport } from '../engine/model-refresh.js';
+import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { PermissionsPort } from '../permissions/chat-permissions.js';
 import type { AutoRisksMember } from '../chat/auto-risks-text.js';
 import type { Surface } from '../render/surface.js';
@@ -133,6 +133,9 @@ export type ModeSettingsPort = ChatModeMember | HomeModeMember;
 export interface ModelChoice {
   readonly modelId: string;
   readonly provider: ProviderId;
+  readonly reapplyConnection?: true;
+  readonly connectionCurrent?: () => boolean;
+  readonly deployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   readonly reasoningEffort?: ReasoningEffort;
 }
 
@@ -148,7 +151,10 @@ export type DefaultModelSaveResult =
       readonly durability: 'confirmed' | 'unconfirmed';
       readonly effect: 'applies' | 'overridden' | 'unknown';
     }
-  | { readonly kind: 'refused'; readonly reason: 'symlink' | 'failed' | 'cancelled' | 'closing' };
+  | {
+      readonly kind: 'refused';
+      readonly reason: 'symlink' | 'failed' | 'cancelled' | 'closing' | 'changed';
+    };
 
 /**
  * What the `/models` popup reads and does ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -166,18 +172,17 @@ export type DefaultModelSaveResult =
 export interface ModelsSettingsPort {
   readonly scope: 'chat' | 'home';
   /** The merged catalog and its newest live refresh (a synchronous read and merge): read when the popup opens and after a refresh. May throw. */
-  readonly load: () => {
-    readonly entries: readonly ModelCatalogEntry[];
-    readonly refreshedAt: number | undefined;
-  };
+  readonly load: import('../engine/model-catalog-port.js').ModelCatalogPort['load'];
   /** The refresh of empty or stale providers (ADR-0064 §5c), started as the popup's work when it opens; `undefined` when none was due. */
-  readonly refreshIfStale: () => Promise<RefreshReport | undefined>;
-  /** The refresh the person asks for: every connected provider, whatever its age. */
-  readonly refresh: () => Promise<RefreshReport>;
+  readonly refreshIfStale: ModelCatalogPort['refreshIfStale'];
+  /** Check the connected accounts now, regardless of cache age. */
+  readonly refresh: ModelCatalogPort['refresh'];
   /** The model in force: the chat's bound model, or the Home's effective default (`undefined`: none set). May throw (a config read). */
   readonly current: () => string | undefined;
   /** The provider of the model in force, when the host knows it (`undefined`: the catalog row of {@link current} says it, else it is unknown). */
   readonly currentProvider: () => string | undefined;
+  /** Actual recipient kind for settings that use provider-bound capabilities. */
+  readonly endpointKind?: ModelCatalogPort['endpointKind'];
   /** The tier in force: the chat's, or the Home's default (`undefined`: the provider's default). May throw (a config read). */
   readonly currentEffort: () => ReasoningEffort | undefined;
   /**
@@ -190,6 +195,23 @@ export interface ModelsSettingsPort {
    * the catalog says of the model (ADR-0059). Absent or `undefined` ⇒ the provider is the one the default model's catalog row names.
    */
   readonly defaultProvider?: (() => string | undefined) | undefined;
+  /** All scopes from one configuration and project read. */
+  readonly readDefaults?: () => import('../config/project-model-default.js').ModelScopeDefaults;
+  readonly operatorDefault?: () => ModelChoice | undefined;
+  readonly currentDeployment?: () => ModelChoice['deployment'];
+  readonly boundToolSupport?: boolean | undefined;
+  /** A tool-free authored chat retains its grant on This chat only. */
+  readonly toolFreeReseat?: boolean | undefined;
+  readonly connectionNeedsReapply?: boolean | undefined;
+  readonly captureConnection?: ModelCatalogPort['captureConnection'];
+  readonly defaultDeployment?: () => ModelChoice['deployment'];
+  readonly repairConnection?: (
+    provider: string,
+    after?: () => void,
+    catalogUpdateRoute?: string,
+  ) => void;
+  readonly inspectPrice?: import('../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
+  readonly changePreference?: import('../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
   /**
    * A chat's: the reasoning tier new chats start with today (`undefined`: the provider's default). With {@link defaultModel} and
    * {@link defaultProvider} it lets the second step know that `New chats` would save what is already the default, which changes nothing: the popup
@@ -211,7 +233,14 @@ export interface ModelsSettingsPort {
    * Save the choice as the default of new chats, through the writer that already writes it and its consent (the global `[preferences]`, the
    * config-rewrite disclosure on its visible card): started once the popup has closed (the hand-off). Absent ⇒ a chat offers no `New chats`.
    */
-  readonly saveDefault?: ((choice: ModelChoice) => Promise<DefaultModelSaveResult>) | undefined;
+  readonly saveDefault?:
+    | ((choice: ModelChoice, assertCurrent?: () => void) => Promise<DefaultModelSaveResult>)
+    | undefined;
+  readonly saveProjectDefault?: (
+    choice: ModelChoice,
+    expected: import('../config/project-model-default.js').ModelScopeDefaults['project'],
+  ) => boolean;
+  readonly useNext?: (choice: ModelChoice) => boolean;
 }
 
 /**
@@ -272,7 +301,7 @@ export interface SettingsPort {
 
 /** One setting: the port member it needs, the command that names it, and what its typed argument does. */
 interface SettingsDefinition {
-  readonly kind: Exclude<keyof SettingsPort, 'surface' | 'workOwner' | 'announce'>;
+  readonly kind: Exclude<keyof SettingsPort, 'surface' | 'workOwner' | 'announce'> | 'mcp';
   readonly command: string;
   /**
    * What a word after the command does. `applies`: it is the value, applied directly through the command's dispatch with no popup (`/mode plan`,
@@ -293,6 +322,7 @@ export const SETTINGS = [
   { kind: 'effort', command: '/effort', argument: 'applies' },
   { kind: 'models', command: '/models', argument: 'rejected' },
   { kind: 'permissions', command: '/permissions', argument: 'rejected' },
+  { kind: 'mcp', command: '/mcp', argument: 'rejected' },
 ] as const satisfies readonly SettingsDefinition[];
 
 /** The setting a typed line names: the name of the member of the port that makes it a popup. */
@@ -302,7 +332,10 @@ export type SettingsKind = (typeof SETTINGS)[number]['kind'];
  * The members of a {@link SettingsPort} that come from the session's own line handler: the settings and the announcement it routes to the
  * host's channel (the host adds the surface and the owner).
  */
-export type SettingsMembers = Pick<SettingsPort, SettingsKind | 'announce' | 'operator'>;
+export type SettingsMembers = Pick<
+  SettingsPort,
+  Exclude<SettingsKind, 'mcp'> | 'announce' | 'operator'
+>;
 
 export interface ParsedSettingsLine {
   readonly kind: SettingsKind;
@@ -338,6 +371,8 @@ export function settingsAvailable(port: SettingsPort, kind: SettingsKind): boole
       );
     case 'permissions':
       return port[kind] !== undefined;
+    case 'mcp':
+      return port.operator?.mcp !== undefined;
   }
 }
 

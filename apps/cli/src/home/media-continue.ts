@@ -1,4 +1,5 @@
 import { shortRunId } from '../history/run-detail-model.js';
+import { MEDIA_ACCOUNT_REVIEW } from '../run-core/media-status.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { createSlotSecretPort } from '../render/tui/run-card-model.js';
@@ -40,7 +41,7 @@ export const MEDIA_CONTINUE_PROMPT_OPEN =
 
 export interface MediaContinueDeps {
   /** The run host's one resume path: a media continue is the same single-flight leg as a gate answer. */
-  readonly host: Pick<RunHost, 'resume'>;
+  readonly host: Pick<RunHost, 'resume' | 'canReadParkedMedia'>;
   readonly flow: Pick<NativePromptFlow, 'begin' | 'end' | 'busy' | 'confirm' | 'password'>;
   /** Throws when the Home is closing; called before anything is asked. */
   readonly assertAdmitting?: (() => void) | undefined;
@@ -62,6 +63,8 @@ export async function runMediaContinue(
   runId: string,
 ): Promise<string | undefined> {
   deps.assertAdmitting?.();
+  // The list might be stale. Only the host can verify every original account, never a saved job id.
+  if (!deps.host.canReadParkedMedia(runId)) return MEDIA_ACCOUNT_REVIEW;
   // The flow's own signal: an Esc or Ctrl+C while the leg is being prepared stops it before it starts (ADR-0139 §4).
   let signal: AbortSignal;
   try {

@@ -315,8 +315,13 @@ describe('a paused run’s gates', () => {
       class: 'other-paused-here',
       actionable: true,
     });
-    // A media park whose log shows a job in flight can be continued (ADR-0139 §3, the 2026-11-23 amendment note): `Enter` asks first.
     expect(rowOf(rows, 'run-media')).toMatchObject({
+      class: 'media-unverified',
+      actionable: false,
+      enter: 'inspect',
+    });
+    const verified = readActive(input({ canReadParkedMedia: (id) => id === 'run-media' }));
+    expect(rowOf(verified.rows, 'run-media')).toMatchObject({
       class: 'other-paused-media',
       actionable: true,
       enter: 'continue-media',

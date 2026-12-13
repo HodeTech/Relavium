@@ -176,6 +176,7 @@ const IDS = {
   pending: 'pendrun1',
   gate: 'gaterun1',
   media: 'mediarun',
+  unverified: 'mediaunk',
   mediaDone: 'mediaold',
   unknown: 'unknownr',
   elsewhere: 'elserun1',
@@ -192,6 +193,7 @@ const EVERY_CLASS: readonly ActiveRow[] = classifyActiveRuns({
     run(IDS.pending, 'pending'),
     run(IDS.gate, 'paused'),
     run(IDS.media, 'paused'),
+    run(IDS.unverified, 'paused'),
     run(IDS.mediaDone, 'paused'),
     run(IDS.unknown, 'paused'),
     run(IDS.elsewhere, 'paused', {}, THERE),
@@ -208,9 +210,14 @@ const EVERY_CLASS: readonly ActiveRow[] = classifyActiveRuns({
   pendingGateCounts: new Map([
     [IDS.gate, 1],
     [IDS.media, 0],
+    [IDS.unverified, 0],
     [IDS.mediaDone, 0],
   ]),
-  pendingMediaJobCounts: new Map([[IDS.media, 1]]),
+  pendingMediaJobCounts: new Map([
+    [IDS.media, 1],
+    [IDS.unverified, 1],
+  ]),
+  verifiedMediaRunIds: new Set([IDS.media]),
 });
 
 const activeRead = (rows: readonly ActiveRow[], over: Partial<ActiveRead> = {}): ActiveRead => ({
@@ -248,6 +255,7 @@ function activeCases(): readonly Case[] {
     row('row=stalled', IDS.stalled),
     row('row=paused at a gate here', IDS.gate),
     row('row=paused for a media job, can continue', IDS.media),
+    row('row=paused for a media job, original account unverified', IDS.unverified),
     row('row=paused for a media job, nothing to decide', IDS.mediaDone),
     row('row=paused, gate state unknown', IDS.unknown),
     row('row=paused in another project', IDS.elsewhere),

@@ -114,3 +114,7 @@ flow.
 Use the [unit plan](../roadmap/phases/mvp-5/unit-10-settings.md) to verify
 terminal ownership, comparison against the admitted revision, configuration
 authority, both rendering modes and the independent review cycle.
+
+## MCP management amendment — 2026-12-07
+
+[ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md) adds typed MCP registration management through its own Home, chat and shell entries. MCP stays outside `/settings`. Its writer preserves the prepared publication rules and has the [narrow operator-global target](../reference/contracts/config-spec.md#mcp-registration-writes--mvp-9).

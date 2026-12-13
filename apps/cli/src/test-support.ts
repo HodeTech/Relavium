@@ -143,6 +143,8 @@ export type SeedRunOptions = {
   readonly atMs?: number;
   /** For a `paused` run: also leave a BUDGET gate pending (excluded from the human-gate listings). */
   readonly budgetGateId?: string;
+  /** A media park with a recorded billing basis. Legacy histories omit both fields. */
+  readonly mediaCost?: { readonly units: number; readonly acceptedCostMicrocents: number };
   /** Emit a `node:skipped` after the node lifecycle — for the surfaces that render a skip and its reason. */
   readonly skipped?: { readonly nodeId: string; readonly reason: NodeSkippedReason };
   /** A `completed` run's `run:completed.outputs` — for the surfaces that print them (MVP-A1). Default `{}`. */
@@ -386,6 +388,7 @@ async function emitPausedState(
     await emit('media_job:submitted', {
       nodeId: 'g',
       jobId: 'job-1',
+      ...opts.mediaCost,
       provider: 'openai',
       model: 'gpt-image-1',
       modality: 'image',

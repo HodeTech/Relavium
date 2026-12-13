@@ -23,11 +23,11 @@ const HOME = { hasSession: false, hasKey: true, hasSavedSessions: true, turnRunn
 const CHAT = { hasSession: true, hasKey: true, turnRunning: false };
 
 describe('buildPaletteEntries: the registry’s order, with what each row can do now', () => {
-  it('lists 21, 29 and 30 entries in the surfaces’ order, with a group start where a group begins', () => {
+  it('lists 22, 32 and 33 entries in the surfaces’ order, with a group start where a group begins', () => {
     const home = buildPaletteEntries('home', HOME);
     expect(names(home)).toEqual([
       'resume', 'run', 'workflows', 'create', 'author', 'library', 'agents', 'skills', 'notes',
-      'providers', 'models', 'mode', 'permissions', 'pricing', 'settings', 'init', 'import',
+      'providers', 'models', 'mode', 'permissions', 'pricing', 'settings', 'mcp', 'init', 'import',
       'doctor', 'help',
       'clear', 'exit',
     ]); // prettier-ignore
@@ -39,7 +39,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const chat = buildPaletteEntries('standalone-chat', CHAT);
-    expect(chat).toHaveLength(31);
+    expect(chat).toHaveLength(32);
     expect(groupStarts(chat), 'Model, Context, Inspect, Take away, End').toEqual([
       'models',
       'context',
@@ -49,7 +49,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const homeChat = buildPaletteEntries('home-chat', CHAT);
-    expect(homeChat).toHaveLength(32);
+    expect(homeChat).toHaveLength(33);
     expect(groupStarts(homeChat)).toEqual(['models', 'context', 'cost', 'copy', 'resume']);
   });
 
@@ -64,6 +64,9 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     expect(byName('home', 'exit')?.group).toBe('end');
     expect(byName('standalone-chat', 'doctor')?.group).toBe('inspect');
     expect(byName('home', 'doctor')?.group).toBe('check');
+    expect(byName('home', 'mcp')?.group).toBe('setup');
+    expect(byName('standalone-chat', 'mcp')?.group).toBe('model');
+    expect(byName('home-chat', 'mcp')?.group).toBe('model');
   });
 
   it('marks /clear dim with its reason on the bare Home, and enabled in a chat', () => {
@@ -97,9 +100,9 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('puts /providers FIRST on the Home with no key, as a group of its own, and changes nothing else', () => {
     const keyless = buildPaletteEntries('home', { ...HOME, hasKey: false });
-    expect(keyless).toHaveLength(21);
+    expect(keyless).toHaveLength(22);
     expect(names(keyless)[0]).toBe('providers');
-    expect(new Set(names(keyless)).size, 'no row is listed twice').toBe(21);
+    expect(new Set(names(keyless)).size, 'no row is listed twice').toBe(22);
     expect(names(keyless).slice(1)).toEqual(
       names(buildPaletteEntries('home', HOME)).filter((name) => name !== 'providers'),
     );
@@ -117,7 +120,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('ignores a surface inside the context: the surface is the argument', () => {
     const entries = buildPaletteEntries('standalone-chat', { ...CHAT, surface: 'home' });
-    expect(entries).toHaveLength(31);
+    expect(entries).toHaveLength(32);
   });
 });
 

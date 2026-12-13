@@ -197,7 +197,9 @@ describe('the confirmation line and the result', () => {
 describe('the spec', () => {
   it('has the report, a chord step that holds its answer, and a final result; a typed release opens on the line', () => {
     const spec = costSpec('chat', false);
-    expect(spec.steps.map((step) => step.name)).toEqual(['Cost', 'Release', 'Done']);
+    expect(spec.steps.map((step) => step.name)).toEqual(['Cost', 'Release', 'Done', 'Receipts']);
+    expect(spec.steps[COST_STEP.receipts]?.back).toBe(COST_STEP.cost);
+    expect(costSpec('chat', false, true).initialStep).toBe(COST_STEP.receipts);
     expect(spec.steps[COST_STEP.release]).toMatchObject({
       holds: 'chord',
       chord: { verb: 'release' },

@@ -13,6 +13,7 @@ export {
   validateAuthoredWorkflow,
   defaultAuthoringFacts,
   type AuthoringFacts,
+  type AuthoredRouteStatus,
 } from './validation.js';
 export {
   GeneratedPolicyError,

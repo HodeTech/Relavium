@@ -26,7 +26,7 @@ import {
   mkdirSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 import {
   BudgetExceededError,
@@ -58,7 +58,8 @@ import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { createChatModeControl } from '../commands/chat.js';
-import type { ProviderResolver } from '../engine/providers.js';
+import { admitNestedAttempt } from '../engine/parent-budget.js';
+import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { wrapTranscript } from '../render/tui/chat-projection.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
@@ -84,6 +85,7 @@ import {
 } from './session-host.js';
 import {
   collectSubscribedSessionEvents,
+  offlineResolution,
   scriptedProvider,
   scriptedResolver,
   stop,
@@ -99,6 +101,7 @@ import { AUTO_NEEDS_ACCEPTANCE_NOTICE, AUTO_WITHDRAWN_NOTICE } from './auto-risk
 // Unit hosts use an explicit reference allocator. Persistence integration tests use the real SQLite port.
 async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
   const built = await buildFreshSession(opts);
+  const receipts: unknown[] = [];
   let key = 0;
   built.attachEffectTurnAllocator(() => ++key);
   let invocationOrdinal = 0;
@@ -120,9 +123,11 @@ async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
         }),
       ),
     disposition: () => undefined,
-    record: () => undefined,
+    record: (draft) => {
+      receipts.push(draft);
+    },
   });
-  return { ...built, recordedEvents: collectSubscribedSessionEvents(built.handle) };
+  return { ...built, receipts, recordedEvents: collectSubscribedSessionEvents(built.handle) };
 }
 async function buildResumedChatSession(opts: Parameters<typeof buildRestoredSession>[0]) {
   const built = await buildRestoredSession(opts);
@@ -320,6 +325,7 @@ workflow:
         costMicrocents: number;
         model: string;
         cumulative: number;
+        unattributedModel?: true;
         invocation?: import('@relavium/shared').UsageInvocation;
       }[] = [];
       const begins: {
@@ -352,6 +358,7 @@ workflow:
             costMicrocents: draft.costMicrocents,
             model: draft.model,
             cumulative,
+            ...(draft.unattributedModel === true ? { unattributedModel: true } : {}),
             ...(draft.invocation === undefined ? {} : { invocation: draft.invocation }),
           });
         },
@@ -361,6 +368,7 @@ workflow:
       const inline = recorded.filter((row) => row.nodeId.startsWith('inline:'));
       expect(inline).not.toHaveLength(0);
       expect(inline.every((row) => row.model === 'claude-sonnet-4-6')).toBe(true);
+      expect(inline.every((row) => row.unattributedModel === true)).toBe(true);
       const inlineCost = inline.reduce((sum, row) => sum + row.costMicrocents, 0);
       expect(inlineCost).toBeGreaterThan(0);
       // Successive inline rows carry a running total, not just their own charge.
@@ -1380,6 +1388,34 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
     expect(startMcpClient).not.toHaveBeenCalled();
   });
 
+  it('refuses an unavailable authored fallback before checking the primary key or MCP', async () => {
+    const hasKey = vi.fn(() => true);
+    const consentGate = vi.fn(() => Promise.resolve(new Map()));
+    const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
+    const path = writeMcpAgent();
+    try {
+      writeFileSync(
+        path,
+        readFileSync(path, 'utf8') +
+          'fallback_chain: [{ provider: example-relay, model: example/Exact-Model, max_attempts: 1 }]\n',
+      );
+      await expect(
+        build({
+          agentRef: path,
+          oneShot: true,
+          providers: { ...scriptedResolver([textTurn('unused')]), hasKey },
+          consentGate,
+          startMcpClient,
+        }),
+      ).rejects.toThrow(/Fallback provider 'example-relay' has no active connection/u);
+      expect(hasKey).not.toHaveBeenCalled();
+      expect(consentGate).not.toHaveBeenCalled();
+      expect(startMcpClient).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dirname(path), { recursive: true, force: true });
+    }
+  });
+
   it('grants the discovered tool, routes a call to the connection by original name, and tears it down', async () => {
     const calls: { name: string; args: unknown }[] = [];
     let closed = 0;
@@ -1630,6 +1666,346 @@ describe('buildResumedChatSession (2.N)', () => {
     createdAt: ISO,
     updatedAt: ISO,
     ...overrides,
+  });
+
+  it('requires the saved native fallback destination when resuming a conversation', async () => {
+    const savedDigest = 'a'.repeat(64);
+    let currentDigest = savedDigest;
+    const primary = scriptedProvider([textTurn('ready')], 'anthropic');
+    const fallback = scriptedProvider([textTurn('fallback')], 'openai');
+    const providers = {
+      resolveProvider: (provider: string) =>
+        provider === 'anthropic' ? primary : provider === 'openai' ? fallback : undefined,
+      keyFor: () => 'test-key',
+      endpointSha256: (provider: string) => (provider === 'openai' ? currentDigest : undefined),
+    };
+    const agent: Agent = {
+      ...RESUME_AGENT,
+      fallback_chain: [{ provider: 'openai', model: 'gpt-4o', max_attempts: 1 }],
+    };
+    const fresh = await build({ agent, providers });
+    fresh.session.cancel();
+    await fresh.recordedEvents;
+    expect(fresh.context.fallbackDestinations).toEqual([
+      { kind: 'native', provider: 'openai', endpointSha256: savedDigest },
+    ]);
+    const options = {
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: record({ agentSnapshot: agent, context: fresh.context }),
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers,
+    } satisfies Parameters<typeof buildRestoredSession>[0];
+    const resumed = await buildResumedChatSession(options);
+    expect(resumed.connectionNotice).toBeUndefined();
+    resumed.session.cancel();
+    await resumed.recordedEvents;
+
+    currentDigest = 'b'.repeat(64);
+    await expect(buildRestoredSession(options)).rejects.toThrow(/fallback destination/u);
+    const readable = await buildResumedChatSession({ ...options, deferMissingKey: true });
+    expect(readable.connectionNotice).toContain('Choose This chat in /models');
+    readable.session.cancel();
+    await readable.recordedEvents;
+  });
+
+  it('refuses an unavailable repeated occurrence before credentials and MCP on resume', async () => {
+    const pair = { provider: 'same-relay', model: 'same-model' };
+    const primary = { ...pair, route: 'primary', routeKey: 'a'.repeat(64) };
+    const fallback = { ...pair, route: 'backup', routeKey: 'b'.repeat(64) };
+    const keyFor = vi.fn(() => 'fixture');
+    const startMcpClient = vi.fn(() => {
+      throw new Error('unexpected attachment');
+    });
+    const resolveProvider = vi.fn<ProviderResolver['resolveProvider']>(
+      (provider, _model, selected) =>
+        selected?.route === 'primary' ? scriptedProvider([textTurn('ready')], provider) : undefined,
+    );
+    const agent: Agent = {
+      ...RESUME_AGENT,
+      ...pair,
+      mcp_servers: [{ id: 'fixture', transport: 'stdio', command: 'fixture' }],
+      fallback_chain: [{ ...pair, max_attempts: 1 }],
+    };
+    const saved = record({ agentSnapshot: agent });
+    const opened = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: {
+        ...saved,
+        context: {
+          ...saved.context,
+          modelDeployment: primary,
+          fallbackDestinations: [{ kind: 'reviewed', deployment: fallback }],
+        },
+      },
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers: { resolveProvider, keyFor },
+      startMcpClient,
+      deferMissingKey: true,
+    });
+    expect(opened.connectionNotice).toContain('Fallback provider');
+    expect(resolveProvider).toHaveBeenCalledWith(pair.provider, pair.model, fallback);
+    expect(keyFor).not.toHaveBeenCalled();
+    expect(startMcpClient).not.toHaveBeenCalled();
+    opened.session.cancel();
+    await opened.recordedEvents;
+  });
+
+  it('keeps the reviewed fallback binding when the primary deployment is also pinned', async () => {
+    const primary = {
+      provider: 'primary-relay',
+      model: 'primary-model',
+      route: 'primary',
+      routeKey: 'a'.repeat(64),
+    };
+    const fallback = {
+      provider: 'backup-relay',
+      model: 'backup-model',
+      route: 'backup',
+      routeKey: 'b'.repeat(64),
+    };
+    let currentFallback = fallback;
+    const resolveProvider = vi.fn<ProviderResolver['resolveProvider']>(
+      (provider, model, selected) => {
+        const current = provider === primary.provider ? primary : currentFallback;
+        if (
+          provider !== current.provider ||
+          model !== current.model ||
+          (selected !== undefined && selected.routeKey !== current.routeKey)
+        )
+          return undefined;
+        return scriptedProvider([textTurn('ready')], current.provider);
+      },
+    );
+    const providers: ProviderResolver = {
+      resolveProvider,
+      keyFor: () => 'test-key',
+      inspectModelDeployment: (provider) =>
+        provider === primary.provider ? primary : currentFallback,
+    };
+    const agent: Agent = {
+      ...RESUME_AGENT,
+      provider: primary.provider,
+      model: primary.model,
+      fallback_chain: [{ provider: fallback.provider, model: fallback.model, max_attempts: 1 }],
+    };
+    const fresh = await build({ agent, providers, modelDeployment: primary });
+    fresh.session.cancel();
+    await fresh.recordedEvents;
+    expect(fresh.context.fallbackDestinations).toEqual([
+      { kind: 'reviewed', deployment: fallback },
+    ]);
+    const options = {
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: record({ agentSnapshot: agent, context: fresh.context }),
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers,
+    } satisfies Parameters<typeof buildRestoredSession>[0];
+
+    resolveProvider.mockClear();
+    const resumed = await buildResumedChatSession(options);
+    expect(resolveProvider).toHaveBeenCalledWith(fallback.provider, fallback.model, fallback);
+    resumed.session.cancel();
+    await resumed.recordedEvents;
+
+    currentFallback = { ...fallback, routeKey: 'c'.repeat(64) };
+    await expect(buildRestoredSession(options)).rejects.toThrow(
+      /Fallback provider.*no active connection/u,
+    );
+  });
+
+  it.each([true, false])(
+    'uses exact deployment tool support (%s) in fresh and resumed chats',
+    async (tools) => {
+      const agent = buildDefaultChatAgent('Opaque-Model', 'high', 'example-relay');
+      const deployment = {
+        provider: agent.provider,
+        model: agent.model,
+        route: 'named',
+        routeKey: 'a'.repeat(64),
+      };
+      const selectedRequests: LlmRequest[] = [];
+      const resolveProvider = vi.fn<ProviderResolver['resolveProvider']>((id, model, selected) =>
+        selected?.routeKey !== deployment.routeKey ||
+        id !== deployment.provider ||
+        model !== deployment.model
+          ? undefined
+          : {
+              id,
+              supports: { ...CHAT_TEXT_CAPABILITY_FLAGS, streaming: true, tools },
+              generate: () => {
+                throw Error('Unexpected non-streaming generation.');
+              },
+              async *stream(request) {
+                selectedRequests.push(request);
+                yield* await Promise.resolve(textTurn('ready'));
+              },
+            },
+      );
+      const delegation: NonNullable<Parameters<typeof buildFreshSession>[0]['delegation']> = {
+        invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'fixture' }),
+        listAgents: () => Promise.resolve([]),
+        delegateTask: () => Promise.resolve({ status: 'refused', reason: 'fixture' }),
+        delegationStatus: () => Promise.resolve([]),
+        delegationControl: () => Promise.resolve({ status: 'refused', reason: 'fixture' }),
+        saveAgent: () => Promise.resolve({ status: 'refused', reason: 'fixture' }),
+      };
+      const providers = { resolveProvider, keyFor: () => '' };
+      const fresh = await build({ agent, modelDeployment: deployment, providers, delegation });
+      const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
+        chat: EMPTY_CHAT,
+        record: record({
+          agentSnapshot: agent,
+          context: {
+            workingDir: '/workspace',
+            fsScopeTier: 'project',
+            modelDeployment: deployment,
+          },
+        }),
+        messages: [],
+        now: () => Date.parse(ISO),
+        providers,
+        delegation,
+      });
+      try {
+        for (const built of [fresh, resumed]) {
+          expect(built.wiredTools.includes('invoke_agent')).toBe(tools);
+          expect(built.wiredTools.includes('delegate_task')).toBe(tools);
+        }
+        fresh.session.start();
+        await fresh.session.sendMessage('Verify the bound deployment.');
+        await resumed.session.sendMessage('Verify the bound deployment.');
+        expect(selectedRequests).toHaveLength(2);
+        for (const request of selectedRequests) {
+          expect(request.tools?.some(({ name }) => name === 'delegate_task') ?? false).toBe(tools);
+          expect(request.reasoningEffort).toBeUndefined();
+        }
+        expect(resolveProvider).toHaveBeenCalledWith(
+          deployment.provider,
+          deployment.model,
+          deployment,
+        );
+      } finally {
+        fresh.session.cancel();
+        resumed.session.cancel();
+        await Promise.all([fresh.recordedEvents, resumed.recordedEvents]);
+      }
+    },
+  );
+
+  it.each([true, false])(
+    'only opens managed MCP attachments when the built-in chat can use them (%s)',
+    async (tools) => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-text-model-'));
+      const connect = vi.spyOn(await import('../mcp/attached-client.js'), 'connectAttachedMcp');
+      connect.mockResolvedValue(undefined);
+      const agent = buildDefaultChatAgent('fixture-model', undefined, 'reviewed-fixture');
+      const deployment = {
+        provider: agent.provider,
+        model: agent.model,
+        route: 'named',
+        routeKey: 'b'.repeat(64),
+      };
+      const scripted = scriptedProvider([], agent.provider);
+      const adapter = { ...scripted, supports: { ...scripted.supports, tools } };
+      const options = {
+        operatorHomeDir: home,
+        noticeSurface: 'tui' as const,
+        outputStoreFactory: () => Promise.resolve(undefined),
+        providers: {
+          resolveProvider: (_id: string, _model?: string, selected?: typeof deployment) =>
+            selected?.routeKey === deployment.routeKey ? adapter : undefined,
+          keyFor: () => '',
+        },
+      };
+      try {
+        const fresh = await build({
+          ...options,
+          agent,
+          modelDeployment: deployment,
+          boundBuiltInChat: true,
+          cwd: home,
+        });
+        fresh.session.cancel();
+        await fresh.recordedEvents;
+        expect(fresh.context.builtInChat).toBe(true);
+        expect(connect).toHaveBeenCalledTimes(tools ? 1 : 0);
+
+        const resumed = await buildResumedChatSession({
+          ...options,
+          requestContext: 'none',
+          instructions: noInstructions,
+          chat: EMPTY_CHAT,
+          now: () => Date.parse(ISO),
+          record: record({ agentSnapshot: agent, context: fresh.context }),
+          messages: [],
+        });
+        resumed.session.cancel();
+        await resumed.recordedEvents;
+        expect(connect).toHaveBeenCalledTimes(tools ? 2 : 0);
+      } finally {
+        connect.mockRestore();
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('keeps disconnected interactive history readable without reconnecting tools or calling a model', async () => {
+    const hasKey = vi.fn(() => true);
+    const keyFor = vi.fn(() => 'local-fixture');
+    const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
+    const saved = record({
+      agentSnapshot: {
+        ...RESUME_AGENT,
+        provider: 'example-relay',
+        model: 'example/Exact-Model',
+        mcp_servers: [{ id: 'fixture', transport: 'stdio', command: 'fixture' }],
+      },
+    });
+    const options = {
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: saved,
+      messages: [
+        message(0, 'user', 'previous question'),
+        message(1, 'assistant', 'previous reply'),
+      ],
+      now: () => Date.parse(ISO),
+      providers: { ...scriptedResolver([textTurn('unused')]), hasKey, keyFor },
+      startMcpClient,
+    } satisfies Parameters<typeof buildRestoredSession>[0];
+    await expect(buildRestoredSession(options)).rejects.toThrow(/no active connection/u);
+    const built = await buildResumedChatSession({
+      ...options,
+      deferMissingKey: true,
+      noticeSurface: 'tui',
+    });
+    expect(built.nextSequenceNumber).toBe(2);
+    expect(built.agent.model).toBe('example/Exact-Model');
+    expect(built.connectionNotice).toContain(
+      'Open /models, select an available model and choose This chat.',
+    );
+    await built.session.sendMessage('cannot dispatch');
+    built.session.cancel();
+    const events = await built.recordedEvents;
+    expect(events.some((event) => event.type === 'agent:token')).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'session:turn_completed', stopReason: 'error' }),
+    );
+    expect(hasKey).not.toHaveBeenCalled();
+    expect(keyFor).not.toHaveBeenCalled();
+    expect(startMcpClient).not.toHaveBeenCalled();
   });
 
   it('keeps the active undo owner through a same-session reseat without request context', async () => {
@@ -2023,7 +2399,11 @@ describe('buildResumedChatSession (2.N)', () => {
               defaultModel: 'claude-sonnet-4-6',
               reviewer: { mode, model: 'claude-haiku-5-5', timeoutMs: 2_000, maxCalls: 5 },
             },
-            providers: { resolveProvider: () => provider, keyFor: () => 'fixture' },
+            providers: {
+              resolveProvider: () => provider,
+              keyFor: () => 'fixture',
+              endpointKind: () => 'official',
+            },
             toolHost: {
               process: {
                 spawn: () => Promise.reject(new Error('expected prepared command')),
@@ -2444,6 +2824,29 @@ describe('buildGovernorWiring', () => {
     expect(buildGovernorWiring({ ...EMPTY_CHAT, maxCostMicrocents: 0 })).toBeUndefined();
   });
 
+  it('enforces strict pricing without a USD cap', async () => {
+    const governor = buildGovernorWiring({ ...EMPTY_CHAT, strictCostCap: true });
+    if (governor === undefined) throw new Error('Strict policy needs a governor.');
+    await expect(
+      governor.preEgress(requestInfo({ model: 'synthetic-unpriced-model', maxTokens: 10 })),
+    ).rejects.toThrow('has no price');
+  });
+
+  it('keeps route receipts held when the operator releases legacy conservative estimates', () => {
+    const governor = buildGovernorWiring({
+      ...EMPTY_CHAT,
+      maxCostMicrocents: 10_000_000,
+      onExceed: 'fail',
+    });
+    if (governor === undefined) throw new Error('The fixture needs a governor.');
+    governor.restoreConservativeCost(1700, 1200);
+    expect(governor.releaseConservativeCommitments()).toBe(500);
+    expect(governor.conservativeState()).toMatchObject({
+      microcents: 1200,
+      routeHeldMicrocents: 1200,
+    });
+  });
+
   describe('durable conservative commitments (ADR-0074 §4)', () => {
     const wiringWithCap = () =>
       buildGovernorWiring({ ...EMPTY_CHAT, maxCostMicrocents: 10_000_000, onExceed: 'fail' });
@@ -2526,7 +2929,23 @@ describe('buildGovernorWiring', () => {
     expect(typeof wiring?.updateCost).toBe('function');
   });
 
-  it('keeps an external commitment debit and marks durability broken when its write rejects', async () => {
+  it('releases the parent reservation when the nested cap refuses an attempt', async () => {
+    const config = { ...EMPTY_CHAT, maxCostMicrocents: 800_000, onExceed: 'fail' as const };
+    const parent = buildGovernorWiring(config);
+    const child = buildGovernorWiring({ ...config, maxCostMicrocents: 1 });
+    if (parent === undefined || child === undefined) throw new Error('Expected two governors');
+    const info = requestInfo({ model: 'claude-haiku-4-5', maxTokens: 1000 });
+    await expect(admitNestedAttempt(parent.preEgress, child.preEgress, info)).rejects.toMatchObject(
+      {
+        code: 'budget_exceeded',
+      },
+    );
+    const next = await parent.preEgress(info);
+    expect(next?.reservedMicrocents).toBeGreaterThan(config.maxCostMicrocents / 2);
+    next?.release();
+  });
+
+  it('keeps a nested commitment debit and marks durability broken when its write rejects', async () => {
     const wiring = buildGovernorWiring({
       ...EMPTY_CHAT,
       maxCostMicrocents: 1_000_000,
@@ -2535,27 +2954,46 @@ describe('buildGovernorWiring', () => {
     if (wiring === undefined) throw new Error('Expected a budget governor');
     const failure = new Error('the commitment ledger is unavailable');
     wiring.attachConservativeWriter(() => Promise.reject(failure));
-    await expect(
-      wiring.recordExternalCommitment({ model: 'claude-haiku-4-5', estimateMicrocents: 42 }),
-    ).rejects.toBe(failure);
+    const admission = await admitNestedAttempt(
+      wiring.preEgress,
+      undefined,
+      requestInfo({ model: 'claude-haiku-4-5', maxTokens: 1000 }),
+    );
+    expect(admission?.reservedMicrocents).toBeGreaterThan(0);
+    admission?.settleAtReservedEstimate();
+    await expect(wiring.flushBudgetCommitments()).rejects.toMatchObject({ cause: failure });
     expect(wiring.conservativeState()).toEqual({
-      microcents: 42,
+      microcents: admission?.reservedMicrocents,
       durabilityBroken: true,
     });
+  });
 
-    const healthy = buildGovernorWiring({
-      ...EMPTY_CHAT,
-      maxCostMicrocents: 1_000_000,
-      onExceed: 'fail',
+  it('keeps an inline route hold once without duplicating its receipt in the chat ledger', async () => {
+    const config = { ...EMPTY_CHAT, maxCostMicrocents: 1_000_000, onExceed: 'fail' as const };
+    const parent = buildGovernorWiring(config);
+    const child = buildGovernorWiring(config);
+    if (parent === undefined || child === undefined) throw new Error('Expected two governors');
+    const write = vi.fn(() => Promise.resolve());
+    parent.attachConservativeWriter(write);
+    const forward = vi.fn(() => parent.flushBudgetCommitments());
+    child.attachConservativeWriter(forward);
+    const admission = await admitNestedAttempt(
+      parent.preEgress,
+      child.preEgress,
+      requestInfo({ model: 'claude-haiku-4-5', maxTokens: 1000 }),
+    );
+    expect(admission?.reservedMicrocents).toBeGreaterThan(0);
+    admission?.settleAtReservedEstimate({
+      routeLedgerOwnsCommitment: true,
+      forwardRouteCommitment: true,
     });
-    if (healthy === undefined) throw new Error('Expected a budget governor');
-    healthy.attachConservativeWriter(() => Promise.resolve());
-    await healthy.recordExternalCommitment({
-      model: 'claude-haiku-4-5',
-      estimateMicrocents: 43,
-    });
-    expect(healthy.conservativeState()).toEqual({
-      microcents: 43,
+    await child.flushBudgetCommitments();
+    expect(forward).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
+    expect(parent.releaseConservativeCommitments()).toBe(0);
+    expect(parent.conservativeState()).toEqual({
+      microcents: admission?.reservedMicrocents,
+      routeHeldMicrocents: admission?.reservedMicrocents,
       durabilityBroken: false,
     });
   });
@@ -3908,6 +4346,191 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     expect(caught.code).toBe('invalid_invocation');
     return caught.message;
   };
+
+  it('skips a tool-ineligible primary before key preflight on startup and resume but retains text checks', async () => {
+    const agent: Agent = {
+      id: 'fixture-agent',
+      model: 'gpt-6.1-terra',
+      provider: 'openai',
+      system_prompt: 'Fixture',
+      tools: ['read_file'],
+      fallback_chain: [{ provider: 'anthropic', model: 'claude-haiku-4-5', max_attempts: 1 }],
+    };
+    const hasKey = vi.fn((id: string) => id === 'anthropic');
+    const native = createProviderResolver({});
+    const fallback = capturingResolver([textTurn('fallback')]);
+    const providers: ProviderResolver = {
+      ...native,
+      hasKey,
+      ...offlineResolution((id, model) =>
+        id === 'anthropic'
+          ? fallback.providers.resolveProvider(id, model)
+          : native.resolveProvider(id, model),
+      ),
+      keyFor: (id) => {
+        if (id !== 'anthropic') throw new Error('Unexpected key');
+        return 'fixture';
+      },
+    };
+    const fresh = await build({ providers, agent });
+    expect(fresh.hasTurnCredential?.()).toBe(true);
+    fresh.session.start();
+    await fresh.session.sendMessage('hello');
+    expect(fallback.requests.map((r) => r.model)).toEqual(['claude-haiku-4-5']);
+    fresh.session.cancel();
+    await fresh.whenHostSafeToClose();
+    const iso = '2026-12-12T09:00:00.000Z';
+    const resumed = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      providers,
+      record: {
+        id: 'fixture',
+        agentSlug: agent.id,
+        agentSnapshot: agent,
+        context: { workingDir: '/workspace', fsScopeTier: 'project' },
+        status: 'ended',
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCostMicrocents: 0,
+        totalConservativeMicrocents: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      },
+      messages: [],
+      now: () => Date.parse(iso),
+    });
+    expect(resumed.hasTurnCredential?.()).toBe(true);
+    resumed.session.cancel();
+    await resumed.whenHostSafeToClose();
+    expect(hasKey).not.toHaveBeenCalledWith('openai');
+    expect(await refusalOf(build({ providers, agent: { ...agent, tools: [] } }))).toContain(
+      'set-key openai',
+    );
+  });
+
+  it('keeps a narrowed text grant on its primary and avoids key lookup for a wholly ineligible plan', async () => {
+    const hasKey = vi.fn((id: string) => id === 'openai');
+    const providers = { ...createProviderResolver({}), hasKey };
+    const agent: Agent = {
+      id: 'fixture-key',
+      provider: 'openai',
+      model: 'gpt-6.1-terra',
+      system_prompt: 'Fixture',
+      tools: ['ask_user'],
+    };
+    const text = await build({
+      providers,
+      agent: {
+        ...agent,
+        fallback_chain: [{ provider: 'anthropic', model: 'claude-haiku-4-5', max_attempts: 1 }],
+      },
+    });
+    expect(text.wiredTools).toEqual([]); // No delegate is connected.
+    expect(hasKey.mock.calls).toEqual([['openai']]);
+    text.session.cancel();
+    await text.whenHostSafeToClose();
+    hasKey.mockClear();
+    const conditional = await build({
+      providers,
+      askUser: () => Promise.resolve({ kind: 'skipped' }),
+      agent: {
+        ...agent,
+        fallback_chain: [{ provider: 'anthropic', model: 'claude-haiku-4-5', max_attempts: 1 }],
+      },
+    });
+    expect(conditional.wiredTools).toContain('ask_user');
+    expect(conditional.hasTurnCredential?.()).toBe(true);
+    expect(hasKey).not.toHaveBeenCalled();
+    conditional.session.cancel();
+    await conditional.whenHostSafeToClose();
+    const blocked = await build({ providers, agent: { ...agent, tools: ['read_file'] } });
+    expect(blocked.hasTurnCredential?.()).toBe(true);
+    blocked.session.start();
+    await blocked.session.sendMessage('hello');
+    blocked.session.cancel();
+    await blocked.whenHostSafeToClose();
+    expect(JSON.stringify(await blocked.recordedEvents)).toContain('Responses API');
+    expect(hasKey).not.toHaveBeenCalled();
+    expect(blocked.receipts).toEqual([]);
+  });
+
+  it.each(['gpt-6.1-terra', 'gpt-5.4-mini'])(
+    'records a successful legacy text stream for %s on the selected transport',
+    async (model) => {
+      const paths: string[] = [];
+      vi.stubGlobal('fetch', (input: Request | string | URL) => {
+        paths.push(new URL(input instanceof Request ? input.url : input).pathname);
+        const data = {
+          id: 'fixture',
+          object: 'chat.completion.chunk',
+          model,
+          choices: [
+            { index: 0, delta: { role: 'assistant', content: 'Hello' }, finish_reason: 'stop' },
+          ],
+        };
+        const usage = {
+          ...data,
+          choices: [],
+          usage: {
+            prompt_tokens: 11,
+            completion_tokens: 3,
+            total_tokens: 14,
+            prompt_tokens_details: { cached_tokens: 0 },
+            completion_tokens_details: { reasoning_tokens: 0 },
+          },
+        };
+        return Promise.resolve(
+          new Response(
+            'data: ' +
+              JSON.stringify(data) +
+              '\n\ndata: ' +
+              JSON.stringify(usage) +
+              '\n\ndata: [DONE]\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          ),
+        );
+      });
+      try {
+        const env = { RELAVIUM_OPENAI_API_KEY: 'fixture' };
+        const providers = createProviderResolver(env);
+        const agent: Agent = {
+          id: 'fixture-text',
+          provider: 'openai',
+          model,
+          system_prompt: 'Hello',
+          tools: [],
+        };
+        const built = await build({ providers, agent });
+        try {
+          built.session.start();
+          await built.session.sendMessage('hello');
+          expect(paths).toEqual(['/v1/chat/completions']);
+          expect(built.receipts).toHaveLength(1);
+          expect(built.receipts[0]).toMatchObject({
+            model,
+            inputTokens: 11,
+            outputTokens: 3,
+            attemptNumber: 1,
+          });
+          expect(built.session.canContinueRecipient()).toBe(true);
+          env.RELAVIUM_OPENAI_API_KEY = 'replacement';
+          expect(built.session.canContinueRecipient()).toBe(false);
+          const first = built.session.lastRequestComposition();
+          await built.session.sendMessage('another message');
+          expect(built.session.lastRequestComposition()).toBe(first);
+          expect(paths).toEqual(['/v1/chat/completions']);
+          expect(built.receipts).toHaveLength(1);
+        } finally {
+          built.session.cancel();
+          await built.whenHostSafeToClose();
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it('binds a keyed provider’s model when nothing is configured', async () => {
     const built = await build({ providers: keyedOnly(['openai']) });

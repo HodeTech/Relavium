@@ -4,15 +4,21 @@ import { createAnthropicAdapter } from '../adapters/anthropic.js';
 import { createGeminiAdapter } from '../adapters/gemini.js';
 import { createOpenAiAdapter } from '../adapters/openai.js';
 import { FallbackChain, type AttemptRecord } from '../fallback-chain.js';
-import type { LlmProvider, LlmRequest, ProviderId, StreamChunk, LlmResult } from '../types.js';
+import type {
+  LlmProvider,
+  LlmRequest,
+  BuiltInProviderId,
+  StreamChunk,
+  LlmResult,
+} from '../types.js';
 
 const key = 'offline-w8-evidence';
-const providers: readonly ProviderId[] = ['openai', 'deepseek', 'anthropic', 'gemini'];
-const request = (provider: ProviderId): LlmRequest => ({
+const providers: readonly BuiltInProviderId[] = ['openai', 'deepseek', 'anthropic', 'gemini'];
+const request = (provider: BuiltInProviderId): LlmRequest => ({
   model: provider === 'gemini' ? 'gemini-2.5-flash' : `w8-evidence-${provider}`,
   messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
 });
-const zeros: Record<ProviderId, Record<string, unknown>> = {
+const zeros: Record<BuiltInProviderId, Record<string, unknown>> = {
   openai: { prompt_tokens: 0, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 0 } },
   deepseek: {
     prompt_tokens: 0,
@@ -37,7 +43,7 @@ function sse(data: unknown, event?: string): string {
   return `${event === undefined ? '' : `event: ${event}\n`}data: ${JSON.stringify(data)}\n\n`;
 }
 function response(
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   streaming: boolean,
   usage: unknown,
   terminal = true,
@@ -111,7 +117,7 @@ function response(
     headers: { 'content-type': streaming ? 'text/event-stream' : 'application/json' },
   });
 }
-function adapter(provider: ProviderId, fetch: typeof globalThis.fetch): LlmProvider {
+function adapter(provider: BuiltInProviderId, fetch: typeof globalThis.fetch): LlmProvider {
   if (provider === 'anthropic') return createAnthropicAdapter({ fetch });
   if (provider === 'gemini') {
     vi.stubGlobal('fetch', fetch);
@@ -259,7 +265,7 @@ describe('native usage evidence through actual offline SDK HTTP', () => {
   });
   for (const provider of providers)
     it(`${provider}: truncation preserves trustworthy observed quantities`, async () => {
-      const observed: Record<ProviderId, Record<string, unknown>> = {
+      const observed: Record<BuiltInProviderId, Record<string, unknown>> = {
         openai: {
           prompt_tokens: 14,
           completion_tokens: 7,
@@ -317,7 +323,7 @@ function identity(call: number): UsageInvocation {
 describe('native parameter repair joins fresh coverage before another SDK egress', () => {
   for (const streaming of [false, true])
     for (const custom of [false, true]) {
-      it(`${streaming}/${custom}: prior unknown/refused call and final complete zero have distinct identities`, async () => {
+      it(`${streaming}/${custom}: custom uncertainty stops repair, official refusal and final zero have distinct identities`, async () => {
         const order: string[] = [];
         let calls = 0;
         const records: AttemptRecord[] = [];
@@ -347,7 +353,7 @@ describe('native parameter repair joins fresh coverage before another SDK egress
         let pending = 0;
         const ids: UsageInvocation[] = [];
         const chain = new FallbackChain(
-          [{ provider, model: `w8-repair-${streaming}-${custom}`, maxAttempts: 1 }],
+          [{ provider, model: `w8-repair-${streaming}-${custom}`, maxAttempts: 2 }],
           {
             keyFor: () => key,
             sleep: () => Promise.resolve(),
@@ -365,6 +371,22 @@ describe('native parameter repair joins fresh coverage before another SDK egress
           },
         );
         const req = { ...request('openai'), temperature: 0.7 };
+        if (custom) {
+          if (streaming) {
+            const types = [];
+            for await (const chunk of chain.stream(req)) types.push(chunk.type);
+            expect(types).toEqual(['error']);
+          } else await expect(chain.generate(req)).rejects.toBeDefined();
+          expect(order).toEqual(['pending-1', 'fetch-1', 'final']);
+          expect(records).toHaveLength(1);
+          expect(records[0]).toMatchObject({
+            providerInvoked: true,
+            customEndpoint: true,
+            deliveryUncertain: true,
+            invocation: ids[0],
+          });
+          return;
+        }
         if (streaming) {
           for await (const chunk of chain.stream(req)) {
             expect(chunk.type).not.toBe('error');
@@ -693,7 +715,6 @@ describe('repair coverage failure and cancellation', () => {
         const records: AttemptRecord[] = [];
         const ids: UsageInvocation[] = [];
         const provider = createOpenAiAdapter({
-          baseURL: 'https://repair-coverage.test/v1',
           fetch: () => {
             calls++;
             return Promise.resolve(
@@ -711,7 +732,7 @@ describe('repair coverage failure and cancellation', () => {
           },
         });
         const chain = new FallbackChain(
-          [{ provider, model: `w8-repair-block-${streaming}-${afterAck}`, maxAttempts: 1 }],
+          [{ provider, model: `w8-repair-block-${streaming}-${afterAck}`, maxAttempts: 2 }],
           {
             keyFor: () => key,
             sleep: () => Promise.resolve(),

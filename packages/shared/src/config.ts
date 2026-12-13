@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 
-import { McpConnectTimeoutSchema } from './agent.js';
+import { McpConnectTimeoutSchema, ProviderSchema } from './agent.js';
+import { McpNetworkAuthSchema, permitsMcpNetworkBearer } from './mcp-registration.js';
 import {
   URL_HAS_CREDENTIALS,
   chatLimit,
@@ -17,14 +19,9 @@ import { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import { foldPathComponent } from './fs-path-component.js';
 import { OperatorNotesSchema } from './notes.js';
 import { OperatorSkillsSchema } from './skills.js';
+import { ReviewedModelDeploymentSchema } from './reviewed-model-deployment.js';
 export { FS_ROOT_LIMITS } from './fs-root-limits.js';
-import {
-  CHAT_MODES,
-  FS_SCOPE_TIERS,
-  LLM_PROVIDERS,
-  ON_EXCEED_ACTIONS,
-  REASONING_EFFORTS,
-} from './constants.js';
+import { CHAT_MODES, FS_SCOPE_TIERS, ON_EXCEED_ACTIONS, REASONING_EFFORTS } from './constants.js';
 
 /**
  * Configuration schemas (config-spec.md). Validation only — no file IO. The global
@@ -94,7 +91,7 @@ function validateStdioRegistration(server: McpRegistrationDraft, ctx: z.Refineme
 }
 
 /** Network registration (`http`/`websocket`): needs a scheme-checked, credential-free `url`; rejects `env` (no child
- *  process to inject into — 2.R wires `env` ONLY into a stdio spawn; network header-auth is a tracked follow-up). */
+ *  process to inject into — 2.R wires `env` ONLY into a stdio spawn; network Bearer authentication uses a separate auth field). */
 function validateNetworkRegistration(server: McpRegistrationDraft, ctx: z.RefinementCtx): void {
   if (!server.url) {
     ctx.addIssue({
@@ -109,7 +106,7 @@ function validateNetworkRegistration(server: McpRegistrationDraft, ctx: z.Refine
     if (server[field] !== undefined) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: `${field} is not used by a network transport — it applies only to a stdio server process${field === 'env' ? ' (network header-auth is a follow-up)' : ''}`,
+        message: `${field} is not used by a network transport — it applies only to a stdio server process`,
         path: [field],
       });
     }
@@ -150,6 +147,8 @@ export const McpServerRegistrationSchema = z
     command: z.string().optional(),
     args: z.array(z.string()).optional(),
     autostart: z.boolean().optional(),
+    disabled: z.boolean().optional(),
+    auth: McpNetworkAuthSchema.optional(),
     url: z.string().url().optional(),
     env: z.record(z.string(), z.string()).optional(),
     // Opt into a private/loopback network endpoint (ADR-0053 §3) — see `McpServerRefSchema`. Network transports only.
@@ -161,6 +160,15 @@ export const McpServerRegistrationSchema = z
   // .strict(): a typo in a committed MCP key (e.g. `autostrat`) fails loudly — strict config per ADR-0033 (which amends ADR-0023's config carve-out).
   .strict()
   .superRefine((server, ctx) => {
+    if (
+      server.auth !== undefined &&
+      !permitsMcpNetworkBearer(server.transport, server.url, server.allow_local_endpoint)
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['auth'],
+        message: 'Bearer authentication requires a public HTTPS HTTP or SSE endpoint.',
+      });
     if (server.transport === 'stdio') validateStdioRegistration(server, ctx);
     else validateNetworkRegistration(server, ctx);
   });
@@ -279,6 +287,18 @@ export const GlobalConfigSchema = z
          * default-OFF a livable default rather than a dead end: a user who wants current prices types one command.
          */
         auto_refresh: z.boolean().optional(),
+        /** HTTPS catalog base. Changing the host keeps the trusted signing roots and channel. */
+        mirror_url: z
+          .string()
+          .url()
+          .max(512)
+          .refine(
+            (value) =>
+              /^https:\/\/[^/?#@]+(?:\/[^?#]*)?$/u.test(value) &&
+              !/[\\\s\p{Cc}\p{Cf}]/u.test(value),
+            'Use an HTTPS catalog address without credentials, a query or a fragment.',
+          )
+          .optional(),
       })
       .strict()
       .optional(),
@@ -304,12 +324,16 @@ export const GlobalConfigSchema = z
           .min(COMMAND_TIMEOUT_SECONDS.min)
           .max(COMMAND_TIMEOUT_SECONDS.max)
           .optional(),
-        default_model: z.string().optional(),
+        default_model: z
+          .string()
+          .refine(isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE)
+          .optional(),
         // The provider that serves `default_model`, PERSISTED at pick time (ADR-0059 — the provider is authoritative,
         // never re-inferred from the id). Written alongside `default_model` by the `/models` picker + the onboarding
         // wizard so a next-session chat over a live-discovered id whose spelling the prefix map cannot place (e.g.
         // `chatgpt-4o-latest`) still resolves its provider. Absent ⇒ fall back to prefix/catalog inference.
-        default_provider: z.enum(LLM_PROVIDERS).optional(),
+        default_provider: ProviderSchema.optional(),
+        default_model_deployment: ReviewedModelDeploymentSchema.optional(),
         standard_env_key_consent: z
           .object({
             anthropic: z.literal('ANTHROPIC_API_KEY').optional(),
@@ -373,6 +397,16 @@ export const GlobalConfigSchema = z
         delegation_child_max_total_tokens: nonNegativeInt.optional(),
       })
       .strict()
+      .refine(
+        (prefs) =>
+          prefs.default_model_deployment === undefined ||
+          (prefs.default_model_deployment.model === prefs.default_model &&
+            prefs.default_model_deployment.provider === prefs.default_provider),
+        {
+          path: ['default_model_deployment'],
+          message: 'Select the deployment for the configured default provider and model.',
+        },
+      )
       .optional(),
     // The optional second-model reviewer (ADR-0158 section 9): operator-only. It is declared in no other schema, so a project or workspace file that
     // names it fails the strict parse; no flag, environment variable, tool or model reads or changes it.
@@ -395,10 +429,10 @@ export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
 export const ChatConfigSchema = z
   .object({
     default_mode: RepositoryChatModeSchema.optional(),
-    default_model: z.string().optional(),
+    default_model: z.string().refine(isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE).optional(),
     // The provider serving `[chat].default_model`, persisted at pick time (ADR-0059). See the identical
     // `[preferences].default_provider` note above; the project layer overrides the global one, like `default_model`.
-    default_provider: z.enum(LLM_PROVIDERS).optional(),
+    default_provider: ProviderSchema.optional(),
     fs_scope: FsScopeSchema.optional(),
     // Select only within this invocation's independently admitted filesystem grants.
     extra_roots: z
@@ -481,7 +515,7 @@ export const ProjectConfigSchema = z
   .object({
     defaults: z
       .object({
-        model: z.string().optional(),
+        model: z.string().refine(isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE).optional(),
         fs_scope: FsScopeSchema.optional(),
         // Per-call output-token estimate the pre-egress budget governor uses when a node/session
         // omits maxTokens (ADR-0028) — not the model's absolute max, which would over-block.

@@ -12,7 +12,12 @@ vi.mock('better-sqlite3', async (original) => {
   }
   return { ...native, default: NativeConstructorFixture };
 });
-import { createClient, DbOpenError, openReadOnlyClient } from './client.js';
+import {
+  createClient,
+  DbOpenError,
+  openExistingRegistryWriter,
+  openReadOnlyClient,
+} from './client.js';
 import { isOwnedStorageFailure } from './storage-failure-facts.js';
 afterEach(() => {
   faults.failure = undefined;
@@ -52,5 +57,19 @@ it('keeps read-only native infrastructure initialization distinct from an owned 
     if (!(error instanceof DbOpenError)) throw error;
     expect(error.cause).toBe(cause);
     expect(isOwnedStorageFailure(error)).toBe(false);
+  }
+});
+
+it('requires independent evidence of a missing parent before classifying the driver TypeError', () => {
+  faults.failure = new TypeError('Cannot open database because the directory does not exist');
+  for (const open of [openReadOnlyClient, openExistingRegistryWriter]) {
+    let problem: unknown;
+    try {
+      open('fixture.db');
+    } catch (cause) {
+      problem = cause;
+    }
+    expect(problem).toBeDefined();
+    expect(isOwnedStorageFailure(problem)).toBe(false);
   }
 });

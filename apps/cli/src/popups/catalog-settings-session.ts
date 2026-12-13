@@ -1,0 +1,232 @@
+import type { CatalogOperation } from '../commands/descriptors.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
+import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
+import type { OperatorSettingsPort } from './operator-settings-port.js';
+import type { PopupContext } from './popup-host.js';
+import { scrubPopupText } from './popup-text.js';
+import { macrotask, startPopupWork, type PopupWorkOwner } from './popup-work.js';
+import { pathLines, SETTINGS_REPORT_WIDTH } from './settings-path.js';
+
+const ACTIONS = [
+  {
+    id: 'status',
+    label: 'Catalog status',
+    effect: 'Read the local generation, pin and trust state.',
+  },
+  { id: 'diff', label: 'Review changes', effect: 'Read changes in the selected local generation.' },
+  {
+    id: 'verify',
+    label: 'Verify local catalog',
+    effect: 'Check trust and the installed bundle offline.',
+  },
+  {
+    id: 'update',
+    label: 'Check for updates',
+    effect: 'Fetch and verify a signed bundle from the configured public publisher.',
+  },
+  {
+    id: 'import',
+    label: 'Import signed bundle',
+    effect: 'Verify and install a local signed bundle.',
+  },
+  {
+    id: 'export',
+    label: 'Export signed bundle',
+    effect: 'Write the verified bundle to a new file.',
+  },
+  {
+    id: 'pin',
+    label: 'Pin a generation',
+    effect: 'Select a verified local manifest by its full digest.',
+  },
+  { id: 'unpin', label: 'Clear the pin', effect: 'Return to the active verified generation.' },
+] as const satisfies readonly { id: CatalogOperation; label: string; effect: string }[];
+
+type Action = (typeof ACTIONS)[number];
+
+function report(message: string): PopupContent {
+  return {
+    kind: 'report',
+    lines: message
+      .split('\n')
+      .flatMap((line) => wrapRows(scrubPopupText(line), SETTINGS_REPORT_WIDTH)),
+    page: true,
+  };
+}
+
+export function openCatalogSettings(
+  parent: PopupContext,
+  origin: PopupOrigin,
+  run: NonNullable<OperatorSettingsPort['catalog']>,
+  owner: PopupWorkOwner | undefined,
+): void {
+  const menu = 0;
+  const argument = 1;
+  const confirm = 2;
+  const receipt = 3;
+  let active: AbortController | undefined;
+  let status: string | undefined;
+  let unconfigured = false;
+  let selection: { readonly action: Action; readonly value?: string } | undefined;
+  const stop = (): void => {
+    active?.abort();
+    active = undefined;
+  };
+  const showMenu = (context: PopupContext, focus?: string): void => {
+    context.setContent(menu, {
+      kind: 'list',
+      ...(status === undefined ? {} : { lead: status }),
+      rows: ACTIONS.filter(({ id }) => !unconfigured || id === 'status'),
+      initialRow: focus,
+    });
+  };
+  const perform = (
+    context: PopupContext,
+    action: Action,
+    value?: string,
+    initial = false,
+  ): void => {
+    stop();
+    const controller = new AbortController();
+    active = controller;
+    const signal = AbortSignal.any([controller.signal, context.signal]);
+    if (!initial) {
+      context.setContent(receipt, { kind: 'loading', what: action.label }, [], false);
+      context.goToStep(receipt);
+    }
+    startPopupWork(
+      owner,
+      async () => {
+        await macrotask();
+        if (signal.aborted) return;
+        const outcome = await run(action.id, value, signal);
+        if (signal.aborted || active !== controller) return;
+        if (!initial) context.setContent(receipt, report(outcome.message), [], false);
+        const changed =
+          ['update', 'import', 'pin', 'unpin'].includes(action.id) && outcome.exit === 0;
+        const current =
+          action.id === 'status'
+            ? outcome
+            : changed
+              ? await run('status', undefined, signal)
+              : undefined;
+        if (signal.aborted || active !== controller) return;
+        if (current !== undefined) {
+          unconfigured = current.record['reason'] === 'unconfigured';
+          status = unconfigured
+            ? 'Shipped model list · signed updates unavailable'
+            : current.message.split('\n')[0];
+        }
+        showMenu(context, action.id);
+      },
+      () => {
+        if (!signal.aborted)
+          context.setContent(
+            initial ? menu : receipt,
+            {
+              kind: 'error',
+              what: 'Catalog operation could not finish.',
+              next: 'Check local storage and retry.',
+            },
+            [],
+            false,
+          );
+      },
+    );
+  };
+  const review = (context: PopupContext, action: Action, value?: string): void => {
+    selection = { action, ...(value === undefined ? {} : { value }) };
+    context.setContent(
+      confirm,
+      report(
+        [action.label, action.effect, ...(value === undefined ? [] : pathLines(value))].join('\n'),
+      ),
+      [],
+      'review',
+    );
+    context.goToStep(confirm);
+  };
+  const opened = parent.openChild(
+    {
+      id: 'signed-catalog-settings',
+      title: 'Catalog',
+      origin,
+      steps: [
+        { name: 'Catalog', content: { kind: 'loading', what: 'Reading catalog' }, enter: 'open' },
+        {
+          name: 'Input',
+          back: menu,
+          content: report(''),
+          filter: true,
+          textEntry: true,
+          entryLabel: 'Path or digest',
+          deliberateEnter: true,
+          enter: 'review',
+        },
+        {
+          name: 'Review',
+          back: menu,
+          content: report(''),
+          holds: 'chord',
+          chordOnDemand: true,
+          chord: { verb: 'continue' },
+          enter: 'review',
+        },
+        { name: 'Result', back: menu, content: report('') },
+      ],
+    },
+    {
+      enter: (context, row, text) => {
+        if (context.stepIndex() === confirm && selection !== undefined) {
+          if (!context.reportRead()) {
+            context.notify('Read the full catalog action before confirming.');
+            return;
+          }
+          context.setContent(confirm, report(selection.action.label), [], false);
+          context.armReviewedChord();
+          return;
+        }
+        if (context.stepIndex() === argument && selection !== undefined) {
+          const value = text?.trim();
+          if (value === undefined || value.length === 0 || containsCredentialText(value)) {
+            context.notify('Enter a catalog path or manifest digest.');
+            return;
+          }
+          review(context, selection.action, value);
+          return;
+        }
+        const action = ACTIONS.find(({ id }) => id === row?.id);
+        if (action === undefined) return;
+        if (action.id === 'pin' || action.id === 'import' || action.id === 'export') {
+          selection = { action };
+          context.setContent(
+            argument,
+            report(
+              action.id === 'pin'
+                ? 'Enter the full manifest digest.'
+                : 'Enter the bundle file path.',
+            ),
+            undefined,
+            'review',
+            { value: '' },
+          );
+          context.goToStep(argument);
+        } else if (action.id === 'update' || action.id === 'unpin') review(context, action);
+        else perform(context, action);
+      },
+      chord: (context) => {
+        const choice = selection;
+        selection = undefined;
+        if (choice !== undefined && context.stepIndex() === confirm)
+          perform(context, choice.action, choice.value);
+      },
+      stepChanged: (_context, from) => {
+        if (from === receipt) stop();
+        selection = undefined;
+      },
+      closed: stop,
+    },
+  );
+  const statusAction = ACTIONS[0];
+  if (opened.opened) perform(opened.context, statusAction, undefined, true);
+}

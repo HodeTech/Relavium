@@ -103,7 +103,7 @@ export function canonicalJson(value: unknown, depth = 0): string {
  * two machines — and not `String.prototype.<` inline, because a named function is where that reason can be
  * written down next to the code that depends on it.
  */
-function compareCodeUnits(a: string, b: string): number {
+export function compareCodeUnits(a: string, b: string): number {
   if (a < b) return -1;
   return a > b ? 1 : 0;
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { ProviderId } from '../types.js';
+import type { BuiltInProviderId } from '../types.js';
 import { isNonChatModelId } from '../model-kind.js';
 import { providerIdForCatalogKey } from './catalog-providers.js';
 import type {
@@ -170,7 +170,7 @@ export type ModelsDevPayload = z.infer<typeof ModelsDevPayloadSchema>;
 
 /** A model the upstream payload carried but we could not use, and why. Surfaced by the sync, never swallowed. */
 export interface DroppedModel {
-  readonly provider: ProviderId;
+  readonly provider: BuiltInProviderId;
   readonly modelId: string;
   readonly reason: string;
 }
@@ -246,7 +246,7 @@ function toPriceTiers(
  * claim a price of zero, which is worse than their absence: a $0 row *engages* the cost cap and passes it.
  */
 export function normalizeCatalogModel(
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   raw: ModelsDevModel,
 ): CatalogModel | undefined {
   // A null/absent `limit` is treated as absent, not a parse error (review M7): the model is dropped cleanly (no
@@ -312,7 +312,7 @@ function idOfUnvalidated(raw: unknown): string | undefined {
  * first and drops the duplicate VISIBLY, rather than letting one arbitrarily overwrite a row already admitted.
  */
 function processModel(
-  providerId: ProviderId,
+  providerId: BuiltInProviderId,
   recordKey: string,
   rawModel: unknown,
   catalog: Record<string, CatalogModel>,

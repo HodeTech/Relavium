@@ -20,7 +20,12 @@ import { KEYS, mountHome, type HomeMount } from '../render/tui/surface-matrix/ho
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
 import { DOCTOR_STEP } from './doctor-popup.js';
 import { openDoctor, type DoctorPort, type DoctorSurface } from './doctor-port.js';
-import { recordingProvider, stubProbes, stubResolver } from './doctor.test-support.js';
+import {
+  diagnosticFixture,
+  recordingProvider,
+  stubProbes,
+  stubResolver,
+} from './doctor.test-support.js';
 import type { PopupHost } from './popup-host.js';
 
 type Host = 'home' | 'chat' | 'standalone-chat';
@@ -50,6 +55,7 @@ function doctorFor(host: Host) {
   const seam = stubResolver({ keys: { anthropic: KEY }, providers: { anthropic } });
   const probes = stubProbes(seam.resolver);
   const port: DoctorPort = {
+    diagnostics: diagnosticFixture(),
     scope: {},
     surface: surfaceOf(host),
     resultKey: host === 'home' ? 'home' : 'session',
@@ -148,7 +154,7 @@ describe.each(HOSTS)('/doctor in the %s host', (host) => {
         await m.until(() => m.frame().join('\n').includes('https://api.anthropic.com'));
         expect(doctorStep(m)).toBe(DOCTOR_STEP.line);
         expect(m.frame().join('\n')).toContain(
-          'Sends one small request per provider, with its key, to:',
+          '1 potentially paid text check · with key · ping · 10 s each',
         );
       } finally {
         m.unmount();

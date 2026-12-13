@@ -7,7 +7,7 @@
 import { Readable } from 'node:stream';
 
 import { createClient, createProviderStore, runMigrations, type DbClient } from '@relavium/db';
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionWorkOwner } from '../chat/session-work-owner.js';
@@ -75,6 +75,7 @@ function memKeychain(throwOnSet = false): KeychainStore & { readonly stored: Map
   const stored = new Map<string, string>();
   return {
     stored,
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => stored.get(account) ?? null,
     set: (account, secret) => {
       if (throwOnSet) throw new KeychainUnavailableError('keychain is locked');
@@ -109,11 +110,11 @@ interface Journey {
 
 async function journey(options: {
   readonly steps: readonly Step[];
-  readonly validate?: (id: ProviderId, key: string) => Promise<ProviderKeyValidation>;
+  readonly validate?: (id: BuiltInProviderId, key: string) => Promise<ProviderKeyValidation>;
   readonly keychain?: KeychainStore;
   readonly providerStore?: ReturnType<typeof createProviderStore>;
   readonly writeDefaultModel?: ReturnType<typeof vi.fn>;
-  readonly initialProvider?: ProviderId;
+  readonly initialProvider?: BuiltInProviderId;
 }): Promise<Journey> {
   // An injected clock and a host that acknowledges every frame it is given, as the card's host does (`native-prompt-host.tsx`): a GUARDED
   // row (`Retry the check`, SE-L3) answers only on a frame that was shown, after its lockout.
@@ -256,7 +257,7 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
     expect(writeDefaultModel).not.toHaveBeenCalled();
   });
 
-  it('a keychain write that fails names the variable, stores nothing (no row, no default), never echoes the key, and ends cleanly', async () => {
+  it('a keychain write that fails names the variable, leaves only pending intent (no default), never echoes the key, and ends cleanly', async () => {
     const keychain = memKeychain(true);
     const s = store();
     const writeDefaultModel = vi.fn();
@@ -268,7 +269,8 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
     });
     expect(result).toEqual({ kind: 'finished', stored: false });
     expect(keychain.stored.size).toBe(0);
-    expect(s.get('gemini')).toBeUndefined();
+    expect(s.get('gemini')?.nativeBindingPending).toBe(true);
+    expect(s.get('gemini')?.apiKeyKeychainRef).toBeUndefined();
     expect(writeDefaultModel).not.toHaveBeenCalled();
     expect(lastNote).toContain(providerKeyEnvVar('gemini'));
     expect(lastNote.toLowerCase()).toContain('keychain');
@@ -279,6 +281,12 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
   it('a store fault AFTER the keychain write is the generic failure: never labelled a keychain failure, its message never shown, the key stays stored, no default', async () => {
     const keychain = memKeychain();
     const real = store();
+    real.upsert({
+      name: 'deepseek',
+      displayName: 'DeepSeek',
+      baseUrl: KNOWN_PROVIDERS.deepseek.baseUrl,
+    });
+    real.setKeychainRef('deepseek', keychainAccount('deepseek'));
     const writeDefaultModel = vi.fn();
     const { result, frames, lastNote } = await journey({
       steps: [{ select: 'deepseek' }, { key: 'sk-ds-1234' }],
@@ -297,6 +305,7 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
     expect(frames).not.toContain('db write failed');
     expect(frames).not.toContain('sk-ds-1234');
     expect(keychain.stored.get(keychainAccount('deepseek'))).toBe('sk-ds-1234');
+    expect(real.get('deepseek')?.nativeBindingRevision).toBe(0);
     expect(writeDefaultModel).not.toHaveBeenCalled();
   });
 });
@@ -307,7 +316,7 @@ describe('the check and the choices after it failed (ported)', () => {
     const checked: string[] = [];
     return {
       checked,
-      validate: (_id: ProviderId, key: string): Promise<ProviderKeyValidation> => {
+      validate: (_id: BuiltInProviderId, key: string): Promise<ProviderKeyValidation> => {
         checked.push(key);
         return Promise.resolve(results.shift() ?? OK);
       },
@@ -401,6 +410,40 @@ describe('the check and the choices after it failed (ported)', () => {
     expect(selects[0]?.message).not.toContain('offline');
   });
 
+  it.each([
+    ['permission', 'denied access', 'Check project and API key permissions.', 'retry'],
+    ['account_limit', 'account limits', 'Check API billing, credits, or limits.', 'retry'],
+    ['test_target', 'test model or endpoint', 'Check model access and API address.', 'retry'],
+    [
+      'request_rejected',
+      'rejected the verification request',
+      'Check the provider and API address.',
+      'retry',
+    ],
+    ['rate_limit', 'limited the check', undefined, 'recheck'],
+  ] as const)(
+    'gives safe OpenAI setup guidance for %s',
+    async (reason, message, hint, selected) => {
+      const keychain = memKeychain();
+      const { frames, selects } = await journey({
+        steps: [{ select: 'openai' }, { key: 'fixture-opaque-key' }, { select: 'skip' }],
+        keychain,
+        validate: () =>
+          Promise.resolve({ ok: false, reason, detail: 'remote echoed fixture-opaque-key' }),
+      });
+      const failure = selects[0];
+      expect(failure?.message).toContain(`OpenAI `);
+      expect(failure?.message).toContain(message);
+      expect(failure?.options[failure.selected]?.value).toBe(selected);
+      expect(failure?.options[failure.selected]?.hint).toBe(hint);
+      expect(failure?.options.find((option) => option.value === 'recheck')?.guarded).toBe(
+        reason === 'rate_limit' ? true : undefined,
+      );
+      expect(frames).not.toContain('fixture-opaque-key');
+      expect(keychain.stored.size).toBe(0);
+    },
+  );
+
   it('Retry the check runs the SAME check with the SAME key, any number of times: nothing is asked for again, and the key that verifies is stored', async () => {
     const keychain = memKeychain();
     const check = queued([
@@ -485,7 +528,7 @@ describe('the check and the choices after it failed (ported)', () => {
 });
 
 describe('the setup admits every write against its own flow (M1)', () => {
-  it('a flow cancelled inside the keychain write registers no provider row, even where the host’s own admission does not read the flow', async () => {
+  it('a flow cancelled inside the keychain write leaves only pending intent, even where the host’s own admission does not read the flow', async () => {
     const channel = createNativePromptChannel();
     const signal = channel.flow.begin();
     const s = store();
@@ -496,6 +539,7 @@ describe('the setup admits every write against its own flow (M1)', () => {
         io,
         store: s,
         keychain: {
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
           get: () => null,
           set: (_account, value) => {
             stored.push(value);
@@ -521,7 +565,8 @@ describe('the setup admits every write against its own flow (M1)', () => {
     await channel.flow.end();
     expect(stored, 'the keychain write had happened').toEqual(['credential-6203']);
     expect(result).toEqual({ kind: 'finished', stored: true });
-    expect(s.get('openai'), 'no row was registered after the cancel').toBeUndefined();
+    expect(s.get('openai')?.nativeBindingPending).toBe(true);
+    expect(s.get('openai')?.apiKeyKeychainRef).toBeUndefined();
   });
 });
 

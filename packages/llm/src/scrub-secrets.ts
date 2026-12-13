@@ -32,6 +32,30 @@ export function scrubSecrets(text: string): string {
   return toFixedPoint(scrubOnce, text, MASKED);
 }
 
+/** Check decoded provider data against the exact credential attached to this request. */
+export function containsResolvedCredential(value: unknown, credential: string): boolean {
+  if (credential === '') return false;
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const entry = pending.pop();
+    if (typeof entry === 'string') {
+      if (entry.includes(credential) || stripTerminalControls(entry).includes(credential))
+        return true;
+    } else if (typeof entry === 'number') {
+      if (JSON.stringify(entry).includes(credential)) return true;
+    } else if (typeof entry === 'boolean' || entry === null) {
+      if (String(entry) === credential) return true;
+    } else if (typeof entry === 'object') {
+      for (const [key, item] of Object.entries(entry)) {
+        if (key.includes(credential) || stripTerminalControls(key).includes(credential))
+          return true;
+        pending.push(item);
+      }
+    }
+  }
+  return false;
+}
+
 /** Original UTF-16 source coordinates, before replacement or display normalization. */
 export interface SecretMaskRange {
   readonly start: number;

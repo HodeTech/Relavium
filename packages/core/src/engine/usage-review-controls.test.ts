@@ -11,7 +11,12 @@ import {
 import { createOpenAiAdapter } from '@relavium/llm/adapters';
 import type { LlmProvider, StreamChunk } from '@relavium/llm';
 import { AgentSession } from './agent-session.js';
-import { DEFAULT_AGENT_TURN_LIMITS, runAgentTurn, type AgentTurnParams } from './agent-turn.js';
+import {
+  DEFAULT_AGENT_TURN_LIMITS,
+  captureAgentTurnOutcome,
+  runAgentTurn,
+  type AgentTurnParams,
+} from './agent-turn.js';
 import { MoneyDurability, type SettledAttemptDraft } from './money-durability.js';
 import { KNOWN_EMPTY_RECEIPTS } from './turn-receipts.js';
 
@@ -43,7 +48,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function accounting(provider: LlmProvider) {
+function accounting(provider: LlmProvider, maxAttempts = 1) {
   const fold = new UsageCoverageFold();
   fold.start('complete');
   let ordinal = 0,
@@ -82,7 +87,7 @@ function accounting(provider: LlmProvider) {
     nodeId: 'review',
     messages: [],
     temperature: 0.7,
-    planEntries: [{ provider, model: 'repair-review-fixture', maxAttempts: 1 }],
+    planEntries: [{ provider, model: 'repair-review-fixture', maxAttempts }],
     chainCapabilities: {
       keyFor: () => 'offline',
       sleep: () => Promise.resolve(),
@@ -108,15 +113,19 @@ function accounting(provider: LlmProvider) {
   };
   return { fold, money, params, ids, settlements, writes: () => writes };
 }
-function nativeRepair() {
+function nativeReply(repair: boolean) {
   let calls = 0;
   const provider = createOpenAiAdapter({
     baseURL: 'https://offline.invalid/v1',
     maxRetries: 0,
-    fetch: () => {
+    fetch: (_url, init) => {
       calls++;
+      if (typeof init?.body !== 'string') throw new Error('expected native JSON request');
+      const sent: unknown = JSON.parse(init.body);
+      if (calls === 1 && repair) expect(sent).toMatchObject({ temperature: 0.7 });
+      else expect(sent).not.toHaveProperty('temperature');
       return Promise.resolve(
-        calls === 1
+        calls === 1 && repair
           ? new Response(
               JSON.stringify({
                 error: {
@@ -138,12 +147,16 @@ function nativeRepair() {
                 JSON.stringify({
                   id: 'offline',
                   choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-                  usage: {
-                    prompt_tokens: 0,
-                    completion_tokens: 0,
-                    total_tokens: 0,
-                    prompt_tokens_details: { cached_tokens: 0 },
-                  },
+                  ...(repair
+                    ? {
+                        usage: {
+                          prompt_tokens: 0,
+                          completion_tokens: 0,
+                          total_tokens: 0,
+                          prompt_tokens_details: { cached_tokens: 0 },
+                        },
+                      }
+                    : {}),
                 }) +
                 '\n\ndata: [DONE]\n\n',
               { headers: { 'content-type': 'text/event-stream' } },
@@ -154,22 +167,21 @@ function nativeRepair() {
   return { provider, calls: () => calls };
 }
 
-it('actual custom SDK repair unknown survives both durable coverage and returned turn coverage', async () => {
-  const native = nativeRepair();
-  const h = accounting(native.provider);
-  const result = await runAgentTurn(h.params);
-  expect(native.calls()).toBe(2);
-  expect(result.text).toBe('summary');
-  expect(result.usageCoverage).toEqual({
+it('a custom SDK rejection holds delivery and coverage without a second start', async () => {
+  const native = nativeReply(true);
+  const h = accounting(native.provider, 2);
+  const result = await captureAgentTurnOutcome(h.params);
+  expect(native.calls()).toBe(1);
+  expect(result).toMatchObject({ kind: 'failed', deliveryUncertain: true });
+  expect(h.fold.snapshot().coverage).toEqual({
     unverified: false,
     pendingInvocations: 0,
     unknownCalls: 1,
   });
-  expect(h.fold.snapshot().coverage).toEqual(result.usageCoverage);
 });
 
-it('actual custom SDK summary repair remains unknown in successful compaction coverage', async () => {
-  const native = nativeRepair();
+it('a custom SDK summary with no receipt remains unknown in successful compaction coverage', async () => {
+  const native = nativeReply(false);
   const h = accounting(native.provider);
   const messages = ['old context', 'middle context', 'latest'].map((text) => ({
     role: 'user' as const,
@@ -214,7 +226,7 @@ it('actual custom SDK summary repair remains unknown in successful compaction co
     },
   );
   const result = await session.compact();
-  expect(native.calls()).toBe(2);
+  expect(native.calls()).toBe(1);
   expect(result).toMatchObject({
     kind: 'compacted',
     summaryUsageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 1 },
@@ -226,7 +238,7 @@ for (const forcedHint of [false, true])
   it(`final incomplete raw receipt retires identity while preserving uncertainty (stale hint=${forcedHint})`, async () => {
     const raw = deferred<IteratorResult<StreamChunk>>(),
       entered = deferred<void>();
-    const native = nativeRepair();
+    const native = nativeReply(true);
     const provider: LlmProvider = {
       ...native.provider,
       stream: (): AsyncIterableIterator<StreamChunk> => ({
@@ -300,7 +312,7 @@ for (const forcedHint of [false, true])
 it('late pricing failure persists complete quantities and unpriced coverage before the money health join fails', async () => {
   const raw = deferred<IteratorResult<StreamChunk>>(),
     entered = deferred<void>();
-  const native = nativeRepair();
+  const native = nativeReply(true);
   const provider: LlmProvider = {
     ...native.provider,
     stream: (): AsyncIterableIterator<StreamChunk> => ({

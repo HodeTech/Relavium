@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadResolvedConfig } from '../config/load.js';
 import { ConfigWriteRefusedError } from '../config/write.js';
 import type { NoticeFlush } from '../engine/effect-retention.js';
+import { ModelChoiceChangedError } from '../popups/model-confirmation.js';
 import { CliError } from '../process/errors.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { createChatDefaultModelWriter, saveDefaultModel } from './default-model-save.js';
@@ -252,6 +253,20 @@ describe('a stand-alone chat’s writer (the Home’s path and consent)', () => 
     expect(written).toMatch(/default_model = "gpt-5"/u);
     expect(written).toMatch(/default_provider = "openai"/u);
     expect(written).toMatch(/reasoning_effort = "high"/u);
+  });
+
+  it('checks the selected model again after waiting for visible rewrite disclosure', async () => {
+    const original = '[preferences]\ndefault_model = "prior"\n';
+    const f = writerFixture(original);
+    let current = true;
+    const pending = f.write('gpt-5', 'openai', undefined, undefined, () => {
+      if (!current) throw new ModelChoiceChangedError();
+    });
+    await vi.waitFor(() => expect(f.notes.length).toBeGreaterThan(0));
+    current = false;
+    f.show();
+    await expect(pending).rejects.toBeInstanceOf(ModelChoiceChangedError);
+    expect(readFileSync(f.configPath, 'utf8')).toBe(original);
   });
 
   it('an existing config is rewritten only behind this chat’s card, which says it loses its comments, and only once that card is visible', async () => {

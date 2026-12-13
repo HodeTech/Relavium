@@ -1,91 +1,108 @@
 # MCP management in the CLI
 
-- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Status**: Local management implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). MVP-7/D90 governs built-in network activation.
 - **Related**: [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md), [Phase 2.6.I](../../roadmap/phases/phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [surface language](surface-language.md).
 
 ## Entry and lifecycle
 
-`/mcp` on the Home and in a chat opens the same local, searchable list. Each
-row gives the server name, scope, transport, last checked status, connection
-action and default-agent attachment state. Opening the list only reads local
-state. Use the ordinary popup flow for edits and existing sheets for consent.
-The [MCP transport contract](../shared-core/mcp-integration.md#mvp-9-auth-discovery-and-cancellation-proposed)
-owns credential resolution, discovery and dispatch admission.
+`/mcp` in Home and chat opens the same searchable local list. Each row shows
+name, source and scope, transport, last checked status, credential state,
+attachment state and unattended permission. Opening the list reads local
+records and returns without connecting, spawning or resolving a credential.
+Large lists show **Next page** and **Previous page** when more registrations
+are available. Filtering applies to the page on screen.
+Choose **Add MCP server**, select a transport, and enter the registration
+name and destination in the labeled fields. Local programs accept arguments
+and environment references. Network connections to local endpoints ask for
+explicit approval. For public HTTPS, enter a Bearer credential name when
+needed and use masked input to store its value separately. A saved Bearer
+reference still requires public HTTPS without a query or fragment after an
+edit. Moving to an approved local endpoint removes the reference and keeps
+the stored value. Leave the timeout blank to use the transport default or
+keep the saved timeout when editing. If a paste exceeds the field limit,
+Relavium keeps the previous input and shows the limit notice. Replace
+credential-shaped text with its named reference in the registration.
+Page through the complete destination or executable, arguments and
+environment references before confirming the save.
+
+For a legacy registration with embedded credentials, edit it to use named
+secret references before enabling, testing or attaching it. Its disable and
+remove actions remain available.
+[Commands](commands.md#mvp-9-mcp-commands) owns shell grammar and machine
+output. [MCP integration](../shared-core/mcp-integration.md#mvp-9-credential-discovery-and-authority-contract)
+owns credential, discovery and dispatch authority.
 
 | Operator action | Result |
 |---|---|
-| Add or edit | Preview the exact operator config change and explain the config rewrite. Show the resolved command or destination, transport and authentication source. Show eligibility and grant changes before confirmation. A newly saved server is available to explicit configuration and testing. |
-| Test connection | Make one explicit, bounded connect and tool-list check using the current scope and consent rules. Report authentication, discovery and runtime support separately. A test result supplies evidence for review. |
-| Attach to default agent | Show the server, affected chat scope and selected tool names. Confirm the effective approved route and tool set through a separate action. The next safe agent boundary uses the approved set. |
-| Allow use in Auto | Offer this separately for an approved network attachment after the D90/MVP-7 policy check. Explain that tools can run unattended and can send data to the shown server. |
-| Disable or remove | Show the affected attachments, grants and valid references before confirmation. Stop admitting future dispatch at the restrictive change. Leave running-call outcomes and history discoverable. Removing a registration leaves key deletion to an explicit credential action. |
+| Add or edit | Preview the operator config change and disclose TOML reserialization. Show the exact command or destination, transport and auth source. Separate the save and any later spawn, credential or tool consent. Show affected bindings or attachments before confirmation. |
+| Test connection | Review the full saved network URL or resolved local program and its arguments before one explicit bounded connection and discovery check. Report authentication, discovery and runtime support separately. A successful test supplies evidence for review. |
+| Attach to built-in chat agent | Show source, scope, exact approved destination or stdio proof and the chosen tools. Confirm separately. Use the current approval at the next safe agent boundary. Show gated state for a network attachment that is awaiting policy activation. |
+| Allow use in Auto | Offer a separate TTY confirmation after the network-policy gate. Show the approved tools, destination and possible unattended data transfer. |
+| Withdraw | Show what will end. Offer separate actions to withdraw unattended use or detach the whole tool set. Home and chat expose the same current decisions in the MCP section of `/permissions`. |
+| Disable or remove | Show affected references, bindings and attachments. Fence new calls at the restrictive change. Preserve the running-call outcome and history. Key deletion is an explicit credential action. |
 
-A project-owned entry is inspectable and testable with its proper authority.
-Show its source and offer an operator-owned copy only after resolving duplicate
-names and route and credential consent. Keep focus by source and stable
-registration identity. On conflicting edits refresh the preview and retain the
-safe input fields. Preserve focus through discovery refresh, resize and
-navigation. Unavailable or blocked rows show one local repair action.
+Show the actual source of a project-owned registration. Offer an
+operator-owned copy with a new name and separate destination/credential
+review. Keep focus by source and stable registration identity. On conflict,
+refresh the preview and preserve safe inputs. On discovery refresh, resize
+or navigation, keep the selected row. Show one local repair action for each
+blocked row and keep management available with an empty catalog.
 
-Use the existing masked input owner for new named credentials. A destructive
-operation uses explicit confirmation. Keep last durable operation state visible
-when the user cancels during publication. Reports and machine output contain
-bounded reason codes, sanitized display labels, and timestamps. They omit raw
-server payloads, tool arguments and results, credential values, and unvalidated
-URLs. A project without registrations can open the management surface
-immediately.
+Use the existing masked input owner for credentials. Confirm destructive
+actions. If the operator cancels while publication is in progress, report
+the last durable outcome. Sanitize display text and omit raw payloads,
+tool arguments and results, secret values and unvalidated URLs. The
+[canonical permissions view](command-permissions.md) owns the management
+popup framework.
 
-## Command parity
+Select a registration to inspect its connection, credential and discovery
+status, run a bounded test, or review its attachments. The list keeps the
+last complete local discovery through a failed or partial test. Manage
+credentials with masked input and review exact tool selections in `/mcp`
+or through the interactive shell commands. In `/mcp`, review the local
+program and scope, select tools from the live listing, and confirm a fresh
+check before publishing the attachment. The MCP permissions view uses the same scoped
+revision for a withdrawal as the shell. A saved attachment remains available
+for withdrawal when its current proof needs review. A successful withdrawal fences
+new calls in an open chat. Fresh and resumed built-in chats verify the
+current local decisions when establishing their live tool registry.
 
-The MVP-9 commands extend the normal descriptor and [machine-output contract](commands.md#the---json-machine-output-contract).
-Home and shell invoke the same host operations. Existing consent, explicit
-ownership and pre-egress checks also apply to non-TTY calls.
-
-| Command | Behavior |
-|---|---|
-| `relavium mcp list [--json]` | Local status and eligible actions. No credential resolution and no connect or spawn. |
-| `relavium mcp add <name> …`, `relavium mcp edit <name> …` | Accept the typed transport fields below. `--dry-run` returns the proposed change and current writer revision. A non-TTY mutation requires that revision through `--if-revision <revision>`. |
-| `relavium mcp test <name> [--json]` | An explicit bounded health and discovery check. No arbitrary tool execution. |
-| `relavium mcp attach <name>`, `relavium mcp detach <name>` | Bind or withdraw the selected registration and reviewed tool set for the default agent within the selected scope. A non-TTY attachment requires an already approved exact grant. |
-| `relavium mcp enable <name>`, `relavium mcp disable <name>`, `relavium mcp remove <name> [--force]` | Change or remove an operator registration after showing its scope, identity and consequence. Non-TTY mutations require the applicable revision and ownership checks. Non-TTY removal also uses `--force`. |
-| `relavium mcp set-secret <name>`, `relavium mcp remove-secret <name>` | Use the isolated host custody and masked input or the existing bounded stdin convention. Removing a secret withdraws its bindings at fresh dispatch. Never accept a credential in argv. |
-
-Add takes `--transport <stdio|http|sse|websocket>`. Stdio takes
-`--command <path>`, repeatable `--arg <value>`, and repeatable
-`--env-secret <variable>=<name>`. Network transports take `--url <url>`
-and the network options supported by the transport boundary. Use
-`--bearer-secret <name>` for a named HTTPS binding and
-`--allow-local-endpoint` for an approved local route. Edit updates only
-fields present and shows when a route or grant requires review. Attach and
-detach take `--scope <operator|project>`. Attach also takes repeatable
-`--tool <id>` in the headless entry and matches an existing operator-approved
-grant. Resolve project scope against the current admitted project. A TTY
-offers the same selections through the form. Unattended permission is
-granted by its own TTY confirmation.
-
-Machine output uses `schemaVersion: 1`, `action`, `status`, and a bounded
-stable `reason` on refusal or failure. Include `serverId`, `scope`,
-`transport`, `revision` and the applicable test or attachment outcome
-where known. Mutations distinguish `draft`, `committed`, `conflict`,
-`cancelled`, and `failed`. The list reports one inert record per
-registration. Return exit `0` for a completed action or local read, `2`
-for invalid input or a missing precondition, and `1` for a transport,
-storage or outcome failure. Existing process signal conventions apply.
-The descriptor owns parser, help and machine compatibility fixtures.
+If a registration collision appears while the Home or chat is open, `/mcp`
+shows the saved declarations by source and lets the operator disable or
+remove an unambiguous operator registration. Edit names duplicated within one
+file in that file. Disabling a registration keeps its name reserved, so a
+conflict persists until a conflicting declaration is removed or renamed.
+If the initial check of the default configuration prevents the Home from
+opening, use the [shell repair commands](commands.md#mvp-9-mcp-commands).
+For an explicitly selected alternate config, edit its conflicting declarations
+in that file.
 
 ## Acceptance through the normal entry points
 
-- In the Home, add and test stdio and HTTPS fixtures, attach a selected tool,
-  observe its availability, edit the registration, and withdraw access.
-  Check the chat and CLI paths against the same authority and state.
-- Verify keyboard-only flow, small terminal and monochrome, busy or expired
-  state, Escape during a test, and resize during masked input. A slow probe
-  leaves the local list ready, preserves selection and displays its outcome
-  without reopening a previous popup.
-- Verify config conflict and file repair, keychain failure, changed destination,
-  changed tool schema, stale or missing cache, and refusal before dispatch when
-  a grant is missing. Measure cold discovery and a warm cache with a fixed
-  delayed list response.
-- Test real in-flight cancellation through an existing CLI entry and SDK
-  transport. A server that continues after cancellation gives no retry or
-  success inference. Report the unresolved outcome when needed.
+- In the Home, add and test stdio and HTTPS fixtures, select and attach one
+  tool, reopen chat, revise the registration, and withdraw through
+  `/permissions`. Verify shell parity, cross-project isolation, new-name
+  copy and no implicit tool grant from existing or imported registrations.
+- Exercise effective name and tool namespace collisions, a changed stdio
+  fingerprint, a missing/locked keychain, fresh provisioning after endpoint
+  change, rotation, disable/re-enable and withdrawal. Search every public
+  output, config and event projection for the fixture secrets. Attempt to
+  use provider, search-provider or stdio custody through the network path and
+  verify refusal before header construction.
+- Exercise first headless add against an absent target and an existing
+  config, wrong revision, concurrent writer, guarded removal and the
+  distinction between pre-publication cancellation and a committed write.
+- Before the network policy gate, verify the built-in chat agent cannot
+  attach or use a network tool. After activation, separately exercise no
+  attachment, missing unattended permission, global Auto acceptance alone,
+  stale registry, alias and `mcp_call` paths. Withdraw unattended permission
+  mid-session and show the next applicable boundary. An already dispatched
+  effect keeps its own outcome.
+- Verify keyboard-only use, small terminal and monochrome, expired approval,
+  resize during masked input and Escape during a slow test. Keep the local
+  list responsive with a stable selection. Measure cold and warm local
+  first paint and live discovery separately.
+- Exercise a corrupt/expired cache, wrong protocol or credential revision,
+  schema change within TTL and notification. No partial response authorizes
+  a tool. Prove pre-dispatch cancellation and ambiguous in-flight outcomes
+  through the existing SDK transport with an isolated controlled server.

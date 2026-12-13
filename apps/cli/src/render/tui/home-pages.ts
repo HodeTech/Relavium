@@ -388,6 +388,7 @@ const TYPE_A_MESSAGE: LegendItem = { text: 'type a message to chat' };
 /** `Tab` fills the landing prompt's example in (ADR-0146 §1): named only where the example is on screen, an empty prompt on the landing. */
 const TAB_FILLS_EXAMPLE: LegendKey = { keys: 'Tab', verb: 'fill the example' };
 /** What `Enter` does with no key, the draft kept (ADR-0146 §5). */
+const REVIEW_MODELS: LegendKey = { keys: 'Enter', verb: 'review models' };
 const CONNECT_A_PROVIDER: LegendKey = { keys: 'Enter', verb: 'connect a provider' };
 /** `↑` from the docked prompt's first line goes back onto the list's last row. */
 const BACK_TO_LIST: LegendKey = { keys: '↑', verb: 'back to the list' };
@@ -408,7 +409,11 @@ const NEWLINE: LegendKey = { keys: 'Ctrl+J', verb: 'newline' };
  * waits, was gone at 80), the docked prompt keeps it whole.
  */
 function draftItems(
-  state: { readonly draft: string; readonly keyless: boolean },
+  state: {
+    readonly draft: string;
+    readonly keyless: boolean;
+    readonly modelSetupRequired?: boolean | undefined;
+  },
   newline: number | 'required',
   kept: number | 'required' = 'required',
 ): readonly HintPart[] {
@@ -417,9 +422,9 @@ function draftItems(
       { item: { keys: 'Enter', verb: 'run' }, priority: 'required' },
       { item: NEWLINE, priority: newline },
     ];
-  if (state.keyless)
+  if (state.keyless || state.modelSetupRequired === true)
     return [
-      { item: CONNECT_A_PROVIDER, priority: 'required' },
+      { item: state.keyless ? CONNECT_A_PROVIDER : REVIEW_MODELS, priority: 'required' },
       { item: { text: 'your message is kept' }, priority: kept },
     ];
   return [
@@ -433,6 +438,7 @@ export interface LandingHintState {
   readonly interruptArmed: boolean;
   readonly draft: EditorState;
   readonly keyless: boolean;
+  readonly modelSetupRequired?: boolean | undefined;
   /** A hosted run is executing and has a run `Enter` shows: the run's own row says so, and `Enter` does not connect a provider first. */
   readonly runCanBeShown: boolean;
   /** What the work page lists; all zero when there is nothing to continue (no `↓` at all). */
@@ -474,17 +480,23 @@ function emptyLandingParts(
 ): readonly HintPart[] {
   // No key and no run to show: `Enter` connects one. With an indicator beside it the call gives way before the counts do (the status line
   // above says it too).
-  const connects = state.keyless && !state.runCanBeShown;
+  const action = state.runCanBeShown
+    ? undefined
+    : state.keyless
+      ? CONNECT_A_PROVIDER
+      : state.modelSetupRequired === true
+        ? REVIEW_MODELS
+        : undefined;
   const parts: HintPart[] = [];
-  if (connects)
-    parts.push({ item: CONNECT_A_PROVIDER, priority: indicator === undefined ? 'required' : 1 });
+  if (action !== undefined)
+    parts.push({ item: action, priority: indicator === undefined ? 'required' : 1 });
   parts.push({ item: SLASH_COMMANDS, priority: 'required' });
   if (indicator !== undefined) {
     parts.push({ item: indicator.head, priority: 'required' });
     for (const extra of indicator.extras) parts.push({ item: extra, priority: 'required' });
     if (indicator.sessions !== undefined) parts.push({ item: indicator.sessions, priority: 3 });
     if (indicator.runs !== undefined) parts.push({ item: indicator.runs, priority: 2 });
-  } else if (!connects) parts.push({ item: TYPE_A_MESSAGE, priority: 1 });
+  } else if (action === undefined) parts.push({ item: TYPE_A_MESSAGE, priority: 1 });
   // The example is on screen (and `Tab` fills it in) only behind a prompt with nothing in it at all, not behind a blank draft (CO77).
   if (state.draft.text.length === 0)
     parts.push({ item: TAB_FILLS_EXAMPLE, priority: indicator === undefined ? 2 : 0 });
@@ -613,7 +625,7 @@ function urgentHint(
   for (const indicator of urgentIndicators(urgent, state.counts, width)) {
     const parts: readonly HintPart[] = hasDraft(state.draft)
       ? [
-          ...draftItems({ draft: state.draft.text, keyless: state.keyless }, 1, 1),
+          ...draftItems({ ...state, draft: state.draft.text }, 1, 1),
           { item: indicator.head, priority: 'required' },
           ...indicator.extras.map((item): HintPart => ({ item, priority: 'required' })),
         ]
@@ -655,7 +667,7 @@ export function landingHint(state: LandingHintState, width: (text: string) => nu
   const warnHead = indicator?.head.role === 'warn' ? [indicator.head] : [];
   const parts: readonly HintPart[] = hasDraft(state.draft)
     ? [
-        ...draftItems({ draft: state.draft.text, keyless: state.keyless }, 1, 1),
+        ...draftItems({ ...state, draft: state.draft.text }, 1, 1),
         ...(indicator === undefined ? [] : [{ item: indicator.head, priority: 2 }]),
       ]
     : emptyLandingParts(state, indicator);
@@ -677,6 +689,7 @@ const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
   budget: 'open',
   several: 'open',
   media: 'ask to continue',
+  'media-unverified': 'why',
   admission: 'review closure',
   none: 'say why',
 };
@@ -684,7 +697,7 @@ const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
 /**
  * What `Enter` does on the focused row (MVP-11 unit 7: the rows carry no key any more; the hint row names the focused row's): a parked run
  * opens its gate or budget card (`open`), or, for an input gate whose card takes no typed value, shows how to answer it; a run parked on media
- * jobs asks to continue it; a run with nothing to answer says why; a failed or recent run opens its details; a session is resumed; a run whose
+ * jobs asks to continue only after account verification. An unverified run explains why. A failed or recent run opens its details, a session is resumed, and a run whose
  * log cannot be read says why (a read-only card). The hint must not promise a gate where there is none.
  */
 function rowEnterItem(cue: WorkRowCue): LegendKey {
@@ -708,6 +721,7 @@ export interface WorkHintState {
   readonly row: WorkRowCue | undefined;
   readonly draft: EditorState;
   readonly keyless: boolean;
+  readonly modelSetupRequired?: boolean | undefined;
   readonly runCanBeShown: boolean;
   /** The list has a row `↑` can go back to. */
   readonly hasRows: boolean;
@@ -717,6 +731,7 @@ export interface WorkHintState {
 /** `Enter` on the empty docked prompt: the run this Home hosts when it can be shown, else (no key) the provider setup, else the palette's key. */
 function emptyDockedItem(state: WorkHintState, runShowItem: LegendKey): LegendItem {
   if (state.runCanBeShown) return runShowItem;
+  if (state.modelSetupRequired === true) return REVIEW_MODELS;
   return state.keyless ? CONNECT_A_PROVIDER : SLASH_COMMANDS;
 }
 
@@ -745,7 +760,7 @@ export function workHint(
   }
   if (hasDraft(state.draft)) {
     // The draft's own words first; `↑ back to the list` before `[Ctrl+J] newline`, which is the first to give way.
-    const own = draftItems({ draft: state.draft.text, keyless: state.keyless }, 1);
+    const own = draftItems({ ...state, draft: state.draft.text }, 1);
     parts.push(...own.filter((part) => part.priority === 'required'));
     if (state.hasRows) parts.push({ item: BACK_TO_LIST, priority: 2 });
     parts.push(...own.filter((part) => part.priority !== 'required'));

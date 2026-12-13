@@ -29,12 +29,12 @@ const NOFOLLOW = (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK;
 const sameObject = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino;
 
 export class ConfigRecoveryError extends Error {
-  constructor(
-    cause?: unknown,
-    readonly unconfirmedCopyPath?: string,
-  ) {
+  readonly unconfirmedCopyPath?: string | undefined;
+
+  constructor(cause?: unknown, unconfirmedCopyPath?: string) {
     super('Could not verify a private recovery copy. No preferences were reset.', { cause });
     this.name = 'ConfigRecoveryError';
+    this.unconfirmedCopyPath = unconfirmedCopyPath;
   }
 }
 
@@ -44,12 +44,14 @@ export interface ConfigRecovery {
 }
 
 export class RetainedConfigRecoveryError extends Error {
-  constructor(
-    readonly recoveryPath: string,
-    readonly failure: unknown,
-  ) {
+  readonly recoveryPath: string;
+  readonly failure: unknown;
+
+  constructor(recoveryPath: string, failure: unknown) {
     super('Preferences were not reset. The original file was retained.', { cause: failure });
     this.name = 'RetainedConfigRecoveryError';
+    this.recoveryPath = recoveryPath;
+    this.failure = failure;
   }
 }
 

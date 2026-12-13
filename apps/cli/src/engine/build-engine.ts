@@ -8,26 +8,39 @@ import {
   type EffectCorrelation,
   type EffectDispatchPort,
   type EffectResumePort,
-  type EffortGateResult,
   type ExecutionHost,
   type FsScopeTier,
   type McpCapability,
+  type PreEgressHook,
   type ToolDef,
   type ToolHost,
   WorkflowEngine,
   type WorkflowEngineDeps,
 } from '@relavium/core';
-import { effortTiersFor, type PricingOverlay } from '@relavium/llm';
-import type { MediaBilledModality, MediaCostEstimate, MediaSurface } from '@relavium/shared';
+import {
+  acceptedTiers,
+  catalogModel,
+  reasoningWithheldByCap,
+  type PricingOverlay,
+} from '@relavium/llm';
+import {
+  isBuiltInLlmProviderId,
+  type MediaBilledModality,
+  type MediaCostEstimate,
+  type MediaSurface,
+} from '@relavium/shared';
 
-import { effortWithheldNote, reasoningWithheldByCapFor } from '../chat/effort-notice.js';
+import { effortWithheldNote } from '../chat/effort-notice.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { hostAbortController, hostDeadlineTimer, hostSleep } from '../process/sleep.js';
 import { createCliHost } from './host.js';
+import { admitNestedAttempt } from './parent-budget.js';
 import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  /** A blocking inline workflow spends against the live parent chat as well as its own budget. */
+  readonly parentPreEgress?: PreEgressHook;
   /**
    * The tool-host profile the run uses. `workflow-read-write` is the author-trusted shell/Home run; a model-authored
    * inline workflow passes `chat-read-only`, so a generated definition can never reach fs-write or a model command.
@@ -187,21 +200,44 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   const mediaStore = host.mediaStore;
   const agent: AgentRunnerDeps = {
     resolveProvider: providers.resolveProvider,
+    ...(providers.bindMediaJobStatus === undefined
+      ? {}
+      : { bindMediaJobStatus: providers.bindMediaJobStatus }),
+    ...(providers.resolveModelEntry === undefined
+      ? {}
+      : { resolveModelEntry: providers.resolveModelEntry }),
     keyFor: providers.keyFor,
-    // ADR-0071 §6: the host projects WHICH TIERS the model accepts, not merely whether it reasons. `gpt-5.4-pro`
-    // reasons and rejects `low`; the boolean this replaced said `true` and let that straight through to a 400.
-    // The seam's `effortTiersFor` IS the projection — passed by reference, so the workflow path and the chat path
-    // gate on one function rather than on two copies of it that happen to agree today.
-    resolveEffortTiers: effortTiersFor,
-    // A budget-shaped model can accept a tier yet still have the adapter drop thinking when the node's `max_tokens`
-    // leaves no room for its budget floor (review M6). The catalog-backed check surfaces that as a `capped` verdict.
-    withheldByCap: reasoningWithheldByCapFor,
+    // Use the exact reviewed deployment for portable models and provider-qualified metadata for official ones.
+    resolveEffortTiers: (model, provider) => {
+      if (!isBuiltInLlmProviderId(provider.id)) {
+        const deployment = providers.inspectModelDeployment?.(provider.id, model);
+        return deployment === undefined
+          ? undefined
+          : new Set(providers.inspectModelEffort?.(deployment));
+      }
+      if (provider.customEndpoint === true) return undefined;
+      return acceptedTiers(provider.id, catalogModel(model, provider.id)?.reasoning);
+    },
+    withheldByCap: (model, tier, maxTokens, provider) => {
+      if (
+        !isBuiltInLlmProviderId(provider.id) ||
+        provider.customEndpoint === true ||
+        tier === 'off'
+      )
+        return false;
+      const reasoning = catalogModel(model, provider.id)?.reasoning;
+      return (
+        reasoning !== undefined && reasoningWithheldByCap(provider.id, reasoning, tier, maxTokens)
+      );
+    },
     // …and when it withholds, the author hears about it. See {@link BuildEngineOptions.onEffortWithheld}.
     ...(options.onEffortWithheld === undefined
       ? {}
       : {
-          onEffortWithheld: (result: EffortGateResult, model: string) => {
-            options.onEffortWithheld?.(effortWithheldNote(result, model, options.noticeSurface));
+          onEffortWithheld: (result, model, provider) => {
+            options.onEffortWithheld?.(
+              effortWithheldNote(result, model, options.noticeSurface, provider),
+            );
           },
         }),
     registry,
@@ -235,12 +271,26 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   };
 
   const endpointKind = providers.endpointKind;
+  const executor = createStandardNodeExecutor({ sandbox, agent, humanGate: {} });
+  const parent = options.parentPreEgress;
   return new WorkflowEngine({
     host,
     ...(options.maxTokensEstimate === undefined
       ? {}
       : { maxTokensEstimate: options.maxTokensEstimate }),
-    executor: createStandardNodeExecutor({ sandbox, agent, humanGate: {} }),
+    // A workflow supplies its own dispatch-scoped hook, which takes precedence over the agent
+    // default. Compose at the dispatch boundary to keep the run's own cap and liveness checks.
+    executor:
+      parent === undefined
+        ? executor
+        : {
+            ...executor,
+            execute: (context) =>
+              executor.execute({
+                ...context,
+                preEgress: (info) => admitNestedAttempt(parent, context.preEgress, info),
+              }),
+          },
     ...(options.checkDispatchAdmission === undefined
       ? {}
       : { checkDispatchAdmission: options.checkDispatchAdmission }),

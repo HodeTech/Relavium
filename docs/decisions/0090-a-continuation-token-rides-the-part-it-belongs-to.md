@@ -4,6 +4,8 @@
 - **Date**: 2026-09-02
 - **Related**: [0089-media-correctness-four-boundaries.md](0089-media-correctness-four-boundaries.md) (**supersedes its §3 only**; §1, §2 and §4 stand unchanged), [0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md](0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md) (**refines** — the ephemeral-signature discipline, and the `reasoning.signature` precedent this copies), [0039-same-provider-reasoning-replay.md](0039-same-provider-reasoning-replay.md) (**refines** — the Gemini `functionCall` deferral this closes, by the mechanism that ADR predicted and ADR-0089 §3 wrongly talked itself out of), [0031-llm-seam-shape-amendment-multimodal-io.md](0031-llm-seam-shape-amendment-multimodal-io.md) (the in-flight/durable `ContentPart` fork this reuses), [0043-media-egress-failover-rematerialization-ssrf.md](0043-media-egress-failover-rematerialization-ssrf.md) (§4's sidecar, whose scope ADR-0089 §3 misread as transferable), [0011-internal-llm-abstraction.md](0011-internal-llm-abstraction.md) (no vendor type crosses the seam), [../reference/shared-core/llm-provider-seam.md](../reference/shared-core/llm-provider-seam.md) (the seam's canonical home), [../roadmap/phases/phase-2.6.5-core-reliability-remediation.md](../roadmap/phases/phase-2.6.5-core-reliability-remediation.md) (`CR-52`).
 
+> Amended 2026-12-12 by [ADR-0211](0211-send-once-and-recover-by-operation-outcome.md). New routed calls also require compatibility with the issuing interaction and binding.
+
 ## Context
 
 [ADR-0089](0089-media-correctness-four-boundaries.md) §3 decided that Gemini's function-call

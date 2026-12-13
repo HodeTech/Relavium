@@ -1,4 +1,4 @@
-import type { ProviderId } from '../types.js';
+import type { BuiltInProviderId } from '../types.js';
 
 /**
  * A context-size pricing tier — "above N context tokens, the rate changes"
@@ -62,7 +62,7 @@ export interface ReasoningControls {
  * that reaches the cost cap.
  */
 export interface CatalogModel {
-  readonly provider: ProviderId;
+  readonly provider: BuiltInProviderId;
   readonly modelId: string;
   readonly displayName: string;
   readonly contextWindowTokens: number;

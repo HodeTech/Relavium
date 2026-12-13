@@ -284,6 +284,12 @@ describe('session-view-model', () => {
     const e = events();
     const state = reduceAll([e.started(), e.turnStarted(), e.cost(1234)]);
     expect(state.cumulativeCostMicrocents).toBe(1234);
+    const child = e.cost(1235, 'worker', { read: 40 });
+    if (child.type !== 'cost:updated') throw new Error('expected a cost');
+    const updated = reduceSessionEvent(state, { ...child, delegated: true, inputTokens: 50 });
+    expect(updated.cumulativeCostMicrocents).toBe(1235);
+    expect(updated.activeTurnModel).toBe(state.activeTurnModel);
+    expect(updated.turnCacheUsage).toEqual({ input: 10, read: 0, written: 0 });
   });
 
   it('shows an error turn in the transcript with its error code, still counting the turn', () => {

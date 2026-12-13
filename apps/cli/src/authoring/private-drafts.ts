@@ -7,18 +7,21 @@ import {
   type AuthoringFacts,
   type AuthoredKind,
 } from '@relavium/authoring';
-import { byCodeUnit } from '@relavium/shared';
+import { byCodeUnit, isBuiltInLlmProviderId } from '@relavium/shared';
 import { AgentParseError, WorkflowParseError } from '@relavium/core';
-import { DbOpenError, isOwnedStorageFailure } from '@relavium/db';
-import Database from 'better-sqlite3';
-import { DrizzleError, DrizzleQueryError } from 'drizzle-orm';
-import { getSystemErrorName } from 'node:util';
+import { isDeepStrictEqual } from 'node:util';
 
 import { CliError } from '../process/errors.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import type { ArtifactDraft, DraftHostOptions, DraftRoute } from './draft.js';
 import { advisoryLines, withAuthoringFacts } from './preflight.js';
+import { LocalAuthoringMetadataError, withReadableAuthoringMetadata } from './local-metadata.js';
+import {
+  assertCatalogDraftBindings,
+  catalogDraftBinding,
+  type CatalogDraftBinding,
+} from './catalog-draft-route.js';
 
 export interface PrivateDraftOptions extends Pick<
   DraftHostOptions,
@@ -27,6 +30,7 @@ export interface PrivateDraftOptions extends Pick<
   /** Trusted host facts, not a request/model argument. */
   readonly parentGrants: () => ReadonlySet<string>;
   readonly assertAdmitting: () => void;
+  readonly beforeRequest?: (attempt: number) => void;
 }
 export interface PrivateDraft {
   readonly draft: ArtifactDraft;
@@ -38,6 +42,21 @@ const MAX_REQUEST = 4096;
 const MAX_ATTEMPTS = 2;
 const ROUTE_REMEDY =
   'Generated previews use the selected model route only. Select another route in /models and try again.';
+
+const CATALOG_FAILURE_REMEDY = {
+  connection_changed:
+    'The selected connection changed. Review it in /providers and prepare the draft again.',
+  credential: 'The provider declined the current key. Check or replace it in /providers.',
+  quota:
+    'The provider reported a credit or usage limit. Check Account usage in /providers or choose another model in /models.',
+  model_unavailable:
+    'The provider refused this model. Refresh account models in /providers or choose another model.',
+  outcome_unknown:
+    'The provider request outcome is unconfirmed. Check its request history if available before sending again.',
+  response_too_large: 'The draft exceeded the review size limit. Ask for a shorter definition.',
+  unknown:
+    'The draft request did not complete. Check the connection in /providers or choose another model in /models.',
+} as const;
 
 class DraftCandidateError extends CliError {
   readonly issue: 'content' | 'route';
@@ -121,56 +140,13 @@ function refuse(message: string): never {
   throw new CliError('invalid_invocation', message);
 }
 
-class LocalAuthoringMetadataError extends CliError {
-  constructor(cause: unknown) {
-    super(
-      'invalid_invocation',
-      'Local authoring could not read model metadata. Check local catalog access and retry.',
-      { cause },
-    );
-  }
-}
-
-/** This is a local read refusal, not a new source of storage-failure provenance. */
-function isLocalMetadataReadFailure(error: unknown): boolean {
-  if (
-    isOwnedStorageFailure(error) ||
-    (error instanceof DbOpenError && error.code === 'open_failed')
-  )
-    return true;
-  const cause =
-    error instanceof DrizzleError || error instanceof DrizzleQueryError ? error.cause : error;
-  if (cause instanceof Database.SqliteError)
-    return /^SQLITE_(?:BUSY|LOCKED|IOERR|CANTOPEN|CORRUPT|NOTADB|PERM|READONLY)(?:_|$)/u.test(
-      cause.code,
-    );
-  if (!(cause instanceof Error)) return false;
-  const code: unknown = Object.getOwnPropertyDescriptor(cause, 'code')?.value;
-  const errno: unknown = Object.getOwnPropertyDescriptor(cause, 'errno')?.value;
-  return (
-    Object.getOwnPropertyDescriptor(cause, 'syscall')?.value === 'lstat' &&
-    (code === 'EACCES' ||
-      code === 'EPERM' ||
-      code === 'EIO' ||
-      code === 'ELOOP' ||
-      code === 'ENOTDIR') &&
-    typeof errno === 'number' &&
-    Number.isSafeInteger(errno) &&
-    errno < 0 &&
-    getSystemErrorName(errno) === code
-  );
-}
-
 function withPrivateFacts<T>(
   options: Pick<PrivateDraftOptions, 'home' | 'providers'>,
   action: (facts: AuthoringFacts) => T,
 ): T {
-  try {
-    return withAuthoringFacts(options.home, action, options.providers);
-  } catch (error) {
-    if (isLocalMetadataReadFailure(error)) throw new LocalAuthoringMetadataError(error);
-    throw error;
-  }
+  return withReadableAuthoringMetadata(() =>
+    withAuthoringFacts(options.home, action, options.providers),
+  );
 }
 
 /** Selected-kind validation; no destination lookup, writes, providers, tools or MCP connection. */
@@ -179,13 +155,46 @@ export function preparePrivateDraft(
   content: string,
   options: PrivateDraftOptions,
   expectedRoute?: DraftRoute,
+  catalog?: {
+    readonly selected?: CatalogDraftBinding;
+    readonly projectWorkflow: boolean;
+  },
 ): PrivateDraft {
   options.assertAdmitting();
   if (Buffer.byteLength(content, 'utf8') > MAX_BYTES || redactSourceExcerpt(content) !== content)
     throw new DraftCandidateError('content');
-  const prepared = withPrivateFacts(options, (facts) =>
-    validateReviewedDraft(kind, content, facts, options.parentGrants()),
-  );
+  const bindings = new Map<string, CatalogDraftBinding>();
+  const bindingKey = (provider: string, model: string) => JSON.stringify([provider, model]);
+  if (catalog?.selected !== undefined) {
+    const { provider, model } = catalog.selected.deployment;
+    bindings.set(bindingKey(provider, model), catalog.selected);
+  }
+  const prepared = withPrivateFacts(options, (facts) => {
+    if (catalog === undefined)
+      return validateReviewedDraft(kind, content, facts, options.parentGrants());
+    const qualifiedReference = (provider: string, model: string) => {
+      const key = bindingKey(provider, model);
+      if (bindings.has(key)) return true;
+      if (!catalog.projectWorkflow) return false;
+      const deployment = options.providers?.inspectModelDeployment?.(provider, model);
+      if (deployment === undefined) return false;
+      bindings.set(key, catalogDraftBinding({ provider, model, deployment }, options));
+      return true;
+    };
+    // This scoped reader is used only for the output of an isolated generation.
+    // The generic authoring facts used by paste, library and kept drafts are unchanged.
+    const catalogFacts: AuthoringFacts = {
+      ...facts,
+      customEndpoint: (provider) =>
+        isBuiltInLlmProviderId(provider) && facts.customEndpoint?.(provider) === true,
+      verifiedTextChatRoute: (provider, model) =>
+        facts.verifiedTextChatRoute?.(provider, model) === true ||
+        qualifiedReference(provider, model),
+      routeStatus: (provider, model) =>
+        qualifiedReference(provider, model) ? undefined : facts.routeStatus?.(provider, model),
+    };
+    return validateReviewedDraft(kind, content, catalogFacts, new Set<string>());
+  });
   if (
     Buffer.byteLength(prepared.content, 'utf8') > MAX_BYTES ||
     redactSourceExcerpt(prepared.content) !== prepared.content
@@ -213,6 +222,9 @@ export function preparePrivateDraft(
     candidates.some((candidate) => !sameRoute(candidate, expectedRoute))
   )
     throw new DraftCandidateError('route');
+  const referencedBindings = new Set(
+    candidates.map(({ provider, model }) => bindingKey(provider, model)),
+  );
   const routes = new Set(
     candidates.map((candidate) => `${candidate.provider} / ${candidate.model}`),
   );
@@ -229,6 +241,17 @@ export function preparePrivateDraft(
       ),
       routes: Object.freeze([...routes].sort(byCodeUnit)),
       notices: Object.freeze(advisoryLines(prepared.advisories)),
+      ...(bindings.size === 0
+        ? {}
+        : {
+            catalogBindings: Object.freeze(
+              [...bindings].map(([key, binding]) =>
+                Object.freeze(
+                  referencedBindings.has(key) ? { ...binding, reference: true as const } : binding,
+                ),
+              ),
+            ),
+          }),
     }),
   };
 }
@@ -238,11 +261,16 @@ export function assertGenerationRequest(
   userSelectedRequest: string,
   route: DraftRoute,
   options: Pick<PrivateDraftOptions, 'home' | 'providers'>,
-): void {
+): CatalogDraftBinding | undefined {
   if (userSelectedRequest.trim() === '' || userSelectedRequest.length > MAX_REQUEST)
     refuse('Describe the artifact in 1–4,096 characters.');
   if (redactSourceExcerpt(userSelectedRequest) !== userSelectedRequest)
     refuse('Remove recognized credential values before authoring.');
+  if (route.deployment !== undefined) return catalogDraftBinding(route, options);
+  if (!isBuiltInLlmProviderId(route.provider))
+    refuse(
+      'Select a configured, qualified text connection in /models before drafting. No authoring request was sent.',
+    );
   try {
     withPrivateFacts(options, (facts) =>
       assertReviewedRoute(route.provider, route.model, false, facts),
@@ -254,6 +282,7 @@ export function assertGenerationRequest(
       );
     throw error;
   }
+  return undefined;
 }
 
 /** Accept only the person's explicitly selected request and kind. The injected auxiliary port owns budget/accounting. */
@@ -268,20 +297,32 @@ export async function generatePrivateDraft(
   if (selected === undefined || options.generate === undefined)
     refuse('Select a configured model in /models before authoring.');
   const route = { ...selected };
+  signal.throwIfAborted();
+  options.assertAdmitting();
   const assertSelected = () => {
-    if (!sameRoute(options.route?.(), route)) refuse(ROUTE_REMEDY);
+    const current = options.route?.();
+    if (!sameRoute(current, route) || !isDeepStrictEqual(current?.deployment, route.deployment))
+      refuse(ROUTE_REMEDY);
+  };
+  const admitted = assertGenerationRequest(userSelectedRequest, route, options);
+  const assertCurrent = () => {
+    assertSelected();
+    if (admitted !== undefined) assertCatalogDraftBindings([admitted], options);
   };
   let correction = '';
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     signal.throwIfAborted();
     options.assertAdmitting();
-    assertSelected();
-    assertGenerationRequest(userSelectedRequest, route, options);
+    assertCurrent();
+    if (admitted === undefined && attempt !== 0)
+      assertGenerationRequest(userSelectedRequest, route, options);
+    options.beforeRequest?.(attempt);
     const result = await options.generate({
       prompt: 'authoring',
       model: route.model,
-      maxOutputTokens: 4096,
+      maxOutputTokens: Math.min(4096, admitted?.maxOutputTokens ?? 4096),
       signal,
+      ...(admitted === undefined ? {} : { catalogDraft: { assertCurrent } }),
       user: JSON.stringify({
         kind,
         request: userSelectedRequest,
@@ -307,7 +348,11 @@ export async function generatePrivateDraft(
     });
     signal.throwIfAborted();
     options.assertAdmitting();
-    assertSelected();
+    assertCurrent();
+    if (result.kind === 'failed' && result.reason !== undefined) {
+      const remedy = CATALOG_FAILURE_REMEDY[result.reason];
+      refuse(result.chargeUnconfirmed === true ? `${remedy} The charge is unconfirmed.` : remedy);
+    }
     if (result.kind !== 'completed')
       refuse(
         result.kind === 'budget'
@@ -317,7 +362,7 @@ export async function generatePrivateDraft(
     if (result.stopReason !== 'stop' || result.text.length > REVIEWED_DRAFT_MAX_CHARS)
       refuse('The draft was incomplete or too large.');
     try {
-      return preparePrivateDraft(
+      const prepared = preparePrivateDraft(
         kind,
         result.text
           .trim()
@@ -325,7 +370,13 @@ export async function generatePrivateDraft(
           .replace(/\n\x60{3}$/u, ''),
         { ...options, parentGrants: () => new Set<string>() },
         projectWorkflow && kind === 'workflow' ? undefined : route,
+        admitted === undefined && !projectWorkflow
+          ? undefined
+          : { ...(admitted === undefined ? {} : { selected: admitted }), projectWorkflow },
       );
+      if (projectWorkflow)
+        assertCatalogDraftBindings(prepared.draft.catalogBindings, options, true);
+      return prepared;
     } catch (error) {
       if (
         error instanceof LocalAuthoringMetadataError ||

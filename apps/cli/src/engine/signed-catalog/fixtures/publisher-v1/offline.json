@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "manifest": {
+    "payloadType": "application/vnd.relavium.catalog.manifest.v1+json",
+    "payload": "eyJidW5kbGUiOnsiYnl0ZXMiOjE1NCwiY29tcHJlc3Npb24iOiJub25lIiwiZXhwYW5kZWRCeXRlcyI6MTU0LCJwYXlsb2FkU2NoZW1hVmVyc2lvbiI6MSwic2hhMjU2IjoiNzE3MzhhNzcyMWQxYTZlYzcxZjc0OWQ1MDk5YmU4ZDdlY2I1ZDExNGViZGM4OTUxZGQyY2RmYzJlYzlmZmViNCJ9LCJjaGFubmVsIjoic3RhZ2luZyIsImVwb2NoIjoxLCJleHBpcmVzQXQiOiIyMDI3LTAxLTAxVDAwOjAwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMi0wNlQwMDowMDowMFoiLCJrZXlTZXRWZXJzaW9uIjoxLCJtaW5DbGllbnRWZXJzaW9uIjoiMC4yLjAiLCJyZXZvY2F0aW9ucyI6W10sInNjaGVtYVZlcnNpb24iOjEsInNlcXVlbmNlIjoxfQ==",
+    "signatures": [
+      {
+        "keyid": "223286045d0edc35efbc63a48bd81f0d1526a13ceb1e399f7d21a19d62f3d839",
+        "sig": "XFS5Dkr/u9loECvjIEI6UTc0nkK0rjGKvU4S3HSkSmRCtBUn0U08W+RXKKtJTx7xFiSCEQs8GQ1baXDgUWm0AA=="
+      }
+    ]
+  },
+  "keySets": [
+    {
+      "payloadType": "application/vnd.relavium.catalog.keys.v1+json",
+      "payload": "eyJjaGFubmVsIjoic3RhZ2luZyIsImVwb2NoIjoxLCJleHBpcmVzQXQiOiIyMDI3LTAyLTAxVDAwOjAwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMi0wNVQwMDowMDowMFoiLCJrZXlTZXRWZXJzaW9uIjoxLCJtYXhTZXF1ZW5jZUp1bXAiOjQwOTYsIm1pblNlcXVlbmNlIjoxLCJwcmV2aW91c0tleVNldFNoYTI1NiI6bnVsbCwicHVibGlzaGVycyI6W3siaWQiOiIyMjMyODYwNDVkMGVkYzM1ZWZiYzYzYTQ4YmQ4MWYwZDE1MjZhMTNjZWIxZTM5OWY3ZDIxYTE5ZDYyZjNkODM5IiwicHVibGljS2V5IjoiTXpTMTladTNaSFljUDBDNTNjM0lWTXVYN0ZleWp6b3lSS3IwNG45Sjczcz0iLCJzdGF0dXMiOiJhY3RpdmUiLCJ2YWxpZEZyb20iOiIyMDI2LTEyLTA1VDAwOjAwOjAwWiIsInZhbGlkVW50aWwiOiIyMDI3LTAyLTAxVDAwOjAwOjAwWiJ9XSwic2NoZW1hVmVyc2lvbiI6MX0=",
+      "signatures": [
+        {
+          "keyid": "d7919d21d59d9bf8f0305aa5bfc1ff6fc7f521faaaeb40a0a2f8d11926ef4b6b",
+          "sig": "bXZi+kuYeh4D+Lcg6X+qAp7OfVkUb8yplTtyvyP9T/CYHErzOyYzFTW97DFhfRthEE6jws0yz6f7RPmu4kFmBw=="
+        },
+        {
+          "keyid": "fbed4d3e7e5e13cafd233358cc75ee3dad0e4ce45c361a7213a9b5f1ca897dff",
+          "sig": "2bCdU8S7SS7caJ/nCvvUC/C/IPXqvvPJ0Ns4ovRKOMEUmryYYCWL9pdzeYK18N4BddX9yJoMEokTJtx1v9b0Ag=="
+        }
+      ]
+    }
+  ],
+  "bundle": "eyJjaGFuZ2VzIjpbXSwiY2hhbm5lbCI6InN0YWdpbmciLCJlcG9jaCI6MSwiZXZpZGVuY2UiOltdLCJwcmljZXMiOltdLCJwcm92aWRlcnMiOlt7ImlkIjoiZXhhbXBsZS1haSIsIm5hbWUiOiLDlnJuZWsgQUkifV0sInNjaGVtYVZlcnNpb24iOjEsInNlcXVlbmNlIjoxfQ=="
+}

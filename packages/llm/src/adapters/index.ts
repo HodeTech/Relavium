@@ -5,6 +5,13 @@
  * the surface, stays platform-free.
  */
 
+export {
+  createResponsesPilot,
+  responsesPilotBounds,
+  RESPONSES_PILOT_URL,
+  type ResponsesPilot,
+} from './openai-responses.js';
+
 export { anthropicAdapter, createAnthropicAdapter } from './anthropic.js';
 export type { AnthropicAdapterDeps } from './anthropic.js';
 

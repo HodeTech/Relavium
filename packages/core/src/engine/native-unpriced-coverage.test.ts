@@ -140,7 +140,7 @@ for (const rate of [undefined, 0, 17])
       events.filter(
         (event) => event.type === 'cost:usage_pending' || event.type === 'cost:attempt_settled',
       ),
-    ).toEqual([]);
+    ).toMatchObject([{ type: 'cost:usage_pending', mediaSubmission: true }]);
     const gateId = cp?.pendingGates[0]?.gateId;
     if (gateId === undefined) throw new Error('missing gate');
     const resumed = await new WorkflowEngine({ host, executor }).resumeFromCheckpoint({

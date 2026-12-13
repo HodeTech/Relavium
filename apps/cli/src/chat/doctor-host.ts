@@ -1,3 +1,4 @@
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ManagerSkippedTool } from '@relavium/mcp';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
 import { NOTE_DEFAULTS, type McpServerRef } from '@relavium/shared';
@@ -13,6 +14,7 @@ import {
 } from '../engine/tool-host/confinement/state.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
+import type { McpAttachmentObservation } from '../mcp/attached-client.js';
 import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
 import { okCheck, warnCheck, type DoctorProbes } from './doctor.js';
 import { reviewerDoctorChecks, type ReviewerFacts } from './reviewer-surfaces.js';
@@ -26,8 +28,7 @@ import type { ProviderProbeDeps } from './doctor-deep.js';
  * `/doctor` actually runs). Surfaces inject this once and hand it to the chat replCtx + the Home; a test injects
  * a fake `DoctorProbes` instead, so neither path needs a real keychain or a live provider.
  *
- * The MCP tier is read-only — it reports the SESSION's already-connected status (the bound agent's `mcp_servers`
- * + the manager's `mcpSkipped`), never a fresh connect/spawn (a security-review finding — see doctor-deep.ts).
+ * The MCP tier is read-only and reports the session's declarations and attachment observations.
  */
 
 /** A never-set keychain account — reading it tests REACHABILITY (returns `null` if reachable, throws if not). */
@@ -61,7 +62,11 @@ export interface DoctorHostInputs {
   readonly agentMcpServers?: readonly McpServerRef[];
   /** The tools the MCP manager dropped at discovery (`built.mcpSkipped`) — surfaced as warnings. */
   readonly mcpSkipped?: readonly ManagerSkippedTool[];
+  readonly mcpAttachmentObservations?: (() => readonly McpAttachmentObservation[]) | undefined;
   /** The chat's reviewer facts, read when `/doctor` runs; `undefined` while it is `off` and on a surface with no chat. */
+  readonly modelDeployment?: ReviewedModelDeployment | undefined;
+  readonly boundToolSupport?: boolean | undefined;
+  readonly connectionNeedsReapply?: boolean | undefined;
   readonly reviewer?: () => ReviewerFacts | undefined;
   /** The keychain to probe — defaults to the real OS keychain; a test injects an in-memory / faulting store. */
   readonly keychain?: KeychainStore;
@@ -72,7 +77,47 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const home = inputs.operatorHomeDir;
   const confinement = inputs.confinement;
   const reviewer = inputs.reviewer;
+  const deployment = inputs.modelDeployment;
   return {
+    ...(deployment === undefined
+      ? {}
+      : {
+          modelConnection: () => {
+            const adapter = inputs.resolver.resolveProvider(
+              deployment.provider,
+              deployment.model,
+              deployment,
+            );
+            if (adapter?.supports.streaming !== true)
+              return [
+                warnCheck('model-connection', 'model connection', 'Review streaming in /models'),
+              ];
+            const tools = inputs.resolver.inspectModelTools?.(deployment);
+            const enabled = adapter.supports.tools;
+            const changed =
+              inputs.boundToolSupport !== undefined && inputs.boundToolSupport !== enabled;
+            const tiers = inputs.resolver.inspectModelEffort?.(deployment) ?? [];
+            const toolStatus = enabled
+              ? 'verified'
+              : tools === false
+                ? 'unsupported'
+                : 'unverified';
+            const effort = tiers.length > 0 ? tiers.join(', ') : 'provider default';
+            return [
+              inputs.connectionNeedsReapply === true
+                ? warnCheck(
+                    'model-connection',
+                    'model connection',
+                    'Ready · apply the model again in /models',
+                  )
+                : okCheck('model-connection', 'model connection', 'Streaming qualified'),
+              changed
+                ? warnCheck('model-tools', 'tools', `Catalog ${toolStatus} · apply in /models`)
+                : okCheck('model-tools', 'tools', toolStatus),
+              okCheck('model-effort', 'reasoning effort', effort),
+            ];
+          },
+        }),
     ...(reviewer === undefined
       ? {}
       : { reviewer: (deep: boolean) => reviewerDoctorChecks(reviewer(), deep) }),
@@ -135,7 +180,13 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
       ...(inputs.workOwner === undefined ? {} : { workOwner: inputs.workOwner }),
     }),
     deepMcp: () =>
-      Promise.resolve(mcpSessionChecks(inputs.agentMcpServers ?? [], inputs.mcpSkipped ?? [])),
+      Promise.resolve(
+        mcpSessionChecks(
+          inputs.agentMcpServers ?? [],
+          inputs.mcpSkipped ?? [],
+          inputs.mcpAttachmentObservations?.(),
+        ),
+      ),
     ...(instructions === undefined
       ? {}
       : {

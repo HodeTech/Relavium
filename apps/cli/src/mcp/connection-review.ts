@@ -1,0 +1,185 @@
+import type { McpDiscovery } from '@relavium/mcp';
+import type { EgressWorkOptions } from '@relavium/db';
+import { canonicalJson, mcpServerNamespace } from '@relavium/shared';
+
+import { resolveHomeDir } from '../config/load.js';
+import { McpRegistrationCredentialFieldsError, withMcpOperatorClaim } from '../config/write.js';
+import { fingerprint, StdioResolutionError } from '../engine/mcp-consent.js';
+import type { ConnectAgentMcpOptions } from '../engine/mcp-servers.js';
+import { CliError } from '../process/cli-error.js';
+import type { NativeProcessController } from '../process/native-process-owner.js';
+import { createMcpSecretResolver } from '../secrets/mcp-secret.js';
+import { createOsKeychainStore } from '../secrets/os-keychain.js';
+import { currentMcpAttachmentTarget, prepareMcpStdioTestTarget } from './attachment-target.js';
+import { mcpDiscoveryKey, retainMcpDiscovery } from './discovery-cache.js';
+import { assertSafeNetworkEndpoint } from './endpoint.js';
+import {
+  inspectMcpNetworkCredential,
+  mcpNetworkAuthorization,
+  readMcpNetworkTarget,
+} from './network-custody.js';
+import { hasUnsafeMcpRegistrationFields } from './registration-field-safety.js';
+import {
+  exactMcpRegistrationReview,
+  exactMcpReviewValue,
+  findMcpSelection,
+  type McpRegistrationSelection,
+} from './registration-review.js';
+import type { McpRegistrationContext } from './registrations.js';
+import { testMcpConnection } from './test-connection.js';
+
+export async function prepareMcpConnectionReview(
+  context: McpRegistrationContext,
+  selection: McpRegistrationSelection,
+  owner: {
+    readonly assertAdmitting: () => void;
+    readonly work?: EgressWorkOptions;
+    readonly native?: NativeProcessController;
+  },
+) {
+  owner.assertAdmitting();
+  const entry = findMcpSelection(context, selection);
+  if (entry === undefined || entry.registration.disabled === true)
+    throw new CliError('invalid_invocation', 'Choose an enabled MCP registration.');
+  const { registration } = entry;
+  if (
+    selection.namespace.startsWith('legacy/') ||
+    hasUnsafeMcpRegistrationFields(registration, { allowLiteralEnvironment: true })
+  )
+    throw new McpRegistrationCredentialFieldsError();
+  if (registration.transport !== 'stdio' && registration.url !== undefined)
+    assertSafeNetworkEndpoint(
+      mcpServerNamespace(registration.name),
+      registration.url,
+      registration.transport,
+      registration.allow_local_endpoint === true,
+    );
+  const home = resolveHomeDir(context);
+  const program =
+    registration.transport === 'stdio'
+      ? await prepareMcpStdioTestTarget(context, entry).catch((error: unknown) => {
+          if (error instanceof StdioResolutionError)
+            throw new CliError(
+              'invalid_invocation',
+              'Review the local MCP executable and working directory.',
+            );
+          throw error;
+        })
+      : undefined;
+  if (registration.transport === 'stdio' && (program === undefined || owner.native === undefined))
+    throw new CliError(
+      'invalid_invocation',
+      'This local program could not be prepared for managed consent.',
+    );
+  const target =
+    registration.auth === undefined
+      ? undefined
+      : readMcpNetworkTarget(context, registration.name, entry);
+  const status = target === undefined ? undefined : inspectMcpNetworkCredential(home, target);
+  if (registration.auth !== undefined && status?.ready !== true)
+    throw new CliError(
+      'invalid_invocation',
+      'Review the HTTPS credential before testing this server.',
+    );
+  return {
+    lines: [
+      'Source: ' + entry.source + ' · transport: ' + registration.transport,
+      ...(program === undefined
+        ? exactMcpRegistrationReview(registration, false)
+        : [
+            ...exactMcpRegistrationReview(
+              {
+                ...registration,
+                command: program.spawn.resolvedCommand,
+                args: [...program.spawn.args],
+              },
+              false,
+              { allowLiteralEnvironment: true },
+            ),
+            'Working directory: ' + exactMcpReviewValue(program.spawn.cwd),
+            'Consent digest: ' + fingerprint(program.spawn),
+          ]),
+      ...(status?.continuationPath === undefined
+        ? []
+        : ['Approved SSE POST path: ' + exactMcpReviewValue(status.continuationPath)]),
+      'Run one bounded connection and tool listing. This action grants no tool access.',
+    ],
+    async run(
+      signal: AbortSignal,
+      inspect?: (live: McpDiscovery, stillCurrent: () => boolean) => void,
+    ) {
+      const assertAdmitting = () => {
+        signal.throwIfAborted();
+        owner.assertAdmitting();
+      };
+      assertAdmitting();
+      const current = findMcpSelection(context, selection);
+      if (
+        current === undefined ||
+        canonicalJson(current.registration) !== canonicalJson(registration)
+      )
+        throw new CliError('invalid_invocation', 'This registration changed after review.');
+      const start = Date.now();
+      const key = await mcpDiscoveryKey(context, entry).catch(() => undefined);
+      const options: Omit<ConnectAgentMcpOptions, 'registrations'> = {
+        cwd: context.cwd,
+        connectSignal: signal,
+        assertAdmitting,
+        ...(owner.work === undefined ? {} : { work: owner.work }),
+        ...(owner.native === undefined ? {} : { nativeProcesses: owner.native }),
+        ...(program === undefined
+          ? {}
+          : {
+              consentGate: () => {
+                if (!currentMcpAttachmentTarget(program))
+                  throw new CliError('invalid_invocation', 'The reviewed local program changed.');
+                return Promise.resolve(new Map([[program.id, program.spawn]]));
+              },
+              guardStdioStart: (_serverId: string, start: () => void) =>
+                withMcpOperatorClaim(
+                  home,
+                  (verify) => {
+                    assertAdmitting();
+                    verify();
+                    if (!currentMcpAttachmentTarget(program))
+                      throw new CliError(
+                        'invalid_invocation',
+                        'The reviewed local program changed.',
+                      );
+                    start();
+                  },
+                  true,
+                ),
+              resolveSecret: (name) =>
+                createMcpSecretResolver(process.env, createOsKeychainStore())(name),
+            }),
+        ...(target === undefined || status === undefined
+          ? {}
+          : {
+              authorizeBearer: () =>
+                mcpNetworkAuthorization(context, target, status.bindingVersion),
+            }),
+      };
+      return testMcpConnection(
+        entry,
+        options,
+        (live, current, unsupported) => {
+          inspect?.(live, current);
+          return key === undefined
+            ? Promise.resolve(false)
+            : retainMcpDiscovery(
+                context,
+                entry,
+                key,
+                live,
+                start,
+                assertAdmitting,
+                current,
+                unsupported,
+              );
+        },
+        program,
+      );
+    },
+  };
+}

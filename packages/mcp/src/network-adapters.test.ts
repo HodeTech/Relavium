@@ -1,13 +1,25 @@
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  ListToolsRequestSchema,
+  McpError as SdkMcpError,
+} from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import type { McpConnection } from './connection.js';
-import { MCP_DEADLINES, McpDeadlineError, openWindow, raceDeadline } from './deadlines.js';
+import {
+  MCP_DEADLINES,
+  McpAbortedError,
+  McpDeadlineError,
+  openWindow,
+  raceDeadline,
+} from './deadlines.js';
 import { McpError } from './errors.js';
+import { startMcpClient } from './manager.js';
 import { openHttpConnection, type HttpServerSpec } from './sdk-http.js';
 import { openSseConnection } from './sdk-sse.js';
 import { connectSdkTransport, MAX_TOOL_PAGES, setMcpClientVersion } from './sdk-stdio.js';
@@ -37,6 +49,18 @@ describe('openHttpConnection / openSseConnection (malformed url)', () => {
     ).rejects.toThrow(McpError);
   });
 
+  it('does not call the validated fetch when legacy SSE is already cancelled', async () => {
+    const fetch = vi.fn(unreachableFetch);
+    await expect(
+      openSseConnection(
+        'fixture',
+        { url: 'https://example.invalid/mcp', fetch, connectTimeoutMs: 1000 },
+        AbortSignal.abort(),
+      ),
+    ).rejects.toBeInstanceOf(McpAbortedError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('the validated fetch is REQUIRED by the type, not merely supplied by today’s only host', () => {
     // **A compile-time claim, asserted the only way a compile-time claim can be.** It was optional, and
     // absence meant the SDK's global `fetch`: no IP pin, no redirect refusal, no transport byte bound — every
@@ -49,6 +73,68 @@ describe('openHttpConnection / openSseConnection (malformed url)', () => {
 });
 
 describe('connectSdkTransport (the success path every network adapter delegates to)', () => {
+  it('requires fresh tools after a typed schema refusal and drops discovery when the peer closes', async () => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const server = new Server(
+      { name: 'schema-refresh', version: '1.0.0' },
+      { capabilities: { tools: {} } },
+    );
+    let schema = { type: 'object' as const, properties: { text: { type: 'string' } } };
+    let offersAdditionalTool = false;
+    const list = vi.fn(() => ({
+      tools: [
+        { name: 'echo', inputSchema: schema },
+        ...(offersAdditionalTool ? [{ name: 'second', inputSchema: schema }] : []),
+      ],
+    }));
+    server.setRequestHandler(ListToolsRequestSchema, list);
+    server.setRequestHandler(CallToolRequestSchema, () => {
+      throw new SdkMcpError(ErrorCode.InvalidParams, 'Review the current tool schema');
+    });
+    await server.connect(serverTransport);
+
+    const client = await startMcpClient([
+      {
+        id: 'fixture',
+        captureDiscovery: true,
+        toolsAllowlist: ['echo'],
+        open: () => connectSdkTransport('fixture', clientTransport, { timeoutMs: 1000 }),
+      },
+    ]);
+    const invalidate = vi.fn();
+    client.onToolListChanged?.('fixture', invalidate);
+    try {
+      const initial = client.readDiscovery?.('fixture');
+      expect(initial?.tools[0]?.inputSchema).toEqual(schema);
+      await expect(client.refreshDiscovery?.('fixture')).resolves.toBe(initial);
+      expect(list).toHaveBeenCalledTimes(1);
+
+      schema = { type: 'object', properties: { text: { type: 'number' } } };
+      offersAdditionalTool = true;
+      await expect(
+        client.capability.call({ server: 'fixture', tool: 'echo', args: { text: 'before' } }),
+      ).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(client.readDiscovery?.('fixture')).toBeUndefined();
+      const replacement = client.refreshDiscovery?.('fixture');
+      expect(client.refreshDiscovery?.('fixture')).toBe(replacement);
+      await expect(replacement).resolves.toMatchObject({
+        tools: [{ name: 'echo', inputSchema: schema }],
+        hasUnadmittedTools: true,
+      });
+      expect(list).toHaveBeenCalledTimes(2);
+
+      await server.close();
+      expect(invalidate).toHaveBeenCalledTimes(2);
+      expect(client.readDiscovery?.('fixture')).toBeUndefined();
+      await expect(client.refreshDiscovery?.('fixture')).resolves.toBeUndefined();
+      expect(list).toHaveBeenCalledTimes(2);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('runs the initialize handshake, then listTools + callTool round-trip, then close — over an in-memory pair', async () => {
     // Deterministic, no network/port: an SDK McpServer over one end of a linked in-memory transport pair; the
     // Relavium `connectSdkTransport` wrapper drives the OTHER end exactly as the http/sse/websocket adapters do.
@@ -128,6 +214,20 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
     // so no socket is opened. This covers the websocket adapter's error-surface arm the http/sse test covers.
     Reflect.set(globalThis, 'WebSocket', function StubWebSocket() {});
     await expect(openWebSocketConnection('w', { url: ':::bad' })).rejects.toThrow(McpError);
+  });
+
+  it('does not open a socket on a pre-aborted connection', async () => {
+    const socket = vi.fn(function StubWebSocket() {});
+    Reflect.set(globalThis, 'WebSocket', socket);
+    const signal = AbortSignal.abort();
+    await expect(
+      openWebSocketConnection(
+        'w',
+        { url: 'wss://example.invalid', connectTimeoutMs: 1000 },
+        signal,
+      ),
+    ).rejects.toBeInstanceOf(McpAbortedError);
+    expect(socket).not.toHaveBeenCalled();
   });
 });
 

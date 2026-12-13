@@ -1,6 +1,6 @@
 # ADR-0202: Delegation limits and budgets are operator controls
 
-- **Status:** Accepted
+- **Status:** Accepted, amended for worker costs by [ADR-0214](0214-delegated-attempts-use-the-root-chat-ledger.md)
 - **Date:** 2026-12-06
 - **Deciders:** maintainer, implementation review
 - **Amends:** [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) §limits

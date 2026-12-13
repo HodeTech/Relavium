@@ -1,18 +1,22 @@
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { executeInit } from './init.js';
 
 import {
   createModelCatalogStore,
   createModelMetadataStore,
   createProviderStore,
+  openReadOnlyClient,
   type Db,
   type ProviderStore,
 } from '@relavium/db';
 import type { CatalogModel } from '@relavium/llm';
 
+import { requiresVerifiedChatPricing } from '../config/resolve.js';
 import { loadResolvedConfig } from '../config/load.js';
+import { globalConfigDir } from '../config/paths.js';
 import { openLocalDb, type OpenedDb } from '../db/open.js';
 import { createModelRefreshService } from '../engine/model-refresh.js';
 import {
@@ -30,6 +34,7 @@ import { CliError, toCliError } from '../process/errors.js';
 import { assertInstructionFlags, type InstructionFlags } from '../instructions/options.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
+import { ProviderRouteIdSchema } from '@relavium/shared/provider-definition';
 import { autoRisksCanonicalText } from '../chat/auto-risks-text.js';
 import { entryProvider } from './chat-entry-model.js';
 import { EMPTY_PRINT_PROMPT } from './chat-print.js';
@@ -42,6 +47,19 @@ import { readSecretFromStdin } from '../secrets/read-secret.js';
 import { Readable } from 'node:stream';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
+import {
+  createReviewedModelResolver,
+  reviewedRouteOptions,
+} from '../providers/reviewed-model-resolver.js';
+import {
+  projectPublishedBuiltInModels,
+  readPublishedModelRoster,
+} from '../engine/published-model-roster.js';
+import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
+import {
+  prepareReviewedProviderRegistry,
+  readLocalConnectionInventory,
+} from '../providers/connection-inventory.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
 import {
   createNativeProcessController,
@@ -59,6 +77,14 @@ import {
 import { MacosAttachmentReceiptUnconfirmed } from '../engine/tool-host/confinement/macos-managed-project-record.js';
 import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
+import {
+  CATALOG_COMMANDS,
+  MCP_ATTACHMENT_ACTIONS,
+  MCP_REGISTRATION_ACTIONS,
+  MCP_SECRET_ACTIONS,
+  MODEL_PREFERENCE_COMMANDS,
+  PROVIDER_LIFECYCLE_COMMANDS,
+} from './descriptors.js';
 import {
   chatCommand,
   chatResumeCommand,
@@ -86,6 +112,7 @@ import { importCommand, type ImportCommandArgs } from './import.js';
 import { listCommand } from './list.js';
 import { logsCommand, logsFollowCommand } from './logs.js';
 import { modelsCommand, type ModelsCommandArgs } from './models.js';
+import { CustomProviderIdentitySchema } from '@relavium/shared/provider-definition';
 import { modelsPricingCommand, type ModelsPricingCommandArgs } from './models-pricing.js';
 import {
   PRICING_FIELDS,
@@ -179,6 +206,7 @@ export function buildChatArgs(input: CommandInput): ChatCommandArgs {
   const agent = optString(input.options['agent']);
   const model = optString(input.options['model'])?.trim();
   const provider = optString(input.options['provider']);
+  const route = optString(input.options['route']);
   const print = optString(input.options['print']);
   const resume = boolFlag(input.options['continue']);
   if (resume && agent !== undefined)
@@ -191,12 +219,25 @@ export function buildChatArgs(input: CommandInput): ChatCommandArgs {
   if (resume && print !== undefined)
     throw new CliError('invalid_invocation', 'chat: --print cannot be combined with --continue.');
   if (model === '') throw new CliError('invalid_invocation', 'chat: --model needs a model id.');
+  if (
+    route !== undefined &&
+    (agent !== undefined ||
+      resume ||
+      model === undefined ||
+      provider === undefined ||
+      !ProviderRouteIdSchema.safeParse(route).success)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'chat: --route needs a route ID with --provider and --model.',
+    );
   if (print?.trim() === '') throw new CliError('invalid_invocation', EMPTY_PRINT_PROMPT);
   const oneShotMode = oneShotModeArgs(input, print !== undefined);
   return {
     agent,
     ...(model === undefined ? {} : { model }),
     ...(provider === undefined ? {} : { provider: entryProvider(provider) }),
+    ...(route === undefined ? {} : { route }),
     ...(print === undefined ? {} : { print }),
     ...oneShotMode,
     ...instructionFlags(input),
@@ -323,7 +364,12 @@ export function buildBudgetArgs(input: CommandInput): BudgetCommandArgs {
 }
 
 export function buildProviderListArgs(input: CommandInput): ProviderCommandArgs {
-  return { action: 'list', verify: boolFlag(input.options['verify']) };
+  const authorizeChecks = optString(input.options['authorizeChecks']);
+  return {
+    action: 'list',
+    verify: boolFlag(input.options['verify']),
+    ...(authorizeChecks === undefined ? {} : { authorizeChecks }),
+  };
 }
 
 export function buildProviderAddArgs(input: CommandInput): ProviderCommandArgs {
@@ -411,19 +457,7 @@ export function buildModelsPricingArgs(input: CommandInput): ModelsPricingComman
 
 // ── executors (production dep wiring, copied verbatim from the old register* bodies) ──
 
-/**
- * Build a **store-aware** provider resolver (2.5.G S9, [ADR-0065](../../../../docs/decisions/0065-provider-economics-and-extensibility.md) §4):
- * open the durable `history.db` briefly to read the provider registry so a stored **custom `base_url`** rebinds
- * its adapter to the SSRF-validated endpoint, then close it. The custom adapters are built EAGERLY at resolver
- * creation (`applyCustomEndpoints` reads `list()` once), so no db handle is held past this call — a self-contained
- * short-lived read that needs no lifecycle threaded into the command's own db/teardown ordering.
- *
- * The `run`/`chat` commands then re-open the same `history.db` for their own stores — a deliberate, PURELY
- * SEQUENTIAL second open (the first handle is fully closed here first, so no WAL/lock race), accepted as the
- * low-risk alternative to threading the db handle through each command's careful teardown. The `models` /
- * `provider` paths and human/budget resume avoid it entirely — they build the resolver from the db they already hold (`withModelsDeps` /
- * `withProviderDeps`), and the long-lived Home builds it over its one open handle in the S7 port block.
- */
+/** Snapshot native adapter destinations and keep later registry reads within a live DB scope. */
 function storeAwareResolver(
   ctx: DispatchContext,
   keychain: KeychainStore,
@@ -431,23 +465,42 @@ function storeAwareResolver(
   options: Pick<ProviderResolverOptions, 'standardEnvPolicy' | 'credentialSurface'> = {},
   validatedHomeDir?: string,
 ): ReturnType<typeof createProviderResolver> {
-  const fromDb = (db: Db): ReturnType<typeof createProviderResolver> => {
-    const providerStore = createProviderStore(db, {
-      uuid: () => randomUUID(),
-      now: () => Date.now(),
-    });
-    return createProviderResolver(ctx.io.env, keychain, { providerStore, ...options });
-  };
-  if (openedDb !== undefined) return fromDb(openedDb);
   const homeDir =
     validatedHomeDir ??
     loadResolvedConfig({ cwd: ctx.global.cwd, configPath: ctx.global.configPath }).homeDir;
-  return withSynchronousResource(
-    ctx.invocation,
-    (captureClose) =>
-      openLocalDb(homeDir, undefined, captureClose, { io: ctx.io, invocation: ctx.invocation }),
-    ({ db }) => fromDb(db),
-  );
+  const storeFor = (db: Db) =>
+    createProviderStore(db, { uuid: () => randomUUID(), now: () => Date.now() });
+  const providerStore =
+    openedDb === undefined
+      ? {
+          list: () =>
+            withSynchronousResource(
+              ctx.invocation,
+              (captureClose) =>
+                openLocalDb(homeDir, undefined, captureClose, {
+                  io: ctx.io,
+                  invocation: ctx.invocation,
+                }),
+              ({ db }) => storeFor(db).list(),
+            ),
+          get: (id: string) =>
+            withSynchronousResource(
+              ctx.invocation,
+              (captureClose) => {
+                const opened = openReadOnlyClient(join(globalConfigDir(homeDir), 'history.db'));
+                const close = () => opened.sqlite.close();
+                captureClose(close);
+                return { db: opened.db, close };
+              },
+              ({ db }) => storeFor(db).get(id),
+            ),
+        }
+      : storeFor(openedDb);
+  return createProviderResolver(ctx.io.env, keychain, {
+    providerStore,
+    ...options,
+    reviewedRoutes: reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
+  });
 }
 
 /** One native keychain accessor, shared by the key resolver (2.C) + the MCP named-secret resolver (2.R §6). */
@@ -737,7 +790,10 @@ export interface ModelsDbPorts {
   readonly makeResolver: (
     io: CliIo,
     providerStore: Pick<ProviderStore, 'list'>,
-  ) => Pick<ProviderResolver, 'resolveProvider' | 'keyFor'>;
+  ) => Pick<
+    ProviderResolver,
+    'resolveProvider' | 'keyFor' | 'discoveryBaseUrl' | 'endpointBaseIdentity'
+  >;
   /**
    * Fetch models.dev and install it (ADR-0071 §4a). A PORT, exactly like `openDb` and `makeResolver`, and for the
    * same reason: a `models refresh` now has a network leg, and a unit test must be able to drive the whole wiring
@@ -808,9 +864,15 @@ async function withModelsDepsOwned(
       }
     };
     const providerStore = createProviderStore(db, storeDeps);
+    const preparedRegistry = prepareReviewedProviderRegistry(db);
+    if (preparedRegistry !== undefined) {
+      await preparedRegistry;
+      owner?.assertAdmitting();
+    }
     const resolver = ports.makeResolver(ctx.io, providerStore); // store-aware ⇒ a custom base_url is used (S9)
     const catalogStore = createModelCatalogStore(db, storeDeps);
     const service = createModelRefreshService({
+      accountOwner: db,
       ...(owner === undefined
         ? {}
         : {
@@ -820,26 +882,67 @@ async function withModelsDepsOwned(
           }),
       resolveProvider: resolver.resolveProvider,
       keyFor: resolver.keyFor,
+      ...(resolver.discoveryBaseUrl === undefined
+        ? {}
+        : { discoveryBaseUrl: resolver.discoveryBaseUrl }),
+      atomically: catalogStore.withRefreshWrite,
       providerStore,
       catalogStore,
       knownProviderIds: KNOWN_PROVIDER_IDS,
       knownProviders: KNOWN_PROVIDERS,
       now: () => Date.now(),
     });
-    const refreshService =
-      owner === undefined
-        ? service
-        : {
-            ...service,
-            refresh: () => {
-              owner.assertAdmitting();
-              return owner.work.retainWork(() => service.refresh({ signal: owner.signal }));
-            },
-          };
+    const reviewed = createReviewedModelResolver({
+      ...reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
+      env: ctx.io.env,
+    });
+    const refreshService: typeof service = {
+      ...service,
+      refresh: (options) => {
+        const signal = AbortSignal.any(
+          [options?.signal, owner?.signal].filter(
+            (entry): entry is AbortSignal => entry !== undefined,
+          ),
+        );
+        const check = async () => {
+          const native = await service.refresh({ ...options, signal });
+          signal.throwIfAborted();
+          const routes = await reviewed.refreshReviewedModels(db, Date.now, signal, owner?.work);
+          return { providers: [...native.providers, ...routes] };
+        };
+        owner?.assertAdmitting();
+        return owner === undefined ? check() : owner.work.retainWork(check);
+      },
+    };
     return await modelsCommand(args, {
       io: ctx.io,
       global: ctx.global,
       catalog: catalogStore,
+      inventory: () =>
+        db.transaction(() => {
+          const now = Date.now();
+          const roster = readPublishedModelRoster(db, globalConfigDir(homeDir), now);
+          return {
+            published: projectPublishedBuiltInModels({
+              roster,
+              observations: [],
+              endpointBaseIdentity: resolver.endpointBaseIdentity,
+              providerSlug: (id) => id,
+              now,
+            }),
+            reviewed: readReviewedModelChoices(
+              db,
+              {
+                inspectReviewedRoute: reviewed.inspectRoute,
+                inspectReviewedInventory: reviewed.inspectInventory,
+                inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
+              },
+              now,
+              false,
+              roster,
+            ),
+          };
+        }),
       refreshService,
       // ADR-0071 §4a: the catalog half. The command holds a THUNK, not a socket — so a test drives it with a fake
       // fetch, and the pure `@relavium/llm` catalog keeps taking data as an argument rather than reaching out itself.
@@ -890,6 +993,16 @@ function buildRefreshAxis(input: CommandInput): {
  * before the db opens); the core is injected in unit tests directly (never touching `~/.relavium/history.db`).
  */
 const executeModelsPricing: CommandExecutor = (input, ctx) => {
+  if (
+    (input.options['clear'] === true &&
+      CustomProviderIdentitySchema.safeParse(input.options['provider']).success) ||
+    ['route', 'rateFile', 'bindingPolicy', 'dryRun', 'ifRevision'].some(
+      (key) => input.options[key] !== undefined,
+    )
+  )
+    return import('./models-route-pricing.js').then(({ modelsRoutePricingCommand }) =>
+      modelsRoutePricingCommand(input, ctx),
+    );
   const args = buildModelsPricingArgs(input); // a bad/absent flag is an invocation fault before any db work
   const { homeDir } = loadResolvedConfig({
     cwd: ctx.global.cwd,
@@ -943,11 +1056,23 @@ async function withProviderDepsOwned(
     const keychain = createOsKeychainStore(); // one native accessor, shared by the store-ref writes + the resolver
     const store = createProviderStore(db, { uuid: () => randomUUID(), now: () => Date.now() });
     const deps: ProviderCommandDeps = {
+      diagnostics: {
+        db,
+        requiresVerifiedPrice: () =>
+          requiresVerifiedChatPricing(
+            loadResolvedConfig({
+              cwd: ctx.global.cwd,
+              configPath: ctx.global.configPath,
+              home: homeDir,
+            }).config.chat,
+          ),
+      },
       io: ctx.io,
       store,
       keychain,
       // Store-aware so `provider test` pings a custom `base_url` provider at its CUSTOM endpoint (2.5.G S9).
       resolver: createProviderResolver(ctx.io.env, keychain, { providerStore: store }),
+      listConnections: () => readLocalConnectionInventory(db, Date.now(), globalConfigDir(homeDir)),
       readSecret:
         owner === undefined
           ? readSecretFromStdin
@@ -975,6 +1100,27 @@ function providerExecutor(build: (input: CommandInput) => ProviderCommandArgs): 
   return (input, ctx) => {
     const args = build(input);
     return withProviderDeps(ctx, (deps) => runProviderCommand(args, deps));
+  };
+}
+
+function providerKeyExecutor(action: 'set-key' | 'remove-key'): CommandExecutor {
+  return async (input, ctx) => {
+    const name = reqPositional(input, 0, 'name');
+    if (KNOWN_PROVIDER_IDS.some((id) => id === name)) {
+      if (
+        input.options['route'] !== undefined ||
+        input.options['bindingPolicy'] !== undefined ||
+        input.options['ifDraft'] !== undefined
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'Route options apply to imported custom providers.',
+        );
+      return withProviderDeps(ctx, (deps) => runProviderCommand({ action, name }, deps));
+    }
+    const { providerRouteKeyCommand } = await import('./provider-route-key.js');
+    if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
+    return providerRouteKeyCommand(`provider ${action}`, input, ctx);
   };
 }
 
@@ -1010,19 +1156,172 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   ['logs', executeLogs],
   ['status', executeStatus],
   ['models', executeModels],
+  [
+    'models.explain',
+    async (input, ctx) => {
+      const { modelExplainCommand } = await import('./model-explain.js');
+      return modelExplainCommand(input, ctx);
+    },
+  ],
+  [
+    'models.add',
+    async (input, ctx) => {
+      const { addManualModelCommand } = await import('./provider-manual.js');
+      return addManualModelCommand(input, ctx);
+    },
+  ],
   ['models.refresh', executeModelsRefresh],
   ['models.pricing', executeModelsPricing],
+  ...MODEL_PREFERENCE_COMMANDS.map(({ action }): [string, CommandExecutor] => [
+    'models.' + action,
+    async (input, ctx) => {
+      const { modelPreferenceCommand } = await import('./model-preferences.js');
+      return modelPreferenceCommand(action, input, ctx);
+    },
+  ]),
+  ...CATALOG_COMMANDS.map(({ action }): [string, CommandExecutor] => [
+    'catalog.' + action,
+    async (input, ctx) => {
+      const { signedCatalogCommand } = await import('./signed-catalog.js');
+      return signedCatalogCommand(action, input, ctx);
+    },
+  ]),
+  ...PROVIDER_LIFECYCLE_COMMANDS.map((operation): [string, CommandExecutor] => [
+    'provider.' + operation.action,
+    async (input, ctx) => {
+      const { providerLifecycleCommand } = await import('./provider-lifecycle.js');
+      return providerLifecycleCommand(operation, input, ctx);
+    },
+  ]),
+  [
+    'mcp.test',
+    async (input, ctx) => {
+      const { mcpTestCommand } = await import('./mcp-test.js');
+      return mcpTestCommand(input, ctx);
+    },
+  ],
+  ...MCP_REGISTRATION_ACTIONS.map(({ action }): [string, CommandExecutor] => [
+    'mcp.' + action,
+    async (input, ctx) => {
+      const { mcpRegistrationCommand } = await import('./mcp-registration.js');
+      return mcpRegistrationCommand(action, input, ctx);
+    },
+  ]),
+  ...MCP_ATTACHMENT_ACTIONS.map((action): [string, CommandExecutor] => [
+    'mcp.' + action,
+    async (input, ctx) => {
+      const { mcpAttachmentCommand } = await import('./mcp-attachment.js');
+      return mcpAttachmentCommand(action, input, ctx);
+    },
+  ]),
+  ...MCP_SECRET_ACTIONS.map((action): [string, CommandExecutor] => [
+    'mcp.' + action,
+    async (input, ctx) => {
+      const { mcpSecretCommand } = await import('./mcp-secret.js');
+      return mcpSecretCommand(action, input, ctx);
+    },
+  ]),
+  [
+    'provider.checks',
+    async (input, ctx) => {
+      const { providerChecksCommand } = await import('./provider-checks.js');
+      return providerChecksCommand(input, ctx);
+    },
+  ],
   ['provider.list', providerExecutor(buildProviderListArgs)],
-  ['provider.add', providerExecutor(buildProviderAddArgs)],
   [
-    'provider.set-key',
-    providerExecutor((input) => ({ action: 'set-key', name: reqPositional(input, 0, 'name') })),
+    'provider.add',
+    async (input, ctx) => {
+      const name = reqPositional(input, 0, 'name');
+      if (
+        input.options['protocol'] === undefined &&
+        input.options['authMode'] === undefined &&
+        KNOWN_PROVIDER_IDS.some((id) => id === name)
+      )
+        return providerExecutor(buildProviderAddArgs)(input, ctx);
+      const { addCustomProviderCommand } = await import('./provider-manual.js');
+      return addCustomProviderCommand(input, ctx);
+    },
+  ],
+  ['provider.set-key', providerKeyExecutor('set-key')],
+  ['provider.remove-key', providerKeyExecutor('remove-key')],
+  [
+    'provider.test',
+    async (input, ctx) => {
+      const name = reqPositional(input, 0, 'name');
+      if (KNOWN_PROVIDER_IDS.some((id) => id === name)) {
+        if (input.options['route'] !== undefined || input.options['bindingPolicy'] !== undefined)
+          throw new CliError(
+            'invalid_invocation',
+            'Route options apply to imported custom providers.',
+          );
+        return providerExecutor(buildProviderTestArgs)(input, ctx);
+      }
+      if (input.options['model'] !== undefined)
+        throw new CliError(
+          'invalid_invocation',
+          'Test the custom route without --model to verify its listing.',
+        );
+      const { providerRouteDiscoveryCommand } = await import('./provider-route-discovery.js');
+      return providerRouteDiscoveryCommand('provider test', input, ctx);
+    },
   ],
   [
-    'provider.remove-key',
-    providerExecutor((input) => ({ action: 'remove-key', name: reqPositional(input, 0, 'name') })),
+    'provider.refresh',
+    async (input, ctx) => {
+      const { providerRouteDiscoveryCommand } = await import('./provider-route-discovery.js');
+      return providerRouteDiscoveryCommand('provider refresh', input, ctx);
+    },
   ],
-  ['provider.test', providerExecutor(buildProviderTestArgs)],
+  [
+    'provider.probe',
+    async (input, ctx) => {
+      const { providerRouteProbeCommand } = await import('./provider-route-probe.js');
+      return providerRouteProbeCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.validate',
+    async (input, ctx) => {
+      const { providerValidateCommand } = await import('./provider-definition.js');
+      return providerValidateCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.import',
+    async (input, ctx) => {
+      const { providerImportCommand } = await import('./provider-definition.js');
+      return providerImportCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.explain',
+    async (input, ctx) => {
+      const { providerExplainDraftCommand } = await import('./provider-definition.js');
+      return providerExplainDraftCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.init',
+    async (input, ctx) => {
+      const { providerInitCommand } = await import('./provider-definition-files.js');
+      return providerInitCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.export',
+    async (input, ctx) => {
+      const { providerExportDraftCommand } = await import('./provider-definition.js');
+      return providerExportDraftCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.rebind',
+    async (input, ctx) => {
+      const { providerRebindCommand } = await import('./provider-rebind.js');
+      return providerRebindCommand(input, ctx);
+    },
+  ],
 ]);
 
 /** Every manifest-command id that {@link executeCommand} can dispatch (the drift guard ties this to the manifest). */

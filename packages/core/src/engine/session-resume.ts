@@ -73,6 +73,8 @@ export interface SessionResumeState {
    * `0` for a session written before §4, which is the truth for it: nothing was ever committed.
    */
   readonly conservativeCostMicrocents: number;
+  /** The included amount owned by route receipts, which legacy estimate release cannot clear. */
+  readonly routeHeldMicrocents?: number;
   /**
    * The compaction summary carried across a resume or a reseat, **re-marked untrusted at this boundary**
    * ([ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) §2).

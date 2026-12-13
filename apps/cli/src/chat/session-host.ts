@@ -24,6 +24,7 @@ import {
   type EffortGateResult,
   reconstructSessionState,
   RunEventBus,
+  type RunWorkflowResult,
   type AskUserDelegate,
   type SessionDeps,
   type AgentTurnLimits,
@@ -41,6 +42,8 @@ import {
   catalogModel,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   effortTiersFor,
+  supportsRequest,
+  toolProtocolRestriction,
   type EndpointKind,
   type PricingOverlay,
   type ProviderId,
@@ -50,6 +53,7 @@ import {
   CHAT_LIMITS,
   COMMAND_TIMEOUT_SECONDS,
   UsageCoverageFold,
+  isBuiltInLlmProviderId,
   type AbortSignalLike,
   type AgentSessionRecord,
   type Budget,
@@ -75,7 +79,8 @@ import {
   type InlineWorkflowDefinition,
 } from './inline-activity.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
-import type { ResolvedChatConfig } from '../config/resolve.js';
+import { requiresVerifiedChatPricing, type ResolvedChatConfig } from '../config/resolve.js';
+import { admitNestedAttempt } from '../engine/parent-budget.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
 import { assertStartingModeDispatch, type ChatModeSelection } from './starting-mode.js';
@@ -85,12 +90,20 @@ import {
   type ConnectAgentMcpOptions,
   type StdioConsentGate,
 } from '../engine/mcp-servers.js';
+import type { AttachedMcpClient } from '../mcp/attached-client.js';
+import { globalConfigPath } from '../config/write.js';
 import {
   createProviderResolver,
   missingKeyMessage,
   providerHasKey,
+  providerModelAvailable,
+  reviewedModelSatisfiesChatCap,
+  retainUnavailableProviders,
+  unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { modelPlanEntries, DEFAULT_PRIMARY_MAX_ATTEMPTS } from '@relavium/shared';
+import { bindSessionDestinations, unavailableSessionEntry } from './session-model-plan.js';
 import { assembleToolEnv, clampChatTier, wiredToolIds } from '../engine/tool-host/assemble.js';
 import {
   createSessionConfinement,
@@ -116,6 +129,7 @@ import {
   type FsPathPolicy,
 } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
+import { addRecoveredExposure } from '../providers/route-spend-replay.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import type { Surface } from '../render/surface.js';
 import type { McpSecretResolver } from '../secrets/mcp-secret.js';
@@ -176,6 +190,8 @@ const SESSION_DURABILITY_FAILURE =
  */
 
 export interface BuildChatSessionOptions {
+  /** A worker spends through its root chat and its own optional ceiling. */
+  readonly delegationParent?: DelegatedUsageWriter;
   readonly notesConfig?: ResolvedNotesConfig;
   readonly undoConfig?: ResolvedUndoConfig | undefined;
   readonly requestContext: 'chat' | 'none';
@@ -240,6 +256,7 @@ export interface BuildChatSessionOptions {
   readonly fsPolicy?: FsPathPolicy;
   /** `--agent <ref>` (path or bare id); `undefined` ⇒ the built-in default agent over `[chat].default_model`. */
   readonly agentRef: string | undefined;
+  readonly modelDeployment?: SessionContext['modelDeployment'];
   /**
    * A pre-resolved agent to bind directly, bypassing `agentRef` resolution. `/clear` (ADR-0062 §7) passes the
    * CURRENT session's bound agent so the fresh session keeps the exact same agent with **no disk re-read** — robust
@@ -249,6 +266,8 @@ export interface BuildChatSessionOptions {
   readonly agent?: AgentDefinition;
   /** Host-observed origin for the bound agent carried through `/clear`. */
   readonly boundModelOrigin?: ModelOrigin;
+  /** Trusted provenance from the prior host-owned session, used when rebinding on /clear. */
+  readonly boundBuiltInChat?: true;
   /** The session working directory (the launch cwd) — the `SessionContext.workingDir` + agent-discovery root. */
   readonly cwd: string;
   /** The resolved `.relavium/` project config dir (for bare-id `--agent` discovery), or `undefined`. */
@@ -378,9 +397,28 @@ export interface SessionUsageWriter {
   /** Atomic durable projection; absent only on reference in-memory writers. */
   readonly readSnapshot?: () => SessionAccountingSnapshot;
   readonly initialCoverage: () => UsageCoverageSnapshot | undefined;
+  readonly persistCommitment?: (commitment: SessionConservativeCommitment) => Promise<void>;
   readonly begin: (draft: PendingUsageDraft) => Promise<UsageInvocation>;
   readonly disposition: (draft: UsageDispositionDraft) => void | Promise<void>;
-  readonly record: (draft: SettledAttemptDraft, cumulative: number) => void | Promise<void>;
+  readonly record: (
+    draft: SettledAttemptDraft & {
+      readonly unattributedModel?: true;
+      readonly inlineUsageInvocation?: UsageInvocation;
+    },
+    cumulative: number,
+  ) => void | Promise<void>;
+}
+
+export interface DelegatedUsageWriter {
+  readonly sessionId: string;
+  readonly usdMaximum?: number;
+  readonly maxTokensEstimate?: number;
+  readonly resolvePrice?: PricingOverlay;
+  readonly governor?: GovernorWiring;
+  readonly persistCommitment: (commitment: SessionConservativeCommitment) => Promise<void>;
+  readonly begin: SessionUsageWriter['begin'];
+  readonly disposition: SessionUsageWriter['disposition'];
+  readonly record: (draft: SettledAttemptDraft) => void | Promise<void>;
 }
 
 export interface BuiltChatSession {
@@ -395,6 +433,8 @@ export interface BuiltChatSession {
   /** Whether a provider has a usable key, as a boolean and never the key: the reviewer's model check reads it (ADR-0158 section 9). */
   readonly providerHasKey?: (provider: ProviderId) => boolean;
   readonly providerEndpointKind?: ProviderResolver['endpointKind'];
+  /** A retained resume connection refusal, shown before an interactive submit can ask for a key. */
+  readonly connectionNotice?: string;
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
   readonly notes?: ChatNotes;
@@ -411,10 +451,16 @@ export interface BuiltChatSession {
   readonly hostOwner?: SessionHostOwner;
   readonly workOwner?: SessionWorkOwner;
   readonly attachUsageWriter: (writer: SessionUsageWriter) => void;
+  readonly delegatedUsage?: DelegatedUsageWriter;
   readonly whenHostSafeToClose: () => Promise<void>;
   readonly closeOutputStore?: () => Promise<void>;
   /** Host-authoritative base-model window; present undefined for custom/unknown metadata. */
   readonly contextWindowTokens?: number | undefined;
+  readonly boundEffortTiers?: readonly ReasoningEffort[];
+  readonly boundToolSupport?: boolean;
+  /** Check the effective turn target on the session's own pinned resolver. */
+  readonly hasTurnCredential?: () => boolean;
+
   readonly session: AgentSession;
   readonly handle: SessionHandle;
   readonly sessionId: string;
@@ -508,6 +554,7 @@ export interface BuiltChatSession {
    * diagnostic the command surfaces to the user (stderr). Empty when no MCP server is declared.
    */
   readonly mcpSkipped: readonly ManagerSkippedTool[];
+  readonly mcpAttachmentObservations?: AttachedMcpClient['attachmentObservations'] | undefined;
 }
 
 /** Content-free interruption disclosure, separate from the session's terminal and durable events. */
@@ -535,6 +582,7 @@ type SessionRuntimeOptions = Pick<
   | 'checkpoint'
   | 'chat'
   | 'oneShot'
+  | 'delegationParent'
   | 'maxTokensEstimate'
   | 'deadlineTimer'
   | 'now'
@@ -584,11 +632,13 @@ function buildSessionRuntime(
   outputStore?: SessionOutputStore,
 ): {
   attachUsageWriter: (writer: SessionUsageWriter) => void;
+  delegatedUsage: DelegatedUsageWriter;
   whenHostSafeToClose: () => Promise<void>;
   confinement: SessionConfinement | undefined;
   projectConfinementObservation: ProjectConfinementObservation | undefined;
   bus: RunEventBus;
   deps: SessionDeps;
+  boundEffortTiers: readonly ReasoningEffort[] | undefined;
   emit: SessionEventSink;
   host: ToolHost;
   governor: GovernorWiring | undefined;
@@ -692,6 +742,11 @@ function buildSessionRuntime(
     },
   });
   const providers = opts.providers ?? createProviderResolver();
+  const boundEffortTiers =
+    context.modelDeployment === undefined
+      ? undefined
+      : (providers.inspectModelEffort?.(context.modelDeployment) ?? []);
+  const reviewedTiers = boundEffortTiers === undefined ? undefined : new Set(boundEffortTiers);
   const tools = mcp === undefined ? BUILTIN_TOOLS : [...BUILTIN_TOOLS, ...mcp.toolDefs];
   // 2.5.E (ADR-0057): the shared factory wires the FULL-CAPABILITY chat host (fs read+WRITE, process, egress,
   // os) jailed to the session's fs-scope tier. Safety rests on the mode's per-tool APPROVAL floor, not on
@@ -1220,6 +1275,10 @@ function buildSessionRuntime(
   };
   const refreshAccounting = (): void => {
     accountingSnapshot = usageWriter?.readSnapshot?.();
+    // The durable total also covers late charges that no longer have a live admission to settle.
+    // updateCost is a monotonic floor, so already settled worker and inline attempts count only once.
+    if (accountingSnapshot !== undefined)
+      governor?.updateCost(accountingSnapshot.cumulativeCostMicrocents);
     publicationUncertain = false;
   };
   const accountingFields = () => {
@@ -1296,20 +1355,86 @@ function buildSessionRuntime(
         }),
   });
   const moneyPort = money.turnPort(() => cumulativeCost);
+  const parent = opts.delegationParent;
+  const maximum = opts.chat.onExceed === 'warn' ? undefined : opts.chat.maxCostMicrocents;
+  const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
+  const delegatedUsage: DelegatedUsageWriter = {
+    sessionId,
+    ...(maximum === undefined || maximum <= 0 ? {} : { usdMaximum: maximum }),
+    ...(opts.maxTokensEstimate === undefined ? {} : { maxTokensEstimate: opts.maxTokensEstimate }),
+    ...(opts.resolvePrice === undefined ? {} : { resolvePrice: opts.resolvePrice }),
+    ...(governor === undefined ? {} : { governor }),
+    persistCommitment: async (commitment) => {
+      const persist = requiredUsageWriter().persistCommitment;
+      if (persist === undefined)
+        throw new Error('Durable delegated commitment storage is unavailable.');
+      await observeAccounting(() => persist(commitment));
+    },
+    begin: async (draft) => {
+      if (requiredUsageWriter().readSnapshot === undefined)
+        throw new Error('Durable usage for the delegated request is unavailable.');
+      const begin = moneyPort.beginUsageInvocation;
+      if (begin === undefined)
+        throw new Error('Durable usage for the delegated request is unavailable.');
+      return observeAccounting(() => begin(draft));
+    },
+    disposition: async (draft) => {
+      if (
+        moneyPort.claimUsage?.(
+          draft.invocation,
+          draft.disposition.kind === 'incomplete'
+            ? draft.receiptPending === true
+              ? 'incomplete'
+              : 'retired'
+            : 'released',
+        ) !== true
+      )
+        return;
+      moneyPort.usageDisposition?.(draft);
+      await observeAccounting(() => money.join());
+    },
+    record: async (draft) => {
+      if (draft.invocation === undefined || (!draft.priced && draft.costMicrocents !== 0))
+        throw new Error('Invalid delegated usage receipt.');
+      if (moneyPort.claimUsage?.(draft.invocation, 'complete') !== true) return;
+      await observeAccounting(() =>
+        Promise.resolve(
+          requiredUsageWriter().record(
+            { ...draft, unattributedModel: true },
+            (accountingSnapshot?.cumulativeCostMicrocents ?? cumulativeCost) + draft.costMicrocents,
+          ),
+        ),
+      );
+      publishAcknowledged(() => {
+        if (draft.invocation !== undefined) usageCoverage?.complete(draft.model, draft.invocation);
+        emit({
+          ...draft,
+          type: 'cost:updated',
+          delegated: true,
+          cumulativeCostMicrocents: cumulativeCost,
+          ...accountingFields(),
+        });
+      });
+    },
+  };
   /**
    * A nested inline run spends through its own engine, so its egress never reaches this session's money port.
-   * Fold each billed egress into BOTH places the parent relies on: the governor (so the next parent egress is
-   * admitted against the real total) and the durable session ledger (so a resume restores it as spend).
+   * Forward its usage to the durable session ledger. The paired admission already settles the live
+   * governor synchronously, so replaying the row there would charge the same attempt twice.
    *
    * Additive on purpose — the inline result's `costMicrocents` is a cumulative for ITS run, while the ledger
    * wants the per-egress increment. A failed write rejects to the inline runner, which stops the run; the cap
    * still counts the amount, because an unrecorded bill must not buy headroom.
    */
-  const inlineUsageReceipts = new Map<UsageInvocation, UsageInvocation>();
+  const inlineUsageReceipts = new Map<string, UsageInvocation>();
+  const inlineReceiptId = ({ producerId, ordinal }: UsageInvocation) =>
+    JSON.stringify([producerId, ordinal]);
   const inlineUsageByNode = new Map<string, UsageInvocation>();
   const recordInlineUsagePending = async (
     pending: import('./inline-workflow.js').InlineWorkflowUsagePending,
   ): Promise<void> => {
+    if (usageWriter?.readSnapshot === undefined && pending.providerManaged === true)
+      throw new Error('Durable usage for the inline request is unavailable.');
     if (usageWriter === undefined) return;
     const parent = await moneyPort.beginUsageInvocation?.({
       nodeId: `inline:${pending.nodeId}`,
@@ -1318,7 +1443,7 @@ function buildSessionRuntime(
       chainAttempt: 1,
     });
     if (parent !== undefined) {
-      inlineUsageReceipts.set(pending.invocation, parent);
+      inlineUsageReceipts.set(inlineReceiptId(pending.invocation), parent);
       inlineUsageByNode.set(`inline:${pending.nodeId}`, parent);
     }
   };
@@ -1326,14 +1451,13 @@ function buildSessionRuntime(
     disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
   ): Promise<void> => {
     const nodeKey = `inline:${disposition.nodeId}`;
-    const parent =
-      inlineUsageReceipts.get(disposition.invocation) ?? inlineUsageByNode.get(nodeKey);
+    const parent = inlineUsageReceipts.get(inlineReceiptId(disposition.invocation));
     if (parent === undefined) return;
     // A pending receipt may still be settled by a late `cost:updated` carrying the same attempt. Keep both
     // correlations until the receipt is final, so that late charge reaches the original parent invocation
     // instead of allocating a second one.
     if (disposition.receiptPending !== true) {
-      inlineUsageReceipts.delete(disposition.invocation);
+      inlineUsageReceipts.delete(inlineReceiptId(disposition.invocation));
       if (inlineUsageByNode.get(nodeKey) === parent) inlineUsageByNode.delete(nodeKey);
     }
     moneyPort.usageDisposition?.({
@@ -1357,11 +1481,11 @@ function buildSessionRuntime(
   const recordInlineCost = async (
     cost: import('./inline-workflow.js').InlineWorkflowCost,
   ): Promise<void> => {
-    governor?.recordExternalCost(cost.costMicrocents);
     if (usageWriter === undefined) return;
     const mapped =
-      (cost.invocation === undefined ? undefined : inlineUsageReceipts.get(cost.invocation)) ??
-      inlineUsageByNode.get(`inline:${cost.nodeId}`);
+      cost.invocation === undefined
+        ? inlineUsageByNode.get(`inline:${cost.nodeId}`)
+        : inlineUsageReceipts.get(inlineReceiptId(cost.invocation));
     const invocation =
       mapped ??
       (await observeAccounting(() =>
@@ -1378,6 +1502,10 @@ function buildSessionRuntime(
           invocation,
           nodeId: `inline:${cost.nodeId}`,
           model: cost.model,
+          // The child bill has no provider identity. Its model spelling is
+          // insufficient evidence for attribution to the parent agent.
+          unattributedModel: true,
+          ...(cost.invocation === undefined ? {} : { inlineUsageInvocation: cost.invocation }),
           attemptNumber: 1,
           inputTokens: cost.inputTokens,
           outputTokens: cost.outputTokens,
@@ -1391,6 +1519,9 @@ function buildSessionRuntime(
         (accountingSnapshot?.cumulativeCostMicrocents ?? cumulativeCost) + cost.costMicrocents,
       ),
     );
+    publishAcknowledged(() => {
+      usageCoverage?.complete(cost.model, invocation);
+    });
     // The charge settles this attempt. A later event for the same node must not borrow the correlation.
     forgetInlineUsage(invocation);
   };
@@ -1494,6 +1625,9 @@ function buildSessionRuntime(
       return effectTurnAllocator(id);
     },
     resolveProvider: providers.resolveProvider,
+    ...(providers.resolveModelEntry === undefined
+      ? {}
+      : { resolveModelEntry: providers.resolveModelEntry }),
     keyFor: providers.keyFor,
     // The durable effect journal (ADR-0080), FORWARDED rather than captured: it is attached later by the
     // persister, which owns `history.db`, so resolving at call time is what lets the session be built first.
@@ -1545,18 +1679,30 @@ function buildSessionRuntime(
     // reasons and rejects `low`; the boolean this replaced said `true` and let that straight through to a 400.
     // The seam's `effortTiersFor` IS the projection — passed by reference, not re-derived, so this host cannot
     // drift from the picker that renders the same answer.
-    resolveEffortTiers: effortTiersFor,
+    resolveEffortTiers: (model) =>
+      model === opts.binding.model && reviewedTiers !== undefined
+        ? reviewedTiers
+        : effortTiersFor(model),
     // A budget-shaped model can accept a tier yet still have the adapter drop thinking when this turn's `max_tokens`
     // leaves no room for its budget floor (review M6). Inject the catalog-backed check so the gate SURFACES that as
     // a `capped` verdict instead of the adapter dropping it in silence.
-    withheldByCap: reasoningWithheldByCapFor,
+    withheldByCap: (model, effort, maxTokens) =>
+      (reviewedTiers === undefined || model !== opts.binding.model) &&
+      reasoningWithheldByCapFor(model, effort, maxTokens),
     // …and when the gate withholds, SAY SO. The engine cannot print; it hands back the verdict (which carries the
     // tiers the model would take) and the surface turns it into the one sentence every path uses.
     ...(onEffortWithheld === undefined
       ? {}
       : {
           onEffortWithheld: (result: EffortGateResult, model: string) => {
-            onEffortWithheld(effortWithheldNote(result, model, noticeSurface));
+            onEffortWithheld(
+              effortWithheldNote(
+                result,
+                model,
+                noticeSurface,
+                model === opts.binding.model ? opts.binding.provider : undefined,
+              ),
+            );
           },
         }),
     registry,
@@ -1638,6 +1784,11 @@ function buildSessionRuntime(
       ? {}
       : { compactThreshold: opts.chat.compactThreshold }),
     ...(opts.chat.maxMessages === undefined ? {} : { maxMessages: opts.chat.maxMessages }),
+    ...(parent === undefined ? {} : { scopedParentSessionId: parent.sessionId }),
+    ...(durableMaximum === undefined || durableMaximum <= 0
+      ? {}
+      : { scopedUsdMaximum: durableMaximum }),
+    ...(requiresVerifiedChatPricing(opts.chat) ? { scopedStrictPricing: true } : {}),
     // ALWAYS present, cap or no cap (#W15-4). `RunEventBus` isolates listener errors, so a persister that
     // cannot write still let the turn report success — the durable transcript and the cost columns silently
     // fell behind a conversation that carried on above them. This is the gate that stops it: once the
@@ -1656,7 +1807,8 @@ function buildSessionRuntime(
         // The message names the state without echoing the store's own text, which can carry a path.
         throw new Error(SESSION_DURABILITY_FAILURE, { cause: failure });
       }
-      return governor?.preEgress(info);
+      if (parent?.governor === undefined) return governor?.preEgress(info);
+      return admitNestedAttempt(parent.governor.preEgress, governor?.preEgress, info);
     },
     ...(governor === undefined
       ? {}
@@ -1675,9 +1827,11 @@ function buildSessionRuntime(
   // `governor` rides out so the CALLER can attach the durable conservative-commitment writer once the persister
   // exists (ADR-0074 §4) and expose §1's release. Undefined when the chat declares no cap.
   return {
+    boundEffortTiers,
     attachUsageWriter: (writer) => {
       usageWriter = writer;
     },
+    delegatedUsage,
     whenHostSafeToClose: async () => {
       await hostWork.join();
       await confinement?.close().catch(() => {
@@ -1769,10 +1923,12 @@ export function sessionTurnLimits(
 
 function bindChatAgent(
   opts: BuildChatSessionOptions,
+  providers: ProviderResolver,
   hasKey: (id: ProviderId) => boolean,
 ): ResolvedChatAgent {
   if (opts.agent !== undefined) return { agent: opts.agent, artifact: undefined };
   return resolveChatAgentSource(opts.agentRef, {
+    providers,
     cwd: opts.cwd,
     projectConfigDir: opts.projectConfigDir,
     // The operator home the surface resolved once; absent only in a hermetic embedding, which then cannot resolve an `--agent` reference.
@@ -1793,23 +1949,95 @@ function bindChatAgent(
   });
 }
 
+/** Defer only when the post-wiring grant can change which key is required. */
+export function deferChatKeyProbe(
+  provider: ProviderId,
+  model: string,
+  providers: ProviderResolver,
+): boolean {
+  return (
+    provider === 'openai' &&
+    toolProtocolRestriction(
+      provider,
+      model,
+      providers.resolveProvider(provider, model)?.officialProtocol,
+    ) !== undefined
+  );
+}
+
+/** Select using the grant that survives MCP discovery and host narrowing.
+ * A wholly skipped plan needs no credential. The chain owns its diagnosis. */
+function chatKeyTarget(
+  agent: AgentDefinition,
+  providers: ProviderResolver,
+  definitions: readonly ToolDef[],
+  owner: string,
+): Pick<AgentDefinition, 'provider' | 'model'> | undefined {
+  if (!agent.tools?.length || !deferChatKeyProbe(agent.provider, agent.model, providers))
+    return agent;
+  // A per-turn mode may hide every governed tool. Discovery can also change
+  // an MCP-only grant, and a delegate may become unavailable between turns.
+  // Only the actual chain can choose a key in those cases.
+  const governed = governedToolIds(definitions);
+  if (
+    !agent.tools.some(
+      (id) =>
+        !governed.has(id) &&
+        BUILTIN_TOOLS.some((tool) => tool.id === id && tool.requiresDelegate === undefined),
+    )
+  )
+    return undefined;
+  const entries = modelPlanEntries(agent, DEFAULT_PRIMARY_MAX_ATTEMPTS);
+  for (const entry of entries.slice(1)) {
+    const candidate =
+      providers.resolveModelEntry === undefined
+        ? providers.resolveProvider(entry.provider, entry.model)
+        : providers.resolveModelEntry({ owner, entries, entry });
+    if (
+      candidate?.supports.streaming &&
+      supportsRequest(
+        candidate.supports,
+        {
+          model: entry.model,
+          messages: [],
+          tools: agent.tools.map((name) => ({ name, parameters: { type: 'object' } })),
+        },
+        {
+          provider: candidate.id,
+          officialProtocol: candidate.officialProtocol,
+          catalogAuthoritative: candidate.customEndpoint !== true,
+        },
+      )
+    )
+      return entry;
+  }
+  return undefined;
+}
+
+function hasTurnCredential(
+  providers: ProviderResolver,
+  target: ReturnType<typeof chatKeyTarget>,
+): boolean {
+  return target === undefined || providerModelAvailable(providers, target.provider, target.model);
+}
+
 /**
  * Refuse a session whose model provider has no key, before anything is spawned or sent (MVP-A4).
  *
  * Without this the first turn fails inside the chain, which replaces the resolver's message with a fixed
  * "credential resolution failed" — deliberately, since a host error could carry a secret — so the user saw an
  * opaque failure instead of the remedy. This asks the boolean `hasKey`, never for the key, and throws the same
- * actionable message `keyFor` would. Only the PRIMARY provider is checked: an `auth` failure is fatal to the whole
+ * actionable message `keyFor` would. Only the first eligible provider is checked: an `auth` failure is fatal to the whole
  * chain, so a keyless primary cannot answer until a key is stored or the model changes, while a keyless fallback
  * entry fails only if it is reached. An interactive resume defers this refusal to each send
  * ({@link BuildResumedChatSessionOptions.deferMissingKey}), because there `/models` can still change the model.
  */
 function assertProviderKey(
-  agent: AgentDefinition,
+  agent: Pick<AgentDefinition, 'provider'>,
   hasKey: (id: ProviderId) => boolean,
   surface?: Surface,
 ): void {
-  if (hasKey(agent.provider)) return;
+  if (!isBuiltInLlmProviderId(agent.provider) || hasKey(agent.provider)) return;
   throw new CliError('invalid_invocation', missingKeyMessage(agent.provider, surface));
 }
 
@@ -1845,6 +2073,8 @@ type McpConnectInputs = Pick<
   | 'startMcpClient'
   | 'mcpSecretResolver'
   | 'mcpRegistrations'
+  | 'operatorHomeDir'
+  | 'operatorConfigPath'
   | 'mcpConnectSignal'
   | 'nativeProcesses'
   | 'workOwner'
@@ -1891,6 +2121,19 @@ function mcpOptionsFor(
     ...(opts.startMcpClient === undefined ? {} : { startMcpClient: opts.startMcpClient }),
     ...(opts.mcpSecretResolver === undefined ? {} : { resolveSecret: opts.mcpSecretResolver }),
     ...(opts.mcpRegistrations === undefined ? {} : { registrations: opts.mcpRegistrations }),
+    ...(opts.operatorHomeDir === undefined
+      ? {}
+      : {
+          authoredContext: {
+            home: opts.operatorHomeDir,
+            ...(opts.operatorConfigPath === undefined
+              ? {}
+              : { configPath: opts.operatorConfigPath }),
+          },
+        }),
+    ...(opts.operatorHomeDir === undefined || opts.operatorConfigPath !== undefined
+      ? {}
+      : { networkRegistrationHome: opts.operatorHomeDir }),
     ...(connectSignal === undefined ? {} : { connectSignal }),
   };
 }
@@ -2050,6 +2293,43 @@ function workflowRuntime(
   };
 }
 
+/** The late-bound writer for an inline run's usage disposition (fresh and resumed paths share it). */
+type InlineUsageDispositionWriter = (
+  disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
+) => Promise<void>;
+
+/** The parent's realized + conservative spend for an inline run, or the local fallback when uncapped. */
+function inlineParentSpent(governor: GovernorWiring | undefined, local: number): number {
+  if (governor === undefined) return local;
+  return governor.realizedCostMicrocents + governor.conservativeState().microcents;
+}
+
+/** Fold one inline run's cost into the turn-local total the next inline run sees. */
+function addInlineRunCost(total: number, result: RunWorkflowResult): number {
+  if (result.status === 'completed') return total + result.costMicrocents;
+  if (result.status === 'failed') return total + (result.costMicrocents ?? 0);
+  return total;
+}
+
+type FallbackDestination = NonNullable<SessionContext['fallbackDestinations']>[number];
+
+function captureFallbackDestinations(
+  agent: AgentDefinition,
+  resolver: ProviderResolver,
+): FallbackDestination[] {
+  const bindings: FallbackDestination[] = [];
+  for (const { provider, model } of agent.fallback_chain ?? []) {
+    if (provider === 'openai' || provider === 'deepseek') {
+      const endpointSha256 = resolver.endpointSha256?.(provider);
+      if (endpointSha256 !== undefined) bindings.push({ kind: 'native', provider, endpointSha256 });
+    } else if (!isBuiltInLlmProviderId(provider)) {
+      const deployment = resolver.inspectModelDeployment?.(provider, model);
+      if (deployment !== undefined) bindings.push({ kind: 'reviewed', deployment });
+    }
+  }
+  return bindings;
+}
+
 export async function buildChatSession(input: BuildChatSessionOptions): Promise<BuiltChatSession> {
   // Runtime/MCP callbacks retain host options. Never include the transient inputs in those options.
   const opts = { ...input };
@@ -2059,33 +2339,72 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   assertSessionFsPolicy(opts.fsPolicy, opts.cwd, opts.chat);
   const sessionId = opts.uuid();
   // One resolver for the default-model choice, the key pre-flight and the session runtime.
-  const providers = opts.providers ?? createProviderResolver();
+  const resolver = opts.providers ?? createProviderResolver();
   // The default-model choice and the pre-flight ask the same question of the same provider; one answer per
   // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
-  const hasKey = memoizedHasKey(providers);
-  const { agent, artifact } = bindChatAgent(opts, hasKey);
+  const hasKey = memoizedHasKey(resolver);
+  const { agent, artifact } = bindChatAgent(opts, resolver, hasKey);
+  const deployment =
+    opts.modelDeployment ??
+    (opts.agent === undefined && opts.agentRef === undefined
+      ? opts.chat.defaultDeployment
+      : undefined) ??
+    (isBuiltInLlmProviderId(agent.provider)
+      ? undefined
+      : resolver.inspectModelDeployment?.(agent.provider, agent.model));
+  if (
+    deployment !== undefined &&
+    (deployment.provider !== agent.provider || deployment.model !== agent.model)
+  )
+    throw new CliError('invalid_invocation', 'The selected model and reviewed route disagree.');
+  const fallbacks = captureFallbackDestinations(agent, resolver);
+  const providers = bindSessionDestinations(resolver, agent, fallbacks, deployment, sessionId);
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
   assertPrintAgentMcpAdmission(opts, agent);
-  assertProviderKey(agent, hasKey, providers.credentialSurface);
+  const unavailable = unavailableSessionEntry(agent, providers, sessionId);
+  if (unavailable !== undefined)
+    throw new CliError(
+      'invalid_invocation',
+      unavailableProviderMessage(
+        unavailable,
+        providers.credentialSurface ?? (opts.noticeSurface === 'tui' ? 'standalone-chat' : 'shell'),
+      ),
+    );
+  const deferredKey = deferChatKeyProbe(agent.provider, agent.model, providers);
+  if (!deferredKey) assertProviderKey(agent, hasKey, providers.credentialSurface);
+  if (
+    requiresVerifiedChatPricing(opts.chat) &&
+    !reviewedModelSatisfiesChatCap(providers, deployment)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'This chat’s spending policy requires a verified USD tariff. Choose a compatible model.',
+    );
+
   const mcpArtifact = opts.mcpArtifact ?? artifact;
+  const builtInChat =
+    opts.oneShot !== true &&
+    opts.noticeSurface === 'tui' &&
+    opts.agentRef === undefined &&
+    (opts.agent === undefined || opts.boundBuiltInChat === true) &&
+    isBuiltInChatAgent(agent);
   const context: SessionContext = {
     workingDir: opts.fsPolicy === undefined ? opts.cwd : fsPolicyWorkspace(opts.fsPolicy),
     // The EFFECTIVE tier (full→project clamped for the chat surface — a chat READ can exfiltrate) — the SAME value the factory
     // jails the host to, so the dispatch-context `fsScope` and the host jail stay consistent (ADR-0055), and
     // the persisted `SessionContext.fsScope` records what the session actually ran at (a resume re-reads it).
     fsScopeTier: clampChatTier(opts.chat.fsScope ?? DEFAULT_FS_SCOPE),
+    ...(builtInChat ? { builtInChat: true } : {}),
+    ...(deployment === undefined ? {} : { modelDeployment: deployment }),
+    ...(fallbacks.length === 0 ? {} : { fallbackDestinations: fallbacks }),
   };
   let workflowGovernor: GovernorWiring | undefined;
   let recordInlineCost: ((cost: InlineWorkflowCost) => Promise<void>) | undefined;
   let recordInlineUsagePending:
     | ((pending: import('./inline-workflow.js').InlineWorkflowUsagePending) => Promise<void>)
     | undefined;
-  let recordInlineUsageDisposition:
-    | ((
-        disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
-      ) => Promise<void>)
-    | undefined;
+  let recordInlineUsageDisposition: InlineUsageDispositionWriter | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
   let inlineWorkflowCost = 0;
@@ -2103,22 +2422,23 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     const result = await runInlineWorkflow({
       ...request,
       ...hooks,
-      providers,
+      providers: resolver,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
+      parentPreEgress: workflowGovernor?.preEgress,
+      resolvePrice: sessionAgentPricing(agent, opts.resolvePrice),
+      maxTokensEstimate: opts.maxTokensEstimate,
+      parentStrictPricing: opts.chat.strictCostCap === true,
+      parentSessionId: sessionId,
       parentTools: parentOfferedTools,
       onListenerError: opts.onListenerError,
       // A second inline run in the same turn must see what the first one spent. The governor carries the
-      // parent's realized total (including inline rows folded by `recordInlineCost`) and the conservative
+      // parent's realized total (including paired inline settlements) and the conservative
       // commitments; the local total is the fallback for an uncapped session (where it cannot bind anyway).
-      parentSpentMicrocents: () =>
-        workflowGovernor === undefined
-          ? inlineWorkflowCost
-          : workflowGovernor.realizedCostMicrocents +
-            workflowGovernor.conservativeState().microcents,
+      parentSpentMicrocents: () => inlineParentSpent(workflowGovernor, inlineWorkflowCost),
       signal,
       onCost: async (cost) => {
         await recordInlineCost?.(cost);
@@ -2129,26 +2449,29 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       onUsageDisposition: async (disposition) => {
         await recordInlineUsageDisposition?.(disposition);
       },
-      onCommitment: async (commitment) => {
-        await workflowGovernor?.recordExternalCommitment(commitment);
+      onCommitment: async () => {
+        await workflowGovernor?.flushBudgetCommitments();
       },
     });
-    if (result.status === 'completed') inlineWorkflowCost += result.costMicrocents;
-    else if (result.status === 'failed') inlineWorkflowCost += result.costMicrocents ?? 0;
+    inlineWorkflowCost = addInlineRunCost(inlineWorkflowCost, result);
     return result;
   };
-  const workflow = workflowRuntime(opts, context.workingDir, sessionId, providers, runInline);
+  const workflow = workflowRuntime(opts, context.workingDir, sessionId, resolver, runInline);
 
   // Connect the agent's inline stdio `mcp_servers` (2.R) — fail-loud (a connect/discovery failure throws a
   // typed exit-2 CliError). `undefined` when none are declared (no client, nothing to tear down). The spawn
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
-  const mcp = opts.disableMcp
-    ? undefined
-    : await connectAgentMcp(
-        agent.mcp_servers,
-        mcpOptionsFor(opts, mcpArtifact, context.workingDir),
-      );
+  const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
+  const boundToolSupport = reviewedToolSupport(agent, providers);
+  const attachedMcp =
+    opts.disableMcp !== true && builtInChat && boundToolSupport !== false
+      ? await managedChatMcp(opts, mcpOptions)
+      : undefined;
+  const mcp =
+    opts.disableMcp === true
+      ? undefined
+      : (attachedMcp ?? (await connectAgentMcp(agent.mcp_servers, mcpOptions)));
 
   let outputStore: SessionOutputStore | undefined;
   try {
@@ -2176,6 +2499,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     recordInlineUsageDisposition = runtime.recordInlineUsageDisposition;
     const {
       attachUsageWriter,
+      delegatedUsage,
       whenHostSafeToClose,
       bus,
       deps,
@@ -2202,24 +2526,35 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     const whenReady = (): Promise<void> =>
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
     const wired = narrowToWired(
-      withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
+      reviewedChatTools(
+        withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
+        boundToolSupport,
+      ),
       host,
       deps.tools,
-      opts.askUser !== undefined,
-      opts.oneShot !== true &&
-        opts.askUser !== undefined &&
-        isBuiltInChatAgent(agent) &&
-        verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
-      notes,
-      skills,
-      opts.delegation,
-      workflow.wiring,
+      {
+        canAsk: opts.askUser !== undefined,
+        canTextPerspectives:
+          opts.oneShot !== true &&
+          opts.askUser !== undefined &&
+          isBuiltInChatAgent(agent) &&
+          verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
+        notes,
+        skills,
+        delegation: opts.delegation,
+        workflows: workflow.wiring,
+      },
     );
     const sessionAgent =
       opts.oneShot === true
         ? wired
         : withChatOutputDefault(wired, chatOutputSettings(opts.chat), officialEndpointOf(deps));
     parentOfferedTools = visibleToolGrants(sessionAgent.tools ?? [], skills);
+    const keyTarget = deferredKey
+      ? chatKeyTarget(sessionAgent, providers, deps.tools, sessionId)
+      : agent;
+    if (deferredKey && keyTarget !== undefined)
+      assertProviderKey(keyTarget, hasKey, providers.credentialSurface);
     const contextWindowTokens = sessionContextWindow(agent, deps);
     instructions?.bindWindow(contextWindowTokens);
     const session = new AgentSession({
@@ -2230,6 +2565,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       invocationInputs,
       deps: {
         ...deps,
+        ...liveMcpAdvertisement(mcp),
         ...(opts.oneShot === true ? {} : chatAttemptDeadline(sessionAgent)),
         whenReady,
       },
@@ -2252,6 +2588,11 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         : { inlineWorkflows: workflow.inlineActivity }),
       agent,
       ...freshSessionFeatures(runtime),
+      hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
+      ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
+      ...(runtime.boundEffortTiers === undefined
+        ? {}
+        : { boundEffortTiers: runtime.boundEffortTiers }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
       publishContextLoaded,
@@ -2270,6 +2611,9 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       tools: deps.tools,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
+      ...(builtInChat
+        ? { mcpAttachmentObservations: attachedMcp?.attachmentObservations ?? (() => []) }
+        : {}),
       ...(mcp === undefined
         ? {}
         : {
@@ -2277,6 +2621,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
             mcpChildPids: mcp.childPids,
           }),
       attachUsageWriter,
+      delegatedUsage,
       whenHostSafeToClose,
       ...(outputStore === undefined
         ? {}
@@ -2292,6 +2637,43 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     await cleanupFailedSessionBuild(opts, outputStore, mcp, err);
     throw err;
   }
+}
+
+function liveMcpAdvertisement(
+  client:
+    | (McpClient & Partial<Pick<AttachedMcpClient, 'availableToolIds' | 'refreshToolDiscovery'>>)
+    | undefined,
+) {
+  const refresh = client?.refreshToolDiscovery;
+  const read = client?.availableToolIds;
+  if (client === undefined || refresh === undefined || read === undefined) return {};
+  const managed = new Set(client.toolDefs.map(({ id }) => id));
+  return {
+    refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal),
+    captureToolAdvertisement: () => {
+      const available = read();
+      return (id: string) => !managed.has(id) || available.has(id);
+    },
+  };
+}
+
+async function managedChatMcp(
+  opts: Pick<
+    BuildChatSessionOptions,
+    'toolHost' | 'operatorHomeDir' | 'operatorConfigPath' | 'noticeSurface'
+  >,
+  options: ConnectAgentMcpOptions,
+): Promise<AttachedMcpClient | undefined> {
+  const { operatorHomeDir: home } = opts;
+  if (
+    home === undefined ||
+    opts.noticeSurface !== 'tui' ||
+    opts.toolHost !== undefined ||
+    (opts.operatorConfigPath !== undefined && opts.operatorConfigPath !== globalConfigPath(home))
+  )
+    return undefined;
+  const { connectAttachedMcp } = await import('../mcp/attached-client.js');
+  return connectAttachedMcp({ home, cwd: options.cwd }, options);
 }
 
 /** Report uncertain output cleanup without exposing native errors or replacing the build failure. */
@@ -2384,6 +2766,28 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
   };
 }
 
+function reviewedToolSupport(
+  agent: AgentDefinition,
+  providers: ProviderResolver,
+): boolean | undefined {
+  if (!isBuiltInChatAgent(agent) || isBuiltInLlmProviderId(agent.provider)) return undefined;
+  return providers.resolveProvider(agent.provider, agent.model)?.supports.tools;
+}
+
+function reviewedChatTools(
+  agent: AgentDefinition,
+  toolSupport: boolean | undefined,
+): AgentDefinition {
+  return toolSupport === false
+    ? {
+        ...agent,
+        tools: [],
+        system_prompt:
+          'You are Relavium, an assistant for clear and practical conversation. This model can reply in text. Be explicit about uncertainty and about work that would require tools.',
+      }
+    : agent;
+}
+
 function visibleToolGrants(
   tools: readonly string[],
   skills: ChatSkills | undefined,
@@ -2400,17 +2804,22 @@ function visibleToolGrants(
  * the original (persisted/exported) agent keeps the author's full grant. The dispatch `tool_unavailable`
  * backstop (EA1) still fail-closes anything that slips through.
  */
+interface WiredToolGates {
+  readonly canAsk: boolean;
+  readonly canTextPerspectives: boolean;
+  readonly notes: ChatNotes | undefined;
+  readonly skills: ChatSkills | undefined;
+  readonly delegation: DelegationDelegates | undefined;
+  readonly workflows: BuildChatSessionOptions['workflows'] | undefined;
+}
+
 function narrowToWired(
   agent: AgentDefinition,
   host: ToolHost,
   defs: readonly ToolDef[],
-  canAsk: boolean,
-  canTextPerspectives: boolean,
-  notes: ChatNotes | undefined,
-  skills: ChatSkills | undefined,
-  delegation: DelegationDelegates | undefined,
-  workflows: BuildChatSessionOptions['workflows'] | undefined,
+  gates: WiredToolGates,
 ): AgentDefinition {
+  const { canAsk, canTextPerspectives, notes, skills, delegation, workflows } = gates;
   // The SECOND advertise gate (the first is the engine's `delegateAvailable`, per turn): without `askUser` in this list the
   // tool is dropped from the effective grant even on a driver that wired the delegate (ADR-0132 §1).
   return {
@@ -2507,6 +2916,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'deadlineTimer'
 > {
   readonly requestContextState?: ChatRequestContext;
+  readonly recoveredRouteExposure?: number;
   readonly retainedUndo?: ChatUndo;
   readonly retainedProjectConfinement?: ProjectConfinementObservation;
   /** The resolved `[chat]` block (turn cap, cost cap) — applied to the resumed session's deps. */
@@ -2615,14 +3025,66 @@ export async function buildResumedChatSession(
     );
   }
   validateSessionAgentPrompt(agent);
-  const providers = opts.providers ?? createProviderResolver();
-  const missingKeyProvider = providerHasKey(providers, agent.provider) ? undefined : agent.provider;
-  if (missingKeyProvider !== undefined && opts.deferMissingKey !== true) {
-    throw new CliError(
-      'invalid_invocation',
-      missingKeyMessage(missingKeyProvider, providers.credentialSurface),
-    );
+  const deployment = record.context.modelDeployment;
+  if (
+    deployment !== undefined &&
+    (deployment.provider !== agent.provider || deployment.model !== agent.model)
+  )
+    throw new CliError('invalid_invocation', 'The saved model and reviewed route disagree.');
+  const workflowProviders = opts.providers ?? createProviderResolver();
+  const resolver = bindSessionDestinations(
+    workflowProviders,
+    agent,
+    record.context.fallbackDestinations ?? [],
+    deployment,
+    record.id,
+  );
+  const missing =
+    deployment === undefined && !isBuiltInLlmProviderId(agent.provider)
+      ? { provider: agent.provider, model: agent.model }
+      : unavailableSessionEntry(agent, resolver, record.id);
+  const changedFallback =
+    missing !== undefined &&
+    'fallbackIndex' in missing &&
+    missing.fallbackIndex !== undefined &&
+    isBuiltInLlmProviderId(missing.provider);
+  const unpriced =
+    missing === undefined &&
+    requiresVerifiedChatPricing(opts.chat) &&
+    !reviewedModelSatisfiesChatCap(resolver, deployment);
+  const unavailable = unpriced ? { provider: agent.provider, model: agent.model } : missing;
+  const connectionNotice = changedFallback
+    ? 'A fallback destination cannot be verified for this conversation. Choose This chat in /models to continue with a reviewed connection.'
+    : unpriced
+      ? 'This chat’s spending policy requires a verified USD tariff. Choose a compatible model with /models.'
+      : missing === undefined
+        ? undefined
+        : unavailableProviderMessage(
+            missing,
+            opts.deferMissingKey === true ? 'resumed-chat' : 'shell',
+          );
+  if (connectionNotice !== undefined && opts.deferMissingKey !== true)
+    throw new CliError('invalid_invocation', connectionNotice);
+  // A disconnected interactive resume can open the transcript and reseat through /models.
+  // Retain the refusal on this host so a later connection still needs a fresh tool/route build.
+  const providers = retainUnavailableProviders(
+    resolver,
+    unavailable === undefined
+      ? []
+      : [unavailable, { provider: agent.provider, model: agent.model }],
+  );
+  const deferredKey = deferChatKeyProbe(agent.provider, agent.model, providers);
+  function checkKey(target: ReturnType<typeof chatKeyTarget>): ProviderId | undefined {
+    if (unavailable !== undefined || target === undefined || hasTurnCredential(providers, target))
+      return undefined;
+    if (opts.deferMissingKey !== true)
+      throw new CliError(
+        'invalid_invocation',
+        missingKeyMessage(target.provider, providers.credentialSurface),
+      );
+    return target.provider;
   }
+  let missingKeyProvider = deferredKey ? undefined : checkKey(agent);
   // Clamp the restored fs-scope tier to the host-allowed ceiling (full→project for the chat surface),
   // mirroring buildChatSession — so a PRE-2.5.A session persisted with a broader `full` scope resumes at the tier
   // the host actually jails to, keeping the dispatch context, the host jail, and the persisted record consistent.
@@ -2636,11 +3098,7 @@ export async function buildResumedChatSession(
   let recordInlineUsagePending:
     | ((pending: import('./inline-workflow.js').InlineWorkflowUsagePending) => Promise<void>)
     | undefined;
-  let recordInlineUsageDisposition:
-    | ((
-        disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
-      ) => Promise<void>)
-    | undefined;
+  let recordInlineUsageDisposition: InlineUsageDispositionWriter | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
   let inlineWorkflowCost = 0;
@@ -2658,20 +3116,21 @@ export async function buildResumedChatSession(
     const result = await runInlineWorkflow({
       ...request,
       ...hooks,
-      providers,
+      providers: workflowProviders,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
+      parentPreEgress: workflowGovernor?.preEgress,
+      resolvePrice: sessionAgentPricing(agent, opts.resolvePrice),
+      maxTokensEstimate: opts.maxTokensEstimate,
+      parentStrictPricing: opts.chat.strictCostCap === true,
+      parentSessionId: record.id,
       parentTools: parentOfferedTools,
       onListenerError: opts.onListenerError,
       // Same rule as the fresh path: the governor's realized + conservative totals are the parent's spend.
-      parentSpentMicrocents: () =>
-        workflowGovernor === undefined
-          ? inlineWorkflowCost
-          : workflowGovernor.realizedCostMicrocents +
-            workflowGovernor.conservativeState().microcents,
+      parentSpentMicrocents: () => inlineParentSpent(workflowGovernor, inlineWorkflowCost),
       signal,
       onCost: async (cost) => {
         await recordInlineCost?.(cost);
@@ -2682,16 +3141,32 @@ export async function buildResumedChatSession(
       onUsageDisposition: async (disposition) => {
         await recordInlineUsageDisposition?.(disposition);
       },
-      onCommitment: async (commitment) => {
-        await workflowGovernor?.recordExternalCommitment(commitment);
+      onCommitment: async () => {
+        await workflowGovernor?.flushBudgetCommitments();
       },
     });
-    if (result.status === 'completed') inlineWorkflowCost += result.costMicrocents;
-    else if (result.status === 'failed') inlineWorkflowCost += result.costMicrocents ?? 0;
+    inlineWorkflowCost = addInlineRunCost(inlineWorkflowCost, result);
     return result;
   };
-  const workflow = workflowRuntime(opts, context.workingDir, record.id, providers, runInline);
-  const resumeState = reconstructSessionState(record, messages);
+  const workflow = workflowRuntime(
+    opts,
+    context.workingDir,
+    record.id,
+    workflowProviders,
+    runInline,
+  );
+  const storedState = reconstructSessionState(record, messages);
+  const resumeState =
+    opts.recoveredRouteExposure === undefined
+      ? storedState
+      : {
+          ...storedState,
+          routeHeldMicrocents: opts.recoveredRouteExposure,
+          conservativeCostMicrocents: addRecoveredExposure(
+            storedState.conservativeCostMicrocents,
+            opts.recoveredRouteExposure,
+          ),
+        };
 
   // Re-discover the frozen agent's `mcp_servers` fresh each resume (2.R) — the snapshot stored the author's
   // agent, NOT a baked tool grant, so a server whose tool set changed is picked up correctly. The spawn cwd is
@@ -2703,10 +3178,21 @@ export async function buildResumedChatSession(
   // The artifact label is the SESSION, not a file. A resume runs the agent SNAPSHOT frozen at session start,
   // so the file the agent originally came from may have changed or be gone — naming it would tell the user to
   // go review bytes that are not what is about to run (ADR-0084 §7).
-  const mcp = await connectAgentMcp(
-    agent.mcp_servers,
-    mcpOptionsFor(opts, opts.mcpArtifact ?? `resumed session ${record.id}`, context.workingDir),
+  const mcpOptions = mcpOptionsFor(
+    opts,
+    opts.mcpArtifact ?? `resumed session ${record.id}`,
+    context.workingDir,
   );
+  const boundToolSupport = reviewedToolSupport(agent, providers);
+  const builtInChat = record.context.builtInChat === true && isBuiltInChatAgent(agent);
+  const attachedMcp =
+    unavailable === undefined && boundToolSupport !== false && builtInChat
+      ? await managedChatMcp(opts, mcpOptions)
+      : undefined;
+  const mcp =
+    unavailable === undefined
+      ? (attachedMcp ?? (await connectAgentMcp(agent.mcp_servers, mcpOptions)))
+      : undefined;
 
   let outputStore: SessionOutputStore | undefined;
   try {
@@ -2716,7 +3202,9 @@ export async function buildResumedChatSession(
     reportOutputStartupSweep(outputStore, opts.onListenerError);
     opts.workOwner?.assertAdmitting();
     const {
+      boundEffortTiers,
       attachUsageWriter,
+      delegatedUsage,
       whenHostSafeToClose,
       confinement,
       bus,
@@ -2763,22 +3251,29 @@ export async function buildResumedChatSession(
     const attached: { handle?: SessionHandle } = {};
     const sessionAgent = withChatOutputDefault(
       narrowToWired(
-        withMcpGrant(withBuiltInChatGrants(agent), mcp),
+        reviewedChatTools(withMcpGrant(withBuiltInChatGrants(agent), mcp), boundToolSupport),
         host,
         deps.tools,
-        opts.askUser !== undefined,
-        opts.askUser !== undefined &&
-          isBuiltInChatAgent(agent) &&
-          verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
-        notes,
-        skills,
-        opts.delegation,
-        workflow.wiring,
+        {
+          canAsk: opts.askUser !== undefined,
+          canTextPerspectives:
+            opts.askUser !== undefined &&
+            isBuiltInChatAgent(agent) &&
+            verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
+          notes,
+          skills,
+          delegation: opts.delegation,
+          workflows: workflow.wiring,
+        },
       ),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
     );
     parentOfferedTools = visibleToolGrants(sessionAgent.tools ?? [], skills);
+    const keyTarget = deferredKey
+      ? chatKeyTarget(sessionAgent, providers, deps.tools, record.id)
+      : agent;
+    if (deferredKey) missingKeyProvider = checkKey(keyTarget);
     const contextWindowTokens = sessionContextWindow(agent, deps);
     instructions?.bindWindow(contextWindowTokens);
     const session = AgentSession.resume(
@@ -2789,6 +3284,7 @@ export async function buildResumedChatSession(
         context,
         deps: {
           ...deps,
+          ...liveMcpAdvertisement(mcp),
           ...chatAttemptDeadline(sessionAgent),
           whenReady: () => attached.handle?.whenConsumersReady() ?? Promise.resolve(),
         },
@@ -2833,10 +3329,13 @@ export async function buildResumedChatSession(
         return visibleToolGrants(sessionAgent.tools ?? [], skills);
       },
       context,
+      ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
+      hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
+      ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...sessionBuildMetadata(
         opts,
         agent,
-        memoizedHasKey(providers),
+        unavailable === undefined ? memoizedHasKey(providers) : () => false,
         opts.reseated === true ? 'reseat' : 'resumed',
         providers.endpointKind,
       ),
@@ -2846,7 +3345,11 @@ export async function buildResumedChatSession(
       resumeState,
       nextSequenceNumber,
       ...(missingKeyProvider === undefined ? {} : { missingKeyProvider }),
+      ...(connectionNotice === undefined ? {} : { connectionNotice }),
       mcpSkipped: mcp?.skipped ?? [],
+      ...(builtInChat
+        ? { mcpAttachmentObservations: attachedMcp?.attachmentObservations ?? (() => []) }
+        : {}),
       ...(mcp === undefined
         ? {}
         : {
@@ -2854,6 +3357,7 @@ export async function buildResumedChatSession(
             mcpChildPids: mcp.childPids,
           }),
       attachUsageWriter,
+      delegatedUsage,
       whenHostSafeToClose,
       ...(outputStore === undefined
         ? {}
@@ -2881,18 +3385,6 @@ export interface SessionConservativeCommitment {
 export interface GovernorWiring {
   readonly preEgress: NonNullable<SessionDeps['preEgress']>;
   readonly updateCost: NonNullable<SessionDeps['updateCost']>;
-  /**
-   * Fold a nested run's realized spend into the parent's admission math. The row is already durable in the
-   * session ledger; this only makes the next parent egress see it as spent (a nested inline run settles in its
-   * own engine, so the parent's cumulative never includes it on its own).
-   */
-  readonly recordExternalCost: (microcents: number) => void;
-  /**
-   * Record and persist a nested run's conservative commitment (ADR-0074 §2): the parent cap must hold the
-   * money even though the nested engine owned the attempt. Rejects when no durable writer is attached, the
-   * same fail-closed posture as the governor's own commitment emit.
-   */
-  readonly recordExternalCommitment: (commitment: SessionConservativeCommitment) => Promise<void>;
   /** The governor's realized total, external nested-run spend included. */
   readonly realizedCostMicrocents: number;
   /** Seed the conservative total on `chat-resume` (ADR-0074 §4) — see `AgentSession.resume`. */
@@ -2926,12 +3418,16 @@ export interface GovernorWiring {
    */
   readonly releaseConservativeCommitments: () => number;
   /** The session's conservative total, and whether its durability is known-broken — what a surface renders. */
-  readonly conservativeState: () => { microcents: number; durabilityBroken: boolean };
+  readonly conservativeState: () => {
+    microcents: number;
+    routeHeldMicrocents?: number;
+    durabilityBroken: boolean;
+  };
 }
 
 /**
- * Wire the ADR-0028 pre-egress cost governor from `[chat].max_cost_microcents` / `on_exceed`. Absent or `0`
- * ⇒ **unbounded** (no governor, the common case). When a positive cap is set, `pause_for_approval` and
+ * Wire the ADR-0028 pre-egress cost governor. A positive cap enforces a USD ceiling. Strict pricing also
+ * installs a governor on its own, so it can refuse unpriced requests. With a positive cap, `pause_for_approval` and
  * `fail` both settle a tripped turn **loudly** as `budget_exceeded` (the turn core wraps the exceeded error;
  * the interactive REPL itself is the approval gate — no session pause machinery in 1.V), and `warn` is
  * non-blocking, but instead of dropping the warning it forwards to `onWarning` (the REPL surfaces it; a
@@ -2947,10 +3443,10 @@ export function buildGovernorWiring(
   maxTokensEstimate?: number,
   surface: NoticeSurface = 'shell',
 ): GovernorWiring | undefined {
-  const cap = chat.maxCostMicrocents;
-  if (cap === undefined || cap <= 0) return undefined;
+  const cap = chat.maxCostMicrocents ?? 0;
+  if (cap <= 0 && chat.strictCostCap !== true) return undefined;
   const budget: Budget = {
-    max_cost_microcents: cap,
+    ...(cap <= 0 ? {} : { max_cost_microcents: cap }),
     on_exceed: chat.onExceed ?? 'pause_for_approval',
     // ADR-0071 §K7: refuse a turn on a model we cannot price, instead of the silent degrade-to-allow. Default off.
     ...(chat.strictCostCap ? { strict_cost_cap: true } : {}),
@@ -3021,26 +3517,11 @@ export function buildGovernorWiring(
   return {
     preEgress: (info) => governor.checkPreEgress(info),
     updateCost: (cumulative) => governor.updateCost(cumulative),
-    recordExternalCost: (microcents) => governor.recordExternalCost(microcents),
-    recordExternalCommitment: async (commitment) => {
-      // Count it in memory FIRST: a failed write must not reopen headroom for money already committed.
-      governor.recordExternalConservativeCost(commitment.estimateMicrocents);
-      try {
-        if (writeCommitment === undefined) {
-          throw new Error(
-            'a conservative commitment was made before the session persister was attached',
-          );
-        }
-        await writeCommitment(commitment);
-      } catch (cause) {
-        governor.noteExternalCommitmentFailure(cause);
-        throw cause;
-      }
-    },
     get realizedCostMicrocents() {
       return governor.realizedCostMicrocents;
     },
-    restoreConservativeCost: (microcents) => governor.restoreConservativeCost(microcents),
+    restoreConservativeCost: (microcents, routeHeld) =>
+      governor.restoreConservativeCost(microcents, routeHeld),
     flushBudgetCommitments: () => governor.flushCommitments(),
     attachConservativeWriter: (write) => {
       writeCommitment = write;
@@ -3050,6 +3531,9 @@ export function buildGovernorWiring(
     releaseConservativeCommitments: () => governor.releaseConservativeCommitments(),
     conservativeState: () => ({
       microcents: governor.conservativeCostMicrocents,
+      ...(governor.routeHeldMicrocents === 0
+        ? {}
+        : { routeHeldMicrocents: governor.routeHeldMicrocents }),
       durabilityBroken: governor.conservativeDurabilityBroken,
     }),
   };
@@ -3127,8 +3611,9 @@ function officialEndpointOf(deps: SessionDeps): (provider: ProviderId) => boolea
 /** A catalog alias does not establish the capacity of a custom service. */
 function sessionContextWindow(agent: AgentDefinition, deps: SessionDeps): number | undefined {
   try {
-    const provider = deps.resolveProvider(agent.provider);
-    if (provider === undefined || provider.customEndpoint === true) return undefined;
+    const native = isBuiltInLlmProviderId(agent.provider);
+    const provider = deps.resolveProvider(agent.provider, agent.model);
+    if (provider === undefined || (native && provider.customEndpoint === true)) return undefined;
     const window = provider.contextLimit?.(agent.model);
     return window !== undefined && Number.isSafeInteger(window) && window > 0 ? window : undefined;
   } catch {

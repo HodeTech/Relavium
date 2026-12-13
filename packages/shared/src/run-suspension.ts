@@ -150,6 +150,10 @@ function compareCompanionDecision(authority: DecidedAuthority, event: HumanGateR
 export class RunSuspensionReducer {
   readonly #gates = new Map<string, Map<string, GateHistory>>();
   readonly #media = new Map<string, Map<string, MediaJobSubmittedEvent>>();
+  // Discovery must keep a recovered media result when a sibling could have
+  // dispatched. This only prevents startup cleanup. It grants no right to send.
+  readonly #unfinished = new Map<string, Map<string, Set<string> | 'sent'>>();
+  readonly #recovered = new Set<string>();
   readonly #terminalRuns = new Set<string>();
   readonly #lastEvent = new Map<string, Pick<RunEvent, 'type' | 'sequenceNumber'>>();
   readonly #contractVersions = new Map<string, number>();
@@ -195,6 +199,9 @@ export class RunSuspensionReducer {
       this.#terminalNodes.set(identity.runId, terminal);
     }
     terminal.add(identity.nodeId);
+    const unfinished = this.#unfinished.get(identity.runId);
+    unfinished?.delete(identity.nodeId);
+    if (unfinished?.size === 0) this.#recovered.delete(identity.runId);
     this.#media.get(identity.runId)?.delete(identity.nodeId);
     for (const gate of this.#gates.get(identity.runId)?.values() ?? []) {
       if (gate.nodeId === identity.nodeId) gate.active = false;
@@ -501,8 +508,56 @@ export class RunSuspensionReducer {
     }
   }
 
+  #observeUnfinished(event: RunEvent): void {
+    const { runId } = event;
+    if (runId === undefined) return;
+    if (
+      (event.type === 'node:completed' ||
+        event.type === 'node:failed' ||
+        event.type === 'node:skipped') &&
+      this.#media.get(runId)?.has(event.nodeId) &&
+      (this.#unfinished.get(runId)?.size ?? 0) > 0
+    )
+      this.#recovered.add(runId);
+    if (
+      event.type !== 'cost:usage_pending' &&
+      event.type !== 'cost:usage_disposition' &&
+      event.type !== 'cost:attempt_settled'
+    )
+      return;
+    if (event.invocation === undefined) return;
+    const { nodeId, model, invocation } = event;
+    const nodes = this.#unfinished.get(runId) ?? new Map<string, Set<string> | 'sent'>();
+    const attempts = nodes.get(nodeId);
+    if (attempts === 'sent') return;
+    const key = JSON.stringify([
+      model,
+      invocation.producerId,
+      invocation.ordinal,
+      invocation.dispatchId,
+      invocation.round,
+      invocation.chainAttempt,
+    ]);
+    if (event.type === 'cost:usage_pending') {
+      const pending = attempts ?? new Set<string>();
+      pending.add(key);
+      nodes.set(nodeId, pending);
+      this.#unfinished.set(runId, nodes);
+    } else if (attempts?.has(key)) {
+      if (event.type === 'cost:attempt_settled' || event.disposition.kind === 'incomplete') {
+        // A later refusal cannot undo an already observed charge or uncertainty.
+        nodes.set(nodeId, 'sent');
+      } else {
+        attempts.delete(key);
+        if (attempts.size === 0) nodes.delete(nodeId);
+        if (nodes.size === 0) this.#recovered.delete(runId);
+      }
+    }
+  }
+
   apply(event: RunEvent): GateTransition | undefined {
     this.#applyDispatchHistory(event);
+    this.#observeUnfinished(event);
     if (event.type === 'budget:authorization') return this.#authority(event);
     if (event.type === 'budget:paused' || event.type === 'human_gate:paused')
       return this.#pause(event);
@@ -578,7 +633,8 @@ export class RunSuspensionReducer {
       (this.pendingDispatchHold(runId) !== undefined ||
         this.releasedDispatchBasis(runId).length > 0 ||
         this.pendingGates(runId).length > 0 ||
-        this.pendingMediaJobs(runId).length > 0)
+        this.pendingMediaJobs(runId).length > 0 ||
+        (this.#recovered.has(runId) && (this.#unfinished.get(runId)?.size ?? 0) > 0))
     );
   }
 }

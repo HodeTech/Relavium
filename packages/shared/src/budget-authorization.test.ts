@@ -35,6 +35,30 @@ const quoted = AllowanceQuoteResultSchema.parse({
     excludedEntries: [],
   },
 });
+it('keeps ordinary estimates at version 1 and requires version 2 for scoped quotes', () => {
+  if (quoted.kind !== 'quoted') throw new Error('missing quote');
+  const { provenance } = quoted.quote;
+  const scoped = provenance.entries.map((entry) => ({
+    ...entry,
+    estimate: {
+      kind: 'scoped_route',
+      microcents: 5,
+      routeKey: 'a'.repeat(64),
+      priceSha256: 'b'.repeat(64),
+      inputLimit: 1000,
+      outputLimit: 200,
+    },
+  }));
+  for (const version of [1, 2]) {
+    for (const entries of [provenance.entries, scoped]) {
+      const result = AllowanceQuoteResultSchema.safeParse({
+        kind: 'quoted',
+        quote: { ...quoted.quote, provenance: { ...provenance, version, entries } },
+      });
+      expect(result.success).toBe((entries === scoped) === (version === 2));
+    }
+  }
+});
 const allowance = { kind: 'frozen', quote: quoted };
 const decision = {
   state: 'decided',
@@ -74,15 +98,18 @@ for (const amount of [undefined, 0, 9, 11, -1, NaN, Infinity, Number.MAX_SAFE_IN
 }
 it('genuine zero is approvable only with explicit zero acknowledgement', () => {
   if (quoted.kind !== 'quoted') throw new Error('expected quote');
-  const entries = quoted.quote.provenance.entries.map((entry) => ({
-    ...entry,
-    estimate: {
-      ...entry.estimate,
-      kind: 'priced',
-      microcents: 0,
-      basis: { ...entry.estimate.basis, inputPerMtokMicrocents: 0, outputPerMtokMicrocents: 0 },
-    },
-  }));
+  const entries = quoted.quote.provenance.entries.map((entry) => {
+    if (entry.estimate.kind === 'scoped_route') throw new Error('expected model estimate');
+    return {
+      ...entry,
+      estimate: {
+        ...entry.estimate,
+        kind: 'priced',
+        microcents: 0,
+        basis: { ...entry.estimate.basis, inputPerMtokMicrocents: 0, outputPerMtokMicrocents: 0 },
+      },
+    };
+  });
   const free = {
     ...decision,
     allowance: {
@@ -202,7 +229,8 @@ it('legacy authority preserves historical partial deadlines without inventing an
 it('JSON persistence preserves the identity of a genuine zero price with negative-zero scalar inputs', () => {
   if (quoted.kind !== 'quoted') throw new Error('expected quote');
   const first = quoted.quote.provenance.entries[0];
-  if (first === undefined) throw new Error('expected entry');
+  if (first === undefined || first.estimate.kind === 'scoped_route')
+    throw new Error('expected model estimate');
   const zero = AllowanceQuoteResultSchema.parse({
     ...quoted,
     quote: {

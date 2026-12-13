@@ -3,7 +3,7 @@ import type { JSONSchema7 } from 'json-schema';
 import type { ContentPart } from '@relavium/shared';
 
 import { ToolSchemaError } from './errors.js';
-import type { ProviderId, ToolDef } from './types.js';
+import type { BuiltInProviderId, ProviderId, ToolDef } from './types.js';
 
 /**
  * The `ToolNormalizer` — one canonical `ToolDef` in, three native wire shapes out, and a provider
@@ -40,7 +40,7 @@ export interface GeminiToolWire {
 export type ToolWire = OpenAiToolWire | AnthropicToolWire | GeminiToolWire;
 
 /** Build the native wire tool definition for a provider. `gemini` applies the OpenAPI-subset reshape. */
-export function toWire(toolDef: ToolDef, providerId: ProviderId): ToolWire {
+export function toWire(toolDef: ToolDef, providerId: BuiltInProviderId): ToolWire {
   const { name, description, parameters } = toolDef;
   const desc = description === undefined ? {} : { description };
   switch (providerId) {

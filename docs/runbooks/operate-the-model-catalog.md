@@ -1,12 +1,20 @@
 # Operate the model catalog
 
 - **Status**: Runbook for the accepted ADR-0187 design. Stable activation and operating evidence are pending under [MVP-9](../roadmap/phases/mvp-9.md).
-- **Related**: [Signed model catalog](../reference/shared-core/signed-model-catalog.md), [CLI catalog commands](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed).
+- **Related**: [Signed model catalog](../reference/shared-core/signed-model-catalog.md), [CLI catalog commands](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands).
+
+The public display directory is available on the existing Pages origin.
+Compare the [published provider directory](https://hodetech.github.io/relavium-catalog/catalog/providers.json)
+to the reviewed site build after deployment. Relavium reads it for provider
+browsing. An operator can move the public origin by configuring `mirror_url`
+under `[catalog]` in the user configuration. Refresh the directory from Home
+to confirm the new origin serves the same path. The
+[catalog reference](../reference/shared-core/signed-model-catalog.md) owns
+mirror trust and the signed protocol.
 
 Use staging and test trust roots until the stable environment passes the plan's
-qualification. The commands referenced here belong to the proposed implementation.
-This runbook records who acts, what to verify and how to recover. The catalog
-reference owns the publishing and verification contract.
+qualification. Signed promotion and recovery below apply to an environment
+with provisioned signing custody and a compatible client trust profile.
 
 ## Take custody
 
@@ -45,6 +53,70 @@ reference owns the publishing and verification contract.
    or retired records at the qualified publication state so history remains
    explainable. Send back a source or compatibility requirement for incomplete
    submissions.
+
+## Compare before changing the client
+
+In the reviewed catalog checkout, use Python 3.11 or newer and Node.js
+22.13 or newer. Use Linux x64 with Node.js 22.23.5 to reproduce the
+[compressed reference](../roadmap/phases/mvp-9/implementation-log.md#publisher-reproduction).
+Keep reports
+outside both working trees. Use the
+[reviewed contract](../roadmap/phases/mvp-9/implementation-log.md#initial-integration)
+and the publisher CLI reference in `docs/reference/publisher-cli.md` there.
+
+```bash
+review="$(mktemp -d)"
+python3 -B scripts/compare_catalog.py curation > "$review/baseline.json"
+python3 -B scripts/compare_catalog.py curation --require-ready \
+  --seed "$exchange" "$trusted_roots" "$client_version" > "$review/readiness.json"
+```
+
+Use an independently authorized offline exchange, public trust roots and
+the target reader version for the second command. Without them, run the
+strict command without `--seed` and expect a hold. Exit 0 on the first
+command means the baseline reproduced. Inspect `connectionChanges` even
+for destinations without a model. Check the exact identities of added
+claims, withdrawn deployments, proof changes, unsupported rates and setup
+drift. Exit 1 requires review. Exit 2 indicates the comparison failed.
+Neither report authorizes signing or automatic client installation.
+
+On reader rollback, check for `upgrade_required` from `catalog status`.
+Record the accepted epoch, manifest sequence, minimum import sequence and
+any retained pin. Follow the [recovery procedure](../reference/shared-core/signed-model-catalog.md#recovering-after-a-reader-upgrade)
+before changing the pin. Do not discard a learned minimum to install an
+older exchange.
+
+## Regenerate packaged connection proposals
+
+Use Python 3.11 or newer and the normalizer from a clean, reviewed publisher
+checkout. The artifact carries setup data. Production prices go through the
+signed publisher workflow above.
+
+Set `catalog_checkout` to the publisher checkout, `pages_commit` to the
+reviewed Pages commit and `reviewed_pages_json` to the JSON asset named by
+that commit's Pages index. From the Relavium repository, run the following
+in a shell. The temporary directory keeps a failed generation from
+truncating the checked-in artifact.
+
+```sh
+(
+  set -eu
+  publisher_commit=$(git -C "$catalog_checkout" rev-parse HEAD)
+  scratch=$(mktemp -d)
+  trap 'rm -r "$scratch"' EXIT
+  (cd "$catalog_checkout" && python3 -B scripts/normalize_catalog.py curation staging 1 1) > "$scratch/candidate.json"
+  node tools/catalog-connection-proposals/generate.mjs "$scratch/candidate.json" "$publisher_commit" \
+    "$reviewed_pages_json" "$pages_commit" > "$scratch/setup.ts"
+  cp "$scratch/setup.ts" apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts
+)
+```
+
+The generator selects the exact provider, route and model triples in the reviewed
+Pages data. Review the generated destinations, authentication modes and model declarations.
+Reconcile the shipped directory with the reviewed public listing. Run the
+provider setup and signed catalog tests before committing the refreshed data.
+[Provider and model management](../reference/cli/provider-and-model-management.md#catalog-directory-and-manual-connection)
+owns how the setup proposals are used.
 
 ## Respond to an incident
 

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createClient, createSessionStore, runMigrations } from '@relavium/db';
 import { describe, expect, it, vi } from 'vitest';
 import { buildChatSession, buildResumedChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { offlineResolution, scriptedResolver, textTurn } from '../chat/test-support.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { captureIo } from '../test-support.js';
@@ -69,7 +69,7 @@ describe.each(['fresh', 'resume'] as const)('Home %s builder admission handoff',
           noAltScreen: true,
           verbosity: 'normal',
         },
-        providers: { ...credentials, resolveProvider: model.resolveProvider },
+        providers: { ...credentials, ...offlineResolution(model.resolveProvider) },
         openSessionStore: () => ({ store, db: client.db, close }),
         uuid: () => `build-${uuid++}`,
         buildSession: async (options) => {

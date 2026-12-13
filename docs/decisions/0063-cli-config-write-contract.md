@@ -193,3 +193,7 @@ future feature, deferral or claim of merge-commit execution.
 > Implemented 2026-11-19 (MVP-4 steps 3 and 4): the store is `apps/cli/src/permissions/command-grants.ts`, and Remember writes to it from the command card. See [command-permissions.md](../reference/cli/command-permissions.md).
 
 > Amended 2026-12-02 by [ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md). Unit 10 extends closed setters to the selected operator fields and adds conditional publication to the shared writer. The write contract retains strict round-trip validation, final symlink refusal and qualified durability.
+
+## MCP management amendment — 2026-12-07
+
+[ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md) adds the closed operator-global MCP registration writer and its revision-checked headless path. The [MCP config contract](../reference/contracts/config-spec.md#mcp-registration-writes--mvp-9) owns target, disclosure and effective validation. Management writes no credential values or grants.

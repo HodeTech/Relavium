@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { INGRESS_BOUNDS } from './ingress-bounds.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { McpAbortedError } from './deadlines.js';
 
@@ -22,17 +23,35 @@ describe('collectAllTools (tools/list pagination)', () => {
       },
       c2: { tools: [{ name: 'd', inputSchema: {} }] }, // no nextCursor ⇒ the last page
     };
-    const tools = await collectAllTools((cursor) => Promise.resolve(pages[String(cursor)]!));
+    const { tools, complete } = await collectAllTools((cursor) =>
+      Promise.resolve(pages[String(cursor)]!),
+    );
     expect(tools.map((t) => t.name)).toEqual(['a', 'b', 'c', 'd']);
+    expect(complete).toBe(true);
   });
 
   it('maps description (omitted when absent) + inputSchema', async () => {
-    const tools = await collectAllTools(() =>
+    const { tools, complete } = await collectAllTools(() =>
       Promise.resolve({
         tools: [{ name: 'x', description: 'hi', inputSchema: { type: 'object' } }],
       }),
     );
     expect(tools).toEqual([{ name: 'x', description: 'hi', inputSchema: { type: 'object' } }]);
+    expect(complete).toBe(true);
+  });
+
+  it('records exact-limit discovery as partial when a continuation remains', async () => {
+    const tools = Array.from({ length: INGRESS_BOUNDS.toolsPerServer }, (_, i) => ({
+      name: 'tool_' + i,
+      inputSchema: { type: 'object' },
+    }));
+    const list = vi.fn(() => Promise.resolve({ tools, nextCursor: 'next' }));
+    await expect(collectAllTools(list)).resolves.toEqual({ tools, complete: false });
+    expect(list).toHaveBeenCalledTimes(1);
+    await expect(collectAllTools(() => Promise.resolve({ tools }))).resolves.toEqual({
+      tools,
+      complete: true,
+    });
   });
 
   it('fails closed when a hostile server never exhausts the cursor (bounded by MAX_TOOL_PAGES)', async () => {

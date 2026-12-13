@@ -6,7 +6,7 @@ import {
   createProviderStore,
   runMigrations,
 } from '@relavium/db';
-import type { LlmProvider, ProviderId } from '@relavium/llm';
+import type { LlmProvider, BuiltInProviderId } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
 import { modelsCommand, type ModelsCommandDeps } from '../commands/models.js';
@@ -16,7 +16,7 @@ import { KNOWN_PROVIDERS } from './providers.js';
 
 const KEY = 'synthetic-refresh-key-private';
 
-function provider(id: ProviderId, canList: boolean): LlmProvider {
+function provider(id: BuiltInProviderId, canList: boolean): LlmProvider {
   return {
     id,
     generate: () => Promise.reject(new Error('generate must not run during model discovery')),
@@ -42,13 +42,14 @@ function fixture() {
     deepseek: provider('deepseek', false),
     gemini: provider('gemini', true),
     openai: provider('openai', true),
-  } satisfies Record<ProviderId, LlmProvider>;
+  } satisfies Record<BuiltInProviderId, LlmProvider>;
   const svc = createModelRefreshService({
     resolveProvider: (id) => adapters[id],
     keyFor: (id) => {
       if (id === 'anthropic') throw new Error('synthetic key is absent');
       return KEY;
     },
+    atomically: (write) => client.db.transaction(write, { behavior: 'immediate' }),
     providerStore: createProviderStore(client.db, stores),
     catalogStore: createModelCatalogStore(client.db, stores),
     knownProviderIds: ['openai', 'gemini', 'anthropic', 'deepseek'],
@@ -67,8 +68,22 @@ describe('provider identifiers through refresh and actual models JSON', () => {
       expect(report.providers).toEqual([
         { provider: 'anthropic', status: 'skipped-no-key' },
         { provider: 'deepseek', status: 'skipped-unsupported' },
-        { provider: 'gemini', status: 'refreshed', added: 1, updated: 0, deactivated: 0 },
-        { provider: 'openai', status: 'refreshed', added: 1, updated: 0, deactivated: 0 },
+        {
+          provider: 'gemini',
+          status: 'refreshed',
+          checkedAt: 1_700_000_000_000,
+          added: 1,
+          updated: 0,
+          deactivated: 0,
+        },
+        {
+          provider: 'openai',
+          status: 'refreshed',
+          checkedAt: 1_700_000_000_000,
+          added: 1,
+          updated: 0,
+          deactivated: 0,
+        },
       ]);
       expect(
         collation,

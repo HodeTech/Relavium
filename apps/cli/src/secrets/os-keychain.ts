@@ -1,5 +1,16 @@
+import { userInfo } from 'node:os';
 import { Entry } from '@napi-rs/keyring';
 
+import {
+  checkedPermissionStateSync,
+  preparePermissionState,
+} from '../engine/tool-host/fs-native-metadata.js';
+import {
+  assertStateDirectory,
+  instructionStateDirectory,
+  syncStateDirectory,
+} from '../instructions/owned-state.js';
+import { claimProviderKeys } from '../providers/provider-key-claim.js';
 import { KeychainUnavailableError, type KeychainStore } from './keychain.js';
 
 /**
@@ -12,10 +23,38 @@ import { KeychainUnavailableError, type KeychainStore } from './keychain.js';
 
 const SERVICE = 'relavium';
 
+const claimBuiltIn: NonNullable<KeychainStore['claimBuiltIn']> = async (provider) => {
+  await preparePermissionState();
+  try {
+    // HOME can change the registry. The OS account still owns the same keychain entry.
+    const home = userInfo().homedir;
+    const metadata = checkedPermissionStateSync();
+    const check =
+      metadata === undefined ? undefined : (fd: number, path: string) => metadata(fd, path, false);
+    const folder = instructionStateDirectory(home, true, undefined, undefined, check);
+    if (folder === undefined) return undefined;
+    const verify = () => {
+      try {
+        if (check === undefined) assertStateDirectory(folder);
+        else syncStateDirectory(folder, check);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const claim = claimProviderKeys(folder.path, undefined, verify, provider);
+    if (claim.kind !== 'held') return undefined;
+    return { verify: () => verify() && claim.verify(), close: claim.close };
+  } catch {
+    return undefined;
+  }
+};
+
 /** Wire a {@link KeychainStore} over the OS keychain via `@napi-rs/keyring` (service `relavium`). */
 export function createOsKeychainStore(service: string = SERVICE): KeychainStore {
   const entry = (account: string): Entry => new Entry(service, account);
   return {
+    ...(service === SERVICE ? { claimBuiltIn } : {}),
     get: (account) => {
       try {
         return entry(account).getPassword(); // `null` for an absent entry — not an error in @napi-rs/keyring

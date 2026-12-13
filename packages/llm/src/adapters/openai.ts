@@ -1,3 +1,4 @@
+import { discoveryFetch } from './inventory-page.js';
 import {
   openAiUsage,
   missingUsage,
@@ -22,7 +23,6 @@ import {
   type AbortSignalLike,
   type ContentPart,
   mediaModalityOf,
-  type ReasoningEffort,
   type StopReason,
 } from '@relavium/shared';
 
@@ -32,6 +32,8 @@ import {
   isProviderInvocationCancelled,
   captureInvocationOptions,
   trackNativeInvocation,
+  trackNativeMediaInvocation,
+  withChatDispatchObserver,
   type ProviderFetch,
 } from './invocation-work.js';
 import { assertStreamable, assertSupported } from '../capabilities.js';
@@ -40,7 +42,12 @@ import {
   UnsupportedCapabilityError,
   UnsupportedRequestDataError,
 } from '../errors.js';
-import { LlmProviderError, kindFromHttpStatus, makeLlmError } from '../llm-error.js';
+import {
+  LlmProviderError,
+  kindFromHttpStatus,
+  makeLlmError,
+  missingMediaResult,
+} from '../llm-error.js';
 import { catalogModel, catalogModelIds, modelAccepts } from '../catalog/lookup.js';
 import { isNonChatModelId } from '../model-kind.js';
 import {
@@ -67,6 +74,7 @@ import type {
   MediaJobStatus,
   ModelListing,
   ProviderId,
+  BuiltInProviderId,
   StreamChunk,
   ToolChoice,
   ToolDef,
@@ -501,80 +509,56 @@ export function openaiErrorToLlmError(err: unknown, provider: ProviderId, key?: 
  * "accepted" datum reaches the wire and the turn hard-fails `validation` — the exact class of error the maintainer
  * asked to never see again, on any model or provider.
  *
- * So when a request 400s naming a DROPPABLE TUNING param, the adapter strips it and retries once, and REMEMBERS the
- * rejection for this process — every later request on that model skips the param up front, so it costs ONE extra
- * round-trip per (model, param), not one per turn. Only PURE-TUNING params are droppable: dropping one degrades the
- * answer (no reasoning tier / the provider's default temperature) but never changes the request's MEANING.
+ * A 400 naming a droppable tuning parameter can trigger a bounded retry without it. The rejection
+ * belongs to the current invocation and cannot change a later call's temperature or reasoning tier.
+ * Only tuning parameters can be dropped.
  * `tools`, `messages`, `model`, and `response_format` are NEVER auto-stripped — losing them would silently change
  * what was asked, so they stay a loud, honest error rather than a wrong-but-quiet success.
  */
-const DROPPABLE_PARAMS: ReadonlySet<string> = new Set(['reasoning_effort', 'temperature']);
+const DROPPABLE_PARAMS = ['reasoning_effort', 'temperature'] as const;
+type DroppableParam = (typeof DROPPABLE_PARAMS)[number];
 
-/**
- * The endpoint identity a learned rejection is scoped to. `EndpointKind` alone collapses EVERY custom `base_url` to
- * `'custom'`, so two different gateways (LM Studio and a corporate proxy, say) serving the same familiar model id
- * would share rejection state and poison each other. A custom endpoint is therefore distinguished by its
- * **normalized host**.
- *
- * SECURITY: only the hostname and port are used — never the raw base URL. A base URL may embed credentials
- * (`https://user:pass@gateway/v1`), and this key lives in memory beside error text; taking the parsed `hostname`
- * excludes userinfo, path, and query by construction, so no secret can reach the key. (Belt AND braces: a
- * credentialed URL never gets this far — `assertHttpsBaseUrl` rejects it at construction time.)
- *
- * The trailing dot is stripped and the host lowercased, exactly as {@link endpointKindFor} does it, so a verbatim
- * `--base-url` typed as `https://gw.example./v1` shares one bucket with `https://gw.example/v1`. The PORT is kept —
- * two gateways on one host at different ports are genuinely different endpoints. An unparseable URL degrades to one
- * shared bucket rather than throwing — unreachable in practice (`assertHttpsBaseUrl` has already parsed it by the
- * time we get here), and a wrong-but-safe grouping rather than a failed request. Belt only.
- */
-function endpointScope(endpoint: EndpointKind, baseURL: string | undefined): string {
-  if (endpoint !== 'custom' || baseURL === undefined) return endpoint;
-  try {
-    const url = new URL(baseURL);
-    const host = url.hostname.toLowerCase().replace(/\.$/, '');
-    return `custom ${host}${url.port === '' ? '' : `:${url.port}`}`;
-  } catch {
-    return 'custom <unparseable>';
-  }
+/** Rejections belong only to the current invocation. Even identical URLs and
+ * model names can represent different credentials, profiles or entitlements. */
+interface RejectionScope {
+  readonly endpoint: EndpointKind;
+  readonly learned: Set<string>;
+}
+const knownReasoningValues: ReadonlySet<unknown> = new Set([
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]);
+
+function rejectionKey(
+  provider: ProviderId,
+  scope: RejectionScope,
+  model: string,
+  param: DroppableParam,
+  value: unknown,
+): string | undefined {
+  const prefix = JSON.stringify([provider, scope.endpoint, model, param]);
+  if (param === 'temperature')
+    return typeof value === 'number' && Number.isFinite(value) ? prefix : undefined;
+  // Only store recognized wire values, never an arbitrary providerOptions string.
+  return typeof value === 'string' && knownReasoningValues.has(value)
+    ? `${prefix} ${value}`
+    : undefined;
 }
 
-/**
- * `(provider, endpointScope, model, param)` tuples the live API has rejected this process. The key is scoped to the
- * ENDPOINT — provider plus the host-qualified {@link endpointScope} — NOT the bare model id: this store is
- * module-wide across every adapter instance, and a custom gateway can serve a familiar id (`gpt-4o`) that 400s on a
- * param the real OpenAI `gpt-4o` accepts, so keying loosely would let one endpoint poison another's same-id model.
- *
- * Learning is PARAM-level, not (param, tier)-level: a 400 on `reasoning_effort: high` withholds reasoning_effort
- * ENTIRELY for that model, even a `low`/`medium` it might accept — a deliberate degrade (the catalog datum that
- * claimed the tier was already proven unreliable, and the goal is to never hard-fail again).
- */
-const learnedParamRejections = new Set<string>();
-const rejectionKey = (provider: ProviderId, scope: string, model: string, param: string): string =>
-  `${provider} ${scope} ${model} ${param}`;
-
-/** Has the live API already rejected `param` for `model` this process? Consulted by `buildCommonBody`'s gates. */
 function hasLearnedRejection(
   provider: ProviderId,
-  scope: string,
+  scope: RejectionScope,
   model: string,
-  param: string,
+  param: DroppableParam,
+  value: unknown,
 ): boolean {
-  return learnedParamRejections.has(rejectionKey(provider, scope, model, param));
-}
-
-/** Record that the live API rejected `param` for `model`, so `buildCommonBody` withholds it from now on. */
-function learnParamRejection(
-  provider: ProviderId,
-  scope: string,
-  model: string,
-  param: string,
-): void {
-  learnedParamRejections.add(rejectionKey(provider, scope, model, param));
-}
-
-/** Reset the learned rejections — for tests only (module state, like `clearCatalogRefresh`). */
-export function clearLearnedParamRejections(): void {
-  learnedParamRejections.clear();
+  const key = rejectionKey(provider, scope, model, param, value);
+  return key !== undefined && scope.learned.has(key);
 }
 
 /**
@@ -582,7 +566,7 @@ export function clearLearnedParamRejections(): void {
  * it surfaces normally). OpenAI names it in `error.param`; a custom OpenAI-compatible gateway may only echo it in
  * the message, so that is scanned as a fallback.
  */
-function rejectedDroppableParam(err: unknown): string | undefined {
+function rejectedDroppableParam(err: unknown): DroppableParam | undefined {
   if (!(err instanceof APIError) || err.status !== 400) return undefined;
   const named = err.param;
   if (typeof named === 'string') {
@@ -590,7 +574,7 @@ function rejectedDroppableParam(err: unknown): string | undefined {
     // NON-droppable param (`model`, `messages`, `response_format`, …) surfaces normally and is NEVER re-guessed via
     // the message scan below (else a 400 on `model` whose prose merely mentions "temperature" would wrongly learn a
     // permanent temperature rejection).
-    return DROPPABLE_PARAMS.has(named) ? named : undefined;
+    return DROPPABLE_PARAMS.find((param) => param === named);
   }
   // No structured `param` (a custom OpenAI-compatible gateway that only echoes the name in prose) — scan as a
   // fallback. Reached only when the API did NOT name a param, so it cannot override an authoritative one.
@@ -608,36 +592,66 @@ function rejectedDroppableParam(err: unknown): string | undefined {
  * surfaces after at most a couple of tries — never a loop. Serves both `generate` and the streamed create.
  */
 async function createWithParamFallback<T>(
-  createOnce: () => Promise<T>,
+  createOnce: (captureTuning: (body: OpenAiCompatibleBody) => void) => Promise<T>,
   provider: ProviderId,
-  scope: string,
+  scope: RejectionScope,
   model: string,
   assertActive?: () => void,
   beforeNativeRetry?: (error: unknown) => Promise<void>,
+  work?: ProviderInvocationWork,
 ): Promise<T> {
-  // Params THIS invocation has already stripped — deliberately SEPARATE from the module-wide learned set. Gating the
-  // retry on the global set would hard-fail a CONCURRENT request that merely lost the race: another in-flight call
-  // learns the param first, so this one sees it "already learned" and throws instead of rebuilding without it. The
-  // per-invocation set is also the honest loop bound — one retry per droppable param, per request.
-  const strippedHere = new Set<string>();
+  // Bound retries by parameter even when the exact wire value changes.
+  const strippedHere = new Set<DroppableParam>();
   for (;;) {
     assertActive?.();
+    const sent = new Map<DroppableParam, string>();
     try {
-      return await createOnce();
+      return await createOnce((body) => {
+        for (const param of DROPPABLE_PARAMS) {
+          const key = rejectionKey(provider, scope, model, param, body[param]);
+          if (key !== undefined) sent.set(param, key);
+        }
+      });
     } catch (err) {
       assertActive?.();
+      if (
+        provider === 'openai' &&
+        scope.endpoint === 'official' &&
+        err instanceof APIError &&
+        err.status === 400 &&
+        /^400 Function tools with reasoning_effort are not supported for [\w.-]+ in \/v1\/chat\/completions\./u.test(
+          err.message,
+        )
+      ) {
+        // Omitting the field restores the provider's default reasoning, which can reject the same tools.
+        throw new LlmProviderError(
+          makeLlmError({
+            provider,
+            kind: 'bad_request',
+            status: 400,
+            code: 'chat_tools_reasoning_conflict',
+            message: 'OpenAI Chat Completions rejected the combination of tools and reasoning.',
+          }),
+        );
+      }
       const param = rejectedDroppableParam(err);
+      const key = param === undefined ? undefined : sent.get(param);
       if (
         param === undefined ||
+        key === undefined ||
+        (work !== undefined &&
+          (param !== 'temperature' || !(err instanceof APIError) || err.param !== param)) ||
+        (provider === 'deepseek' && param === 'reasoning_effort') ||
         strippedHere.has(param) ||
-        strippedHere.size >= DROPPABLE_PARAMS.size
+        strippedHere.size >= DROPPABLE_PARAMS.length
       ) {
         throw err;
       }
       await beforeNativeRetry?.(err);
+      work?.prepareRepair();
       assertActive?.();
       strippedHere.add(param);
-      learnParamRejection(provider, scope, model, param);
+      scope.learned.add(key);
     }
   }
 }
@@ -850,8 +864,28 @@ function toOpenAiMessages(
   }
 }
 
-function toOpenAiTool(toolDef: ToolDef, provider: ProviderId): OpenAI.ChatCompletionTool {
-  const wire = toWire(toolDef, provider);
+/** Lower reviewed Chat Completions messages using the same role and tool mapping as built-ins. */
+export function profiledChatMessages(
+  request: LlmRequest,
+  provider: ProviderId,
+  systemRole: 'system' | 'developer',
+  textParts: boolean,
+): readonly object[] {
+  assertToolResultMediaSupported(provider, request);
+  const serialize = (message: OpenAI.ChatCompletionMessageParam): object =>
+    textParts && 'content' in message && typeof message.content === 'string'
+      ? { ...message, content: [{ type: 'text', text: message.content }] }
+      : message;
+  const messages = request.messages.flatMap((message) =>
+    toOpenAiMessages(message, provider).map(serialize),
+  );
+  return request.system === undefined
+    ? messages
+    : [serialize({ role: systemRole, content: request.system }), ...messages];
+}
+
+function toOpenAiTool(toolDef: ToolDef): OpenAI.ChatCompletionTool {
+  const wire = toWire(toolDef, 'openai');
   if (!('function' in wire)) {
     throw new Error('unreachable: the OpenAI wire shape always carries a function');
   }
@@ -865,24 +899,6 @@ function toOpenAiTool(toolDef: ToolDef, provider: ProviderId): OpenAI.ChatComple
   }
   return { type: 'function', function: fn };
 }
-
-/** DeepSeek's native reasoning control (a Relavium-local shape — NOT a vendor SDK type — so nothing crosses the
- *  seam): the create-chat-completion `thinking` object (verified 2026-07-07, api-docs.deepseek.com). */
-interface DeepSeekThinking {
-  readonly type: 'enabled' | 'disabled';
-  readonly reasoning_effort?: 'high' | 'max';
-}
-
-/** ADR-0066: the normalized tier → DeepSeek's `thinking` object. `off` DISABLES thinking; DeepSeek's thinking has
- *  only two graded levels (`high`/`max`), so `low`/`medium`/`high` coarsen to `high` and `max` → `max` (an honest,
- *  documented coarsening onto v4's actual capability). */
-const DEEPSEEK_THINKING: Record<ReasoningEffort, DeepSeekThinking> = {
-  off: { type: 'disabled' },
-  low: { type: 'enabled', reasoning_effort: DEEPSEEK_WIRE.low },
-  medium: { type: 'enabled', reasoning_effort: DEEPSEEK_WIRE.medium },
-  high: { type: 'enabled', reasoning_effort: DEEPSEEK_WIRE.high },
-  max: { type: 'enabled', reasoning_effort: DEEPSEEK_WIRE.max },
-};
 
 function toOpenAiToolChoice(choice: ToolChoice): OpenAI.ChatCompletionToolChoiceOption {
   if (choice === 'auto') {
@@ -909,7 +925,7 @@ function toJsonSchemaName(name: string | undefined): string {
 /** The shared request body: the OpenAI non-streaming params PLUS DeepSeek's `thinking` extension (a Relavium-local
  *  optional field the OpenAI-compatible endpoint accepts; assignable to the SDK create() param as an extra key). */
 type OpenAiCompatibleBody = Omit<OpenAI.ChatCompletionCreateParamsNonStreaming, 'stream'> & {
-  thinking?: DeepSeekThinking;
+  thinking?: { readonly type: 'disabled' };
 };
 
 /** The shared request body (everything except the `stream` discriminant each method sets). */
@@ -917,7 +933,8 @@ function buildCommonBody(
   req: LlmRequest,
   provider: ProviderId,
   capPlan: PreparedOutputCapPlan,
-  scope: string,
+  scope: RejectionScope,
+  preserveEffort = false,
 ): OpenAiCompatibleBody {
   const messages: OpenAI.ChatCompletionMessageParam[] = [];
   if (req.system !== undefined) {
@@ -931,7 +948,7 @@ function buildCommonBody(
     messages,
   };
   if (req.tools !== undefined) {
-    body.tools = req.tools.map((tool) => toOpenAiTool(tool, provider));
+    body.tools = req.tools.map(toOpenAiTool);
   }
   if (req.toolChoice !== undefined) {
     body.tool_choice = toOpenAiToolChoice(req.toolChoice);
@@ -945,7 +962,8 @@ function buildCommonBody(
   if (
     req.temperature !== undefined &&
     modelAccepts(req.model, 'temperature') &&
-    (req.exactOneShot === true || !hasLearnedRejection(provider, scope, req.model, 'temperature'))
+    (req.exactOneShot === true ||
+      !hasLearnedRejection(provider, scope, req.model, 'temperature', req.temperature))
   ) {
     body.temperature = req.temperature;
   }
@@ -954,7 +972,7 @@ function buildCommonBody(
       body.max_completion_tokens = capPlan.mappedValue;
     else body.max_tokens = capPlan.mappedValue;
   }
-  applyReasoningControl(body, req, provider, scope);
+  applyReasoningControl(body, req, provider, scope, preserveEffort);
   if (req.stopSequences !== undefined) {
     body.stop = req.stopSequences;
   }
@@ -978,6 +996,14 @@ function buildCommonBody(
   // If the caller mapped NO cap and reached for a cap through `providerOptions`, theirs stands untouched — that is
   // the §10a escape hatch, and the way an exotic gateway asks for the field its server actually implements.
   const escape = { ...mutableOutputCapNativeOptions(capPlan, req.providerOptions) };
+  if (
+    provider === 'deepseek' &&
+    (body.thinking !== undefined || body.reasoning_effort !== undefined)
+  ) {
+    // An explicit thinking object takes precedence over the selected grade on the DeepSeek API.
+    delete escape['thinking'];
+    delete escape['reasoning_effort'];
+  }
   // A param the live API has PROVABLY rejected for this (endpoint, model) is dropped from the escape hatch too.
   // The escape hatch is spread BEFORE the mapped body, so withholding the mapped field is not enough on its own:
   // with `body` omitting the key there is nothing left to shadow an override of that SAME key, and it sails through
@@ -985,7 +1011,7 @@ function buildCommonBody(
   // guaranteed to fail is not one worth honouring. Scoped to the two droppable keys; every other providerOptions
   // key is left untouched, and a param that was never rejected still overrides exactly as before.
   for (const param of DROPPABLE_PARAMS) {
-    if (hasLearnedRejection(provider, scope, req.model, param)) delete escape[param];
+    if (hasLearnedRejection(provider, scope, req.model, param, escape[param])) delete escape[param];
   }
   const effective = { ...escape, ...body };
   // Validate the owned effective native selector even without canonical outputModalities.
@@ -995,8 +1021,8 @@ function buildCommonBody(
 
 /**
  * ADR-0066: map the normalized reasoning-effort tier to each provider's NATIVE control. OpenAI takes a
- * `reasoning_effort` tier; DeepSeek (the other id this shared adapter serves) takes a `thinking` object
- * (off→disabled, else enabled + high/max). The host gates this to reasoning-capable models (a non-reasoning model
+ * `reasoning_effort` tier. DeepSeek uses the same top-level field for grades and a `thinking`
+ * object for disabling reasoning. The host gates this to reasoning-capable models (a non-reasoning model
  * would reject it), and `body` is spread LAST in {@link buildCommonBody} so the mapped field wins over any
  * providerOptions echo.
  *
@@ -1016,17 +1042,18 @@ function applyReasoningControl(
   body: OpenAiCompatibleBody,
   req: LlmRequest,
   provider: ProviderId,
-  scope: string,
+  scope: RejectionScope,
+  preserveEffort: boolean,
 ): void {
   const reasoningControls = catalogModel(req.model)?.reasoning;
   if (req.reasoningEffort === undefined || reasoningControls === undefined) return;
   if (!acceptedTiers(provider, reasoningControls).has(req.reasoningEffort)) return;
   if (provider === 'openai') {
-    // Self-healing (see `createWithParamFallback`): once the live API has 400'd on `reasoning_effort` for this
-    // model, withhold it from every later request — the catalog claimed a tier the model does not actually take.
+    const wireEffort = openAiWireValue(req.reasoningEffort, reasoningControls);
     if (
+      !preserveEffort &&
       req.exactOneShot !== true &&
-      hasLearnedRejection(provider, scope, req.model, 'reasoning_effort')
+      hasLearnedRejection(provider, scope, req.model, 'reasoning_effort', wireEffort)
     )
       return;
     // `off` IS an effort value on OpenAI (`'none'`), so it needs no branch of its own: `gpt-5.4-pro` publishes
@@ -1043,7 +1070,7 @@ function applyReasoningControl(
     // OVERLOADS require the SDK's own narrower `ReasoningEffort`. A widened field stops matching either overload, so
     // the call's return type collapses to a `ChatCompletion | Stream<…>` union and every downstream `.choices` /
     // `.usage` read breaks. Casting the VALUE here is the minimal bridge that keeps the SDK contract intact.
-    body.reasoning_effort = openAiWireValue(req.reasoningEffort, reasoningControls) as Exclude<
+    body.reasoning_effort = wireEffort as Exclude<
       OpenAiCompatibleBody['reasoning_effort'],
       undefined
     >;
@@ -1051,7 +1078,18 @@ function applyReasoningControl(
     // `deepseek-reasoner`'s descriptor is EMPTY (`{}`): it reasons, but publishes no controllable tier.
     // `acceptedTiers` returns the empty set for `{}`, so nothing goes on the wire and the picker offers nothing:
     // they agree by construction rather than by two people remembering the same rule.
-    body.thinking = DEEPSEEK_THINKING[req.reasoningEffort];
+    if (req.reasoningEffort === 'off' && reasoningControls.toggle === true) {
+      body.thinking = { type: 'disabled' };
+    } else {
+      const value = req.reasoningEffort === 'off' ? 'none' : DEEPSEEK_WIRE[req.reasoningEffort];
+      // The DeepSeek wire also accepts 'max', which the pinned SDK union omits.
+      if (value !== undefined) {
+        body.reasoning_effort = value as Exclude<
+          OpenAiCompatibleBody['reasoning_effort'],
+          undefined
+        >;
+      }
+    }
   }
 }
 
@@ -1284,7 +1322,7 @@ async function* streamChunks(
   req: LlmRequest,
   provider: ProviderId,
   capPlan: PreparedOutputCapPlan,
-  scope: string,
+  scope: RejectionScope,
   key: string,
   work?: ProviderInvocationWork,
   options?: LlmInvocationOptions,
@@ -1303,16 +1341,17 @@ async function* streamChunks(
   try {
     const open = () =>
       createWithParamFallback(
-        () => {
+        (captureTuning) => {
           // A learned-parameter retry must never reuse an SDK-mutated envelope.
           const working = mutableOwnedRequest(req);
           const body = {
-            ...buildCommonBody(working, provider, capPlan, scope),
+            ...buildCommonBody(working, provider, capPlan, scope, work !== undefined),
             stream: true as const,
             stream_options: { include_usage: true },
           };
           applicable = billingApplicability(req, body);
           const requestOptions = buildRequestOptions(working);
+          captureTuning(body);
           work?.assertActive();
           options?.nativeInvocationStarted?.();
           return client.chat.completions.create(body, requestOptions);
@@ -1324,6 +1363,7 @@ async function* streamChunks(
         (error) =>
           options?.beforeNativeRetry?.(openaiErrorToLlmError(error, provider, key)) ??
           Promise.resolve(),
+        work,
       );
     sdkStream = await (work === undefined ? open() : work.retainWork(open));
     work?.markChatDispatched();
@@ -1400,7 +1440,7 @@ async function* streamChunks(
 // --- The adapter -----------------------------------------------------------------------------
 
 /** The two provider ids the OpenAI-compatible adapter can serve (a strict subset of `ProviderId`). */
-type OpenAiProviderId = Extract<ProviderId, 'openai' | 'deepseek'>;
+type OpenAiProviderId = Extract<BuiltInProviderId, 'openai' | 'deepseek'>;
 
 /** Dependencies the conformance replayer / tests inject (and the provider id + base URL selector). */
 export interface OpenAiAdapterDeps {
@@ -1426,6 +1466,57 @@ export interface OpenAiAdapterDeps {
    * abort awareness, so a hostile `retry-after-ms` parks the call for days. See the note below.
    */
   readonly maxRetries?: number;
+}
+
+function mediaTransport(
+  provider: LlmProvider | undefined,
+  key: string,
+  signal: AbortSignalLike | undefined,
+  options: LlmInvocationOptions | undefined,
+  submit: boolean,
+) {
+  let stale = false;
+  const guard = () => {
+    try {
+      if (provider?.credentialCurrent?.(key) !== false) return;
+    } catch {
+      // Do not propagate a credential resolver's diagnostic through the SDK.
+    }
+    stale = true;
+    throw new Error('The OpenAI connection changed.');
+  };
+  // Polling can also download the completed artifact. Check both reads, while
+  // a submission owns exactly one physical start.
+  const work = new ProviderInvocationWork(
+    withChatDispatchObserver(
+      {
+        retainWork: (factory) => (options === undefined ? factory() : options.retainWork(factory)),
+      },
+      submit ? () => options?.nativeInvocationStarted?.() : undefined,
+      guard,
+    ),
+    signal,
+  );
+  return {
+    work,
+    async run<T>(invoke: () => Promise<T>): Promise<T> {
+      try {
+        return await work.retainWork(invoke);
+      } catch (error) {
+        if (stale)
+          throw new LlmProviderError(
+            makeLlmError({
+              provider: 'openai',
+              kind: 'auth',
+              message: 'The OpenAI connection changed. Review the provider before continuing.',
+            }),
+          );
+        throw error;
+      } finally {
+        work.retire();
+      }
+    },
+  };
 }
 
 /** Build an OpenAI-compatible `LlmProvider`. Exposed as `openaiAdapter` / `deepseekAdapter`. */
@@ -1460,22 +1551,53 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
   // By HOST, not by "was a string passed": DeepSeek's own `api.deepseek.com` is official (it is our default), and
   // so is `https://api.openai.com/v1/` typed out by hand. See {@link endpointKindFor}.
   const endpoint: EndpointKind = endpointKindFor(providerId, deps.baseURL);
-  const catalogAuthority = { catalogAuthoritative: endpoint !== 'custom' };
-  // Host-qualified so two custom gateways never share learned param rejections (see `endpointScope`).
-  const rejectionScope = endpointScope(endpoint, deps.baseURL);
+  // Host-level catalog authority is broader than proof of the exact official API base.
+  const api = new URL(baseURL);
+  const official =
+    providerId === 'openai' &&
+    api.origin === 'https://api.openai.com' &&
+    api.pathname.replace(/\/$/u, '') === '/v1' &&
+    !api.username &&
+    !api.password &&
+    !/[?#]/u.test(baseURL)
+      ? { officialProtocol: 'openai-chat' as const }
+      : {};
+  const catalogAuthority = {
+    catalogAuthoritative: endpoint !== 'custom',
+    provider: providerId,
+    ...official,
+  };
   const createClient = (
     key: string,
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
+    discovery?: { current: () => boolean; signal: AbortSignal },
   ): OpenAI => {
+    const send = discovery
+      ? discoveryFetch(
+          deps.fetch ?? globalThis.fetch,
+          discovery.current,
+          discovery.signal,
+          'openai',
+        )
+      : deps.fetch;
     const sdkFetch =
-      work?.bindFetch(deps.fetch ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? deps.fetch;
+      work?.bindFetch(send ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? send;
     return new OpenAI({
       apiKey: key,
       baseURL,
       // The SDK's ambient debug mode prints request bodies. Relavium owns public diagnostics.
       logLevel: 'off',
-      ...(sdkFetch === undefined ? {} : { fetch: sdkFetch }),
+      // The SDK probes multipart support with this exact local data URL.
+      // It consumes neither the provider's send nor the host's network grant.
+      ...(sdkFetch === undefined
+        ? {}
+        : {
+            fetch: (input, init) =>
+              input === 'data:,' && init === undefined
+                ? Promise.resolve(new Response(''))
+                : sdkFetch(input, init),
+          }),
       // ALWAYS passed, never conditionally: an absent option means the SDK's own default (2), which is
       // exactly the pre-emption #276 is about. Explicit beats implicit. Floored, because a negative value
       // makes the SDK's retry loop unbounded (`retriesRemaining - 1` stays truthy at -1).
@@ -1486,9 +1608,11 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     });
   };
 
-  return trackNativeInvocation({
+  const adapter = trackNativeInvocation({
     id: providerId,
     customEndpoint: endpoint === 'custom',
+    ...(providerId === 'openai' ? { defaultVideoDurationSeconds: SORA_DEFAULT_SECONDS } : {}),
+    ...official,
     supports,
     async generate(
       req: LlmRequest,
@@ -1504,20 +1628,26 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
       let usage: UsageEvidence | undefined;
       let applicable = usageApplicability(req);
+      const rejectionScope: RejectionScope = { endpoint, learned: new Set() };
       let audioMime = 'audio/wav';
       let result: LlmResult;
       let cleanupFailure: { readonly cause: unknown } | undefined;
       try {
-        const client = createClient(key, req.exactOneShot === true ? 0 : undefined, work);
-        const create = () => {
+        const client = createClient(
+          key,
+          work !== undefined || req.exactOneShot === true ? 0 : undefined,
+          work,
+        );
+        const create = (captureTuning?: (body: OpenAiCompatibleBody) => void) => {
           const working = mutableOwnedRequest(req);
           const body = {
-            ...buildCommonBody(working, providerId, owned.plan, rejectionScope),
+            ...buildCommonBody(working, providerId, owned.plan, rejectionScope, work !== undefined),
             stream: false as const,
           };
           applicable = billingApplicability(req, body);
           audioMime = outputAudioMime({ ...req, providerOptions: { audio: body.audio } });
           const requestOptions = buildRequestOptions(working);
+          captureTuning?.(body);
           work?.assertActive();
           options?.nativeInvocationStarted?.();
           return client.chat.completions.create(body, requestOptions);
@@ -1534,6 +1664,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
                 (error) =>
                   options?.beforeNativeRetry?.(openaiErrorToLlmError(error, providerId, key)) ??
                   Promise.resolve(),
+                work,
               );
         const completion = await (work === undefined ? invoke() : work.retainWork(invoke));
         work?.markChatDispatched();
@@ -1623,6 +1754,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       assertMediaCapabilities(providerId, supports, req, catalogAuthority); // per-modality input/output gate (ADR-0031, 1.AE)
       assertToolResultMediaSupported(providerId, req);
       assertNoStreamingMediaOutput(providerId, req); // media-out is generate()-only; streaming triad deferred (ADR-0046 §4)
+      const rejectionScope: RejectionScope = { endpoint, learned: new Set() };
       if (options === undefined) {
         return streamChunks(createClient(key), req, providerId, owned.plan, rejectionScope, key);
       }
@@ -1631,7 +1763,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         setWork(work);
         try {
           yield* streamChunks(
-            createClient(key, undefined, work),
+            createClient(key, 0, work),
             req,
             providerId,
             owned.plan,
@@ -1657,14 +1789,16 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       signal?: AbortSignalLike,
       options?: LlmInvocationOptions,
     ): Promise<ModelListing[]> {
+      const current = () => this?.credentialCurrent?.(key) !== false;
       return boundedListModels({
+        current,
         provider: providerId,
         key,
         signal,
         options,
         classify: (err) => openaiErrorToLlmError(err, providerId),
         collect: async (innerSignal, work) => {
-          const client = createClient(key, undefined, work);
+          const client = createClient(key, undefined, work, { current, signal: innerSignal });
           const priced = pricedModelIdsFor(providerId);
           const listings: ModelListing[] = [];
           const seen = new Set<string>();
@@ -1673,6 +1807,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           const source = client.models.list({ signal: innerSignal });
           for await (const model of work?.ownIterator(source) ?? source) {
             rawCount += 1;
+            if (rawCount > 5_000) throw new Error('Model discovery exceeded the row limit.');
             if (!isRecord(model)) {
               droppedForShape += 1; // a non-object row — drop it, never dereference
               continue;
@@ -1737,10 +1872,12 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
             nested['response_format'] !== undefined))
       )
         throw unsupportedOutputFormat();
-      const work =
-        options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
+      // The SDK can defer its first fetch. Check the exact credential at the
+      // transport boundary, after both budget admission and request preparation.
+      const binding = mediaTransport(this, key, req.signal, options, true);
+      const { work } = binding;
       const invoke = async (): Promise<MediaGenResult> => {
-        const client = createClient(key, undefined, work);
+        const client = createClient(key, 0, work);
         // Separate-endpoint generation, dispatched by modality (1.AG/1.AH, ADR-0045 §1): image → gpt-image-1
         // (images.generate, SYNC); audio → TTS (audio.speech, SYNC); video → Sora (videos.create, ASYNC LRO —
         // returns an opaque jobId the engine polls via pollMediaJob below).
@@ -1763,11 +1900,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           `OpenAI generateMedia has no surface for modality '${String(unhandled)}'`,
         );
       };
-      try {
-        return await (work === undefined ? invoke() : work.retainWork(invoke));
-      } finally {
-        work?.retire();
-      }
+      return binding.run(invoke);
     },
     /**
      * Poll one async media job (Sora video LRO, 1.AH A3, [ADR-0045](../../../../docs/decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md)).
@@ -1801,19 +1934,23 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       // ignoring the user's cancel and holding a run slot and an event-loop timer. Resilience here has to be a
       // retry WE own — abort-aware and ceiling-bounded — which is the follow-up; an unbounded one is worse
       // than none.
-      const work = options === undefined ? undefined : new ProviderInvocationWork(options, signal);
-      const invoke = () =>
-        pollMediaJobSora(createClient(key, undefined, work), jobId, providerId, signal, key, work);
-      try {
-        return await (work === undefined ? invoke() : work.retainWork(invoke));
-      } finally {
-        work?.retire();
-      }
+      const binding = mediaTransport(this, key, signal, options, false);
+      return binding.run(() =>
+        pollMediaJobSora(
+          createClient(key, 0, binding.work),
+          jobId,
+          providerId,
+          signal,
+          key,
+          binding.work,
+        ),
+      );
     },
     // ADR-0062 context-compaction seam — the shared defaults (covers both OpenAI and DeepSeek via this one
     // factory; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
   });
+  return trackNativeMediaInvocation(adapter);
 }
 
 /**
@@ -1857,14 +1994,8 @@ async function openAiGenerateImage(
     throw new LlmProviderError(openaiErrorToLlmError(err, providerId, key));
   }
   const b64 = response.data?.[0]?.b64_json;
-  if (b64 === undefined || b64.length === 0) {
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: providerId,
-        kind: 'bad_request',
-        message: 'OpenAI image generation returned no base64 image data',
-      }),
-    );
+  if (typeof b64 !== 'string' || b64.trim().length === 0) {
+    throw missingMediaResult(providerId);
   }
   const mimeType = outputFormat === undefined ? 'image/png' : `image/${outputFormat}`;
   return {
@@ -1909,13 +2040,7 @@ async function openAiGenerateSpeech(
     throw new LlmProviderError(openaiErrorToLlmError(err, providerId, key));
   }
   if (bytes.length === 0) {
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: providerId,
-        kind: 'bad_request',
-        message: 'OpenAI TTS returned no audio bytes',
-      }),
-    );
+    throw missingMediaResult(providerId);
   }
   return {
     media: {
@@ -1931,13 +2056,14 @@ async function openAiGenerateSpeech(
 // The opaque-jobId encode/decode bijection (ADR-0045 §7) is provider-agnostic and lives in ./shared.ts
 // (encodeMediaJobId/decodeMediaJobId), shared with the Gemini/Veo adapter (1.AH A4).
 
+const SORA_DEFAULT_SECONDS = 4;
 /** Sora accepts only 4/8/12s clips — reject anything else loud (never round; cost-integrity, ADR-0045 §5). */
 const SORA_SECONDS: Readonly<Record<number, OpenAI.VideoSeconds>> = { 4: '4', 8: '8', 12: '12' };
 function soraSeconds(
   durationSeconds: number | undefined,
   providerId: ProviderId,
 ): OpenAI.VideoSeconds {
-  const n = durationSeconds ?? 4; // Sora's default clip length
+  const n = durationSeconds ?? SORA_DEFAULT_SECONDS;
   const seconds = SORA_SECONDS[n];
   if (seconds === undefined) {
     throw new LlmProviderError(
@@ -1992,14 +2118,8 @@ async function openAiGenerateVideo(
   } catch (err) {
     throw new LlmProviderError(openaiErrorToLlmError(err, providerId, key));
   }
-  if (video.id.length === 0) {
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: providerId,
-        kind: 'bad_request',
-        message: 'Sora video creation returned no job id',
-      }),
-    );
+  if (typeof video?.id !== 'string' || video.id.trim().length === 0) {
+    throw missingMediaResult(providerId);
   }
   return { jobId: encodeMediaJobId(video.id), raw: { id: video.id, status: video.status } };
 }

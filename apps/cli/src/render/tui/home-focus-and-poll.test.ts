@@ -266,6 +266,7 @@ describe('the Active tab`s poll while a native question holds the keyboard', () 
       leaseTtlMs: 60_000,
       pendingGateCounts: new Map([['media-run', 0]]),
       pendingMediaJobCounts: new Map([['media-run', 1]]),
+      verifiedMediaRunIds: new Set(['media-run']),
     });
     const read = vi.fn(
       (): Promise<ActiveRead> => Promise.resolve({ rows, more: [], heldUnread: false }),

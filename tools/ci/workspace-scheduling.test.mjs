@@ -150,6 +150,13 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
   assert.equal(ci.defaults, undefined);
   const variable = 'RELAVIUM_DB_NATIVE_DIAGNOSTICS';
   assert.deepEqual(turbo.config.tasks['@relavium/db#test'].env, [variable]);
+  for (const input of [
+    '$TURBO_DEFAULT$',
+    '$TURBO_ROOT$/tools/fs-policy-controls/fixtures/media-source-loader.mjs',
+    '$TURBO_ROOT$/tools/usage-coverage-controls/source-graph.mjs',
+    '$TURBO_ROOT$/tools/budget-replay-compat/system-tools.mjs',
+  ])
+    assert.ok(turbo.config.tasks['@relavium/db#test'].inputs.includes(input), input);
   assert.deepEqual(turbo.config.tasks['@relavium/db#test'].dependsOn, [
     '^build',
     '@relavium/db#build',

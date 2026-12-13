@@ -18,7 +18,12 @@ const CAP = 65_536;
 
 describe('provider dispatch uses the production bounded stdin reader', () => {
   let client: DbClient;
-  const keychain = { get: vi.fn(() => null), set: vi.fn(), delete: vi.fn(() => false) };
+  const keychain = {
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+    get: vi.fn(() => null),
+    set: vi.fn(),
+    delete: vi.fn(() => false),
+  };
   const close = vi.fn();
   let stdin: PropertyDescriptor | undefined;
   beforeEach(() => {

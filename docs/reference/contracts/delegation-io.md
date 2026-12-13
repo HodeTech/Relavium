@@ -123,13 +123,19 @@ Result:
 - A worker that failed is delivered with its disposition and recorded error; the model must not invent a result.
   An **explicit stop** is not auto-delivered (it spends no parent turn); its recorded disposition and result stay
   readable in `/activity` and through `delegation_status`.
-- If the model already read the result through `delegation_status`, the host does not deliver it again.
+- Check the result again when selecting a delivery inside the turn lock.
+  A model read through `delegation_status` suppresses that exact completed
+  result, including one queued behind a user turn. A follow-up replaces
+  the earlier result. Reading the running status cannot consume the next
+  answer. The same rules apply to nested workers.
 - A one-off specialist's frame directs reuse requests to a separately reviewed
   operator-owned authoring flow. Model-driven saves are refused without a separate gate.
 - The delivery turn is decided as **`ask`** when the chat is in `auto` or `accept-edits`, even though the chat's
   footer does not change: a worker result is host-authored text derived from a child's output, and it must not
   ride an acting mode into an unasked write or command. The card is the evidence.
-- Delivery is skipped when the chat is closing or cancelled.
+- Delivery is skipped when the chat is closing or cancelled. An uncertain delivery, including a
+  failed automatic summary, pauses automatic delivery until a successful user turn. The uncertain
+  batch stays available in `/activity` and the host never retries it automatically.
 - Delivery and a person's own send are serialized through one turn chain, so whichever starts second waits for
   the first to settle instead of failing with `not_active`.
 
@@ -154,13 +160,19 @@ answer back with `delegation_control {action:'answer'}`.
 
 Every launch intersects the allowed set with the parent's **offered** tools (not merely its declared grant). A
 catalog agent's authored tools are clamped the same way; its authored model/provider is kept. An ephemeral
-specialist inherits the parent's verified model/provider. A requested tool outside the allowed set or the parent
-grant is omitted and named in the launch note.
+specialist inherits the parent's verified model and provider, along with the
+effective reasoning effort at launch, including an explicit `off`. Catalog
+agents keep their authored effort. A requested tool outside the allowed set
+or the parent's grant is omitted and named in the launch note.
 
 When the worker's depth is below `delegation_max_depth`, the allowed set also contains
 `DELEGATION_CHILD_TOOLS` — `list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`,
 `delegation_control` — and the host gives it a real nested `DelegationHost`. Its own workers' results and
 questions are delivered to it at its turn boundaries, and the root result waits until that subtree has settled.
+If a lead fails or hits a limit, it cancels its subtree and joins the bounded close.
+A call still running after cancellation occupies its concurrency slot until it ends.
+A failed follow-up can report partial text from that turn only. An explicit stop
+keeps the previously recorded result.
 `save_agent` is deliberately not in that set: it is a reviewed filesystem write, and a child has no approval
 path.
 
@@ -184,6 +196,13 @@ output store. It cannot widen its authority; it can only recurse within the dept
 | Money (worker) | no separate slice by default; `[chat].delegation_child_max_cost_microcents` when set | child governor |
 | Tokens (chat) | no cap by default; `[chat].max_total_tokens`, checked at each **user** turn boundary | chat handler |
 | Tokens (worker) | no cap by default; `[chat].delegation_child_max_total_tokens`, checked before each follow-up turn | host |
+
+The root chat owns every worker's durable usage receipt, including for nested workers.
+Each request must pass the root spending policy and any separate worker cap. A reviewed
+route with a USD cap must supply a verified USD estimate. The parent ledger holds
+unresolved route exposure across restart. Settled amounts appear once in `/cost` and
+contribute to the root chat total. Activity shows the worker's share.
+See [ADR-0214](../../decisions/0214-delegated-attempts-use-the-root-chat-ledger.md).
 
 The root host refuses a new launch when the chat plus delegated spend reaches 90% of
 `[chat].max_cost_microcents`; a `0`/absent cap is unbounded. The 90% gate and the child wall clock are code
@@ -246,8 +265,6 @@ the live chat flow, node detail and stop action are not offered for work from th
 - Durable child transcripts, recovery of a live child across restart, `childRunId` cost events and the full
   run-tree UI. The session activity journal keeps only the bounded operator summary a resumed `/activity` needs;
   it is not a child transcript and never enters model context.
-- Strict shared budgeting across parent and children: the configured caps and the live-worker tree limit are
-  enforced, but the parent's own spend is still not a single shared wallet with every child's.
 
 Model-authored workflow authoring and inline generated execution are separate 2.6.O work, described in
 [ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); they are not part

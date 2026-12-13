@@ -10,6 +10,7 @@
  * header at call time; the `llm_providers` row stores only the `account` ref ([ADR-0006](../../../../docs/decisions/0006-os-keychain-for-api-keys.md)).
  */
 
+import type { BuiltInProviderId } from '@relavium/llm';
 import { RelaviumError } from '@relavium/shared';
 
 const DEFAULT_KEY_ID = 'default';
@@ -35,7 +36,14 @@ export class KeychainUnavailableError extends RelaviumError {
   }
 }
 
+export interface NativeProviderKeyClaim {
+  readonly verify: () => boolean;
+  readonly close: () => void;
+}
+
 export interface KeychainStore {
+  /** Required for native credential mutations. Read-only and other service backends can omit this. */
+  claimBuiltIn?: (provider: BuiltInProviderId) => Promise<NativeProviderKeyClaim | undefined>;
   /** The secret for `account`, or `null` when no entry exists. Throws {@link KeychainUnavailableError} on a backend failure. */
   get: (account: string) => string | null;
   /** Store (overwrite) the secret for `account`. Throws {@link KeychainUnavailableError} on a backend failure. */

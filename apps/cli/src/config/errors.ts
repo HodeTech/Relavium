@@ -1,4 +1,4 @@
-import { CliError } from '../process/errors.js';
+import { CliError } from '../process/cli-error.js';
 
 /**
  * A typed, **file-attributed** config error (error-handling.md: untrusted input fails with a

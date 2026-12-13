@@ -41,6 +41,7 @@ const [
   rawVariant = 'same',
   rawOperation = 'edit',
   rawCut = 'after-settle',
+  source = 'accounted',
 ] = process.argv.slice(2);
 const variant = PreparedReplayVariant.parse(rawVariant);
 const operation = PreparedReplayOperation.parse(rawOperation);
@@ -238,6 +239,16 @@ const engine = new WorkflowEngine({
     agent: {
       execute: (ctx) => {
         agentExecutions++;
+        // For the offline replay control the crash leg is a deterministic local
+        // script, with no provider dispatch to repeat. Exercise the real tool
+        // loop and journal through the executor's optional accounting ports.
+        // The resumed leg and all paid-send controls retain both live ports.
+        if (mode === 'crash' && source === 'offline') {
+          const local = { ...ctx };
+          delete local.money;
+          delete local.continueReceipt;
+          return agentExecutor.execute(local);
+        }
         return agentExecutor.execute(ctx);
       },
     },

@@ -1,0 +1,212 @@
+import { randomUUID } from 'node:crypto';
+
+import { McpAuthorityDatabaseError, type McpAuthorityDatabase } from '@relavium/db';
+import { namespacedId, type McpDiscovery } from '@relavium/mcp';
+import { canonicalJson } from '@relavium/shared';
+
+import { resolveHomeDir } from '../config/load.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
+import { withMcpOperatorClaim } from '../config/write.js';
+import {
+  currentMcpAttachmentTarget,
+  mcpAttachmentSubject,
+  mcpAttachmentProjectIdentity,
+  type McpAttachmentScope,
+  type McpAttachmentTarget,
+} from './attachment-target.js';
+import {
+  mcpAttachmentAnchorReader,
+  publishMcpAttachmentAnchor,
+  readMcpAttachmentAnchor,
+} from './attachment-anchor.js';
+import {
+  anchorDigest,
+  attachmentSchema,
+  attachmentSubject,
+  publishWithdrawal,
+  type McpAttachedTool,
+} from './attachment-records.js';
+import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
+import type { McpRegistrationContext } from './registrations.js';
+
+export type { McpAttachedTool } from './attachment-records.js';
+
+export function mcpLiveToolProofs(server: string, live: McpDiscovery): readonly McpAttachedTool[] {
+  return live.tools.flatMap((tool) => {
+    const id = namespacedId(server, tool.name);
+    return id === undefined || containsCredentialText(tool.name)
+      ? []
+      : [{ id, name: tool.name, schema: mcpDigest([canonicalJson(tool.inputSchema)]) }];
+  });
+}
+
+function reviewToken(decision: string | undefined, marker: string | undefined): string | undefined {
+  return decision === undefined && marker === undefined
+    ? undefined
+    : mcpDigest(['mcp-attachment-review-v1', decision ?? null, marker ?? null]);
+}
+
+function inspectSubject(
+  home: string,
+  store: McpAuthorityDatabase,
+  subject: string,
+  readMarker = (key: string) => readMcpAttachmentAnchor(home, key),
+) {
+  const row = store.read(attachmentSubject(subject));
+  if (row === undefined) return undefined;
+  const digest = anchorDigest(subject, row.revision, row.state, row.payload);
+  const marker = readMarker(subject);
+  return {
+    ...row,
+    subject,
+    token: mcpDigest(['mcp-attachment-review-v1', digest, marker ?? null]),
+    current: marker === digest,
+  };
+}
+
+export function mcpAttachmentVersion(target: McpAttachmentTarget): string | undefined {
+  const home = resolveHomeDir(target.context);
+  return (
+    withLocalMcpAuthority(
+      home,
+      false,
+      (store) => inspectSubject(home, store, target.subject)?.token,
+    ) ?? reviewToken(undefined, readMcpAttachmentAnchor(home, target.subject))
+  );
+}
+
+function markerWithoutDecision(marker: string | undefined) {
+  return marker === undefined ? undefined : { state: 'repair_required' as const };
+}
+
+export function inspectMcpAttachment(
+  context: McpRegistrationContext,
+  name: string,
+  scope: McpAttachmentScope,
+) {
+  const subject = mcpAttachmentSubject(context, name, scope);
+  if (subject === undefined) return undefined;
+  const home = resolveHomeDir(context);
+  return (
+    withLocalMcpAuthority(home, false, (store) => inspectSubject(home, store, subject)) ??
+    markerWithoutDecision(readMcpAttachmentAnchor(home, subject))
+  );
+}
+
+export function readMcpAttachmentDecisions(
+  context: McpRegistrationContext,
+  names: readonly string[],
+) {
+  const home = resolveHomeDir(context);
+  const projectKey = mcpAttachmentProjectIdentity(context);
+  type Decisions = Partial<
+    Record<McpAttachmentScope, NonNullable<ReturnType<typeof inspectMcpAttachment>>>
+  >;
+  const result = new Map<string, Decisions>();
+  if (names.length === 0) return result;
+  const readMarker = mcpAttachmentAnchorReader(home);
+  const inspect = (store?: McpAuthorityDatabase) => {
+    for (const name of names) {
+      const scopes: Decisions = {};
+      for (const scope of ['operator', 'project'] as const) {
+        const subject = mcpAttachmentSubject(context, name, scope, projectKey);
+        if (subject === undefined) continue;
+        const row =
+          store === undefined ? undefined : inspectSubject(home, store, subject, readMarker);
+        const decision = row ?? markerWithoutDecision(readMarker(subject));
+        if (decision !== undefined) scopes[scope] = decision;
+      }
+      result.set(name, scopes);
+    }
+    return result;
+  };
+  return withLocalMcpAuthority(home, false, inspect) ?? inspect();
+}
+
+export class McpAttachmentTooLargeError extends Error {
+  constructor() {
+    super('Select fewer MCP tools. The previous approval is unchanged.');
+  }
+}
+
+export function approveMcpAttachment(
+  target: McpAttachmentTarget,
+  live: McpDiscovery,
+  toolIds: readonly string[],
+  expected: string | undefined,
+  assertCurrent: () => void,
+): string {
+  const home = resolveHomeDir(target.context);
+  if (target.testOnly === true) throw new McpAuthorityDatabaseError('conflict');
+  const allowed = new Set(toolIds);
+  const tools = mcpLiveToolProofs(target.id, live).filter(({ id }) => allowed.has(id));
+  if (tools.length !== allowed.size || tools.length === 0)
+    throw new McpAuthorityDatabaseError('conflict');
+  return withMcpOperatorClaim(
+    home,
+    (verify) => {
+      const result = withLocalMcpAuthority(home, true, (store) => {
+        const subject = attachmentSubject(target.subject);
+        assertCurrent();
+        verify();
+        if (!currentMcpAttachmentTarget(target)) throw new McpAuthorityDatabaseError('conflict');
+        const current = inspectSubject(home, store, target.subject);
+        const token =
+          current?.token ?? reviewToken(undefined, readMcpAttachmentAnchor(home, target.subject));
+        if (token !== expected) throw new McpAuthorityDatabaseError('conflict');
+        const previousRevision = current?.revision ?? 0;
+        const payload = attachmentSchema.parse({
+          decisionId: randomUUID(),
+          registrationName: target.name,
+          registrationSource: target.entry.source,
+          scope: target.scope,
+          proof: target.proof,
+          registrationRevision: target.registrationRevision,
+          protocolVersion: live.identity.protocolVersion,
+          tools: [...tools],
+        });
+        // Match mcp-authority-store.decisionRow before changing the independent marker.
+        if (JSON.stringify(payload).length > 64 * 1024) throw new McpAttachmentTooLargeError();
+        const anchor = anchorDigest(target.subject, previousRevision + 1, 'approved', payload);
+        publishMcpAttachmentAnchor(home, target.subject, anchor, verify);
+        store.append(subject, previousRevision, {
+          state: 'approved',
+          recordedAt: Date.now(),
+          payload,
+        });
+        return mcpDigest(['mcp-attachment-review-v1', anchor, anchor]);
+      });
+      if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
+      return result;
+    },
+    true,
+  );
+}
+
+export function withdrawMcpAttachment(
+  context: McpRegistrationContext,
+  name: string,
+  scope: McpAttachmentScope,
+  revision: string,
+  assertAdmitting: () => void,
+): string {
+  const home = resolveHomeDir(context);
+  return withMcpOperatorClaim(home, (verify) => {
+    const current = inspectMcpAttachment(context, name, scope);
+    if (current === undefined || current.state === 'repair_required' || current.token !== revision)
+      throw new McpAuthorityDatabaseError('conflict');
+    const result = withLocalMcpAuthority(
+      home,
+      true,
+      (store) => {
+        verify();
+        assertAdmitting();
+        if (current.state === 'withdrawn' && current.current) return current.token;
+        return publishWithdrawal(home, store, current, verify);
+      },
+      true,
+    );
+    if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
+    return result;
+  });
+}

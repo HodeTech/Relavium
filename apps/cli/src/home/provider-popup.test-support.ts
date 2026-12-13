@@ -10,6 +10,7 @@ import { expect, vi } from 'vitest';
 import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
 import type { RootAppProps } from '../render/tui/home-app.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
+import { BROWSE_CATALOG_PROVIDERS } from './portable-provider-setup.js';
 
 export type PromptUi = NonNullable<RootAppProps['nativePrompt']>;
 
@@ -92,6 +93,25 @@ export async function choose(ui: PromptUi, value: string): Promise<void> {
   const snapshot = ui.getSnapshot();
   const guarded = snapshot.options[snapshot.selected]?.guarded === true;
   await sleep(guarded ? GUARDED_ANSWER_WAIT_MS : POPUP_ANSWER_WAIT_MS);
+  ui.input('\r', { ...KEY, return: true });
+}
+
+/** Select an unconfigured built-in through the real Home catalog flow. */
+export async function chooseCatalogProvider(ui: PromptUi, provider: string): Promise<void> {
+  await choose(ui, BROWSE_CATALOG_PROVIDERS);
+  await vi.waitFor(
+    () => {
+      expect(ui.getSnapshot().kind).toBe('picker');
+      expect(ui.getSnapshot().picker?.loading).toBe(false);
+    },
+    { timeout: STEP_WAIT_MS },
+  );
+  ui.paste(provider);
+  await vi.waitFor(
+    () => expect(ui.getSnapshot().options.map(({ value }) => value)).toEqual([provider]),
+    { timeout: STEP_WAIT_MS },
+  );
+  await sleep(POPUP_ANSWER_WAIT_MS);
   ui.input('\r', { ...KEY, return: true });
 }
 

@@ -87,6 +87,52 @@ async function arm(r: ReportRig, after = 0): Promise<number> {
 }
 
 describe('the report (ADR-0148 §10)', () => {
+  it.each(['key', 'command', 'release'])(
+    'opens a read-only review of the original route and receipt (%s)',
+    async (entry) => {
+      const r = reportRig();
+      const release = vi.fn();
+      const read = () => ({
+        ...costReading(),
+        presentation: {
+          receipts: [
+            {
+              localId: 'local-123',
+              provider: 'fixture-ai',
+              route: 'default',
+              model: 'Lab/Model',
+              amount: 345,
+              at: 123000,
+              status: 'uncertain' as const,
+            },
+          ],
+        },
+      });
+      r.open(
+        { cost: { read, release } },
+        entry === 'command'
+          ? { kind: 'cost', receipts: true }
+          : { kind: 'cost', release: entry === 'release' },
+      );
+      r.show();
+      await settleWork();
+      r.clock.advance(600);
+      if (entry === 'release') {
+        expect(r.words()).toContain('cannot be released');
+      } else {
+        if (entry === 'key') {
+          expect(r.controls()).toEqual(['v', 'c']);
+          r.press('v');
+          await settleWork();
+        }
+        expect(r.words()).toContain('Lab/Model');
+        expect(r.words()).toContain('local-123');
+        expect(r.words()).toContain('Outcome unknown');
+      }
+      ctrlY(r);
+      expect(release).not.toHaveBeenCalled();
+    },
+  );
   it('reads in the work the popup starts: nothing is read while it opens or is drawn, and the step says loading until the reading lands', async () => {
     const r = reportRig();
     const fake = fakeCost({ held: 450 });

@@ -10,6 +10,7 @@ import { prepareProjectInit } from './project-init.js';
 import { warnSnapshotLiterals } from './snapshot-notice.js';
 import { scrubSecrets } from '@relavium/llm';
 import { byCodeUnit } from '@relavium/shared';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
@@ -63,14 +64,17 @@ import {
 } from '../process/native-process-owner.js';
 import { CliError } from '../process/errors.js';
 
-import { assertGenerationRequest } from './private-drafts.js';
+import { assertGenerationRequest, generatePrivateDraft } from './private-drafts.js';
+import { assertCatalogDraftBindings, type CatalogDraftBinding } from './catalog-draft-route.js';
 import { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
 
 export { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
 const MAX_DRAFT_CHARS = 48_000;
 const MAX_ATTEMPTS = 2;
 
-export type DraftRoute = Pick<AgentDefinition, 'provider' | 'model'>;
+export type DraftRoute = Pick<AgentDefinition, 'provider' | 'model'> & {
+  readonly deployment?: ReviewedModelDeployment;
+};
 export interface ArtifactDraft {
   readonly kind: AuthoredKind;
   readonly slug: string;
@@ -81,6 +85,8 @@ export interface ArtifactDraft {
   readonly tools: readonly string[];
   readonly routes: readonly string[];
   readonly notices: readonly string[];
+  /** In-memory evidence. This field is never written into the artifact. */
+  readonly catalogBindings?: readonly CatalogDraftBinding[];
 }
 export interface DraftDestination {
   readonly rootIdentity: PathIdentity;
@@ -154,7 +160,9 @@ export function draftFromParsed(
   parsed: ParsedAuthored,
   generated: boolean,
   options: DraftHostOptions,
+  catalogBindings?: readonly CatalogDraftBinding[],
 ): ArtifactDraft {
+  assertCatalogDraftBindings(catalogBindings, options, true);
   if (generated)
     withAuthoringFacts(options.home, (facts) => validateGeneratedArtifact(parsed, facts));
   const target = catalogPath(
@@ -162,7 +170,17 @@ export function draftFromParsed(
     parsed.kind,
     parsed.slug,
   );
-  const prepared = prepareAuthoredDocument(parsed, target, options.home);
+  const prepared = prepareAuthoredDocument(
+    parsed,
+    target,
+    options.home,
+    catalogBindings === undefined
+      ? undefined
+      : (provider, model) =>
+          catalogBindings.some(
+            ({ deployment }) => deployment.provider === provider && deployment.model === model,
+          ),
+  );
   const content = serializeAuthored(prepared.parsed);
   if (scrubSecrets(content) !== content)
     throw new CliError(
@@ -181,6 +199,7 @@ export function draftFromParsed(
     slug: prepared.parsed.slug,
     content,
     generated,
+    ...(catalogBindings === undefined ? {} : { catalogBindings }),
     tools: Object.freeze(artifactTools(prepared.parsed)),
     routes: Object.freeze(artifactRoutes(prepared.parsed)),
     notices: Object.freeze(warnings),
@@ -284,6 +303,7 @@ export async function saveDraft(
     options.assertAdmitting?.();
     if (options.canSave?.() === false)
       throw new CliError('invalid_invocation', 'Switch out of Plan mode to save.');
+    assertCatalogDraftBindings(draft.catalogBindings, options, true);
     if (!sameDraftDestination(draftDestination(draft, options), destination, initialized))
       throw new CliError(
         'invalid_invocation',
@@ -309,6 +329,7 @@ export async function saveDraft(
     const result = init.publish(() => {
       signal.throwIfAborted();
       options.assertAdmitting?.();
+      assertCatalogDraftBindings(draft.catalogBindings, options, true);
     });
     initialized = result.provisioned?.find((entry) => entry.path === dirname(destination.path));
     if (initialized === undefined)
@@ -452,6 +473,20 @@ export async function generateDraft(
     );
   if (request.trim() === '' || request.length > MAX_AUTHORING_REQUEST_CHARS)
     throw new CliError('invalid_invocation', 'Describe the workflow in 1–4,096 characters.');
+  if (model.deployment !== undefined) {
+    const { draft } = await generatePrivateDraft(
+      'workflow',
+      request,
+      {
+        ...options,
+        parentGrants: () => new Set<string>(),
+        assertAdmitting: () => options.assertAdmitting?.(),
+      },
+      signal,
+      true,
+    );
+    return draftFromParsed(parsedDraft(draft), true, options, draft.catalogBindings);
+  }
   // The legacy `/create` describe path shares the private draft's admission: a recognized credential shape
   // never reaches the provider, and the selected route must have positive official-text proof.
   assertGenerationRequest(request, model, options);
@@ -554,6 +589,7 @@ export function renameDraft(
           },
       draft.generated,
       options,
+      draft.catalogBindings,
     );
   });
 }

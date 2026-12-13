@@ -23,6 +23,7 @@ const SRC = fileURLToPath(new URL('../', import.meta.url));
 /** Every file on a path that picks a model for a provider (the setup, the consent, the defaults, the checks). */
 const STARTER_PATHS = [
   'engine/providers.ts',
+  'engine/native-provider-metadata.ts',
   'onboarding/wizard.ts',
   'onboarding/setup-notes.ts',
   'home/provider-setup.ts',
@@ -74,8 +75,8 @@ describe('the one starter-model table', () => {
     ).toEqual({
       anthropic: 'claude-haiku-5-5',
       openai: 'gpt-5.4-mini',
-      gemini: 'gemini-2.5-flash',
-      deepseek: 'deepseek-v4-flash',
+      gemini: 'gemini-3.1-flash-lite',
+      deepseek: 'deepseek-flash',
     });
   });
 
@@ -99,7 +100,7 @@ describe('the one starter-model table', () => {
       });
   });
 
-  it.each(STARTER_PATHS.filter((path) => path !== 'engine/providers.ts'))(
+  it.each(STARTER_PATHS.filter((path) => path !== 'engine/native-provider-metadata.ts'))(
     '%s spells no model id: it reads the table',
     (path) => {
       const ids = new Set(catalogModelIds());
@@ -108,7 +109,7 @@ describe('the one starter-model table', () => {
   );
 
   it('the table itself is the one place the starter ids are written', () => {
-    const literals = stringLiterals('engine/providers.ts');
+    const literals = stringLiterals('engine/native-provider-metadata.ts');
     for (const id of KNOWN_PROVIDER_IDS)
       expect(literals.filter((text) => text === KNOWN_PROVIDERS[id].starterModel)).toHaveLength(1);
   });

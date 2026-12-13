@@ -83,6 +83,48 @@ describe('interactive resume after skipped credential setup', () => {
     return { store, record };
   }
 
+  it('checks the saved fallback before entering the credential setup path', async () => {
+    const { store, record } = await seed();
+    const previous = store.loadSession(record.id);
+    if (!previous?.agentSnapshot) throw new Error('Missing fixture');
+    store.updateSession({
+      ...previous,
+      agentSnapshot: {
+        ...previous.agentSnapshot,
+        fallback_chain: [{ provider: 'openai', model: 'gpt-4o', max_attempts: 1 }],
+      },
+      context: {
+        ...previous.context,
+        fallbackDestinations: [
+          { kind: 'native', provider: 'openai', endpointSha256: 'a'.repeat(64) },
+        ],
+      },
+    });
+    const setup = vi.fn(() => Promise.resolve({ status: 'cancelled' as const, changed: false }));
+    const providers: ProviderResolver = {
+      ...scriptedResolver([]),
+      endpointSha256: () => 'b'.repeat(64),
+    };
+    const drive: ChatDriver = async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      await ctx.processLine('/exit');
+      return { kind: ctx.stopReason() };
+    };
+    await chatResumeCommand(
+      { sessionId: record.id },
+      {
+        ...inert,
+        global,
+        io: { ...captureIo().io, stdoutIsTty: true, stdinIsTty: true },
+        drive,
+        resolveKeys: () => ({ providers, prepareInteractiveSetup: setup }),
+        openSessionStore: () => ({ store, db: client.db, close: () => {} }),
+      },
+    );
+    expect(setup).not.toHaveBeenCalled();
+  });
+
   it.each(['cancelled', 'deferred'] as const)(
     '%s opens the guarded saved session, refuses keyless sends and accepts a later key',
     async (status) => {

@@ -37,6 +37,35 @@ async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[
   return chunks;
 }
 
+it.each(['stream', 'generate'] as const)(
+  'rechecks abort on first %s before entering the SDK',
+  async (method) => {
+    let requests = 0;
+    const adapter = createAnthropicAdapter({
+      fetch: () => {
+        requests += 1;
+        return Promise.reject(new Error('Unexpected fetch'));
+      },
+    });
+    const controller = new AbortController();
+    const req = {
+      model: 'claude-haiku-5-5',
+      messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'offline' }] }],
+      signal: controller.signal,
+    };
+    if (method === 'generate') {
+      const task = adapter.generate(req, 'fixture');
+      controller.abort();
+      await expect(task).rejects.toMatchObject({ llmError: { kind: 'cancelled' } });
+    } else {
+      const task = collect(adapter.stream(req, 'fixture'));
+      controller.abort();
+      expect(await task).toMatchObject([{ type: 'error', error: { kind: 'cancelled' } }]);
+    }
+    expect(requests).toBe(0);
+  },
+);
+
 /** Capture the wire request body the adapter sends for a given message list (the ADR-0039 replay tests). */
 function captureBody(messages: LlmMessage[]): Promise<string> {
   let body = '{}';

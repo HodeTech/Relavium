@@ -59,7 +59,12 @@ describe('in-tree onboarding', () => {
           initialProvider: 'openai',
           io,
           store: createProviderStore(client.db, { uuid: () => 'id', now: () => 1 }),
-          keychain: { get: () => null, set, delete: () => false },
+          keychain: {
+            claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+            get: () => null,
+            set,
+            delete: () => false,
+          },
           // The key step names the origin the resolver pinned for the adapter (MVP-11 unit 6, G20), not a guess from the provider's name.
           resolver: {
             resolveProvider: () => undefined,
@@ -122,7 +127,12 @@ describe('in-tree onboarding', () => {
           workOwner: owner,
           io,
           store: createProviderStore(client.db, { uuid: () => 'id', now: () => 1 }),
-          keychain: { get: () => null, set, delete: () => false },
+          keychain: {
+            claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+            get: () => null,
+            set,
+            delete: () => false,
+          },
           resolver: { resolveProvider: () => undefined, keyFor: () => '' },
           validate: () => pending,
           writeDefaultModel,
@@ -178,7 +188,12 @@ describe('in-tree onboarding', () => {
           initialProvider: 'openai',
           io,
           store: createProviderStore(client.db, { uuid: () => 'id', now: () => 1 }),
-          keychain: { get: () => null, set, delete: () => false },
+          keychain: {
+            claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+            get: () => null,
+            set,
+            delete: () => false,
+          },
           resolver: { resolveProvider: () => undefined, keyFor: () => '' },
           validate: () =>
             Promise.resolve({ ok: true, reason: 'ok', detail: 'synthetic-secret-4829' }),
@@ -220,7 +235,12 @@ describe('in-tree onboarding', () => {
           initialProvider: 'openai',
           io,
           store: createProviderStore(client.db, { uuid: () => 'id', now: () => 1 }),
-          keychain: { get: () => null, set: () => {}, delete: () => false },
+          keychain: {
+            claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+            get: () => null,
+            set: () => {},
+            delete: () => false,
+          },
           resolver: { resolveProvider: () => undefined, keyFor: () => '' },
           validate: () => Promise.resolve({ ok: true, reason: 'ok', detail: 'ok' }),
           writeDefaultModel: async (_model, _provider, admit) => {

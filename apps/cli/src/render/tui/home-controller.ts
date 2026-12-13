@@ -11,7 +11,6 @@ import {
 import { isDeepStrictEqual } from 'node:util';
 
 import type { UserCommandOutcome } from '@relavium/core';
-import type { ModelCatalogEntry } from '@relavium/llm';
 import type { ReasoningEffort, RunStatus } from '@relavium/shared';
 
 import {
@@ -27,7 +26,7 @@ import {
 } from '../../commands/repl-commands.js';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
 import { directAuthoringRequest } from '../../authoring/direct-request.js';
-import type { RefreshReport } from '../../engine/model-refresh.js';
+import type { ModelCatalogPort } from '../../engine/model-catalog-port.js';
 import { providerDisplayName } from '../../engine/providers.js';
 import { saveDefaultModel } from '../../chat/default-model-save.js';
 import { createActivePoll, type ActivePoll } from '../../history/active-poll.js';
@@ -112,6 +111,7 @@ import type {
   RunHostSnapshot,
 } from '../../home/run-host.js';
 import { cardGatesOf, isMediaOnlyPark, type RunGates } from '../../home/run-gates.js';
+import { MEDIA_ACCOUNT_REVIEW } from '../../run-core/media-status.js';
 import type { RunNotices } from '../../home/run-notices.js';
 import type { InvocationWorkOwner } from '../../process/invocation-work-owner.js';
 import {
@@ -303,6 +303,8 @@ export interface HomeChatSession {
   readonly resumeAfterFailedClear?: () => void;
   /** Called once AFTER active publication; discarded builds must never consume disclosure evidence. */
   readonly onActivated?: (isActive: () => boolean) => void | Promise<void>;
+  /** Persist the prepared replacement only after the previous writer has drained. */
+  readonly startReseated?: (drain: () => Promise<boolean>) => Promise<boolean>;
   /** The chat view store the chat region projects (already subscribed to the live stream by `driveHome`). */
   readonly store: ChatStoreController;
   /** Handle one line (a slash command or a message) — the shared `createChatLineHandler` semantics. */
@@ -322,6 +324,10 @@ export interface HomeChatSession {
    * catalog's row of the model in force can name another provider when two list the same id). Absent ⇒ the popup reads the catalog's.
    */
   readonly provider?: string;
+  readonly modelDeployment?: ReseatTarget['deployment'];
+  readonly toolFreeReseat?: boolean | undefined;
+  readonly boundToolSupport?: boolean | undefined;
+  readonly connectionNeedsReapply?: boolean | undefined;
   /** Set the reasoning-effort tier (ADR-0066 §5) — the in-Home `/models` effort sub-step calls it on a SAME-model
    *  pick (a per-turn session override, NO reseat) + the `/effort` command. Absent ⇒ the effort sub-step is not
    *  offered. The current tier is read live from `store` (`ChatStoreSnapshot.reasoningEffort`), not tracked here. */
@@ -383,6 +389,7 @@ export type HomeMode = 'home' | 'loading' | 'chat';
 export interface HomeControllerState {
   readonly mode: HomeMode;
   readonly keyless: boolean;
+  readonly modelSetupRequired?: boolean | undefined;
   readonly nativeActionBusy: boolean;
   readonly snapshot: HomeSnapshot;
   readonly pendingMessage: string;
@@ -667,19 +674,30 @@ export interface HomeGateCardsPort {
  * the S5 background-refresh constraint requires). `writeDefault` persists the NEXT session's default (ADR-0063).
  */
 export interface HomeModelsPort {
-  /** The merged catalog (all providers) + the newest live-refresh stamp (the freshness badge). Sync read + merge. */
-  load: () => {
-    readonly entries: readonly ModelCatalogEntry[];
-    readonly refreshedAt: number | undefined;
-  };
+  /** The selected catalog scope and its newest live-refresh stamp. Sync read and merge. */
+  load: import('../../engine/model-catalog-port.js').ModelCatalogPort['load'];
   /** TTL-bounded background refresh (ADR-0064 §5c) — refreshes empty/stale providers; `undefined` when none were. */
-  refreshIfStale: () => Promise<RefreshReport | undefined>;
+  refreshIfStale: ModelCatalogPort['refreshIfStale'];
   /** User-initiated refresh (the popup's `Refresh the list` row), regardless of TTL. Provider faults are isolated; owned stop can reject. */
-  refresh: () => Promise<RefreshReport>;
+  refresh: ModelCatalogPort['refresh'];
   /** The current `[preferences].default_model` (the picker's `✓` marker), or `undefined` when none is set. */
   currentDefault: () => string | undefined;
   /** The provider the default is persisted with (`[chat].default_provider`), when one is set (the chat's `/models` judges "New chats" by it). */
   currentDefaultProvider?: (() => string | undefined) | undefined;
+  currentDefaultDeployment?: () => ReseatTarget['deployment'];
+  readDefaults?: (
+    cwd?: string,
+  ) => import('../../config/project-model-default.js').ModelScopeDefaults;
+  inspectPrice?: import('../../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
+  endpointKind?: ModelCatalogPort['endpointKind'];
+  captureConnection?: ModelCatalogPort['captureConnection'];
+  changePreference?: import('../../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
+  saveProjectDefault?: (
+    choice: ModelChoice,
+    expected: import('../../config/project-model-default.js').ModelScopeDefaults['project'],
+    cwd?: string,
+  ) => boolean;
+  useNext?: (choice: ModelChoice) => boolean;
   /** The current resolved default reasoning-effort tier (ADR-0066 §6) — the `✓`/opening highlight of the bare-Home
    *  effort sub-step; `undefined` ⇒ none set (the sub-list opens on a neutral middle tier). */
   currentEffort: () => ReasoningEffort | undefined;
@@ -693,6 +711,8 @@ export interface HomeModelsPort {
     provider: ReseatTarget['provider'],
     reasoningEffort?: ReasoningEffort,
     chatDirectory?: string,
+    deployment?: ReseatTarget['deployment'],
+    assertCurrent?: () => void,
   ) =>
     | void
     | { readonly durability: 'confirmed' | 'unconfirmed' }
@@ -891,6 +911,7 @@ export interface HomeControllerDeps {
    * for at most {@link HomeControllerDeps.exitGraceMs}. Absent ⇒ no run can exist and the Home leaves at once, as it always did.
    */
   readonly hostedRuns?: Pick<RunHost, 'snapshot' | 'cancel' | 'close'> & {
+    readonly canReadParkedMedia?: RunHost['canReadParkedMedia'];
     /** The host's notice ring ([ADR-0139] §3): the run view shows its newest rows. Absent ⇒ the view has none. */
     readonly notices?: Pick<RunNotices, 'snapshot'> | undefined;
   };
@@ -1024,10 +1045,16 @@ export interface HomeControllerDeps {
   readonly statusFacts?: HomeStatusReader | undefined;
   readonly providerSetup?: {
     readonly initialKeyless: boolean;
+    readonly initialModelSetupRequired?: boolean;
     /** Open the explicit provider setup. `note` is shown in the setup's own card, where a person who is looking at the setup can read it. */
-    readonly open: (options?: { readonly note?: string }) => Promise<void>;
+    readonly open: (options?: {
+      readonly note?: string;
+      readonly provider?: string;
+      readonly catalogUpdateRoute?: string;
+    }) => Promise<void>;
     /** Sample once when returning to Home after a chat, never during rendering. */
     readonly readKeyless?: () => boolean;
+    readonly readState?: () => { readonly keyless: boolean; readonly modelSetupRequired: boolean };
   };
 }
 
@@ -1045,7 +1072,11 @@ export interface HomeController {
   // unbound reference is sound (no `this`) — matching the chat store's read surface.
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => HomeControllerState;
-  readonly setProviderState: (keyless: boolean, notice?: string) => void;
+  readonly setProviderState: (
+    keyless: boolean,
+    notice?: string,
+    modelSetupRequired?: boolean,
+  ) => void;
   /** Dispatch one `useInput` event (the single raw-mode owner forwards every key here). */
   readonly handleKey: (input: string, key: HomeKeyEvent) => void;
   /** A key the host consumed before the controller (an open card takes every key): it still ends the armed interrupt state, so
@@ -1386,6 +1417,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let state: HomeControllerState = {
     mode: 'home',
     keyless: deps.providerSetup?.initialKeyless ?? false,
+    ...(deps.providerSetup?.initialModelSetupRequired === true ? { modelSetupRequired: true } : {}),
     nativeActionBusy: false,
     snapshot: deps.homeStore.read(),
     pendingMessage: '',
@@ -1551,6 +1583,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
   /** The landing is what the person is looking at: the bare Home, with no screen or card in front of it. */
   const landingInFront = (): boolean => state.mode === 'home' && state.screen === undefined;
+  const providerStatePatch = (): Partial<HomeControllerState> =>
+    deps.providerSetup?.readState?.() ?? {
+      keyless: deps.providerSetup?.readKeyless?.() ?? state.keyless,
+    };
+
   /**
    * The status line's facts read again, as a patch for the state change that goes with it: `{}` when they are what the Home already shows
    * (nothing repaints for them), `{ status }` when they differ (ADR-0146 §2). Called only at the points that can change what the next chat
@@ -2254,6 +2291,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return false;
     }
     const gates = cardGatesOf(run);
+    // Answering a gate resumes the same jobs. A mixed park needs the same account proof
+    // before offering a decision as a media-only park needs before asking for confirmation.
+    if (
+      gates.length > 0 &&
+      (run.pendingMediaJobNodeIds?.length ?? 0) > 0 &&
+      deps.hostedRuns?.canReadParkedMedia?.(runId) !== true
+    ) {
+      notParked(runId, MEDIA_ACCOUNT_REVIEW, back, from);
+      return false;
+    }
     if (gates.length === 0) {
       // A run parked on media jobs alone has nothing to decide, and something to continue: it is asked about, never opened as a card.
       if (isMediaOnlyPark(run)) askToContinueMedia(run.runId, back, from);
@@ -2439,44 +2486,51 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     exitGuardLock.sync(); // a card that no longer asks holds no key
   };
 
+  const recoveryQueues = new Map<
+    string,
+    ReturnType<HomeChatSession['store']['getSnapshot']>['queue']
+  >();
+  const returnFromChat = (): void => {
+    tearingDown = undefined;
+    cancelFired = false;
+    if (exiting) return;
+    // The draft a conversation resumed from the Home kept is the returned Home's prompt again (SE74); any other chat leaves it empty.
+    const input = keptDraft ?? emptyEditor();
+    keptDraft = undefined;
+    set({
+      session: undefined,
+      input,
+      notice: undefined,
+      pendingMessage: '',
+      snapshot: deps.homeStore.read(), // the just-finished chat now shows in the refreshed strip
+      ...parkedPatch(), // and a run it left parked, or one answered meanwhile, in the refreshed Attention rows
+      ...providerStatePatch(),
+      ...statusPatch(), // a `/models` or `/mode` default saved from the chat is what the returned Home's status line says
+      mode: 'home',
+      // a chat that ends returns to the landing, whichever page it was started from (MVP-11 unit 7)
+      homePage: 'start',
+      slide: undefined,
+      stripFocus: undefined,
+      palette: undefined, // a palette left open when /exit ran must not leak into the returned Home
+      search: undefined, // ditto a reverse-search submode
+      mention: undefined, // ditto an `@`-completion submode
+      shellBusy: false, // a `!`-command in flight when the chat ended must not leave the returned Home gated
+      submitBusy: false, // ditto a submit/compaction in flight — the returned Home must not be left gated
+      shellCommand: undefined,
+      attachments: [], // pending `@`/`!` attachments must not leak into the next chat
+    });
+  };
+
   const endChat = (ended: HomeChatSession): void => {
     if (tearingDown === ended) return; // already ending this session (the two-pending-promise race)
     tearingDown = ended;
     const td = ended.teardown();
     activeTeardown = td; // a concurrent signal awaits THIS graceful close rather than hard-killing the MCP child
-    // BOUND the return-to-Home: a hung MCP graceful close must not freeze the Home (mirrors the signal path). The
-    // teardown still completes in the background; only the UI return is bounded by the force-teardown deadline.
+    // The UI returns on a deadline even when session cleanup is still in flight.
     void boundTeardown(td)
       .finally(() => {
         if (activeTeardown === td) activeTeardown = undefined;
-        tearingDown = undefined;
-        cancelFired = false;
-        if (exiting) return; // an error/exit closed the db while we awaited teardown — do not read it
-        // The draft a conversation resumed from the Home kept is the returned Home's prompt again (SE74); any other chat leaves it empty.
-        const input = keptDraft ?? emptyEditor();
-        keptDraft = undefined;
-        set({
-          session: undefined,
-          input,
-          notice: undefined, // a stale notice (a build failure, a refusal) must not leak into the returned Home
-          pendingMessage: '',
-          snapshot: deps.homeStore.read(), // the just-finished chat now shows in the refreshed strip
-          ...parkedPatch(), // and a run it left parked, or one answered meanwhile, in the refreshed Attention rows
-          keyless: deps.providerSetup?.readKeyless?.() ?? state.keyless,
-          ...statusPatch(), // a `/models` or `/mode` default saved from the chat is what the returned Home's status line says
-          mode: 'home',
-          // a chat that ends returns to the landing, whichever page it was started from (MVP-11 unit 7)
-          homePage: 'start',
-          slide: undefined,
-          stripFocus: undefined,
-          palette: undefined, // a palette left open when /exit ran must not leak into the returned Home
-          search: undefined, // ditto a reverse-search submode
-          mention: undefined, // ditto an `@`-completion submode
-          shellBusy: false, // a `!`-command in flight when the chat ended must not leave the returned Home gated
-          submitBusy: false, // ditto a submit/compaction in flight — the returned Home must not be left gated
-          shellCommand: undefined,
-          attachments: [], // pending `@`/`!` attachments must not leak into the next chat
-        });
+        returnFromChat();
       })
       .catch(failHome); // Escaping snapshot/continuation faults belong to the actual Home lifetime.
   };
@@ -2563,10 +2617,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // session is torn down (bounded) and the reseated session — the SAME sessionId, resumed under the switched model
   // with the carried transcript + cost/turns — is swapped in, its transcript opening with the modelSwitchNotice.
   const reseatChat = (old: HomeChatSession, target: ReseatTarget): void => {
-    if (exiting) return;
+    if (!isCurrentChat(old) || buildInFlight !== undefined || tearingDown === old) return;
     const reseat = deps.reseatChat;
     if (reseat === undefined) return; // the chat's `/models` member is built only when a builder IS wired (defensive)
-    if (tearingDown === old) return; // already ending this session (mirror clearChat)
     old.store.updateQueue(pauseQueue);
     const oldId = old.sessionId;
     set({ submitBusy: true }); // re-gate input for the whole swap
@@ -2589,72 +2642,132 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           ? reseat(oldId, target, carriedTranscript)
           : reseat(oldId, target, carriedTranscript, context);
     buildInFlight = build;
-    void build.then(
-      (next) => {
-        if (buildInFlight === build) buildInFlight = undefined;
-        if (exiting) {
-          void next.teardown().catch(() => undefined); // exited mid-build ⇒ reap the just-built reseated session
-          return;
-        }
-        // A superseding swap already replaced `old` (a mid-build /clear or another reseat) ⇒ reap this superseded
-        // build rather than swapping it in and leaking its MCP child (mirrors clearChat's guard).
-        if (state.session !== old) {
-          void next.teardown().catch(() => undefined);
-          return;
-        }
-        // Tear the OLD session down (bounded, like clearChat) — its terminal marks the row 'ended'; the reseated
-        // session continues the SAME sessionId (its persister adopted the row at build time).
-        tearingDown = old;
-        const carried = carryPausedQueue(old.store, next.store);
-        // What the reviewer remembers of the conversation continues under the new model (ADR-0158 section 11).
-        next.store.adoptReviewer(old.store);
-        const td = old.teardown();
-        activeTeardown = td;
-        void boundTeardown(td)
-          .finally(() => {
-            if (activeTeardown === td) activeTeardown = undefined;
+    void build
+      .then(
+        async (next) => {
+          if (exiting) {
+            await next.teardown().catch(() => undefined);
+            return;
+          }
+          // A superseding swap already replaced `old` (a mid-build /clear or another reseat) ⇒ reap this superseded
+          // build rather than swapping it in and leaking its MCP child (mirrors clearChat's guard).
+          if (state.session !== old || tearingDown === old) {
+            await next.teardown().catch(() => undefined);
+            return;
+          }
+          if (target.connectionCurrent?.() === false) {
+            await next.teardown().catch(() => undefined);
+            if (!exiting && state.session === old) {
+              (deps.announce ?? old.settings?.announce)?.(MODEL_SWITCH_FAILED);
+              set({ submitBusy: false });
+            }
+            return;
+          }
+          const carried = carryPausedQueue(old.store, next.store);
+          next.store.adoptReviewer(old.store);
+          const retire = (): Promise<void> => {
+            tearingDown = old;
+            const pending = old.teardown();
+            activeTeardown = pending;
+            return pending;
+          };
+          if (next.startReseated === undefined) {
+            const pending = retire();
+            void boundTeardown(pending)
+              .finally(() => {
+                if (activeTeardown === pending) activeTeardown = undefined;
+                if (tearingDown === old) tearingDown = undefined;
+              })
+              .catch(() => undefined);
+          } else {
+            let retired = false;
+            const ready = await next
+              .startReseated(async () => {
+                const pending = retire();
+                const clearTeardown = (): void => {
+                  if (activeTeardown === pending) activeTeardown = undefined;
+                };
+                await boundTeardown(
+                  pending.then(() => {
+                    retired = true;
+                    clearTeardown();
+                  }, clearTeardown),
+                );
+                return (
+                  retired &&
+                  !exiting &&
+                  state.session === old &&
+                  target.connectionCurrent?.() !== false
+                );
+              })
+              .catch(() => false);
+            if (!ready || exiting || state.session !== old) {
+              const pendingQueue = next.store.getSnapshot().queue;
+              void next.teardown().catch(() => undefined);
+              if (!exiting && state.session === old) {
+                if (tearingDown === old) {
+                  if (carried > 0) recoveryQueues.set(oldId, pendingQueue);
+                  returnFromChat();
+                  deps.announce?.(
+                    'The model could not be switched. Resume this conversation from Home.',
+                  );
+                } else {
+                  (deps.announce ?? old.settings?.announce)?.(MODEL_SWITCH_FAILED);
+                  set({ submitBusy: false });
+                }
+              }
+              return;
+            }
             tearingDown = undefined;
-          })
-          .catch(() => undefined);
-        cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
-        next.store.notice(
-          withGlyphForm(deps.plainGlyphs === true, () =>
-            modelSwitchNotice(old.store.getSnapshot().state.model ?? '(unknown)', target.modelId),
-          ),
-          'modelSwitch', // the sentence leads with the host's own `⇄`
-        );
-        if (carried > 0)
+          }
+          if (buildInFlight === build) buildInFlight = undefined;
+          cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
           next.store.notice(
-            `${carried} queued messages kept and paused · when sent: ${target.provider} / ${target.modelId}`,
+            withGlyphForm(deps.plainGlyphs === true, () =>
+              modelSwitchNotice(
+                old.store.getSnapshot().state.model ?? '(unknown)',
+                target.modelId,
+                target.reapplyConnection,
+              ),
+            ),
+            'modelSwitch', // the sentence leads with the host's own `⇄`
           );
-        set({
-          session: next,
-          mode: 'chat', // STAY in chat — the model switched underneath, the conversation continues
-          input: emptyEditor(),
-          notice: undefined,
-          pendingMessage: '',
-          palette: undefined,
-          search: undefined,
-          mention: undefined,
-          shellBusy: false,
-          submitBusy: true, // keep input gated until disclosure rendering is acknowledged
-          shellCommand: undefined,
-          attachments: [], // pending `@`/`!` attachments must not leak into the reseated conversation
-        });
-        activateSession(next, () => set({ submitBusy: false }));
-      },
-      () => {
+          if (carried > 0)
+            next.store.notice(
+              `${carried} queued messages kept and paused · when sent: ${target.provider} / ${target.modelId}`,
+            );
+          set({
+            session: next,
+            mode: 'chat', // STAY in chat — the model switched underneath, the conversation continues
+            input: emptyEditor(),
+            notice: undefined,
+            pendingMessage: '',
+            palette: undefined,
+            search: undefined,
+            mention: undefined,
+            shellBusy: false,
+            submitBusy: true, // keep input gated until disclosure rendering is acknowledged
+            shellCommand: undefined,
+            attachments: [], // pending `@`/`!` attachments must not leak into the reseated conversation
+          });
+          activateSession(next, () => set({ submitBusy: false }));
+        },
+        () => {
+          if (buildInFlight === build) buildInFlight = undefined;
+          if (exiting) return;
+          // The reseat build FAILED — keep the OLD session live + resumable (do NOT tear it down); say so in a fully STATIC, secret-free
+          // sentence (no model id interpolated) on the Home's channel, never the transcript (ADR-0148 §6), and un-gate it so the user can keep
+          // going or /exit.
+          if (state.session === old) {
+            (deps.announce ?? old.settings?.announce)?.(MODEL_SWITCH_FAILED);
+            set({ submitBusy: false });
+          }
+        },
+      )
+      .finally(() => {
         if (buildInFlight === build) buildInFlight = undefined;
-        if (exiting) return;
-        // The reseat build FAILED — keep the OLD session live + resumable (do NOT tear it down); say so in a fully STATIC, secret-free
-        // sentence (no model id interpolated) on the Home's channel, never the transcript (ADR-0148 §6), and un-gate it so the user can keep
-        // going or /exit.
-        if (state.session === old) {
-          (deps.announce ?? old.settings?.announce)?.(MODEL_SWITCH_FAILED);
-          set({ submitBusy: false });
-        }
-      },
-    );
+      })
+      .catch(failHome);
   };
 
   // Drive one chat turn; on success end the chat if `/exit`/`/cancel` ran, on an escaping error tear the session
@@ -2816,19 +2929,37 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * transcript (ADR-0148 §6): a setup this session cannot open, and the reason a key-shaped draft was not kept, are each ONE notification.
    */
   const openProviderSetup = (options?: {
-    readonly patch: Partial<HomeControllerState>;
+    readonly patch?: Partial<HomeControllerState>;
     readonly announce?: string;
+    readonly provider?: string;
+    readonly catalogUpdateRoute?: string;
+    readonly after?: () => void;
   }): void => {
     const port = deps.providerSetup;
     if (port === undefined) {
       // Whatever the caller had to change in the same breath (a draft that is a key is cleared) is still changed: nothing is kept for a
       // setup that will not open. Its own reason, which says where to paste the key, would be false here, so the notification is this one.
-      if (options !== undefined) set(options.patch);
+      if (options?.patch !== undefined) set(options.patch);
       deps.announce?.('Provider setup is unavailable in this session.');
       return;
     }
     const opening = !state.nativeActionBusy;
-    openNativeAction(() => port.open(), 'Provider setup', options?.patch);
+    openNativeAction(
+      () =>
+        port.open(
+          options?.provider === undefined
+            ? undefined
+            : {
+                provider: options.provider,
+                ...(options.catalogUpdateRoute !== undefined
+                  ? { catalogUpdateRoute: options.catalogUpdateRoute }
+                  : {}),
+              },
+        ),
+      'Provider setup',
+      options?.patch,
+      options?.after,
+    );
     // The reason a key-shaped draft was cleared is said only when the setup opened: a refused open says its refusal, and only that.
     if (options?.announce !== undefined && opening && state.nativeActionBusy)
       deps.announce?.(options.announce);
@@ -3267,13 +3398,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const openResume = (selectedId?: string, leaving?: Partial<HomeControllerState>): void => {
     const resume = deps.resumeChat;
-    if (resume === undefined || (selectedId === undefined && deps.pickSession === undefined)) {
+    const recoverable =
+      state.session === undefined && state.snapshot.recentSessions.length === 0
+        ? recoveryQueues.keys().next().value
+        : undefined;
+    const requested = selectedId ?? recoverable;
+    if (resume === undefined || (requested === undefined && deps.pickSession === undefined)) {
       deps.announce?.(RESUME_UNAVAILABLE);
       return;
     }
     const operation = async (): Promise<void> => {
       const old = state.session;
-      const outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, selectedId));
+      const outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, requested));
       if (outcome === undefined) return;
       if ('adopt' in outcome) await adoptResumed(old, outcome.adopt);
       else if (!exiting) deps.announce?.(outcome.say);
@@ -3375,6 +3511,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       submitBusy: true,
     });
     if (discarded > 0) result.store.notice(discardedQueueNotice(discarded));
+    const resumedId = result.sessionId;
+    if (resumedId !== undefined) {
+      const pending = recoveryQueues.get(resumedId);
+      if (pending !== undefined) {
+        result.store.updateQueue(() => pending);
+        recoveryQueues.delete(resumedId);
+        result.store.notice('Queued messages restored and paused.');
+      }
+    }
     activateSession(result, () => set({ submitBusy: false }));
   };
 
@@ -3558,6 +3703,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       });
     } else if (name === 'settings' && withArguments) {
       set({ notice: 'Choose a Settings section from /settings.' });
+    } else if (name === 'mcp' && withArguments) {
+      set({ notice: '/mcp accepts no arguments.' });
     } else if (withArguments) {
       set({ notice: `${word} accepts no arguments here. Start a chat to use them.` });
     } else if (!openLandingSetting(word)) {
@@ -3759,6 +3906,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     return true;
   };
 
+  const reviewConnectedModels = (): void => {
+    if (!openLandingSetting('/models'))
+      set({ notice: 'No chat model is ready. Open /models to review availability.' });
+  };
+
   const submit = (): void => {
     if (exiting) return;
     const trimmed = state.input.text.trim();
@@ -3766,6 +3918,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ input: emptyEditor() });
       if (openRunView()) return; // the strip's run row: `Enter` brings back the view of the run that is executing
       if (state.keyless) openProviderSetup();
+      else if (state.modelSetupRequired === true) reviewConnectedModels();
       else deps.announce?.(EMPTY_PROMPT_ENTER_NOTICE); // nothing to open: say how to start, never nothing (ADR-0146 §1)
       return;
     }
@@ -3785,6 +3938,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (looksLikeProviderKey(draft)) {
       dropLandingAttachments();
       set({ input: emptyEditor(), notice: KEY_SHAPED_SEND_NOTICE });
+      return;
+    }
+    if (state.modelSetupRequired === true) {
+      reviewConnectedModels();
       return;
     }
     startChatWith(trimmed, draft, startSkill);
@@ -3949,6 +4106,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const saveNextSessionDefault = async (
     choice: ModelChoice,
+    assertCurrent?: () => void,
     chatDirectory?: string,
   ): Promise<DefaultModelSaveResult> => {
     const port = deps.models;
@@ -3967,19 +4125,38 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!present({ submitBusy: true })) return { kind: 'refused', reason: 'closing' };
     const result = await saveDefaultModel(
       {
-        write:
-          chatDirectory === undefined
-            ? port.writeDefault
-            : (model, provider, effort) =>
-                port.writeDefault(model, provider, effort, chatDirectory),
+        write: (model, provider, effort, deployment) => {
+          if (assertCurrent !== undefined)
+            return port.writeDefault(
+              model,
+              provider,
+              effort,
+              chatDirectory,
+              deployment,
+              assertCurrent,
+            );
+          if (deployment !== undefined)
+            return port.writeDefault(model, provider, effort, chatDirectory, deployment);
+          return chatDirectory === undefined
+            ? port.writeDefault(model, provider, effort)
+            : port.writeDefault(model, provider, effort, chatDirectory);
+        },
         readEffective: port.currentDefault,
+        ...(port.currentDefaultProvider === undefined
+          ? {}
+          : { readEffectiveProvider: port.currentDefaultProvider }),
+        readEffectiveEffort: port.currentEffort,
+        ...(port.currentDefaultDeployment === undefined
+          ? {}
+          : { readEffectiveDeployment: port.currentDefaultDeployment }),
         closing: () => exiting,
         failure: (cause) => deps.workOwner?.failure(cause),
       },
       choice,
     );
     // What the next chat uses may have just changed (the model and its provider, the effort tier): the status line is read again, on the bare Home only.
-    if (!exiting) present({ submitBusy: false, ...(state.mode === 'home' ? statusPatch() : {}) });
+    if (!exiting)
+      present({ submitBusy: false, ...(state.mode === 'home' ? nextModelStatusPatch() : {}) });
     return result;
   };
 
@@ -4012,18 +4189,45 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
   };
 
+  const nextModelStatusPatch = (): Partial<HomeControllerState> => ({
+    ...statusPatch(),
+    ...providerStatePatch(),
+  });
+
   /** The catalog half of a `/models` member: the Home's one catalog port (the chats the Home hosts read the same catalog). */
   const catalogOf = (
     port: HomeModelsPort,
   ): Pick<
     ModelsSettingsPort,
-    'load' | 'refreshIfStale' | 'refresh' | 'providerName' | 'notesForNewChats'
+    | 'load'
+    | 'refreshIfStale'
+    | 'refresh'
+    | 'providerName'
+    | 'notesForNewChats'
+    | 'changePreference'
+    | 'inspectPrice'
+    | 'endpointKind'
+    | 'captureConnection'
+    | 'useNext'
   > => ({
     load: port.load,
     refreshIfStale: port.refreshIfStale,
     refresh: port.refresh,
     providerName: providerDisplayName,
+    endpointKind: port.endpointKind,
+    captureConnection: port.captureConnection,
     notesForNewChats: port.notesForNewChats,
+    ...(port.inspectPrice === undefined ? {} : { inspectPrice: port.inspectPrice }),
+    ...(port.changePreference === undefined ? {} : { changePreference: port.changePreference }),
+    ...(port.useNext === undefined
+      ? {}
+      : {
+          useNext: (choice: ModelChoice) => {
+            if (exiting || port.useNext?.(choice) !== true) return false;
+            if (state.mode === 'home') set(nextModelStatusPatch());
+            return true;
+          },
+        }),
   });
 
   /**
@@ -4032,6 +4236,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const homeSettings = (): SettingsPort | undefined => {
     const port = deps.models;
+    const readDefaults = port?.readDefaults;
     const announce = deps.announce;
     if (announce === undefined) return undefined;
     const startupMode = deps.startupMode;
@@ -4053,13 +4258,56 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             models: {
               scope: 'home',
               ...catalogOf(port),
+              ...(readDefaults === undefined
+                ? {}
+                : {
+                    readDefaults: () => {
+                      const defaults = readDefaults();
+                      return defaults.effective.current !== undefined
+                        ? defaults
+                        : {
+                            ...defaults,
+                            effective: {
+                              ...defaults.effective,
+                              current: state.status?.model,
+                              provider: state.status?.provider,
+                            },
+                          };
+                    },
+                  }),
+              ...(deps.providerSetup === undefined
+                ? {}
+                : {
+                    repairConnection: (provider, after, catalogUpdateRoute) =>
+                      openProviderSetup({
+                        provider,
+                        ...(after === undefined ? {} : { after }),
+                        ...(catalogUpdateRoute !== undefined ? { catalogUpdateRoute } : {}),
+                      }),
+                  }),
               current: () => port.currentDefault() ?? state.status?.model,
               currentProvider: () =>
                 port.currentDefault() === undefined
                   ? state.status?.provider
                   : port.currentDefaultProvider?.(),
               currentEffort: port.currentEffort,
+              ...(port.currentDefaultDeployment === undefined
+                ? {}
+                : {
+                    currentDeployment: port.currentDefaultDeployment,
+                    defaultDeployment: port.currentDefaultDeployment,
+                  }),
               saveDefault: saveNextSessionDefault,
+              ...(port.saveProjectDefault === undefined
+                ? {}
+                : {
+                    saveProjectDefault: (choice, expected) => {
+                      if (exiting || port.saveProjectDefault?.(choice, expected) !== true)
+                        return false;
+                      set(nextModelStatusPatch());
+                      return true;
+                    },
+                  }),
             },
           }),
       ...(startupMode === undefined
@@ -4097,6 +4345,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const settings = active.settings;
     if (settings === undefined) return undefined;
     const port = deps.models;
+    const readDefaults = port?.readDefaults;
     if (port === undefined || deps.reseatChat === undefined || active.onSetEffort === undefined)
       return settings.models === undefined ? settings : { ...settings, models: undefined };
     return {
@@ -4104,18 +4353,36 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       models: {
         scope: 'chat',
         ...catalogOf(port),
+        ...(readDefaults === undefined
+          ? {}
+          : { readDefaults: () => readDefaults(settings.operator?.cwd) }),
         current: () => active.store.getSnapshot().state.model,
         currentProvider: () => active.provider,
+        currentDeployment: () => active.modelDeployment,
+        toolFreeReseat: active.toolFreeReseat,
+        boundToolSupport: active.boundToolSupport,
+        connectionNeedsReapply: active.connectionNeedsReapply,
         notesForThisChat: () => active.reports?.notes?.notes.modelContextEnabled === true,
         defaultModel: port.currentDefault,
         defaultProvider: port.currentDefaultProvider,
+        ...(port.currentDefaultDeployment === undefined
+          ? {}
+          : { defaultDeployment: port.currentDefaultDeployment }),
         defaultEffort: port.currentEffort,
         currentEffort: () => active.store.getSnapshot().reasoningEffort,
         setEffort: active.onSetEffort,
         switchModel: (choice) => {
           reseatChat(active, choice);
         },
-        saveDefault: (choice) => saveNextSessionDefault(choice, settings.operator?.cwd),
+        saveDefault: (choice, assertCurrent) =>
+          saveNextSessionDefault(choice, assertCurrent, settings.operator?.cwd),
+        ...(port.saveProjectDefault === undefined
+          ? {}
+          : {
+              saveProjectDefault: (choice, expected) =>
+                !exiting &&
+                port.saveProjectDefault?.(choice, expected, settings.operator?.cwd) === true,
+            }),
       },
     };
   };
@@ -4227,7 +4494,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       {
         hasSession: false,
         hasKey: !state.keyless,
-        hasSavedSessions: state.snapshot.recentSessions.length > 0,
+        hasSavedSessions: state.snapshot.recentSessions.length > 0 || recoveryQueues.size > 0,
         turnRunning: false,
       },
       homePaletteSkills,
@@ -5580,12 +5847,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     getSnapshot() {
       return state;
     },
-    setProviderState(keyless, notice) {
+    setProviderState(keyless, notice, modelSetupRequired) {
       // The provider setup tells only whether a key exists now (what it did is its Done step or one notification, ADR-0148 §6); a host's other
       // notice (`noteEffectAttention`) still lands in the Home's notice area. Nothing is written into a conversation's transcript.
       if (!exiting)
         set({
           keyless,
+          ...(modelSetupRequired === undefined ? {} : { modelSetupRequired }),
           ...(notice === undefined ? {} : { notice }),
           ...(state.mode === 'home' ? statusPatch() : {}),
         });

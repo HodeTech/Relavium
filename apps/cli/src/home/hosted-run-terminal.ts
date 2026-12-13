@@ -37,6 +37,8 @@ export interface HostedRunTerminalInput {
   readonly runId: string;
   /** What `driveRun` returned; `undefined` is a stream that ended with no terminal and no pause. */
   readonly outcome: RunOutcome | undefined;
+  /** The drive detached with media work requiring review. */
+  readonly mediaHold?: boolean;
   /** `handle.durability()`, read after the departure. */
   readonly durability: RunDurability;
   /** `handle.terminalError()`, read after the departure. Read for its one safety code, never shown. */
@@ -151,6 +153,15 @@ export function describeHostedRunTerminal(input: HostedRunTerminalInput): Hosted
     case EXIT_CODES.runOwnedElsewhere:
       return takenOverTerminal(input.runId);
     case EXIT_CODES.gatePaused:
+      if (input.mediaHold === true)
+        return card(
+          'paused',
+          undefined,
+          `Run ${id} is paused for media review.`,
+          sameRemedy(
+            'Check the job and usage in the original provider account before starting another run.',
+          ),
+        );
       return card(
         'paused',
         undefined,

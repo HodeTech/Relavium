@@ -899,13 +899,16 @@ describe('createSessionPersister', () => {
       expect(after?.agentSnapshot?.model).toBe(built.agent.model);
     });
 
-    it('does not stop a resume when that write fails: the first completed turn rewrites the row', async () => {
+    it('refuses adoption if the new binding could not be published', async () => {
       const { built, persister } = await setup(scriptedResolver([textTurn('hi')]), 5, 'adopt');
       store.createSession(stored(built, 'a-model-the-person-left'));
       vi.spyOn(store, 'updateSession').mockImplementation(() => {
         throw new Error('SQLITE_BUSY');
       });
-      expect(() => persister.start()).not.toThrow();
+      expect(() => persister.start()).toThrow('SQLITE_BUSY');
+      expect(store.loadSession(built.sessionId)?.agentSnapshot?.model).toBe(
+        'a-model-the-person-left',
+      );
       persister.close();
     });
   });

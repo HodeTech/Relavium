@@ -46,9 +46,12 @@ import type {
 import {
   CostTracker,
   FallbackChain,
+  ModelInteraction,
   LlmProviderError,
   estimateRequestTokens,
+  makeLlmError,
   ownLlmRequest,
+  scopedChargeUncertainty,
   selectOwnedRequest,
   withOwnedRequestSignal,
   withoutOwnedRequestTools,
@@ -82,9 +85,11 @@ import {
   CHAT_LIMITS,
   looksLikeContextOverflow,
   RelaviumError,
+  SCOPED_REFUSAL_NOTICE,
   SessionToolHistoryEntrySchema,
   TOOL_ACTIVITY_UNKNOWN_TOOL_ID,
   tighterTurnLimit,
+  utf8ByteLength,
 } from '@relavium/shared';
 
 import { ADMISSION_CEILINGS } from '../limits.js';
@@ -256,6 +261,7 @@ export type PreEgressHook = (
 export type ChainCapabilities = Pick<
   FallbackChainOptions,
   | 'keyFor'
+  | 'credentialLifetime'
   | 'sleep'
   | 'now'
   | 'onAuthError'
@@ -265,8 +271,9 @@ export type ChainCapabilities = Pick<
   | 'attemptTimeoutMs'
 >;
 
-/** Everything one agent turn needs — no run/session correlation key, no `NodeExecContext`. */
+/** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
   /**
    * Authored system text ONLY — and since [ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md)
    * the type says so rather than this comment.
@@ -280,6 +287,9 @@ export interface AgentTurnParams {
   readonly messages: readonly LlmMessage[];
   /** LLM-visible tool defs for the request (already normalized + narrowed to the node's grant). */
   readonly tools?: readonly LlmToolDef[];
+  /** Recheck host-owned visibility for provider requests made after the first tool round. */
+  readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
+  readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /** The ordered fallback plan (primary + fallbacks), providers already resolved to instances. */
   readonly planEntries: readonly FallbackPlanEntry[];
   /** The host-supplied chain capabilities; the core adds its own `costTracker` + `onAttempt`. */
@@ -291,8 +301,8 @@ export interface AgentTurnParams {
   /** Per-turn generation knobs (node-over-agent precedence is resolved by the caller). */
   readonly temperature?: number;
   readonly maxTokens?: number;
-  /** Preserve provider content parts for a tool-free, terminal auxiliary response. */
-  readonly singleResponse?: true;
+  /** A terminal auxiliary response. The catalog drafting arm captures one bounded text stream. */
+  readonly singleResponse?: true | { readonly assertCurrent: () => void };
   /** Same frozen uncapped fallback supplied to context measurement and the governor. */
   readonly maxTokensEstimate?: number;
   /** Exact request returned by prepareAgentTurnRequest, reused with only the live signal overlaid. */
@@ -302,8 +312,9 @@ export interface AgentTurnParams {
   /** Measured candidate plans for the first constructed request, never a vendor option. */
   readonly preparedOutputCaps?: readonly PreparedOutputCapPlan[];
   /** Normalized reasoning-effort tier (ADR-0066) — passed onto every chain attempt's `LlmRequest.reasoningEffort`;
-   *  each adapter maps it to the provider's native control. Gated to a reasoning-capable primary model by the caller. */
+   *  each attempt gates its own model before transport. */
   readonly reasoningEffort?: ReasoningEffort;
+  readonly withholdPrimaryEffort?: boolean;
   /** Only the default, priced five-minute lifetime is available to engine turns. */
   readonly cache?: { readonly enabled: true };
   /** Content-free observation of the actual, selected provider request. */
@@ -454,6 +465,18 @@ export class AgentTurnError extends RelaviumError {
  *  Exported so the generative `generateMedia` dispatch (1.AG Section C, agent-runner) maps its provider
  *  errors through the SAME taxonomy as the chat path — one classification, never a second vocabulary. */
 export function codeForLlmError(error: LlmError): ErrorCode {
+  const refusal = scopedChargeUncertainty(error)?.refusalStatus;
+  if (refusal === 401 || refusal === 403) return 'provider_auth';
+  if (refusal === 404) return 'provider_unavailable';
+  if (
+    refusal === 402 ||
+    error.status === 402 ||
+    error.status === 429 ||
+    error.code === 'quota_exhausted'
+  )
+    return 'provider_rate_limit';
+  if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid')
+    return 'provider_unavailable';
   switch (error.kind) {
     case 'auth':
       return 'provider_auth';
@@ -675,7 +698,7 @@ function buildRequest(
       : { preparedOutputCaps: params.preparedOutputCaps }),
     // ADR-0066: the normalized reasoning-effort tier onto every attempt's request (the adapter maps it natively).
     ...(params.reasoningEffort === undefined ? {} : { reasoningEffort: params.reasoningEffort }),
-    ...(params.singleResponse === true ? { exactOneShot: true } : {}),
+    ...(params.singleResponse === undefined ? {} : { exactOneShot: true }),
     ...(params.cache?.enabled === true ? { cache: { enabled: true } } : {}),
     // Lower the node's requested non-text output onto the request (1.AF/D15) so the FallbackChain
     // per-attempt capability pre-skip (requestSupportReason → outputCombinationReason) can skip a model
@@ -754,7 +777,12 @@ function ownRoundRequest(
     const attemptable = entries.filter(
       (entry) =>
         (inline || entry.provider.supports.streaming) &&
-        ownedRequestSupportReason(owned, requestCandidate(entry), entry.provider.supports) === null,
+        ownedRequestSupportReason(
+          owned,
+          requestCandidate(entry),
+          entry.provider.supports,
+          entry.provider.officialProtocol,
+        ) === null,
     );
     const first = attemptable[0];
     if (entries.length === 0)
@@ -800,25 +828,7 @@ async function streamOneTurn(
   const acc = newAccumulator();
   let stopReason: StopReason = 'stop';
   for await (const chunk of chain.stream(request)) {
-    // An error alone may be a local pre-egress refusal. Every other actual provider chunk proves
-    // engagement before a host readiness/sink fault can prevent the chain's AttemptRecord.
-    if (chunk.type !== 'error') {
-      usage.engaged = true;
-      usage.contentReceived = true;
-    }
-    if (
-      chunk.type === 'stop' &&
-      chunk.usage.kind === 'complete' &&
-      Number.isSafeInteger(chunk.usage.usage.inputTokens) &&
-      chunk.usage.usage.inputTokens >= 0 &&
-      Number.isSafeInteger(chunk.usage.usage.outputTokens) &&
-      chunk.usage.usage.outputTokens >= 0
-    ) {
-      usage.observedStopUsage = {
-        input: chunk.usage.usage.inputTokens,
-        output: chunk.usage.usage.outputTokens,
-      };
-    }
+    observeStreamChunk(chunk, usage);
     // **ADR-0036's producer-await, at the only place a streaming turn can honour it (`CR-30`).**
     // `foldChunk` emits `agent:token` / `agent:reasoning` per chunk through a synchronous `emit`, so
     // without this the buffer grows for as long as the model talks and the "bounded per consumer" the ADR
@@ -835,7 +845,147 @@ async function streamOneTurn(
     }
     if (chunk.type === 'stop') stopReason = chunk.stopReason;
   }
-  return { content: accumulatorToContent(acc), stopReason };
+  return { content: chain.orderedAssistantParts(accumulatorToContent(acc)), stopReason };
+}
+
+function observeStreamChunk(chunk: StreamChunk, usage: TurnUsageAccumulator): void {
+  // An error alone may be a local pre-egress refusal. Every other actual provider chunk proves
+  // engagement before a host readiness/sink fault can prevent the chain's AttemptRecord.
+  if (chunk.type !== 'error') {
+    usage.engaged = true;
+    usage.contentReceived = true;
+  }
+  if (
+    chunk.type === 'stop' &&
+    chunk.usage.kind === 'complete' &&
+    Number.isSafeInteger(chunk.usage.usage.inputTokens) &&
+    chunk.usage.usage.inputTokens >= 0 &&
+    Number.isSafeInteger(chunk.usage.usage.outputTokens) &&
+    chunk.usage.usage.outputTokens >= 0
+  ) {
+    usage.observedStopUsage = {
+      input: chunk.usage.usage.inputTokens,
+      output: chunk.usage.usage.outputTokens,
+    };
+  }
+}
+
+const MAX_CATALOG_DRAFT_CHARS = 48_000;
+const MAX_CATALOG_DRAFT_BYTES = 192_000;
+const CATALOG_DRAFT_CHANGED_CODE = 'catalog_draft_connection_changed';
+export const CATALOG_DRAFT_CHANGED =
+  'The provider connection changed before sending the draft request. Review it in Providers or Models.';
+
+export type CatalogDraftFailureReason =
+  | 'connection_changed'
+  | 'credential'
+  | 'quota'
+  | 'model_unavailable'
+  | 'outcome_unknown'
+  | 'response_too_large'
+  | 'unknown';
+
+export class CatalogDraftError extends AgentTurnError {
+  constructor(
+    code: ErrorCode,
+    message: string,
+    readonly reason: CatalogDraftFailureReason,
+    readonly chargeUnconfirmed = false,
+  ) {
+    super(code, message, false);
+  }
+}
+
+function catalogDraftRouteError(error: LlmError): CatalogDraftError {
+  const code = codeForLlmError(error);
+  const uncertainty = scopedChargeUncertainty(error);
+  const chargeUnconfirmed = uncertainty !== undefined;
+  const status = uncertainty?.refusalStatus ?? error.status;
+  if (error.code === CATALOG_DRAFT_CHANGED_CODE)
+    return new CatalogDraftError(code, CATALOG_DRAFT_CHANGED, 'connection_changed');
+  if (
+    error.code === 'outcome_unknown' ||
+    (error.code === 'route_spend_uncertain' && uncertainty?.refusalStatus === undefined)
+  )
+    return new CatalogDraftError(
+      code,
+      'The provider did not confirm the draft request outcome. Review the connection in Providers.',
+      'outcome_unknown',
+      chargeUnconfirmed,
+    );
+  if (status === 402 || code === 'provider_rate_limit')
+    return new CatalogDraftError(
+      code,
+      'The provider reported an account or request limit. Review the account in Providers.',
+      'quota',
+      chargeUnconfirmed,
+    );
+  if (status === 401 || status === 403 || code === 'provider_auth')
+    return new CatalogDraftError(
+      code,
+      'The provider refused the credential or its access. Review the connection in Providers.',
+      'credential',
+      chargeUnconfirmed,
+    );
+  if (status === 404 || error.code === 'model_unavailable')
+    return new CatalogDraftError(
+      code,
+      'The provider refused the selected model. Select an available model in Models.',
+      'model_unavailable',
+      chargeUnconfirmed,
+    );
+  return new CatalogDraftError(
+    code,
+    'The provider could not complete the draft request. Review the connection or select another text model.',
+    'unknown',
+  );
+}
+
+/** ADR-0209 captures only candidate text and lets iterator return cancel and settle an interrupted attempt. */
+async function streamCatalogDraft(
+  chain: FallbackChain,
+  request: LlmRequest,
+  params: AgentTurnParams,
+  usage: TurnUsageAccumulator,
+  getModel: () => string,
+): Promise<{ content: ContentPart[]; stopReason: StopReason }> {
+  let text = '';
+  let chars = 0;
+  let bytes = 0;
+  let stopReason: StopReason = 'stop';
+  for await (const chunk of chain.stream(request)) {
+    observeStreamChunk(chunk, usage);
+    throwIfAborted(params.signal);
+    switch (chunk.type) {
+      case 'error':
+        return throwMappedChainError(chunk.error, false, usage, params, getModel(), request);
+      case 'stop':
+        stopReason = chunk.stopReason;
+        break;
+      case 'text_delta':
+      case 'reasoning_delta':
+        chars += chunk.text.length;
+        if (chars <= MAX_CATALOG_DRAFT_CHARS) bytes += utf8ByteLength(chunk.text);
+        if (chars > MAX_CATALOG_DRAFT_CHARS || bytes > MAX_CATALOG_DRAFT_BYTES)
+          throw new CatalogDraftError(
+            'validation',
+            'The draft response was too large. Ask for a smaller draft.',
+            'response_too_large',
+          );
+        if (chunk.type === 'text_delta') text += chunk.text;
+        break;
+      case 'reasoning_start':
+      case 'reasoning_end':
+        break;
+      default:
+        throw new CatalogDraftError(
+          'provider_unavailable',
+          'The provider returned non-text output for a tool-free draft request. Choose a text model in Models.',
+          'model_unavailable',
+        );
+    }
+  }
+  return { content: text === '' ? [] : [{ type: 'text', text }], stopReason };
 }
 
 /**
@@ -912,6 +1062,8 @@ function throwMappedChainError(
   }
   if (mapped?.kind === 'original') throw cause;
   if (mapped?.kind === 'budget') throw new AgentTurnError('budget_exceeded', mapped.message, false);
+  if (params.singleResponse !== undefined && params.singleResponse !== true)
+    throw catalogDraftRouteError(error);
   if (error.kind === 'context_overflow') {
     const attempted = usage.overflowAttempt;
     // Diagnosis alone is not provider evidence: admission may rethrow a genuine older wrapper.
@@ -943,7 +1095,28 @@ function throwMappedChainError(
       content.some((part) => part.type === 'tool_call' && isPrivateContextTool(part.name)),
     );
   let message = error.message;
-  if (privateRequest)
+  const declined = scopedChargeUncertainty(error)?.refusalStatus;
+  if (declined !== undefined) {
+    message = SCOPED_REFUSAL_NOTICE[declined];
+  } else if (code === 'provider_rate_limit') {
+    if (error.code === 'outcome_unknown')
+      message =
+        'The provider reported a request limit. The request outcome could not be confirmed.';
+    else if (error.status === 402 || error.code === 'quota_exhausted')
+      message = 'The provider reported a credit or account usage limit.';
+    else message = 'The provider reported a request limit.';
+  } else if (code === 'validation' && FallbackChain.isLocalToolRefusal(error)) {
+    message = error.message;
+  } else if (
+    code === 'validation' &&
+    error.provider === 'openai' &&
+    error.status === 400 &&
+    error.code === 'chat_tools_reasoning_conflict'
+  ) {
+    message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
+  } else if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid') {
+    message = 'The provider did not confirm the request outcome.';
+  } else if (privateRequest)
     message =
       code === 'validation' && looksLikeContextOverflow(message)
         ? 'The request may exceed the model context window.'
@@ -992,7 +1165,15 @@ export function contextOverflowMessage(
  *   exists to remove, with only ADR-0080's effect journal standing between it and a duplicated side effect.
  */
 export function foldRetryable(error: LlmError, turnCommitted = false): boolean {
-  return error.retryable && error.contentCommitted !== true && !turnCommitted;
+  return (
+    error.retryable &&
+    error.code !== 'outcome_unknown' &&
+    error.code !== 'protocol_invalid' &&
+    error.code !== 'route_spend_uncertain' &&
+    error.code !== 'quota_exhausted' &&
+    error.contentCommitted !== true &&
+    !turnCommitted
+  );
 }
 
 /** Fold a single stream chunk into the accumulator, emitting `agent:token` for visible text deltas. */
@@ -1972,6 +2153,7 @@ export type CapturedAgentTurnOutcome =
       readonly kind: 'failed';
       readonly error: unknown;
       readonly failureOrigin: 'observer' | 'turn';
+      readonly deliveryUncertain?: true;
       readonly overflowEntry?: FallbackPlanEntry;
       readonly engaged: boolean;
       readonly usage: { readonly input: number; readonly output: number };
@@ -2187,6 +2369,7 @@ export async function captureAgentTurnOutcome(
           ? 'observer'
           : 'turn',
       engaged: acc.engaged,
+      ...(acc.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: knownUsage,
       ...(acc.toolHistory === undefined ? {} : { toolHistory: [...acc.toolHistory] }),
       ...(acc.toolHistory !== undefined && uncertainHistories.has(acc.toolHistory)
@@ -2250,6 +2433,7 @@ function attachPublicTurnAccounting(
 
 /** The one canonical per-turn accounting accumulator, independent of failure classification. */
 interface TurnUsageAccumulator {
+  deliveryUncertain?: true;
   unknownCalls?: number;
   input: number;
   output: number;
@@ -2295,10 +2479,11 @@ async function driveAgentTurn(
   usage: TurnUsageAccumulator,
   yieldToHost: () => Promise<void>,
 ): Promise<AgentTurnResult> {
-  const primaryModel = params.planEntries[0]?.model;
-  if (primaryModel === undefined) {
+  const primary = params.planEntries[0];
+  if (primary === undefined) {
     throw new AgentTurnError('internal', 'agent turn has no fallback-plan entries', false);
   }
+  const primaryModel = primary.model;
 
   throwIfAborted(params.signal);
   // Capture before chain callbacks, money joins, or admission can suspend execution. A supplied
@@ -2330,9 +2515,20 @@ async function driveAgentTurn(
   // callback identities keep that late lease separate from a newer failover or tool round.
   type AdmissionSlot = {
     acquiring: boolean;
+    readonly routeLedgerOwnsCommitment: boolean;
     admission?: BudgetAdmission;
     settle?: (admission: BudgetAdmission | undefined) => void;
   };
+  const routeCommitment = (owns: boolean) => ({
+    ...(owns ? { routeLedgerOwnsCommitment: true as const } : {}),
+    // Inline workflows forward their own holds. A delegated chat already
+    // settles a paired parent reservation and must never emit a second hold.
+    ...(owns &&
+    params.scopedSpendOwner?.kind === 'run' &&
+    params.scopedSpendOwner.inlineSessionId !== undefined
+      ? { forwardRouteCommitment: true as const }
+      : {}),
+  });
   const admissions = new WeakMap<PreAttemptInfo, AdmissionSlot>();
   // Live receipt metadata only: the exact primary callback owns its diagnostic attempt and
   // local uncertainty. Durable correlation is not authority, nor is a later chain counter.
@@ -2370,8 +2566,12 @@ async function driveAgentTurn(
       // without inventing an attempt number. Pending acquisitions are disposed by their
       // exact eventual non-invoked record, never by another invocation's cleanup.
       try {
-        slot.admission?.settleAtReservedEstimate({ nodeId: params.nodeId });
-        slot.settle = (active) => active?.settleAtReservedEstimate({ nodeId: params.nodeId });
+        const commitment = {
+          nodeId: params.nodeId,
+          ...routeCommitment(slot.routeLedgerOwnsCommitment),
+        };
+        slot.admission?.settleAtReservedEstimate(commitment);
+        slot.settle = (active) => active?.settleAtReservedEstimate(commitment);
         delete slot.admission;
         outstandingAdmissions.delete(slot);
       } catch (error) {
@@ -2393,6 +2593,7 @@ async function driveAgentTurn(
     // the next entry's streamed tokens would be mis-attributed to a provider that never ran.
     if (record.outcome === 'skipped') return;
     const lateReceipt = record.receiptFinal === true;
+    if (!lateReceipt && record.deliveryUncertain === true) usage.deliveryUncertain = true;
     const receipt =
       lateReceipt && record.preAttemptInfo !== undefined
         ? pendingReceipts.get(record.preAttemptInfo)
@@ -2405,6 +2606,10 @@ async function driveAgentTurn(
     ): void => dischargeAdmission(record.preAttemptInfo, action);
     const evidence = record.usage ?? { kind: 'missing', reason: 'not_reported' };
     const invocation = record.invocation;
+    const routeLedgerOwnsCommitment =
+      params.scopedSpendOwner !== undefined &&
+      record.preAttemptInfo?.scopedSpend !== undefined &&
+      record.preAttemptInfo.scopedSpend.providerManaged !== true;
     const status = record.error?.status;
     // Only absent usage can authorize this release. Even a partial known zero leaves the
     // other quantities unknown; share this decision between coverage and budget settlement.
@@ -2412,10 +2617,15 @@ async function driveAgentTurn(
       record.providerInvoked &&
       record.outcome === 'failed' &&
       !record.contentReceived &&
-      !record.customEndpoint &&
       evidence.kind === 'missing' &&
-      (record.error?.kind === 'context_overflow' ||
-        (status !== undefined && PRE_CONTENT_REFUSAL_STATUSES.has(status)));
+      record.error?.code !== 'outcome_unknown' &&
+      record.error?.code !== 'protocol_invalid' &&
+      ((!record.customEndpoint &&
+        (record.error?.kind === 'context_overflow' ||
+          (status !== undefined && PRE_CONTENT_REFUSAL_STATUSES.has(status)))) ||
+        (record.preAttemptInfo?.scopedSpend?.providerManaged === true &&
+          status === 402 &&
+          record.error?.code === 'quota_exhausted'));
     const disposition: UsageDisposition | undefined = !record.providerInvoked
       ? {
           kind: 'not_invoked',
@@ -2531,6 +2741,7 @@ async function driveAgentTurn(
         active?.settleAtReservedEstimate({
           nodeId: params.nodeId,
           attemptNumber: accountingAttempt,
+          ...routeCommitment(routeLedgerOwnsCommitment),
         }),
       );
       return;
@@ -2566,6 +2777,7 @@ async function driveAgentTurn(
         active?.settleAtReservedEstimate({
           nodeId: params.nodeId,
           attemptNumber: accountingAttempt,
+          ...routeCommitment(routeLedgerOwnsCommitment),
         }),
       );
     } else {
@@ -2581,6 +2793,7 @@ async function driveAgentTurn(
             active?.settleAtReservedEstimate({
               nodeId: params.nodeId,
               attemptNumber: accountingAttempt,
+              ...routeCommitment(routeLedgerOwnsCommitment),
             }),
           );
         } catch (secondary) {
@@ -2649,8 +2862,36 @@ async function driveAgentTurn(
     }
   };
 
+  const catalogDraft = params.singleResponse === true ? undefined : params.singleResponse;
+  const interaction = new ModelInteraction();
   const chain = new FallbackChain([...params.planEntries], {
+    interaction,
+    ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
+    ...(catalogDraft === undefined && params.captureToolAdvertisement === undefined
+      ? {}
+      : {
+          admitRequest: (request: LlmRequest) => {
+            if (catalogDraft !== undefined) {
+              try {
+                catalogDraft.assertCurrent();
+              } catch {
+                throw new LlmProviderError(
+                  makeLlmError({
+                    provider: primary.provider.id,
+                    kind: 'bad_request',
+                    code: CATALOG_DRAFT_CHANGED_CODE,
+                    message: CATALOG_DRAFT_CHANGED,
+                  }),
+                );
+              }
+            }
+            if (request.tools === undefined) return true;
+            const advertise = params.captureToolAdvertisement?.();
+            return advertise === undefined || request.tools.every(({ name }) => advertise(name));
+          },
+        }),
+    ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
     ...(params.onRequestInvoked === undefined
       ? {}
       : {
@@ -2680,6 +2921,7 @@ async function driveAgentTurn(
               model: info.model,
               round: coverageRound,
               chainAttempt: ++coverageAttempt,
+              ...(info.scopedSpend?.providerManaged === true ? { providerManaged: true } : {}),
             });
           },
         }),
@@ -2708,10 +2950,16 @@ async function driveAgentTurn(
     ...(preEgress === undefined && params.money === undefined
       ? {}
       : {
-          preAttempt: async (info: PreAttemptInfo) => {
+          preAttempt: async (info: PreAttemptInfo, selected: LlmRequest) => {
             delete usage.preAttemptFailure;
             const currentRound = round;
-            const slot: AdmissionSlot = { acquiring: true };
+            const slot: AdmissionSlot = {
+              acquiring: true,
+              routeLedgerOwnsCommitment:
+                params.scopedSpendOwner !== undefined &&
+                info.scopedSpend !== undefined &&
+                info.scopedSpend.providerManaged !== true,
+            };
             admissions.set(info, slot);
             outstandingAdmissions.add(slot);
             try {
@@ -2735,7 +2983,13 @@ async function driveAgentTurn(
               }
               // This is the only admitting boundary. Re-check after the governor await and release any newly
               // acquired lease before propagating a cancellation during warning durability/admission.
-              const { request, inputTokensEstimate } = currentRound;
+              const { request } = currentRound;
+              // The fallback may have removed signed parts or rematerialized media for this
+              // recipient. Measure exactly those messages, retaining the plan-wide allowance.
+              const inputTokensEstimate =
+                selected.messages === request.messages
+                  ? currentRound.inputTokensEstimate
+                  : estimateOwnedInput(selected);
               const nextAdmission = await preEgress({
                 ...info,
                 route: 'text',
@@ -2744,6 +2998,9 @@ async function driveAgentTurn(
                 allowanceQuoteContext: {
                   route: 'text',
                   entries: params.planEntries,
+                  ...(params.scopedSpendOwner === undefined
+                    ? {}
+                    : { scopedSpendOwner: params.scopedSpendOwner }),
                   request,
                   inputTokensEstimate,
                   maxTokensEstimate: params.maxTokensEstimate,
@@ -2795,20 +3052,24 @@ async function driveAgentTurn(
     // agent's final artifact and `generate()` is one round-trip). Its sole budget gate is the chain's true
     // per-attempt `preAttempt`, which retains the admission through the matching attempt record.
     if (
-      params.singleResponse === true ||
+      params.singleResponse !== undefined ||
       firstRequest.outputModalities?.some((modality) => modality !== 'text') === true
     ) {
       throwIfAborted(params.signal);
-      const turn = await generateOneTurn(
-        chain,
-        round.request,
-        params,
-        (error) =>
-          (usage.attemptFailure !== undefined && Object.is(usage.attemptFailure.error, error)) ||
-          (usage.observerFailure !== undefined && Object.is(usage.observerFailure.error, error)),
-        usage,
-        () => activeModel,
-      );
+      const turn = await (catalogDraft === undefined
+        ? generateOneTurn(
+            chain,
+            round.request,
+            params,
+            (error) =>
+              (usage.attemptFailure !== undefined &&
+                Object.is(usage.attemptFailure.error, error)) ||
+              (usage.observerFailure !== undefined &&
+                Object.is(usage.observerFailure.error, error)),
+            usage,
+            () => activeModel,
+          )
+        : streamCatalogDraft(chain, round.request, params, usage, () => activeModel));
       throwIfAborted(params.signal); // cancel-wins independent of adapter cooperation (mirrors the stream path)
       if (turn.stopReason === 'tool_use') {
         // A media-output turn is single-shot/terminal (ADR-0046): generate() is one round-trip with no tool
@@ -2817,7 +3078,7 @@ async function driveAgentTurn(
         // `provider_unavailable`, exactly as the stream path's `tool_use`-stop-with-nothing-runnable guard does.
         throw new AgentTurnError(
           'provider_unavailable',
-          params.singleResponse === true
+          params.singleResponse !== undefined
             ? 'an auxiliary request signalled a tool_use stop'
             : 'a media-output turn signalled a tool_use stop but cannot run a tool round (ADR-0046)',
           false,
@@ -2867,10 +3128,18 @@ async function driveAgentTurn(
         throwIfAborted(params.signal);
       }
       if (toolTurn > 0) {
+        if (params.refreshToolAdvertisement !== undefined && params.signal !== undefined)
+          await params.refreshToolAdvertisement(params.signal);
         // Only real tool results create a new round. The static fields and earlier messages
         // belong to the first owned construction, never to mutable caller containers.
         const nextRequest = { ...firstRequest, messages };
         delete nextRequest.preparedOutputCaps;
+        const advertise = params.captureToolAdvertisement?.();
+        if (advertise !== undefined && nextRequest.tools !== undefined) {
+          const tools = nextRequest.tools.filter(({ name }) => advertise(name));
+          if (tools.length === 0) delete nextRequest.tools;
+          else nextRequest.tools = tools;
+        }
         round = ownRoundRequest(nextRequest, params.planEntries);
       }
       // The FallbackChain hook is the sole true provider-attempt gate (including each failover). It performs its
@@ -2983,6 +3252,7 @@ async function driveAgentTurn(
   } finally {
     // An iterator consumer/fold/event sink can throw before FallbackChain emits its record. The provider may
     // already have received work, so close that half-open admission conservatively rather than freeing capacity.
+    interaction.close();
     settleUnreportedAttemptAdmission(primaryFailure);
   }
 }

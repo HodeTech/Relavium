@@ -50,11 +50,13 @@ import type { SessionHostOwner } from '../chat/session-host-owner.js';
 import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import { SessionChatLifetime } from '../chat/session-chat-lifetime.js';
 import {
+  createNativeProcessController,
   nativeProcessesForInvocation,
   type NativeProcessController,
 } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
 import { resumeHint } from '../chat/resume-hint.js';
+import { resolveChatAgentSource } from '../chat/agent-source.js';
 import { resumeIntro } from '../chat/resume-intro.js';
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -77,6 +79,8 @@ import {
   AUTO_RISKS_VERSION,
   DELEGATION_DELIVERY_MAX_CHARS,
   REASONING_EFFORTS,
+  isBuiltInLlmProviderId,
+  scopedRefusalNotice,
   type AgentSessionRecord,
   type Memory,
   type ReasoningEffort,
@@ -113,6 +117,7 @@ import {
   type ModelsSettingsPort,
   type SettingsMembers,
   type SettingsPort,
+  type ModelChoice,
 } from '../popups/settings-port.js';
 import { releaseHeldEstimates } from '../chat/cost-release.js';
 import {
@@ -130,6 +135,7 @@ import {
   compactionNotice,
   COMPACTION_UNKNOWN_WINDOW_NOTICE,
   costNotice,
+  receiptReviewLines,
   type CostPresentation,
   modelSwitchNotice,
   trimNotice,
@@ -196,7 +202,13 @@ import {
   type BuiltResumedChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
-import { findProjectConfigDir } from '../config/paths.js';
+import { findProjectConfigDir, globalConfigDir } from '../config/paths.js';
+import {
+  applyProjectModelDefault,
+  modelScopeDefaults,
+  saveProjectModelDefault,
+  readProjectModelDefault,
+} from '../config/project-model-default.js';
 import {
   createDelegationPort,
   type DelegationHostHandle,
@@ -222,8 +234,13 @@ import {
 } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
-import { chatDriverPreferenceFields } from '../config/resolve.js';
+import {
+  chatDriverPreferenceFields,
+  requiresVerifiedChatPricing,
+  type ResolvedChatConfig,
+} from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import {
   createStartingModeRuntime,
@@ -244,17 +261,29 @@ import { loadUserPricingOverlay, readUserPricingOverlay } from '../engine/pricin
 import { mcpSkippedLines, surfaceMcpSkipped } from '../engine/mcp-servers.js';
 import {
   createProviderResolver,
+  retainConnection,
+  bindSessionModelDeployment,
   missingKeyMessage,
   providerDisplayName,
   providerHasKey,
+  unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { bindSessionDestinations, unavailableSessionEntry } from '../chat/session-model-plan.js';
+import {
+  loadSessionSpendSnapshot,
+  readNativeCreditSpending,
+} from '../providers/route-spend-replay.js';
 import {
   createChatDefaultModelWriter,
   saveDefaultModel,
   type DefaultModelSaveOptions,
 } from '../chat/default-model-save.js';
-import { openSessionStore, type OpenedSessionStore } from '../history/session-open.js';
+import {
+  openSessionStore,
+  sessionWriterFor,
+  type OpenedSessionStore,
+} from '../history/session-open.js';
 import { CliError, toUserFacing } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { closeQuietly, warnTeardown } from '../process/close-quietly.js';
@@ -301,6 +330,7 @@ import {
   formatManagedCommandAttention,
   formatToolCall,
   projectDenialExplanation,
+  providerLimitNotice,
 } from '../render/tui/chat-projection.js';
 import {
   redactSourceExcerpt,
@@ -326,6 +356,7 @@ import {
   createEffectJournalPort,
   createEffectJournalStore,
   createSessionUsageStore,
+  createRouteSpendStore,
 } from '@relavium/db';
 
 /**
@@ -342,6 +373,7 @@ export interface ChatCommandArgs extends InstructionFlags {
   readonly agent: string | undefined;
   readonly model?: string;
   readonly provider?: ProviderId;
+  readonly route?: string;
   readonly print?: string;
   /** `--mode` of a one-shot run (ADR-0174 §3.5): absent or `ask` is the read-only turn; `auto` acts on its own with every hard stop refused. */
   readonly mode?: 'ask' | 'auto';
@@ -358,6 +390,9 @@ export interface ChatCommandArgs extends InstructionFlags {
 export interface ReseatTarget {
   readonly modelId: string;
   readonly provider: ProviderId;
+  readonly reapplyConnection?: true;
+  readonly connectionCurrent?: () => boolean;
+  readonly deployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   /**
    * The reasoning-effort tier the picker's effort sub-step chose ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md)),
    * bound onto the reseated agent. Present only when the picked model supports reasoning; absent ⇒ the reseat drops
@@ -392,6 +427,8 @@ export interface ChatModelsPort extends ModelCatalogPort {
     modelId: string,
     provider: ProviderId,
     reasoningEffort?: ReasoningEffort,
+    deployment?: ModelChoice['deployment'],
+    assertCurrent?: () => void,
   ) => Promise<{ readonly durability: 'confirmed' | 'unconfirmed' }>;
 }
 
@@ -403,14 +440,18 @@ function buildChatModelsPort(
   opened: OpenedSessionStore,
   providers: ProviderResolver,
   boundModel: string,
+  homeDir: string,
   now: () => number,
   uuid: () => string,
+  chat: ResolvedChatConfig,
   workOwner?: SessionWorkOwner,
 ): ChatModelsPort {
   return {
     ...createModelCatalogPort({
       db: opened.db,
       providers,
+      directory: globalConfigDir(homeDir),
+      requiresVerifiedPricing: () => requiresVerifiedChatPricing(chat),
       now,
       uuid,
       ...(workOwner === undefined ? {} : { workOwner }),
@@ -427,34 +468,53 @@ function buildChatModelsPort(
  */
 function chatModelsSettings(
   picker: ChatModelsPort | undefined,
-  built: Pick<BuiltChatSession, 'agent' | 'notes'>,
+  built: Pick<
+    BuiltChatSession,
+    'agent' | 'notes' | 'context' | 'boundToolSupport' | 'connectionNotice' | 'wiredTools'
+  >,
   store: Pick<ChatStoreController, 'getSnapshot'>,
   setEffort: (effort: ReasoningEffort) => void,
   save: Omit<DefaultModelSaveOptions, 'write'>,
-  readDefaultProvider: () => string | undefined,
-  readDefaultEffort: () => ReasoningEffort | undefined,
-  notesForNewChats: () => boolean,
+  readDefaults: NonNullable<ModelsSettingsPort['readDefaults']>,
+  saveProjectDefault?: ModelsSettingsPort['saveProjectDefault'],
 ): ModelsSettingsPort | undefined {
   if (picker === undefined) return undefined;
   const write = picker.writeDefault;
+
   return {
     scope: 'chat',
     load: picker.load,
     refreshIfStale: picker.refreshIfStale,
     refresh: picker.refresh,
+    inspectPrice: picker.inspectPrice,
+    changePreference: picker.changePreference,
     current: () => built.agent.model,
     currentProvider: () => built.agent.provider,
+    endpointKind: picker.endpointKind,
+    captureConnection: picker.captureConnection,
+    currentDeployment: () => built.context.modelDeployment,
+    toolFreeReseat: built.context.builtInChat !== true && built.wiredTools?.length === 0,
+    boundToolSupport: built.boundToolSupport,
+    connectionNeedsReapply: built.connectionNotice !== undefined,
     currentEffort: () => store.getSnapshot().reasoningEffort,
-    defaultModel: save.readEffective,
-    defaultProvider: readDefaultProvider,
-    defaultEffort: readDefaultEffort,
+    readDefaults,
     providerName: providerDisplayName,
     notesForThisChat: () => built.notes?.modelContextEnabled === true,
-    notesForNewChats,
+    ...(saveProjectDefault === undefined ? {} : { saveProjectDefault }),
     setEffort,
     ...(write === undefined
       ? {}
-      : { saveDefault: (choice) => saveDefaultModel({ ...save, write }, choice) }),
+      : {
+          saveDefault: (choice, assertCurrent) =>
+            saveDefaultModel(
+              {
+                ...save,
+                write: (model, provider, effort, deployment) =>
+                  write(model, provider, effort, deployment, assertCurrent),
+              },
+              choice,
+            ),
+        }),
   };
 }
 
@@ -1043,10 +1103,12 @@ async function chatCommandBody(
 
   // Config (2.B): a malformed layer is exit 2; the project dir powers bare-id --agent discovery, homeDir
   // locates ~/.relavium/history.db (2.H/ADR-0050).
-  let loadedConfig = loadResolvedConfig({
-    cwd: deps.global.cwd,
-    configPath: deps.global.configPath,
-  });
+  let loadedConfig = readProjectModelDefault(
+    loadResolvedConfig({
+      cwd: deps.global.cwd,
+      configPath: deps.global.configPath,
+    }),
+  );
   const { projectConfigDir, homeDir } = loadedConfig;
   const candidates = entryModelCandidates(args, homeDir, deps.invocation);
   let { config } = loadedConfig;
@@ -1074,9 +1136,48 @@ async function chatCommandBody(
   // Credential construction/admission precedes session history, including native binding refusals.
   const keys = deps.resolveKeys?.(undefined, loadedConfig, interactive);
   const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
-  const selected = resolveEntryModel(candidates, providers);
+  if (providers.inspectReviewedRoute !== undefined) {
+    const ready = preparePermissionState();
+    if (ready !== undefined) {
+      await ready;
+      ownership?.surface.work.assertAdmitting();
+    }
+  }
+  const selected = resolveEntryModel(candidates, providers, args.route);
   const setupNeeded =
     interactive && selected === undefined && keys?.prepareInteractiveSetup !== undefined;
+  // An explicit agent or saved model must resolve before the automatic
+  // setup samples credentials. Zero-config chat can still offer setup.
+  const startupAgent =
+    setupNeeded && (args.agent !== undefined || config.chat.defaultModel !== undefined)
+      ? resolveChatAgentSource(args.agent, {
+          providers,
+          cwd: deps.global.cwd,
+          projectConfigDir,
+          homeDir,
+          defaultModel: config.chat.defaultModel,
+          ...(config.chat.defaultProvider === undefined
+            ? {}
+            : { defaultProvider: config.chat.defaultProvider }),
+        })
+      : undefined;
+  const startupSessionId = startupAgent === undefined ? undefined : uuid();
+  if (startupAgent !== undefined && startupSessionId !== undefined) {
+    const unavailable = unavailableSessionEntry(
+      startupAgent.agent,
+      bindSessionModelDeployment(
+        providers,
+        args.agent === undefined ? config.chat.defaultDeployment : undefined,
+      ),
+      startupSessionId,
+    );
+    if (unavailable !== undefined)
+      throw new CliError(
+        'invalid_invocation',
+        unavailableProviderMessage(unavailable, 'standalone-chat'),
+      );
+  }
+  const authored = args.agent === undefined ? undefined : startupAgent;
   // Setup receives a fresh live store; the resolver's earlier bounded adapter snapshot owns no setup writes.
   const earlyOpened = setupNeeded
     ? ownership === undefined
@@ -1095,16 +1196,19 @@ async function chatCommandBody(
   try {
     const mcpSecretResolver =
       deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env);
-    if (setupNeeded && keys?.prepareInteractiveSetup !== undefined) {
+    if (
+      setupNeeded &&
+      keys?.prepareInteractiveSetup !== undefined &&
+      config.chat.defaultDeployment === undefined
+    ) {
       const setup = await keys.prepareInteractiveSetup(
         ownership,
         earlyOpened?.db,
         startingModeConfigObserver(startingModes.authority),
         deps.global.cwd,
       );
-      loadedConfig = applyStandaloneDefault(
-        startingModes.read(deps.global.cwd),
-        setup.ephemeralDefault,
+      loadedConfig = readProjectModelDefault(
+        applyStandaloneDefault(startingModes.read(deps.global.cwd), setup.ephemeralDefault),
       );
       config = loadedConfig.config;
     }
@@ -1122,7 +1226,7 @@ async function chatCommandBody(
       earlyOpened === undefined
         ? loadUserPricingOverlay(homeDir, deps.io, deps.invocation)
         : readUserPricingOverlay(earlyOpened.db);
-    if (selected !== undefined) {
+    if (selected !== undefined && isBuiltInLlmProviderId(selected.provider)) {
       const current = catalogModel(selected.modelId);
       if (current !== undefined && current.provider !== selected.provider)
         throw new CliError(
@@ -1180,6 +1284,7 @@ async function chatCommandBody(
               : {
                   defaultModel: selected.modelId,
                   defaultProvider: selected.provider,
+                  defaultDeployment: selected.deployment,
                   defaultModelSource: 'none',
                 }),
             defaultMode: start.loaded.config.chat.defaultMode,
@@ -1208,13 +1313,19 @@ async function chatCommandBody(
                   workOwner,
                 ),
           agentRef: args.agent,
+          ...(authored === undefined
+            ? {}
+            : {
+                agent: authored.agent,
+                ...(authored.artifact === undefined ? {} : { mcpArtifact: authored.artifact }),
+              }),
           cwd: deps.global.cwd,
           projectConfigDir,
           now,
-          uuid,
+          uuid: startupSessionId === undefined ? uuid : () => startupSessionId,
           providers,
           mcpSecretResolver,
-          mcpRegistrations: config.mcpServers,
+          mcpRegistrations: start.loaded.config.mcpServers,
           ...(resolvePrice === undefined ? {} : { resolvePrice }),
           onBudgetWarning: (warning) => emitLiveNotice(deps.io, budgetWarningText(warning)),
           onCompactionStart: compactionStartNotice(deps.io),
@@ -1264,6 +1375,7 @@ async function chatCommandBody(
           {
             usageStore: createSessionUsageStore(opened.db),
             mode: 'fresh',
+            ...sessionWriterFor(opened, built.sessionId),
             attachUsageWriter: built.attachUsageWriter,
             governor: built.governor,
             attachDurabilityProbe: built.attachDurabilityProbe,
@@ -1325,7 +1437,11 @@ async function chatCommandBody(
           // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
           agentMcpServers: built.agent.mcp_servers ?? [],
           mcpSkipped: built.mcpSkipped,
+          mcpAttachmentObservations: built.mcpAttachmentObservations,
           confinement: built.confinement,
+          modelDeployment: built.context.modelDeployment,
+          boundToolSupport: built.boundToolSupport,
+          connectionNeedsReapply: built.connectionNotice !== undefined,
           reviewer: () => reviewerFactsOf(built, store.reviewerState),
         });
 
@@ -1351,7 +1467,6 @@ async function chatCommandBody(
         uuid,
         providers,
         mcpSecretResolver,
-        mcpRegistrations: config.mcpServers,
         opened,
         buildSession: deps.buildSession ?? buildChatSession,
         io: deps.io,
@@ -1381,7 +1496,6 @@ async function chatCommandBody(
         uuid,
         providers,
         mcpSecretResolver,
-        mcpRegistrations: config.mcpServers,
         opened,
         buildResumedSession: deps.buildResumedSession ?? buildResumedChatSession,
         buildSession: deps.buildSession ?? buildChatSession,
@@ -1405,6 +1519,7 @@ async function chatCommandBody(
                 delegation: {
                   port: delegationPort,
                   buildSession: createDelegationSessionFactory({
+                    parentUsage: built.delegatedUsage,
                     buildSession: deps.buildSession ?? buildChatSession,
                     cwd: built.context.workingDir,
                     projectConfigDir,
@@ -1433,8 +1548,10 @@ async function chatCommandBody(
             opened,
             providers,
             built.agent.model,
+            homeDir,
             now,
             uuid,
+            config.chat,
             built.workOwner,
           ),
           altScreen: config.altScreen,
@@ -1625,7 +1742,7 @@ async function chatResumeCommandBody(
     try {
       // The current `[chat]` config governs the resumed turn/cost caps; the agent, model, and context are the
       // frozen originals from the record. An absent session is a clean exit-2 invocation fault.
-      const loaded = opened.store.loadFull(selectedSessionId);
+      const loaded = loadSessionSpendSnapshot(opened.db, opened.store, selectedSessionId);
       if (loaded === undefined) {
         throw new CliError('invalid_invocation', `no session found with id ${selectedSessionId}`);
       }
@@ -1708,9 +1825,31 @@ async function chatResumeCommandBody(
       }
       const keys = deps.resolveKeys?.(opened.db, loadedConfig);
       providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+      if (providers.inspectReviewedRoute !== undefined) {
+        const ready = preparePermissionState();
+        if (ready !== undefined) {
+          await ready;
+          assertResumeAdmitting();
+        }
+      }
       mcpSecretResolver =
         deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env);
-      if (chatIsInteractive(deps.io, deps.global) && keys?.prepareInteractiveSetup !== undefined) {
+      if (
+        chatIsInteractive(deps.io, deps.global) &&
+        keys?.prepareInteractiveSetup !== undefined &&
+        loaded.session.context.modelDeployment === undefined &&
+        unavailableSessionEntry(
+          savedAgent,
+          bindSessionDestinations(
+            providers,
+            savedAgent,
+            loaded.session.context.fallbackDestinations ?? [],
+            loaded.session.context.modelDeployment,
+            loaded.session.id,
+          ),
+          loaded.session.id,
+        ) === undefined
+      ) {
         await keys.prepareInteractiveSetup(
           ownership,
           opened.db,
@@ -1803,13 +1942,14 @@ async function chatResumeCommandBody(
                   workOwner,
                 ),
           record: loaded.session,
+          recoveredRouteExposure: loaded.recoveredRouteExposure,
           messages: loaded.messages,
           // A keyless snapshot provider is refused before the REPL only where `/models` cannot rescue it.
           deferMissingKey: chatIsInteractive(deps.io, deps.global),
           now,
           providers,
           mcpSecretResolver,
-          mcpRegistrations: config.mcpServers,
+          mcpRegistrations: start.loaded.config.mcpServers,
           ...(resolvePrice === undefined ? {} : { resolvePrice }),
           onBudgetWarning: (warning) => emitLiveNotice(deps.io, budgetWarningText(warning)),
           onCompactionStart: compactionStartNotice(deps.io),
@@ -1839,6 +1979,7 @@ async function chatResumeCommandBody(
         uuid,
         transcriptBoundFor(chatAltActive(deps, config.altScreen)),
         restored,
+        loaded.session,
         true,
       ));
       askPort.bind(store);
@@ -1901,7 +2042,11 @@ async function chatResumeCommandBody(
         // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
         agentMcpServers: built.agent.mcp_servers ?? [],
         mcpSkipped: built.mcpSkipped,
+        mcpAttachmentObservations: built.mcpAttachmentObservations,
         confinement: built.confinement,
+        modelDeployment: built.context.modelDeployment,
+        boundToolSupport: built.boundToolSupport,
+        connectionNeedsReapply: built.connectionNotice !== undefined,
         reviewer: () => reviewerFactsOf(built, store.reviewerState),
       });
 
@@ -1926,7 +2071,6 @@ async function chatResumeCommandBody(
       uuid,
       providers,
       mcpSecretResolver,
-      mcpRegistrations: config.mcpServers,
       opened,
       buildSession: deps.buildSession ?? buildChatSession,
       io: deps.io,
@@ -1955,7 +2099,6 @@ async function chatResumeCommandBody(
       uuid,
       providers,
       mcpSecretResolver,
-      mcpRegistrations: config.mcpServers,
       opened,
       buildResumedSession: deps.buildResumedSession ?? buildResumedChatSession,
       buildSession: deps.buildSession ?? buildChatSession,
@@ -1981,6 +2124,7 @@ async function chatResumeCommandBody(
               delegation: {
                 port: delegationPort,
                 buildSession: createDelegationSessionFactory({
+                  parentUsage: built.delegatedUsage,
                   buildSession: deps.buildSession ?? buildChatSession,
                   cwd: built.context.workingDir,
                   projectConfigDir,
@@ -2011,9 +2155,15 @@ async function chatResumeCommandBody(
           )
             void built.announceContextLoaded?.();
         },
-        ...(missingKey === undefined ? {} : { sendGuard: missingKeyGuard(providers, missingKey) }),
+        ...(built.connectionNotice !== undefined
+          ? { sendGuard: () => built.connectionNotice }
+          : missingKey === undefined
+            ? {}
+            : { sendGuard: missingKeyGuard(providers, missingKey) }),
         onActivated: (isActive, flushNotice) => {
-          if (missingKey !== undefined) store.notice(resumeMissingKeyNotice(providers, missingKey));
+          if (built.connectionNotice !== undefined) store.notice(built.connectionNotice);
+          else if (missingKey !== undefined)
+            store.notice(resumeMissingKeyNotice(providers, missingKey));
           return reconcileResumedSessionEffects({
             io: deps.io,
             ...(built.workOwner === undefined ? {} : { owner: built.workOwner }),
@@ -2033,8 +2183,10 @@ async function chatResumeCommandBody(
           opened,
           providers,
           built.agent.model,
+          homeDir,
           now,
           uuid,
+          config.chat,
           built.workOwner,
         ),
         altScreen: config.altScreen,
@@ -2294,6 +2446,7 @@ export function createChatModeControl(
     | 'modelOrigin'
     | 'providerHasKey'
     | 'operatorHomeDir'
+    | 'boundEffortTiers'
   >,
   store: ChatStoreController,
   opts: {
@@ -2408,11 +2561,11 @@ export function createChatModeControl(
   // the chosen one, while this line decided the model was not capable and suppressed the footer — so the user was
   // billed for extended thinking with no indicator that it was on, and `/effort` could never show a ✓ on the tier
   // it had itself just bound.
-  const tiers = effortTiersFor(built.agent.model);
+  const tiers = built.boundEffortTiers ?? effortTiersFor(built.agent.model, built.agent.provider);
   const seeded = built.session.reasoningEffort;
   const seedAccepted = seeded !== undefined && tiers.includes(seeded);
   store.setReasoningEffort(seedAccepted ? seeded : undefined);
-  if (seeded !== undefined && !seedAccepted) {
+  if (seeded !== undefined && !seedAccepted && built.boundEffortTiers === undefined) {
     // A tier the CURRENT model will not take — and the config keeps a `reasoning_effort` across a model-only
     // default write, so this is the ordinary way to arrive here: set `off` on a model that could disable, switch
     // the default model, and the tier stays behind. It is inert now, and being inert SILENTLY is the expensive
@@ -2424,6 +2577,7 @@ export function createChatModeControl(
         seeded,
         tiers,
         noticeSurfaceOf(chatSurface(interactive)),
+        built.agent.provider,
       ),
     );
   }
@@ -2594,6 +2748,8 @@ export interface ChatLineHandler extends ChatModeControl {
  * tokens are sanitized (non-printable → `?`, truncated) so a crafted arg can't smuggle a control sequence.
  */
 function validateSlashTokens(command: ReplCommand, tokens: readonly string[]): string | undefined {
+  if (command.name === 'cost' && tokens.includes('--release') && tokens.includes('--receipts'))
+    return 'Inspect receipts separately with /cost --receipts. Nothing was released.';
   const flags = new Set((command.args ?? []).map((arg) => arg.flag));
   const positional = command.positional;
   const positionalValues = positional?.values ?? [];
@@ -2678,6 +2834,10 @@ function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptio
     return draft.kind === 'workflow'
       ? 'Say “review draft” to inspect, save to the project, and independently confirm a run.'
       : 'Say “review draft” to inspect and save the project agent. Return to the Home and open /agents to start it.';
+  if (draft.catalogBindings !== undefined)
+    return draft.kind === 'workflow'
+      ? 'Say “review draft” to inspect the in-memory YAML. To save a workflow to the project, say “replace draft: Create a project workflow…” and review its destination.'
+      : 'Say “review draft” to inspect the in-memory YAML. To save an agent to the project, say “replace draft: Create a project agent…” and review its destination.';
   if (canTestDraft(draft, options))
     return 'Test on text: say “test draft: <sample>”. Or “review draft” to inspect, keep privately or copy to your library. Text sample only; no private runtime.';
   if (draft.kind === 'workflow')
@@ -2737,6 +2897,11 @@ export function createChatLineHandler(
       cwd: deps.global.cwd,
       configPath: deps.global.configPath,
     });
+  const modelSettingsCwd = built.context.workingDir;
+  const readModelConfig = () =>
+    wiring.startingModes?.read(modelSettingsCwd) ??
+    loadResolvedConfig({ cwd: modelSettingsCwd, configPath: deps.global.configPath });
+  const readModelSettingsConfig = () => applyProjectModelDefault(readModelConfig(), opened.db);
   /**
    * A fault as this handler's output may draw it (RUNCORE-3): a broken config file is named from the project or `~`, never by its
    * absolute path, which would ride the transcript (a screen share, a screenshot, a pasted log). The fault itself, which the work owner
@@ -2839,6 +3004,7 @@ export function createChatLineHandler(
   let workflowLaunchRunning = false;
   let delegatedDeliveryTimer: ReturnType<typeof setTimeout> | undefined;
   let delegatedDeliveryFailures = 0;
+  let deliveryPaused = false;
   const pendingDelegated: DelegatedOutcome[] = [];
   const pendingQuestions: DelegatedQuestion[] = [];
 
@@ -2900,6 +3066,7 @@ export function createChatLineHandler(
       cancelled ||
       delegationHost === undefined ||
       delegatedDeliveryRunning ||
+      deliveryPaused ||
       delegatedDeliveryFailures >= 3 ||
       delegatedDeliveryTimer !== undefined ||
       (pendingDelegated.length === 0 && pendingQuestions.length === 0)
@@ -2907,7 +3074,9 @@ export function createChatLineHandler(
       return;
     delegatedDeliveryTimer = setTimeout(() => {
       delegatedDeliveryTimer = undefined;
-      void flushDelegatedResults();
+      // Choose the batch only after earlier turns have settled. A waiting turn
+      // may have read a worker result, answered its question or paused delivery.
+      void withTurnSlot(flushDelegatedResults);
     }, delayMs);
     delegatedDeliveryTimer.unref?.();
   }
@@ -2974,23 +3143,19 @@ export function createChatLineHandler(
       (!interactive && deps.surface !== 'home-chat') ||
       turnInFlight ||
       delegatedDeliveryRunning ||
+      deliveryPaused ||
       delegatedDeliveryFailures >= 3 ||
       (pendingDelegated.length === 0 && pendingQuestions.length === 0)
     )
       return;
-    // A result the parent model ALREADY received through delegation_status must not be delivered again as a
-    // new turn. An operator's /activity read does not consume it: `resultWasRead` is set only by model tools.
-    // A question whose worker has already been answered is likewise stale.
+    // Validate the queued result or question itself. A worker can complete
+    // multiple turns with the same ID while delivery is paused.
     const questions = pendingQuestions
       .splice(0, 8)
-      .filter(
-        (question) =>
-          delegationHost?.list().find((worker) => worker.id === question.worker.id)?.question !==
-          undefined,
-      );
+      .filter((question) => delegationHost?.isDeliveryPending(question) === true);
     const batch = pendingDelegated
       .splice(0, Math.max(1, 8 - questions.length))
-      .filter((outcome) => delegationHost?.resultWasRead(outcome.worker.id) !== true);
+      .filter((outcome) => delegationHost?.isDeliveryPending(outcome) === true);
     const frames = [
       ...questions.map(renderDelegatedQuestion),
       ...batch.map(renderDelegatedOutcome),
@@ -3017,7 +3182,7 @@ export function createChatLineHandler(
           : batch.length === 1
             ? `Worker result: ${batch[0]?.worker.name ?? 'worker'} · ${batch[0]?.worker.status ?? 'settled'}`
             : `Worker results: ${String(batch.length)} settled workers`;
-      await sendUserTurn(
+      await sendUserTurnNow(
         frames.join('\n\n'),
         display,
         undefined,
@@ -3033,6 +3198,14 @@ export function createChatLineHandler(
       delegatedDeliveryFailures += 1;
     } finally {
       delegatedDeliveryRunning = false;
+    }
+    if (deliveryPaused) {
+      // The model may already have received this batch. Keep the worker
+      // result in /activity, never put the uncertain delivery back on a timer.
+      emitOutput(
+        'Worker delivery paused. Check provider usage and open /activity to read the result.',
+      );
+      return;
     }
     // If the engine refused the turn before egress, keep the batch for the next safe boundary instead of
     // dropping work the person may still be waiting for. `completedTurnCount` is the only honest witness.
@@ -3055,6 +3228,8 @@ export function createChatLineHandler(
           projectConfigDir: wiring.delegation.projectConfigDir,
           homeDir: wiring.delegation.homeDir,
           parentAgent: built.agent,
+          parentReasoningEffort: () => built.session.reasoningEffort,
+          parentDeployment: built.context.modelDeployment,
           parentTools: built.wiredTools,
           ...(wiring.delegation.maxActive === undefined
             ? {}
@@ -3070,6 +3245,7 @@ export function createChatLineHandler(
             ? {}
             : { childMaxTotalTokens: wiring.delegation.childMaxTotalTokens }),
           parentCostMicrocents: () => store.getSnapshot().state.cumulativeCostMicrocents,
+          parentIncludesWorkers: built.delegatedUsage !== undefined,
           mode: () => store.getSnapshot().mode,
           route: () => ({ provider: built.agent.provider, model: built.agent.model }),
           providers: wiring.delegation.providers,
@@ -3151,6 +3327,7 @@ export function createChatLineHandler(
     const notesTokens = built.requestContextState?.lastSentNotesTokens();
     const reviewerLine = reviewerCostLine(modeControl.reviewer.facts());
     return {
+      receipts: createRouteSpendStore(opened.db).reviewSessionUsdReceipts(built.sessionId),
       ...(composition === undefined ? {} : { composition }),
       ...(notesTokens === undefined ? {} : { notesTokens }),
       memoryNone: built.session.memoryPolicy?.type === 'none',
@@ -3343,13 +3520,13 @@ export function createChatLineHandler(
           );
       }
     },
-    showCost: (release = false) => {
+    showCost: (release = false, receipts = false) => {
       // `--release` FIRST, so the panel below renders the post-release state rather than the amount the user
       // just cleared (#W15-3). Both halves, in this order: the durable columns (which is what a resumed
       // session seeds its cap from — clearing only the live governor let a released commitment come straight
       // back on the next `chat-resume`), then the in-memory governor.
       let released: number | undefined;
-      if (release) {
+      if (release && !receipts) {
         try {
           released = releaseHeldCommitments().durable;
         } catch (err) {
@@ -3363,6 +3540,15 @@ export function createChatLineHandler(
         }
       }
       try {
+        if (receipts) {
+          emitOutput(
+            receiptReviewLines({
+              ...costPresentation(),
+              ...built.governor?.conservativeState(),
+            }).join('\n'),
+          );
+          return;
+        }
         // ONE snapshot: the rows and the total they are printed under must come from the same read, or a concurrent
         // process's cost write can land between them and the panel prints rows summing to MORE than its own total.
         const { totalCostMicrocents, rows, coverage, models } =
@@ -3370,12 +3556,11 @@ export function createChatLineHandler(
         emitOutput(
           costNotice(totalCostMicrocents, rows, {
             ...costPresentation(),
+            nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
             coverage,
             models,
             ...(released === undefined ? {} : { released }),
-            ...(built.governor === undefined
-              ? {}
-              : { durabilityBroken: built.governor.conservativeState().durabilityBroken }),
+            ...(built.governor === undefined ? {} : built.governor.conservativeState()),
           }),
         );
       } catch (err) {
@@ -3450,14 +3635,15 @@ export function createChatLineHandler(
       // against the fixed five, and on twenty-four shipped models it would happily accept a tier the engine then
       // silently dropped. `/effort low` on `gpt-5.4-pro` (ladder: medium, high, xhigh) said "applies to your next
       // message", showed `low` in the footer, and sent nothing — the user paid for the provider's default.
-      const offered = effortTiersFor(built.agent.model);
+      const offered =
+        built.boundEffortTiers ?? effortTiersFor(built.agent.model, built.agent.provider);
       if (requested.length === 0) {
         // Bare `/effort`: show the current tier + EXPLAIN each one it can actually take (a discovery affordance —
         // the palette submits this bare form), marking the active one.
         const current = store.getSnapshot().reasoningEffort;
         if (offered.length === 0) {
           emitOutput(
-            `reasoning effort: ${effortUnavailableNote(built.agent.model, noticeSurface)}`,
+            `reasoning effort: ${effortUnavailableNote(built.agent.model, noticeSurface, built.agent.provider)}`,
           );
           return;
         }
@@ -3494,7 +3680,9 @@ export function createChatLineHandler(
       if (!offered.includes(tier)) {
         // A REAL tier that THIS model rejects. Refuse it here rather than binding it and letting the gate drop it
         // at send: a tier that is set, displayed, and never sent is the silent-billing bug this work removes.
-        emitOutput(effortRejectedNote(built.agent.model, tier, offered, noticeSurface));
+        emitOutput(
+          effortRejectedNote(built.agent.model, tier, offered, noticeSurface, built.agent.provider),
+        );
         return;
       }
       const already = store.getSnapshot().reasoningEffort === tier;
@@ -3544,6 +3732,10 @@ export function createChatLineHandler(
       // Actual first admission opens the engine moment; interactive stores observe it and the
       // onCompactionStart acknowledgement renders plain manual progress outside the turn iterator.
       // A first-pass budget refusal opens none and is reported by this command's typed result.
+      const observeSummary = built.handle.subscribe((event) => {
+        if (event.type === 'session:compaction_failed' && event.deliveryUncertain === true)
+          deliveryPaused = true;
+      });
       try {
         emitOutput(compactionNotice(await built.session.compact('manual')));
       } catch (cause) {
@@ -3552,6 +3744,7 @@ export function createChatLineHandler(
         // Preserve the owned fault above; its presentation remains fixed and content-free.
         emitOutput('compaction failed unexpectedly — the conversation is unchanged.');
       } finally {
+        observeSummary();
         // Idempotent fallback for a command/observer fault; admitted engine work closes its own moment.
         store.clearCompacting();
       }
@@ -3683,8 +3876,11 @@ export function createChatLineHandler(
     source?: SubmittedNoteSource,
     skillName?: string,
     admit?: QueuedTurnAdmission,
-    kind: 'user' | 'delegated' = 'user',
   ): Promise<void> {
+    await withTurnSlot(() => sendUserTurnNow(line, display, source, skillName, admit, 'user'));
+  }
+
+  async function withTurnSlot(work: () => Promise<void>): Promise<void> {
     const previous = turnSerial;
     let release: () => void = () => undefined;
     turnSerial = new Promise<void>((resolve) => {
@@ -3692,7 +3888,7 @@ export function createChatLineHandler(
     });
     await previous;
     try {
-      await sendUserTurnNow(line, display, source, skillName, admit, kind);
+      await work();
     } finally {
       release();
     }
@@ -3799,7 +3995,14 @@ export function createChatLineHandler(
           else pendingNotices.push(REQUEST_CONTEXT_FAULT_NOTICE);
         }
       }
-      if (cancelled() || (admit !== undefined && !admit.begin())) return;
+      if (cancelled()) return;
+      if (admit !== undefined) {
+        if (!built.session.canContinueRecipient()) {
+          admit.refuse('Waiting messages kept · connection changed · reconnect in /models');
+          return;
+        }
+        if (!admit.begin()) return;
+      }
       const showUser = (): void => {
         if (kind === 'delegated') {
           // A worker result is host-delivered context, not something the person typed. It gets a transcript
@@ -3855,8 +4058,25 @@ export function createChatLineHandler(
           providers: wiring.authoringServices?.providers,
           notice: emitOutput,
         });
-        if (perspectives === undefined) await built.session.sendMessage(line);
-        else await built.session.sendMessage(line, perspectives);
+        const observeDelivery = built.handle.subscribe((event) => {
+          if (event.type === 'session:compaction_failed' && event.deliveryUncertain === true)
+            deliveryPaused = true;
+          if (event.type !== 'session:turn_completed') return;
+          if (event.deliveryUncertain === true) deliveryPaused = true;
+          else if (
+            kind === 'user' &&
+            admit === undefined &&
+            event.stopReason === 'stop' &&
+            event.error === undefined
+          )
+            deliveryPaused = false;
+        });
+        try {
+          if (perspectives === undefined) await built.session.sendMessage(line);
+          else await built.session.sendMessage(line, perspectives);
+        } finally {
+          observeDelivery();
+        }
       } finally {
         stopWatchingDispatch?.();
         finishQuotes?.();
@@ -3948,11 +4168,6 @@ export function createChatLineHandler(
     // A foreground draft is an auxiliary request, not an ordinary persisted
     // turn. Still show the person's submitted prompt in the live transcript.
     if (interactive && !noticesStopped()) store.appendUser(redactSourceExcerpt(direct.description));
-    const refusal = wiring.sendGuard?.();
-    if (refusal !== undefined) {
-      emitOutput(refusal);
-      return;
-    }
     if (foregroundDraftAbort !== undefined) {
       emitOutput('A draft is already being prepared.');
       return;
@@ -3964,9 +4179,11 @@ export function createChatLineHandler(
         ? controller.signal
         : AbortSignal.any([controller.signal, workOwner.signal]);
     try {
-      const result = await prepareForegroundDraft(port, direct, signal, () =>
-        emitOutput(`Preparing ${direct.kind} draft… · Esc stop`),
-      );
+      const result = await prepareForegroundDraft(port, direct, signal, (attempt) => {
+        const refusal = wiring.sendGuard?.();
+        if (refusal !== undefined) throw new CliError('invalid_invocation', refusal);
+        if (attempt === 0) emitOutput(`Preparing ${direct.kind} draft… · Esc stop`);
+      });
       if (result.kind === 'existing') {
         emitOutput(
           'A draft is already open. Say “review draft”, or “replace draft: ” followed by the new creation request.',
@@ -4158,7 +4375,13 @@ export function createChatLineHandler(
             home: built.operatorHomeDir ?? homedir(),
             ownerSessionId: built.sessionId,
             configPath: deps.global.configPath,
-            route: () => ({ provider: built.agent.provider, model: built.agent.model }),
+            route: () => ({
+              provider: built.agent.provider,
+              model: built.agent.model,
+              ...(built.context.modelDeployment === undefined
+                ? {}
+                : { deployment: built.context.modelDeployment }),
+            }),
             providers: wiring.authoringServices?.providers,
             generate: (input) => built.session.runAuxiliaryRequest(input),
             canSave: () => store.getSnapshot().mode !== 'plan',
@@ -4266,7 +4489,10 @@ export function createChatLineHandler(
                 rows,
                 coverage,
                 models,
-                presentation: costPresentation(),
+                presentation: {
+                  ...costPresentation(),
+                  nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
+                },
                 governor: built.governor?.conservativeState(),
               };
             },
@@ -4375,6 +4601,17 @@ export function createChatLineHandler(
                     deps.global,
                     () => built.workOwner?.assertAdmitting(),
                     modeControl.beforeTurn,
+                    {
+                      ...(deps.notesFlow === undefined ? {} : { mcpPrompts: deps.notesFlow }),
+                      ...(built.workOwner === undefined
+                        ? {}
+                        : {
+                            work: built.workOwner.work,
+                            nativeProcesses: createNativeProcessController(
+                              built.workOwner.invocation.registry,
+                            ),
+                          }),
+                    },
                   ),
                   activeLimits: () => ({
                     ...built.session.turnLimits,
@@ -4385,7 +4622,8 @@ export function createChatLineHandler(
               }),
           effort: {
             model: () => built.agent.model,
-            tiers: () => effortTiersFor(built.agent.model),
+            tiers: () =>
+              built.boundEffortTiers ?? effortTiersFor(built.agent.model, built.agent.provider),
             current: () => store.getSnapshot().reasoningEffort,
             apply: modeControl.onSetEffort,
           },
@@ -4398,13 +4636,25 @@ export function createChatLineHandler(
             store,
             modeControl.onSetEffort,
             {
-              readEffective: () => readLiveConfig().config.chat.defaultModel,
+              readEffective: () => readModelSettingsConfig().config.chat.defaultModel,
+              readEffectiveDeployment: () =>
+                readModelSettingsConfig().config.chat.defaultDeployment,
+              readEffectiveProvider: () => readModelSettingsConfig().config.chat.defaultProvider,
+              readEffectiveEffort: () => readModelSettingsConfig().config.chat.reasoningEffort,
               closing: noticesStopped,
               failure: (cause) => workOwner?.failure(cause),
             },
-            () => readLiveConfig().config.chat.defaultProvider,
-            () => readLiveConfig().config.chat.reasoningEffort,
-            () => readLiveConfig().config.notes.indexTokens > 0,
+            () => modelScopeDefaults(readModelConfig(), opened.db),
+            (choice, expected) => {
+              workOwner?.assertAdmitting();
+              return saveProjectModelDefault(
+                opened.db,
+                modelSettingsCwd,
+                readModelConfig().homeDir,
+                choice,
+                expected,
+              );
+            },
           ),
           // `/mode` (one list, two actions: MVP-11 unit 8, OD-25): `Enter` applies this chat through the session's one mode setter, which records
           // the change, refuses an unrecorded widening and announces itself; `[s]` saves the startup default through the writer's flow on this chat's
@@ -4464,7 +4714,6 @@ interface FreshChatWiringDeps {
   readonly uuid: () => string;
   readonly providers: ProviderResolver;
   readonly mcpSecretResolver: McpSecretResolver;
-  readonly mcpRegistrations: BuildChatSessionOptions['mcpRegistrations'];
   readonly configPath: string | undefined;
   readonly io: CliIo;
   readonly global: GlobalOptions;
@@ -4483,7 +4732,7 @@ interface FreshChatWiringDeps {
   readonly altScreen?: boolean | undefined;
 }
 
-type ClearAgentBinding = Pick<BuiltChatSession, 'agent' | 'modelOrigin'>;
+type ClearAgentBinding = Pick<BuiltChatSession, 'agent' | 'modelOrigin' | 'context'>;
 
 async function buildFreshChatWiring(
   deps: FreshChatWiringDeps,
@@ -4543,7 +4792,11 @@ async function buildFreshChatWiring(
         ? {}
         : { maxTokensEstimate: deps.maxTokensEstimate }),
       agent: binding.agent,
+      ...(binding.context.modelDeployment === undefined
+        ? {}
+        : { modelDeployment: binding.context.modelDeployment }),
       boundModelOrigin: binding.modelOrigin ?? 'repository',
+      ...(binding.context.builtInChat === true ? { boundBuiltInChat: true } : {}),
       agentRef: undefined,
       cwd: deps.cwd,
       projectConfigDir: deps.projectConfigDir,
@@ -4551,7 +4804,7 @@ async function buildFreshChatWiring(
       uuid: deps.uuid,
       providers: deps.providers,
       mcpSecretResolver: deps.mcpSecretResolver,
-      ...(deps.mcpRegistrations === undefined ? {} : { mcpRegistrations: deps.mcpRegistrations }),
+      mcpRegistrations: start.loaded.config.mcpServers,
       ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
       onBudgetWarning: deps.onBudgetWarning,
       ...(deps.onCompactionStart === undefined
@@ -4588,6 +4841,7 @@ async function buildFreshChatWiring(
       {
         usageStore: createSessionUsageStore(deps.opened.db),
         mode: 'fresh',
+        ...sessionWriterFor(deps.opened, built.sessionId),
         attachUsageWriter: built.attachUsageWriter,
         governor: built.governor,
         attachDurabilityProbe: built.attachDurabilityProbe,
@@ -4647,7 +4901,11 @@ async function buildFreshChatWiring(
     resolver: deps.providers,
     agentMcpServers: built.agent.mcp_servers ?? [],
     mcpSkipped: built.mcpSkipped,
+    mcpAttachmentObservations: built.mcpAttachmentObservations,
     confinement: built.confinement,
+    modelDeployment: built.context.modelDeployment,
+    boundToolSupport: built.boundToolSupport,
+    connectionNeedsReapply: built.connectionNotice !== undefined,
     reviewer: () => reviewerFactsOf(built, store.reviewerState),
   });
   return {
@@ -4664,6 +4922,7 @@ async function buildFreshChatWiring(
           delegation: {
             port: delegationPort,
             buildSession: createDelegationSessionFactory({
+              parentUsage: built.delegatedUsage,
               buildSession: deps.buildSession,
               cwd: built.context.workingDir,
               projectConfigDir: deps.projectConfigDir,
@@ -4695,8 +4954,10 @@ async function buildFreshChatWiring(
       deps.opened,
       deps.providers,
       built.agent.model,
+      deps.homeDir,
       deps.now,
       deps.uuid,
+      deps.chat,
       built.workOwner,
     ),
     ...(deps.altScreen === undefined ? {} : { altScreen: deps.altScreen }),
@@ -4728,7 +4989,6 @@ function createClearRebuild(params: {
   readonly uuid: () => string;
   readonly providers: ProviderResolver;
   readonly mcpSecretResolver: McpSecretResolver;
-  readonly mcpRegistrations: BuildChatSessionOptions['mcpRegistrations'];
   readonly opened: OpenedSessionStore;
   readonly buildSession: typeof buildChatSession;
   readonly io: CliIo;
@@ -4754,7 +5014,6 @@ function createClearRebuild(params: {
     uuid: params.uuid,
     providers: params.providers,
     mcpSecretResolver: params.mcpSecretResolver,
-    mcpRegistrations: params.mcpRegistrations,
     configPath: params.global.configPath,
     io: params.io,
     global: params.global,
@@ -4794,6 +5053,7 @@ function seedResumedWiring(
    *  full-screen viewport (F1). Both callers pass the resolved one. */
   transcriptBound: TranscriptBound,
   carriedTranscript: readonly TranscriptEntry[],
+  observed: AgentSessionRecord,
   initialRestore = false,
 ): { store: ChatStoreController; persister: SessionPersister } {
   const costs = opened.store.loadSessionCostBreakdown(resumed.sessionId);
@@ -4819,6 +5079,11 @@ function seedResumedWiring(
     {
       usageStore: createSessionUsageStore(opened.db),
       mode: 'adopt',
+      ...sessionWriterFor(opened, resumed.sessionId, {
+        spend: resumed.resumeState,
+        nextSequence: resumed.nextSequenceNumber,
+        observed,
+      }),
       attachUsageWriter: resumed.attachUsageWriter,
       governor: resumed.governor,
       attachDurabilityProbe: resumed.attachDurabilityProbe,
@@ -4867,7 +5132,6 @@ interface ReseatWiringDeps {
   readonly uuid: () => string;
   readonly providers: ProviderResolver;
   readonly mcpSecretResolver: McpSecretResolver;
-  readonly mcpRegistrations: BuildChatSessionOptions['mcpRegistrations'];
   readonly configPath: string | undefined;
   readonly io: CliIo;
   readonly global: GlobalOptions;
@@ -4901,7 +5165,7 @@ interface ReseatWiringDeps {
 async function buildReseatWiring(
   deps: ReseatWiringDeps,
   oldSessionId: string,
-  target: ReseatTarget,
+  target: ReseatTarget | undefined,
   /** The OUTGOING store's rendered transcript (2.6.C / F1) — what the reseated store opens with, so the full-screen
    *  viewport does not go blank. The gate drops it on the inline renderer (its lines are already printed). */
   carriedTranscript: readonly TranscriptEntry[],
@@ -4910,8 +5174,16 @@ async function buildReseatWiring(
   retainedProjectConfinement: ProjectConfinementObservation | undefined,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
+  const checkConnection = () => {
+    if (target?.connectionCurrent?.() === false)
+      throw new CliError(
+        'invalid_invocation',
+        'The selected connection changed. Review the account in /models.',
+      );
+  };
+  checkConnection();
   let start = deps.startingModes.resolve(deps.global.cwd);
-  const loaded = deps.opened.store.loadFull(oldSessionId);
+  const loaded = loadSessionSpendSnapshot(deps.opened.db, deps.opened.store, oldSessionId);
   if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
     // The session we just drove is gone / has no snapshot — cannot resume it under a new model. Loud: runReplLoop
     // surfaces it and the prior conversation stays resumable (it was persisted before this fault).
@@ -4922,16 +5194,24 @@ async function buildReseatWiring(
   }
   // Swap the bound model/provider (dropping the original fallback_chain) via the shared ADR-0059 rule; the picker's
   // effort sub-step (ADR-0066) rides `target.reasoningEffort` onto the swapped agent (or drops any prior tier).
-  const newAgent = swapAgentModel(
-    loaded.session.agentSnapshot,
-    target.modelId,
-    target.provider,
-    target.reasoningEffort,
-  );
-  // The record the resumed session rebinds from: the just-ended row with the model-swapped agent snapshot.
-  // (The row's own `modelId` FK column stays as-is — per-message/session `modelId` attribution is deferred with
-  // the 2.6.C cost breakdown; see persister.ts. `reconstructSessionState` reads only the transcript + cost here.)
-  const record: AgentSessionRecord = { ...loaded.session, agentSnapshot: newAgent };
+  // With no target, recover the exact stored plan, including fallback destinations.
+  const record: AgentSessionRecord =
+    target === undefined
+      ? loaded.session
+      : {
+          ...loaded.session,
+          agentSnapshot: swapAgentModel(
+            loaded.session.agentSnapshot,
+            target.modelId,
+            target.provider,
+            target.reasoningEffort,
+          ),
+          context: {
+            ...loaded.session.context,
+            modelDeployment: target.deployment,
+            fallbackDestinations: undefined,
+          },
+        };
   if (record.context.workingDir !== deps.global.cwd)
     start = deps.startingModes.resolve(record.context.workingDir);
   // Re-read the user-pricing overlay FRESH from the shared db (mirrors buildFreshChatWiring) so a mid-session
@@ -4943,7 +5223,7 @@ async function buildReseatWiring(
     : undefined;
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
-      reseated: true,
+      ...(target === undefined ? {} : { reseated: true }),
       requestContext: 'chat',
       notesConfig: start.loaded.config.notes,
       undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
@@ -4987,11 +5267,15 @@ async function buildReseatWiring(
         ? {}
         : { maxTokensEstimate: deps.maxTokensEstimate }),
       record,
+      recoveredRouteExposure: loaded.recoveredRouteExposure,
       messages: loaded.messages,
       now: deps.now,
-      providers: deps.providers,
+      providers:
+        target?.connectionCurrent === undefined
+          ? deps.providers
+          : retainConnection(deps.providers, target.provider, target.connectionCurrent),
       mcpSecretResolver: deps.mcpSecretResolver,
-      ...(deps.mcpRegistrations === undefined ? {} : { mcpRegistrations: deps.mcpRegistrations }),
+      mcpRegistrations: start.loaded.config.mcpServers,
       ...(resolvePrice.size === 0 ? {} : { resolvePrice }),
       onBudgetWarning: deps.onBudgetWarning,
       ...(deps.onCompactionStart === undefined
@@ -5006,6 +5290,7 @@ async function buildReseatWiring(
   const resumed = host === undefined ? await build() : await host.build(build);
   let seeded: { store: ChatStoreController; persister: SessionPersister };
   try {
+    checkConnection();
     seeded = seedResumedWiring(
       resumed,
       deps.opened,
@@ -5014,7 +5299,11 @@ async function buildReseatWiring(
       deps.uuid,
       transcriptBoundFor(chatAltActive(deps, deps.altScreen)),
       carriedTranscript,
+      loaded.session,
     );
+    // Complete adoption inside the guarded swap. The driver starts this
+    // idempotent persister again only after the replacement is usable.
+    seeded.persister.start();
   } catch (err) {
     // Acquire-then-guard: the resumed session's MCP children are already spawned — reclaim them before the failure
     // propagates so a persister-construction throw never orphans a stdio child (best-effort; never mask the primary).
@@ -5047,14 +5336,21 @@ async function buildReseatWiring(
     resolver: deps.providers,
     agentMcpServers: resumed.agent.mcp_servers ?? [],
     mcpSkipped: resumed.mcpSkipped,
+    mcpAttachmentObservations: resumed.mcpAttachmentObservations,
     confinement: resumed.confinement,
+    modelDeployment: resumed.context.modelDeployment,
+    boundToolSupport: resumed.boundToolSupport,
+    connectionNeedsReapply: resumed.connectionNotice !== undefined,
     reviewer: () => reviewerFactsOf(resumed, seeded.store.reviewerState),
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.
   const fromModel = loaded.session.agentSnapshot.model;
-  const modelSwitchIntro = withGlyphForm(!deps.global.color, () =>
-    modelSwitchNotice(fromModel, target.modelId),
-  );
+  const modelSwitchIntro =
+    target === undefined
+      ? 'Model switch failed. Your saved conversation is open again.'
+      : withGlyphForm(!deps.global.color, () =>
+          modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
+        );
   return {
     startingModes: deps.startingModes,
     authoringServices: { providers: deps.providers, mcpSecretResolver: deps.mcpSecretResolver },
@@ -5074,6 +5370,7 @@ async function buildReseatWiring(
             delegation: {
               port: delegationPort,
               buildSession: createDelegationSessionFactory({
+                parentUsage: resumed.delegatedUsage,
                 buildSession: deps.buildSession,
                 cwd: resumed.context.workingDir,
                 projectConfigDir: delegatedProjectConfigDir,
@@ -5129,8 +5426,10 @@ async function buildReseatWiring(
       deps.opened,
       deps.providers,
       resumed.agent.model,
+      deps.homeDir,
       deps.now,
       deps.uuid,
+      deps.chat,
       resumed.workOwner,
     ),
     ...(deps.altScreen === undefined ? {} : { altScreen: deps.altScreen }),
@@ -5160,7 +5459,6 @@ function createReseatRebuild(params: {
   readonly uuid: () => string;
   readonly providers: ProviderResolver;
   readonly mcpSecretResolver: McpSecretResolver;
-  readonly mcpRegistrations: BuildChatSessionOptions['mcpRegistrations'];
   readonly opened: OpenedSessionStore;
   readonly buildResumedSession: typeof buildResumedChatSession;
   /** The FRESH builder a delegated child uses. */
@@ -5171,7 +5469,7 @@ function createReseatRebuild(params: {
   readonly altScreen?: boolean | undefined;
 }): (
   oldSessionId: string,
-  target: ReseatTarget,
+  target: ReseatTarget | undefined,
   carriedTranscript: readonly TranscriptEntry[],
   contextState?: ChatRequestContext,
   retainedUndo?: ChatUndo,
@@ -5194,7 +5492,6 @@ function createReseatRebuild(params: {
     uuid: params.uuid,
     providers: params.providers,
     mcpSecretResolver: params.mcpSecretResolver,
-    mcpRegistrations: params.mcpRegistrations,
     configPath: params.global.configPath,
     io: params.io,
     global: params.global,
@@ -5623,6 +5920,19 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
         ? {
             doctor: {
               scope: deps.doctorScope ?? wiring,
+              diagnostics: {
+                db: wiring.opened.db,
+                requiresVerifiedPrice: () =>
+                  requiresVerifiedChatPricing(
+                    loadResolvedConfig({
+                      cwd: deps.global.cwd,
+                      configPath: deps.global.configPath,
+                      ...(built.operatorHomeDir === undefined
+                        ? {}
+                        : { home: built.operatorHomeDir }),
+                    }).config.chat,
+                  ),
+              },
               surface: 'standalone-chat' as const,
               resultKey: built.sessionId,
               probes: wiring.doctorProbes,
@@ -5726,7 +6036,7 @@ function resolveSwapRebuild(
   reseatRebuild:
     | ((
         oldSessionId: string,
-        target: ReseatTarget,
+        target: ReseatTarget | undefined,
         carriedTranscript: readonly TranscriptEntry[],
         contextState?: ChatRequestContext,
         retainedUndo?: ChatUndo,
@@ -5920,7 +6230,7 @@ export async function runReplLoop(
   rebuild?: (binding: ClearAgentBinding) => Promise<ReplWiring>,
   reseatRebuild?: (
     oldSessionId: string,
-    target: ReseatTarget,
+    target: ReseatTarget | undefined,
     carriedTranscript: readonly TranscriptEntry[],
     contextState?: ChatRequestContext,
     retainedUndo?: ChatUndo,
@@ -6194,7 +6504,30 @@ export async function runReplLoop(
               const oldUndo = current.built.undo;
               const oldStore = current.store;
               const hasUndo = (oldUndo?.describe().files ?? 0) > 0;
-              const nextWiring = await next();
+              let nextWiring: ReplWiring;
+              let recovered = false;
+              try {
+                nextWiring = await next();
+              } catch (failure) {
+                // The previous writer has retired. Restore the same durable
+                // conversation in this terminal without replaying any draft.
+                if (
+                  outcome.kind !== 'reseat' ||
+                  outcome.carriedQueue === undefined ||
+                  reseatRebuild === undefined ||
+                  Boolean(deps.chatLifetime?.interrupted)
+                )
+                  throw failure;
+                nextWiring = await reseatRebuild(
+                  oldSessionId,
+                  undefined,
+                  oldStore.getSnapshot().state.transcript,
+                  current.built.requestContextState,
+                  oldUndo,
+                  current.built.projectConfinementObservation,
+                );
+                recovered = true;
+              }
               if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
               current = nextWiring;
               // A `/models` reseat continues the conversation, so what the reviewer remembers of it continues (ADR-0158 section 11); a `/clear` is a new chat.
@@ -6206,7 +6539,9 @@ export async function runReplLoop(
                 if (outcome.kind === 'reseat' && outcome.target !== undefined) {
                   current.store.updateQueue(() => pending);
                   const destination = flowLine(
-                    `${outcome.target.provider} / ${outcome.target.modelId}`,
+                    recovered
+                      ? `${current.built.agent.provider} / ${current.built.agent.model}`
+                      : `${outcome.target.provider} / ${outcome.target.modelId}`,
                   );
                   current.store.notice(
                     `${pending.items.length} queued messages kept and paused · when sent: ${destination}`,
@@ -6474,7 +6809,11 @@ export function makePlainPrinter(
         if (event.reason !== 'manual') io.writeErr('compacting: summarizing the conversation…\n');
         return;
       case 'session:compaction_failed':
-        if (event.reason !== 'manual')
+        if (event.deliveryUncertain === true && event.reason === 'auto-threshold')
+          io.writeErr(
+            'The summary request may have run. Check provider usage before sending again.\n',
+          );
+        else if (event.reason !== 'manual')
           io.writeErr(
             event.error.code === 'budget_exceeded'
               ? 'Compaction budget refused — the conversation is unchanged.\n'
@@ -6500,6 +6839,15 @@ export function makePlainPrinter(
           );
         return;
       case 'session:turn_completed': {
+        if (event.deliveryUncertain === true) {
+          const notice = scopedRefusalNotice(event.error?.message);
+          io.writeErr(
+            (notice ?? 'The request may have run. Check provider usage before sending it again.') +
+              '\n',
+          );
+          io.writeOut(event.error === undefined ? '\n' : `\n[turn failed: ${event.error.code}]\n`);
+          return;
+        }
         if (event.error === undefined) {
           io.writeOut('\n');
           return;
@@ -6518,8 +6866,12 @@ export function makePlainPrinter(
         // Build the optional hint LINE separately (no nested template literal) before composing the output.
         const hintLine = hint === undefined ? '' : `${hint}\n`;
         let fact = '';
-        if (event.error.code === 'context_overflow') {
+        const notice = scopedRefusalNotice(event.error.message);
+        if (notice !== undefined) fact = ` — ${notice}`;
+        else if (event.error.code === 'context_overflow') {
           fact = ` — ${sanitizeInline(event.error.message)}`;
+        } else if (event.error.code === 'provider_rate_limit') {
+          fact = ` — ${providerLimitNotice(event.error.message)}`;
         } else if (recoveryHints && event.error.code === 'tool_denied') {
           fact = ` — ${projectDenialExplanation(event.error.message)}`;
         }

@@ -1,4 +1,4 @@
-import { toWire, ToolDefSchema, type ProviderId, type ToolWire } from '@relavium/llm';
+import { toWire, ToolDefSchema, type BuiltInProviderId, type ToolWire } from '@relavium/llm';
 import { describe, expect, it } from 'vitest';
 
 import { BUILTIN_TOOLS } from './builtins.js';
@@ -245,7 +245,12 @@ describe('actual built-in model metadata through the public LLM seam', () => {
       expectBounds(shape.id, tool.llmVisibleParams);
     });
 
-    for (const provider of ['anthropic', 'openai', 'deepseek', 'gemini'] satisfies ProviderId[]) {
+    for (const provider of [
+      'anthropic',
+      'openai',
+      'deepseek',
+      'gemini',
+    ] satisfies BuiltInProviderId[]) {
       it(`[MODEL-LOWERING] ${shape.id} keeps descriptions, bounds and configuration exclusions for ${provider}`, () => {
         const tool = builtin(shape.id);
         const parsed = ToolDefSchema.parse({

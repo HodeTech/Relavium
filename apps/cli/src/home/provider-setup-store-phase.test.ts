@@ -146,6 +146,7 @@ function rig(options: {
   const stored = new Map<string, string>();
   let atKeychain: NativePromptSnapshot | undefined;
   const keychain: KeychainStore = {
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => stored.get(account) ?? null,
     set: (account, value) => {
       atKeychain = channel.ui.getSnapshot();

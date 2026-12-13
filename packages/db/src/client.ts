@@ -1,7 +1,7 @@
 import { RelaviumError } from '@relavium/shared';
 
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import Database from 'better-sqlite3';
@@ -10,6 +10,8 @@ import { migrateWithOwnedStorageFacts } from './migration-storage-origin.js';
 import { databaseLocation, rememberDatabaseLocation } from './database-file-identity.js';
 import {
   hasOwnedClient,
+  isOwnedStorageFailure,
+  openOwnedExistingSqlite,
   rememberOwnedClient,
   transferStorageFailure,
   withOwnedFilesystem,
@@ -95,6 +97,12 @@ export class DbOpenError extends RelaviumError {
   }
 }
 
+function syncHistoryCheckpoints(db: Database.Database, path: string): void {
+  if (process.platform === 'darwin' && basename(path) === 'history.db') {
+    withOwnedSqlite(() => db.pragma('checkpoint_fullfsync = ON'));
+  }
+}
+
 /** Open an existing database for short catalog reads without creation or migrations. */
 export function openReadOnlyClient(path: string): DbClient {
   if (path.startsWith('file:') || path === ':memory:') {
@@ -106,9 +114,8 @@ export function openReadOnlyClient(path: string): DbClient {
   }
   let opened: Database.Database | undefined;
   try {
-    opened = withOwnedSqlite(
-      () => new Database(path, { readonly: true, fileMustExist: true, timeout: 250 }),
-    );
+    opened = openOwnedExistingSqlite(path, { readonly: true, timeout: 250 });
+    syncHistoryCheckpoints(opened, path);
     const db = drizzle(opened, { schema });
     rememberOwnedClient(db, opened);
     return { db, sqlite: opened, path };
@@ -129,6 +136,66 @@ export function openReadOnlyClient(path: string): DbClient {
     });
     if (cleanupFailure === undefined) transferStorageFailure(failure, cause);
     throw failure;
+  }
+}
+
+/** Open an initialized operator registry with nonblocking SQLite lock admission. */
+export function openExistingRegistryWriter(
+  path: string,
+  captureClose?: (close: () => void) => void,
+): DbClient {
+  if (path.startsWith('file:') || path === ':memory:') {
+    throw new DbOpenError(
+      'uri_unsupported',
+      'The registry requires an existing database file.',
+      path,
+    );
+  }
+  const sqlite = openOwnedExistingSqlite(path, { timeout: 0 });
+  const close = (): void => {
+    if (sqlite.open) sqlite.close();
+  };
+  try {
+    captureClose?.(close);
+    withOwnedSqlite(() => {
+      sqlite.pragma('foreign_keys = ON');
+      // The registry can authorize external keychain effects. Its intent and
+      // publication records must survive a power loss ahead of those effects.
+      sqlite.pragma('synchronous = FULL');
+      if (process.platform === 'darwin') sqlite.pragma('fullfsync = ON');
+    });
+    syncHistoryCheckpoints(sqlite, path);
+    const db = drizzle(sqlite, { schema });
+    rememberOwnedClient(db, sqlite);
+    return { db, sqlite, path };
+  } catch (cause) {
+    close();
+    throw cause;
+  }
+}
+
+/**
+ * Take the process-lifetime claim on an initialized, separate key-custody lock database.
+ * The host admits the private pathname. No operation may continue if the OS lock is busy.
+ */
+export function acquireProviderKeyClaim(path: string, captureClose: (close: () => void) => void) {
+  const sqlite = withOwnedSqlite(() => new Database(path, { fileMustExist: true, timeout: 0 }));
+  const close = (): void => {
+    if (sqlite.open) sqlite.close();
+  };
+  try {
+    captureClose(close);
+    withOwnedSqlite(() => sqlite.exec('BEGIN EXCLUSIVE'));
+    return { kind: 'held' as const, close, held: () => sqlite.open && sqlite.inTransaction };
+  } catch (cause) {
+    close();
+    if (
+      cause instanceof Database.SqliteError &&
+      isOwnedStorageFailure(cause) &&
+      cause.code.startsWith('SQLITE_BUSY')
+    )
+      return { kind: 'busy' as const, close };
+    throw cause;
   }
 }
 
@@ -195,6 +262,7 @@ export function createClient(
     // It was not: `createClient` is the shipping open path. (Setting `busy_timeout` first was measured too,
     // and does NOT help — 15/25 with it first against 17/25 with it second — so the pragma order is left as
     // it was rather than changed on a plausible-sounding theory.)
+    syncHistoryCheckpoints(opened, path);
     withBusyRetry(() => withOwnedSqlite(() => opened.pragma('journal_mode = WAL')));
     withOwnedSqlite(() => opened.pragma('foreign_keys = ON'));
     withOwnedSqlite(() => opened.pragma('busy_timeout = 5000'));

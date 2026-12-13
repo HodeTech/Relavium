@@ -16,6 +16,7 @@ const suites = [
     filter: 'relavium',
     files: [
       'src/render/tui/viewport.test.ts',
+      'src/render/tui/terminal-widths.test.ts',
       'src/render/tui/selection.test.ts',
       'src/process/native-process-owner.test.ts',
       'src/engine/tool-host/fs.test.ts',

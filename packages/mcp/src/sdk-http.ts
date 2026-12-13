@@ -31,6 +31,7 @@ import { McpLifetimeError, McpWorkScope } from './work-scope.js';
  */
 export interface McpFetchWorkOptions extends ToolHostCallOptions {
   readonly signal?: AbortSignal;
+  readonly assertDispatch?: () => void;
 }
 export type McpFetch = (
   url: string | URL,
@@ -102,6 +103,9 @@ export async function openHttpConnection(
               spec.fetch(url, init, {
                 retainWork: lifetime.work.retainWork,
                 signal: lifetime.signal,
+                ...(lifetime.assertDispatch === undefined
+                  ? {}
+                  : { assertDispatch: lifetime.assertDispatch }),
               }),
             );
           },

@@ -471,6 +471,56 @@ it('pending media is discovered and cleared only for its own node terminal', () 
   expect(r.isResumable(RUN)).toBe(false);
 });
 
+it.each(['node:completed', 'node:failed', 'node:skipped'])(
+  'keeps a recovered %s until the interrupted sibling has matching evidence',
+  (type) => {
+    const request = {
+      nodeId: 'writer',
+      model: 'offline',
+      invocation: {
+        producerId: 'first',
+        ordinal: 1,
+        dispatchId: 'work',
+        round: 0,
+        chainAttempt: 1,
+      },
+    };
+    const r = fold([
+      row({ type: 'cost:usage_pending', ...request }),
+      row({
+        type: 'media_job:submitted',
+        nodeId: 'image',
+        jobId: 'offline-job',
+        provider: 'openai',
+        model: 'offline',
+        modality: 'image',
+        startedAt: TS,
+        deadlineAt: '2026-10-03T00:01:00.000Z',
+      }),
+      type === 'node:completed'
+        ? completed('image')
+        : type === 'node:failed'
+          ? row({
+              type,
+              nodeId: 'image',
+              error: { code: 'run_timeout', message: 'expired', retryable: false },
+            })
+          : row({ type, nodeId: 'image', reason: 'branch_not_taken' }),
+    ]);
+    expect(r.pendingMediaJobs(RUN)).toEqual([]);
+    expect(r.isResumable(RUN)).toBe(true);
+    const refusal = {
+      type: 'cost:usage_disposition',
+      ...request,
+      disposition: { kind: 'not_invoked', reason: 'cancelled' },
+    };
+    r.apply(row({ ...refusal, model: 'other' }));
+    expect(r.isResumable(RUN)).toBe(true);
+    r.apply(row(refusal));
+    expect(r.isResumable(RUN)).toBe(false);
+  },
+);
+
 it('an authoritative absence of deadline cannot acquire a deadline from a companion', () => {
   corruption([paused(), humanPause('g1', 'agent', deadline)], 'gate_state_conflict');
 });
@@ -483,7 +533,8 @@ it('an authoritative pause cannot remove a legacy companion deadline', () => {
 it('persisted JSON round trips normalize absent scalar optional keys before matching companions', () => {
   if (quoted.kind !== 'quoted') throw new Error('expected quote');
   const first = quoted.quote.provenance.entries[0];
-  if (first === undefined) throw new Error('expected entry');
+  if (first === undefined || first.estimate.kind === 'scoped_route')
+    throw new Error('expected model estimate');
   const withAbsentOptions = {
     kind: 'quoted',
     quote: {

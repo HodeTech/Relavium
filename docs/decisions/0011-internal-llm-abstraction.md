@@ -4,6 +4,10 @@
 - **Date**: 2026-06-03
 - **Related**: [0004-vercel-ai-sdk-multi-llm.md](0004-vercel-ai-sdk-multi-llm.md) (supersedes), [0003-pure-ts-engine-not-langgraph-python.md](0003-pure-ts-engine-not-langgraph-python.md), [0006-os-keychain-for-api-keys.md](0006-os-keychain-for-api-keys.md), [0018-desktop-execution-and-rust-egress.md](0018-desktop-execution-and-rust-egress.md) (per-host egress + key handling), [0024-agent-first-entry-point-agentsession.md](0024-agent-first-entry-point-agentsession.md) (seam reused by chat-mode agents), [0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md](0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md) (amends the seam shape), [tech-stack.md](../tech-stack.md)
 
+> **MVP-9 amendment accepted 2026-12-06.** [ADR-0186](0186-provider-identities-resolve-to-approved-routes.md) updates the closed
+> provider identity policy for the staged MVP-9 registry. The seam still keeps
+> vendor types behind owned adapters.
+
 > **Amended 2026-08-18 by [ADR-0082](0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md).**
 > The seam gains three things, none of which changes what crosses it. **Two have landed:** a new
 > `LlmErrorKind` **`protocol`** for a grammar violation, deliberately NOT retryable; and an optional

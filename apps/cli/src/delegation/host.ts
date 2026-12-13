@@ -20,6 +20,7 @@ import {
   type DelegationStatus,
   type DelegationTranscriptEntry,
   type EphemeralAgentSpec,
+  type ReasoningEffort,
 } from '@relavium/shared';
 import type {
   AgentDefinition,
@@ -29,6 +30,7 @@ import type {
   SessionStreamHandleEvent,
   SessionTurnPolicy,
 } from '@relavium/core';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ProviderResolver } from '../engine/providers.js';
 import type { ChatMode } from '../chat/chat-mode.js';
 import { CliError } from '../process/cli-error.js';
@@ -66,6 +68,7 @@ export interface DelegatedChildSession {
   readonly closeOutputStore?: (() => Promise<void>) | undefined;
   /** The tools the built child actually offers (a real `BuiltChatSession` has this; a test fake may omit it). */
   readonly wiredTools?: readonly string[];
+  readonly context?: { readonly modelDeployment?: ReviewedModelDeployment | undefined };
 }
 
 /** The child-session builder a host injects. It receives the already-clamped agent and must create a fresh session. */
@@ -73,6 +76,7 @@ export type DelegationSessionFactory = (
   agent: AgentDefinition,
   options: {
     readonly maxCostMicrocents: number | undefined;
+    readonly modelDeployment?: ReviewedModelDeployment;
     readonly onListenerError: (note: string) => void;
     /** The child's relay for `ask_user`; absent ⇒ the tool is not offered. */
     readonly askUser?: AskUserDelegate;
@@ -87,6 +91,9 @@ export interface DelegationHostOptions {
   readonly projectConfigDir: string | undefined;
   readonly homeDir: string;
   readonly parentAgent: Agent;
+  /** A live operator-selected effort for specialists that share the parent's route. */
+  readonly parentReasoningEffort?: () => ReasoningEffort | undefined;
+  readonly parentDeployment?: ReviewedModelDeployment | undefined;
   /** The tool ids the parent may actually offer this turn; every child grant is intersected with this. */
   readonly parentTools: readonly string[];
   /** The most workers this host may have live at once; `0` is unlimited, absent is the maintained default 20. */
@@ -96,8 +103,9 @@ export interface DelegationHostOptions {
   /** The per-worker token cap, checked before each turn after the first. Absent/0 ⇒ none. */
   readonly childMaxTotalTokens?: number;
   readonly parentMaxCostMicrocents: number | undefined;
-  /** The parent's realized spend now, read at each launch (the store is the authority). */
+  /** The root chat's realized spend now, read by the root's launch gate. */
   readonly parentCostMicrocents: () => number;
+  readonly parentIncludesWorkers?: boolean;
   /** The current chat mode, used only to refuse a personal-library keep in plan mode. */
   readonly mode: () => ChatMode;
   readonly route: () => { readonly provider: Agent['provider']; readonly model: string };
@@ -198,6 +206,11 @@ interface PendingQuestion {
   readonly cleanup: () => void;
 }
 
+interface ChildFrame {
+  readonly delivery: DelegatedOutcome | DelegatedQuestion;
+  readonly text: string;
+}
+
 interface Worker {
   readonly id: string;
   readonly name: string;
@@ -235,7 +248,7 @@ interface Worker {
   /** A stop asked for the tree slot only once the provider call actually ends. */
   releaseWhenRunEnds?: boolean;
   /** Frames from this worker's own workers, waiting to be delivered at its next turn boundary. */
-  readonly childFrames: string[];
+  childFrames: ChildFrame[];
   /** Frames evicted from the bounded queue; reported to the lead as a readable loss notice. */
   childFramesDropped: number;
   /** The operator-only chat flow, bounded; never model-facing and never durable. */
@@ -252,6 +265,8 @@ interface Worker {
   run?: Promise<void>;
   /** The parent MODEL has already received this result through `delegation_status`/`_control`. */
   modelRead: boolean;
+  /** An id survives a follow-up. Only the current question or result may still reach the parent. */
+  currentDelivery?: DelegatedOutcome | DelegatedQuestion;
   settledOnce: boolean;
   treeReleased: boolean;
   settled: Promise<void>;
@@ -339,8 +354,8 @@ function isSettled(status: DelegationStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'stopped';
 }
 
-function isStopped(worker: Worker): boolean {
-  return worker.status === 'stopped';
+function isTerminated(worker: Worker): boolean {
+  return worker.status === 'stopped' || worker.status === 'failed';
 }
 
 function isCompleted(worker: Worker): boolean {
@@ -377,6 +392,7 @@ export class DelegationHost {
   readonly #maxDepth: number;
   readonly #tree: DelegationTree;
   #closed = false;
+  #closing?: Promise<void>;
 
   constructor(options: DelegationHostOptions) {
     this.#options = options;
@@ -449,6 +465,11 @@ export class DelegationHost {
     return this.#workers.get(id)?.modelRead === true;
   }
 
+  /** Recheck the original callback object at the turn boundary, even if the worker reopened. */
+  isDeliveryPending(delivery: DelegatedOutcome | DelegatedQuestion): boolean {
+    return this.#workers.get(delivery.worker.id)?.currentDelivery === delivery;
+  }
+
   /** Stop one worker without closing the host; an operator action, not a model authority. */
   stop(id: string): boolean {
     const worker = this.#workers.get(id);
@@ -456,14 +477,19 @@ export class DelegationHost {
     return this.#stop(worker);
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    // A stop and an ancestor closing the same subtree must join the same cancellation.
+    return (this.#closing ??= this.#close());
+  }
+
+  async #close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
     this.#options.signal?.removeEventListener('abort', this.#onAbort);
     const runs: Promise<void>[] = [];
     for (const worker of this.#workers.values()) {
       if (worker.timeout !== undefined) clearTimeout(worker.timeout);
-      if (!isSettled(worker.status)) this.#stop(worker, false);
+      this.#stop(worker);
       if (worker.nested !== undefined) runs.push(worker.nested.close());
       if (worker.run !== undefined) runs.push(worker.run);
       this.#dispose(worker);
@@ -471,13 +497,18 @@ export class DelegationHost {
     if (runs.length === 0) return;
     // Cancellation is cooperative; a provider stream that ignores its abort must not hold the parent's
     // teardown hostage. The grace bound mirrors the Home's hosted-leg close posture.
-    await Promise.race([
-      Promise.allSettled(runs).then(() => undefined),
-      new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 3_000);
-        timer.unref?.();
-      }),
-    ]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(runs),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 3_000);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 
   async listAgents(): Promise<readonly DelegatedAgentSummary[]> {
@@ -534,9 +565,13 @@ export class DelegationHost {
 
   async delegateTask(spec: EphemeralAgentSpec): Promise<DelegationLaunch> {
     try {
+      const effort = this.#options.parentReasoningEffort?.();
       const built = buildEphemeralAgent({
         spec,
-        parent: this.#options.parentAgent,
+        parent:
+          effort === undefined
+            ? this.#options.parentAgent
+            : { ...this.#options.parentAgent, reasoning_effort: effort },
         parentTools: this.#options.parentTools,
         fallbackSlug: `worker-${this.#options.uuid().slice(0, 8)}`,
         allowedTools: this.#childAllowedTools(),
@@ -576,9 +611,7 @@ export class DelegationHost {
         : ids.map((id) => this.#workers.get(id)).filter((w): w is Worker => w !== undefined);
     const missing = ids === undefined ? [] : ids.filter((id) => !this.#workers.has(id));
     if (waitMs !== undefined && waitMs > 0 && selected.length > 0) {
-      const pending = selected.filter(
-        (worker) => !isSettled(worker.status) || worker.settling === true,
-      );
+      const pending = selected.filter((worker) => !worker.settledOnce);
       if (pending.length > 0) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
@@ -606,6 +639,7 @@ export class DelegationHost {
       this.#stop(worker);
       return this.#read(worker, true);
     }
+    if (this.#closed) return refusal('This chat is closing.');
     if (control.action === 'answer') {
       if (worker.question === undefined)
         return refusal('This worker is not waiting on a question.');
@@ -668,6 +702,7 @@ export class DelegationHost {
       delete worker.error;
       worker.truncated = false;
       worker.modelRead = false;
+      delete worker.currentDelivery;
       const next = deferred();
       worker.settled = next.promise;
       worker.resolveSettled = next.resolve;
@@ -736,19 +771,17 @@ export class DelegationHost {
       return refusal(
         `This chat already has ${String(maxActive)} live worker${maxActive === 1 ? '' : 's'}. Wait for one to finish or stop one.`,
       );
-    const cap = this.#parentCap();
-    if (cap !== undefined) {
-      const parentSpend = this.#options.parentCostMicrocents();
-      // The tree counter includes every worker below the root. A nested host's parent (its lead worker) is
-      // already in that counter, so subtract it there; the root chat's own spend is not.
-      const delegated =
-        this.#depth === 0
-          ? this.#delegatedCost()
-          : Math.max(0, this.#delegatedCost() - parentSpend);
-      const spent = parentSpend + delegated;
-      if (spent >= Math.floor(cap * 0.9))
-        return refusal('The chat budget is nearly spent; delegated work cannot start now.');
-    }
+    const cap = this.#options.parentMaxCostMicrocents ?? 0;
+    if (
+      this.#depth === 0 &&
+      cap > 0 &&
+      this.#options.parentCostMicrocents() +
+        (this.#options.parentIncludesWorkers === true ? 0 : this.#tree.spendMicrocents) >=
+        cap * 0.9
+    )
+      return refusal('The chat budget is nearly spent; delegated work cannot start now.');
+    // The worker builder validates the actual reviewed price and every
+    // pre-egress cap. A provider identifier alone says nothing about price.
     if (!this.#tree.admit())
       return refusal(
         'The delegation tree has reached its live-worker ceiling. Wait for one to finish or stop one.',
@@ -820,13 +853,15 @@ export class DelegationHost {
       this.#armTimeout(worker);
       const built = await this.#options.buildSession(worker.agent, {
         maxCostMicrocents: childCap,
+        ...(worker.source === 'ephemeral' && this.#options.parentDeployment !== undefined
+          ? { modelDeployment: this.#options.parentDeployment }
+          : {}),
         onListenerError: (note) => this.#options.onProgress(`${worker.name}: ${note}`),
         ...(askUser === undefined ? {} : { askUser }),
         ...(childPort === undefined ? {} : { delegation: childPort.delegates }),
       });
-      if (this.#closed || worker.status === 'stopped' || worker.status === 'failed') {
+      if (this.#closed || isTerminated(worker)) {
         await this.#closeChildResources(built);
-        if (this.#closed) throw new CliError('invalid_invocation', 'This chat is closing.');
         return;
       }
       worker.built = built;
@@ -836,15 +871,10 @@ export class DelegationHost {
       built.session.setTurnPolicy({ hostLabel: 'delegated', canAnswer: askUser !== undefined });
       await this.#runTurn(worker, renderDelegatedTask(task, worker.role));
     } catch (cause) {
-      const reason = expectedReason(cause);
-      if (reason !== undefined) {
-        worker.status = 'failed';
-        worker.error = reason;
-      } else {
-        worker.status = 'failed';
-        worker.error = 'The worker could not start.';
-      }
-      this.#settle(worker);
+      if (worker.settledOnce) return;
+      if (!isTerminated(worker))
+        this.#fail(worker, expectedReason(cause) ?? 'The worker could not start.');
+      await this.#settle(worker);
     }
   }
 
@@ -859,15 +889,11 @@ export class DelegationHost {
       maxDepth: this.#maxDepth,
       tree: this.#tree,
       parentAgent: worker.agent,
+      parentReasoningEffort: () => worker.agent.reasoning_effort,
+      parentDeployment: built.context?.modelDeployment,
       parentTools: built.wiredTools ?? worker.agent.tools ?? [],
-      parentCostMicrocents: () => worker.costMicrocents,
-      onSettled: (outcome) => {
-        if (nested.resultWasRead(outcome.worker.id)) return;
-        this.#postChildFrame(worker, renderNestedOutcome(outcome));
-      },
-      onQuestion: (question) => {
-        this.#postChildFrame(worker, renderNestedQuestion(question));
-      },
+      onSettled: (outcome) => this.#postChildFrame(worker, outcome),
+      onQuestion: (question) => this.#postChildFrame(worker, question),
       onStateChange: () => this.#wakeChild(worker),
       onProgress: (notice) => this.#options.onProgress(`${worker.name}: ${notice}`),
     });
@@ -879,59 +905,49 @@ export class DelegationHost {
     const built = worker.built;
     if (built === undefined || worker.status === 'stopped') {
       worker.status = 'stopped';
-      this.#settle(worker);
+      await this.#settle(worker);
       return;
     }
     // A timeout or a failed turn already settled this worker; a queued follow-up must not resurrect it.
     if (worker.status === 'failed' || worker.settledOnce) return;
-    if (this.#enforceTokenCap(worker)) return;
+    if (this.#enforceTokenCap(worker)) {
+      await this.#settle(worker);
+      return;
+    }
     worker.status = 'running';
     worker.turnRunning = true;
     worker.assistantText = '';
     worker.assistantEntry = undefined;
     delete worker.lastTurn;
-    let turnFailed = false;
     try {
       this.#options.assertAdmitting();
       await built.session.sendMessage(text);
     } catch (cause) {
-      if (!isStopped(worker)) {
-        const reason = expectedReason(cause);
-        worker.status = 'failed';
-        worker.error = reason ?? 'The worker’s turn failed.';
-        turnFailed = true;
-      }
+      if (!isTerminated(worker))
+        this.#fail(worker, expectedReason(cause) ?? 'The worker’s turn failed.');
     } finally {
       worker.turnRunning = false;
     }
-    if (!turnFailed && !isStopped(worker)) this.#applyTurn(worker);
-    if (!turnFailed && !isStopped(worker)) {
+    this.#applyTurn(worker);
+    if (isCompleted(worker) && worker.nested !== undefined) {
       // The turn completed, but the worker's own workers may still be running. Until the subtree settles the
       // worker is not a public terminal: it must stay stoppable, its stale result must not be readable, and a
       // follow-up must wait rather than start a second lifecycle.
-      await this.#settleDescendants(worker);
+      worker.settling = true;
+      try {
+        await this.#drainDescendants(worker);
+      } finally {
+        worker.settling = false;
+      }
     }
-    if (!turnFailed && isCompleted(worker) && worker.pending.length > 0) {
+    if (isCompleted(worker) && worker.pending.length > 0) {
       const next = worker.pending.shift();
       if (next !== undefined) {
         await this.#runTurn(worker, next);
         return;
       }
     }
-    this.#settle(worker);
-  }
-
-  async #settleDescendants(worker: Worker): Promise<void> {
-    if (worker.nested === undefined) {
-      await this.#drainDescendants(worker);
-      return;
-    }
-    worker.settling = true;
-    try {
-      await this.#drainDescendants(worker);
-    } finally {
-      worker.settling = false;
-    }
+    await this.#settle(worker);
   }
 
   /** The one turn-admission token check, shared by the first turn and every descendant-delivery turn. */
@@ -939,9 +955,7 @@ export class DelegationHost {
     const tokenCap = this.#options.childMaxTotalTokens ?? 0;
     const usedTokens = worker.tokens.input + worker.tokens.output;
     if (tokenCap <= 0 || usedTokens === 0 || usedTokens < tokenCap) return false;
-    worker.status = 'failed';
-    worker.error = `The worker reached its ${String(tokenCap)}-token budget.`;
-    this.#settle(worker);
+    this.#fail(worker, `The worker reached its ${String(tokenCap)}-token budget.`);
     return true;
   }
 
@@ -955,15 +969,15 @@ export class DelegationHost {
     worker.timeout = setTimeout(() => {
       worker.timeout = undefined;
       if (isSettled(worker.status) && worker.settling !== true) return;
-      worker.status = 'failed';
-      worker.error = 'The worker exceeded its time limit and was stopped.';
+      this.#fail(worker, 'The worker exceeded its time limit and was stopped.');
+      worker.releaseWhenRunEnds = worker.turnRunning;
       try {
         worker.built?.session.cancel();
       } catch {
         // The recorded failure is the outcome; a terminal session has nothing left to cancel.
       }
       worker.endedAt ??= this.#options.now();
-      this.#settle(worker);
+      void this.#settle(worker);
     }, timeoutMs);
     worker.timeout.unref?.();
   }
@@ -1007,7 +1021,7 @@ export class DelegationHost {
     signal?: DelegationAbortSignal,
   ): Promise<AskUserAnswer> {
     return new Promise<AskUserAnswer>((resolve, reject) => {
-      if (this.#closed || worker.status === 'stopped') {
+      if (this.#closed || isTerminated(worker)) {
         resolve({ kind: 'skipped' });
         return;
       }
@@ -1057,7 +1071,9 @@ export class DelegationHost {
       // REMAINING time after the answer instead of granting a fresh window.
       this.#pauseTimeout(worker);
       try {
-        this.#options.onQuestion({ worker: this.#snapshot(worker), request });
+        const question = { worker: this.#snapshot(worker), request };
+        worker.currentDelivery = question;
+        this.#options.onQuestion(question);
         this.#appendTranscript(worker, {
           role: 'question',
           text: questionText,
@@ -1076,6 +1092,7 @@ export class DelegationHost {
     const pending = worker.question;
     if (pending === undefined) return;
     worker.question = undefined;
+    delete worker.currentDelivery;
     pending.cleanup();
     if (disposition === 'answered') {
       this.#appendTranscript(worker, {
@@ -1104,15 +1121,23 @@ export class DelegationHost {
     if (!isSettled(worker.status)) this.#armTimeout(worker, worker.timeoutRemainingMs);
   }
 
-  #postChildFrame(worker: Worker, frame: string): void {
+  #postChildFrame(worker: Worker, delivery: DelegatedOutcome | DelegatedQuestion): void {
+    const nested = worker.nested;
+    if (nested === undefined || !nested.isDeliveryPending(delivery)) return;
+    // A consumed result or answered question must not evict an unread sibling.
+    worker.childFrames = worker.childFrames.filter((frame) =>
+      nested.isDeliveryPending(frame.delivery),
+    );
     // A worker's descendant frames are a delivery queue, not a transcript. Bound it so a long-lived lead
     // cannot grow the parent's memory without limit; the full dispositions stay readable via its nested host.
     if (worker.childFrames.length >= DELEGATION_MAX_CHILD_FRAMES) {
       worker.childFrames.shift();
       worker.childFramesDropped += 1;
     }
-    worker.childFrames.push(frame);
-    this.#appendTranscript(worker, { role: 'notice', text: frame });
+    const text =
+      'request' in delivery ? renderNestedQuestion(delivery) : renderNestedOutcome(delivery);
+    worker.childFrames.push({ delivery, text });
+    this.#appendTranscript(worker, { role: 'notice', text });
     this.#wakeChild(worker);
   }
 
@@ -1144,7 +1169,7 @@ export class DelegationHost {
   async #drainDescendants(worker: Worker): Promise<void> {
     const nested = worker.nested;
     if (nested === undefined) return;
-    while (!this.#closed && worker.status !== 'stopped' && worker.status !== 'failed') {
+    while (!this.#closed && !isTerminated(worker)) {
       const live = nested
         .list()
         .some((entry) => entry.status === 'starting' || entry.status === 'running');
@@ -1155,7 +1180,12 @@ export class DelegationHost {
       }
       const dropped = worker.childFramesDropped;
       worker.childFramesDropped = 0;
-      const frames = worker.childFrames.splice(0, 8);
+      // A delegation_status call waiting on settlement can consume the result after it was posted.
+      const frames = worker.childFrames
+        .splice(0, 8)
+        .filter((frame) => nested.isDeliveryPending(frame.delivery))
+        .map((frame) => frame.text);
+      if (frames.length === 0 && dropped === 0) continue;
       const ok = await this.#sendChildTurn(
         worker,
         [...this.#childLossNotice(dropped), ...frames].join('\n\n'),
@@ -1166,8 +1196,7 @@ export class DelegationHost {
 
   async #sendChildTurn(worker: Worker, text: string): Promise<boolean> {
     const built = worker.built;
-    if (built === undefined || worker.status === 'stopped' || worker.status === 'failed')
-      return false;
+    if (built === undefined || isTerminated(worker)) return false;
     if (this.#enforceTokenCap(worker)) return false;
     worker.status = 'running';
     worker.turnRunning = true;
@@ -1177,15 +1206,13 @@ export class DelegationHost {
     try {
       await built.session.sendMessage(text);
     } catch (cause) {
-      if (!isStopped(worker)) {
-        worker.status = 'failed';
-        worker.error = expectedReason(cause) ?? 'The worker’s turn failed.';
-      }
+      if (!isTerminated(worker))
+        this.#fail(worker, expectedReason(cause) ?? 'The worker’s turn failed.');
       return false;
     } finally {
       worker.turnRunning = false;
     }
-    if (!isStopped(worker)) this.#applyTurn(worker);
+    this.#applyTurn(worker);
     return true;
   }
 
@@ -1214,9 +1241,10 @@ export class DelegationHost {
   #observe(worker: Worker, event: SessionStreamHandleEvent): void {
     switch (event.type) {
       case 'agent:token':
+        // The retained prefix is already larger than the result limit. Only the final
+        // message of this turn determines truncation, even after a long previous reply.
         if (worker.assistantText.length < DELEGATION_RESULT_MAX_CHARS * 2)
           worker.assistantText += event.token;
-        else worker.truncated = true;
         this.#appendAssistant(worker, event.token);
         return;
       case 'agent:tool_call':
@@ -1250,15 +1278,17 @@ export class DelegationHost {
           this.#tree.recordSpend(worker.costMicrocents - previous);
         }
         return;
+      case 'session:compacted':
       case 'session:turn_completed': {
-        worker.assistantEntry = undefined;
         worker.tokens = {
           input: worker.tokens.input + event.tokensUsed.input,
           output: worker.tokens.output + event.tokensUsed.output,
         };
+        if (event.type === 'session:compacted') return;
+        worker.assistantEntry = undefined;
         // A timeout or operator stop already settled the worker; a completion the cancellation raced with must not
         // turn a recorded failure or stop into a success.
-        if (worker.status === 'failed' || worker.status === 'stopped') return;
+        if (isTerminated(worker)) return;
         if (event.error !== undefined) {
           worker.lastTurn = { status: 'failed', error: event.error.message };
           this.#appendTranscript(worker, {
@@ -1276,7 +1306,7 @@ export class DelegationHost {
         worker.lastTurn = {
           status: 'completed',
           result: bounded.result,
-          truncated: bounded.truncated || worker.truncated,
+          truncated: bounded.truncated,
         };
         return;
       }
@@ -1294,12 +1324,20 @@ export class DelegationHost {
     }
   }
 
+  #fail(worker: Worker, error: string): void {
+    worker.status = 'failed';
+    worker.error = error;
+    // A previous answer is retained for an explicit stop only. A failed turn
+    // may return its own partial text, never a queued or provisional answer.
+    delete worker.result;
+    worker.truncated = false;
+  }
+
   #applyTurn(worker: Worker): void {
-    if (worker.status === 'stopped') return;
+    if (isTerminated(worker)) return;
     const turn = worker.lastTurn;
     if (turn === undefined) {
-      worker.status = 'failed';
-      worker.error ??= 'The worker ended without a completion event.';
+      this.#fail(worker, 'The worker ended without a completion event.');
       return;
     }
     if (turn.status === 'completed') {
@@ -1310,8 +1348,7 @@ export class DelegationHost {
       return;
     }
     if (turn.status === 'failed') {
-      worker.status = 'failed';
-      worker.error = turn.error;
+      this.#fail(worker, turn.error);
       if (worker.assistantText.length > 0) {
         const bounded = boundedResult(worker.assistantText);
         worker.result = bounded.result;
@@ -1328,11 +1365,13 @@ export class DelegationHost {
    * (and is readable through `/activity` or `delegation_status`), but it is not auto-delivered. Returns whether a
    * live worker was actually asked to stop.
    */
-  #stop(worker: Worker, deliver = false): boolean {
+  #stop(worker: Worker): boolean {
     // A worker draining its own workers still owns live work even after its last turn completed.
     if (isSettled(worker.status) && worker.settling !== true) return false;
     worker.status = 'stopped';
+    worker.settling = false;
     worker.pending.length = 0;
+    this.#wakeChild(worker);
     void worker.nested?.close();
     if (worker.timeout !== undefined) {
       clearTimeout(worker.timeout);
@@ -1347,16 +1386,12 @@ export class DelegationHost {
     if (worker.run !== undefined) worker.releaseWhenRunEnds = true;
     this.#releaseTree(worker);
     this.#options.onStateChange?.();
-    if (deliver) this.#settle(worker);
-    else {
-      // The operator/model stop is the settlement: a later turn completion must not deliver a result nobody asked
-      // to deliver, and a caught-up `#settle` must not announce a second disposition.
-      worker.settledOnce = true;
-      this.#clearQuestion(worker, 'skipped');
-      worker.resolveSettled();
-      if (this.#depth === 0) this.#options.onSettledActivity?.(this.#outcome(worker));
-      this.#options.onProgress(`${worker.name} stopped.`);
-    }
+    // The operator/model stop is the settlement. A later turn completion must not deliver it again.
+    worker.settledOnce = true;
+    this.#clearQuestion(worker, 'skipped');
+    worker.resolveSettled();
+    if (this.#depth === 0) this.#options.onSettledActivity?.(this.#outcome(worker));
+    this.#options.onProgress(`${worker.name} stopped.`);
     return true;
   }
 
@@ -1381,10 +1416,19 @@ export class DelegationHost {
     this.#tree.release();
   }
 
-  #settle(worker: Worker): void {
+  async #settle(worker: Worker): Promise<void> {
     if (worker.settledOnce) return;
-    worker.settledOnce = true;
     worker.settling = false;
+    if (isTerminated(worker)) {
+      worker.pending.length = 0;
+      this.#wakeChild(worker);
+      // No further turn can drain the subtree. Cancel it and join its bounded
+      // shutdown before publishing the lead, including a timeout during a drain.
+      if (worker.nested !== undefined) await worker.nested.close();
+      // A timeout and the cancelled turn can reach settlement together.
+      if (worker.settledOnce) return;
+    }
+    worker.settledOnce = true;
     this.#releaseTree(worker);
     if (worker.timeout !== undefined) {
       clearTimeout(worker.timeout);
@@ -1399,6 +1443,7 @@ export class DelegationHost {
     worker.endedAt ??= this.#options.now();
     worker.resolveSettled();
     const outcome = this.#outcome(worker);
+    if (!worker.modelRead) worker.currentDelivery = outcome;
     if (this.#depth === 0) this.#options.onSettledActivity?.(outcome);
     this.#options.onSettled(outcome);
     this.#options.onProgress(
@@ -1447,21 +1492,11 @@ export class DelegationHost {
     }
   }
 
-  /** A configured cap is positive; `0` is the config's unbounded value, exactly as the session governor reads it. */
-  #parentCap(): number | undefined {
-    const cap = this.#options.parentMaxCostMicrocents;
-    return cap === undefined || cap <= 0 ? undefined : cap;
-  }
-
-  #delegatedCost(): number {
-    return this.#tree.spendMicrocents;
-  }
-
   #snapshot(worker: Worker): DelegationSnapshot {
     const now = this.#options.now();
     const endedAt = worker.endedAt;
     const elapsedMs = Math.max(0, (endedAt ?? now) - worker.startedAt);
-    const settling = worker.settling === true;
+    const settling = !worker.settledOnce && isSettled(worker.status);
     return {
       id: worker.id,
       name: worker.name,
@@ -1475,7 +1510,7 @@ export class DelegationHost {
       costMicrocents: worker.costMicrocents,
       tokens: { ...worker.tokens },
       pendingMessages: worker.pending.length,
-      resultAvailable: !settling && worker.result !== undefined,
+      resultAvailable: worker.settledOnce && worker.result !== undefined,
       ...(worker.agent.tools === undefined || worker.agent.tools.length === 0
         ? {}
         : { tools: [...worker.agent.tools] }),
@@ -1496,10 +1531,15 @@ export class DelegationHost {
 
   #read(worker: Worker, forModel = false): DelegationResult {
     const snapshot = this.#snapshot(worker);
-    if (worker.settling === true || worker.result === undefined)
-      return { status: 'ok', worker: snapshot };
+    // A queued follow-up retains the previous answer in case the worker is stopped. Reading
+    // the live worker must not expose that answer or consume the result still in progress.
+    if (!worker.settledOnce) return { status: 'ok', worker: snapshot };
     // Only a MODEL-facing read consumes the automatic delivery; an operator reading /activity does not.
-    if (forModel) worker.modelRead = true;
+    if (forModel) {
+      worker.modelRead = true;
+      delete worker.currentDelivery;
+    }
+    if (worker.result === undefined) return { status: 'ok', worker: snapshot };
     return {
       status: 'ok',
       worker: snapshot,

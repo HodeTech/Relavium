@@ -30,7 +30,7 @@ import {
   type ByteRange,
   type MediaSource,
   type MediaStore,
-} from '@relavium/shared';
+} from '@relavium/shared/media-store';
 
 /**
  * Host-side `MediaStore` implementations (1.AF, ADR-0042) — the Node CLI / VS Code blob store the

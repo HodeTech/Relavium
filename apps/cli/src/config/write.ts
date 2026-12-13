@@ -1,11 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
   fchmodSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   openSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -17,19 +19,45 @@ import { basename, dirname, join, resolve } from 'node:path';
 import {
   CHAT_LIMITS,
   GlobalConfigSchema,
+  McpServerRegistrationSchema,
   CHAT_LIMIT_KEYS,
   isChatLimitInBounds,
+  mcpServerNamespace,
   type ChatMode,
   type GlobalConfig,
   type LlmProviderId,
+  type McpServerRegistration,
   type ChatLimitKey,
   type ReasoningEffort,
 } from '@relavium/shared';
+import { acquireProviderKeyClaim } from '@relavium/db';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ZodError } from 'zod';
 
 import { CliError } from '../process/errors.js';
-import { sameStateFileSnapshot } from '../instructions/owned-state.js';
+import {
+  assertSafeNetworkEndpoint,
+  McpBearerEndpointError,
+  reviewableMcpBearerEndpoint,
+} from '../mcp/endpoint.js';
+import {
+  readOperatorRegistrationAttachments,
+  withdrawOperatorRegistrationAttachments,
+} from '../mcp/attachment-records.js';
+import { hasUnsafeMcpRegistrationFields } from '../mcp/registration-field-safety.js';
+import {
+  advanceOperatorMcpRegistration,
+  operatorMcpRegistrationVersion,
+} from '../mcp/registration-version.js';
+import {
+  assertStateDirectory,
+  assertStateFilePath,
+  instructionStateDirectory,
+  sameStateFileSnapshot,
+  withStateFile,
+  type InstructionStateDirectory,
+} from '../instructions/owned-state.js';
 
 import { ConfigError } from './errors.js';
 import {
@@ -57,8 +85,10 @@ import {
 import {
   describeChatLimit,
   describeCompactionPreference,
+  McpRegistrationCollisionError,
   resolveChatLimit,
   resolveChatStartingMode,
+  resolveConfig,
 } from './resolve.js';
 import {
   guardPreferenceRestore,
@@ -115,6 +145,7 @@ export interface GlobalPreferenceWrite {
    *  (ADR-0059). The picker + wizard always write it TOGETHER with `defaultModel`; on its own it is still a real
    *  partial write (it updates just the provider, leaving the model unchanged), not a no-op. */
   readonly defaultProvider?: LlmProviderId;
+  readonly defaultDeployment?: ReviewedModelDeployment;
   readonly reasoningEffort?: ReasoningEffort;
 }
 
@@ -178,6 +209,28 @@ export class ConfigRevisionChangedError extends ConfigError {
   }
 }
 
+export class McpRegistrationCredentialFieldsError extends CliError {
+  constructor() {
+    super(
+      'invalid_invocation',
+      'Remove credential values from the registration. Use named MCP secret references for credentials.',
+    );
+  }
+}
+
+export class McpRegistrationRestrictedError extends ConfigError {
+  readonly attachmentDisposition: 'suspended' | 'withdrawn';
+
+  constructor(target: string, attachmentDisposition: 'suspended' | 'withdrawn', cause: unknown) {
+    super(
+      target,
+      'Registration save failed after MCP authority was ' + attachmentDisposition + '.',
+      { cause },
+    );
+    this.attachmentDisposition = attachmentDisposition;
+  }
+}
+
 export class ConfigWriteSizeError extends ConfigError {
   constructor(target: string) {
     super(target, `would exceed the ${MAX_CONFIG_BYTES}-byte config size limit.`);
@@ -210,11 +263,13 @@ export function prepareGlobalPreferences(
   targetPath?: string,
   observer?: ConfigReadObserver,
   cwd?: string | readonly string[],
+  assertCurrent?: () => void,
 ): PreparedConfigWrite {
   // An empty model request performs no I/O; confirmed describes the absence of a pending publication.
   if (
     prefs.defaultModel === undefined &&
     prefs.defaultProvider === undefined &&
+    prefs.defaultDeployment === undefined &&
     prefs.reasoningEffort === undefined
   ) {
     return {
@@ -226,16 +281,22 @@ export function prepareGlobalPreferences(
     };
   }
   return preparePreferenceWrite(
-    (existing) => ({
-      ...existing.preferences,
-      ...(prefs.defaultModel === undefined ? {} : { default_model: prefs.defaultModel }),
-      ...(prefs.defaultProvider === undefined ? {} : { default_provider: prefs.defaultProvider }),
-      ...(prefs.reasoningEffort === undefined ? {} : { reasoning_effort: prefs.reasoningEffort }),
-    }),
+    (existing) => {
+      const next = { ...existing.preferences };
+      if (prefs.defaultModel !== undefined) next.default_model = prefs.defaultModel;
+      if (prefs.defaultProvider !== undefined) next.default_provider = prefs.defaultProvider;
+      if (prefs.defaultDeployment !== undefined)
+        next.default_model_deployment = prefs.defaultDeployment;
+      else if (prefs.defaultModel !== undefined || prefs.defaultProvider !== undefined)
+        delete next.default_model_deployment;
+      if (prefs.reasoningEffort !== undefined) next.reasoning_effort = prefs.reasoningEffort;
+      return next;
+    },
     home,
     targetPath,
     observer,
     cwd,
+    assertCurrent,
   );
 }
 
@@ -640,12 +701,291 @@ function sameRevision(a: ConfigRevision | undefined, b: ConfigRevision | undefin
   );
 }
 
+export type McpRegistrationChange =
+  | { readonly action: 'add' | 'edit'; readonly registration: McpServerRegistration }
+  | { readonly action: 'enable' | 'disable' | 'remove'; readonly name: string };
+
+interface McpRegistrationWriteOptions {
+  readonly home: string;
+  readonly cwd: string;
+  readonly configPath?: string;
+  readonly ifRevision?: string;
+}
+
+const MCP_CONFIG_CLAIM = 'mcp-config-write.lock';
+
+function describeMcpConfigRevision(revision: ConfigRevision | undefined): string {
+  if (revision === undefined) return 'absent';
+  const { dev, ino, mode, uid, gid } = revision.stat;
+  return createHash('sha256')
+    .update(`${dev}:${ino}:${mode}:${uid}:${gid}:`)
+    .update(revision.bytes)
+    .digest('hex');
+}
+
+export function inspectMcpConfigRevision(home: string): string {
+  const folder = instructionStateDirectory(
+    home,
+    false,
+    undefined,
+    undefined,
+    verifyPreferenceStage,
+  );
+  if (folder === undefined) return 'absent';
+  const target = join(folder.path, 'config.toml');
+  const revision = readWriteTarget(target);
+  if (revision !== undefined) guardPreferenceRestore(target, revision.stat).verify();
+  return describeMcpConfigRevision(revision);
+}
+
+export interface PreparedMcpRegistration extends PreparedConfigWrite {
+  readonly revision: string;
+  readonly previous: McpServerRegistration | undefined;
+  readonly candidate: McpServerRegistration | undefined;
+}
+
+/** Compare and publish a closed MCP mutation in the canonical operator config only. */
+export function prepareMcpRegistration(
+  options: McpRegistrationWriteOptions,
+  change: McpRegistrationChange,
+): PreparedMcpRegistration {
+  if (options.configPath !== undefined) throw new ConfigWriteRefusedError();
+  const home = realpathSync.native(options.home);
+  const homeIdentity = lstatSync(home, { bigint: true });
+  const folder = instructionStateDirectory(
+    home,
+    false,
+    undefined,
+    undefined,
+    verifyPreferenceStage,
+  );
+  const target = globalConfigPath(home);
+  const before = folder === undefined ? undefined : readWriteTarget(target);
+  const existing =
+    before === undefined ? {} : parseConfigRevision(target, GlobalConfigSchema, before);
+  const guard = before === undefined ? undefined : guardPreferenceRestore(target, before.stat);
+  const revision = describeMcpConfigRevision(before);
+  if (options.ifRevision !== undefined && options.ifRevision !== revision)
+    throw new ConfigRevisionChangedError(target);
+  const name = 'registration' in change ? change.registration.name : change.name;
+  const rows = existing.mcp_servers ?? [];
+  const matching = rows.filter((row) => row.name === name);
+  if (matching.length > 1)
+    throw new CliError(
+      'invalid_invocation',
+      'Duplicate operator names require manual config repair.',
+    );
+  const [previous] = matching;
+  if ((change.action === 'add') === (previous !== undefined))
+    throw new CliError(
+      'invalid_invocation',
+      change.action === 'add'
+        ? 'An operator registration already uses that name.'
+        : 'Choose a registration in the operator configuration.',
+    );
+  let candidate: McpServerRegistration | undefined;
+  if ('registration' in change) {
+    const fields = { ...change.registration };
+    delete fields.disabled;
+    const checked = McpServerRegistrationSchema.safeParse({
+      ...fields,
+      ...(previous?.disabled === undefined ? {} : { disabled: previous.disabled }),
+    });
+    if (!checked.success)
+      throw new ConfigError(target, 'Invalid MCP connection fields.', { cause: checked.error });
+    validateManagedMcpRegistration(checked.data);
+    candidate = checked.data;
+  } else if (change.action !== 'remove' && previous !== undefined) {
+    candidate = { ...previous, disabled: change.action === 'disable' };
+    if (change.action === 'enable') validateManagedMcpRegistration(candidate);
+  }
+  const registrations = rows.flatMap((row) =>
+    row.name !== name ? [row] : candidate === undefined ? [] : [candidate],
+  );
+  if (previous === undefined && candidate !== undefined) registrations.push(candidate);
+  const validated = validateForWrite({ ...existing, mcp_servers: registrations }, target);
+  const validateEffective = () => {
+    const { project, workspace } = loadRepositoryConfig(options.cwd, home);
+    try {
+      resolveConfig({ global: validated, project, workspace });
+    } catch (error) {
+      if (
+        !(error instanceof McpRegistrationCollisionError) ||
+        (change.action !== 'disable' && change.action !== 'remove')
+      )
+        throw error;
+      try {
+        resolveConfig({ global: existing, project, workspace });
+      } catch (beforeError) {
+        // A restrictive change can make progress even when another existing collision remains.
+        if (beforeError instanceof McpRegistrationCollisionError) return;
+        throw beforeError;
+      }
+      throw error;
+    }
+  };
+  validateEffective();
+  const text = stringifyToml(validated);
+  verifyRoundTrips(text, target);
+  const assertHome = () => {
+    const current = lstatSync(home, { bigint: true });
+    if (current.dev !== homeIdentity.dev || current.ino !== homeIdentity.ino)
+      throw new ConfigWriteRefusedError();
+  };
+  const affectedAttachments = () =>
+    JSON.stringify(
+      readOperatorRegistrationAttachments(home, name)
+        .map(({ subject, revision, payload }) => [subject, revision, payload.decisionId] as const)
+        .sort(([left], [right]) => left.localeCompare(right)),
+    );
+  const impacted = change.action === 'add' ? undefined : affectedAttachments();
+  const changed =
+    stringifyToml({ mcp_servers: previous === undefined ? [] : [previous] }) !==
+    stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
+  let published = false;
+  return {
+    revision,
+    previous,
+    candidate,
+    rewriteNeeded: before !== undefined,
+    reformats: before !== undefined && !before.bytes.equals(Buffer.from(stringifyToml(existing))),
+    text,
+    target,
+    publish(assertAdmitting = () => undefined) {
+      if (published) throw new Error('Config write was already published.');
+      assertHome();
+      assertAdmitting();
+      if (folder !== undefined) assertStateDirectory(folder);
+      const verified = instructionStateDirectory(
+        home,
+        true,
+        undefined,
+        undefined,
+        verifyPreferenceStage,
+      );
+      if (verified === undefined || verified.path !== dirname(target))
+        throw new ConfigWriteRefusedError();
+      const result = withMcpConfigClaim(verified, (verifyClaim) => {
+        const admit = () => {
+          validateEffective();
+          assertAdmitting();
+          assertHome();
+          verifyClaim();
+          guard?.verify();
+          if (!sameRevision(before, readWriteTarget(target)))
+            throw new ConfigRevisionChangedError(target);
+        };
+        admit();
+        let withdrawn = false;
+        const prior =
+          previous === undefined ? undefined : operatorMcpRegistrationVersion(home, previous);
+        try {
+          return writeFileAtomic(
+            verified.path,
+            target,
+            text,
+            () => {
+              admit();
+              if (impacted !== undefined && impacted !== affectedAttachments())
+                throw new ConfigRevisionChangedError(target);
+              if (changed) advanceOperatorMcpRegistration(home, name, admit);
+              if (change.action === 'remove') {
+                withdrawOperatorRegistrationAttachments(home, name, admit);
+                withdrawn = true;
+              }
+              admit();
+            },
+            verifyPreferenceStage,
+            before === undefined ? 'create' : 'replace',
+          );
+        } catch (error) {
+          if (
+            prior !== undefined &&
+            previous !== undefined &&
+            operatorMcpRegistrationVersion(home, previous) !== prior
+          )
+            throw new McpRegistrationRestrictedError(
+              target,
+              withdrawn ? 'withdrawn' : 'suspended',
+              error,
+            );
+          throw error;
+        }
+      });
+      published = true;
+      return result;
+    },
+  };
+}
+
+function validateManagedMcpRegistration(registration: McpServerRegistration): void {
+  const { url, transport, allow_local_endpoint: local } = registration;
+  if (hasUnsafeMcpRegistrationFields(registration))
+    throw new McpRegistrationCredentialFieldsError();
+  validateManagedMcpBearer(registration);
+  if (transport !== 'stdio' && url !== undefined)
+    assertSafeNetworkEndpoint(
+      mcpServerNamespace(registration.name),
+      url,
+      transport,
+      local === true,
+    );
+}
+
+function validateManagedMcpBearer(registration: McpServerRegistration): void {
+  const { auth, transport, url, allow_local_endpoint: local } = registration;
+  if (auth !== undefined && reviewableMcpBearerEndpoint(transport, url, local) === undefined)
+    throw new McpBearerEndpointError();
+}
+
+function withMcpConfigClaim<T>(
+  folder: InstructionStateDirectory,
+  operation: (verifyClaim: () => void) => T,
+): T {
+  const snapshot = withStateFile(folder, MCP_CONFIG_CLAIM, 'append', ({ fd, path, stat }) => {
+    verifyPreferenceStage(fd, path);
+    if (stat.size !== 0n) throw new ConfigWriteRefusedError();
+    return { path, stat };
+  });
+  if (snapshot === undefined) throw new ConfigWriteRefusedError();
+  const claim = acquireProviderKeyClaim(snapshot.path, () => undefined);
+  if (claim.kind !== 'held') throw new ConfigRevisionChangedError(join(folder.path, 'config.toml'));
+  try {
+    const verifyClaim = () => {
+      const current = assertStateFilePath(folder, snapshot.path, snapshot.stat);
+      if (!claim.held() || current.size !== 0n) throw new ConfigWriteRefusedError();
+    };
+    verifyClaim();
+    return operation(verifyClaim);
+  } finally {
+    claim.close();
+  }
+}
+
+/** Serialize operator registration edits and credential authority changes. */
+export function withMcpOperatorClaim<T>(
+  home: string,
+  operation: (verify: () => void) => T,
+  create = false,
+): T {
+  const folder = instructionStateDirectory(
+    home,
+    create,
+    undefined,
+    undefined,
+    verifyPreferenceStage,
+  );
+  if (folder === undefined) throw new ConfigWriteRefusedError();
+  return withMcpConfigClaim(folder, operation);
+}
+
 function preparePreferenceWrite(
   update: (existing: GlobalConfig) => NonNullable<GlobalConfig['preferences']>,
   home: string,
   targetPath?: string,
   observer?: ConfigReadObserver,
   cwd?: string | readonly string[],
+  assertCurrent?: () => void,
 ): PreparedConfigWrite {
   const directories = typeof cwd === 'string' ? [cwd] : cwd;
   return prepareWrite(
@@ -653,9 +993,13 @@ function preparePreferenceWrite(
     home,
     targetPath,
     observer,
-    targetPath === undefined || directories === undefined
-      ? undefined
-      : () => assertOperatorTargetForDirectories(targetPath, directories, home),
+    () => {
+      if (targetPath !== undefined && directories !== undefined)
+        assertOperatorTargetForDirectories(targetPath, directories, home);
+      // Check the reviewed model and defaults against the prepared source
+      // and again just before the final config revision check and rename.
+      assertCurrent?.();
+    },
   );
 }
 
@@ -835,6 +1179,7 @@ export function writeFileAtomic(
   text: string,
   beforeRename?: () => void,
   checkStage?: (fd: number, path: string) => void,
+  publication: 'replace' | 'create' = 'replace',
 ): ConfigWriteResult {
   const tmp = join(dir, `config.toml.${randomUUID()}.tmp`);
   let fd: number | undefined;
@@ -859,7 +1204,26 @@ export function writeFileAtomic(
     const staged = lstatSync(tmp, { bigint: true });
     if (!staged.isFile() || staged.nlink !== 1n || !sameStateFileSnapshot(finished, staged))
       throw new ConfigRevisionChangedError(target);
-    renameSync(tmp, target); // replaces the directory entry — never writes THROUGH a symlink at `target`
+    if (publication === 'create') {
+      try {
+        linkSync(tmp, target);
+      } catch (error) {
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'EEXIST'
+        )
+          throw new ConfigRevisionChangedError(target);
+        throw error;
+      }
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // The target was already created and owns the same complete bytes.
+        return { durability: 'unconfirmed' };
+      }
+    } else renameSync(tmp, target);
     return { durability: fsyncDir(dir) ? 'confirmed' : 'unconfirmed' };
   } catch (err) {
     if (fd !== undefined) {

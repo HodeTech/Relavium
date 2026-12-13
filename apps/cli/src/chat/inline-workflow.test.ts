@@ -84,6 +84,39 @@ describe('an inline generated workflow', () => {
     expect(JSON.stringify(result.outputs)).toContain('the inline answer');
   });
 
+  it('waits for the parent usage acknowledgement before invoking a provider', async () => {
+    const { cwd, home } = root();
+    const providerCalled = vi.fn();
+    let notifyPending = () => {};
+    let acknowledge = () => {};
+    const pending = new Promise<void>((resolve) => {
+      notifyPending = resolve;
+    });
+    const acknowledged = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    const run = runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([textTurn('inline answer')], 'anthropic', providerCalled),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+      onUsagePending: () => {
+        notifyPending();
+        return acknowledged;
+      },
+    });
+    await pending;
+    try {
+      expect(providerCalled).not.toHaveBeenCalled();
+    } finally {
+      acknowledge();
+    }
+    await expect(run).resolves.toMatchObject({ status: 'completed' });
+    expect(providerCalled).toHaveBeenCalledOnce();
+  });
+
   it('refuses a tool this chat does not offer, and runs when it does', async () => {
     const { cwd, home } = root();
     const yaml = WORKFLOW.replace('tools: []', 'tools: [read_file]');

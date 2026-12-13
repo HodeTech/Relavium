@@ -27,6 +27,7 @@ export {
 export type {
   McpConnection,
   DiscoveredTool,
+  McpDiscoveryIdentity,
   McpToolResult,
   McpContentPart,
   McpTextContent,
@@ -60,9 +61,15 @@ export {
   overSizedDescription,
   toolDefinitionBytes,
 } from './ingress-bounds.js';
-export { buildServerToolDefs, type ServerToolDefs, type SkippedTool } from './tool-mapping.js';
+export {
+  buildServerToolDefs,
+  namespacedId,
+  type ServerToolDefs,
+  type SkippedTool,
+} from './tool-mapping.js';
 export {
   liveMcpChildPids,
+  isMcpProtocolVersion,
   openStdioConnection,
   setMcpClientVersion,
   type ConnectBound,
@@ -76,6 +83,7 @@ export { openWebSocketConnection, type WebSocketServerSpec } from './sdk-websock
 export {
   startMcpClient,
   type McpClient,
+  type McpDiscovery,
   type McpServerConfig,
   type ManagerSkippedTool,
   type McpStartupLifecycle,

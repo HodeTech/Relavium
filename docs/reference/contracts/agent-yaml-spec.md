@@ -59,8 +59,8 @@ fallback_chain:             # ordered alternates tried after the primary is exha
 | `id` | yes | Unique, kebab-case. Target of `agent_ref`. |
 | `name` | recommended | Display name. |
 | `description` | recommended | Surfaced in pickers and, when the agent is exposed via MCP, in the tool description. |
-| `model` | yes | Provider model id. For the supported model matrix see [../../architecture/multi-llm-providers.md](../../architecture/multi-llm-providers.md). |
-| `provider` | yes | `anthropic`, `openai`, `gemini`, `deepseek`. The `gemini` adapter backs Google Gemini models — see [../shared-core/llm-provider-seam.md](../shared-core/llm-provider-seam.md). |
+| `model` | yes | Exact upstream model ID within the [model identity rules](../shared-core/provider-and-model-resolution.md#identity-and-lookup). |
+| `provider` | yes | Validated [provider identity](../shared-core/provider-and-model-resolution.md#identity-and-lookup). Execution requires a corresponding admitted connection. |
 | `system_prompt` | yes | Literal multiline YAML scalar. Session interpolation is opt-in through the [session context literals](#session-context-literals). Workflow node user prompts have their own [template fields](workflow-yaml-spec.md#context-and-interpolation). |
 | `session_context` | no | Optional authored literal mapping for session interpolation under [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md). |
 | `temperature` | no | Sampling temperature. |
@@ -76,16 +76,18 @@ fallback_chain:             # ordered alternates tried after the primary is exha
 | `tools` | no | The tools this agent may call. A single model RESPONSE may request at most **16** tool calls ([ADR-0086](../../decisions/0086-absolute-admission-ceilings-on-authored-values.md) §2) — a turn over that is refused before any of them is dispatched, so no effect fires. This is the model's width, not the author's; there is no field to raise it. |
 
 
-### MVP-9 provider identity (proposed)
+### MVP-9 provider identity
 
-`provider` becomes a validated registry slug. `model` stays the exact
+`provider` is a validated registry slug. `model` stays the exact
 case-sensitive upstream id, even when it contains slashes. Export and
 authoring keep the two separate fields for the primary agent and every
-fallback. Resolve them locally against the approved route selection.
-An unavailable, retired or unrecognized id remains readable in history
-and produces a typed execution refusal with repair information. Shared
+fallback. An unavailable, retired or unrecognized id remains readable
+in history. Execution resolves the pair against an admitted route and
+explains an unavailable selection. Shared
 [identity rules](../shared-core/provider-and-model-resolution.md#identity-and-lookup)
-also govern CLI selectors and route ambiguity.
+also govern CLI selectors and route ambiguity. Fresh authoring validates the model
+identifier in the primary entry and every fallback. Stored snapshots preserve the model
+spelling they originally recorded.
 
 ## Session context literals
 
@@ -178,10 +180,14 @@ approved steps; the complete wave is still open.
 
 ## Retry vs. fallback
 
-These are two distinct resilience layers:
+Both budgets limit automatic work. The [send outcome](../shared-core/llm-provider-seam.md#fallback-lives-outside-the-adapter)
+takes precedence. A timeout after the provider may have received the request
+stops automatic replay, even before the first token. A quota refusal can
+require an account action. Naming an error in `retry_on` cannot override
+these decisions or repeat a committed turn.
 
-- **`retry`** is the engine's **above-chain node-retry budget** ([ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md)): on a retryable failure (timeouts, rate limits, a transient tool/sandbox error) it re-dispatches the **whole node** up to `max` total attempts with the configured `backoff` (base `backoff_ms`), optionally restricted to specific codes via `retry_on` (one or more of `provider_rate_limit`, `provider_unavailable`, `tool_failed`, `sandbox_error` — a non-retryable code is rejected at parse, never a silent no-op). It applies to non-agent nodes too (`condition`/`transform`/`merge`). *(Historically `retry` meant within-chain same-model retry; ADR-0040 amended that.)*
-- **`fallback_chain`** handles a model being unavailable or repeatedly failing by moving to the **next** provider/model in the list **within a single attempt**. Each entry has its own `max_attempts`. The chain is tried in order; the first entry that succeeds produces the node output. This is the mechanism behind the multi-model fallback killer feature.
+- **`retry`** is the engine's **above-chain node-retry budget** ([ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md)): on an eligible retryable failure it re-dispatches the **whole node** up to `max` total attempts with the configured `backoff` (base `backoff_ms`), optionally restricted to specific codes via `retry_on` (one or more of `provider_rate_limit`, `provider_unavailable`, `tool_failed`, `sandbox_error` — a non-retryable code is rejected at parse, never a silent no-op). It applies to non-agent nodes too (`condition`/`transform`/`merge`). *(Historically `retry` meant within-chain same-model retry; ADR-0040 amended that.)*
+- **`fallback_chain`** handles a model being unavailable or repeatedly failing by moving to the **next** provider/model in the list **within a single attempt**. Each entry has its own `max_attempts`. The chain tries eligible entries in order. A success ends the search.
 
 ```yaml
 retry:
@@ -196,20 +202,28 @@ fallback_chain:
     max_attempts: 1
 ```
 
-The resolution order **within one attempt** is: primary `model` → first `fallback_chain` entry (with its `max_attempts`) → next entry → … ; the node `retry` budget ([ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md)) then re-runs this whole sequence, above the chain, on a retryable failure. The `model`/`provider` pair and the `fallback_chain` are resolved against Relavium's provider-agnostic `LLMProvider` seam: each entry selects a provider adapter and a canonical model id, and the fallback is executed by the `withFallback` runner that sits *outside* the adapters (the adapters stay dumb). Provider-key resolution and cross-provider tool-schema normalization are likewise handled by `@relavium/llm`. The immovable contract for all of this — the request/result/stream types, the normalization rules, and where `fallback_chain` `max_attempts` is enforced — is [../shared-core/llm-provider-seam.md](../shared-core/llm-provider-seam.md); the rationale and supported-model matrix are in [../../architecture/multi-llm-providers.md](../../architecture/multi-llm-providers.md).
+Each node attempt starts with the primary entry. The [chain runner](../shared-core/llm-provider-seam.md#fallback-lives-outside-the-adapter)
+handles the remaining entries in declaration order. Two entries that name
+the same provider and model still occupy separate positions. A permitted
+node retry starts a new attempt under the [node budget](../../decisions/0040-node-retry-budget-above-the-chain.md).
 
 ## MCP servers (`mcp_servers`)
 
 Each entry of `mcp_servers` is an **`McpServerRef`** — one of two mutually-exclusive forms ([ADR-0052](../../decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §5):
 
 - **Inline** — self-contained: `{ id, transport, … }`, where the transport (`stdio | http | websocket`, plus the deprecated `sse` alias of `http` for older servers) dictates the required connection field — `stdio` needs a `command` (with optional `args`/`env`); a network transport needs a `url` (and may set `allow_local_endpoint` to opt into a private/loopback endpoint). Any transport may raise its connect deadline with `connect_timeout_ms`. **A `websocket` server must be local**: a remote `wss://` one is rejected at parse-adjacent admission (exit `2`) because its transport can be neither address-pinned nor byte-bounded — declare it as `http` (Streamable HTTP) instead ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §2.3).
-- **By-name `ref`** — `{ ref: <registration-name>, tools_allowlist? }`: identity AND connection come from a `[[mcp_servers]]` registration ([config-spec.md](config-spec.md)); the inline connection fields — `id`, `transport`, `command`, `args`, `env`, `url`, `allow_local_endpoint`, `connect_timeout_ms` — are forbidden alongside `ref` (the registration provides them). `tools_allowlist` is the only field that may accompany it.
+- **By-name `ref`** — `{ ref: <registration-name>, tools_allowlist? }`: identity AND connection come from a `[[mcp_servers]]` registration ([config-spec.md](config-spec.md)); the inline connection fields — `id`, `transport`, `command`, `args`, `env`, `url`, `allow_local_endpoint`, `connect_timeout_ms`, and the MVP-9 `auth` — are forbidden alongside `ref` (the registration provides them). `tools_allowlist` is the only field that may accompany it.
 
 **`connect_timeout_ms`** (optional, any transport) raises this server's connect deadline in milliseconds, up to **600 000**. A value above the ceiling, zero, a negative or a non-integer is **rejected at parse** (exit `2`), never clamped — running under a limit its author did not write is how a bound becomes a surprise instead of a contract ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §1.4, the admission shape [ADR-0086](../../decisions/0086-absolute-admission-ceilings-on-authored-values.md) established). Omitted, the per-transport default applies — see the deadline table in [../shared-core/mcp-integration.md](../shared-core/mcp-integration.md#connect-and-call-deadlines). The field exists because the canonical `command: npx` example can outrun any sane default on a cold cache.
 
 A `stdio` entry's **`env` may not declare a name that redirects the interpreter, the dynamic loader, or a tool's configuration** — `NODE_OPTIONS`, `PATH`, `ZDOTDIR`, `BASH_ENV`, `HOME`, `LD_*`, `DYLD_*`, `GIT_*`, `PYTHON*`, `NPM_CONFIG_*`, `BASH_FUNC_*` and the rest of the shared denylist. This is an **authored error**: the declaration is rejected at parse (exit `2`) rather than silently dropped at spawn, because an author who wrote it believed it would take effect. The match is case-insensitive, and the same rule governs `run_command`'s `declared_env` and a `[[mcp_servers]]` registration — one list, in `@relavium/shared`, so the two process hosts cannot drift ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md) §4). A server's **credentials** belong in `env` as `{{secrets.*}}` references, which are unaffected.
 
-Declaring a server implicitly grants that agent its (allowlist-narrowed) discovered tools, namespaced `mcp_{server}_{tool}`. Entries are unique per agent on `ref ?? id`. Declaring `mcp_servers` is a JSON-Schema-validated shape; the **full contract** (the field-by-field schema, the SSRF floor, named-secret resolution, transport reconciliation) lives in its canonical home, [../shared-core/mcp-integration.md](../shared-core/mcp-integration.md) — this section is only the agent-surface summary.
+MVP-9 allows a typed inline `auth` reference as a proposed network
+binding. By-name references inherit the registered authentication. The
+[network authentication contract](../shared-core/mcp-integration.md#network-authentication)
+requires local endpoint approval before any credential can be sent.
+
+For an explicitly selected authored agent, declaring a server grants that agent its (allowlist-narrowed) discovered tools, namespaced `mcp_{server}_{tool}`. Entries are unique per agent on `ref ?? id`. Declaring `mcp_servers` is a JSON-Schema-validated shape; the **full contract** (the field-by-field schema, the SSRF floor, named-secret resolution, transport reconciliation) lives in its canonical home, [../shared-core/mcp-integration.md](../shared-core/mcp-integration.md) — this section is only the agent-surface summary.
 
 ## Example
 

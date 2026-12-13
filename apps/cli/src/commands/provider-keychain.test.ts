@@ -95,7 +95,10 @@ describe('actual OS bridge → provider command → diagnostic rendering (Wave 2
       deps: {
         store,
         io: io.io,
-        keychain: createOsKeychainStore(SERVICE),
+        keychain: {
+          ...createOsKeychainStore(SERVICE),
+          claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+        },
         resolver: { keyFor, resolveProvider },
         readSecret: () => Promise.resolve(`  ${SECRET}\r\n`),
         global: {
@@ -166,7 +169,13 @@ describe('actual OS bridge → provider command → diagnostic rendering (Wave 2
             expect(native.get).not.toHaveBeenCalled();
             expect(keyFor).not.toHaveBeenCalled();
             expect(resolveProvider).not.toHaveBeenCalled();
-            expect(store.list()).toEqual(before);
+            expect(store.get('openai')).toEqual(before.find(({ name }) => name === 'openai'));
+            expect(store.get('anthropic')?.apiKeyKeychainRef).toBe(
+              registered ? 'existing-target-ref' : undefined,
+            );
+            expect(store.get('anthropic')?.nativeBindingPending).toBe(
+              registered || action === 'set-key' ? true : undefined,
+            );
 
             renderError(caught, mode, io.io);
             expect(io.out()).toBe('');

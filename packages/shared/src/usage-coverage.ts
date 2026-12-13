@@ -68,7 +68,11 @@ export const UsageCoverageStartedPayloadSchema = z
   .object({ basis: UsageCoverageBasisSchema })
   .strict();
 export const UsagePendingPayloadSchema = z
-  .object({ model: UsageModelSchema, invocation: UsageInvocationSchema })
+  .object({
+    model: UsageModelSchema,
+    invocation: UsageInvocationSchema,
+    providerManaged: z.literal(true).optional(),
+  })
   .strict();
 export const UsageDispositionPayloadSchema = z
   .object({

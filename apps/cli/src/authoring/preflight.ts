@@ -25,7 +25,13 @@ import {
   llmProviders,
   openReadOnlyClient,
 } from '@relavium/db';
+import {
+  inspectProviderDraftSnapshot,
+  ProviderDraftStorageError,
+} from '@relavium/db/provider-drafts';
 import { catalogModel, configuredEndpointKind } from '@relavium/llm';
+import { isBuiltInLlmProviderId } from '@relavium/shared';
+import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
 import { isNull } from 'drizzle-orm';
 
 import { globalConfigDir } from '../config/paths.js';
@@ -54,10 +60,8 @@ const CLI_WORKFLOW_ARMS = unwiredToolArms('workflow-read-write');
 const offlineFacts: AuthoringFacts = {
   catalog: () => undefined,
   unwired: CLI_WORKFLOW_ARMS,
-  maxOutputTokens: (provider, model) => {
-    const entry = catalogModel(model);
-    return entry?.provider === provider ? entry.maxOutputTokens : undefined;
-  },
+  routeStatus: (provider) => (isBuiltInLlmProviderId(provider) ? undefined : 'unavailable'),
+  maxOutputTokens: (provider, model) => catalogModel(model, provider)?.maxOutputTokens,
 };
 
 /** Use the same local capability rows as run preparation, with no key access or migration. */
@@ -92,47 +96,64 @@ export function withAuthoringFacts<T>(
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return action(withRoute(offlineFacts));
   const client = openReadOnlyClient(path);
   try {
-    // An older DB is still a valid source for subsequent normal migration, not a failed
-    // authoring request. Never migrate on preflight. Only defer a missing table/column.
-    const storeDeps = { uuid: randomUUID, now: Date.now };
-    try {
-      installCatalogFromDb(createModelMetadataStore(client.db, { now: Date.now }));
-    } catch (error) {
-      if (!isLegacyCatalogSchemaError(error)) throw error;
-    }
-    const routes = client.db
-      .select({ id: llmProviders.id, name: llmProviders.name, baseUrl: llmProviders.baseUrl })
-      .from(llmProviders)
-      .where(isNull(llmProviders.deletedAt))
-      .all();
-    const custom = new Set(
-      routes
-        .filter((provider) =>
-          KNOWN_PROVIDER_IDS.some(
-            (id) =>
-              id === provider.name && configuredEndpointKind(id, provider.baseUrl) === 'custom',
-          ),
-        )
-        .map(({ name }) => name),
-    );
-    const providerNames = new Map(routes.map(({ id, name }) => [id, name]));
-    const store = createModelCatalogStore(client.db, storeDeps);
-    const catalog = createWorkflowModelCatalog(store, undefined, providerNames);
-    return action(
-      withRoute(
-        {
-          ...offlineFacts,
-          catalog,
-          customEndpoint: (provider) => custom.has(provider),
-        },
-        (model, provider) => {
-          const providerId = routes.find((entry) => entry.name === provider)?.id;
-          return providerId === undefined
-            ? undefined
-            : store.resolveMediaSurface(model, providerId);
-        },
-      ),
-    );
+    // Hold one read snapshot through schema checks, metadata and lazy draft facts.
+    return client.sqlite.transaction(() => {
+      // An older DB is still a valid source for subsequent normal migration, not a failed
+      // authoring request. Never migrate on preflight. Only defer a missing table/column.
+      const storeDeps = { uuid: randomUUID, now: Date.now };
+      try {
+        installCatalogFromDb(createModelMetadataStore(client.db, { now: Date.now }));
+      } catch (error) {
+        if (!isLegacyCatalogSchemaError(error)) throw error;
+      }
+      const routes = client.db
+        .select({ id: llmProviders.id, name: llmProviders.name, baseUrl: llmProviders.baseUrl })
+        .from(llmProviders)
+        .where(isNull(llmProviders.deletedAt))
+        .all();
+      const custom = new Set(
+        routes
+          .filter((provider) =>
+            KNOWN_PROVIDER_IDS.some(
+              (id) =>
+                id === provider.name && configuredEndpointKind(id, provider.baseUrl) === 'custom',
+            ),
+          )
+          .map(({ name }) => name),
+      );
+      const providerNames = new Map(routes.map(({ id, name }) => [id, name]));
+      const store = createModelCatalogStore(client.db, storeDeps);
+      const catalog = createWorkflowModelCatalog(store, undefined, providerNames);
+      const drafts = new Map<string, ProviderDefinitionV1 | undefined>();
+      const routeStatus: NonNullable<AuthoringFacts['routeStatus']> = (provider, model) => {
+        if (isBuiltInLlmProviderId(provider)) return undefined;
+        if (!drafts.has(provider))
+          drafts.set(provider, inspectProviderDraftSnapshot(client.db, provider)?.draft.definition);
+        const models = drafts.get(provider)?.models;
+        const matching = models?.filter(({ id }) => id === model).length ?? 0;
+        return matching === 0 ? 'unavailable' : matching > 1 ? 'ambiguous' : 'draft';
+      };
+
+      return action(
+        withRoute(
+          {
+            ...offlineFacts,
+            catalog: (model, provider) =>
+              provider !== undefined && !isBuiltInLlmProviderId(provider)
+                ? undefined
+                : catalog(model, provider),
+            routeStatus,
+            customEndpoint: (provider) => custom.has(provider),
+          },
+          (model, provider) => {
+            const providerId = routes.find((entry) => entry.name === provider)?.id;
+            return providerId === undefined
+              ? undefined
+              : store.resolveMediaSurface(model, providerId);
+          },
+        ),
+      );
+    })();
   } catch (error) {
     if (isLegacyCatalogSchemaError(error)) return action(withRoute(offlineFacts));
     throw error;
@@ -150,6 +171,7 @@ export function preflightInvocation<T>(action: () => T): T {
       error instanceof AuthoringError ||
       error instanceof WorkflowParseError ||
       error instanceof WorkflowValidationError ||
+      error instanceof ProviderDraftStorageError ||
       error instanceof AgentParseError
     )
       throw new CliError('invalid_invocation', error.message, { cause: error });
@@ -179,17 +201,37 @@ export function checkAuthoredWorkflowToolArms(definition: WorkflowDefinition): v
   preflightInvocation(() => validateWorkflowToolArms(definition, { unwired: CLI_WORKFLOW_ARMS }));
 }
 
+type CurrentAuthoredRoute = (
+  ...coordinates: Parameters<NonNullable<AuthoringFacts['routeStatus']>>
+) => boolean;
+
+function withCurrentRouteAdvisories(
+  facts: AuthoringFacts,
+  current?: CurrentAuthoredRoute,
+): AuthoringFacts {
+  if (current === undefined) return facts;
+  return {
+    ...facts,
+    routeStatus: (provider, model) =>
+      current(provider, model) ? undefined : facts.routeStatus?.(provider, model),
+  };
+}
+
 /** Common static validation. Keep shell input admission ahead of capability refusals. */
 export function checkAuthoredWorkflow(
   definition: WorkflowDefinition,
   homeDir: string,
   customEndpoint?: AuthoringFacts['customEndpoint'],
+  currentRoute?: CurrentAuthoredRoute,
 ): readonly WorkflowIssue[] {
   return preflightInvocation(() => {
     const validate = (facts: AuthoringFacts) =>
       validateAuthoredWorkflow(
         definition,
-        customEndpoint === undefined ? facts : { ...facts, customEndpoint },
+        withCurrentRouteAdvisories(
+          customEndpoint === undefined ? facts : { ...facts, customEndpoint },
+          currentRoute,
+        ),
       );
     return definition.workflow.nodes.some((node) => node.type === 'agent')
       ? withAuthoringFacts(homeDir, validate)
@@ -201,9 +243,13 @@ export function prepareAuthoredWorkflow(
   definition: WorkflowDefinition,
   source: string,
   homeDir: string,
+  currentRoute?: CurrentAuthoredRoute,
 ): ResolvedWorkflowAgents & { readonly advisories: readonly WorkflowIssue[] } {
   const resolved = resolveAuthoredWorkflow(definition, source, homeDir);
-  return { ...resolved, advisories: checkAuthoredWorkflow(resolved.definition, homeDir) };
+  return {
+    ...resolved,
+    advisories: checkAuthoredWorkflow(resolved.definition, homeDir, undefined, currentRoute),
+  };
 }
 
 /** The publication plan owns inlined, fully checked bytes, not later reads of dependency paths. */
@@ -211,6 +257,7 @@ export function prepareAuthoredDocument(
   parsed: ParsedAuthored,
   source: string,
   homeDir: string,
+  currentRoute?: CurrentAuthoredRoute,
 ): {
   readonly parsed: ParsedAuthored;
   readonly advisories: readonly WorkflowIssue[];
@@ -218,11 +265,13 @@ export function prepareAuthoredDocument(
 } {
   if (parsed.kind === 'agent') {
     const advisories = preflightInvocation(() =>
-      withAuthoringFacts(homeDir, (facts) => validateAuthoredAgent(parsed.definition, facts)),
+      withAuthoringFacts(homeDir, (facts) =>
+        validateAuthoredAgent(parsed.definition, withCurrentRouteAdvisories(facts, currentRoute)),
+      ),
     );
     return { parsed, advisories };
   }
-  const prepared = prepareAuthoredWorkflow(parsed.definition, source, homeDir);
+  const prepared = prepareAuthoredWorkflow(parsed.definition, source, homeDir, currentRoute);
   return {
     parsed: { ...parsed, definition: prepared.definition },
     advisories: prepared.advisories,
@@ -237,9 +286,7 @@ export function advisoryLines(issues: readonly WorkflowIssue[]): string[] {
 export function advisorySummary(issues: readonly WorkflowIssue[]): string | undefined {
   const first = advisoryLines(issues.slice(0, 1))[0];
   if (first === undefined) return undefined;
-  return issues.length === 1
-    ? first
-    : `${first.trimEnd()} (+${issues.length - 1} more output ceiling advisories)\n`;
+  return issues.length === 1 ? first : `${first.trimEnd()} (+${issues.length - 1} more)\n`;
 }
 
 /** Compact popup notices without hiding the structural disclosures that precede them. */

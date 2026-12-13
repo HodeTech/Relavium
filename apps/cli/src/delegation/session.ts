@@ -5,12 +5,18 @@ import type { NativeProcessController } from '../process/native-process-owner.js
 import type { ProviderResolver } from '../engine/providers.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { noInstructions } from '../instructions/options.js';
-import { buildChatSession, type BuiltChatSession } from '../chat/session-host.js';
+import {
+  buildChatSession,
+  type BuiltChatSession,
+  type DelegatedUsageWriter,
+} from '../chat/session-host.js';
 import type { AgentDefinition, AskUserDelegate } from '@relavium/core';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { DelegationDelegates } from './port.js';
 
 export interface DelegationSessionFactoryOptions {
   readonly buildSession: typeof buildChatSession;
+  readonly parentUsage?: DelegatedUsageWriter | undefined;
   readonly cwd: string;
   readonly projectConfigDir: string | undefined;
   readonly homeDir: string;
@@ -36,25 +42,39 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
   agent: AgentDefinition,
   child: {
     readonly maxCostMicrocents: number | undefined;
+    readonly modelDeployment?: ReviewedModelDeployment;
     readonly onListenerError: (note: string) => void;
     readonly askUser?: AskUserDelegate;
     readonly delegation?: DelegationDelegates;
   },
 ) => Promise<BuiltChatSession> {
   return async (agent, child) => {
+    const parent = options.parentUsage;
+    if (parent === undefined)
+      throw new Error('Durable usage for the delegated request is unavailable.');
     const built = await options.buildSession({
+      delegationParent: parent,
+      ...(parent.maxTokensEstimate === undefined
+        ? {}
+        : { maxTokensEstimate: parent.maxTokensEstimate }),
+      ...(parent.resolvePrice === undefined ? {} : { resolvePrice: parent.resolvePrice }),
       requestContext: 'none',
       instructions: noInstructions,
       oneShot: true,
+      // A worker may never get a follow-up. Compact on demand before a real send,
+      // where an uncertain summary also stops that turn and its queue (ADR-0211).
+      afterTurnCompaction: false,
       agent,
+      ...(child.modelDeployment === undefined ? {} : { modelDeployment: child.modelDeployment }),
       agentRef: undefined,
       cwd: options.cwd,
       projectConfigDir: options.projectConfigDir,
       operatorHomeDir: options.homeDir,
-      chat:
-        child.maxCostMicrocents === undefined
-          ? options.chat
-          : { ...options.chat, maxCostMicrocents: child.maxCostMicrocents },
+      chat: {
+        ...options.chat,
+        maxCostMicrocents: child.maxCostMicrocents,
+        ...(child.maxCostMicrocents === undefined ? {} : { onExceed: 'fail', strictCostCap: true }),
+      },
       providers: options.providers,
       now: options.now,
       uuid: options.uuid,
@@ -78,24 +98,19 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       return effectTurn;
     });
     built.attachEffectJournal(() => unwiredEffectJournal());
-    // A child has no `history.db` row of its own, so its usage ledger is in-memory: the cost still rides
-    // `cost:updated` to the delegation host, which owns the parent's spend view. Nothing durable is claimed.
-    let usageOrdinal = 0;
+    // No child row exists. Use the very same invocation at route dispatch,
+    // parent settlement and any late receipt, including priced attempts.
     built.attachUsageWriter({
       initialCoverage: () => undefined,
-      begin: (draft) => {
-        usageOrdinal += 1;
-        return Promise.resolve({
-          producerId: `delegated:${built.sessionId}`,
-          ordinal: usageOrdinal,
-          dispatchId: built.sessionId,
-          round: draft.round,
-          chainAttempt: draft.chainAttempt,
-        });
-      },
-      disposition: () => undefined,
-      record: () => undefined,
+      begin: parent.begin,
+      disposition: parent.disposition,
+      record: parent.record,
     });
+    built.governor?.attachConservativeWriter((commitment) =>
+      parent.governor === undefined
+        ? parent.persistCommitment(commitment)
+        : parent.governor.flushBudgetCommitments(),
+    );
     return built;
   };
 }

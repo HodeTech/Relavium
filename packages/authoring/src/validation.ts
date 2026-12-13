@@ -13,10 +13,18 @@ import {
   type WorkflowModelCatalog,
 } from '@relavium/core';
 
+/** Keyless evidence for a selected provider and model during authoring. */
+export type AuthoredRouteStatus = 'draft' | 'ambiguous' | 'unavailable';
+
 /** Pure, host-supplied facts. Unknown routes deliberately have no catalog verdict. */
 export interface AuthoringFacts {
   readonly catalog: WorkflowModelCatalog;
   readonly customEndpoint?: (provider: AgentDefinition['provider']) => boolean;
+  readonly routeStatus?: (
+    provider: AgentDefinition['provider'],
+    model: string,
+  ) => AuthoredRouteStatus | undefined;
+
   /** A separately verified official text route; not evidence of tool or media support. */
   readonly verifiedTextChatRoute?: (
     provider: AgentDefinition['provider'],
@@ -65,6 +73,40 @@ function validateCeiling(
   ];
 }
 
+const ROUTE_ADVISORIES = {
+  draft:
+    'This model is registered in an inactive provider draft. Review the connection before running.',
+  ambiguous:
+    'This model belongs to more than one route in the provider draft. Choose the intended route before running.',
+  unavailable:
+    'There is no verified connection for this provider and model. Review its registration or choose an available connection.',
+} satisfies Readonly<Record<AuthoredRouteStatus, string>>;
+
+function checkRouteSelection(
+  agent: AgentDefinition,
+  node: AgentNode | undefined,
+  facts: AuthoringFacts,
+): WorkflowIssue[] {
+  const statusOf = facts.routeStatus;
+  if (statusOf === undefined) return [];
+  const field = node === undefined ? 'model' : `node \`${node.id}\`.model`;
+  const candidates = [
+    { provider: agent.provider, model: node?.model ?? agent.model, field },
+    ...(agent.fallback_chain ?? []).map(({ provider, model }, index) => ({
+      provider,
+      model,
+      field:
+        node === undefined
+          ? `fallback_chain[${index}].model`
+          : `node \`${node.id}\`.fallback_chain[${index}].model`,
+    })),
+  ];
+  return candidates.flatMap(({ provider, model, field }) => {
+    const status = statusOf(provider, model);
+    return status === undefined ? [] : [{ field, message: ROUTE_ADVISORIES[status] }];
+  });
+}
+
 /**
  * Validate the effective inlined definition. The input has passed the strict parser;
  * the host resolves references before calling this routine.
@@ -94,7 +136,9 @@ export function validateAuthoredWorkflow(
   return definition.workflow.nodes.flatMap((node) => {
     if (node.type !== 'agent') return [];
     const agent = agents.get(node.agent_ref);
-    return agent === undefined ? [] : validateCeiling(agent, node, facts);
+    return agent === undefined
+      ? []
+      : [...checkRouteSelection(agent, node, facts), ...validateCeiling(agent, node, facts)];
   });
 }
 
@@ -145,5 +189,8 @@ export function validateAuthoredAgent(
     facts.catalog,
     { customRoute: facts.customEndpoint, agentArtifact: true },
   );
-  return validateCeiling(agent, undefined, facts);
+  return [
+    ...checkRouteSelection(agent, undefined, facts),
+    ...validateCeiling(agent, undefined, facts),
+  ];
 }

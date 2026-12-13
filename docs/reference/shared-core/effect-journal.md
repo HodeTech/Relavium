@@ -177,6 +177,22 @@ blocks the node exactly as an unresolved row does. This is the window an earlier
 settle succeeds, the process dies before `node:completed` persists, and a gate that only examined *unresolved*
 rows would wave the re-run through.
 
+**Provider admission applies independently.** A retained result can be delivered when an eligible
+executor reaches the same call. It grants no authority to repeat an earlier model request to recreate
+that call. Under [ADR-0211](../../decisions/0211-send-once-and-recover-by-operation-outcome.md), a
+settled charge alone cannot restart an unfinished node. The journal still reports unresolved effects
+before the engine considers generation.
+
+When a sibling's possible charge blocks dispatch, only a host that can prove the original
+provider target, account and submission can recover a media job independently.
+`NodeExecutor.bindMediaJobStatus` checks that evidence against the run and each frozen job
+under the lease. It returns a reader for that job alone. Each read must still have status
+access. A rejected lookup leaves the job pending. A confirmed job failure or an elapsed
+deadline settles the node once at the frozen cost, while the sibling stays parked.
+The current CLI has no account proof for these mixed unmarked runs. It keeps them parked
+and directs the operator to check the job and charges with the original provider.
+Ordinary media continuation keeps its existing contract.
+
 ### Where each row of that table is decided
 
 The table has two enforcement points, and knowing which is which is the difference between reading this

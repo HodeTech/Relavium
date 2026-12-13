@@ -7,7 +7,7 @@ import { clearCatalogRefresh, installCatalogRefresh } from '../catalog/lookup.js
 import { catalogModelFixture } from '../conformance/fixtures/catalog.js';
 import { FallbackChain } from '../fallback-chain.js';
 import { outputTokensReservation, prepareOutputCapPlan } from '../output-cap.js';
-import type { LlmProvider, LlmRequest, ProviderId } from '../types.js';
+import type { LlmProvider, LlmRequest, BuiltInProviderId } from '../types.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -16,7 +16,7 @@ const messages: LlmRequest['messages'] = [
 ];
 
 function captureAdapter(
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   custom = false,
 ): { adapter: LlmProvider; bodies: Record<string, unknown>[] } {
   const bodies: Record<string, unknown>[] = [];

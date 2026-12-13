@@ -39,6 +39,33 @@ source qualification. Keep attribution from every imported upstream and publish
 a public correction and removal procedure. Terminal and support output uses
 bounded sanitized fields. No raw vendor payload becomes trusted copy.
 
+An installed signed generation reserves its provider IDs in the operator
+registry. Catalog activation records those claims with its trust checkpoint,
+and local registration checks the claims in the draft write transaction.
+Revalidating an earlier installation can backfill the claims from its verified
+object. An unreadable selected generation suspends the affected catalog routes,
+regardless of tariff source. Previously verified withdrawals still apply.
+A generation installed before the provider scope was recorded must be
+reverified before requests can rely on knowing which providers it covers.
+
+A later reservation cannot take over an operator registration. An exact
+operator origin and a loopback recipient or a host distinct from every
+known public recipient preserve the original local binding. Compare the
+bundled, active and selected definitions before filtering withdrawn rows.
+A shared host, missing recipient evidence or unknown origin suspends the
+affected collision for review. The public model list, prices and tool
+evidence do not cross into the private registration. An unrelated private
+name needs no catalog trust read. An explicit replacement under a reserved
+name may retain existing destinations but cannot add or change recipients.
+
+With an embedded channel profile, native resolution checks verified
+provider, default-route and model withdrawals. Retained plan checks repeat
+that decision. Account refresh checks the route before listing and filters
+withdrawn models before publication. An unverifiable selected generation
+stops native execution until verified again. Reviewed connections also
+check current qualification inside the registry transaction immediately
+before starting a new generation request.
+
 ## Publisher source and validation
 
 Catalog source lives in a separate publication repository. Use
@@ -72,6 +99,16 @@ referenced evidence id. Fail on an unexplained provider or model deletion
 or a partial source refresh. Price evidence and correction entries are
 append-only. The common output remains independent of a user's active
 models or credentials.
+
+Export the publisher contract from a reviewed Relavium checkout with
+`node tools/model-catalog/export-contract.mjs <new-output-directory>`.
+The export includes the Draft 2020-12 schema, a standalone validator that
+uses the client's exact record checks and positive and negative compatibility
+cases. The command prints the SHA-256 of `contract.json`, which names and
+hashes each artifact. Confer that digest separately through the approved
+release record before using the contract in the publisher. The publisher
+checks it before loading executable validation code, checks the schema
+and cases, and records the contract digest alongside the validated bundle.
 
 Provide a publisher check mode and a build mode over the same implementation
 and checked-in fixtures. A drift job consumes permitted machine-readable
@@ -144,6 +181,52 @@ conversion can change their interpretation.
 | Manifest | `schemaVersion`, `channel`, `keySetVersion`, `epoch`, `sequence`, `issuedAt`, `expiresAt`, `minClientVersion`, `bundle` and `revocations[]`. `bundle` carries `sha256`, `bytes`, `expandedBytes`, `compression` (`gzip` or `none`) and `payloadSchemaVersion`. Revocations have `kind` (`provider`, `route` or `model`), scoped `id` and `reason` (`security`, `integrity` or `safety`). |
 | Bundle payload | `schemaVersion`, `channel`, `epoch`, `sequence`, `providers[]`, `prices[]`, `evidence[]` and `changes[]` (typed bounded descriptions). Bind its identity and exact compressed/uncompressed byte lengths to the verified manifest. Portable definitions and rates obey their canonical [model contracts](provider-and-model-resolution.md). |
 
+Scope revocation IDs as `provider`, `provider/route` or
+`provider/route/model`. In the last form the model occupies the entire
+remaining string, so slashes and case in an upstream model ID are preserved.
+Each price and time-rule evidence reference has `appliesTo` equal to this
+exact deployment ID. Different deployments can cite the same official source
+with separately scoped evidence IDs.
+
+A model's published reasoning controls come from its exact provider, route
+and model TOML. Record the native effort values, a supported independent
+toggle or budget controls only with evidence from the serving API. Native
+values and per-route evidence travel in the verified bundle. The CLI derives
+which normalized effort options it can actually send through the reviewed
+adapter. An account listing, similarly named model or reasoning-token rate
+adds no permission to send an effort parameter. Local and manually defined
+models use their reviewed local definition. Until the built-in routes are
+qualified for signed catalog activation, they use the existing bundled
+capability metadata for their current protocol.
+
+For curated deployments a documented or advertised streaming API is a
+metadata fact. Positive `streaming` in the runtime candidate requires a
+separate reviewed observation of a bounded text stream, visible text,
+terminal completion and usage from that exact provider, route and model.
+Retain an incomplete historical observation without promoting it. An
+account listing does not establish this qualification. New catalog-backed
+execution requires that the current roster and reviewed local declaration
+both qualify the exact chat deployment and its numeric request bounds;
+catalog membership alone is sufficient only for display and discovery.
+Recheck the selected authorized roster before each new dispatch, including
+through a previously resolved adapter. A narrower current published bound
+or changed effective wire profile requires a current review before the old
+declaration can send again. This does not interrupt already dispatched work
+or relax the known withdrawal and pin rules.
+Local and private operator definitions and the bundled native adapter floor
+retain their existing authority rules.
+
+A documented tool capability may be recorded in the catalog. Automatic
+qualification on an earlier approved connection needs a bounded tool round
+trip on the exact recipient and wire profile. Publisher evidence records
+the structured tool call, matching tool result and final text response. The
+published receipt uses method `contract`, the exact deployment in
+`appliesTo`, and the ID `tool-round-trip-` followed by the lowercase
+SHA-256 of that deployment ID. Bundled setup proposals keep an exact
+deployment index tied to the publisher source commit. A prepared, admitted
+receipt is checked again in the dispatch transaction. Explicit capability
+restrictions in the reviewed definition still apply.
+
 Use payload types `application/vnd.relavium.catalog.keys.v1+json` and
 `application/vnd.relavium.catalog.manifest.v1+json`, bound to the channel
 in the signed payload and path. Apply DSSE PAE and the platform Ed25519
@@ -165,8 +248,10 @@ one to three digits. Use these v1 ceilings on both publisher and client. Envelop
 and at most 64 publisher records per key set. Bundle transfer 8 MiB and expansion
 24 MiB. At most 512 provider entries, 25,000 model entries and 100,000
 qualified rates and evidence records combined. Each record must obey
-its schema's own cardinality and length limits. Cap chain recovery to
-32 consecutive key sets per run and two concurrent asset requests.
+its schema's own cardinality and length limits. Allow two concurrent asset requests. The v1 verifier and store require
+the full chain starting at version one, up to 32 consecutive key sets.
+A longer chain requires an explicit trust transition before publication.
+Clients reject it without truncating history or replacing the last trusted state.
 Loading or decompressing untrusted data requires an early exit on
 size, time or cancellations. The v1 publisher emits one shared bundle.
 A future sharded extension requires an explicit payload version, keeps a
@@ -218,13 +303,18 @@ invalid schema or integrity failure rejects the whole candidate.
 - Limit future-dated issuance to five minutes of clock skew. Use the
   installed evidence's documented age for 7/30/90-day policy. Record
   local observed UTC and accumulated process time; a clock rollback or
-  inconsistent anchor pauses reductions and shows a clock fault. Signed
-  issuance never backdates local first-seen time. The staging clock in
+  inconsistent anchor suspends signed spending and shows a clock fault.
+  A full verified refresh records a new clock sample and restarts price dwell
+  from local observation while retaining known rates. Signed issuance never
+  backdates local first-seen time. The staging clock in
   tests is injectable.
 - Serialize install under the existing owner/DB allocation lock. Stage and
   fsync immutable objects first, then write the active pointer, accepted
   policy state and data watermark in a single DB transaction. Commit a
   verified trust revocation even when that generation download fails.
+  Carry every withdrawal scope within its root-authorized epoch. A signed
+  successor that omits an earlier scope cannot authorize it again. The
+  next epoch replaces that set only after its complete generation activates.
   Re-read current state in the commit transaction before advancing either
   pointer. Reconcile incomplete objects and cleanup on open by digest.
   After crash or competing installs a reader sees the previous or next
@@ -287,8 +377,56 @@ payload. Only host-owned destinations or an operator-configured mirror that
 passes the same egress checks may be contacted. Immutable asset names can be
 derived and verified with host-owned path rules. A mirror can delay delivery,
 and its delay stays visible. No certificate-validation bypass is offered.
+Keep a conditional manifest validator bound to its originating base URL and
+current root-authorized key set. A change of origin or accepted key set needs
+a complete manifest response.
 A compromised online signer is mitigated by root revocation and a new authorized
 epoch. Recovery from loss of the root threshold needs a new trusted client release.
+
+### Recovering after a reader upgrade
+
+A root-authorized minimum can advance before the local reader accepts the
+next manifest. An incompatible manifest supplies **no** withdrawal evidence.
+A reader that missed an intermediate compatible withdrawal still stops using
+a generation below the new minimum. See the
+[ordered publication exercise](../../roadmap/phases/mvp-9/catalog-delivery.md#withdrawal-across-a-reader-upgrade).
+
+For a configured channel, use `catalog status` after a refused update or
+import. It reads local state without contacting the publisher. The selected
+generation can be a pin. The active installation and latest accepted manifest
+can both differ from it. With verified local trust, the report includes
+`trustEpoch`, the root-authorized `minSequence`, the current `keySetVersion`
+and `minimumImportSequence`. The last number is the higher of the root
+minimum and the manifest watermark for this epoch. All signature, validity,
+digest and compatibility checks still apply. `admittedAt` records manifest
+acceptance and `installedAt` records the first complete installation.
+
+- After a downgrade the CLI can verify the retained key chain and read a
+  local acceptance receipt even if it cannot revalidate that manifest.
+  Status shows the minimum import sequence and retained pin as a partial
+  report. A pin can be the only incompatible generation. If the current
+  reader independently verifies the active object and latest withdrawals,
+  review `catalog diff <active-digest>` before choosing `catalog unpin`.
+  Then run `catalog verify`. An incompatible digest requested with `diff`
+  or `pin` does not change the selection.
+- On `upgrade_required`, upgrade the CLI or use `catalog import <bundle>`
+  with a compatible generation meeting the current minimum. When none
+  remains eligible, upgrade before resuming affected work.
+- If `downloadPending` is true, retry `catalog update` or import the exact
+  accepted manifest and object or a newer correction. The earlier bridge
+  cannot lower the accepted sequence, even after restarting.
+- A successful installation preserves any local pin. Review a different
+  active installation with `catalog diff <active-manifest-digest>`. Use
+  `catalog unpin` to select it and `catalog verify` to check the result.
+  Verification of a generation grants no exception to a route withdrawal.
+
+`catalog export <file>` carries the complete currently verified public key
+chain with the selected original signed manifest and object. It rechecks
+fresh admission under that chain. An exchange archived before a key update
+cannot recover a client that has already accepted the newer keys. A selected
+manifest missing a known withdrawal scope cannot safely convey that restriction
+to a new home. Export refuses it with `withdrawals_missing`. Use a current
+cumulative publication. Local withdrawal history stays private.
 
 ## Effective price admission
 

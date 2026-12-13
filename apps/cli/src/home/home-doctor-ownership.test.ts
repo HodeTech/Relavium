@@ -166,7 +166,7 @@ it.each(cases)('actual Home doctor retains original publication and work: %s', a
       popups.shown(popups.getSnapshot());
       vi.advanceTimersByTime(900);
       popups.input('y', { ctrl: true });
-      expect(anthropic.requests).toHaveLength(1);
+      await vi.waitFor(() => expect(anthropic.requests).toHaveLength(1));
       // Leaving the Home closes the popup and aborts the run; the request ignores its abort, so it is still the Home's work.
       remove();
       popups.closeAll('escape');

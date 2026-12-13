@@ -5,6 +5,7 @@ import {
   type CapabilityFlags,
 } from '@relavium/llm';
 import {
+  isBuiltInLlmProviderId,
   MEDIA_BILLED_MODALITIES,
   type MediaBilledModality,
   type OutputModality,
@@ -149,9 +150,10 @@ function grantedTools(node: WorkflowNode, workflow: WorkflowDefinition): readonl
  * so nothing at load time can know whether a turn will carry one. That half stays the runtime gate's, and the
  * asymmetry is the honest one rather than a forgotten case.
  */
-function acceptsTools(model: string): boolean {
-  // Match the runtime request gate for official routes, including a familiar id
-  // authored on a different provider. Explicit custom routes defer separately.
+function acceptsTools(model: string, provider: Agent['provider'] | undefined): boolean {
+  // Dynamic identities need their own capability evidence. The legacy check
+  // remains in force for built-ins, where it matches the runtime request gate.
+  if (provider !== undefined && !isBuiltInLlmProviderId(provider)) return true;
   return modelAccepts(model, 'toolCall');
 }
 function toolCapabilityIssue(
@@ -170,7 +172,8 @@ function toolCapabilityIssue(
   if (
     candidates.some(
       ({ model, provider }) =>
-        (provider !== undefined && opts?.customRoute?.(provider) === true) || acceptsTools(model),
+        (provider !== undefined && opts?.customRoute?.(provider) === true) ||
+        acceptsTools(model, provider),
     )
   )
     return undefined;
@@ -248,9 +251,9 @@ function routeCapabilities(
   if (!customCandidate(node, candidate, opts, primary))
     return catalog(candidate.model, candidate.provider);
   // The CLI's custom endpoint factory reuses these exact adapter matrices.
-  return candidate.provider === undefined
-    ? undefined
-    : defaultProviders()[candidate.provider].supports;
+  return isBuiltInLlmProviderId(candidate.provider)
+    ? defaultProviders()[candidate.provider].supports
+    : undefined;
 }
 
 /** Old snapshots retain explicit-node admission and only known compatible chat repairs. */
@@ -292,7 +295,7 @@ function knownCompatibleChatFallback(
   return (
     fallback !== undefined &&
     fallback.media.surface !== 'generative' &&
-    (!needsTools || (fallback.tools && acceptsTools(candidate.model))) &&
+    (!needsTools || (fallback.tools && acceptsTools(candidate.model, candidate.provider))) &&
     modalityIssue(node, fallback) === undefined
   );
 }
@@ -321,7 +324,12 @@ function chatRouteIssue(
   let firstIssue: WorkflowIssue | undefined;
   for (const [index, candidate] of candidates.entries()) {
     const custom = customCandidate(node, candidate, opts, index === 0);
-    if (!custom && grantedToolCount(node, workflow) > 0 && !acceptsTools(candidate.model)) continue;
+    if (
+      !custom &&
+      grantedToolCount(node, workflow) > 0 &&
+      !acceptsTools(candidate.model, candidate.provider)
+    )
+      continue;
     const caps =
       index === 0 ? primaryCaps : routeCapabilities(node, candidate, catalog, opts, false);
     if (caps === undefined) return undefined;

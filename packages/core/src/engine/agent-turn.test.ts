@@ -2886,6 +2886,18 @@ describe('runAgentTurn — failover + cancel + reasoning', () => {
   });
 });
 
+it.each([402, 429])('shows provider HTTP %i as an account limit', (status) => {
+  expect(
+    codeForLlmError({
+      kind: status === 402 ? 'auth' : 'unknown',
+      retryable: false,
+      provider: 'openai',
+      status,
+      message: 'Provider limit',
+    }),
+  ).toBe('provider_rate_limit');
+});
+
 describe('codeForLlmError — the `protocol` mapping (ADR-0082 §9)', () => {
   it('maps to `provider_unavailable`, not `internal`', () => {
     // The compiler guards that AN arm exists — deleting the case fails the exhaustive switch — but not
@@ -2911,6 +2923,70 @@ describe('codeForLlmError — the `protocol` mapping (ADR-0082 §9)', () => {
     expect(foldRetryable(timeout)).toBe(true); // neither scope committed
     expect(foldRetryable({ ...timeout, contentCommitted: true })).toBe(false); // this stream
     expect(foldRetryable(timeout, true)).toBe(false); // an earlier round of this turn
+  });
+});
+
+it('keeps the local tool restriction for a private request without reaching an adapter', async () => {
+  const provider: LlmProvider = {
+    ...scriptedProvider('openai', []),
+    officialProtocol: 'openai-chat',
+  };
+  await expect(
+    runAgentTurn(
+      baseParams(provider, {
+        privateContext: true,
+        planEntries: [{ provider, model: 'gpt-6.1-terra', maxAttempts: 1 }],
+        tools: [{ name: 'echo', parameters: { type: 'object' } }],
+      }),
+    ),
+  ).rejects.toMatchObject({
+    code: 'validation',
+    message: 'This model requires the Responses API for tool calls.',
+    retryable: false,
+  });
+});
+
+it('does not infer local tool restrictions from upstream codes', async () => {
+  const provider = scriptedProvider('openai', [
+    [
+      {
+        type: 'error',
+        error: makeLlmError({
+          provider: 'openai',
+          kind: 'bad_request',
+          code: 'tools_require_responses',
+          status: 400,
+          message: 'PRIVATE echo must not be shown in the chat.',
+        }),
+      },
+    ],
+  ]);
+  await expect(runAgentTurn(baseParams(provider, { privateContext: true }))).rejects.toMatchObject({
+    code: 'validation',
+    message: 'The model provider could not complete this request.',
+    retryable: false,
+  });
+});
+
+it('keeps a fixed tools and reasoning diagnostic when the request carries private context', async () => {
+  const provider = scriptedProvider('openai', [
+    [
+      {
+        type: 'error',
+        error: makeLlmError({
+          provider: 'openai',
+          kind: 'bad_request',
+          code: 'chat_tools_reasoning_conflict',
+          status: 400,
+          message: 'PRIVATE echo must not be shown in the chat.',
+        }),
+      },
+    ],
+  ]);
+  await expect(runAgentTurn(baseParams(provider, { privateContext: true }))).rejects.toMatchObject({
+    code: 'validation',
+    message: 'OpenAI Chat Completions rejected the combination of tools and reasoning.',
+    retryable: false,
   });
 });
 
@@ -3365,7 +3441,7 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
     },
   );
 
-  it('prices pre-strip input for every fallback and recomputes after the tool loop', async () => {
+  it('prices the exact prepared input for every fallback and recomputes after the tool loop', async () => {
     const original: LlmMessage[] = [
       {
         role: 'assistant',
@@ -3427,8 +3503,8 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
     const expected = estimateRequestTokens({ system: '', messages: original });
     expect(seen.map((info) => info.provider)).toEqual(['anthropic', 'openai', 'anthropic']);
     expect(seen[0]?.inputTokensEstimate).toBe(expected);
-    expect(seen[1]?.inputTokensEstimate).toBe(expected);
-    expect(seen[2]?.inputTokensEstimate).toBeGreaterThan(expected);
+    expect(seen.map(({ inputTokensEstimate }) => inputTokensEstimate)).toEqual(dispatched);
+    expect(seen[2]?.inputTokensEstimate).toBeGreaterThan(dispatched[1] ?? 0);
     const fallbackRequest = fallbackCalls[0];
     const continuationRequest = primaryCalls[1];
     if (fallbackRequest === undefined || continuationRequest === undefined)

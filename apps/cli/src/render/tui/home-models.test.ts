@@ -19,6 +19,7 @@ import {
   type SettingsKind,
   type SettingsPort,
 } from '../../popups/settings-port.js';
+import { queueDraft } from './queue-host.js';
 import { createChatStore } from './chat-store.js';
 import {
   createHomeController,
@@ -61,6 +62,7 @@ function homeModels(
 ) {
   const writes: Parameters<HomeModelsPort['writeDefault']>[] = [];
   let written: string | undefined;
+  let writtenEffort: ReturnType<HomeModelsPort['currentEffort']>;
   const port: HomeModelsPort = {
     load: () => ({ entries: [entry('claude-opus-4-8', 'anthropic')], refreshedAt: undefined }),
     refreshIfStale: () => Promise.resolve(undefined),
@@ -69,11 +71,12 @@ function homeModels(
       if (options.readFault === true) throw new Error('the config does not parse now');
       return options.override ?? written;
     },
-    currentEffort: () => 'medium',
+    currentEffort: () => writtenEffort ?? 'medium',
     writeDefault: (modelId, provider, effort) => {
       writes.push([modelId, provider, effort]);
       const result = options.write?.(modelId, provider, effort);
       written = modelId;
+      writtenEffort = effort;
       return result;
     },
   };
@@ -325,6 +328,49 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     ).toBe(true);
   });
 
+  it.each(['build', 'drain'])(
+    'never publishes a connection that changed during %s',
+    async (phase) => {
+      const a = chatSession('claude-opus-4-8');
+      const b = chatSession('claude-sonnet-4-6');
+      let current = true;
+      const announce = vi.fn();
+      const start = vi.fn();
+      const next: HomeChatSession = {
+        ...b.session,
+        startReseated: async (drain) => {
+          current = false;
+          if (!(await drain())) return false;
+          start();
+          return true;
+        },
+      };
+      const { c, opened, typeLine } = await inChat(
+        {
+          models: homeModels().port,
+          announce,
+          reseatChat: async () => {
+            await Promise.resolve();
+            if (phase === 'build') current = false;
+            return next;
+          },
+        },
+        a.session,
+      );
+      typeLine('/models');
+      membersOf(opened).switchModel?.({
+        modelId: 'claude-sonnet-4-6',
+        provider: 'anthropic',
+        connectionCurrent: () => current,
+      });
+      await vi.waitFor(() => expect(c.getSnapshot().submitBusy).toBe(false));
+      expect(c.getSnapshot().session).toBe(phase === 'build' ? a.session : undefined);
+      expect(start).not.toHaveBeenCalled();
+      expect(b.teardown).toHaveBeenCalledOnce();
+      expect(announce).toHaveBeenCalledOnce();
+    },
+  );
+
   it('a reseat whose build fails says so on the Home’s channel, never in the transcript, and the chat stays, taking input', async () => {
     const a = chatSession('claude-opus-4-8');
     const note = vi.spyOn(a.store, 'note');
@@ -346,6 +392,96 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     expect(c.getSnapshot().session).toBe(a.session);
     expect(c.getSnapshot().submitBusy).toBe(false);
   });
+
+  it.each([true, false])(
+    'gates a persisted replacement until the old writer drains (%s)',
+    async (drained) => {
+      const a = chatSession('claude-opus-4-8');
+      const b = chatSession('gpt-5');
+      let finish = (): void => undefined;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      a.teardown.mockReturnValue(pending);
+      const onActivated = vi.fn();
+      const announce = vi.fn();
+      const startReseated: NonNullable<HomeChatSession['startReseated']> = (drain) => drain();
+      const next = { ...b.session, startReseated, onActivated };
+      const { c, opened, typeLine } = await inChat(
+        {
+          models: homeModels().port,
+          announce,
+          reseatChat: () => Promise.resolve(next),
+          boundTeardown: drained ? (work) => work : () => flush(),
+        },
+        a.session,
+      );
+      typeLine('/models');
+      membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      await Promise.resolve();
+      expect(c.getSnapshot().session).toBe(a.session);
+      expect(c.getSnapshot().submitBusy).toBe(true);
+      expect(onActivated).not.toHaveBeenCalled();
+      if (drained) finish();
+      await vi.waitFor(() => {
+        expect(c.getSnapshot().session).toBe(drained ? next : undefined);
+        expect(c.getSnapshot().submitBusy).toBe(false);
+      });
+      if (drained) {
+        expect(onActivated).toHaveBeenCalledOnce();
+        expect(b.teardown).not.toHaveBeenCalled();
+      } else {
+        expect(announce).toHaveBeenCalledWith(expect.stringContaining('Resume this conversation'));
+        expect(onActivated).not.toHaveBeenCalled();
+        expect(b.teardown).toHaveBeenCalledOnce();
+        finish();
+      }
+    },
+  );
+
+  it.each(['writer-timeout', 'persistence-failure'])(
+    'recovers the paused queue after a failed switch (%s)',
+    async (failure) => {
+      const active = chatSession('claude-opus-4-8');
+      const target = chatSession('gpt-5');
+      const restored = chatSession('claude-opus-4-8');
+      const attachment = {
+        kind: 'file' as const,
+        path: 'report.txt',
+        content: 'fixture content',
+        sizeBytes: 15,
+        canonicalTouch: '/workspace/report.txt',
+      };
+      expect(queueDraft(active.store, 'Review @report.txt', [attachment], true)).toBe(true);
+      const pending = active.store.getSnapshot().queue.items;
+      const timeout = failure === 'writer-timeout';
+      if (timeout) active.teardown.mockReturnValue(new Promise<void>(() => {}));
+      const next: HomeChatSession = {
+        ...target.session,
+        async startReseated(drain) {
+          if (!(await drain())) return false;
+          throw new Error('Fixture persistence failed');
+        },
+      };
+      const { c, opened, typeLine } = await inChat(
+        {
+          models: homeModels().port,
+          reseatChat: () => Promise.resolve(next),
+          ...(timeout ? { boundTeardown: () => flush() } : {}),
+          pickSession: () => Promise.resolve('sess-A'),
+          resumeChat: () => Promise.resolve(restored.session),
+        },
+        active.session,
+      );
+      typeLine('/models');
+      membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      await vi.waitFor(() => expect(c.getSnapshot().mode).toBe('home'));
+      typeLine('/resume');
+      await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
+      expect(restored.store.getSnapshot().queue.items).toEqual(pending);
+      expect(restored.store.getSnapshot().queue.paused).toBe(true);
+    },
+  );
 
   it('`New chats` is the Home’s own writer of the default', async () => {
     const a = chatSession('claude-opus-4-8');

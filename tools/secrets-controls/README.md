@@ -4,7 +4,7 @@
 Step 4 first-run input matrix, Step 5 snapshot/export, Step 7 provider-header and PR #95 B2 redaction controls on physical source
 copies. `--mechanism <declared-id>`
 supports diagnosis only; selected runs retain `complete: false`. The current manifest
-declares **139 independent controls and 549 required named assertion witnesses**.
+declares **139 independent controls and 554 required named assertion witnesses**.
 These counts describe the workload; a declaration is not evidence that its removal
 passed. Actual fixed/removal/restored results belong to the coordinator's summary.
 
@@ -20,8 +20,8 @@ discard success; the real final-gate fixture observes preparation and discard.
 
 Two further MVP-3 controls remove the owned reader from live export/workflow
 discovery and from the shared doctor configuration probe. The complete standalone
-file contains 21 cases; doctor also keeps all thirteen actual Home cases, for
-34 combined cases. Eight named removal witnesses require narrower and invalid
+file contains 23 cases. Doctor also keeps all 14 Home cases, for
+37 combined cases. Eight named removal witnesses require narrower and invalid
 observations to revoke retained configured-auto authority across these routes,
 including both actual Home doctor cases. Unchanged auto reads and explicit
 current-mode choices remain positive controls. Model fallback uses provenance

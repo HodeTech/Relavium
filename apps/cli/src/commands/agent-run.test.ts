@@ -283,7 +283,7 @@ describe('agentRunCommand (2.Q)', () => {
             settled = true;
           },
         );
-        await vi.waitFor(() => expect(closeMcp).toHaveBeenCalledOnce());
+        await expect.poll(() => closeMcp.mock.calls.length).toBe(1);
         expect(control.invocation.registry.activeOwners).toBe(2);
         expect(control.invocation.registry.budget.deadline()).toBe(3000);
         control.advance(3000);
@@ -295,7 +295,7 @@ describe('agentRunCommand (2.Q)', () => {
         void action.then(() => {
           settled = true;
         });
-        await vi.waitFor(() => expect(writeWarning).toHaveBeenCalledOnce());
+        await expect.poll(() => writeWarning.mock.calls.length).toBe(1);
         await reactions();
         expect(settled, 'AGENT_RETENTION_WARNING_IS_AN_OWNED_DELIVERY_TAIL').toBe(false);
         expect(control.invocation.registry.activeOwners).toBe(1);
@@ -354,7 +354,7 @@ describe('agentRunCommand (2.Q)', () => {
       { ...d, buildSession: async (options) => ({ ...(await original(options)), closeMcp }) },
     ).catch((cause: unknown) => cause);
     try {
-      await vi.waitFor(() => expect(closeMcp).toHaveBeenCalledOnce());
+      await expect.poll(() => closeMcp.mock.calls.length).toBe(1);
       expect(
         control.invocation.registry.budget.deadline(),
         'AGENT_SETUP_FAULT_BEFORE_HELD_CLOSE',
@@ -732,7 +732,7 @@ describe('agentRunCommand (2.Q)', () => {
       settled = true;
     });
     try {
-      await vi.waitFor(() => expect(closeMcp).toHaveBeenCalledOnce());
+      await expect.poll(() => closeMcp.mock.calls.length).toBe(1);
       expect(sendCalls(), 'AGENT_START_RENDER_REFUSAL_PREVENTS_TURN_ENTRY').toBe(0);
       expect(writeOut).toHaveBeenCalledOnce();
       expect(control.registry.observations.exitCode()).toBe(9);

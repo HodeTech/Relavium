@@ -134,6 +134,50 @@ workflow:
     return events;
   }
 
+  it.each([false, true])(
+    'does not restart an unacknowledged generation (managed=%s)',
+    async (managed) => {
+      const store = new InMemoryRunStore();
+      const { runId, gateId } = await runToGate(store);
+      const last = store.eventsFor(runId).at(-1);
+      if (last === undefined) throw new Error('missing checkpoint');
+      await store.persistEvent({
+        runId,
+        timestamp: last.timestamp,
+        sequenceNumber: last.sequenceNumber + 1,
+        type: 'cost:usage_pending',
+        nodeId: 'out',
+        model: 'model',
+        invocation: {
+          producerId: 'previous',
+          ordinal: 1,
+          dispatchId: 'paid',
+          round: 0,
+          chainAttempt: 1,
+        },
+        ...(managed ? { providerManaged: true } : {}),
+      });
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost({ store }),
+        executor: new Stub(),
+      });
+      const events = await drain(
+        await engine.resumeFromCheckpoint({
+          runId,
+          workflow: GATED,
+          gateId,
+          decision: { decision: 'approved', decidedBy: 'tester' },
+        }),
+      );
+      expect(events.find((event) => event.type === 'run:failed')).toMatchObject({
+        error: { code: 'provider_unavailable', retryable: false },
+      });
+      expect(events.some((event) => event.type === 'node:started' && event.nodeId === 'out')).toBe(
+        false,
+      );
+    },
+  );
+
   it('fails with `effect_needs_attention` instead of re-running the node', async () => {
     const store = new InMemoryRunStore();
     const { runId, gateId } = await runToGate(store);

@@ -1,3 +1,4 @@
+import { CATALOG_SNAPSHOT } from './catalog/snapshot.js';
 import { deprecationFor } from './catalog/deprecations.js';
 import { toPricing } from './catalog/pricing.js';
 import { catalogModel, catalogModelIds } from './catalog/lookup.js';
@@ -124,7 +125,7 @@ export function datedPinBase(id: string): string | undefined {
 
 /**
  * Collapse an alias↔dated-pin PAIR to the rolling alias for the display catalog the picker renders (ADR-0064
- * amendment). Anthropic ships BOTH `claude-opus-4-1` (the rolling alias) and `claude-opus-4-1-20250805` (its dated
+ * amendment). Anthropic ships BOTH `claude-haiku-4-5` (the rolling alias) and `claude-haiku-4-5-20251001` (its dated
  * pin) as byte-identical priced rows, so the picker offers two selectable rows for one model. Drop the dated pin —
  * but ONLY when its alias base is ALSO present as an entry (both are real rows): a lone dated pin with no alias
  * sibling stays visible, or it would disappear from the picker with no substitute, which is worse than a duplicate
@@ -136,17 +137,21 @@ export function datedPinBase(id: string): string | undefined {
  * and OpenAI's dated variants (`gpt-4o-2024-05-13`, a `YYYY-MM-DD` shape) do not match, so they are naturally out of
  * scope (the maintainer's existing scoping decision, mirroring `hasLiveSibling`).
  */
-export function collapseAliasDatedPinPairs(
-  entries: readonly ModelCatalogEntry[],
-): ModelCatalogEntry[] {
-  const byId = new Map(entries.map((e) => [e.modelId, e]));
-  return entries.filter((e) => {
-    if (e.provider !== 'anthropic') return true;
-    const base = datedPinBase(e.modelId);
-    if (base === undefined) return true; // not a dated pin — keep
-    // Drop the dated pin ONLY when its rolling-alias base is itself a present anthropic row (the pair is real).
-    // An absent alias short-circuits to `undefined !== 'anthropic'` ⇒ keep, exactly as the explicit guard did.
-    return byId.get(base)?.provider !== 'anthropic';
+export function collapseAliasDatedPinPairs<Entry extends ModelCatalogEntry>(
+  entries: readonly Entry[],
+): Entry[] {
+  const shipped = new Set(
+    entries
+      .filter(
+        ({ provider, modelId }) =>
+          provider === 'anthropic' && CATALOG_SNAPSHOT[modelId]?.provider === 'anthropic',
+      )
+      .map(({ modelId }) => modelId),
+  );
+  return entries.filter(({ provider, modelId }) => {
+    if (provider !== 'anthropic' || !shipped.has(modelId)) return true;
+    const base = datedPinBase(modelId);
+    return base === undefined || !shipped.has(base);
   });
 }
 
@@ -165,17 +170,17 @@ function hasLiveSibling(
   provider: ProviderId,
   live: ReadonlyMap<ProviderId, readonly ModelListing[]>,
 ): boolean {
-  if (provider !== 'anthropic') return false;
+  if (provider !== 'anthropic' || CATALOG_SNAPSHOT[modelId]?.provider !== provider) return false;
   const listings = live.get(provider);
   if (listings === undefined) return false;
   const base = datedPinBase(modelId);
   if (base !== undefined) {
     // `modelId` is the dated PIN → the live rolling alias `base` is its sibling.
-    return listings.some((l) => l.id === base) && catalogModel(base)?.provider === provider;
+    return listings.some((l) => l.id === base) && CATALOG_SNAPSHOT[base]?.provider === provider;
   }
   // `modelId` is the rolling ALIAS → a live dated pin whose base equals it is its sibling.
   return listings.some(
-    (l) => datedPinBase(l.id) === modelId && catalogModel(l.id)?.provider === provider,
+    (l) => datedPinBase(l.id) === modelId && CATALOG_SNAPSHOT[l.id]?.provider === provider,
   );
 }
 

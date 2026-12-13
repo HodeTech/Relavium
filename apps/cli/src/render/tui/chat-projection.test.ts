@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ERROR_CODES } from '@relavium/shared';
+import { ERROR_CODES, SCOPED_REFUSAL_NOTICE } from '@relavium/shared';
 
 import {
   entryLines,
@@ -45,6 +45,46 @@ describe('chat-projection', () => {
   );
 
   describe('formatTurnSummary', () => {
+    it.each([
+      ['provider_unavailable', 'The provider did not confirm the request outcome.'],
+      [
+        'provider_rate_limit',
+        'The provider reported a request limit. The request outcome could not be confirmed.',
+      ],
+    ])('shows uncertainty instead of zero usage for %s', (errorCode, errorMessage) => {
+      const summary = { stopReason: 'error', errorCode, errorMessage } as const;
+      const empty = formatTurnSummary({ ...summary, tokensUsed: { input: 0, output: 0 } });
+      expect(empty).toMatch(/outcome unconfirmed/iu);
+      expect(empty).toContain('token usage unconfirmed');
+      expect(empty).not.toContain('↑0');
+      const partial = formatTurnSummary({ ...summary, tokensUsed: { input: 16, output: 4 } });
+      expect(partial).toContain('↑16 ↓4');
+      expect(partial).toContain('usage incomplete');
+      expect(errorRecoveryHint(errorCode, errorMessage)).toContain('request history if available');
+    });
+
+    it.each([401, 402, 403, 404] as const)(
+      'keeps HTTP %i guidance and unconfirmed spend together',
+      (status) => {
+        const errorMessage = SCOPED_REFUSAL_NOTICE[status];
+        const errorCode =
+          status === 402
+            ? 'provider_rate_limit'
+            : status === 404
+              ? 'provider_unavailable'
+              : 'provider_auth';
+        const text = formatTurnSummary({
+          errorCode,
+          errorMessage,
+          tokensUsed: { input: 0, output: 0 },
+          stopReason: 'error',
+        });
+        expect(text).toContain(errorMessage);
+        expect(text).toContain('token usage unconfirmed');
+        expect(text).not.toContain('↑0');
+        expect(errorRecoveryHint(errorCode, errorMessage)).toContain('/cost --receipts');
+      },
+    );
     it('renders the stop reason, the token counts, and the duration for a successful turn', () => {
       const line = formatTurnSummary({
         stopReason: 'stop',
@@ -114,20 +154,16 @@ describe('chat-projection', () => {
     });
 
     it('surfaces the PROVIDER status message for a provider_* / content_filter turn (already secret-scrubbed at the seam)', () => {
-      // The 402 "Insufficient Balance" case: the classifier now maps it to provider_auth (not internal), and the
-      // footer shows the upstream message so the user sees WHY — a provider status line, not a prompt echo.
+      // The footer keeps the upstream account limit distinct from a credential error.
       const auth = formatTurnSummary({
         stopReason: 'error',
         tokensUsed: { input: 0, output: 0 },
-        errorCode: 'provider_auth',
-        errorMessage: '402 Insufficient Balance',
+        errorCode: 'provider_rate_limit',
+        errorMessage: 'Account detail echoed by a provider',
       });
-      expect(auth).toContain('error: provider_auth — 402 Insufficient Balance');
-      for (const code of [
-        'provider_rate_limit',
-        'provider_unavailable',
-        'content_filter',
-      ] as const) {
+      expect(auth).toContain('error: provider_rate_limit — The provider reported a usage limit.');
+      expect(auth).not.toContain('Account detail');
+      for (const code of ['provider_unavailable', 'content_filter'] as const) {
         const line = formatTurnSummary({
           stopReason: 'error',
           tokensUsed: { input: 0, output: 0 },
@@ -294,6 +330,11 @@ describe('chat-projection', () => {
   });
 
   describe('errorRecoveryHint (2.5.H actionable error taxonomy)', () => {
+    it('offers repair without claiming a fallback was attempted', () => {
+      expect(errorRecoveryHint('provider_unavailable')).toContain('/models');
+      expect(errorRecoveryHint('provider_unavailable')).not.toMatch(/fallback|retry/iu);
+    });
+
     // The codes that deliberately get NO unconditional hint — user-initiated or WorkflowEngine-only (not
     // chat-reachable). `validation` is MESSAGE-conditional (only the context-overflow shape, covered by the
     // heuristic test below). Every OTHER `ErrorCode` MUST have a session-survives hint; deriving from ERROR_CODES
@@ -357,6 +398,17 @@ describe('chat-projection', () => {
       expect(
         errorRecoveryHint('validation', 'max_tokens 999999 is above the model token limit'),
       ).toBeUndefined();
+    });
+
+    it('explains an OpenAI tools and reasoning conflict with safe chat actions', () => {
+      const message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
+      const hint = errorRecoveryHint('validation', message);
+      expect(hint).not.toContain('/effort off');
+      expect(
+        errorRecoveryHint('validation', 'This model requires the Responses API for tool calls.'),
+      ).toEqual(hint);
+      expect(hint).toContain('/models');
+      expect(errorRecoveryHint('validation', `${message} PRIVATE`)).toBeUndefined();
     });
 
     it('NEVER echoes the provider message — the hint is a static host string (security)', () => {

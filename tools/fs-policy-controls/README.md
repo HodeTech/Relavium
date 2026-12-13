@@ -1,5 +1,12 @@
 # Filesystem policy causal controls
 
+The native temporary-file workers import the shared media store and error
+entry points directly. Keep these workers independent of provider and model
+schemas. The normal and causal loaders resolve both entries to current source.
+The packaging smoke checks that built media bindings share their identity
+with the root exports. Startup measurements use the same 23 cases and all
+46 child processes. The phase and case deadlines remain unchanged.
+
 The post-publication recovery correction appends two controls to the earlier 99:
 `media-temp-cleanup-winner` and `media-temp-cleanup-absence`. Both require the
 directory-validation and native-rmdir race witnesses in the complete 23-case
@@ -216,6 +223,11 @@ the retained-evidence caps, and independent cumulative review.
 
 `pnpm smoke:media-packaging` executes freshly built shared/core/db entry points and
 the untouched CLI bundle in the required local and GitHub CI gates after build.
+In separate cold processes the actual DB and CLI test producers each write and publish
+a synthetic object. Their source graphs must include the two shared media and error
+entries and exclude the shared root, provider and model schemas and shared build output.
+After that snapshot both processes check binding identity and wait for a registered
+iterator to acknowledge closure on invalid input.
 The workspace witness proves exact identity through raw store and engine de-inline
 consumption; a physical second shared copy remains foreign, demonstrating the
 unsupported cross-copy boundary. The CLI witness uses synthetic history and real

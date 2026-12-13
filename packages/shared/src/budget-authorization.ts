@@ -1,6 +1,7 @@
 /** Scalar durable budget authority and frozen price evidence (ADR-0097/0100/0101). */
 import { z } from 'zod';
-import { LLM_PROVIDERS, MEDIA_BILLED_MODALITIES } from './constants.js';
+import { ProviderSchema } from './agent.js';
+import { MEDIA_BILLED_MODALITIES } from './constants.js';
 
 // JSON has one zero representation. Normalise only durable budget scalars, leaving the
 // general structural comparator's Object.is semantics unchanged.
@@ -62,10 +63,22 @@ export const ResolvedRequestEstimateSchema = z
   .readonly();
 export type ResolvedRequestEstimate = z.infer<typeof ResolvedRequestEstimateSchema>;
 
+export const ScopedRouteAllowanceEstimateSchema = z
+  .strictObject({
+    kind: z.literal('scoped_route'),
+    microcents: BudgetMicrocentsSchema,
+    routeKey: z.string().regex(/^[a-f0-9]{64}$/u),
+    priceSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+    inputLimit: positiveCount,
+    outputLimit: positiveCount,
+  })
+  .readonly();
+export type ScopedRouteAllowanceEstimate = z.infer<typeof ScopedRouteAllowanceEstimateSchema>;
+
 const entryIdentity = {
   index: count,
   model: z.string().min(1),
-  provider: z.enum(LLM_PROVIDERS),
+  provider: ProviderSchema,
   endpoint: EndpointKindSchema,
 };
 export const AllowanceEntryIdentitySchema = z.object(entryIdentity).strict().readonly();
@@ -82,20 +95,24 @@ export const AllowancePricedEntrySchema = z
   .object({
     ...entryIdentity,
     attempts: positiveCount,
-    estimate: ResolvedRequestEstimateSchema,
+    estimate: z.union([ResolvedRequestEstimateSchema, ScopedRouteAllowanceEstimateSchema]),
   })
   .strict()
   .readonly();
 export type AllowancePricedEntry = z.infer<typeof AllowancePricedEntrySchema>;
 export const AllowanceProvenanceSchema = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     route: z.enum(['text', 'generative']),
     calls: positiveCount,
     attempts: positiveCount,
     entries: z.array(AllowancePricedEntrySchema).min(1).readonly(),
   })
   .strict()
+  .refine(
+    ({ version, entries }) =>
+      (version === 2) === entries.some(({ estimate }) => estimate.kind === 'scoped_route'),
+  )
   .readonly();
 export type AllowanceProvenance = z.infer<typeof AllowanceProvenanceSchema>;
 export const AllowanceAmountSchema = z

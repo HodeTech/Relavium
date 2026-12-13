@@ -121,6 +121,7 @@ function memoryKeychain(down = false): KeychainStore & { readonly stored: Map<st
   const stored = new Map<string, string>();
   return {
     stored,
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => {
       if (down) throw new KeychainUnavailableError('synthetic locked keychain');
       return stored.get(account) ?? null;
@@ -1315,7 +1316,7 @@ describe('hostile text a provider, an endpoint or a variable wrote', () => {
       const running = r.coordinator.run('automatic');
       await r.choose('openai');
       await r.until((s) => s.kind === 'password');
-      expect(r.snapshot().note).toBe(keyStepNote(UNKNOWN_KEY_HOST));
+      expect(r.snapshot().note).toBe(keyStepNote(UNKNOWN_KEY_HOST, true));
       for (const snapshot of r.published) {
         const words = [
           snapshot.message,

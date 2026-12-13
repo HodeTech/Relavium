@@ -1,10 +1,13 @@
 import { AuthoringError, detectAndParse, validateGeneratedArtifact } from '@relavium/authoring';
+import { InMemoryRunStore } from '@relavium/core';
 import type {
   FsScopeTier,
   InlineWorkflowNodeStatus,
+  PreEgressHook,
   RunWorkflowResult,
   WorkflowDefinition,
 } from '@relavium/core';
+import type { PricingOverlay } from '@relavium/llm';
 import type {
   AbortSignalLike,
   RunEvent,
@@ -16,7 +19,9 @@ import type { InlineWorkflowDefinition } from './inline-activity.js';
 import { workflowIssueText } from '../authoring/issue-text.js';
 import { withAuthoringFacts } from '../authoring/preflight.js';
 import { buildEngine } from '../engine/build-engine.js';
+import { createCliHost } from '../engine/host.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
+import { retainModelPlans } from '../engine/model-plan.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { sanitizeUntrusted } from '../render/sanitize.js';
 
@@ -30,6 +35,11 @@ export interface InlineWorkflowInput {
   readonly homeDir: string;
   readonly nativeProcesses?: NativeProcessController | undefined;
   readonly parentCapMicrocents?: number | undefined;
+  readonly parentPreEgress?: PreEgressHook | undefined;
+  readonly resolvePrice?: PricingOverlay | undefined;
+  readonly maxTokensEstimate?: number | undefined;
+  readonly parentStrictPricing?: boolean;
+  readonly parentSessionId?: string;
   readonly parentSpentMicrocents: () => number;
   /** Read-only tools this chat actually offers; a generated workflow may not ask for a tool outside it. */
   readonly parentTools?: readonly string[] | undefined;
@@ -57,12 +67,14 @@ export interface InlineWorkflowInput {
 
 /** One conservative commitment of an inline run, for the parent session's durable ledger. */
 export interface InlineWorkflowCommitment {
+  readonly routeLedgerOwnsCommitment?: true;
   readonly model: string;
   readonly estimateMicrocents: number;
 }
 
 /** One invoked attempt's pending usage receipt, before the parent allocates its own. */
 export interface InlineWorkflowUsagePending {
+  readonly providerManaged?: true;
   readonly invocation: UsageInvocation;
   readonly nodeId: string;
   readonly model: string;
@@ -90,6 +102,31 @@ export interface InlineWorkflowCost {
   readonly priced: boolean;
 }
 
+class InlineUsageRunStore extends InMemoryRunStore {
+  readonly #onUsagePending: InlineWorkflowInput['onUsagePending'];
+
+  constructor(onUsagePending: InlineWorkflowInput['onUsagePending']) {
+    super();
+    this.#onUsagePending = onUsagePending;
+  }
+
+  override async persistEvent(
+    event: RunEvent,
+    context?: Parameters<InMemoryRunStore['persistEvent']>[1],
+  ): Promise<void> {
+    await super.persistEvent(event, context);
+    if (event.type !== 'cost:usage_pending') return;
+    if (event.providerManaged === true && this.#onUsagePending === undefined)
+      throw new Error('Durable usage for the inline request is unavailable.');
+    await this.#onUsagePending?.({
+      invocation: event.invocation,
+      nodeId: event.nodeId,
+      model: event.model,
+      ...(event.providerManaged === true ? { providerManaged: true } : {}),
+    });
+  }
+}
+
 /** A blocking inline run must end; a person can always stop the parent turn to cancel it earlier. */
 const DEFAULT_INLINE_TIMEOUT_MS = 15 * 60_000;
 const MAX_INLINE_TIMEOUT_MS = 30 * 60_000;
@@ -111,6 +148,7 @@ function budgetFor(
   declared: WorkflowDefinition['workflow']['budget'],
   parentCapMicrocents: number | undefined,
   parentSpentMicrocents: number,
+  parentStrictPricing: boolean,
 ): WorkflowDefinition['workflow']['budget'] {
   const parentRemaining =
     parentCapMicrocents !== undefined && parentCapMicrocents > 0
@@ -119,11 +157,13 @@ function budgetFor(
   const caps = [declared?.max_cost_microcents, parentRemaining].filter(
     (value): value is number => value !== undefined,
   );
-  if (caps.length === 0) return undefined;
+  const credits = declared?.credit_caps;
+  if (caps.length === 0 && !parentStrictPricing && credits === undefined) return undefined;
   // A pause_for_approval gate would leave the parent turn blocked with nothing able to answer it, and an
   // unpriced model would silently fall through the cap. The inline run fails on the first condition it meets.
   return {
-    max_cost_microcents: Math.min(...caps),
+    ...(caps.length === 0 ? {} : { max_cost_microcents: Math.min(...caps) }),
+    ...(credits === undefined ? {} : { credit_caps: credits }),
     on_exceed: 'fail',
     strict_cost_cap: true,
   };
@@ -211,7 +251,21 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     );
   const timeoutMs = Math.min(spec.timeout_ms ?? DEFAULT_INLINE_TIMEOUT_MS, MAX_INLINE_TIMEOUT_MS);
   const maxParallel = Math.min(spec.max_parallel ?? MAX_INLINE_PARALLEL, MAX_INLINE_PARALLEL);
-  const budget = budgetFor(spec.budget, input.parentCapMicrocents, input.parentSpentMicrocents());
+  const parentSpent = input.parentSpentMicrocents();
+  if (
+    input.parentCapMicrocents !== undefined &&
+    input.parentCapMicrocents > 0 &&
+    parentSpent >= input.parentCapMicrocents
+  )
+    return refused(
+      'The conversation has reached its budget. Review /cost before running a workflow.',
+    );
+  const budget = budgetFor(
+    spec.budget,
+    input.parentCapMicrocents,
+    parentSpent,
+    input.parentStrictPricing === true,
+  );
   const workflow: WorkflowDefinition = {
     ...parsed.definition,
     workflow: {
@@ -225,7 +279,13 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   let engine: Awaited<ReturnType<typeof buildEngine>>;
   try {
     engine = await buildEngine({
-      providers: input.providers,
+      providers: retainModelPlans(input.providers),
+      ...(input.parentPreEgress === undefined ? {} : { parentPreEgress: input.parentPreEgress }),
+      ...(input.resolvePrice === undefined ? {} : { resolvePrice: input.resolvePrice }),
+      ...(input.maxTokensEstimate === undefined
+        ? {}
+        : { maxTokensEstimate: input.maxTokensEstimate }),
+      host: createCliHost(new InlineUsageRunStore(input.onUsagePending)),
       toolProfile: 'chat-read-only',
       toolEnv: {
         workspaceDir: input.workspaceDir,
@@ -250,6 +310,12 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   try {
     handle = engine.start({
       workflow,
+      ...(input.parentSessionId === undefined ? {} : { inlineSessionId: input.parentSessionId }),
+      ...(input.parentCapMicrocents === undefined || input.parentCapMicrocents <= 0
+        ? {}
+        : {
+            inlineSessionUsdMaximum: input.parentCapMicrocents,
+          }),
       ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     });
   } catch (cause) {
@@ -260,6 +326,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   let cancelled: Extract<RunEvent, { type: 'run:cancelled' }> | undefined;
   let timedOut = false;
   let paused = false;
+  let budgetPaused = false;
   let aborted = false;
   let terminalCostMicrocents = 0;
   let costFailure: string | undefined;
@@ -285,20 +352,6 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
         case 'node:skipped':
           summary.set(event.nodeId, 'skipped');
           input.onNode?.(event.nodeId, 'skipped');
-          break;
-        case 'cost:usage_pending':
-          if (input.onUsagePending !== undefined) {
-            try {
-              await input.onUsagePending({
-                invocation: event.invocation,
-                nodeId: event.nodeId,
-                model: event.model,
-              });
-            } catch (cause) {
-              costFailure = reasonOf(cause);
-              stop();
-            }
-          }
           break;
         case 'cost:usage_disposition':
           if (input.onUsageDisposition !== undefined) {
@@ -345,6 +398,9 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           if (input.onCommitment !== undefined) {
             try {
               await input.onCommitment({
+                ...(event.routeLedgerOwnsCommitment === true
+                  ? { routeLedgerOwnsCommitment: true as const }
+                  : {}),
                 model: event.model,
                 estimateMicrocents: event.estimateMicrocents,
               });
@@ -365,6 +421,9 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           break;
         case 'run:timeout':
           timedOut = true;
+          break;
+        case 'budget:paused':
+          budgetPaused = true;
           break;
         case 'run:paused':
           paused = true;
@@ -425,8 +484,10 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (paused)
     return {
       status: 'failed',
-      reason:
-        'The inline workflow paused on a gate or media job, which an inline run cannot answer.',
+      reason: budgetPaused
+        ? 'The inline workflow would exceed the conversation budget. Review /cost before retrying.'
+        : 'The inline workflow paused on a gate or media job, which an inline run cannot answer.',
+      costMicrocents: cancelled?.cumulativeCostMicrocents ?? terminalCostMicrocents,
       summary: summaryOf(),
     };
   if (timedOut)

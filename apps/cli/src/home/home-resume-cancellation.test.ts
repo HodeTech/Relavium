@@ -8,7 +8,7 @@ import { AgentSchema } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { buildResumedChatSession } from '../chat/session-host.js';
 import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { offlineResolution, scriptedResolver, textTurn } from '../chat/test-support.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import type { RootAppProps } from '../render/tui/home-app.js';
@@ -202,7 +202,7 @@ describe.each([false, true])(
             noAltScreen: true,
             verbosity: 'normal',
           },
-          providers: { ...credentials, resolveProvider: model.resolveProvider },
+          providers: { ...credentials, ...offlineResolution(model.resolveProvider) },
           openSessionStore: () => ({ store, db: client.db, close: closeDb }),
           buildResumedSession: resumed,
           render: (value) => {

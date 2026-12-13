@@ -55,10 +55,14 @@ jobs:
           merge-multiple: false
       - name: Select the newest verified own-run native component
         run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
-      - name: Install (frozen lockfile — better-sqlite3 must resolve a prebuild, not source-build)
-        # The repository allowlists only better-sqlite3 and esbuild in pnpm.onlyBuiltDependencies; --ignore-scripts
-        # would break both native builds. The lifecycle-script warning is a deliberate false positive here.
-        run: pnpm install --frozen-lockfile # NOSONAR
+      - name: Install (frozen lockfile, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Rebuild the two allowlisted native packages
+        # `pnpm.onlyBuiltDependencies` permits only better-sqlite3 and esbuild. The install above skips
+        # every lifecycle script; this explicit recursive rebuild runs exactly those two in the workspace
+        # projects that depend on them, so the prebuild and the esbuild binary are present without opening
+        # the install to arbitrary scripts.
+        run: pnpm -r rebuild better-sqlite3 esbuild
       - name: Full compatibility suite on the exact floor (shard ${{ matrix.shard }}/4)
         run: |
           pnpm turbo run typecheck --force

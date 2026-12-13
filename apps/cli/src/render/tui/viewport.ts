@@ -92,9 +92,12 @@ export function isPrepend(character: string): boolean {
  * Kirat Rai vowel signs, which this runtime joins as spacing marks and vowels), and what takes the code point after it (a Prepend letter, a Hangul
  * jamo, a regional indicator). A string with none of them is one cluster per code point, and `string-width` counts it exactly as the sum would.
  * `terminal-widths.test.ts` re-derives the set from this runtime's `Intl.Segmenter`, every code point against every kind of neighbour.
+ * U+11A3A is listed explicitly: the Unicode 16 segmenter on the Node 22.13 floor joins it to the following code point while
+ * `string-width` counts that cluster narrower, so the fast path must take the cluster sum there (a Unicode 17 runtime's segmenter
+ * splits it, where both paths already agree).
  */
 const JOINING = new RegExp(
-  `[\\p{M}\\p{Grapheme_Extend}\\p{Emoji_Modifier}\\p{Regional_Indicator}\\p{Cf}${PREPENDS}\\u1100-\\u11FF\\uA960-\\uA97F\\uD7B0-\\uD7FF\\u0E33\\u0EB3${String.fromCodePoint(0x16d63)}${String.fromCodePoint(0x16d67)}-${String.fromCodePoint(0x16d6a)}]`,
+  `[\\p{M}\\p{Grapheme_Extend}\\p{Emoji_Modifier}\\p{Regional_Indicator}\\p{Cf}${PREPENDS}\\u{11A3A}\\u1100-\\u11FF\\uA960-\\uA97F\\uD7B0-\\uD7FF\\u0E33\\u0EB3${String.fromCodePoint(0x16d63)}${String.fromCodePoint(0x16d67)}-${String.fromCodePoint(0x16d6a)}]`,
   'u',
 );
 /** A recommended-for-general-interchange emoji sequence (a flag, a keycap, a tag flag, `❤️`, a zero-width-joiner sequence: `string-width`'s own test). */

@@ -63,10 +63,8 @@ export function kindFromHttpStatus(status: number): LlmErrorKind {
   if (status === 408) return 'timeout';
   if (status >= 500) return 'overloaded'; // 5xx — a transient server/overload condition
   if (status === 401 || status === 403) return 'auth';
-  // 402 Payment Required — a provider account/billing problem (e.g. DeepSeek's "Insufficient Balance", an
-  // exhausted prepaid quota), NOT an engine fault. Rides the fatal `auth` bucket → `provider_auth`, so the
-  // surfaced code names an account problem instead of `unknown` → `internal`. Fatal (non-retryable): retrying
-  // the same provider cannot restore balance. Grouped with 401/403 in error-handling.md.
+  // 402 Payment Required is a non-retryable provider account problem. Keep the fatal
+  // auth classification for dispatch policy; chat projects the status as a usage limit.
   if (status === 402) return 'auth';
   // 400 bad request · 404 not found · 409 conflict · 413 too large · 422 unprocessable — all fatal.
   if (status === 400 || status === 404 || status === 409 || status === 413 || status === 422) {
@@ -182,4 +180,17 @@ const RETRY_AFTER_CEILING_MS = 60_000;
 function clampRetryAfter(ms: number): number | undefined {
   if (!Number.isFinite(ms) || ms < 0) return undefined;
   return Math.round(Math.min(ms, RETRY_AFTER_CEILING_MS));
+}
+
+/** A successful transport response without a usable result says nothing about billing. */
+export function missingMediaResult(provider: ProviderId): LlmProviderError {
+  return new LlmProviderError(
+    makeLlmError({
+      provider,
+      kind: 'unknown',
+      code: 'outcome_unknown',
+      message:
+        'No usable media or job ID was returned. The provider may have charged for this request. Check usage before sending again.',
+    }),
+  );
 }

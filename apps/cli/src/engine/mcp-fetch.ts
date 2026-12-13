@@ -10,7 +10,15 @@ import {
   type LocalEndpoint,
 } from '@relavium/db';
 import { INGRESS_BOUNDS } from '@relavium/mcp';
+import type { McpBearerHopAuthorization } from '../mcp/network-custody.js';
+import {
+  assertMcpResponseClean,
+  inspectMcpResponseFrame,
+  McpProtectedResponseError,
+  type McpResponseCredentialCheck,
+} from '../mcp/protected-response.js';
 import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
+import { nativeHttpDiagnosticsEnabled } from './native-http-diagnostics.js';
 
 /**
  * The validated `fetch` the `http` / `sse` MCP transports connect through
@@ -38,6 +46,7 @@ import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
 /** The `fetch` shape the MCP transports take — structurally the SDK's `FetchLike`, in our own terms. */
 export interface McpFetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
+  readonly assertDispatch?: () => void;
 }
 
 export type McpFetch = (
@@ -49,28 +58,46 @@ export type McpFetch = (
 /** Statuses that MUST carry a null body (a `Response` with a body and one of these throws). */
 const NULL_BODY_STATUS: ReadonlySet<number> = new Set([204, 205, 304]);
 
-/**
- * Is this response an SSE stream — the only body shape with message boundaries we may reset a counter on?
- *
- * **The bound reset on blank lines in EVERY body, and that is a hole with a measured exploit.** A JSON body
- * has no delimiters: trailing whitespace is legal and unbounded, so `"{}" + "\n\n".repeat(10000)` was
- * accepted against a 4-BYTE configured bound — 20 002 raw bytes admitted — because every blank line zeroed
- * the counter. The SDK then calls `Response.json()` on the POST path, which buffers the whole body, so this
- * was the §5 peak-memory guarantee failing on its own terms rather than a cosmetic miscount.
- *
- * Matched on the media type only, case-insensitively, with any `; charset=…` ignored.
- */
-function isEventStream(headers: Readonly<Record<string, string>>): boolean {
-  for (const [name, value] of Object.entries(headers)) {
-    if (name.toLowerCase() !== 'content-type') continue;
-    return (value.split(';')[0] ?? '').trim().toLowerCase() === 'text/event-stream';
-  }
-  return false;
+type McpHttpTransport = 'http' | 'sse';
+
+/** Reset the byte bound only on a response the SDK will consume as an SSE stream. */
+function usesEventFraming(
+  headers: Headers,
+  status: number,
+  method: EgressMethod,
+  transport: McpHttpTransport | undefined,
+): boolean {
+  // Both SDKs buffer error bodies as text. Legacy POST never reads an event stream.
+  if (status >= 300 || (method === 'POST' && (status === 202 || transport === 'sse'))) return false;
+  if (method !== 'GET' && method !== 'POST') return false;
+
+  const contentType = headers.get('content-type') ?? '';
+  const mediaType = contentType.split(';', 1)[0]?.trim().toLowerCase();
+  const sse = mediaType === 'text/event-stream';
+  const json = mediaType === 'application/json';
+  // The SDK's successful POST path picks its parser with case-sensitive substring checks.
+  // Require agreement on both parsers before releasing bytes to it.
+  if (
+    sse !== contentType.includes('text/event-stream') ||
+    json !== contentType.includes('application/json')
+  )
+    throw new SafeEgressError('network', 'MCP response used an ambiguous content type.');
+  // Successful Streamable HTTP GET is sent directly to the SSE parser.
+  if (method === 'GET' && transport !== undefined && !sse)
+    throw new SafeEgressError(
+      'network',
+      'MCP event stream response did not use the SSE content type.',
+    );
+  return sse;
 }
 
 export interface McpFetchConfig {
+  /** SDK transport consuming the response. */
+  readonly transport?: McpHttpTransport;
   /** The authored local endpoint this server may reach, when it opted in. Absent ⇒ remote rules apply. */
   readonly localEndpoint?: LocalEndpoint;
+  /** Host-owned proof for an exact public HTTPS connection and credential revision. */
+  readonly bearer?: McpBearerHopAuthorization;
   /** Injectable DNS + pinned connect (Node by default; faked in tests so the policy is deterministic). */
   readonly deps?: EgressDeps;
   /** Override the per-message byte bound (tests use a small one); defaults to §5's 4 MiB. */
@@ -85,7 +112,10 @@ export interface McpFetchConfig {
  * scheduler question — the shape §1.1 already had to correct once.
  */
 export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
-  const deps = config.deps ?? nodeEgressDeps;
+  const native = config.deps ?? nodeEgressDeps;
+  const { bearer, localEndpoint } = config;
+  if (bearer !== undefined && localEndpoint !== undefined)
+    throw new SafeEgressError('insecure_url', 'MCP Bearer authentication requires public HTTPS.');
   const maxMessageBytes = config.maxMessageBytes ?? INGRESS_BOUNDS.transportMessageBytes;
   return async (input, init, options) => {
     let work: EgressWorkScope | undefined;
@@ -94,6 +124,11 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
       const signal =
         options?.signal === undefined ? caller : AbortSignal.any([caller, options.signal]);
       assertActive(signal);
+      if (bearer !== undefined && native === nodeEgressDeps && nativeHttpDiagnosticsEnabled())
+        throw new SafeEgressError(
+          'network',
+          'Disable native HTTP and stream diagnostics before using MCP Bearer authentication.',
+        );
       work = new EgressWorkScope(options);
       const scope = work;
       const raw = scope.retainWork(async () => {
@@ -102,6 +137,19 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
         const headers = headersToRecord(init?.headers);
         const body = await scope.retainWork(() => bodyToString(init?.body));
         assertActive(signal);
+        let responseCheck: McpResponseCredentialCheck | undefined;
+        const deps: EgressDeps =
+          bearer === undefined
+            ? native
+            : {
+                resolveHost: native.resolveHost,
+                openConnection: (request, requestSignal, work) =>
+                  bearer.start(request, requestSignal, (admitted, check) => {
+                    options?.assertDispatch?.();
+                    responseCheck = check;
+                    return native.openConnection(admitted, requestSignal, work);
+                  }),
+              };
         const hop = await scope.retainWork(() =>
           connectValidated(
             url,
@@ -129,7 +177,22 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
             'an MCP endpoint may not redirect — declare the final url',
           );
         }
-        return toResponse(hop, maxMessageBytes, scope, signal);
+        if (bearer !== undefined && responseCheck === undefined) {
+          hop.dispose();
+          throw new SafeEgressError(
+            'network',
+            'MCP response credential protection was unavailable.',
+          );
+        }
+        return toResponse(
+          hop,
+          maxMessageBytes,
+          scope,
+          signal,
+          method,
+          config.transport,
+          responseCheck,
+        );
       });
       return await raceCancellation(raw, signal);
     } catch (error) {
@@ -179,6 +242,8 @@ function headersToRecord(
   if (headers === undefined) return undefined;
   const out: Record<string, string> = {};
   new Headers(headers).forEach((value, key) => {
+    if (key === 'authorization' || key === 'proxy-authorization')
+      throw new SafeEgressError('insecure_url', 'MCP authentication must use host-owned custody.');
     // Never negotiate compression: this fetch does not auto-decompress, so a gzip'd body would reach the SDK
     // as bytes it cannot parse. Same reason the provider-side validated fetch drops it.
     if (key === 'accept-encoding') return;
@@ -201,6 +266,9 @@ function toResponse(
   maxMessageBytes: number,
   work: EgressWorkScope,
   signal: AbortSignal,
+  method: EgressMethod,
+  transport: McpHttpTransport | undefined,
+  check?: McpResponseCredentialCheck,
 ): Response {
   if (hop.status < 200 || hop.status > 599) {
     hop.dispose();
@@ -209,17 +277,29 @@ function toResponse(
   let prepared: ReturnType<typeof hopBodyToStream> | undefined;
   try {
     const headers = new Headers(hop.headers ?? {});
+    if (check !== undefined) {
+      assertMcpResponseClean(check, [hop.status, hop.location, hop.headers]);
+      const encoding = headers.get('content-encoding');
+      if (encoding !== null && encoding.toLowerCase() !== 'identity')
+        throw new SafeEgressError(
+          'network',
+          'MCP authenticated response must use identity encoding.',
+        );
+    }
     if (NULL_BODY_STATUS.has(hop.status) || headers.get('content-length') === '0') {
       hop.dispose();
       return new Response(null, { status: hop.status, headers });
     }
-    prepared = hopBodyToStream(
-      hop,
-      maxMessageBytes,
-      isEventStream(hop.headers ?? {}),
-      work,
-      signal,
-    );
+    const eventStream = usesEventFraming(headers, hop.status, method, transport);
+    // Protected event framing emits canonical delimiters and fields.
+    if (check !== undefined && eventStream) headers.delete('content-length');
+    const requireJson =
+      hop.status < 300 &&
+      hop.status !== 202 &&
+      method === 'POST' &&
+      transport !== 'sse' &&
+      headers.get('content-type')?.includes('application/json') === true;
+    prepared = hopBodyToStream(hop, maxMessageBytes, eventStream, work, signal, check, requireJson);
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (error) {
     prepared?.close();
@@ -262,11 +342,17 @@ function hopBodyToStream(
   eventStream: boolean,
   parent: EgressWorkScope,
   signal: AbortSignal,
+  check: McpResponseCredentialCheck | undefined,
+  requireJson: boolean,
 ): { readonly stream: ReadableStream<Uint8Array>; readonly close: () => void } {
   const body = parent.fork();
   let iterator: AsyncIterator<Uint8Array>;
   try {
-    iterator = hop.body[Symbol.asyncIterator]();
+    const ingress =
+      check === undefined
+        ? hop.body
+        : protectedFrames(hop.body, maxMessageBytes, eventStream, check, requireJson);
+    iterator = ingress[Symbol.asyncIterator]();
   } catch (error) {
     body.seal();
     hop.dispose();
@@ -276,60 +362,11 @@ function hopBodyToStream(
   let disposed = false;
   let returned = false;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-  let messageBytes = 0;
-  // Boundary state, carried ACROSS chunks: whether the previous byte ended a line, and whether it was a CR
-  // whose LF is still to come. A server that writes one byte at a time is the reason both must survive.
-  let afterTerminator = false;
-  let pendingCr = false;
+  const meter = check === undefined ? new McpFrameMeter(maxMessageBytes, eventStream) : undefined;
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
     hop.dispose();
-  };
-  /**
-   * Charge a chunk's bytes against the current message, resetting at each SSE event boundary. Returns `false`
-   * the moment ANY message segment crosses the bound.
-   *
-   * **Checked inside the scan, not after it**, and a mutation is what proved that matters: an earlier version
-   * returned `sawBoundary || messageBytes <= max`, so a chunk carrying a 10 MB message FOLLOWED by a `\n\n`
-   * passed — the reset had already zeroed the counter by the time the comparison ran, and the boundary flag
-   * excused it outright. A bound that only looks at the tail of a chunk is not a bound.
-   */
-  const chargeAndReset = (chunk: Uint8Array): boolean => {
-    if (!eventStream) {
-      // **A body with no message framing is ONE message, delimiters included.** No resets, and the newline
-      // bytes are charged like any other: a JSON response's trailing whitespace is unbounded and legal, so a
-      // counter that skipped it (or zeroed on it) bounded nothing at all.
-      messageBytes += chunk.length;
-      return messageBytes <= maxMessageBytes;
-    }
-    for (const byte of chunk) {
-      const isCr = byte === 0x0d;
-      const isLf = byte === 0x0a;
-      // **Charged BEFORE any boundary handling**, so a stream of nothing but blank lines still hits the bound.
-      // Skipping the delimiters made an all-delimiter body free, which is the same hole one level down.
-      messageBytes += 1;
-      if (messageBytes > maxMessageBytes) return false;
-      if (isLf && pendingCr) {
-        // The LF half of a CRLF — the CR already ended this line, so it must not end a second one.
-        pendingCr = false;
-        continue;
-      }
-      if (isCr || isLf) {
-        pendingCr = isCr;
-        if (afterTerminator) {
-          // A BLANK LINE: the SSE event boundary. The next message starts from zero.
-          messageBytes = 0;
-          afterTerminator = false;
-        } else {
-          afterTerminator = true;
-        }
-        continue;
-      }
-      pendingCr = false;
-      afterTerminator = false;
-    }
-    return true;
   };
   const returnIterator = (): void => {
     if (returned) return;
@@ -382,27 +419,28 @@ function hopBodyToStream(
             finishing = true;
             finish();
             value.close();
-          } else if (!chargeAndReset(next.value)) {
-            finishing = true;
-            finish();
-            value.error(
-              new SafeEgressError(
-                'too_large',
-                `an MCP message exceeded the maximum of ${maxMessageBytes} bytes`,
-              ),
-            );
           } else {
+            if (meter !== undefined) {
+              for (let offset = 0; offset < next.value.length; )
+                offset = meter.advance(next.value, offset).end;
+            }
             value.enqueue(next.value);
           }
-        } catch {
+        } catch (error) {
           // A different path already ended the stream only when this pull did not
           // start cleanup. A throwing disposer must still settle this reader.
           if (closed && !finishing) return;
           try {
             finish();
-          } finally {
+          } catch {
             value.error(new SafeEgressError('network', 'egress response body read failed'));
+            return;
           }
+          value.error(
+            error instanceof McpProtectedResponseError || error instanceof McpMessageTooLargeError
+              ? error
+              : new SafeEgressError('network', 'egress response body read failed'),
+          );
         }
       },
       cancel() {
@@ -418,6 +456,130 @@ function hopBodyToStream(
     finish();
     throw error;
   }
+}
+
+class McpMessageTooLargeError extends SafeEgressError {
+  constructor(maxMessageBytes: number) {
+    super('too_large', `an MCP message exceeded the maximum of ${maxMessageBytes} bytes`);
+  }
+}
+
+const CR = 0x0d;
+const LF = 0x0a;
+const UTF8_BOM = [0xef, 0xbb, 0xbf];
+
+/** Both streaming and protected ingress use the same byte and SSE boundary accounting. */
+class McpFrameMeter {
+  #messageBytes = 0;
+  #lineStart = true;
+  #bomOffset = 0;
+  #pendingCr = false;
+  readonly #max: number;
+  readonly #eventStream: boolean;
+
+  constructor(max: number, eventStream: boolean) {
+    this.#max = max;
+    this.#eventStream = eventStream;
+  }
+
+  advance(chunk: Uint8Array, start: number): { end: number; boundary: boolean } {
+    if (!this.#eventStream) {
+      this.#messageBytes += chunk.length - start;
+      if (this.#messageBytes > this.#max) throw new McpMessageTooLargeError(this.#max);
+      return { end: chunk.length, boundary: false };
+    }
+    for (let offset = start; offset < chunk.length; offset++) {
+      const byte = chunk[offset];
+      const isCr = byte === CR;
+      const isLf = byte === LF;
+      this.#messageBytes += 1;
+      if (this.#messageBytes > this.#max) throw new McpMessageTooLargeError(this.#max);
+      // The response decoder consumes exactly one initial BOM, even across chunks.
+      if (this.#bomOffset < UTF8_BOM.length) {
+        if (byte === UTF8_BOM[this.#bomOffset]) {
+          this.#bomOffset++;
+          continue;
+        }
+        if (this.#bomOffset > 0) this.#lineStart = false;
+        this.#bomOffset = UTF8_BOM.length;
+      }
+      if (isLf && this.#pendingCr) {
+        this.#pendingCr = false;
+        continue;
+      }
+      if (isCr || isLf) {
+        this.#pendingCr = isCr;
+        if (this.#lineStart) {
+          this.#messageBytes = 0;
+          return { end: offset + 1, boundary: true };
+        }
+        this.#lineStart = true;
+      } else {
+        this.#pendingCr = false;
+        this.#lineStart = false;
+      }
+    }
+    return { end: chunk.length, boundary: false };
+  }
+}
+
+/** Hold one bounded JSON body or SSE event until both wire and decoded views have been inspected. */
+async function* protectedFrames(
+  body: AsyncIterable<Uint8Array>,
+  maxMessageBytes: number,
+  eventStream: boolean,
+  check: McpResponseCredentialCheck,
+  requireJson: boolean,
+): AsyncGenerator<Uint8Array> {
+  const meter = new McpFrameMeter(maxMessageBytes, eventStream);
+  let frame = new Uint8Array(0);
+  let used = 0;
+  let firstFrame = true;
+  let completedCrDelimiter = false;
+  const admitFrame = (): Uint8Array => {
+    const bytes = inspectMcpResponseFrame(
+      check,
+      frame.subarray(0, used),
+      eventStream,
+      firstFrame,
+      requireJson,
+    );
+    firstFrame = false;
+    frame = new Uint8Array(0);
+    used = 0;
+    return bytes;
+  };
+  for await (const chunk of body) {
+    for (let offset = 0; offset < chunk.length; ) {
+      if (completedCrDelimiter) {
+        completedCrDelimiter = false;
+        if (chunk[offset] === LF) {
+          // The equivalent delimiter already reached the SDK. Still charge the wire byte.
+          meter.advance(chunk.subarray(offset, offset + 1), 0);
+          offset += 1;
+          continue;
+        }
+      }
+      const { end, boundary } = meter.advance(chunk, offset);
+      const bytes = chunk.subarray(offset, end);
+      const required = used + bytes.length;
+      if (required > frame.length) {
+        const grown = new Uint8Array(
+          Math.min(maxMessageBytes, Math.max(1024, frame.length * 2, required)),
+        );
+        grown.set(frame.subarray(0, used));
+        frame = grown;
+      }
+      frame.set(bytes, used);
+      used = required;
+      offset = end;
+      if (boundary) {
+        yield admitFrame();
+        completedCrDelimiter = chunk[end - 1] === CR;
+      }
+    }
+  }
+  if (used > 0 && !eventStream) yield admitFrame();
 }
 
 function assertActive(signal: AbortSignal): void {

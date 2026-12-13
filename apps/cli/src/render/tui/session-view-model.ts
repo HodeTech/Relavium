@@ -681,6 +681,9 @@ export function reduceSessionEvent(
     }
 
     case 'cost:updated':
+      // Worker receipts share the cap, but belong to a different answer and context window.
+      if (event.delegated === true)
+        return { ...base, cumulativeCostMicrocents: event.cumulativeCostMicrocents };
       // Capture the accurate per-attempt model (EA2). The completed-turn summary attributes to this ONLY when it
       // differs from the bound model (a within-turn failover). We keep the LAST cost:updated of the turn: it is the
       // committed model that produced the final answer — relying on the engine emitting per-attempt cost:updated in

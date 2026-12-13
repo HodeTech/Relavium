@@ -256,8 +256,11 @@ export function NativePromptView({
       {snapshot.kind === 'picker' && (
         <>
           <Text wrap="truncate-end">
-            {snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory'} · Page{' '}
-            {snapshot.picker?.page ?? 1}
+            {snapshot.picker?.purpose === 'choose'
+              ? ''
+              : (snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory') +
+                ' · '}
+            Page {snapshot.picker?.page ?? 1}
           </Text>
           <PromptEditor
             editor={{
@@ -269,7 +272,9 @@ export function NativePromptView({
             columns={size.cols}
           />
           {snapshot.picker?.loading === true ? (
-            <Text>Loading sessions…</Text>
+            <Text>
+              {snapshot.picker.purpose === 'choose' ? 'Loading options…' : 'Loading sessions…'}
+            </Text>
           ) : snapshot.options.length === 0 && snapshot.error === '' ? (
             <Text>{pickerEmptyLegend(snapshot)}</Text>
           ) : null}

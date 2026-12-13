@@ -8,6 +8,7 @@
  * factory / migration runner. Internal column helpers in `schema.ts` are not exported.
  */
 
+export { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
 export {
   llmProviders,
   modelCatalog,
@@ -58,6 +59,8 @@ export type {
 export {
   createClient,
   openReadOnlyClient,
+  openExistingRegistryWriter,
+  acquireProviderKeyClaim,
   runMigrations,
   DbOpenError,
   type Db,
@@ -66,7 +69,36 @@ export {
   type DbOpenErrorCode,
   type RunMigrationsOptions,
 } from './client.js';
+export {
+  createProviderObservationStore,
+  readCompleteProviderModelObservation,
+  readProviderModelObservation,
+  type ProviderObservationKey,
+} from './provider-observation-store.js';
 export { isOwnedStorageFailure } from './storage-failure-facts.js';
+export {
+  SignedCatalogStateError,
+  createSignedCatalogStore,
+  createSignedCatalogTrustReader,
+  type SignedCatalogHead,
+  type SignedCatalogKeySet,
+  type SignedCatalogReceipt,
+} from './signed-catalog-store.js';
+export {
+  createRouteSpendStore,
+  spendOwnerSha256,
+  spendUsageSha256,
+  RouteSpendStateError,
+  type RouteSpendAttempt,
+  type NativeCreditSpending,
+} from './route-spend-store.js';
+export { createRouteUnpricedStore } from './route-unpriced-store.js';
+export { createModelDiagnosticStore } from './model-diagnostic-store.js';
+export {
+  createRoutePriceOverrideStore,
+  RoutePriceOverrideError,
+  type RoutePriceScope,
+} from './route-price-override-store.js';
 
 export {
   RunAdmissionContractError,
@@ -198,6 +230,7 @@ export {
 export {
   createProviderStore,
   ProviderHeaderPolicyError,
+  NativeProviderStateError,
   isProviderHeaderPolicyError,
   type ProviderStore,
   type ProviderStoreDeps,
@@ -285,6 +318,13 @@ export {
   type ModelCatalogLiveModel,
   type ReplaceProviderModelsResult,
 } from './model-catalog-store.js';
+export {
+  createModelPickerPreferenceStore,
+  modelPickerPreferenceIdentity,
+  type ModelPickerPreferenceKey,
+  type ModelPickerPreferencePatch,
+  type ProjectChatModelDefault,
+} from './model-picker-preferences.js';
 
 export type { SessionCostEntry, SessionCostRow } from './session-store.js';
 
@@ -338,3 +378,10 @@ export {
   type HistoryArchiveStore,
   type PreparedHistoryArchive,
 } from './history-archive-store.js';
+export {
+  McpAuthorityDatabaseError,
+  withMcpAuthorityDatabase,
+  type McpAuthorityDatabase,
+  type McpAuthorityDecision,
+  type McpDecisionSubject,
+} from './mcp-authority-store.js';

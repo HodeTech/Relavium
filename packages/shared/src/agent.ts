@@ -1,3 +1,9 @@
+import {
+  McpNetworkAuthSchema,
+  permitsMcpNetworkBearer,
+  type McpNetworkAuth,
+} from './mcp-registration.js';
+
 import { z } from 'zod';
 
 import {
@@ -11,12 +17,15 @@ import {
   temperatureSchema,
 } from './common.js';
 import {
+  isReservedProviderId,
   LLM_PROVIDERS,
+  PROVIDER_ID_PATTERN,
   MCP_CONNECT_TIMEOUT_CEILING_MS,
   REASONING_EFFORTS,
   RETRYABLE_ERROR_CODES,
 } from './constants.js';
 import { validateDeclaredEnv } from './declared-env.js';
+import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 import { SessionContextLiteralsSchema } from './session-context-data.js';
 
 /**
@@ -31,8 +40,15 @@ import { SessionContextLiteralsSchema } from './session-context-data.js';
  * error, not a silently stripped field (ADR-0023).
  */
 
-/** The supported provider id (the `LLMProvider` seam's closed set). */
-export const ProviderSchema = z.enum(LLM_PROVIDERS);
+/** Shared admission bound for authored and durable fallback destinations. */
+export const MAX_MODEL_FALLBACKS = 64;
+export const BuiltInProviderSchema = z.enum(LLM_PROVIDERS);
+
+/** The authored and durable syntax for an ID. The host resolves connection eligibility. */
+export const ProviderSchema = z
+  .string()
+  .regex(PROVIDER_ID_PATTERN, 'Use 2–32 lowercase ASCII letters, digits or hyphens.')
+  .refine((id) => !isReservedProviderId(id), 'Choose an ID outside the reserved namespaces.');
 
 /** Backoff curve for `retry` and for engine-side retry config. */
 export const BackoffStrategySchema = z.enum(['linear', 'exponential']);
@@ -81,6 +97,7 @@ const INLINE_CONNECTION_FIELDS = [
   'env',
   'url',
   'allow_local_endpoint',
+  'auth',
   // `connect_timeout_ms` is a CONNECTION property, not a preference, so it belongs here rather than beside
   // `tools_allowlist` ([ADR-0088](../decisions/0088-the-mcp-boundary-is-hostile.md) §1.4). Listing it means no
   // precedence rule is needed: the registration owns the connection, and an inline override alongside a `ref`
@@ -114,6 +131,7 @@ interface McpServerRefDraft {
   env?: Record<string, string> | undefined;
   url?: string | undefined;
   allow_local_endpoint?: boolean | undefined;
+  auth?: McpNetworkAuth | undefined;
   connect_timeout_ms?: number | undefined;
   ref?: string | undefined;
   tools_allowlist?: readonly string[] | undefined;
@@ -224,6 +242,7 @@ export const McpServerRefSchema = z
     // Opt into a private/loopback network endpoint (ADR-0053 §3), scoped to the declared host:port — relaxes the
     // SSRF range-block AND permits plaintext for THAT local endpoint only. Network transports only.
     allow_local_endpoint: z.boolean().optional(),
+    auth: McpNetworkAuthSchema.optional(),
     // Raise this server's connect deadline (ADR-0088 §1.4) — every transport, not just stdio: a network server
     // behind a cold container can be slow too. Absent ⇒ the per-transport default.
     connect_timeout_ms: McpConnectTimeoutSchema.optional(),
@@ -259,6 +278,15 @@ export const McpServerRefSchema = z
       });
       return; // the per-transport checks need a transport
     }
+    if (
+      ref.auth !== undefined &&
+      !permitsMcpNetworkBearer(ref.transport, ref.url, ref.allow_local_endpoint)
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['auth'],
+        message: 'Bearer authentication requires a public HTTPS HTTP or SSE endpoint.',
+      });
     if (ref.transport === 'stdio') validateStdioFields(ref, ctx);
     else validateNetworkFields(ref, ctx);
   });
@@ -322,7 +350,7 @@ export const AgentSnapshotSchema = z
       .strict()
       .optional(),
     retry: RetrySchema.optional(),
-    fallback_chain: z.array(FallbackChainEntrySchema).optional(),
+    fallback_chain: z.array(FallbackChainEntrySchema).max(MAX_MODEL_FALLBACKS).optional(),
   })
   .strict()
   .superRefine((agent, ctx) => {
@@ -346,6 +374,22 @@ export const AgentSnapshotSchema = z
   });
 /** A reusable agent definition (`.agent.yaml` or an inline `agents:` entry). */
 export const AgentSchema = AgentSnapshotSchema.superRefine((agent, ctx) => {
+  if (!isExactUpstreamModelId(agent.model)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['model'],
+      message: UPSTREAM_MODEL_ID_MESSAGE,
+    });
+  }
+  for (const [index, fallback] of (agent.fallback_chain ?? []).entries()) {
+    if (!isExactUpstreamModelId(fallback.model)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['fallback_chain', index, 'model'],
+        message: UPSTREAM_MODEL_ID_MESSAGE,
+      });
+    }
+  }
   // Identity is the model/provider pair within the fallback list, not the attempt count.
   // Equality with the primary is permitted; tuple encoding avoids delimiter collisions.
   const fallbacks = (agent.fallback_chain ?? []).map(({ model, provider }) =>

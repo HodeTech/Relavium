@@ -3,6 +3,8 @@ import {
   runMigrations,
   createModelCatalogStore,
   createProviderStore,
+  type Db,
+  type ProviderStore,
 } from '@relavium/db';
 import { describe, expect, it, vi } from 'vitest';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -32,15 +34,26 @@ const listed = () =>
     status: 200,
     headers: { 'content-type': 'application/json' },
   });
-function providers(fetch: FetchLike) {
+const connection = {
+  name: 'openai',
+  displayName: 'Synthetic discovery',
+  baseUrl: 'https://review.example/v1',
+};
+const storeDeps = { now: () => 0, uuid: () => 'synthetic-discovery' };
+
+function registerProvider(db: Db): ProviderStore {
+  const store = createProviderStore(db, storeDeps);
+  store.upsert(connection);
+  return store;
+}
+
+function providers(fetch: FetchLike, store?: Pick<ProviderStore, 'list'>) {
   return createProviderResolver({ RELAVIUM_OPENAI_API_KEY: 'synthetic-discovery-key' }, undefined, {
-    providerStore: {
+    providerStore: store ?? {
       list: () => [
         {
           id: 'synthetic-custom-openai',
-          name: 'openai',
-          displayName: 'Synthetic discovery',
-          baseUrl: 'https://review.example/v1',
+          ...connection,
           defaultHeaders: {},
           isActive: true,
           createdAt: '2026-10-17T00:00:00.000Z',
@@ -60,6 +73,55 @@ const global = {
 } as const;
 
 describe('actual SDK discovery original-owner integration', () => {
+  it('reports an environment inventory in the shell without persisting it or its freshness', async () => {
+    const f = invocationFixture();
+    const client = createClient(':memory:');
+    runMigrations(client.db);
+    const capture = captureIo();
+    registerProvider(client.db);
+    const catalog = createModelCatalogStore(client.db, storeDeps);
+    catalog.upsert({
+      providerId: 'synthetic-discovery',
+      modelId: 'priced',
+      source: 'user',
+      inputCostPerMtokMicrocents: 12,
+      outputCostPerMtokMicrocents: 34,
+    });
+    try {
+      const result = await withModelsDeps(
+        { io: capture.io, global, invocation: f.invocation },
+        { refresh: true, axis: 'providers' },
+        {
+          openDb: () => ({ db: client.db, close: () => {} }),
+          makeResolver: (_io, store) =>
+            providers(
+              () =>
+                Promise.resolve(
+                  new Response(
+                    JSON.stringify({
+                      object: 'list',
+                      data: [{ id: 'gpt-5.4-mini', object: 'model' }],
+                    }),
+                    { headers: { 'content-type': 'application/json' } },
+                  ),
+                ),
+              store,
+            ),
+          refreshCatalog: () => Promise.reject(new Error('unused catalog axis')),
+        },
+      );
+      expect(result).toBe(0);
+      expect(capture.out()).toContain('"scope":"invocation","checked":1');
+      expect(capture.out()).toContain('"added":null');
+      expect(catalog.listAll()).toMatchObject([
+        { modelId: 'priced', inputCostPerMtokMicrocents: 12 },
+      ]);
+      expect(catalog.providerRefreshedAt('synthetic-discovery')).toBeUndefined();
+      expect(client.sqlite.prepare('SELECT * FROM native_keychain_discovery').all()).toEqual([]);
+    } finally {
+      client.sqlite.close();
+    }
+  });
   it('observes an opaque host transfer refusal before per-provider normalization without SDK entry', async () => {
     const client = createClient(':memory:');
     runMigrations(client.db);
@@ -75,9 +137,10 @@ describe('actual SDK discovery original-owner integration', () => {
       },
     });
     const fetch = vi.fn(() => Promise.resolve(listed()));
-    const resolver = providers(fetch);
+    const providerStore = registerProvider(client.db);
+    const resolver = providers(fetch, providerStore);
     const observed = vi.fn();
-    const storeDeps = { now: () => 0, uuid: () => 'synthetic-discovery' };
+    const catalogStore = createModelCatalogStore(client.db, storeDeps);
     const service = createModelRefreshService({
       invocationOptions: {
         retainWork: () => {
@@ -85,10 +148,10 @@ describe('actual SDK discovery original-owner integration', () => {
         },
       },
       onHostFailure: observed,
-      resolveProvider: resolver.resolveProvider,
-      keyFor: resolver.keyFor,
-      providerStore: createProviderStore(client.db, storeDeps),
-      catalogStore: createModelCatalogStore(client.db, storeDeps),
+      ...resolver,
+      atomically: catalogStore.withRefreshWrite,
+      providerStore,
+      catalogStore,
       knownProviderIds: ['openai'],
       knownProviders: KNOWN_PROVIDERS,
       now: () => 0,
@@ -101,9 +164,8 @@ describe('actual SDK discovery original-owner integration', () => {
       expect(Object.is(observed.mock.calls[0]?.[0], cause)).toBe(true);
       expect(reflections).toBe(0);
       expect(fetch).not.toHaveBeenCalled();
-      expect(client.sqlite.prepare('SELECT COUNT(*) AS count FROM llm_providers').get()).toEqual({
-        count: 0,
-      });
+      expect(providerStore.list()).toHaveLength(1);
+      expect(catalogStore.listAll()).toEqual([]);
     } finally {
       client.sqlite.close();
     }
@@ -119,10 +181,7 @@ describe('actual SDK discovery original-owner integration', () => {
       const response = deferred<Response>();
       const entered = deferred<void>();
       const captured = captureIo();
-      const resolver = providers(() => {
-        entered.resolve();
-        return response.promise;
-      });
+      registerProvider(client.db);
       const close = vi.fn(() => client.sqlite.close());
       let settled = false;
       const command = withModelsDeps(
@@ -130,7 +189,11 @@ describe('actual SDK discovery original-owner integration', () => {
         { refresh: true, axis: 'providers' },
         {
           openDb: () => ({ db: client.db, close }),
-          makeResolver: () => resolver,
+          makeResolver: (_io, store) =>
+            providers(() => {
+              entered.resolve();
+              return response.promise;
+            }, store),
           refreshCatalog: () => Promise.reject(new Error('unused catalog axis')),
         },
       ).then((value) => {
@@ -146,8 +209,8 @@ describe('actual SDK discovery original-owner integration', () => {
         expect(close).not.toHaveBeenCalled();
         expect(f.registry.activeOwners).toBe(1);
         if (end === 'timeout') {
-          await vi.advanceTimersByTimeAsync(15_000);
-          expect(captured.out()).toContain('model list timed out after 15000ms');
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(captured.out()).toContain('model list timed out after 10000ms');
           expect(settled, 'MANAGEMENT_BOUNDED_REPORT_DOES_NOT_RETIRE_RAW_SDK').toBe(false);
           expect(client.sqlite.open).toBe(true);
           expect(close).not.toHaveBeenCalled();
@@ -180,12 +243,13 @@ describe('actual SDK discovery original-owner integration', () => {
       home.adoptStore({ close });
       const response = deferred<Response>();
       const entered = deferred<void>();
+      const store = registerProvider(client.db);
       const port = createModelCatalogPort({
         db: client.db,
         providers: providers(() => {
           entered.resolve();
           return response.promise;
-        }),
+        }, store),
         now: () => 0,
         uuid: () => 'synthetic-catalog',
         workOwner: home.surface.work,
@@ -205,7 +269,7 @@ describe('actual SDK discovery original-owner integration', () => {
         });
       try {
         await entered.promise;
-        await vi.advanceTimersByTimeAsync(15_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         expect(reported, 'PICKER_DISCOVERY_REPORT_REMAINS_BOUNDED').toBe(true);
         expect(settled, 'PICKER_DISCOVERY_TAIL_PRECEDES_DATABASE_CLOSE').toBe(false);
         expect(client.sqlite.open).toBe(true);

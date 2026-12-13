@@ -101,7 +101,7 @@ export function nativeProcessesForInvocation(
  */
 export function createNativeProcessController(
   registry?: InvocationRegistry,
-  ports: NativeProcessPorts = nativePorts(),
+  ports: NativeProcessPorts = nativeProcessPorts(),
 ): NativeProcessController {
   let facility: Promise<WindowsTaskkillFacility> | undefined;
   let active = 0;
@@ -574,7 +574,7 @@ function absentTarget(cause: unknown): boolean {
   return Object.getOwnPropertyDescriptor(cause, 'code')?.value === 'ESRCH';
 }
 
-function nativePorts(): NativeProcessPorts {
+export function nativeProcessPorts(): NativeProcessPorts {
   return {
     platform: process.platform,
     now: () => performance.now(),

@@ -46,7 +46,7 @@ it.each(
     writeFileSync(configPath, '[preferences]\ndefault_mode="auto"\n');
     const loaded = loadResolvedConfig({ cwd, home });
     writeFileSync(configPath, 'invalid TOML [');
-    const client = createClient(':memory:');
+    const client = createClient(join(home, '.relavium', 'history.db'));
     runMigrations(client.db);
     const close = vi.fn();
     const keychain = { get: vi.fn(() => null), set: vi.fn(), delete: vi.fn(() => false) };

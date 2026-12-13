@@ -445,3 +445,7 @@ OD-A: a verify-after-edit setting (§3). OD-U2-1: git below 2.32 (a doctor row, 
 ### MVP-5 Unit 9 implementation update
 
 **2026-12-04.** Auto uses the hard-stop and risk-acceptance rules documented in ADR-0174. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+
+## MCP management amendment — 2026-12-07
+
+[ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate) records the MVP-9 D90 activation gate. The existing matrix remains authoritative for currently available tools. The built-in chat agent gains no network MCP authority before the recorded MVP-7/D90 review closes. The conditional floor thereafter requires an exact attachment and separate unattended decision even where ordinary per-session decisions are shared across modes.

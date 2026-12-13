@@ -1,0 +1,254 @@
+import type { ReasoningEffort } from '@relavium/shared';
+import type { EffectiveProviderProfile } from '@relavium/shared/provider-definition';
+import { stripTerminalControls } from '@relavium/shared/terminal-safe';
+
+import { kindFromHttpStatus, LlmProviderError, makeLlmError } from '../llm-error.js';
+import type {
+  CapabilityFlags,
+  LlmErrorKind,
+  LlmInvocationOptions,
+  ProviderId,
+  UsageEvidence,
+} from '../types.js';
+import type { ProviderFetch, ProviderInvocationWork } from './invocation-work.js';
+import { interruptedUsage, reportedOpenAiTokenBounds } from './native-usage.js';
+import { containsResolvedCredential } from '../scrub-secrets.js';
+import { readRetryAfter } from './shared.js';
+
+export interface ProfiledRouteBinding {
+  readonly id: ProviderId;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly profile: EffectiveProviderProfile;
+  readonly support: CapabilityFlags;
+  readonly fetch: ProviderFetch;
+  /** The reviewed transport asserts and acknowledges actual native starts inside its own fence. */
+  readonly fetchChecksBeforeDispatch?: true;
+  /** Only explicitly keyless transports may deliver a response without binding a credential. */
+  readonly credentialMode?: 'none';
+  readonly contextLimit?: number;
+  readonly outputLimit?: number;
+  readonly accountOutputLimit?: number;
+  readonly reportedInputLimit?: number;
+  readonly structuredOutput?: boolean;
+  /** Finite wire values qualified for this exact model by the host. */
+  readonly effortValues?: Readonly<Partial<Record<ReasoningEffort, string>>>;
+}
+
+export function assertReportedUsageLimits(
+  binding: ProfiledRouteBinding,
+  raw: unknown,
+  protocol: 'chat' | 'responses',
+  outputLimit: number,
+): void {
+  if (binding.reportedInputLimit === undefined) return;
+  const reported = reportedOpenAiTokenBounds(raw, protocol);
+  const inputLimit = binding.reportedInputLimit;
+  const totalLimit = (reported.input ?? inputLimit) + (reported.output ?? outputLimit);
+  if (
+    Math.max(reported.input ?? 0, reported.inputMinimum) <= inputLimit &&
+    Math.max(reported.output ?? 0, reported.outputMinimum) <= outputLimit &&
+    (reported.total ?? 0) <= totalLimit
+  )
+    return;
+  throw new LlmProviderError(
+    makeLlmError({
+      provider: binding.id,
+      kind: 'unknown',
+      code: 'route_usage_limit',
+      message: 'The provider reported token usage above the approved route limits.',
+    }),
+  );
+}
+
+export function routeCallError(
+  provider: ProviderId,
+  kind: LlmErrorKind,
+  message: string,
+): LlmProviderError {
+  return new LlmProviderError(makeLlmError({ provider, kind, message }));
+}
+
+/** One invocation checks decoded provider output against its actual dispatched credential. */
+export class ProviderOutputGuard {
+  readonly #provider: ProviderId;
+  #credential = '';
+  #failure: number[] = [];
+  readonly #pending = { text: 0, reasoning: 0 };
+
+  constructor(provider: ProviderId) {
+    this.#provider = provider;
+  }
+
+  readonly protect = (value: string): void => {
+    if (value === this.#credential) return;
+    if (this.#credential !== '' || value === '' || value.length > 8192) this.#refuse();
+    this.#credential = value;
+    const failure = new Array<number>(value.length).fill(0);
+    for (let i = 1, prefix = 0; i < value.length; i++) {
+      while (prefix > 0 && value[i] !== value[prefix]) prefix = failure[prefix - 1] ?? 0;
+      if (value[i] === value[prefix]) prefix++;
+      failure[i] = prefix;
+    }
+    this.#failure = failure;
+  };
+
+  assertProtected(): void {
+    if (this.#credential === '') this.#refuse();
+  }
+
+  chunk(lane: 'text' | 'reasoning', value: string): string {
+    const secret = this.#credential;
+    if (secret === '') return value;
+    // CR and directional marks are safe to strip before matching. Escape sequences
+    // may span chunks, so their introducer cannot pass through a per-chunk sanitizer.
+    if (value.includes('\u001b')) this.#refuse();
+    value = stripTerminalControls(value);
+    const previouslyHeld = this.#pending[lane];
+    let prefix = previouslyHeld;
+    for (let i = 0; i < value.length; i++) {
+      while (prefix > 0 && value[i] !== secret[prefix]) prefix = this.#failure[prefix - 1] ?? 0;
+      if (value[i] === secret[prefix]) prefix++;
+      if (prefix === secret.length) this.#refuse();
+    }
+    this.#pending[lane] = prefix;
+    const combined = secret.slice(0, previouslyHeld) + value;
+    return combined.slice(0, combined.length - prefix);
+  }
+
+  finish(lane: 'text' | 'reasoning'): string {
+    const remaining = this.#credential.slice(0, this.#pending[lane]);
+    this.#pending[lane] = 0;
+    return remaining;
+  }
+
+  assertClean(value: unknown): void {
+    if (containsResolvedCredential(value, this.#credential)) this.#refuse();
+  }
+
+  #refuse(): never {
+    throw routeCallError(
+      this.#provider,
+      'protocol',
+      'The provider response contained protected data.',
+    );
+  }
+}
+
+export function decodeRouteJson(text: string, provider: ProviderId): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw routeCallError(provider, 'protocol', 'The provider returned malformed response data.');
+  }
+}
+
+/** A parsed transport or protocol failure after a possible charge cannot advance the chain. */
+export function failedRouteCall(
+  provider: ProviderId,
+  error: unknown,
+  work: ProviderInvocationWork | undefined,
+  usage?: UsageEvidence,
+  authoritative = false,
+): LlmProviderError {
+  if (error instanceof LlmProviderError && error.llmError.kind !== 'protocol') return error;
+  const stopped = work?.signal.aborted === true;
+  const dispatched = work?.dispatched === true;
+  return new LlmProviderError({
+    ...makeLlmError({
+      provider,
+      kind: stopped && !dispatched ? 'cancelled' : dispatched ? 'unknown' : 'bad_request',
+      code:
+        error instanceof LlmProviderError
+          ? 'protocol_invalid'
+          : dispatched
+            ? 'outcome_unknown'
+            : 'route_preflight_failed',
+      message: dispatched
+        ? 'The provider response outcome could not be confirmed.'
+        : stopped
+          ? 'The provider call was stopped before it was sent.'
+          : 'The approved route could not start this request.',
+    }),
+    ...(usage === undefined ? {} : { usage: interruptedUsage(usage, authoritative) }),
+  });
+}
+
+export async function postProfiledRoute(
+  binding: ProfiledRouteBinding,
+  path: '/chat/completions' | '/responses',
+  body: object,
+  work: ProviderInvocationWork,
+  output: ProviderOutputGuard,
+  options?: LlmInvocationOptions,
+): Promise<Response> {
+  const endpoint = binding.baseUrl.replace(/\/$/u, '') + path;
+  const serialized = JSON.stringify(body);
+  work.assertActive();
+  options?.nativeInvocationStarted?.();
+  const response = await work.bindFetch(
+    binding.fetch,
+    binding.fetchChecksBeforeDispatch === true,
+    output.protect,
+  )(endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: serialized,
+    signal: work.signal,
+    redirect: 'error',
+  });
+  work.markChatDispatched();
+  if (binding.credentialMode === undefined) {
+    try {
+      output.assertProtected();
+    } catch (cause) {
+      await response.body?.cancel();
+      throw cause;
+    }
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    const { status } = response;
+    output.assertClean(status);
+    const profile = binding.profile.compat.error_profile;
+    const retryAfterMs = status === 429 ? readRetryAfter(response.headers) : undefined;
+    output.assertClean(retryAfterMs);
+    const outcomeUnknown = status === 408 || status === 429 || status >= 500;
+    const quotaMessage =
+      profile === 'evren'
+        ? 'The approved provider reported insufficient credits.'
+        : profile === 'deepseek'
+          ? 'The approved provider reported an insufficient account balance.'
+          : 'The approved provider declined the request because of its account quota.';
+    const code =
+      status === 401
+        ? 'invalid_key'
+        : status === 402
+          ? 'quota_exhausted'
+          : status === 403
+            ? 'permission_denied'
+            : status === 404
+              ? 'model_unavailable'
+              : outcomeUnknown
+                ? 'outcome_unknown'
+                : undefined;
+    throw new LlmProviderError(
+      makeLlmError({
+        provider: binding.id,
+        kind: outcomeUnknown ? 'unknown' : kindFromHttpStatus(status),
+        ...(code === undefined ? {} : { code }),
+        message:
+          status === 429
+            ? 'The provider reported a request limit. The request outcome could not be confirmed.'
+            : outcomeUnknown
+              ? 'The provider did not confirm the request outcome.'
+              : status === 402
+                ? quotaMessage
+                : 'The approved provider declined the request.',
+        status,
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+      }),
+    );
+  }
+  return response;
+}

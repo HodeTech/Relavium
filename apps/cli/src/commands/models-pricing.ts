@@ -490,7 +490,7 @@ export function writePricingResult(
     `${pricingSetSentence(plan)}${
       divergence === undefined
         ? ''
-        : `\n  Overrides the catalog price for this model: ${divergence.shipped}. Yours wins. Run \`relavium models pricing ${shellArg(stripTerminalControls(plan.model))} --clear\` to go back to the catalog's.`
+        : `\n  Overrides the catalog price for this model: ${divergence.shipped}. Yours wins. Run \`relavium models pricing ${shellArg(stripTerminalControls(plan.model))} --provider ${shellArg(stripTerminalControls(plan.provider))} --clear\` to go back to the catalog's.`
     }\n`,
   );
   return EXIT_CODES.success;

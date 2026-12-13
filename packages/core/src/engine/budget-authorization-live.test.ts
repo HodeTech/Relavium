@@ -196,6 +196,13 @@ function startRun(
   };
   const runner = createAgentNodeExecutor({
     resolveProvider: () => provider,
+    bindMediaJobStatus: (_, job) => (signal) => {
+      keyReads++;
+      return (
+        provider.pollMediaJob?.(job.jobId, 'offline-key', signal) ??
+        Promise.reject(new Error('missing offline job'))
+      );
+    },
     keyFor: () => {
       keyReads += 1;
       return 'offline-key';
@@ -569,8 +576,11 @@ describe('durable budget authorization through the actual runner', () => {
         expect(events.at(-1)).toMatchObject({
           type: 'run:failed',
           error: { code: 'effect_needs_attention' },
-          cumulativeCostMicrocents: 2000,
+          cumulativeCostMicrocents: 0,
         });
+        expect(events.filter((event) => event.type === 'budget:estimate_committed')).toMatchObject([
+          { estimateMicrocents: 2000 },
+        ]);
         expect(JSON.stringify(events)).not.toContain('PRIVATE');
       }
       expect(run.keyReads()).toBe(1);
@@ -2173,7 +2183,8 @@ describe('durable budget authorization through the actual runner', () => {
   it('refuses a changed price basis even when aggregate A stays exactly equal', async () => {
     const run = await parkedRun();
     const entry = run.quote.provenance.entries[0];
-    if (entry === undefined) throw new Error('missing price witness');
+    if (entry === undefined || entry.estimate.kind === 'scoped_route')
+      throw new Error('missing model price witness');
     const input = entry.estimate.basis.inputTokensEstimate;
     run.price.inputPerMtokMicrocents = 0;
     run.price.outputPerMtokMicrocents = (input + 64) * 15625;
@@ -2392,18 +2403,15 @@ describe('terminal paid-media money barrier — ADR-0077/0097', () => {
       expect(terminal).toMatchObject({
         type: 'run:failed',
         error: { code: 'effect_needs_attention' },
-        cumulativeCostMicrocents: mode === 'known' ? 2000 : 0,
+        cumulativeCostMicrocents: 0,
       });
-      if (mode === 'known') expect(commitments).toHaveLength(0);
-      else {
-        expect(commitments).toHaveLength(1);
-        expect(commitments[0]).toMatchObject({
-          estimateMicrocents: 2000,
-          cumulativeConservativeMicrocents: 2000,
-        });
-        expect(commitments[0]?.sequenceNumber).toBeLessThan(terminal?.sequenceNumber ?? 0);
-        expect(reconstructCheckpointState(stored)?.conservativeCostMicrocents).toBe(2000);
-      }
+      expect(commitments).toHaveLength(1);
+      expect(commitments[0]).toMatchObject({
+        estimateMicrocents: 2000,
+        cumulativeConservativeMicrocents: 2000,
+      });
+      expect(commitments[0]?.sequenceNumber).toBeLessThan(terminal?.sequenceNumber ?? 0);
+      expect(reconstructCheckpointState(stored)?.conservativeCostMicrocents).toBe(2000);
     },
   );
 });

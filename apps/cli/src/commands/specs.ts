@@ -84,6 +84,10 @@ export function registerCommands(
       const parsed = new Option(flags(option), option.description).makeOptionMandatory(
         option.required,
       );
+      if (option.repetition === 'repeatable')
+        parsed.argParser((value, previous: unknown) =>
+          previous === undefined ? [value] : [...stringVector(previous), value],
+        );
       if (option.default !== undefined) parsed.default(option.default);
       if (option.conflicts.length > 0) parsed.conflicts([...option.conflicts]);
       command.addOption(parsed);
@@ -138,6 +142,7 @@ function registerAction(
         readOption(inherited, 'agent') !== undefined ||
         readOption(inherited, 'model') !== undefined ||
         readOption(inherited, 'provider') !== undefined ||
+        readOption(inherited, 'route') !== undefined ||
         readOption(inherited, 'managed') !== undefined ||
         readOption(inherited, 'print') !== undefined ||
         readOption(inherited, 'mode') !== undefined ||

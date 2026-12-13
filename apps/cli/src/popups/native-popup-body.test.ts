@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { legend } from '../render/tui/legend.js';
-import type { NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
+import { promptSection, type NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { selectLegend } from '../render/tui/native-select-window.js';
 import { fittedLegendItems, popupNoticeText, wrapRows } from './frame-model.js';
@@ -122,6 +122,50 @@ describe('which prompts a popup frame draws', () => {
 });
 
 describe('a select', () => {
+  it('keeps section headings out of the selection and drops them if a short popup needs the space', () => {
+    const snapshot = {
+      ...BASE,
+      options: [
+        ...promptSection('Connected', [{ value: 'evren', label: 'EVREN', hint: 'Saved API key' }]),
+        ...promptSection('Add a connection', [
+          { value: 'catalog', label: 'Add from catalog' },
+          { value: 'local', label: 'Connect a local server' },
+        ]),
+      ],
+      selected: 1,
+    };
+    expect(plain(snapshot).lines.map(({ kind }) => kind)).toEqual([
+      'message',
+      'rule',
+      'row',
+      'rule',
+      'selected',
+      'row',
+    ]);
+    const compact = plain(snapshot, { bodyRows: 4, listRows: 3, innerWidth: WIDTH });
+    expect(compact.fits).toBe(true);
+    expect(compact.lines.map(({ kind }) => kind)).toEqual(['message', 'row', 'selected', 'row']);
+    expect(compact.lines.find(({ kind }) => kind === 'selected')?.text).toContain(
+      'Add from catalog',
+    );
+  });
+
+  it('shows the active section at the top of a scrolled window', () => {
+    const snapshot = {
+      ...BASE,
+      options: [
+        ...promptSection('Connected', options(15)),
+        ...promptSection('Add a connection', [{ value: 'catalog', label: 'Add from catalog' }]),
+      ],
+      selected: 8,
+    };
+    const layout = plain(snapshot, { bodyRows: 8, listRows: 7, innerWidth: WIDTH });
+    expect(layout.fits).toBe(true);
+    expect(layout.lines).toHaveLength(8);
+    expect(layout.lines.find(({ kind }) => kind === 'rule')?.text).toContain('Connected');
+    expect(layout.lines.find(({ kind }) => kind === 'selected')?.text).toContain('Option 8');
+  });
+
   it('draws its note dim, its message, its details, its options (the highlighted one selected) and its error, in that order', () => {
     const snapshot: NativePromptSnapshot = {
       ...BASE,
@@ -1065,14 +1109,14 @@ describe('the popup of one flow does not jump between its steps (the pin, the ov
     expect(moved?.top).not.toBe(first.top);
   });
 
-  it('R2-8 a box that ends exactly on the terminal’s last row keeps the pinned row (the edge is inclusive); one row lower, the geometry centres it', () => {
+  it('keeps a pin through the last overlay row and centres a box that would cover the reserved terminal row', () => {
     const natural = draw(prompt(6));
     const flush: NativePopupPin = {
       flow: 'x',
       cols: 80,
       rows: 24,
       bodyRows: 0,
-      top: SIZE.rows - natural.height,
+      top: SIZE.rows - 1 - natural.height,
     };
     expect(flush.top).not.toBe(natural.top);
     expect(draw(prompt(6), flush).top).toBe(flush.top);

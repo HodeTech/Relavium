@@ -11,6 +11,7 @@ import {
   type LlmRequest,
   type StreamChunk,
 } from '@relavium/llm';
+import { createOpenAiAdapter } from '@relavium/llm/adapters';
 import { AgentSession, type SessionDeps, type SessionStreamEvent } from './agent-session.js';
 import { createAbortController, createInMemoryEffectJournalStore } from './execution-host.js';
 import { BudgetPauseError } from './budget-governor.js';
@@ -577,6 +578,48 @@ describe('W7 compaction authority, policy and atomic recovery controls', () => {
         h.events.some((e) => e.type === 'session:compacted' && e.reason === 'auto-threshold'),
       ).toBe(enabled);
     });
+  it('holds automatic delivery when an idle summary loses its receipt after a successful turn', async () => {
+    const h = fixture({
+      history: [text('x'.repeat(17600)), text('y'.repeat(17600))],
+      window: 12000,
+      threshold: 0.8,
+      memory: { type: 'summary' },
+      afterTurn: true,
+      provider: {
+        ...createOpenAiAdapter({
+          fetch: (() => {
+            let main = true;
+            return () => {
+              if (!main) return Promise.reject(new Error('lost summary receipt'));
+              main = false;
+              const frame = JSON.stringify({
+                choices: [
+                  { index: 0, delta: { content: 'a'.repeat(4000) }, finish_reason: 'stop' },
+                ],
+                usage: { prompt_tokens: 11, completion_tokens: 5 },
+              });
+              return Promise.resolve(
+                new Response(`data: ${frame}\n\ndata: [DONE]\n\n`, {
+                  headers: { 'Content-Type': 'text/event-stream' },
+                }),
+              );
+            };
+          })(),
+        }),
+        contextLimit: () => 12000,
+      },
+    });
+    await h.session.sendMessage('pending');
+    expect(
+      h.events.filter(
+        (event) =>
+          event.type === 'session:turn_completed' || event.type === 'session:compaction_failed',
+      ),
+    ).toMatchObject([
+      { type: 'session:turn_completed', stopReason: 'stop' },
+      { type: 'session:compaction_failed', reason: 'auto-threshold', deliveryUncertain: true },
+    ]);
+  });
   for (const pass of [1, 2])
     it(`empty summary pass ${pass} leaves old history installed and closes exactly one moment`, async () => {
       const h = fixture({
@@ -595,6 +638,89 @@ describe('W7 compaction authority, policy and atomic recovery controls', () => {
       expect(body(request)).toContain('x'.repeat(100));
       expect(body(request)).toContain('y'.repeat(100));
     });
+  it.each(['failure', 'abort', 'observer', 'recovery'] as const)(
+    'holds automatic work when a dispatched summary has no confirmed outcome (%s)',
+    async (path) => {
+      const events: SessionStreamEvent[] = [];
+      const observerError = new Error('synthetic notification failure');
+      let sends = 0;
+      const native = createOpenAiAdapter({
+        fetch: () => {
+          sends++;
+          if (path === 'recovery' && sends === 1)
+            return Promise.resolve(
+              Response.json(
+                {
+                  error: { message: 'context too long', code: 'context_length_exceeded' },
+                },
+                { status: 400 },
+              ),
+            );
+          if (path === 'abort') session.abort();
+          return Promise.reject(new Error('synthetic transport loss'));
+        },
+      });
+      const { session } = fixture({
+        threshold: path === 'recovery' ? 1 : 0.7,
+        provider: { ...native, contextLimit: () => 12_000 },
+        deps: {
+          newAbortController: () => new AbortController(),
+          emit: (event) => {
+            events.push(event);
+            if (path === 'observer' && event.type === 'session:compaction_failed')
+              throw observerError;
+          },
+        },
+      });
+      const sending = session.sendMessage('pending');
+      if (path === 'observer') await expect(sending).rejects.toBe(observerError);
+      else await sending;
+      expect(sends).toBe(path === 'recovery' ? 2 : 1);
+      expect(events.filter((e) => e.type === 'session:compaction_failed')).toMatchObject([
+        {
+          reason: path === 'recovery' ? 'overflow-recovery' : 'pre-send',
+        },
+      ]);
+      const completed = events.filter((e) => e.type === 'session:turn_completed');
+      expect(completed).toMatchObject([
+        {
+          stopReason: path === 'abort' ? 'aborted' : 'error',
+          deliveryUncertain: true,
+          tokensUsed: { input: 0, output: 0 },
+        },
+      ]);
+      expect(completed[0]?.interruption).toBeUndefined();
+      expect(session.completedTurnCount).toBe(path === 'recovery' ? 4 : 3);
+    },
+  );
+
+  it('keeps the original context when a summary was refused before dispatch', async () => {
+    const h = fixture({
+      window: 12_000,
+      threshold: 0.7,
+      deps: {
+        preEgress: (info) => {
+          if (info.route === 'text' && info.maxTokens === 4096)
+            throw new LlmProviderError(
+              makeLlmError({
+                provider: 'openai',
+                kind: 'bad_request',
+                message: 'summary unavailable',
+              }),
+            );
+        },
+      },
+    });
+    await h.session.sendMessage('pending');
+    expect(h.counts()).toMatchObject({ summaryCalls: 0, mainCalls: 1 });
+    const main = h.requests[0];
+    if (main === undefined) throw new Error('missing main');
+    expect(body(main)).toContain('old old');
+    const completed = h.events.find((e) => e.type === 'session:turn_completed');
+    expect(completed).toMatchObject({ stopReason: 'stop' });
+    expect(completed).not.toHaveProperty('deliveryUncertain');
+  });
+
   it('ordinary pre-send failure sends original context and suppresses a second recovery cycle', async () => {
     const h = fixture({ window: 12000, threshold: 0.7, emptyPass: 1, overflow: true });
     await h.session.sendMessage('pending');

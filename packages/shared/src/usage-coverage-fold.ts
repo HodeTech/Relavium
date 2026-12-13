@@ -48,6 +48,9 @@ export class UsageCoverageFold {
   readonly #total: MutableCoverage = empty(true);
   readonly #models = new Map<string, MutableCoverage>();
   readonly #pending = new Map<string, PendingEntry>();
+  // One generative send per node at a time. Its accepted job or synchronous
+  // result takes ownership without inventing token counts (ADR-0104).
+  readonly #media = new Map<string, string>();
   #started = false;
   #highWater = 0;
 
@@ -149,6 +152,7 @@ export class UsageCoverageFold {
   /** Fencing a producer drops correlation state, preserving all aggregate uncertainty. */
   retire(): void {
     this.#pending.clear();
+    this.#media.clear();
   }
   apply(event: RunEvent): void {
     try {
@@ -167,9 +171,32 @@ export class UsageCoverageFold {
         return;
       case 'cost:usage_pending':
         this.pending(event.model, event.invocation);
+        if (event.mediaSubmission) this.#media.set(event.nodeId, keyOf(event.invocation));
         return;
+      case 'media_job:submitted':
+      case 'node:completed': {
+        const key = this.#media.get(event.nodeId);
+        if (key === undefined) return;
+        const entry = this.#pending.get(key);
+        if (
+          entry?.state === 'pending' &&
+          (event.type === 'node:completed' || entry.model === event.model)
+        )
+          this.complete(entry.model, entry.invocation);
+        this.#media.delete(event.nodeId);
+        return;
+      }
       case 'cost:usage_disposition':
-        this.disposition(event.model, event.invocation, event.disposition, event.receiptPending);
+        if (
+          this.disposition(
+            event.model,
+            event.invocation,
+            event.disposition,
+            event.receiptPending,
+          ) &&
+          this.#media.get(event.nodeId) === keyOf(event.invocation)
+        )
+          this.#media.delete(event.nodeId);
         return;
       case 'cost:updated':
       case 'cost:attempt_settled':

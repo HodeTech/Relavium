@@ -6,6 +6,7 @@
 
 export {
   ProviderIdSchema,
+  BuiltInProviderIdSchema,
   ToolDefSchema,
   LlmRoleSchema,
   LlmMessageSchema,
@@ -38,6 +39,7 @@ export {
 
 export type {
   ProviderId,
+  BuiltInProviderId,
   ToolDef,
   LlmRole,
   LlmMessage,
@@ -123,8 +125,17 @@ export {
 } from './errors.js';
 export type { LlmConfigErrorCode } from './errors.js';
 
+export {
+  evaluateModelOperation,
+  restrictModelByAccount,
+  compareModelDecisions,
+  registrationScope,
+} from './model-operation.js';
+export type { ModelOperationFacts, ModelOperationDecision } from './model-operation.js';
+
 // Capability gating + the providerOptions escape hatch (1.D).
 export {
+  toolProtocolRestriction,
   requiredCapabilities,
   supportsRequest,
   isOutputCombinationSupported,
@@ -185,7 +196,14 @@ export type {
 } from './budget-estimator.js';
 
 // FallbackChain runner — fallback policy outside the adapters (1.K).
-export { FallbackChain, withFallback, stripReasoningParts } from './fallback-chain.js';
+export { ModelInteraction } from './interaction.js';
+export {
+  dispatchedFailure,
+  FallbackChain,
+  withFallback,
+  stripReasoningParts,
+} from './fallback-chain.js';
+export { hasScopedSpending, quoteScopedSpend, scopedChargeUncertainty } from './scoped-spending.js';
 export type {
   FallbackPlanEntry,
   FallbackChainOptions,
@@ -217,6 +235,7 @@ export type {
 export {
   configuredEndpointKind,
   createCustomOpenAiProvider,
+  createProfiledProvider,
   defaultProviders,
   providerKind,
 } from './providers.js';
@@ -309,4 +328,4 @@ export {
   UNSERIALIZABLE_INPUT_TOKENS,
 } from './request-estimator.js';
 
-export { ProviderInvocationWork } from './adapters/invocation-work.js';
+export { invokeMediaWithDispatch, ProviderInvocationWork } from './adapters/invocation-work.js';

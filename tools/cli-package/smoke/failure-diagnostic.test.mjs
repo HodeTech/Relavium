@@ -496,7 +496,7 @@ test('real workflow failure retains the last fixed checkpoint and child exit', a
         },
       }),
     );
-    assert.equal(stage, 'sequential');
+    assert.equal(stage, 'model-preferences');
     assert.equal(exitCode, 7);
   } finally {
     rmSync(root, { recursive: true, force: true });

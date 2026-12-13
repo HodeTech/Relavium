@@ -7947,7 +7947,7 @@ describe('WorkflowEngine — media_job:submitted freezes its money basis (ADR-00
   });
 });
 
-describe('WorkflowEngine — an abort always breaks the legacy media-job hold (ADR-0074 §3)', () => {
+describe('WorkflowEngine — a legacy media-job hold requires the original evidence (ADR-0211)', () => {
   const HELD = `  id: media-hold
   nodes:
     - { id: gen, type: transform, transform: 'g' }
@@ -7960,87 +7960,32 @@ describe('WorkflowEngine — an abort always breaks the legacy media-job hold (A
     max_cost_microcents: 100000000
     on_exceed: fail`;
 
-  it('still reaches run:cancelled with a sibling suspended in the hold (#W15-16)', async () => {
-    // The composition gap that let a hang ship: every part was unit-correct and nothing exercised them
-    // TOGETHER. `budget-governor.test.ts` proves the governor releases its holds; nothing proved the engine
-    // ever calls that on abort.
-    //
-    // Without the listener a `checkPreEgress` suspended in the hold keeps its node counted as `running`, so
-    // `#step` never reaches `#countRunning() === 0` and the run emits NO terminal — an unkillable run, which
-    // is strictly worse than the under-reservation the hold prevents. The awaited job cannot rescue it: its
-    // poll returns silently once the signal is aborted.
+  it('leaves a legacy job and its sibling untouched before any admission or new egress', async () => {
     const store = new InMemoryRunStore();
-    // A LEGACY parked job — no `units`, no `acceptedCostMicrocents` — which is what makes the resume register
-    // the hold rather than restoring a frozen reservation.
     const workflowId = await store.resolveWorkflowId('media-hold');
     await seedStarted(store, 'hold-1', 'media_job:submitted', workflowId);
-
-    // The governor calls this when it ACTUALLY holds — a deterministic signal, and the only one that
-    // distinguishes "parked on the hold" from "entered the handler". A first version of this test flagged the
-    // handler ENTRY instead and passed with `registerLegacyMediaJob` deleted: no hold was ever created, so it
-    // was quietly asserting "a media-parked resume can be cancelled" while its name claimed otherwise.
-    const held: string[][] = [];
-    let released = false;
+    const before = [...store.eventsFor('hold-1')];
+    const host = createInMemoryHost({ store });
+    let calls = 0;
     const engine = engineWith(
       {
-        // `gen` is restored from the checkpoint as PARKED, so it must never dispatch.
-        gen: () => {
-          throw new Error('the parked media node must not re-dispatch');
-        },
-        sib: async (ctx) => {
-          await ctx.preEgress?.({
-            model: 'claude-haiku-4-5',
-            maxTokens: 100,
-            provider: 'anthropic',
-            endpoint: 'official',
-            providerOptions: undefined,
-            route: 'text',
-            inputTokensEstimate: 0,
-            maxTokensEstimate: ctx.maxTokensEstimate,
-            outputCapPlan: prepareOutputCapPlan({
-              model: 'claude-haiku-4-5',
-              maxTokens: 100,
-              provider: 'anthropic',
-              endpoint: 'official',
-              providerOptions: undefined,
-            }),
-          });
-          released = true;
+        sib: () => {
+          calls++;
           return { kind: 'completed', output: 'sib' };
         },
       },
-      createInMemoryHost({ store }),
-      {
-        onLegacyMediaJobHold: (nodeIds) => {
-          held.push([...nodeIds]);
-        },
-      },
+      host,
     );
-
-    const handle = await engine.resumeFromCheckpoint({
-      runId: 'hold-1',
-      workflow: workflow(HELD),
-    });
-    const events: RunEvent[] = [];
-    const collected = (async () => {
-      for await (const event of handle.events) events.push(event);
-    })();
-
-    // Yield until the governor reports the hold. The loop is `held.length`-conditioned and the assertion
-    // right after it is what decides, so a drain that is too short fails loudly instead of passing trivially.
-    for (let i = 0; i < 500 && held.length === 0; i += 1) await Promise.resolve();
-    expect(held).toEqual([['gen']]); // the hold engaged, and it names the node to wait for
-    // PARKED, not merely entered: the sibling has not come out the other side of `checkPreEgress`.
-    expect(released).toBe(false);
-    expect(terminalsIn(events)).toHaveLength(0);
-
-    handle.cancel();
-
-    // The assertion IS that this await returns. Without the abort listener the stream never closes and this
-    // test times out — a hang is the failure mode being pinned.
-    await collected;
-    expect(released).toBe(true); // the abort is what let the suspended sibling through
-    expect(events.some((e) => e.type === 'run:cancelled')).toBe(true);
+    await expect(
+      engine.resumeFromCheckpoint({
+        runId: 'hold-1',
+        workflow: workflow(HELD),
+      }),
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    expect(calls).toBe(0);
+    expect(store.eventsFor('hold-1')).toEqual(before);
+    expect(await host.runLeases.read('hold-1')).toBeUndefined();
+    expect(host.armedCount()).toBe(0);
   });
 });
 

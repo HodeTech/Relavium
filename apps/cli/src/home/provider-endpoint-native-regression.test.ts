@@ -85,7 +85,12 @@ function fixture() {
     );
   };
   const env = { OPENAI_API_KEY: secret };
-  const keychain = { get: () => null, set: vi.fn(), delete: () => false };
+  const keychain = {
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+    get: () => null,
+    set: vi.fn(),
+    delete: () => false,
+  };
   const resolver = createProviderResolver(env, keychain, {
     providerStore: store,
     validatedFetch: fetch,
@@ -117,7 +122,43 @@ function fixture() {
   return { root, client, store, urls, env, keychain, resolver, update, fresh, close };
 }
 
-it('Home discloses its pinned adapter origin before validation despite another process changing the registry', async () => {
+it.each(['custom-to-official', 'official-to-custom'] as const)(
+  'does not read a replacement key after a registration changes identity (%s)',
+  (direction) => {
+    const f = fixture();
+    try {
+      let sequence = 0;
+      const store = createProviderStore(f.client.db, {
+        uuid: () => `replacement-${++sequence}`,
+        now: () => 2,
+      });
+      const official = 'https://api.openai.com/v1';
+      const custom = 'https://reviewed.example.test/v1';
+      const register = (baseUrl: string) =>
+        store.upsert({
+          name: 'openai',
+          displayName: 'OpenAI',
+          baseUrl,
+          kind: 'openai-compatible',
+        });
+      register(direction === 'custom-to-official' ? custom : official);
+      const resolver = createProviderResolver(
+        {},
+        { ...f.keychain, get: () => 'fixture-key' },
+        { providerStore: store },
+      );
+      expect(resolver.hasKey?.('openai')).toBe(true);
+      store.archive('openai');
+      register(direction === 'custom-to-official' ? official : custom);
+      expect(resolver.hasKey?.('openai')).toBe(false);
+      expect(() => resolver.keyFor('openai')).toThrow('This provider address changed.');
+    } finally {
+      f.close();
+    }
+  },
+);
+
+it('Home checks the disclosed recipient again before validating entered credentials', async () => {
   const f = fixture();
   const invocation = invocationFixture();
   const input = new OwnedTtyInput(),
@@ -186,7 +227,6 @@ it('Home discloses its pinned adapter origin before validation despite another p
     await vi.waitFor(() => expect(props).toBeDefined());
     const p = props;
     if (p === undefined || p.nativePrompt === undefined) throw new Error('missing Home prompt');
-    f.update();
     p.onRendererReady?.(async (publish) => {
       await publish?.();
     });
@@ -197,9 +237,11 @@ it('Home discloses its pinned adapter origin before validation despite another p
     expect(card).not.toContain('private-path');
     expect(card).not.toContain('secret-query');
     expect(card).not.toContain(secret);
+    f.update();
     await pasteKey(p.nativePrompt, secret);
-    await vi.waitFor(() => expect(f.urls.length).toBeGreaterThan(0));
-    expect(new URL(f.urls[0] ?? '').origin).toBe('https://old.example:8443');
+    await vi.waitFor(() => expect(p.nativePrompt?.getSnapshot().kind).not.toBe('password'));
+    expect(f.urls).toEqual([]);
+    expect(f.keychain.set).not.toHaveBeenCalled();
     const freshProvider = f.fresh().resolveProvider('openai');
     if (freshProvider === undefined) throw new Error('missing fresh provider');
     expect((await validateProviderKey(freshProvider, secret, 'gpt-4o-mini')).ok).toBe(true);
@@ -213,7 +255,7 @@ it('Home discloses its pinned adapter origin before validation despite another p
   }
 }, 60_000);
 
-it('standalone setup displays the resolver origin before its real validation fetch', async () => {
+it('reopening standalone setup discloses the current recipient before saving without a paid request', async () => {
   const f = fixture();
   const global = {
     cwd: f.root,
@@ -243,13 +285,14 @@ it('standalone setup displays the resolver origin before its real validation fet
     writeOutAcknowledged: (text: string) => acknowledgeWrite(stdout, text),
   };
   f.update();
+  const active = f.fresh();
   const running = lifetime.execute(async () => {
     await runStandaloneProviderSetup({
       lifetime,
       loaded,
       global,
       io,
-      resolver: f.resolver,
+      resolver: active,
       policy,
       store: f.store,
       keychain: f.keychain,
@@ -260,14 +303,14 @@ it('standalone setup displays the resolver origin before its real validation fet
   try {
     await vi.waitFor(() => expect(stdout.frames.join('')).toContain('API key'));
     const card = stdout.frames.join('');
-    expect(card).toContain('https://old.example:8443');
-    expect(card).not.toContain('new.example');
-    expect(card).not.toContain('private-path');
+    expect(card).toContain('https://new.example:9443');
+    expect(card).not.toContain('old.example');
+    expect(card).not.toContain('other-path');
     expect(card).not.toContain('secret-query');
     expect(card).not.toContain(secret);
     stdin.push(`${secret}\r`);
-    await vi.waitFor(() => expect(f.urls.length).toBeGreaterThan(0));
-    expect(new URL(f.urls[0] ?? '').origin).toBe('https://old.example:8443');
+    await vi.waitFor(() => expect(f.keychain.set).toHaveBeenCalledOnce());
+    expect(f.urls).toEqual([]);
   } finally {
     stdin.push('\x1b');
     await running;

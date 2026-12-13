@@ -339,6 +339,47 @@ test('phase manifest prefix admits zero phases and a complete selected control',
     assert.equal(verifyRetainedSourceManifests(join(options.directory, 'secrets')).size, 3);
   });
 });
+test('a full shard round trips above 64 MiB while the decoder still refuses excess expansion', () => {
+  fixture((options) => {
+    const phases = ['fixed', 'mutated', 'restored'];
+    const mechanisms = Array.from({ length: 47 }, (_, index) => ({ id: 'control-' + index }));
+    const summary = { complete: true, mechanisms };
+    const manifest = sourceManifest(' '.repeat(450_000));
+    for (const { id } of mechanisms)
+      for (const phase of phases) {
+        addManifest(options.scratch, id, phase, manifest);
+        addPhaseStdio(options.scratch, id, phase);
+      }
+    writeFileSync(join(options.scratch, 'summary.json'), JSON.stringify(summary));
+    exportMetadata({ ...options, summary });
+    const root = join(options.directory, 'secrets');
+    const decoded = verifyRetainedSourceManifests(root);
+    assert.equal(decoded.size, 141);
+    assert.equal(
+      decoded.get('control-46/restored/source-manifest.json').toString('utf8'),
+      manifest,
+    );
+    const path = join(root, 'source-manifest-index.json');
+    const index = JSON.parse(readFileSync(path, 'utf8'));
+    assert.ok(index.rawBytes > 64 * 1024 * 1024);
+    index.rawBytes = 128 * 1024 * 1024 + 1;
+    writeFileSync(path, JSON.stringify(index));
+    assert.throws(() => verifyRetainedSourceManifests(root), /Phase manifest raw bound/);
+  });
+});
+test('the aggregate byte limit applies even to individually bounded manifests', () => {
+  fixture((options) => {
+    for (const phase of ['fixed', 'mutated', 'restored']) {
+      addManifest(options.scratch, 'example-control', phase, 'x', false);
+      truncateSync(
+        join(options.scratch, 'example-control', phase, 'source-manifest.json'),
+        45 * 1024 * 1024,
+      );
+    }
+    assert.throws(() => exportMetadata(options), /Raw phase manifest bound/);
+    assert.equal(existsSync(join(options.directory, 'secrets')), false);
+  });
+});
 test('raw phase manifest byte bound refuses before evidence destination creation', () => {
   fixture((options) => {
     const path = join(options.scratch, 'example-control', 'fixed', 'source-manifest.json');

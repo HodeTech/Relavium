@@ -5,6 +5,7 @@ import { and, eq, gte, inArray, lt, or } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
+import { protectSelectionWrite } from './model-selection-store.js';
 import { withSessionUsageWrite } from './session-usage-write.js';
 import { agentSessions, runEffects, sessionMessages } from './schema.js';
 
@@ -160,7 +161,11 @@ export function initializeSessionEffectTurnKeys(db: Db): void {
 }
 
 /** Allocate before dispatch. Gaps are intentional: a failed, aborted or crashed turn never returns its key. */
-export function reserveSessionEffectTurnKey(db: Db, sessionId: string): number {
+export function reserveSessionEffectTurnKey(
+  db: Db,
+  sessionId: string,
+  selectionRevision?: number,
+): number {
   // A nested better-sqlite3 transaction is only a SAVEPOINT. Returning from it would issue a key
   // that an outer rollback could erase and then reissue. Even an outer BEGIN IMMEDIATE cannot
   // make that key durable before this method returns, so reservation must own the outer commit.
@@ -175,6 +180,10 @@ export function reserveSessionEffectTurnKey(db: Db, sessionId: string): number {
           .get();
         if (row === undefined || row.deletedAt !== null)
           throw new SessionEffectTurnError('session_missing');
+        const close =
+          selectionRevision === undefined
+            ? undefined
+            : protectSelectionWrite(tx, sessionId, selectionRevision);
         const current = seedLegacyKey(tx, sessionId);
         if (current === Number.MAX_SAFE_INTEGER) throw new SessionEffectTurnError('key_exhausted');
         const key = current + 1;
@@ -182,6 +191,7 @@ export function reserveSessionEffectTurnKey(db: Db, sessionId: string): number {
           .set({ effectTurnHighWater: key })
           .where(eq(agentSessions.id, sessionId))
           .run();
+        close?.();
         return key;
       },
       { behavior: 'immediate' },

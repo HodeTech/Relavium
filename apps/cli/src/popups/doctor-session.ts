@@ -38,6 +38,7 @@
 
 import type { ProviderId } from '@relavium/llm';
 
+import { nativeCheckTarget, UNBOUNDED_CHECK } from '../providers/model-diagnostic.js';
 import { runConsentedProviderChecks, type ConsentTarget } from '../chat/doctor-deep.js';
 import {
   checkConfig,
@@ -50,7 +51,7 @@ import {
 import {
   KNOWN_PROVIDER_IDS,
   providerEndpointOrigin,
-  type ProviderResolver,
+  type ProviderKeySource,
 } from '../engine/providers.js';
 import { tryCall } from '../process/attempt.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -118,13 +119,6 @@ function scopeOf(key: object): ScopeState {
 /** Whether the host's deep run is still in flight (its report or one of its requests has not settled). For the host's tests. */
 export function deepRunInFlight(scope: object): boolean {
   return SCOPES.get(scope)?.run !== undefined;
-}
-
-/** A provider's key presence, a boolean and never a value; `undefined` for a resolver that can only read the value (it is not asked). */
-function presenceOf(resolver: ProviderResolver, id: ProviderId): boolean | undefined {
-  if (resolver.availability !== undefined) return resolver.availability(id).status === 'usable';
-  if (resolver.hasKey !== undefined) return resolver.hasKey(id);
-  return undefined;
 }
 
 /**
@@ -207,11 +201,13 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
   ): Promise<
     | {
         readonly present: ReadonlyMap<ProviderId, boolean>;
+        readonly sources: ReadonlyMap<ProviderId, ProviderKeySource['kind']>;
         readonly unchecked: readonly ProviderId[];
       }
     | undefined
   > => {
     const present = new Map<ProviderId, boolean>();
+    const sources = new Map<ProviderId, ProviderKeySource['kind']>();
     const unchecked: ProviderId[] = [];
     const sample = useSample ? port.cachedKeys?.() : undefined;
     const started = now();
@@ -222,7 +218,10 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       let value: boolean | undefined;
       if (resolver !== undefined && now() - started <= DOCTOR_PRESENCE_BOUND_MS) {
         try {
-          value = presenceOf(resolver, id);
+          const observation = resolver.availability?.(id);
+          value =
+            observation === undefined ? resolver.hasKey?.(id) : observation.status === 'usable';
+          if (observation?.status === 'usable') sources.set(id, observation.source.kind);
         } catch {
           value = undefined; // a read that failed is not a key
         }
@@ -231,7 +230,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       if (value === undefined) unchecked.push(id);
       else present.set(id, value);
     }
-    return { present, unchecked };
+    return { present, unchecked, sources };
   };
 
   /** Run the quick tier again (it keeps the kept deep rows). */
@@ -252,6 +251,8 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       if (!live()) return;
       checks.push(checkConfig(port.probes.config));
       checks.push(checkTools(port.probes.toolHost));
+      if (port.probes.modelConnection !== undefined) checks.push(...port.probes.modelConnection());
+      checks.push(...(port.probes.reviewer?.(false) ?? []));
       if (port.probes.confinement !== undefined) {
         const confinement = await port.probes.confinement(false);
         if (!live()) return;
@@ -299,9 +300,18 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     }
     context.setContent(DOCTOR_STEP.line, { kind: 'loading', what: DOCTOR_LOADING.line });
     const live = (): boolean => !context.signal.aborted && armed?.id === id;
-    void readPresence(live, false, () => undefined).then(
-      (keys) => {
+    void readPresence(live, false, () => undefined)
+      .then((keys) => {
         if (keys === undefined || !live()) return;
+        if (port.diagnostics?.requiresVerifiedPrice()) {
+          armed = undefined;
+          context.setContent(DOCTOR_STEP.line, {
+            kind: 'empty',
+            what: UNBOUNDED_CHECK,
+            next: 'Review the cost cap or check account models instead.',
+          });
+          return;
+        }
         const targets: ConsentTarget[] = [];
         const notNamed: ProviderId[] = [...keys.unchecked];
         for (const providerId of KNOWN_PROVIDER_IDS) {
@@ -309,7 +319,20 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
           const origin =
             resolver === undefined ? undefined : providerEndpointOrigin(resolver, providerId);
           if (origin === undefined) notNamed.push(providerId);
-          else targets.push({ providerId, origin });
+          else {
+            const check =
+              resolver === undefined || port.diagnostics === undefined
+                ? undefined
+                : nativeCheckTarget(
+                    port.diagnostics,
+                    resolver,
+                    providerId,
+                    undefined,
+                    keys.sources.get(providerId),
+                  );
+            if (check === undefined || check.origin !== origin) notNamed.push(providerId);
+            else targets.push({ providerId, origin, check });
+          }
         }
         const content = consentContent(
           targets,
@@ -320,8 +343,8 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
         // Only a line that was drawn whole can be answered: one that is refused (it does not fit the page) names nothing to confirm.
         armed = { id, targets: content.kind === 'report' ? targets : [] };
         context.setContent(DOCTOR_STEP.line, content);
-      },
-      (cause: unknown) => {
+      })
+      .catch((cause: unknown) => {
         port.workOwner?.failure(cause);
         if (live())
           context.setContent(DOCTOR_STEP.line, {
@@ -329,8 +352,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
             what: 'The providers could not be read.',
             next: `${keyToken('Esc')} goes back.`,
           });
-      },
-    );
+      });
   };
 
   /** The run the line consented to: exactly its targets, owned by the host, chained to the work owner, aborted when this popup closes. */
@@ -374,6 +396,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     }> => {
       const providers = await runConsentedProviderChecks(targets, {
         resolver,
+        ...(port.diagnostics === undefined ? {} : { diagnostics: port.diagnostics }),
         lifecycle: {
           signal: controller.signal,
           work: { retainWork },

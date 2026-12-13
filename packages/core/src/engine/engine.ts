@@ -78,7 +78,14 @@ import {
   type DeadlineScope,
   armLongTimer,
 } from '@relavium/shared';
-import type { EndpointKind, MediaJobStatus, PricingOverlay, ProviderId } from '@relavium/llm';
+import {
+  MediaJobStatusSchema,
+  LlmProviderError,
+  type EndpointKind,
+  type MediaJobStatus,
+  type PricingOverlay,
+  type ProviderId,
+} from '@relavium/llm';
 
 import { buildRunPlan, type BuildRunPlanOptions } from '../dag.js';
 import { InterpolationError, WorkflowContextError } from '../errors.js';
@@ -124,6 +131,7 @@ import type { AbortControllerLike, ExecutionHost, InterruptedRun } from './execu
 import type {
   GateRequest,
   MediaJobSubmission,
+  MediaStatusReader,
   NodeExecContext,
   NodeReceiptContext,
   NodeExecutor,
@@ -134,7 +142,7 @@ import type {
   NodePreparationContext,
 } from './node-executor.js';
 import { decisionsForGateType, gateAcceptsDecision } from './gate-decision-fit.js';
-import { sameBudgetAllowanceQuote } from './budget-allowance.js';
+import { sameBudgetAllowanceQuote, type AllowanceQuote } from './budget-allowance.js';
 import type { DispatchAllowanceToken } from './dispatch-allowance.js';
 import { NodeMediaPinError } from './media-pin-error.js';
 import { codeForLlmError, contextOverflowMessage } from './agent-turn.js';
@@ -143,6 +151,7 @@ import {
   generativeUnits,
   realizedMediaCost,
   takeMediaJobAdmission,
+  takeLiveMediaReader,
 } from './agent-runner.js';
 import {
   createClosedRunHandle,
@@ -175,6 +184,8 @@ interface ParkedMediaJob {
   readonly model: string;
   readonly modality: MediaBilledModality;
   readonly units: number;
+  /** ADR-0074 §3 frozen basis for independent recovery. Zero alone cannot prove a price. */
+  readonly recoveryCostMicrocents?: number;
   /** ISO-8601 absolute deadline; a poll where `now > deadlineAt` abandons the job as a retryable timeout. */
   readonly deadlineAt: string;
   /** Elapsed-ms-since-run-start at submission — the basis for the completed node's full LRO `durationMs`
@@ -270,6 +281,9 @@ export interface StartInput {
   readonly catalogAdmissionVersion?: CatalogAdmissionVersion;
   /** Host-reserved run identity for the exact v2 private custody/admission association. Never authored YAML. */
   readonly admittedRunId?: string;
+  /** Durable owner of spending for a non-resumable inline workflow started by a session host. */
+  readonly inlineSessionId?: string;
+  readonly inlineSessionUsdMaximum?: number;
   /** Forwarded to {@link buildRunPlan} (e.g. the resolved-agent registry). */
   readonly planOptions?: BuildRunPlanOptions;
 }
@@ -334,6 +348,69 @@ export interface ResumeFromCheckpointInput {
   readonly decision?: GateDecision;
   /** Explicit continuation of this exact durable v2 admission hold (not a gate answer). */
   readonly dispatchHoldSequenceNumber?: number;
+}
+
+function hasBlockedDispatch(checkpoint: CheckpointState): boolean {
+  const accepted = new Set(checkpoint.pendingMediaJobs.map((job) => job.nodeId));
+  const blocked = (id: string): boolean => !accepted.has(id);
+  return (
+    checkpoint.unresolvedDispatches?.some(blocked) === true ||
+    checkpoint.providerManagedDispatches?.some(blocked) === true
+  );
+}
+
+/** Every restored job needs original recipient proof, even with no interrupted
+ * sibling. Bind before preparing context, resolving a gate or arming timers. */
+function bindMediaRecovery(
+  input: ResumeFromCheckpointInput,
+  checkpoint: CheckpointState,
+  plan: RunPlan,
+  executor: NodeExecutor,
+  frozenWorkflow: string | undefined,
+): Map<string, MediaStatusReader> | undefined {
+  const jobs = checkpoint.pendingMediaJobs;
+  if (jobs.length === 0) return undefined;
+
+  const refuse = (): never => {
+    throw new EngineStateError(
+      'admission_record_unreadable',
+      'The run remains parked. Verify the original provider account and job status before starting a new run.',
+      { runId: input.runId },
+    );
+  };
+  if (
+    checkpoint.catalogAdmissionVersion !== undefined ||
+    (hasBlockedDispatch(checkpoint) &&
+      (frozenWorkflow === undefined ||
+        input.gateId !== undefined ||
+        checkpoint.pendingGates.length > 0))
+  )
+    return refuse();
+  const readers = new Map<string, MediaStatusReader>();
+  for (const job of jobs) {
+    const config = plan.vertices.get(job.nodeId)?.config;
+    const { units, acceptedCostMicrocents } = job;
+    if (
+      config?.kind !== 'agent' ||
+      config.resolvedAgent?.provider !== job.provider ||
+      (config.node.model ?? config.resolvedAgent.model) !== job.model ||
+      units === undefined ||
+      acceptedCostMicrocents === undefined
+    )
+      return refuse();
+    let reader: MediaStatusReader | undefined;
+    try {
+      reader = executor.bindMediaJobStatus?.(
+        input.runId,
+        Object.freeze({ ...job, units, acceptedCostMicrocents }),
+      );
+    } catch {
+      return refuse();
+    }
+    if (typeof reader !== 'function') return refuse();
+    readers.set(job.nodeId, reader);
+  }
+  return readers;
 }
 
 /**
@@ -698,13 +775,15 @@ function assertBudgetQuoteCurrent(
   runId: string,
   strictCostCap: boolean,
   resolvePrice: PricingOverlay | undefined,
+  runStartedAt: number,
 ): void {
   const allowance = gate.allowance;
   if (allowance?.kind !== 'frozen') return;
   let matches = false;
   try {
     const current = preparation.quote({
-      strictCostCap: strictCostCap,
+      strictCostCap,
+      scopedSpendOwner: { kind: 'run', id: runId, runStartedAt },
       ...(resolvePrice === undefined ? {} : { resolvePrice: resolvePrice }),
     });
     matches = sameBudgetAllowanceQuote(allowance.quote, current);
@@ -762,6 +841,12 @@ class RunExecution {
   readonly #gateTimers = new Map<string, () => void>();
   /** Parked async media jobs by nodeId (1.AG Section D) — the engine-owned poll/checkpoint/resume/cancel loop. */
   readonly #pendingMediaJobs = new Map<string, ParkedMediaJob>();
+  // A crashed sibling can bar all new dispatch while allowing status reads.
+  // Keep each job through pinning and the durable node result, past #clearMediaJob.
+  readonly #recoveryJobs: Map<string, MediaStatusReader> | undefined;
+  readonly #statusReaders = new Map<string, MediaStatusReader>();
+  readonly #failedStatusReads = new Set<string>();
+  #recoveryDetached = false;
   /** An accounting callback can cancel synchronously; completion must precede the terminal total. */
   #mediaAccountingDepth = 0;
   #mediaAccountingDone: Promise<void> | undefined;
@@ -827,6 +912,7 @@ class RunExecution {
     {
       readonly amountMicrocents: number;
       readonly preparation: BudgetDispatchPreparation;
+      readonly quote?: AllowanceQuote;
     }
   >();
   readonly #dispatchAllowances = new Map<number, DispatchAllowanceToken>();
@@ -959,6 +1045,8 @@ class RunExecution {
   /** Ends the handle's iteration without a terminal — the fenced path only (ADR-0079 §5). */
   #closeStream: (() => void) | undefined;
   #startEpochMs = 0;
+  readonly #inlineSessionId: string | undefined;
+  readonly #inlineSessionUsdMaximum: number | undefined;
   #markedStarterStamped = false;
   /** Latest wall-clock observation at marked admission boundaries; backwards clocks refuse new work. */
   #v2AdmissionClockMs = 0;
@@ -979,7 +1067,10 @@ class RunExecution {
 
   constructor(params: {
     runId: string;
+    inlineSessionId?: string;
+    inlineSessionUsdMaximum?: number;
     plan: RunPlan;
+    recoveryJobs?: Map<string, MediaStatusReader>;
     workflow: WorkflowDefinition;
     inputs: Readonly<Record<string, unknown>>;
     executionMode: ExecutionMode;
@@ -1020,6 +1111,8 @@ class RunExecution {
     };
   }) {
     this.runId = params.runId;
+    this.#inlineSessionId = params.inlineSessionId;
+    this.#inlineSessionUsdMaximum = params.inlineSessionUsdMaximum;
     this.#hostWork = new HostWorkRegistry(params.runId, () => this.#wakeDeparture());
     this.#plan = params.plan;
     this.#workflow = params.workflow;
@@ -1073,6 +1166,8 @@ class RunExecution {
           nodeId: draft.nodeId,
           model: draft.model,
           invocation,
+          ...(draft.providerManaged === true ? { providerManaged: true } : {}),
+          ...(draft.mediaSubmission === true ? { mediaSubmission: true } : {}),
         });
         if (acknowledgement.kind !== 'persisted')
           throw new DurableAppendNotPersistedError(acknowledgement);
@@ -1177,6 +1272,10 @@ class RunExecution {
       }
     } else {
       this.#checkpoint = params.checkpoint;
+      if (params.recoveryJobs !== undefined) {
+        this.#statusReaders = params.recoveryJobs;
+        if (hasBlockedDispatch(params.checkpoint)) this.#recoveryJobs = params.recoveryJobs;
+      }
       this.#markedBarrierPersisted = params.checkpoint.catalogAdmissionVersion !== undefined;
       this.#seedFromCheckpoint(params.plan, params.checkpoint, params.bus, params.runId);
       for (const [nodeId, started] of params.restoredNodeDeadlineStarts ?? [])
@@ -1704,6 +1803,22 @@ class RunExecution {
    */
   async #effectResumeGateOrFail(): Promise<boolean> {
     if (this.#failure !== undefined || this.#cancelling || this.#abort.signal.aborted) return false;
+    if (!(await this.#journalResumeGateOrFail())) return false;
+    const cp = this.#checkpoint;
+    if (cp === undefined || this.#recoveryJobs !== undefined || !hasBlockedDispatch(cp))
+      return true;
+    this.#failure = {
+      error: {
+        code: 'provider_unavailable',
+        message:
+          'A previous provider request may have run. Check its usage before starting a new run.',
+        retryable: false,
+      },
+    };
+    return false;
+  }
+
+  async #journalResumeGateOrFail(): Promise<boolean> {
     if (this.#effectResume === undefined) return true;
     let blocking: readonly UnresolvedEffect[];
     try {
@@ -1804,6 +1919,9 @@ class RunExecution {
       model: job.model,
       modality: job.modality,
       units,
+      ...(job.acceptedCostMicrocents !== undefined
+        ? { recoveryCostMicrocents: job.acceptedCostMicrocents }
+        : {}),
       deadlineAt: job.deadlineAt,
       // Recompute elapsed-at-submit from the persisted `startedAt` against the ORIGINAL run start so a
       // completed re-attached job reports its full submit→done wall-clock `durationMs` (M2). `cp.startedAtMs`
@@ -1920,6 +2038,9 @@ class RunExecution {
   #activateCheckpoint(excludedGateId?: string): void {
     const cp = this.#checkpoint;
     if (cp === undefined) return;
+    // A restored node deadline can fire synchronously. Install the paid
+    // reservations before any clock can publish a node terminal.
+    for (const job of cp.pendingMediaJobs) this.#restoreParkedMediaJob(this.#plan, cp, job, false);
     this.#armRestoredNodeDeadlines();
     this.#checkpoint = undefined;
     const rejected = cp.budgetRejections[0];
@@ -1939,8 +2060,7 @@ class RunExecution {
     for (const gate of cp.pendingGates) {
       if (admitted && gate.gateId !== excludedGateId) this.#reArmGateDeadline(gate);
     }
-    for (const job of cp.pendingMediaJobs)
-      this.#restoreParkedMediaJob(this.#plan, cp, job, admitted);
+    if (admitted) for (const job of cp.pendingMediaJobs) this.#armMediaPoll(job.nodeId);
     if (admitted) this.#armRunTimeout();
   }
 
@@ -1966,6 +2086,7 @@ class RunExecution {
   /** Passive context/effect admission: no execution registration, timer, reservation or egress. */
   async prepareResumeAdmission(): Promise<boolean> {
     if (
+      this.#recoveryJobs === undefined &&
       !this.#markedBudgetRejectionOnly &&
       this.#resumePreparation === undefined &&
       !(await this.#resolveContextOrFail())
@@ -2619,7 +2740,13 @@ class RunExecution {
         this.#disarmNodeDeadline(gate.vertexId);
       } else {
         if (amountMicrocents !== undefined && preparation !== undefined)
-          this.#budgetApprovals.set(gate.vertexId, { amountMicrocents, preparation });
+          this.#budgetApprovals.set(gate.vertexId, {
+            amountMicrocents,
+            preparation,
+            ...(gate.allowance?.kind === 'frozen' && gate.allowance.quote.kind === 'quoted'
+              ? { quote: gate.allowance.quote.quote }
+              : {}),
+          });
         const state = this.#states.get(gate.vertexId);
         if (state !== undefined) state.status = 'pending';
       }
@@ -2677,6 +2804,7 @@ class RunExecution {
       this.runId,
       this.#plan.budget?.strict_cost_cap === true,
       this.#resolvePrice,
+      this.#startEpochMs,
     );
   }
 
@@ -2737,6 +2865,15 @@ class RunExecution {
     }
     // A checkpoint approval can await its durable intent while sibling paid reservations stay passive.
     if (this.#checkpoint !== undefined && this.#failure === undefined && !this.#cancelling) return;
+    if (
+      (this.#recoveryJobs !== undefined || this.#failedStatusReads.size > 0) &&
+      !this.#cancelling &&
+      this.#failure === undefined
+    ) {
+      if (this.#countRunning() > 0 || this.#publishingPauses > 0) return;
+      await this.#advanceMediaRecovery();
+      return;
+    }
     // Emit a durable `node:skipped` for each vertex the loop just dimmed — BEFORE any terminal settle —
     // so the event log is a complete, replayable record (1.R reconstructs a skipped vertex from this).
     for (const { id, reason } of this.#propagateSkips()) {
@@ -2946,6 +3083,28 @@ class RunExecution {
     } finally {
       signal.removeEventListener('abort', onAbort);
     }
+  }
+
+  /** Only accepted jobs may advance during recovery. Keep the original pause
+   * and outstanding usage evidence. The v2 dispatch hold is for qualified text
+   * work only, and a new pause with fictitious gates or jobs would be false. */
+  async #advanceMediaRecovery(): Promise<void> {
+    if (this.#pendingMediaJobs.size > 0 || this.#pendingGates.size > 0)
+      await this.#emitPausedOnce();
+    if (
+      this.#statusReaders.size !== 0 ||
+      this.#failure !== undefined ||
+      this.#cancelling ||
+      this.#settled
+    )
+      return;
+    this.#recoveryDetached = true;
+    this.#settled = true;
+    // A raw provider receipt can outlive the visible result. Keep renewing
+    // the fence until #retireHostWhenQuiet has joined every entered actor.
+    this.#disarmPausedTimers(true);
+    this.#closeStream?.();
+    this.#beginHostRetirement();
   }
 
   /** Nothing was ready this step: while idle, pause if a gate pends, else stall loudly (invariant). */
@@ -3257,6 +3416,7 @@ class RunExecution {
             dispatchId,
             amountMicrocents: approval.amountMicrocents,
             isLive: () => this.#canAuthorizeBudget() && this.#isLive(vertex.id, dispatchId),
+            ...(approval.quote === undefined ? {} : { quote: approval.quote }),
           }),
         );
       }
@@ -3326,6 +3486,7 @@ class RunExecution {
       if (this.#elapsedMs() >= started + timeoutMs) {
         this.#disarmNodeDeadline(nodeId);
         this.#runTimerActor(() => this.#onNodeDeadline(vertex, timeoutMs));
+        if (this.#recoveryJobs !== undefined) continue;
         return;
       }
       this.#armNodeDeadline(vertex);
@@ -3370,6 +3531,13 @@ class RunExecution {
       return; // the node finished first — nothing to bound
     }
     this.#activeDispatchByVertex.delete(vertex.id); // the cutoff, before any await
+    if (this.#statusReaders.has(vertex.id)) {
+      const job = this.#pendingMediaJobs.get(vertex.id);
+      if (job !== undefined) {
+        this.#clearMediaJob(vertex.id);
+        this.#emitMediaJobCost(vertex.id, job);
+      }
+    }
     await this.#onOutcome(
       vertex,
       {
@@ -3782,6 +3950,25 @@ class RunExecution {
         const receipts = this.#receiptContext(scope, vertex.id, dispatchId, effects);
         const ctx: NodeExecContext = {
           continueReceipt: receipts.continueReceipt,
+          scopedSpendOwner: {
+            kind: 'run',
+            id: this.runId,
+            runNodeId: vertex.id,
+            runStartedAt: this.#startEpochMs,
+            ...(this.#inlineSessionUsdMaximum === undefined
+              ? {}
+              : { sessionUsdMaximum: this.#inlineSessionUsdMaximum }),
+            ...(this.#inlineSessionId === undefined
+              ? {}
+              : { inlineSessionId: this.#inlineSessionId }),
+            ...(this.#plan.budget?.strict_cost_cap === true ||
+            (this.#plan.budget?.max_cost_microcents ?? 0) > 0
+              ? { requiresVerifiedPricing: true }
+              : {}),
+            ...(this.#plan.budget?.credit_caps === undefined
+              ? {}
+              : { creditCaps: this.#plan.budget.credit_caps }),
+          },
           vertex,
           runOutputs: this.#completedOutputs(),
           inputs: this.#inputs,
@@ -4105,6 +4292,7 @@ class RunExecution {
       // faults and self-schedules; only the de-inline transform re-throws, and only for non-terminal events.)
       this.#failNodeInternal(vertex.id, 'the engine failed while settling a node');
     }
+    if (outcome.kind !== 'media_job') this.#statusReaders.delete(vertex.id);
     this.#schedule();
   }
 
@@ -4218,7 +4406,9 @@ class RunExecution {
       state.status = 'failed';
     }
     // First failure is the root cause; cancel wins, so do not set #failure while cancelling.
-    if (this.#failure === undefined && !this.#cancelling) {
+    // In a status-only leg this is the terminal of one job. An unrelated
+    // unresolved submission and any other accepted jobs remain protected.
+    if (this.#failure === undefined && !this.#cancelling && !this.#recoveryJobs?.has(vertex.id)) {
       this.#failure = { nodeId: vertex.id, error };
       this.#abort.abort(); // cooperatively cancel sibling branches
     }
@@ -4364,6 +4554,7 @@ class RunExecution {
     // Capture before any host callback or date conversion can fail. Until the map accepts this exact
     // submission, this local scope owns its already-paid admission and must conservatively finish it.
     const admission = takeMediaJobAdmission(job);
+    const reader = takeLiveMediaReader(job);
     let transferred = false;
     try {
       const startedAt = this.#host.clock.now();
@@ -4387,7 +4578,11 @@ class RunExecution {
         ...(admission === undefined ? {} : { admission }),
       });
       transferred = true;
-      await this.#emitDurable({
+      if (reader !== undefined) this.#statusReaders.set(vertex.id, reader);
+      const acceptedCostMicrocents =
+        admission?.reservedMicrocents ??
+        realizedMediaCost(job.model, job.modality, job.units, this.#resolvePrice).costMicrocents;
+      const acknowledgement = await this.#emitDurable({
         type: 'media_job:submitted',
         runId: this.runId,
         nodeId: vertex.id,
@@ -4402,9 +4597,9 @@ class RunExecution {
         // unpriced and the allow-degrade path held no admission). Resume restores from these instead of
         // re-deriving, so neither a workflow edit nor a price change can move an accepted commitment.
         units: job.units,
-        acceptedCostMicrocents: admission?.reservedMicrocents ?? 0,
+        acceptedCostMicrocents,
       });
-      this.#armMediaPoll(vertex.id);
+      if (acknowledgement.kind === 'persisted') this.#armMediaPoll(vertex.id);
     } finally {
       // After transfer the normal job/terminal consumer owns reconciliation; retaining here too would
       // turn a later timer or delivery fault into a second charge.
@@ -4415,7 +4610,12 @@ class RunExecution {
   /** Arm (or re-arm) the one-shot poll timer for a parked media job via the INJECTED host timer (never an
    *  ambient `setTimeout` — engine purity). Disarm-then-arm so a re-arm never leaks a prior timer. */
   #armMediaPoll(nodeId: string): void {
-    if (this.#retiringHost) return;
+    if (
+      this.#retiringHost ||
+      this.#failedStatusReads.has(nodeId) ||
+      (this.#recoveryJobs !== undefined && !this.#recoveryJobs.has(nodeId))
+    )
+      return;
     if (this.#quiescing) {
       const job = this.#pendingMediaJobs.get(nodeId);
       if (job !== undefined) this.#armQuiescingMediaDeadline(nodeId, job);
@@ -4486,7 +4686,17 @@ class RunExecution {
     const admission = job.admission;
     delete job.admission;
     try {
-      const realized = realizedMediaCost(job.model, job.modality, job.units, this.#resolvePrice);
+      const frozen = job.recoveryCostMicrocents;
+      // A refused admission never read the job. Preserve the exact reservation
+      // as exposure without consulting current prices or claiming a fresh result.
+      if (frozen !== undefined && !this.#resumeAdmitted && admission !== undefined) {
+        admission.settleAtReservedEstimate({ nodeId });
+        return;
+      }
+      const realized =
+        frozen === undefined
+          ? realizedMediaCost(job.model, job.modality, job.units, this.#resolvePrice)
+          : { costMicrocents: frozen, priced: frozen > 0 };
       // Settle before event delivery. A later sink fault cannot undo an already known actual or bill twice.
       if (realized.priced) admission?.settle(realized.costMicrocents);
       else admission?.settleAtReservedEstimate({ nodeId });
@@ -4556,7 +4766,9 @@ class RunExecution {
         });
         return;
       }
-      if (this.#executor.pollMediaJob === undefined) {
+      const reader = this.#statusReaders.get(nodeId);
+      if (this.#recoveryJobs !== undefined && reader === undefined) return;
+      if (reader === undefined && this.#executor.pollMediaJob === undefined) {
         await this.#settleMediaJobFailed(vertex, job, {
           code: 'internal',
           message: 'the executor implements no pollMediaJob (host-wiring gap)',
@@ -4587,7 +4799,7 @@ class RunExecution {
       // outcome. The scope is disposed on every exit, success included.
       const pollDeadline = this.#openPollDeadline(job);
       try {
-        status = await this.#racePoll(pollDeadline, submission);
+        status = await this.#racePoll(pollDeadline, submission, reader);
       } catch (error) {
         // A cancel (the abort surfaced as a throw) / terminal / cleared job → return silently; the #settle
         // path emits run:cancelled. Only a genuine poll fault on a live job settles node:failed.
@@ -4596,6 +4808,26 @@ class RunExecution {
           // (ADR-0074 §3). The abort listener above is the primary guarantee; this covers the
           // job-already-cleared case, where no abort fires at all.
           this.#budgetGovernor?.clearLegacyMediaJob(nodeId);
+          return;
+        }
+        // A rejected read (including auth, timeout and invalid status) gives
+        // no job outcome. End this leg without consuming its reservation.
+        if (reader !== undefined) {
+          this.#statusReaders.delete(nodeId);
+          this.#failedStatusReads.add(nodeId);
+          this.#disarmNodeDeadline(nodeId);
+          this.#schedule();
+          return;
+        }
+        // Losing account authority does not make an accepted submission safe to repeat.
+        // Recovery above leaves the job parked. A live poll reports the credential fault.
+        if (error instanceof LlmProviderError && error.llmError.kind === 'auth') {
+          await this.#settleMediaJobFailed(vertex, job, {
+            code: codeForLlmError(error.llmError),
+            message:
+              'The original provider account is unavailable. Review its connection and job status before submitting again.',
+            retryable: false,
+          });
           return;
         }
         // A schema-invalid provider reply is a programmer/protocol failure, as the closed-state
@@ -4681,19 +4913,25 @@ class RunExecution {
   async #racePoll(
     deadline: DeadlineScope,
     submission: MediaJobSubmission,
+    reader: MediaStatusReader | undefined,
   ): Promise<MediaJobStatus> {
     let cleanupFailure: { readonly error: unknown } | undefined;
     let status: MediaJobStatus;
     try {
-      const pollMediaJob = this.#executor.pollMediaJob?.bind(this.#executor);
-      if (pollMediaJob === undefined) throw new Error('the executor implements no pollMediaJob');
-      // Credential resolution, the actual raw poll and each transferred transport child belong
-      // to this poll invocation, independently of the already-settled submission executor.
-      const poll = this.#hostWork.invoke((scope) =>
-        pollMediaJob(submission, deadline.signal, {
+      // The selected reader is already bound to the original account and
+      // job. Never pass it through the ordinary provider or key lookup.
+      const poll = this.#hostWork.invoke((scope) => {
+        const options = {
           retainWork: <T>(factory: () => Promise<T>) => scope.continue(() => factory()),
-        }),
-      );
+        };
+        if (reader !== undefined)
+          return reader(deadline.signal, options).then((value) =>
+            MediaJobStatusSchema.parse(value),
+          );
+        if (this.#executor.pollMediaJob === undefined)
+          throw new Error('the executor implements no pollMediaJob');
+        return this.#executor.pollMediaJob(submission, deadline.signal, options);
+      });
       const raced = await deadline.race(poll);
       if (raced.outcome === 'deadline') {
         throw new Error(
@@ -4742,6 +4980,8 @@ class RunExecution {
         await this.#settleMediaJobDone(vertex, job, status.media);
         return;
       case 'failed':
+        // The provider returned the job's outcome. Even an unknown error
+        // kind is terminal when the status reader confirms completion.
         await this.#settleMediaJobFailed(vertex, job, {
           code: codeForLlmError(status.error),
           message:
@@ -5543,8 +5783,8 @@ class RunExecution {
     for (const disarm of timers) disarm();
   }
 
-  #disarmPausedTimers(): void {
-    this.#stopHeartbeat();
+  #disarmPausedTimers(keepHeartbeat = false): void {
+    if (!keepHeartbeat) this.#stopHeartbeat();
     this.#disarmRunTimeout();
     this.#disarmGraceWindow();
     for (const id of [...this.#nodeDeadlineDisarm.keys()]) this.#disarmNodeDeadline(id);
@@ -5599,7 +5839,7 @@ class RunExecution {
         if (this.#settled) {
           this.#beginHostRetirement();
           await this.#hostRetirement;
-          return this.#finalDeparture('closed');
+          return this.#finalDeparture(this.#recoveryDetached ? 'detached' : 'closed');
         }
         if (!this.#sameDeparturePause(generation, resolvedGates)) return { kind: 'continue' };
         if (this.#serviceDepartureDeadline()) continue;
@@ -5674,7 +5914,8 @@ class RunExecution {
     this.#stopHeartbeat();
     await this.#parkingWork;
     if (this.#ownership === 'held') await this.#releaseOwnership();
-    this.#onSettled(this.runId);
+    if (this.#recoveryDetached) this.#onDetached(this.runId);
+    else this.#onSettled(this.runId);
     this.#wakeDeparture();
   }
 
@@ -6749,6 +6990,10 @@ export class WorkflowEngine {
       runId,
       plan,
       workflow: input.workflow,
+      ...(input.inlineSessionId === undefined ? {} : { inlineSessionId: input.inlineSessionId }),
+      ...(input.inlineSessionUsdMaximum === undefined
+        ? {}
+        : { inlineSessionUsdMaximum: input.inlineSessionUsdMaximum }),
       // The ADMITTED map — defaults applied, validated, and built fresh rather than taken from the caller
       // (§7). Mutating the caller's object after `start()` returns cannot reach the run.
       inputs: admitted.inputs,
@@ -7067,6 +7312,9 @@ export class WorkflowEngine {
         ? restoredNodeClockBases(input.runId, plan, checkpoint)
         : restoredDispatchClockBases(input.runId, plan, checkpoint, held, this.#nowMs()),
     );
+    const recoveryJobs = await this.#releaseFenceOnThrow(input.runId, fence, () =>
+      bindMediaRecovery(input, checkpoint, plan, this.#executor, frozenWorkflow),
+    );
     const resumePreparation =
       held === undefined
         ? await this.#releaseFenceOnThrow(input.runId, fence, () =>
@@ -7128,6 +7376,7 @@ export class WorkflowEngine {
             ? {}
             : { onLegacyMediaJobHold: this.#onLegacyMediaJobHold }),
           checkpoint,
+          ...(recoveryJobs === undefined ? {} : { recoveryJobs }),
           restoredNodeDeadlineStarts,
           ...(resumePreparation === undefined ? {} : { resumePreparation }),
         }),
@@ -7313,6 +7562,7 @@ export class WorkflowEngine {
         input.runId,
         plan.budget.strict_cost_cap === true,
         this.#resolvePrice,
+        checkpoint.startedAtMs,
       );
       return { gateId: input.gateId, preparation: prepared.preparation, context, provenance };
     } catch {

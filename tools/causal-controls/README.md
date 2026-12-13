@@ -115,10 +115,12 @@ phase may lack one after interruption before runtime creation. All three attempt
 phases may remain unreported if failure precedes the completed-mechanism record.
 This checks local phase structure, not the external cohort's natural control order
 or its exact declaration inventory; independent acceptance audit still supplies
-those joins. Raw manifest input,
-index assembly and decompression have independent 64-MiB, 2,000-file and
-1,024-byte-path bounds; the unchanged whole-export 2,000-file/64-MiB limit also
-counts the archive, index and final `export.json`. The historical 99-control
+those joins. The uncompressed manifest aggregate and its
+decoder have a 128 MiB ceiling. A 47-control shard with three phases per control,
+4,096 source pins and 224 bytes per typical pin projects to 123.4 MiB. The cap is
+enforced on actual bytes before packing and before inflation. Each manifest and
+the index remain bounded at 64 MiB each, with 2,000 segments and 1,024-byte paths.
+The whole-export 2,000-file/64-MiB limit includes the archive, index and final `export.json`. The historical 99-control
 filesystem projection was 1,789 retained files: 99 × 21 + 5 minus 297 individual
 manifests plus two archive records. The current 109-control /327-phase declaration
 projects 1,969 files: 109 × 18 + 7, with unchanged physical limits. These are

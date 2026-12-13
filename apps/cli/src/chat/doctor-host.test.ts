@@ -1,3 +1,4 @@
+import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -21,6 +22,46 @@ const resolver: ProviderResolver = {
 const ref = (id: string): McpServerRef => ({ id });
 
 describe('assembleDoctorProbes', () => {
+  it('reports portable tool capability separately from the grant in an open chat', () => {
+    const modelDeployment = {
+      provider: 'example-relay',
+      model: 'Model',
+      route: 'default',
+      routeKey: 'a'.repeat(64),
+    };
+    const adapter = {
+      id: modelDeployment.provider,
+      supports: { ...CHAT_TEXT_CAPABILITY_FLAGS, streaming: true, tools: true },
+      generate: vi.fn(),
+      stream: vi.fn(),
+    };
+    const resolveProvider = vi.fn(() => adapter);
+    const { modelConnection } = assembleDoctorProbes({
+      noticeSurface: 'tui',
+      cwd: '/tmp/work',
+      modelDeployment,
+      boundToolSupport: false,
+      resolver: {
+        ...resolver,
+        resolveProvider,
+        inspectModelTools: () => true,
+        inspectModelEffort: () => [],
+      },
+    });
+    expect(resolveProvider).not.toHaveBeenCalled();
+    expect(modelConnection?.()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: 'tools',
+          status: 'warn',
+          detail: 'Catalog verified · apply in /models',
+        }),
+        expect.objectContaining({ label: 'reasoning effort', detail: 'provider default' }),
+      ]),
+    );
+    expect(resolveProvider).toHaveBeenCalledWith('example-relay', 'Model', modelDeployment);
+  });
+
   it('reports unsafe Notes indexes and scopes while retaining counts from readable notes', async () => {
     const root = mkdtempSync(join(tmpdir(), 'relavium-doctor-notes-'));
     try {

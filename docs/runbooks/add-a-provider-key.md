@@ -1,6 +1,10 @@
 # Add a Provider Key
 
-> Last updated: 2026-06-03
+> Last updated: 2026-12-12
+
+For the CLI, follow [Connect a provider](add-a-provider.md). Its native
+key prompt saves the credential. A model test is a separate action that
+can incur charges. The screens below describe the desktop design.
 
 This runbook covers adding, verifying, and rotating an LLM provider API key (Anthropic,
 OpenAI, Gemini, DeepSeek) so Relavium can run agents on your machine. In the local-first
@@ -62,6 +66,12 @@ typically supply the key via an environment variable that maps to the provider r
 than the desktop keychain — see [commands.md](../reference/cli/commands.md) and the
 [run-a-workflow-in-ci.md](../tutorials/cli/run-a-workflow-in-ci.md) tutorial. Never
 commit a key to the repo or print it in CI logs.
+
+For an imported custom provider in the CLI, review the exact destination with
+`provider rebind` and then enter a fresh key for that route. The
+[route-aware command reference](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands)
+covers terminal entry, policy-bound automation, rotation and removal.
+Local custody records the credential source before runtime connection qualification.
 
 ## Safety checklist
 

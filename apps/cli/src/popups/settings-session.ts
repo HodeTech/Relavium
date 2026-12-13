@@ -17,6 +17,7 @@ import type { ChatMode } from '@relavium/shared';
 import { effortRowLabel } from '../chat/effort-notice.js';
 import { announcesEffect, modeChangedNotice } from '../chat/mode-effects.js';
 import { effortContent, effortInitialRow, effortSpec } from './effort-popup.js';
+import { openMcpManagement } from './mcp-management-session.js';
 import { openModels } from './models-session.js';
 import {
   MODE_NOT_COMPLETED,
@@ -274,6 +275,7 @@ const OPENERS: Readonly<Record<SettingsKind, (request: SettingsOpenRequest) => P
   effort: openEffort,
   models: openModels,
   permissions: openPermissionsPopup,
+  mcp: openMcpManagement,
 };
 
 /** Open the settings popup `request.command` names; see the module header. A refused open is said by the host in one notification. */

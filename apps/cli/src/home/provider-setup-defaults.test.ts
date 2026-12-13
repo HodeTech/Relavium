@@ -60,6 +60,7 @@ function fixture(env: Record<string, string | undefined>, answers: readonly stri
   runMigrations(client.db);
   const keys = new Map<string, string>();
   const keychain: KeychainStore = {
+    claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
     get: (account) => keys.get(account) ?? null,
     set: (account, value) => {
       keys.set(account, value);
@@ -139,9 +140,21 @@ describe('provider maintenance preserves model preference', () => {
     },
   );
 
-  it('still selects a starter when no source was usable before setup', async () => {
+  it('keeps an explicit default while connecting the first provider', async () => {
     const f = fixture({}, ['openai']);
     try {
+      expect(await f.coordinator.run('explicit')).toMatchObject({ status: 'ready', changed: true });
+      expect(f.writeDefaultModel).not.toHaveBeenCalled();
+      expect(readFileSync(f.path, 'utf8')).toBe(original);
+    } finally {
+      f.close();
+    }
+  });
+
+  it('initializes an unset default when no source was usable before setup', async () => {
+    const f = fixture({}, ['openai']);
+    try {
+      writeFileSync(f.path, '[preferences]\n');
       expect(await f.coordinator.run('explicit')).toMatchObject({ status: 'ready', changed: true });
       expect(f.writeDefaultModel).toHaveBeenCalledOnce();
       expect(readFileSync(f.path, 'utf8')).toContain(KNOWN_PROVIDERS.openai.starterModel);

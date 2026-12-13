@@ -44,6 +44,7 @@ import {
   ACTIVE_FRESHNESS,
   ACTIVE_HELD_UNREAD,
   ACTIVE_KEYS,
+  activeLegendItems,
   ACTIVE_LOADING,
   ACTIVE_SCOPE_WORDS,
   ACTIVE_SELECT_FIRST,
@@ -344,10 +345,23 @@ describe('what a key does', () => {
   });
 
   describe('a media park whose log shows a job in flight', () => {
+    it('keeps the row read-only and requests an account check until the host verifies it', () => {
+      const rows = classify([run(IDS.media, 'paused')], {
+        pendingGateCounts: new Map([[IDS.media, 0]]),
+        pendingMediaJobCounts: new Map([[IDS.media, 1]]),
+      });
+      const r = rig(read(rows));
+      expect(textOf(r.state).join('\n')).not.toContain('continue it here');
+      expect(activeLegendItems(active(r.state), [])).toContain(ACTIVE_KEYS.why);
+      expect(r.press('', ENTER).kind).toBe('state');
+      expect(active(r.state).message).toMatch(/verify the original account.*provider/i);
+    });
+
     const continuable = (): ActiveRow[] =>
       classify([run(IDS.media, 'paused')], {
         pendingGateCounts: new Map([[IDS.media, 0]]),
         pendingMediaJobCounts: new Map([[IDS.media, 1]]),
+        verifiedMediaRunIds: new Set([IDS.media]),
       });
 
     it('Enter asks for the same open request as a gate park (the host re-reads the run and asks the question), with that run`s id', () => {
@@ -674,6 +688,7 @@ const tabHostOf = (c: HomeController) => {
 const activeOf = (c: HomeController) => tabHostOf(c)?.active;
 
 interface Options {
+  readonly canReadParkedMedia?: (runId: string) => boolean;
   readonly current?: ActiveRead;
   readonly withActive?: boolean;
   readonly parked?: (runId: string) => RunGates | undefined;
@@ -710,6 +725,7 @@ function mount(options: Options = {}) {
     homeStore: { read: () => EMPTY },
     ...(options.withActive === false ? {} : { active }),
     hostedRuns: {
+      canReadParkedMedia: options.canReadParkedMedia ?? (() => false),
       snapshot: options.host ?? ((): RunHostSnapshot => IDLE),
       cancel: () => true,
       close: () => Promise.resolve(),
@@ -956,6 +972,7 @@ describe('a media park opens a question, not a card, and Esc returns to the tab 
   const rows = classify([run(IDS.media, 'paused')], {
     pendingGateCounts: new Map([[IDS.media, 0]]),
     pendingMediaJobCounts: new Map([[IDS.media, 1]]),
+    verifiedMediaRunIds: new Set([IDS.media]),
   });
   const parked = (runId: string): RunGates | undefined =>
     runId === IDS.media ? MEDIA_RUN : undefined;
@@ -1043,10 +1060,22 @@ describe('a media park opens a question, not a card, and Esc returns to the tab 
     expect(activeOf(home.controller)?.message).toContain('No gate to decide here: ');
   });
 
-  it('a run the log shows with a gate beside its job is the gate card`s, never the question', async () => {
+  it('keeps the gate card closed if a media job lost its binding since the last read', async () => {
+    const home = mount({
+      current: read(rows),
+      parked: (runId) => ({ ...GATE_RUN, runId, pendingMediaJobNodeIds: ['paint'] }),
+    });
+    await openActive(home);
+    home.controller.handleKey('', ENTER);
+    expect(home.controller.getSnapshot().screen?.kind).toBe('tab-host');
+    expect(activeOf(home.controller)?.message).toMatch(/verify the original account/i);
+  });
+
+  it('a run the log shows with a gate beside its verified job opens the gate card', async () => {
     const ask = vi.fn<MediaQuestion>(() => Promise.resolve(undefined));
     const home = mount({
       current: read(rows),
+      canReadParkedMedia: (runId) => runId === IDS.media,
       parked: (runId) =>
         runId === IDS.media ? { ...GATE_RUN, runId, pendingMediaJobNodeIds: ['paint'] } : undefined,
       continueMedia: ask,

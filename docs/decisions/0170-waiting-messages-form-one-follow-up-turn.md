@@ -4,6 +4,8 @@
 - **Date**: 2026-12-02
 - **Related**: [ADR-0169](0169-queued-messages-have-deliberate-next-actions.md) (supersedes), [ADR-0157](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md), [ADR-0061](0061-cli-input-layer-file-injection-and-shell-escape.md), [ADR-0153](0153-relavium-keeps-project-and-global-notes.md), [interactive chat](../reference/cli/chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs)
 
+> Amended 2026-12-12 by [ADR-0211](0211-send-once-and-recover-by-operation-outcome.md). An unresolved dispatch or changed recipient pauses automatic grouped release until the next destination is confirmed.
+
 ## Context
 
 This decision supersedes ADR-0169's one-turn-per-message release. While an answer is
