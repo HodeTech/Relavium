@@ -26,6 +26,7 @@ import {
 import { createOperatorSettingsPort, type WebPermissionsPort } from './operator-settings-port.js';
 import { popupBody, popupFrameLines } from './frame-model.js';
 import { popupGeometry } from './geometry.js';
+import { NOTIFICATION_MS } from './notifications.js';
 import { currentStep, railOf } from './popup-reducer.js';
 import type { SettingsSurface } from './settings-port.js';
 import { ENTER, ESC, settingsRig } from './settings.test-support.js';
@@ -689,6 +690,36 @@ describe('Web access in /permissions', () => {
     expect(JSON.stringify(f.host.getSnapshot().notice)).toContain('sync unconfirmed');
     expectVisibleNotice(f.host.getSnapshot().notice);
   });
+  it.each(['overlay', 'replace'] as const)(
+    'preserves a post-write warning behind another notice through refresh and close in %s',
+    async (placement) => {
+      const publish = vi.fn(() => 'unconfirmed' as const);
+      const f = await open(
+        placement === 'overlay' ? 'home' : 'standalone-chat',
+        {
+          prepare: () => ({ rewrite: true, ignoredAddition: false, publish }),
+        },
+        placement,
+      );
+      f.key('d');
+      f.enter();
+      f.notifications.notify('Earlier message.');
+      f.save();
+      expect(publish).toHaveBeenCalledOnce();
+      expect(f.notifications.getSnapshot().current?.text).toBe('Earlier message.');
+      expect(f.notifications.getSnapshot().queued).toBe(1);
+      if (placement === 'overlay') f.key('r');
+      f.press('', ESC);
+      f.press('', ESC);
+      expect(f.host.getSnapshot().open).toBe(false);
+      expect(f.notifications.getSnapshot().queued).toBe(1);
+      f.clock.advance(NOTIFICATION_MS);
+      expect(f.notifications.getSnapshot().current?.text).toContain('sync unconfirmed');
+      expect(f.notifications.getSnapshot().queued).toBe(0);
+      expect(publish).toHaveBeenCalledOnce();
+    },
+  );
+
   it('refuses an intentional config link and preserves its referent', () => {
     const selected = join(home, 'operator-link.toml');
     symlinkSync(file, selected);

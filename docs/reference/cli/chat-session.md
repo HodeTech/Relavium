@@ -1049,6 +1049,9 @@ during [qualification](../../roadmap/phases/mvp-7/qualification.md).
   Saving rewrites existing TOML and loses comments and ordering.
   If another editor changed the file, review the latest contents again.
   Edit a linked config manually or replace the link with a regular file.
+  **Disk sync unconfirmed** means the file was written but the system
+  could not verify durability. Check the saved values before restarting.
+  Refreshing or closing the popup leaves the warning on the host channel.
 - **In scope** means inside this invocation's global ceiling. Each tool
   still needs its own grant. **Next launch** means the new name cannot
   be used here. When a refresh finds such a name, the restart notice stays

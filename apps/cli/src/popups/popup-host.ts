@@ -276,6 +276,8 @@ export interface PopupContext {
   readonly notify: (text: string) => void;
   /** Retire this popup's feedback when the action it describes has been superseded. */
   readonly discardNotices: () => void;
+  /** A published change whose warning still matters after closing this popup or leaving Home. */
+  readonly notifyHost: (text: string) => void;
 }
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
@@ -1123,6 +1125,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       notify: (text) => {
         const live = recordOf(runId);
         if (live !== undefined) channel?.notifyFromPopup(text, live);
+      },
+      notifyHost: (text) => {
+        if (recordOf(runId) !== undefined) notify(text);
       },
       discardNotices: () => {
         const live = recordOf(runId);

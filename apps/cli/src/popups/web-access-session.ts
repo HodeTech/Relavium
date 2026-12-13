@@ -303,13 +303,17 @@ export function openWebAccess(
         try {
           const outcome = edit.publish();
           list(context, action === 'add' ? domain : undefined);
-          context.notify(
-            outcome === 'unconfirmed'
-              ? 'Written. Disk sync unconfirmed. Check before restart.'
-              : action === 'add'
+          if (outcome === 'unconfirmed') {
+            // Another list read cannot confirm durability. This warning must
+            // outlive both the edited row and the popup that published it.
+            context.notifyHost('Prior Web edit written. Disk sync unconfirmed.');
+          } else {
+            context.notify(
+              action === 'add'
                 ? 'Saved. Copy any unsent draft before restarting.'
                 : 'Global allowance removed.',
-          );
+            );
+          }
         } catch (error) {
           fail(context, error);
         }

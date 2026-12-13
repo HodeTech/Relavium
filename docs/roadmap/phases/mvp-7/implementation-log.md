@@ -1158,3 +1158,25 @@ removals with separate confirmation and refresh after a duplicate.
 All 28 workspace checks and seven builds passed. CLI reported 33,499
 passing tests with 83 skipped. Formatting, strip-only syntax, link,
 anchor and diff checks passed.
+
+### Eighteenth and nineteenth Home reviews
+
+At `a8ad70079` the first round was clean. The lifecycle and interface
+reviewers passed 263 and 422 checks, respectively. The independent
+policy sitting passed 974 checks in 16 suites. In the next fresh round
+the lifecycle reviewer passed 236 tests in seven suites and the
+separate policy sitting passed 947 in 17 suites. The interface reviewer
+passed 290 existing tests and reproduced an unconfirmed-sync warning
+lost behind another message.
+
+An unconfirmed directory sync still matters after refresh or close.
+Keep it on the host's channel, independent of the editor and the bare
+Home's feedback. Identify the prior Web edit in the message. Confirmed
+changes keep their shorter feedback lifetime. Both placement cases
+failed before correction. Test one publication, another notice in front,
+refresh, immediate close, withdrawal of Home messages and a late attempt
+from a closed popup. All 522 checks in 18 suites passed after correction.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,502
+passing tests with 83 skipped. Formatting, strip-only syntax, link,
+anchor and diff checks passed.
