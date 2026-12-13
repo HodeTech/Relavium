@@ -1989,7 +1989,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         refresh: typeof startingModes.forBuild,
       ) => Promise<HomeChatSession>,
     ): Promise<HomeChatSession> => {
-      const prior = controller?.getSnapshot().session;
       let restart: (() => boolean) | undefined;
       const refresh = (cwd: string) =>
         startingModes.forBuild(cwd, (current) => {
@@ -2015,18 +2014,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         if (restart) unpublishedRestarts.set(candidate, restart);
         return candidate;
       } catch (cause) {
-        // A successful refresh can narrow the live ceiling even if the builder later
-        // fails. The new chat normally carries this notice, so deliver it here only
-        // when that same refresh failed to produce a chat and still owns the view.
-        if (
-          rendererActive &&
-          !homeInputSealed &&
-          restart?.() &&
-          controller?.getSnapshot().session === prior
-        ) {
-          if (prior) prior.store.notice(IGNORED_DOMAINS);
-          else notifications.notify(IGNORED_DOMAINS);
-        }
+        // The refresh belongs to this invocation. Its old transcript may already
+        // be retiring, so use the same host channel as an unpublished candidate.
+        announceRestart(restart);
         // Only this replacement owner's stop is benign; unrelated faults keep their original disposition.
         if (signal?.aborted && pendingWork?.isStoppedFailure(cause)) {
           assertHomeAdmitting();

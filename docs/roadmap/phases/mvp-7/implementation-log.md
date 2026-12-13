@@ -1056,3 +1056,27 @@ after correction along with 366 tests in 13 related suites.
 All 28 workspace checks and seven builds passed. CLI reported 33,482
 passing tests with 83 skipped. Formatting, strip-only syntax, link,
 anchor and diff checks passed.
+
+### Thirteenth Home review and correction
+
+At `fa66edec2` the separate policy sitting passed 168 tests across nine
+suites. The lifecycle and interface reviewers passed 190 and 65 existing
+checks respectively. Both reproduced a lost notice when the person
+returned to Home before a cancelled builder rejected.
+
+Use the invocation channel for all failed builds, just as for disposal
+before activation. Keep successful builds' notice in their own transcript.
+The shared channel outlives the retiring session and respects the armed
+interrupt warning. A later refresh or shutdown still suppresses stale
+delivery.
+
+The six held double-interrupt cases failed before correction. Count
+one notification and check actual frames on both layouts. Check retained
+chats and failed project reads there too. A fresh chat can still be
+showing its initial announcement. Three measured cases reached the next
+message in 3.21 to 3.42 seconds including setup. Allow the existing
+three-second slot to finish before testing visibility.
+
+All 39 mounted cases passed in the full run. All 28 workspace checks
+and seven builds passed. CLI reported 33,482 passing tests with 83
+skipped. Formatting, strip-only syntax, link, anchor and diff checks passed.
