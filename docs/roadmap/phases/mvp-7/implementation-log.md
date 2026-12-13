@@ -536,3 +536,64 @@ the new error constructor. Moving the property to an explicit field
 restored all 67 subprocess checks. The repeat passed 28 workspace
 checks and seven builds, including 33,394 CLI tests with 83 skipped.
 Twenty built CLI trials checked the two chat entry points offline.
+
+### Row 13b independent closing rounds
+
+Two cumulative reviews of `c8fa891e1` passed after the corrections.
+The first combined 324 tests across nine suites with isolated config
+probes and 30 terminal scenarios across 141 projected frames at three
+sizes. It identified a pre-existing inconsistency on the two standalone
+post-setup reloads. These join the Home refresh path in row 13c.
+The second covered 48 cases across 281 frames, seven offline native
+handoffs, 28 HTTP dispositions, 96 hostname comparisons and two export
+round trips. Separate policy review and the local checks above cover
+the controlled path. Live network qualification remains separate.
+
+## Home and global permissions (13c)
+
+The [Home driver](../../../../apps/cli/src/home/drive-home.tsx) takes
+the initial selection before provisioning. Fresh, agent-bound and
+replacement builds recheck it before a key probe. A resume checks again
+after restoring display history. The [controller](../../../../apps/cli/src/render/tui/home-controller.ts)
+checks candidate identity at publication and across writer drain.
+The one-use model choice is consumed on successful activation.
+A failed replacement leaves the old session subject to the same live
+narrowing rule. Standalone setup now uses that reload on both entry paths.
+
+The [Web access child](../../../reference/cli/chat-session.md#global-http-allowance)
+shares the permissions host on all three surfaces. The input draft
+stays outside observable frames. Only the canonical name reaches the
+review. The existing revision-aware writer validates the exact set and
+checks the operator claim at publication. A published removal narrows
+the invocation before any follow-up read. Batch edits are all or
+nothing. The page and search controls have their own qualification.
+
+### Local controls
+
+- Mounted Home, with and without an invocation owner. An older clear
+  finished after the newer build failed. It did not start or replace
+  the active session. The remaining domain survived a transient read
+  failure and a validated removal stayed removed through recovery.
+- A saved authored agent requested a POST to a non-default HTTPS port
+  on a mounted Home. A scripted recipient and injected transport
+  counted one send on approval and zero after withdrawal or suspension
+  during a pending review. Both negative cases cleared the card.
+- The popup controls used the actual writer, plus independent checks
+  for an interrupted review, an unread page, repeated confirmation,
+  masked paste, invalid links, a final symlink, a stale revision and a
+  directory-sync warning. The warning case used a simulated result.
+- On macOS a guarded 80 × 24 PTY first revealed that the native
+  permission adapter had to be loaded before a save. A repeat using
+  the built CLI, a private temporary home and blocked keychain and
+  network operations saved only the canonical host and preserved
+  preferences. Inline mode created a fresh global file.
+
+The first workspace run identified a changed help wrap and the missing
+fixed label for the standard global file. Regenerating the legend and
+reviewing the diff confirmed the four shorter help states. A standard
+file TOML fault again uses the fixed home-relative label. The three
+new downgrade assertions ran against the previous warning in that same
+in-flight run. All 30 focused cases passed on the updated sources.
+A fresh full run passed 28 checks and seven builds. CLI passed 33,419
+tests with 83 skipped. Changed links, formatting, diff and Node strip-only
+syntax checks passed.

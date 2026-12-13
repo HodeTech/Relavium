@@ -774,13 +774,13 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'setup',
         rank: 40,
-        description: 'The repository’s command allowlist; approvals live in a chat.',
+        description: 'Web domains, MCP and the repository’s command allowlist.',
         surface: 'popup',
       },
       ...inChats({
         group: 'model',
         rank: 50,
-        description: `See what this session approved and the recent decisions; ${keyToken('d')} withdraws an approval.`,
+        description: `Web domains, MCP and recent decisions. ${keyToken('d')} withdraws a session approval.`,
         surface: 'popup',
       }),
     },
