@@ -1091,8 +1091,8 @@ function throwMappedChainError(
       usage.overflow = { error: mapped, entry };
     throw mapped;
   }
-  if (usage.withheldNetwork !== undefined)
-    throw new AgentTurnError('tool_denied', usage.withheldNetwork, false);
+  const withheld = usage.withheldNetwork ?? networkHandoffFailure(params, request);
+  if (withheld !== undefined) throw handoffError(withheld);
   const code = codeForLlmError(error);
   const privateRequest =
     params.privateContext === true ||
@@ -1374,6 +1374,35 @@ function jsonBytes(value: unknown): number {
     throw new AgentTurnError('tool_failed', 'tool payload could not be represented as JSON', false);
   }
   return bytes;
+}
+
+export const NETWORK_RESULT_WITHHELD =
+  'Network request completed. Results withheld because a model destination changed. Check the target and /models before continuing. Do not repeat the request.';
+
+function handoffError(message: string): AgentTurnError {
+  return new AgentTurnError(
+    message === NETWORK_RESULT_WITHHELD ? 'validation' : 'tool_denied',
+    message,
+    false,
+  );
+}
+
+/** Only a request carrying a call or its result needs the live model plan. */
+function networkHandoffFailure(params: AgentTurnParams, request: LlmRequest): string | undefined {
+  if (!params.networkRecipientsCurrent) return undefined;
+  const calls = new Set<string>();
+  let completed = false;
+  for (const { content } of request.messages) {
+    for (const part of content) {
+      if (part.type === 'tool_call' && isChatWebTool(part.name)) calls.add(part.id);
+      if (part.type === 'tool_result' && calls.has(part.toolCallId) && !part.isError)
+        completed = true;
+    }
+  }
+  if (calls.size === 0 || params.networkRecipientsCurrent()) return undefined;
+  return completed
+    ? NETWORK_RESULT_WITHHELD
+    : 'Network request details withheld because a model destination changed. Review /models before continuing.';
 }
 
 function isChatWebTool(name: string): boolean {
@@ -2914,29 +2943,17 @@ async function driveAgentTurn(
                 );
               }
             }
-            if (params.networkRecipientsCurrent !== undefined) {
-              const calls = new Set<string>();
-              let completed = false;
-              for (const { content } of request.messages) {
-                for (const part of content) {
-                  if (part.type === 'tool_call' && isChatWebTool(part.name)) calls.add(part.id);
-                  if (part.type === 'tool_result' && calls.has(part.toolCallId) && !part.isError)
-                    completed = true;
-                }
-              }
-              if (calls.size !== 0 && !params.networkRecipientsCurrent()) {
-                usage.withheldNetwork = completed
-                  ? 'Network request completed. Results withheld because a model destination changed. Check the target and /models before continuing. Do not repeat the request.'
-                  : 'Network request details withheld because a model destination changed. Review /models before continuing.';
-                throw new LlmProviderError(
-                  makeLlmError({
-                    provider: primary.provider.id,
-                    kind: 'bad_request',
-                    code: 'network_recipient_changed',
-                    message: usage.withheldNetwork,
-                  }),
-                );
-              }
+            const withheld = networkHandoffFailure(params, request);
+            if (withheld !== undefined) {
+              usage.withheldNetwork = withheld;
+              throw new LlmProviderError(
+                makeLlmError({
+                  provider: primary.provider.id,
+                  kind: 'bad_request',
+                  code: 'network_recipient_changed',
+                  message: withheld,
+                }),
+              );
             }
             if (request.tools === undefined) return true;
             const advertise = params.captureToolAdvertisement?.();
@@ -3216,6 +3233,9 @@ async function driveAgentTurn(
       // call may have produced nothing yet (ADR-0082 §4).
       const turnCommitted = toolTurn > 0;
       const request = round.request;
+      // Key resolution can itself refuse a changed binding, before native admission.
+      const withheld = networkHandoffFailure(params, request);
+      if (withheld !== undefined) throw handoffError(withheld);
       const turn = await (toolTurn === 0
         ? streamOneTurn(chain, request, params, () => activeModel, usage)
         : streamOneTurn(chain, request, params, () => activeModel, usage, turnCommitted).catch(

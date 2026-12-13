@@ -272,7 +272,7 @@ export type {
   ReasoningCapCheck,
   ResolveEffortTiers,
 } from './engine/reasoning-effort.js';
-export { DEFAULT_AGENT_TURN_LIMITS } from './engine/agent-turn.js';
+export { DEFAULT_AGENT_TURN_LIMITS, NETWORK_RESULT_WITHHELD } from './engine/agent-turn.js';
 export type {
   AgentTurnLimits,
   ToolRoundCheckpoint,

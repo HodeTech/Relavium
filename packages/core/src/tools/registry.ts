@@ -900,6 +900,7 @@ async function dispatch(
       network !== undefined &&
       tier !== undefined &&
       dispatchStarted &&
+      !neverLeftTheProcess(cause) &&
       !(cause instanceof ToolEffectNeedsAttentionError)
     )
       throw new ToolNetworkOutcomeUnknownError(def.id);

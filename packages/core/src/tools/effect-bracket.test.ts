@@ -385,6 +385,27 @@ describe('the effect journal brackets a dispatch (ADR-0080 §7)', () => {
     expect(journal.rows()).toEqual([]); // …and nothing is left behind to block a resume
   });
 
+  it.each([false, true])(
+    'distinguishes missing HTTP support from a failed send (wired=%s)',
+    async (wired) => {
+      const journal = recordingJournal();
+      const registry = createToolRegistry({
+        tools: TOOLS,
+        host: hostWith(wired ? () => Promise.reject(new Error('transport failed')) : undefined),
+      });
+      await expect(
+        registry.dispatch(POST, {
+          ...ctxWith(journal),
+          reviewNetwork: () => ({ kind: 'operation', target: POST.args.url, fields: [] }),
+          approval: { confirm: () => Promise.resolve({ outcome: 'approve' }) },
+        }),
+      ).rejects.toMatchObject({
+        code: wired ? 'effect_uncertain' : 'capability_unavailable',
+        retryable: false,
+      });
+      expect(journal.order).toEqual(['prepare', wired ? 'settle:ambiguous' : 'discard']);
+    },
+  );
   it('genuine post-dispatch uncertainty STILL settles ambiguous and still blocks', async () => {
     // The other side of the same line, so the release above cannot quietly widen into "any dispatch throw
     // clears the row". A network failure is exactly the case the journal exists for: the target may have

@@ -249,13 +249,40 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
     (name) => {
       const def = sessionToWorkflow(session(), [
         msg(0, 'user', [{ type: 'text', text: 'lookup' }]),
-        msg(1, 'assistant', [{ type: 'tool_call', id: 'session-tool:1:0', name, argsBytes: 0 }]),
+        msg(1, 'assistant', [{ type: 'tool_call', id: 'session-tool:1:0', name, argsBytes: 45 }]),
         msg(2, 'tool', [
-          { type: 'tool_result', toolCallId: 'session-tool:1:0', resultBytes: 0, outcome: 'ok' },
+          { type: 'tool_result', toolCallId: 'session-tool:1:0', resultBytes: 12, outcome: 'ok' },
         ]),
         msg(3, 'assistant', [{ type: 'text', text: 'done' }]),
+        msg(4, 'user', [{ type: 'text', text: 'unfinished' }]),
+        msg(5, 'assistant', [
+          { type: 'tool_call', id: 'session-tool:2:0', name, argsBytes: 30 },
+          { type: 'tool_call', id: 'session-tool:2:1', name: 'read_file', argsBytes: 22 },
+        ]),
+        msg(6, 'tool', [
+          {
+            type: 'tool_result',
+            toolCallId: 'session-tool:2:0',
+            resultBytes: 42,
+            outcome: 'error',
+          },
+          { type: 'tool_result', toolCallId: 'session-tool:2:1', resultBytes: 15, outcome: 'ok' },
+        ]),
       ]);
       expect(def.workflow.nodes[1]).toMatchObject({ tools: [] });
+      expect(def.workflow.metadata).toMatchObject({
+        relaviumExport: {
+          messages: [
+            {},
+            { content: [{ argsBytes: 0 }] },
+            { content: [{ resultBytes: 0 }] },
+            {},
+            {},
+            { content: [{ argsBytes: 0 }, { argsBytes: 22 }] },
+            { content: [{ resultBytes: 0 }, { resultBytes: 15 }] },
+          ],
+        },
+      });
     },
   );
 
