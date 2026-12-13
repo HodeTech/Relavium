@@ -58,7 +58,7 @@ const AUTO_NOT_ACCEPTED =
   '[preferences]\ndefault_mode="auto"\ndefault_mode_hint_shown=true\ntheme="kept"\n';
 /** The saved startup default is `auto` and the acceptance stands. */
 const AUTO_ACCEPTED =
-  '[preferences]\ndefault_mode="auto"\ndefault_mode_hint_shown=true\ntheme="kept"\nauto_risks_accepted=3\n';
+  '[preferences]\ndefault_mode="auto"\ndefault_mode_hint_shown=true\ntheme="kept"\nauto_risks_accepted=4\n';
 /** A saved default of `ask`, no acceptance: a chat starts in `ask`, and typing `/mode auto` is what asks for the text. */
 const ASK_NOT_ACCEPTED = '[preferences]\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n';
 
@@ -280,7 +280,7 @@ describe('the bare Home with a startup default of auto and no acceptance', () =>
         const snapshot = prompt.getSnapshot();
         expect(snapshot.kind).toBe('chord');
         expect(snapshot.message).toBe(acceptAndSaveStartupQuestion());
-        expect(snapshot.details[0]).toBe('Writes auto_risks_accepted = 3 and default_mode = auto.');
+        expect(snapshot.details[0]).toBe('Writes auto_risks_accepted = 4 and default_mode = auto.');
       }, WAIT);
       expect(readFileSync(f.configPath, 'utf8'), 'nothing is written before the chord').toBe(
         AUTO_NOT_ACCEPTED,
@@ -288,7 +288,7 @@ describe('the bare Home with a startup default of auto and no acceptance', () =>
       await patientPress(prompt, 'y', { ...NONE, ctrl: true });
       await vi.waitFor(() => expect(prompt.getSnapshot().final).toBe('ok'), WAIT);
       const written = readFileSync(f.configPath, 'utf8');
-      expect(written).toContain('auto_risks_accepted = 3');
+      expect(written).toContain('auto_risks_accepted = 4');
       expect(written).toContain('default_mode = "auto"');
       expect(written).toContain('theme = "kept"');
       await patientPress(prompt, '', { ...NONE, escape: true });
@@ -317,7 +317,7 @@ describe('`[s]` on auto in the chat the Home hosts, without the acceptance', () 
         const snapshot = prompt.getSnapshot();
         expect(snapshot.kind).toBe('chord');
         expect(snapshot.message).toBe(acceptAndSaveStartupQuestion());
-        expect(snapshot.details[0]).toBe('Writes auto_risks_accepted = 3 and default_mode = auto.');
+        expect(snapshot.details[0]).toBe('Writes auto_risks_accepted = 4 and default_mode = auto.');
       }, WAIT);
       expect(readFileSync(f.configPath, 'utf8'), 'nothing is written before the chord').toBe(
         ASK_NOT_ACCEPTED,
@@ -325,7 +325,7 @@ describe('`[s]` on auto in the chat the Home hosts, without the acceptance', () 
       await patientPress(prompt, 'y', { ...NONE, ctrl: true });
       await vi.waitFor(() => expect(prompt.getSnapshot().final).toBe('ok'), WAIT);
       const written = readFileSync(f.configPath, 'utf8');
-      expect(written).toContain('auto_risks_accepted = 3');
+      expect(written).toContain('auto_risks_accepted = 4');
       expect(written).toContain('default_mode = "auto"');
       expect(f.mode()).toBe('ask'); // the startup default is for new chats; this one is not moved
       await patientPress(prompt, '', { ...NONE, escape: true });

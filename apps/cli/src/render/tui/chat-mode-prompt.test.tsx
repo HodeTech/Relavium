@@ -224,7 +224,7 @@ describe('mounted standalone chat mode prompt', () => {
     mkdirSync(join(f.runtime.homeDir, '.relavium'));
     writeFileSync(
       f.runtime.configPath,
-      '[preferences]\nauto_risks_accepted = 3\ndefault_mode = "ask"\n',
+      '[preferences]\nauto_risks_accepted = 4\ndefault_mode = "ask"\n',
     );
     const task = f.settings();
     await f.choose('save-startup');

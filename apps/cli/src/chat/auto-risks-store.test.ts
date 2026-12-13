@@ -39,7 +39,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const KEY = 'auto_risks_accepted = 3';
+const KEY = 'auto_risks_accepted = 4';
 
 /** A real home and workspace whose global config holds `config`. */
 function layout(config: string) {
@@ -148,7 +148,7 @@ describe('publishing the acceptance', () => {
     '$name that finds the file changed between its read and its publication is refused as changed, leaves the other writer’s file and the live value alone',
     ({ write, held, other, acceptedAfter }) => {
       const f = layout(held);
-      const stored = held.includes(KEY) ? 3 : undefined;
+      const stored = held.includes(KEY) ? 4 : undefined;
       let recorded = 0;
       const real = acceptanceOver(stored, () => stored);
       const acceptance: AutoAcceptance = {
@@ -369,7 +369,7 @@ describe("the `/mode` popup's view of the acceptance", () => {
       () => 'file',
     );
     expect(member.accepted()).toBe(true);
-    expect(member.stored()).toBe(3);
+    expect(member.stored()).toBe(4);
 
     writeFileSync(f.configPath, '[preferences]\ntheme = "withdrawn in another process"\n');
     expect(member.accepted()).toBe(false);

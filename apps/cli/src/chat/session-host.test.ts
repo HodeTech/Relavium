@@ -5770,11 +5770,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         }).publish(accept);
       if (auto) {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
-        prepareAutoRisksAccepted(action === 'auto-old' ? 2 : 3, home).publish();
+        prepareAutoRisksAccepted(action === 'auto-old' ? 3 : 4, home).publish();
       }
       if (action === 'auto-explicit') {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
-        prepareAutoRisksAccepted(3, home, undefined, undefined, undefined, 'auto').publish();
+        prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'auto').publish();
       }
       const runtime = createStartingModeRuntime(loadChatConfig(context), true);
       const startingMode =
@@ -5968,7 +5968,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(control.configuredAuto()).toBe(true);
           expect(control.onModeChange('ask')).toBe(true);
           const { prepareAutoRisksAccepted } = await import('../config/write.js');
-          prepareAutoRisksAccepted(3, home, undefined, undefined, undefined, 'ask').publish();
+          prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'ask').publish();
           const current = runtime.forBuild(home).startingMode;
           expect(control.onModeChange('auto')).toBe(true);
           expect(control.configuredAuto()).toBe(false);
@@ -6319,7 +6319,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
           source,
           recipients,
         }).publish(accept);
-      if (auto) prepareAutoRisksAccepted(action === 'old' ? 2 : 3, home).publish();
+      if (auto) prepareAutoRisksAccepted(action === 'old' ? 3 : 4, home).publish();
       const runtime = createStartingModeRuntime(loadChatConfig(context), true);
       const startingMode = runtime.authority.explicit(
         auto

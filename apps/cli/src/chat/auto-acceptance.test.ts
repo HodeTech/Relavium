@@ -15,6 +15,7 @@ describe('createAutoAcceptance', () => {
       [1, false],
       [AUTO_RISKS_VERSION + 1, true],
       [AUTO_RISKS_VERSION, true],
+      [3, false],
       [2, false],
       [undefined, false],
       [0, false],
@@ -101,13 +102,13 @@ describe('createAutoAcceptance', () => {
   });
 
   it('accepting here never lowers a newer build’s record this process has seen, and with none stored records the current version', () => {
-    // A newer build wrote version 3; this one knows version 2.
-    let stored: unknown = 3;
+    // Use a newer build’s record.
+    let stored: unknown = AUTO_RISKS_VERSION + 1;
     const newer = createAutoAcceptance({ initial: undefined, read: () => stored });
     expect(newer.reread()).toBe(true);
-    expect(newer.stored()).toBe(3);
+    expect(newer.stored()).toBe(AUTO_RISKS_VERSION + 1);
     newer.recordAccepted();
-    expect(newer.stored(), 'the newer record stays').toBe(3);
+    expect(newer.stored(), 'the newer record stays').toBe(AUTO_RISKS_VERSION + 1);
     expect(newer.accepted()).toBe(true);
 
     stored = undefined;
