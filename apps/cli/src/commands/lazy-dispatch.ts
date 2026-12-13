@@ -48,6 +48,10 @@ for (const id of RUNTIME_IDS) {
   routes.set(id, async (_id, input, ctx) => {
     let runtime: Awaited<ReturnType<typeof loadRuntime>>;
     try {
+      if ((id === 'chat' || id === 'chat-resume') && ctx.io.stdinIsTty && ctx.io.stdoutIsTty) {
+        await ctx.io.prepareRenderer?.();
+        if (ctx.invocation?.registry.termination !== undefined) return 0;
+      }
       runtime = await loadRuntime();
     } catch (cause) {
       throw new CliError('cli_internal', '', { cause });

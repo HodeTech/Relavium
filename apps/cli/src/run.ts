@@ -22,6 +22,8 @@ export type OpenHome = (deps: HomeDeps) => Promise<ExitCode>;
 const openLazyHome: OpenHome = async (deps) => {
   let runtime: typeof import('./home/drive-home.js');
   try {
+    await deps.io.prepareRenderer?.();
+    if (deps.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
     runtime = await import('./home/drive-home.js');
   } catch (cause) {
     throw new CliError('cli_internal', '', { cause });

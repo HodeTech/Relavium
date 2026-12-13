@@ -5,6 +5,8 @@ import { CliError } from './cli-error.js';
  * TTY, stdout, or environment. The `bin` entry wires this to `process`; tests pass a capture.
  */
 export interface CliIo {
+  /** Native-only setup for the first interactive renderer import. */
+  readonly prepareRenderer?: () => Promise<void>;
   /** Captured native TUI/prompt sink. Memory-only hosts omit it and cannot silently acquire the real TTY. */
   readonly nativeStdout?: NodeJS.WriteStream;
   /** Captured native renderer error sink; owned TUI acquisition never borrows a later process global. */

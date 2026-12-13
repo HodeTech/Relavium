@@ -663,3 +663,70 @@ from the same key. All 60 exited normally under the offline guard.
 |---|---:|---:|
 | 80 × 24 | 7.19 / 8.73 / 9.53 | 28.99 / 32.79 / 34.98 |
 | 100 × 30 | 8.48 / 10.15 / 10.71 | 33.53 / 36.90 / 38.92 |
+
+### Second Home review and corrections
+
+At `0ee4a2a3d` the independent policy sitting passed 84 selected checks
+in seven files. The surface pass covered 24 scenarios with 336 key
+transitions using local ports. The lifecycle review showed that two
+interrupts during a pending clear could start a second clear. A failed
+retry left an ended session in front of the user. Five regression
+controls failed before the correction.
+
+- A terminal cancellation now supersedes the requested swap. Signal
+  the pending owner, reject a cancelled candidate before persistence
+  or start and refuse late publication. Exercise two real interrupt
+  gestures with and without invocation ownership, invalid settings,
+  a late builder and a working next chat.
+- The existing native reservation test expected a second automatic
+  replacement after those interrupts. That conflicts with
+  [ADR-0115](../../../decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md#1-ctrlc-by-state).
+  Require the return to Home, count both resources of the pending
+  replacement and start the second chat deliberately. Both native
+  processes must still coexist. The late completion can retire only its
+  own process. The revised control passed independently.
+- On a failed in-chat resume announce a project or workspace repair
+  without echoing the parser input. Keep one compatibility notice per
+  refresh in the shared mode control. Bound the early-confirmation
+  notification to the narrow terminal and distinguish it from unread
+  pages. The 25 editor checks passed. The Home and command references
+  now describe the controls when there are no command rows.
+
+### Repeated visits to Web access
+
+In one protected 80 × 24 PTY with 128 domains, open the child and
+return to permissions 100 times. With an unset `NODE_ENV`, heap use
+after collection continued to grow. Two snapshots identified timing
+entries and their retained metadata. Repeat with two explicit V8
+collections at rest every ten visits, counting measures and active
+resources in the synthetic process. Memory figures are MiB of heap in
+use after collection. A measurement interval was unreferenced.
+
+| CLI and renderer | At open | 10 visits | 100 visits | Measures after 100 |
+|---|---:|---:|---:|---:|
+| Before, inherited default | 50.77 | 53.80 | 66.97 | 16,609 |
+| Before, explicit production | 50.20 | 51.66 | 52.48 | 0 |
+| After, inherited default | 50.23 | 51.62 | 52.47 | 0 |
+
+React's development renderer accumulated profiling entries. For native
+interactive Home and chat, load the renderer under its production
+profile if the operator did not set one. Restore the environment
+before dispatch, including on failure. The final process verified the
+unset environment at each sample and held three terminal handles with
+no additional active resources. From visits 10 to 100 the retained
+heap increased by 0.85 MiB. This is one instrumented process per row,
+not an idle-RSS distribution or a result for the full Web journey.
+The final CLI also passed the guarded save exercise on both renderers.
+
+The initial implementation attached the renderer import to the generic
+I/O module. The substrate graph test rejected the new dependency.
+Assemble this optional preparation in the executable entry instead.
+On the revised entry 123 focused tests, the 226-output bundle closure
+and the compiled bootstrap checks passed. The repeated visit test
+measured 4.61 / 6.48 / 104.22 ms to the first domain over 100 visits
+including the first visit. The startup and test jobs ran concurrently.
+
+On the corrected tree all 28 workspace checks and seven builds passed.
+The CLI passed 33,437 tests with 83 skipped, including all 125 Home
+driver cases. Changed-file formatting, links, anchors, strip-only syntax
+and diff checks passed.
