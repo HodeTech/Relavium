@@ -10,6 +10,9 @@ export interface ChatHttpAccess {
   observe(listener: () => void): () => void;
 }
 
+/** Registered at global acceptance, before a later project read or mode choice can fail. */
+export type PendingDomainNotice = (current: () => boolean) => void;
+
 export interface ChatBuild {
   readonly loaded: LoadedConfig;
   readonly http: ChatHttpAccess;
@@ -62,9 +65,10 @@ export class ChatHttpInvocation {
     this.#refreshPending();
   }
 
-  begin(cwd: string): ChatBuild {
+  begin(cwd: string, onIgnored?: PendingDomainNotice): ChatBuild {
     const generation = {};
     this.#latest = generation;
+    const current = () => this.#latest === generation;
     let ignoredAddition = false;
     const loaded = loadChatConfig(
       { cwd, home: this.#home, configPath: this.#file },
@@ -76,6 +80,7 @@ export class ChatHttpInvocation {
           this.#accepted = Object.freeze(this.#accepted.filter((domain) => observed.has(domain)));
           ignoredAddition = observed.size > this.#accepted.length;
           this.#suspended = false;
+          if (ignoredAddition) onIgnored?.(current);
           this.#refreshPending();
         },
         suspend: () => {
@@ -88,7 +93,7 @@ export class ChatHttpInvocation {
       loaded,
       http: this.#access,
       ignoredAddition,
-      current: () => this.#latest === generation,
+      current,
     });
   }
 }

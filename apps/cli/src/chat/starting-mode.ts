@@ -10,7 +10,7 @@ import {
   type LoadConfigOptions,
 } from '../config/load.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
-import { ChatHttpInvocation, type ChatBuild } from './chat-http.js';
+import { ChatHttpInvocation, type ChatBuild, type PendingDomainNotice } from './chat-http.js';
 import type { ConfigReadObserver } from '../config/write.js';
 import { CliError } from '../process/errors.js';
 import {
@@ -70,7 +70,10 @@ export interface StartingModeRuntime {
   refreshHttp(cwd: string): ChatBuild;
   httpSuspended(): boolean;
   withdrawHttp(domains: readonly string[]): void;
-  forBuild(cwd: string): ChatBuild & {
+  forBuild(
+    cwd: string,
+    onIgnored?: PendingDomainNotice,
+  ): ChatBuild & {
     readonly startingMode: ChatModeSelection;
     readonly preference: StartingModePreference;
   };
@@ -138,9 +141,9 @@ export function createStartingModeRuntime(
       home: initial.homeDir,
       configPath: initial.globalConfigPath,
     });
-  const refreshHttp = (cwd: string): ChatBuild => {
+  const refreshHttp = (cwd: string, onIgnored?: PendingDomainNotice): ChatBuild => {
     try {
-      const build = http.begin(cwd);
+      const build = http.begin(cwd, onIgnored);
       authority.observe(startingModePreference(build.loaded));
       authority.acceptance.observe(build.loaded.globalConfig?.preferences?.auto_risks_accepted);
       return build;
@@ -178,9 +181,9 @@ export function createStartingModeRuntime(
     httpSuspended: () => http.suspended(),
     withdrawHttp: (domains: readonly string[]) => http.withdraw(domains),
     resolve: (cwd: string) => select(read(cwd)),
-    forBuild(cwd: string) {
+    forBuild(cwd: string, onIgnored?: PendingDomainNotice) {
       try {
-        const build = refreshHttp(cwd);
+        const build = refreshHttp(cwd, onIgnored);
         const selected = select(build.loaded);
         return Object.freeze({
           ...build,

@@ -1029,3 +1029,30 @@ recovery.
 All 28 workspace checks and seven builds passed. CLI reported 33,479
 passing tests with 83 skipped. Formatting, strip-only syntax, link,
 anchor and diff checks passed.
+
+### Twelfth Home review and corrections
+
+At `56e948af0` the independent policy sitting passed 138 tests across
+six suites. The lifetime and surface reviews ran 187 and 65 checks
+respectively and reproduced two gaps on additional mounted paths.
+
+- During cancellation before retirement a second interrupt can leave
+  the chat. Reserve the hint for the exit action and the number of
+  queued messages at risk, keeping notifications on hold. During writer
+  drain the second press cannot end the session. Keep the cancellation
+  hint there.
+- Capture the restart notice at the successful global read. This also
+  covers a later project read failure. A retained chat receives the
+  notice even when a single interrupt stopped its replacement. An
+  unpublished candidate cannot display its own transcript. On disposal
+  pass current guidance to the Home channel, including a return after
+  writer drain. Retire that obligation on activation. A later refresh
+  or shutdown supersedes it.
+
+Before correction four armed-frame tests, four writer-drain checks and
+the malformed-project case failed. All 11 selected mounted cases passed
+after correction along with 366 tests in 13 related suites.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,482
+passing tests with 83 skipped. Formatting, strip-only syntax, link,
+anchor and diff checks passed.

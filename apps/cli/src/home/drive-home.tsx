@@ -1257,6 +1257,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // landed at idle, so it stays `false` and seeds the persister past its last durable sequence.
     const superseded = () =>
       new CliError('invalid_invocation', 'A newer chat selection superseded this one.');
+    // A build's transcript carries the restart notice only once that view is
+    // activated. Until then a discarded candidate owes it to the surviving UI.
+    const unpublishedRestarts = new WeakMap<HomeChatSession, () => boolean>();
+    const announceRestart = (current?: () => boolean): void => {
+      if (rendererActive && !homeInputSealed && current?.()) notifications.notify(IGNORED_DOMAINS);
+    };
     const wireHomeChatSession = async (
       built: BuiltChatSession,
       store: ChatStoreController,
@@ -1584,6 +1590,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         let teardownWork: Promise<void> | undefined;
         const teardown = (): Promise<void> => {
           if (teardownWork !== undefined) return teardownWork;
+          const restart = unpublishedRestarts.get(chat);
+          unpublishedRestarts.delete(chat);
           const id = built.sessionId;
           retiringChats.set(id, (retiringChats.get(id) ?? 0) + 1);
           teardownWork = Promise.resolve()
@@ -1593,6 +1601,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               if (count === 1) retiringChats.delete(id);
               else retiringChats.set(id, count - 1);
             });
+          announceRestart(restart);
           return teardownWork;
         };
         const homeActivityHistory = activityWithHistory(
@@ -1652,6 +1661,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 },
               }),
           onActivated: (isActive: () => boolean) => {
+            unpublishedRestarts.delete(chat);
             if (isActive() && opts.usedNext !== undefined && nextModel === opts.usedNext)
               nextModel = undefined;
             if (isActive() && persister?.hasSavedTurns === true)
@@ -1980,14 +1990,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       ) => Promise<HomeChatSession>,
     ): Promise<HomeChatSession> => {
       const prior = controller?.getSnapshot().session;
-      let latest: ReturnType<typeof startingModes.forBuild> | undefined;
-      const refresh = (cwd: string) => {
-        latest = startingModes.forBuild(cwd);
-        return latest;
-      };
+      let restart: (() => boolean) | undefined;
+      const refresh = (cwd: string) =>
+        startingModes.forBuild(cwd, (current) => {
+          restart = current;
+        });
       let pendingWork: SessionWorkOwner | undefined;
       try {
-        return await constructChat(async (host) => {
+        const candidate = await constructChat(async (host) => {
           if (signal === undefined) return factory(host, refresh);
           pendingWork = host?.work;
           const cancelPending = (): void => host?.cancel();
@@ -2002,19 +2012,20 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             signal.removeEventListener('abort', cancelPending);
           }
         });
+        if (restart) unpublishedRestarts.set(candidate, restart);
+        return candidate;
       } catch (cause) {
         // A successful refresh can narrow the live ceiling even if the builder later
         // fails. The new chat normally carries this notice, so deliver it here only
         // when that same refresh failed to produce a chat and still owns the view.
         if (
           rendererActive &&
-          !signal?.aborted &&
-          latest?.ignoredAddition &&
-          latest.current() &&
+          !homeInputSealed &&
+          restart?.() &&
           controller?.getSnapshot().session === prior
         ) {
           if (prior) prior.store.notice(IGNORED_DOMAINS);
-          else notifications.notify(IGNORED_DOMAINS, homeAnnouncements);
+          else notifications.notify(IGNORED_DOMAINS);
         }
         // Only this replacement owner's stop is benign; unrelated faults keep their original disposition.
         if (signal?.aborted && pendingWork?.isStoppedFailure(cause)) {
@@ -2306,50 +2317,58 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       sessionId: string,
     ): Promise<HomeChatSession | { readonly notice: string } | undefined> => {
       assertHomeAdmitting();
-      const requested = startingModes.forBuild(deps.global.cwd);
-      const loaded = loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
-      // What a resume that cannot start says, in one notification (54 columns): the popup closes on it (ADR-0148 §6).
-      if (loaded === undefined || loaded.session.agentSnapshot === undefined)
-        return { notice: 'This saved session is unavailable.' };
-      // Discovery scope never grants authority. Check the canonical context, not the indexed picker column.
-      if (loaded.session.context.workingDir !== fsPolicyWorkspace(fsPolicy))
-        return { notice: RESUME_ANOTHER_DIRECTORY };
-      // The restore is the `/resume` popup's second step (MVP-11 unit 6): inside the one frame the controller holds from the picker to here
-      // (`resumeFrame`), or a frame of its own when it is asked directly. Its wait and its retry question are drawn there, `Esc` cancels it.
-      const flow = resumeFlow ?? resumePopup(promptFlow, 'home');
-      const signal = flow.begin();
+      let restart: (() => boolean) | undefined;
       try {
-        const restoring = flow.at(RESUME_STEP.restore);
-        restoring.busy(RESUME_RESTORING);
-        const transcript = await prepareRestoredHistory({
-          messages: loaded.messages,
-          memory: loaded.session.agentSnapshot.memory,
-          transcriptBound: transcriptBoundFor(altScreenActive),
-          readDisplay: (sequences) => opened.store.loadUserDisplayTexts(sessionId, sequences),
-          assertAdmitting: assertHomeAdmitting,
-          retry: () => retryRestoredHistory(flow),
+        const requested = startingModes.forBuild(deps.global.cwd, (current) => {
+          restart = current;
         });
-        if (transcript === undefined) return undefined;
-        assertHomeAdmitting();
-        // The retry question's sentence belongs to it, not to the wait that follows.
-        flow.note('');
-        restoring.busy(RESUME_RESTORING);
-        if (!requested.current()) throw superseded();
-        const built = await restoreChat(sessionId, undefined, transcript, true, loaded, signal);
-        if (signal.aborted) {
-          await built.teardown();
-          return undefined;
-        }
-        assertHomeAdmitting();
-        return built;
-      } catch (cause) {
-        if (signal.aborted && cause === resumeCancelled) {
+        const loaded = loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
+        // What a resume that cannot start says, in one notification (54 columns): the popup closes on it (ADR-0148 §6).
+        if (loaded === undefined || loaded.session.agentSnapshot === undefined)
+          return { notice: 'This saved session is unavailable.' };
+        // Discovery scope never grants authority. Check the canonical context, not the indexed picker column.
+        if (loaded.session.context.workingDir !== fsPolicyWorkspace(fsPolicy))
+          return { notice: RESUME_ANOTHER_DIRECTORY };
+        // The restore is the `/resume` popup's second step (MVP-11 unit 6): inside the one frame the controller holds from the picker to here
+        // (`resumeFrame`), or a frame of its own when it is asked directly. Its wait and its retry question are drawn there, `Esc` cancels it.
+        const flow = resumeFlow ?? resumePopup(promptFlow, 'home');
+        const signal = flow.begin();
+        try {
+          const restoring = flow.at(RESUME_STEP.restore);
+          restoring.busy(RESUME_RESTORING);
+          const transcript = await prepareRestoredHistory({
+            messages: loaded.messages,
+            memory: loaded.session.agentSnapshot.memory,
+            transcriptBound: transcriptBoundFor(altScreenActive),
+            readDisplay: (sequences) => opened.store.loadUserDisplayTexts(sessionId, sequences),
+            assertAdmitting: assertHomeAdmitting,
+            retry: () => retryRestoredHistory(flow),
+          });
+          if (transcript === undefined) return undefined;
           assertHomeAdmitting();
-          return undefined;
+          // The retry question's sentence belongs to it, not to the wait that follows.
+          flow.note('');
+          restoring.busy(RESUME_RESTORING);
+          if (!requested.current()) throw superseded();
+          const built = await restoreChat(sessionId, undefined, transcript, true, loaded, signal);
+          if (signal.aborted) {
+            await built.teardown();
+            return undefined;
+          }
+          assertHomeAdmitting();
+          return built;
+        } catch (cause) {
+          if (signal.aborted && cause === resumeCancelled) {
+            assertHomeAdmitting();
+            return undefined;
+          }
+          throw cause;
+        } finally {
+          await flow.end();
         }
-        throw cause;
       } finally {
-        await flow.end();
+        // A restore starts its own generation. Only an early exit still owns this check.
+        announceRestart(restart);
       }
     };
 

@@ -672,9 +672,14 @@ describe('Home configured starting modes and frozen clear binding', () => {
     },
   );
 
-  it.each(['clear', 'switch'] as const)(
-    'keeps the prior chat usable after one interrupt during a %s',
-    async (kind) => {
+  it.each([
+    { kind: 'clear', inline: true, queued: true },
+    { kind: 'clear', inline: false, queued: false },
+    { kind: 'switch', inline: false, queued: true },
+    { kind: 'switch', inline: true, queued: false },
+  ])(
+    'keeps the prior chat usable after one interrupt during a $kind (inline $inline)',
+    async ({ kind, inline, queued }) => {
       const waiting = deferred();
       const pending = deferred();
       const pause = () => {
@@ -685,6 +690,8 @@ describe('Home configured starting modes and frozen clear binding', () => {
         owned: true,
         claimWriter: true,
         mode: 'ask',
+        inline,
+        domains: ['first.example'],
         beforeFreshReturn: (_built, n) => (n === 2 ? pause() : undefined),
         buildResumed: async (options) => {
           const built = await buildResumedChatSession(options);
@@ -695,6 +702,11 @@ describe('Home configured starting modes and frozen clear binding', () => {
       try {
         f.command('first');
         const original = await f.ready();
+        f.writeDomains('new.example');
+        if (queued) {
+          expect(queueDraft(original.store, 'Save this', [], true)).toBe(true);
+          original.store.pauseQueueForStop();
+        }
         if (kind === 'clear') f.command('/clear');
         else await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
         await waiting.promise;
@@ -703,8 +715,26 @@ describe('Home configured starting modes and frozen clear binding', () => {
         controller.handleKey('c', { ctrl: true });
         const options = kind === 'clear' ? f.freshOptions[1] : f.resumedOptions[0];
         expect(options?.mcpConnectSignal?.aborted).toBe(true);
+        expect(options?.startingMode?.ignoredAddition).toBe(true);
+        expect(controller.getSnapshot().interruptArmed).toBe(true);
+        await vi.waitFor(() => {
+          const frame = plain(
+            f.stdout.frames.findLast((line) => plain(line).trim().length > 0) ?? '',
+          );
+          expect(frame).toContain('[Ctrl+C] back to Home (again)');
+          if (queued) expect(frame).toContain('1 queued message will be discarded');
+        });
         pending.release();
         expect(await f.ready()).toBe(original);
+        expect(original.store.getSnapshot().queue.items).toHaveLength(queued ? 1 : 0);
+        expect(
+          original.store
+            .getSnapshot()
+            .state.transcript.filter(
+              (entry) => entry.role === 'notice' && entry.text.startsWith('Added HTTP domains'),
+            ),
+        ).toHaveLength(1);
+        if (queued) return;
         f.command('next');
         expect(await f.ready()).toBe(original);
         expect(f.publications).toHaveLength(1);
@@ -713,6 +743,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
         );
       } finally {
         pending.release();
+        await f.ready();
         await f.close();
       }
     },
@@ -817,6 +848,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
       const f = await fixture({
         owned,
         inline,
+        domains: ['first.example'],
         claimWriter: true,
         seedAgent: switchAgent,
         buildResumed: (options) =>
@@ -845,6 +877,9 @@ describe('Home configured starting modes and frozen clear binding', () => {
       });
       try {
         const first = await f.resume();
+        f.writeDomains('new.example');
+        if (!f.props.notifications) throw new Error('Missing Home notifications');
+        const notice = vi.spyOn(f.props.notifications, 'notify');
         if (queued) expect(queueDraft(first.store, 'Keep this', [], true)).toBe(true);
         await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
         await draining.promise;
@@ -879,6 +914,9 @@ describe('Home configured starting modes and frozen clear binding', () => {
         expect(f.publications).toHaveLength(1);
         expect(f.store.loadSession(first.sessionId)?.agentSnapshot?.model).toBe('claude-haiku-5-5');
         await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+        expect(
+          notice.mock.calls.filter(([text]) => text.startsWith('Added HTTP domains')),
+        ).toHaveLength(1);
         const restored = await f.resume();
         expect(restored.sessionId).toBe(first.sessionId);
         expect(restored.store.getSnapshot().state.model).toBe('claude-haiku-5-5');
@@ -1038,7 +1076,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
     },
   );
 
-  it.each(['clear', 'switch'])(
+  it.each(['clear', 'switch', 'project refresh'])(
     'shows one pending-domain notice after a failed %s',
     async (action) => {
       const f = await fixture({
@@ -1050,8 +1088,13 @@ describe('Home configured starting modes and frozen clear binding', () => {
         f.command('first');
         const prior = await f.ready();
         f.writeDomains('new.example');
-        if (action === 'clear') f.command('/clear');
-        else await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+        if (action === 'project refresh') {
+          mkdirSync(join(f.cwd, '.relavium'), { recursive: true });
+          writeFileSync(join(f.cwd, '.relavium', 'project.toml'), 'bad [');
+        }
+        if (action === 'switch')
+          await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+        else f.command('/clear');
         expect(await f.ready()).toBe(prior);
         expect(f.freshOptions[0]?.startingMode?.http?.domains()).toEqual([]);
         const notices = prior.store

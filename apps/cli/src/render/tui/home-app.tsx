@@ -1427,7 +1427,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             attachments={state.attachments}
             copied={copied}
             promptHeight={chatPromptHeight(flags, prompt, size)}
-            notification={state.swapHint ?? hintNotification}
+            notification={state.interruptArmed ? undefined : (state.swapHint ?? hintNotification)}
           />
           {nativeAcknowledgement && (
             <NativePromptView
@@ -1781,7 +1781,8 @@ function notificationHeld(
   // On the Home's pages the armed `Ctrl+C` wins the hint row (`[Ctrl+C] exit (again)`: the next press leaves), and a notification that would
   // hide it waits, unspent, until the armed state ends (MVP-11 unit 7, round 1: CO75).
   if (state.mode === 'home') return state.interruptArmed || landingPromptHidden(flags);
-  if (state.swapHint !== undefined) return true;
+  // The next interrupt can end this session and discard the queue. Reserve its warning.
+  if (state.interruptArmed || state.swapHint !== undefined) return true;
   // A chat that is busy (a turn, a `!` command, a submit in flight) draws its hint row (the running hint), so it does not hold the channel: a
   // refusal raised while it runs is read at once, not after the turn (SE7-1).
   return promptHidden(flags);
