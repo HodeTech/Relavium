@@ -2160,3 +2160,159 @@ after cancellation. The reviewer confirmed both corrections on reread.
   and require deliberate selection for this project. Exercise granted
   authored agents and the built-in agent, including Auto and a missing
   model connection. Keep the production profile closed pending evidence.
+
+## Unit 3b controlled implementation
+
+The project-impact reader at `14223f070` hashes the ordered current
+decision identities while it counts them. It returns neither project
+names nor paths. At `7f89c6b1e` the interactive paid route raises
+[Auto acceptance](../../../reference/cli/command-permissions.md#the-acceptance)
+to version 3. Older acceptances no longer suffice. A version number
+cannot turn on a profile.
+
+At `82314e11a`, Home, its chat and standalone chat share a masked
+account flow. Store, check and select are separate actions. Each
+replacement requires new project consent. A failed keychain delete
+leaves an explicit cleanup step. Local withdrawal can use the last
+record after interrupted publication without inferring an active key.
+The host supplies the qualified profile. No normal launch enables a
+live destination.
+
+The original built-in definition keeps its config-only exclusions.
+Only its chat registration substitutes one [typed request](web-execution.md)
+and a tier 3 effect for the workflow transport. The first-party chat
+agent gets a runtime grant. An authored agent needs the explicit tool.
+Both check the project, current billing generation, approved recipients
+and current mode. They use the same turn counter as guided search.
+Account tests use a separate management journal. Each confirmed test
+can send at most once. No card, terminal result or journal displays a key.
+
+The workspace passed 28 lint, type and test tasks plus seven builds.
+The CLI passed 33,782 tests with 83 skips. A first gate caught two
+stale pins for risk version 2. Update the acceptance cases and action
+description alongside the text. The earlier hard stops remain intact.
+
+### First keyed review at `82314e11a`
+
+The separate policy and rigor sittings both reproduced a late send
+when a synthetic synchronous keychain read took 15,050 ms. An event
+loop timer could not interrupt that wait. The popup review reproduced
+the Ctrl+C, charge explanation and cleanup errors using synthetic
+operator data. Seven new or extended checks failed before fixes.
+
+| Observation | Correction at `acf6cf478` |
+| --- | --- |
+| A synchronous wait could exceed the deadline before native admission or response completion. An access change during lookup could lose the reason for refusal. | Check the monotonic deadline across synchronous work, including admission. Keep the stopped reason through transport normalization. |
+| A newer test hid a previous unresolved charge. | Keep outstanding identities and a conservative uncertainty flag beyond the bounded set. A late completion may clear its own pending entry. It cannot replace a newer result or verify the account. |
+| Ctrl+C in the masked field reopened the account and Esc had the same result. | Return on Esc with a cleared field. Close the flow on cancellation. |
+| The data-use explanation described account-free search after selecting the API. A saved MCP Auto stop looked like a paid-search stop. | Explain the active service and charges. Name the separate MCP decision and the project off switch. |
+| A retired-value cleanup error advised removing the replacement key. | Direct each recovery to its own action. |
+| An explicitly granted authored chat could run a search while reporting it unavailable. | Supply the keyed review to fresh and resumed holders of the grant without enabling built-in MCP management. |
+
+All 105 focused checks passed after correction. The workspace passed
+all 28 tasks and seven builds, including 33,789 CLI tests with 83 skips.
+
+### Second keyed review at `acf6cf478`
+
+All three reviewers confirmed a settlement-order issue. Confirm a
+second test while the first is waiting for a response. If the first
+settles during the second lookup, its journal update used to invalidate
+the second confirmation. Bind the initial confirmation to the reviewed
+revision. During lookup check the active identity, phase, start, key
+generation and live authority. Both completion orders now have coverage.
+The independent rerun observed two simulated sends and no pending
+attempt.
+
+The reviewers also identified an interrupted replacement that still
+offered new chargeable actions on the old key. While staged, explain
+which key remains in use, keep the existing selections and limit setup
+to repair and withdrawal. Invalidate outstanding setup reviews. Do not
+promise a discard action after switching. Name HTTPS port 443 and
+explain that search charges can exceed the model budget on the private
+card as well as in setup.
+
+**Test isolation exception.** A reviewer ran the account suite during
+construction of the new staging test. The test picked up the intermediate
+working tree before the rejecting resolver was installed. It reported
+the sent/key-rejected branch, consistent with a request reaching Exa
+and an HTTP 401. The request used the fixed account-test phrase and a
+synthetic value in a temporary home. No operator key or project content
+was involved. No independent external receipt was obtained. This is
+neither a qualification test nor evidence of provider readiness.
+Remove all implicit network access from keyed transport. Require the
+host to supply an explicit capability. Give test profiles only fake
+lookup and connection functions. Wait for reviewers to finish before
+editing the tree they exercise.
+
+The controlled run at `f8958380a` passed 108 focused tests, 28
+workspace tasks and seven builds. The CLI passed 33,792 tests with
+83 skips.
+
+### Third keyed review at `f8958380a`
+
+The independent reviewers each ran the 34 isolated account and
+transport checks. They found three gaps beyond those checks.
+
+- A superseded test could disappear from the outstanding list with
+  no receipt of its own. Record the identity, send status and outcome
+  alongside the current operation in an append-only revision. The
+  later check still owns its own verification.
+- A host without a profile could conceal the earlier dated observation
+  or hide an unresolved charge after removing the key. Separate the
+  local observation from live eligibility. Allow a read-only view of
+  unresolved tests even after removal.
+- The management test did not retain the raw work owned by the host.
+  Pass the owner from the shared settings operation through setup and
+  confirmation. Hold a lookup beyond timeout and a close beyond receipt
+  with the real work scope. Each must retain ownership until settlement.
+
+Five checks failed before correction. All 112 focused tests passed
+afterward. The preliminary readiness mismatch did not reproduce in
+the actual chat. The active tool getter checks the profile again.
+At `6a9d2ab30` all 28 workspace tasks and seven builds passed,
+with 33,796 CLI tests and 83 skips.
+
+### Fourth keyed review at `6a9d2ab30`
+
+Both independent reviewers passed the 38 isolated checks. They found
+a separate management path that needed the enclosing host eligibility
+check already applied to chat. The private test now checks the current
+host and keyed profile through native admission. Local removal remains
+available. Reject a setup view whose account generation changed between
+the local observation and obtaining the live binding. Never show the
+old verification next to a new chargeable action. Preserve a prior-key
+receipt when a rotation stopped a test before send.
+
+All three new checks failed before correction. All 115 focused checks
+passed at `0002ed128`, followed by 28 workspace tasks and seven builds.
+The CLI passed 33,799 tests with 83 skips.
+
+### Fifth and sixth keyed reviews
+
+At `0002ed128`, both cumulative sittings passed all 41 account and
+transport checks with no blocker, high, medium or regression. The
+rigor reviewer found two low usability issues. Plan showed the advice
+to switch to Ask without an action for authored chats. Tie that action
+to the mode port independently of MCP refresh. Pending cleanup hid
+the date of a successful check of the new key. Show both observations
+in the account, test and selection views. Three new checks reproduced
+the findings before correction. All 118 focused checks passed after
+the change at `581d66858`. The workspace passed 28 tasks and seven
+builds, including 33,802 CLI tests with 83 skips.
+
+At `581d66858` two new reviewers independently passed 98 isolated
+tests each and verified both fixes. Neither found a blocker, high,
+medium or regression. Both identified the same low display issue when
+reopening a staged replacement locally without an eligible host.
+The previous check date and warning about existing project spending
+were hidden. Reproduce it both without a profile and with an inactive
+host. Retain the saved generation for display only. Keep the local-only
+status and restrict the actions to discard and removal.
+
+The new regression failed on the missing date before the correction.
+At `b9cbf4b5a`, 119 focused checks, 28 workspace tasks and seven builds
+passed, with 33,803 CLI tests and 83 skips. Both reviewers reran the
+regression on that revision. Both confirmed the date, warning,
+local-only status and two repair actions with no additional send.
+This closes the two cumulative reviews of the controlled path.
+Live service, OS and normal-entry qualification remain separate.
