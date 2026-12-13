@@ -186,6 +186,30 @@ describe.skipIf(process.platform === 'win32')(
       store.answerApproval({ outcome: 'reject' });
       await answer;
     });
+    it('limits complete network IDs to 64 in attachment, Auto and existing grants without truncation', () => {
+      const selected = target();
+      const prefix = 'mcp_team_';
+      const name = 'find_' + 'a'.repeat(64 - prefix.length - 5);
+      const listing = {
+        ...discovery,
+        tools: [name, name + 'a'].map((name) => ({ name, inputSchema: { type: 'object' } })),
+      };
+      const allowed = prefix + name;
+      const review = networkReviewTools(selected, listing);
+      expect(review.omitted).toBe(1);
+      expect(review.tools.map((t) => t.id)).toEqual([allowed]);
+      const revision = approveMcpAttachment(
+        selected,
+        listing,
+        [allowed, allowed + 'a'],
+        undefined,
+        accept,
+      );
+      expect(permittedNetworkTools(selected, revision)).toEqual([allowed]);
+      expect(prepareNetworkAuto(selected, revision, recipients, { isTTY: true }).offered).toEqual([
+        allowed,
+      ]);
+    });
     const grant = () => {
       const selected = target();
       const version = approveMcpAttachment(

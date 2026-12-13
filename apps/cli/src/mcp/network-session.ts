@@ -51,7 +51,7 @@ export function createNetworkSession(
     for (const [controller, id] of reviews)
       if (server === undefined || server === id) controller.abort();
   };
-  const failed = new Set<string>();
+  const failed = new Map<string, { readonly incompatible?: number }>();
   const checkClients = new Set<() => void>();
   const pending = new WeakMap<
     Review,

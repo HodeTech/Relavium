@@ -12,6 +12,7 @@ import {
   type NetworkAttachmentTarget,
 } from './attachment-target.js';
 import {
+  compatibleNetworkId,
   networkAutoForSubject,
   prepareNetworkAuto,
   withdrawNetworkAuto,
@@ -71,6 +72,7 @@ export function networkReviewTools(target: NetworkAttachmentTarget, live: McpDis
   }
   const tools = proofs.filter(
     (tool) =>
+      compatibleNetworkId(tool.id) &&
       unique.get(tool.id) === 1 &&
       summaries.has(tool.id) &&
       (!guided ||
@@ -95,6 +97,7 @@ export function networkScopeLines(target: NetworkAttachmentTarget) {
           'Only for project Search. Exa receives each public phrase twice, as query and objective. Five results requested.',
         ]
       : []),
+    'Tool IDs over 64 characters including the server name are unavailable in chat.',
     'Tools can send data or change remote state.',
     target.network.purpose === 'tools'
       ? 'The server may charge for calls, including queued Auto calls. Model budgets do not cap those charges.'

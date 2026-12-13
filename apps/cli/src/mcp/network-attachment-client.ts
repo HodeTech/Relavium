@@ -16,6 +16,7 @@ import {
 import { mcpDiscoveryInvalidation, mcpDiscoveryKey } from './discovery-cache.js';
 import { readMcpNetworkTarget, mcpNetworkAuthorization } from './network-custody.js';
 import {
+  compatibleNetworkId,
   effectiveNetworkAttachment,
   networkAutoPermission,
   permittedNetworkTools,
@@ -41,6 +42,10 @@ export async function openNetworkAttachment(
   const approval = effectiveNetworkAttachment(target);
   if (approval?.token !== revision) return undefined;
   const { id, network } = target;
+  if (!approval.payload.tools.some((tool) => compatibleNetworkId(tool.id))) {
+    session.failed.set(id, { incompatible: approval.payload.tools.length });
+    return undefined;
+  }
   const { bindingVersion, endpoint } = network;
   const home = resolveHomeDir(context);
   const refuse = () => new McpNoConnectionError(id);
@@ -86,7 +91,7 @@ export async function openNetworkAttachment(
   delete options.onFailure;
   delete options.authorizeBearer;
   delete options.networkRegistrationHome;
-  session.failed.add(id);
+  session.failed.set(id, {});
   const live = await connectAgentMcp([{ ref: name }], {
     ...options,
     captureDiscovery: true,
@@ -137,7 +142,9 @@ export async function openNetworkAttachment(
         if (live.readDiscovery?.(id) !== snapshot) throw refuse();
       });
     let discovery = first;
-    let ids = reconcile(first);
+    const initial = reconcile(first);
+    let ids = new Set([...initial].filter(compatibleNetworkId));
+    const incompatible = initial.size - ids.size;
     const hidden = new Set<string>();
     let observed: ReadonlySet<string> | undefined;
     let closing: Promise<void> | undefined;
@@ -232,6 +239,7 @@ export async function openNetworkAttachment(
       target,
       available: () => (selection && !session.searchAvailable() ? hidden : available()),
       observedTools,
+      ...(incompatible ? { incompatible } : {}),
       refresh,
       retire,
       wrap,

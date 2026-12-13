@@ -35,6 +35,7 @@ import { openNetworkAttachment } from './network-attachment-client.js';
 
 export interface AttachedServer {
   readonly target: AttachmentTarget;
+  readonly incompatible?: number;
   readonly retire?: () => void;
   readonly wrap?: (tool: McpClient['toolDefs'][number]) => McpClient['toolDefs'][number];
   readonly client: McpClient;
@@ -46,6 +47,7 @@ export interface AttachedServer {
 export interface McpAttachmentObservation {
   readonly server: string;
   readonly failed?: true;
+  readonly incompatible?: number;
   readonly tools?: number;
 }
 
@@ -294,8 +296,9 @@ export async function connectAttachedMcp(
     await close(options.onCloseError);
     throw error;
   }
-  const failures = [...(network?.failed ?? [])].map((server) => ({
+  const failures = [...(network?.failed ?? [])].map(([server, reason]) => ({
     server,
+    ...reason,
     failed: true as const,
   }));
   if (clients.size === 0 && !failures.length) return undefined;
@@ -361,11 +364,15 @@ export async function connectAttachedMcp(
       ),
     attachmentObservations: () => [
       ...failures,
-      ...connected.map(({ target, observedTools }) => {
+      ...connected.map(({ target, observedTools, incompatible }) => {
         const ids = observedTools();
-        return ids === undefined
-          ? { server: target.id }
-          : { server: target.id, tools: [...ids].filter((id) => !collisions.has(id)).length };
+        return {
+          server: target.id,
+          ...(incompatible ? { incompatible } : {}),
+          ...(ids === undefined
+            ? {}
+            : { tools: [...ids].filter((id) => !collisions.has(id)).length }),
+        };
       }),
     ],
     async refreshToolDiscovery(signal) {

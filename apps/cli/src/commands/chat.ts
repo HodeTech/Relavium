@@ -2580,7 +2580,10 @@ export function createChatModeControl(
     interactive || unattendedAuto ? built.startingMode : undefined,
   );
   // A configured `auto` start without the operator's current acceptance began in `ask` (ADR-0174 §3): one notice says why, never a refusal.
-  if (interactive && built.mcpAttachmentObservations?.().some((row) => row.failed))
+  if (
+    interactive &&
+    built.mcpAttachmentObservations?.().some((row) => row.failed || row.incompatible)
+  )
     store.notice(
       'Some MCP tools are unavailable. Check /doctor and review /mcp before reconnecting.',
     );

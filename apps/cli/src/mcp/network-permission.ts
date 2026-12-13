@@ -18,6 +18,13 @@ import {
 import type { McpRegistrationContext } from './registrations.js';
 import { mcpToolRetirements } from './tool-retirement.js';
 
+/** Network attachments can follow a chat across provider changes and
+ * fallback routes. Keep the complete ASCII name inside the common tool
+ * limit, including its server namespace. Truncation would alias tools. */
+export function compatibleNetworkId(id: string): boolean {
+  return id.length <= 64;
+}
+
 export function networkAttachment(target: NetworkAttachmentTarget) {
   if (!currentMcpAttachmentTarget(target)) return undefined;
   const { context, name, scope, subject, registrationRevision, proof } = target;
@@ -86,7 +93,9 @@ export function prepareNetworkAuto(
     if (tty.isTTY !== true || !recipientPlan.current() || !row || row.token !== revision)
       return permissionConflict();
     const retired = new Set(mcpToolRetirements(context, row).read());
-    return row.payload.tools.filter((tool) => !retired.has(tool.id));
+    return row.payload.tools.filter(
+      (tool) => compatibleNetworkId(tool.id) && !retired.has(tool.id),
+    );
   };
   const offered = Object.freeze(tools().map((tool) => tool.id));
   return Object.freeze({
@@ -162,5 +171,5 @@ export function permittedNetworkTools(
   const retired = new Set(mcpToolRetirements(target.context, row).read());
   return row.payload.tools
     .map((tool) => tool.id)
-    .filter((id) => !retired.has(id) && (!subset || subset.has(id)));
+    .filter((id) => compatibleNetworkId(id) && !retired.has(id) && (!subset || subset.has(id)));
 }

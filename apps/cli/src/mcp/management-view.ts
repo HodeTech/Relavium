@@ -5,7 +5,7 @@ import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
 import { autoSubject } from './attachment-records.js';
 import { inspectPermission } from './anchored-permission.js';
-import type { networkAutoForSubject } from './network-permission.js';
+import { compatibleNetworkId, type networkAutoForSubject } from './network-permission.js';
 import type { NetworkReviewAccess } from './network-review.js';
 import {
   guidedServiceConflict,
@@ -201,7 +201,12 @@ export async function readMcpManagementView(
             purpose && matchesProof && retired && !repairOnly
               ? decision.payload.tools
                   .map((tool) => tool.id)
-                  .filter((id) => !retired.includes(id) && !containsCredentialText(id))
+                  .filter(
+                    (id) =>
+                      compatibleNetworkId(id) &&
+                      !retired.includes(id) &&
+                      !containsCredentialText(id),
+                  )
               : [];
           const auto =
             purpose && !repairOnly
@@ -228,7 +233,12 @@ export async function readMcpManagementView(
             retiredToolIds: repairOnly
               ? []
               : (retired ?? []).filter((id) => !containsCredentialText(id)),
-            state: matchesProof && retired?.length === 0 ? 'approved' : 'review_required',
+            state:
+              matchesProof &&
+              retired?.length === 0 &&
+              (!purpose || activeToolIds.length === decision.payload.tools.length)
+                ? 'approved'
+                : 'review_required',
           };
         }),
       );
