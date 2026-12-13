@@ -403,14 +403,20 @@ function guided(
           async discover(signal: AbortSignal) {
             const [tool] = await review.discover(signal);
             if (!tool) return permissionConflict();
+            const summary = review.summary(tool);
+            if (!summary) return permissionConflict();
+            const omitted = review.omitted() + ' unavailable or outside scope.';
             return {
+              listing: { summary, omitted },
               lines: [
                 ...lines,
                 ...review.destinationLines,
                 ...review.replacementLines,
                 'Limited free access. Five results requested. Eligible chats may connect at startup or refresh.',
                 'Auto requires a separate decision.',
-                'Only ' + GUIDED_SEARCH_TOOL + ' · ' + tool,
+                'Only ' + summary,
+                'Tool ID · ' + tool,
+                omitted,
                 'Check tools again now. No search sent. Other server tools remain excluded.',
               ],
               async publish(signal: AbortSignal, onAttached?: () => void) {
@@ -438,6 +444,7 @@ interface Review<Result> {
   publish(): Result;
 }
 export interface UseSearchReview {
+  readonly listing?: { readonly summary: string; readonly omitted: string };
   readonly lines: readonly string[];
   publish(signal: AbortSignal, onAttached?: () => void): Promise<string> | string;
 }

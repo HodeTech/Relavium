@@ -36,7 +36,22 @@ import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 const name = 'exa-search';
 const live: McpDiscovery = {
   identity: { protocolVersion: '2025-11-25', peerVersion: 'offline', toolListRevision: 0 },
-  tools: ['web_search_exa', 'other'].map((name) => ({ name, inputSchema: { type: 'object' } })),
+  tools: [
+    {
+      name: 'web_search_exa',
+      description: 'untrusted server copy',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          objective: { type: 'string' },
+          numResults: { type: 'number' },
+        },
+        required: ['query', 'objective'],
+      },
+    },
+    { name: 'other', inputSchema: { type: 'object' } },
+  ],
 };
 const accept = () => {};
 const policy = {
@@ -168,8 +183,14 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         expect(readMcpRegistrations(context)).toHaveLength(1);
         ui.confirm();
         await ui.until('Use in this project');
-        for (const renderer of ['alt', 'inline'] as const)
-          expect(ui.screen(renderer)).toContain('Space');
+        for (const renderer of ['alt', 'inline'] as const) {
+          const screen = ui.screen(renderer);
+          expect(screen).toContain('Space');
+          expect(screen).toContain('web_search_exa');
+          expect(screen).toContain('3 input fields, 2 required');
+          expect(screen).toContain('1 unavailable or outside scope');
+          expect(screen).not.toContain('untrusted server copy');
+        }
         expect(connect).toHaveBeenCalledTimes(1);
         expect(ui.rows().all[0]).toContain('[ ]');
         ui.choose('review');
@@ -179,6 +200,10 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         expect(ui.rows().all[0]).toContain('[x]');
         ui.choose('review');
         await ui.until('Review Search');
+        const report = JSON.stringify(ui.step().state.content);
+        expect(report).toContain('3 input fields, 2 required');
+        expect(report).toContain('1 unavailable or outside scope');
+        expect(report).not.toContain('untrusted server copy');
         expect(JSON.stringify(ui.step().state.content)).toContain('Approved\\\\u0020model');
         expect(projectSearch(context).state).toBe('off');
         ui.confirm();

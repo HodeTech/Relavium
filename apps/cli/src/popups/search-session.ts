@@ -236,11 +236,14 @@ export function openSearchSession(
   const tool = (ctx: PopupContext, step: number) => {
     if (ctx.stepIndex() !== step) ctx.setContent(step, { kind: 'loading', what: 'Choosing tool' });
     const auto = step === AUTO;
+    const listing = auto ? undefined : use?.listing;
     const rows = [
       {
         id: 'tool',
-        label: (checked ? '[x] ' : '[ ] ') + (auto ? 'Use in Auto' : 'Search the web'),
-        detail: 'web_search_exa',
+        label:
+          (checked ? '[x] ' : '[ ] ') +
+          (auto ? 'Use in Auto' : listing ? 'Search' : 'Search the web'),
+        detail: listing?.summary ?? 'web_search_exa',
         controls: [choose],
         enterVerb: 'select',
       },
@@ -257,7 +260,7 @@ export function openSearchSession(
         kind: 'list',
         lead: auto
           ? 'Selected · Auto can run on queued turns'
-          : 'Exa MCP · No account · Other tools stay off',
+          : 'Exa MCP · No account · ' + (listing?.omitted ?? 'Other tools stay off'),
         rows,
       },
       [],
