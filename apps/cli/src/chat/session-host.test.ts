@@ -6216,7 +6216,8 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     'ungranted-resume',
     'unknown',
   ] as const)('respects the reviewed billing boundary in %s', async (action) => {
-    const { nodeEgressDeps } = await import('@relavium/db');
+    const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
+    const egress = offlineWebEgress();
     const { preparePermissionState } = await import('../engine/tool-host/fs-native-metadata.js');
     const { prepareAutoRisksAccepted } = await import('../config/write.js');
     const { projectSearch, prepareSearchChoice } = await import('../web/project-search.js');
@@ -6230,6 +6231,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     const profile = {
       current: () => true,
       noninteractive: () => action !== 'interactive-only',
+      egress,
       keychain: () => ({
         get: (id: string) => keys.get(id) ?? null,
         set: (id: string, value: string) => {
@@ -6285,8 +6287,8 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     const accept = () => {};
     const save = (value: string) => searchAccount(home, profile).change('save', accept, value);
     try {
-      vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['93.184.216.34']);
-      const send = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() => {
+      egress.resolveHost.mockResolvedValue(['93.184.216.34']);
+      const send = egress.openConnection.mockImplementation(() => {
         if (action === 'drift') current = false;
         if (action === 'unknown')
           return Promise.reject(new Error('Offline connection interrupted'));
@@ -6448,6 +6450,10 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
           expect(JSON.stringify(card.review?.document?.fields)).toContain(query);
           expect(JSON.stringify(card.review?.document?.fields)).toContain(
             'POST https://api.exa.ai/search',
+          );
+          expect(JSON.stringify(card.review?.document?.fields)).toContain('HTTPS port 443');
+          expect(JSON.stringify(card.review?.document?.fields)).toContain(
+            'Model budgets do not cap search charges',
           );
           expect(JSON.stringify(card.approval)).not.toContain(query);
           expect(send).not.toHaveBeenCalled();

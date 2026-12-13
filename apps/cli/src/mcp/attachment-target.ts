@@ -287,7 +287,6 @@ export interface NetworkAttachmentTarget extends Omit<McpAttachmentTarget, 'spaw
     readonly bindingVersion?: string;
     readonly continuationPath?: string;
     readonly guidedSchema?: string;
-    readonly keyed?: import('../web/keyed-account.js').KeyedProfile;
   };
 }
 

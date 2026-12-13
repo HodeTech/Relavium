@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { offlineWebEgress } from './offline-egress.test-support.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { withMcpOperatorClaim } from '../config/write.js';
 import { projectSearch, prepareSearchChoice, selectedSearchCurrent } from './project-search.js';
@@ -48,6 +49,7 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
     keys = new Map();
     locked = cleanup = incomplete = false;
     profile = {
+      egress: offlineWebEgress(),
       current: () => true,
       noninteractive: () => true,
       keychain: vi.fn((service: string) => {
@@ -71,6 +73,15 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
     };
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
+  it('requires an explicit transport, including for an otherwise current profile', () => {
+    const local = { ...profile, egress: undefined };
+    expect(() => searchAccount(home, local).change('save', accept, first)).toThrow();
+    expect(keys.size).toBe(0);
+    view().change('save', accept, first);
+    expect(keyedBinding(home, local)).toBeUndefined();
+    searchAccount(home, local).change('remove', accept);
+    expect(view().state).toBe('empty');
+  });
   it('keeps keys out of settings and the journal and fences old selections on rotation', () => {
     expect(view()).toMatchObject({ state: 'empty', affected: 0 });
     view().change('save', accept, first);
@@ -122,6 +133,42 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
       expect(earlier.current()).toBe(action === 'discard');
     },
   );
+  it('keeps the previous key identifiable but blocks new tests and selections while staging', async () => {
+    const { readGuidedSetup } = await import('./guided-setup.js');
+    view().change('save', accept, first);
+    const { project } = select('one');
+    const secondProject = { home, cwd: join(home, 'other') };
+    mkdirSync(secondProject.cwd);
+    const settings = (target: typeof project) =>
+      readGuidedSetup(
+        target,
+        { assertAdmitting: accept },
+        {
+          profiles: { current: () => true, enabled: () => false, keyed: profile },
+          tty: { isTTY: true },
+          recipients: () => recipients,
+          chat: () => ({ mode: 'auto', toolModel: true, inRegistry: true, autoAccepted: true }),
+        },
+      ).keyed;
+    const prior = settings(secondProject);
+    const use = prior?.actions.find((action) => action.id === 'use');
+    const test = prior?.actions.find((action) => action.id === 'test');
+    if (!use || !test) throw new Error('Expected setup choices.');
+    incomplete = true;
+    expect(() => view().change('save', accept, second)).toThrow();
+    const signal = new AbortController().signal;
+    for (const action of [test, use])
+      await expect(Promise.resolve().then(() => action.run('home', signal))).rejects.toThrow();
+    expect(profile.egress?.resolveHost).not.toHaveBeenCalled();
+    expect(profile.egress?.openConnection).not.toHaveBeenCalled();
+    for (const target of [project, secondProject]) {
+      const ui = settings(target);
+      expect(ui?.actions.map((a) => a.id)).toEqual(['finish', 'discard', 'remove']);
+      expect(ui?.status).toContain('Previous key');
+      expect(ui?.lines.join(' ')).toContain('can still use credits');
+    }
+    expect(resolve(key().version)).toBe(first);
+  });
   it('never activates a staged value that failed its custody check', () => {
     incomplete = true;
     expect(() => view().change('save', accept, first)).toThrowError(
@@ -180,6 +227,7 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
   });
   it('explains how to finish cleanup without removing the new key', async () => {
     const { accountFailure } = await import('./keyed-setup.js');
+    expect(accountFailure(new SearchAccountError('incomplete'), 'save')).not.toContain('discard');
     const error = new SearchAccountError('cleanup');
     for (const action of ['save', 'finish', 'cleanup'] as const) {
       expect(accountFailure(error, action)).toContain('Retry cleanup');

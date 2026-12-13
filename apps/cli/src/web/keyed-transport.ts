@@ -1,6 +1,5 @@
 import {
   connectValidated,
-  nodeEgressDeps,
   readBounded,
   withEgressTimeout,
   SafeEgressError,
@@ -130,6 +129,8 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
     if (!binding.current()) throw new SearchAccountError('changed');
   };
   try {
+    const egress = profile.egress;
+    if (!egress) return result('unavailable');
     const admitted = prepareKeyedQuery({ query: query.query, maxResults: query.numResults });
     const body = JSON.stringify(query);
     if (!admitted || JSON.stringify(admitted) !== body) return result('invalid');
@@ -154,7 +155,7 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
             body,
           },
           {
-            resolveHost: nodeEgressDeps.resolveHost,
+            resolveHost: (host) => egress.resolveHost(host),
             openConnection: (hop, abort, lifetime) =>
               withMcpOperatorClaim(home, (verify) => {
                 const ready = () => {
@@ -195,7 +196,7 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
                 timely();
                 abort.throwIfAborted();
                 sent = true;
-                return nodeEgressDeps.openConnection(
+                return egress.openConnection(
                   { ...hop, headers: { ...hop.headers, 'x-api-key': key } },
                   abort,
                   lifetime,

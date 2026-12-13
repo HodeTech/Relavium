@@ -24,6 +24,7 @@ import {
 import { readMcpManagementView } from '../mcp/management-view.js';
 import { networkAutoPermission } from '../mcp/network-permission.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
+import { offlineWebEgress } from '../web/offline-egress.test-support.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import * as setup from '../web/guided-setup.js';
@@ -224,6 +225,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       const profile = {
         current: () => true,
         noninteractive: () => true,
+        egress: offlineWebEgress(),
         keychain: () => ({
           get: (id: string) => keys.get(id) ?? null,
           set: (id: string, value: string) => {
@@ -963,6 +965,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     const profile = {
       current: () => true,
       noninteractive: () => true,
+      egress: offlineWebEgress(),
       keychain: () => ({
         get: (id: string) => keys.get(id) ?? null,
         set: (id: string, value: string) => {

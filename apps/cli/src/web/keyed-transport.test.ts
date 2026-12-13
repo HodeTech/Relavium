@@ -1,7 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { nodeEgressDeps, type HopResponse } from '@relavium/db';
+import type { HopResponse } from '@relavium/db';
+import { offlineWebEgress } from './offline-egress.test-support.js';
 import { describe, it, vi, beforeEach, afterEach, expect } from 'vitest';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { searchAccount, keyedBinding } from './keyed-account.js';
@@ -35,7 +36,9 @@ describe.skipIf(process.platform === 'win32')(
   () => {
     let home: string;
     const keys = new Map<string, string>();
+    const egress = offlineWebEgress();
     const profile = {
+      egress,
       current: () => true,
       noninteractive: () => true,
       keychain: () => ({
@@ -72,10 +75,8 @@ describe.skipIf(process.platform === 'win32')(
       home = mkdtempSync(join(tmpdir(), 'relavium-account-attempt-'));
       keys.clear();
       searchAccount(home, profile).change('save', accept, secret);
-      vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['93.184.216.34']);
-      vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
-        Promise.reject(new Error('unexpected request')),
-      );
+      egress.resolveHost.mockReset().mockResolvedValue(['93.184.216.34']);
+      egress.openConnection.mockReset().mockRejectedValue(new Error('Unexpected send'));
     });
     afterEach(() => {
       vi.useRealTimers();
@@ -93,7 +94,7 @@ describe.skipIf(process.platform === 'win32')(
         });
         if (path === 'chat') expect(await request()).toEqual({ state: 'timeout', sent: false });
         else expect(await test()(new AbortController().signal)).toBe('Timed out. Search not sent.');
-        expect(nodeEgressDeps.openConnection).not.toHaveBeenCalled();
+        expect(egress.openConnection).not.toHaveBeenCalled();
       },
     );
     it('includes synchronous response completion in the deadline', async () => {
@@ -101,7 +102,7 @@ describe.skipIf(process.platform === 'win32')(
       const dispose = vi.fn(() => {
         vi.advanceTimersByTime(15000);
       });
-      vi.mocked(nodeEgressDeps.openConnection).mockResolvedValue(
+      vi.mocked(egress.openConnection).mockResolvedValue(
         reply(200, JSON.stringify(payload), dispose),
       );
       expect(await request()).toEqual({ state: 'timeout', sent: true });
@@ -109,7 +110,7 @@ describe.skipIf(process.platform === 'win32')(
     });
     it('sends the exact UTF-8 POST only once without following hits', async () => {
       const mock = vi
-        .mocked(nodeEgressDeps.openConnection)
+        .mocked(egress.openConnection)
         .mockResolvedValue(reply(200, JSON.stringify(payload)));
       const result = await request();
       expect(result).toMatchObject({
@@ -149,7 +150,7 @@ describe.skipIf(process.platform === 'win32')(
       'maps status %i without returning a body or following the route',
       async (status, state) => {
         const dispose = vi.fn();
-        const mock = vi.mocked(nodeEgressDeps.openConnection).mockResolvedValue({
+        const mock = vi.mocked(egress.openConnection).mockResolvedValue({
           ...reply(status, secret, dispose),
           location: 'https://other.example/',
         });
@@ -172,22 +173,22 @@ describe.skipIf(process.platform === 'win32')(
       ['oversize', 'x'.repeat(1048577), 'oversize'],
     ] as const)('distinguishes %s', async (_name, body, state) => {
       const dispose = vi.fn();
-      vi.mocked(nodeEgressDeps.openConnection).mockResolvedValue(reply(200, body, dispose));
+      vi.mocked(egress.openConnection).mockResolvedValue(reply(200, body, dispose));
       expect(await request()).toMatchObject({ state, sent: true });
       expect(dispose).toHaveBeenCalledOnce();
     });
     it('blocks a rotation during lookup', async () => {
-      vi.mocked(nodeEgressDeps.resolveHost).mockImplementationOnce(() => {
+      vi.mocked(egress.resolveHost).mockImplementationOnce(() => {
         searchAccount(home, profile).change('save', accept, 'new-example');
         return Promise.resolve(['93.184.216.34']);
       });
       expect(await request()).toEqual({ state: 'changed', sent: false });
-      expect(nodeEgressDeps.openConnection).not.toHaveBeenCalled();
+      expect(egress.openConnection).not.toHaveBeenCalled();
     });
     it('journals before admission and never reuses a confirmation', async () => {
       const run = test();
       const signal = new AbortController().signal;
-      const mock = vi.mocked(nodeEgressDeps.openConnection).mockImplementationOnce(() => {
+      const mock = vi.mocked(egress.openConnection).mockImplementationOnce(() => {
         expect(searchTestStatus(home, active()).pending).toBe(true);
         return Promise.resolve(reply(200, JSON.stringify(payload)));
       });
@@ -210,7 +211,7 @@ describe.skipIf(process.platform === 'win32')(
     });
     it('keeps the last dated check when a cancelled response arrives late', async () => {
       const mock = vi
-        .mocked(nodeEgressDeps.openConnection)
+        .mocked(egress.openConnection)
         .mockResolvedValueOnce(reply(200, '{"results":[]}'));
       await test()(new AbortController().signal);
       const prior = searchTestStatus(home, active()).checked;
@@ -229,13 +230,48 @@ describe.skipIf(process.platform === 'win32')(
       searchAccount(home, profile).change('save', accept, 'new-example');
       expect(searchTestStatus(home, active()).checked).toBeUndefined();
     });
+    it('can settle an older attempt during DNS without disarming the current test', async () => {
+      const signal = new AbortController().signal;
+      let respond: (value: HopResponse) => void = () => {
+        throw new Error('No first send');
+      };
+      let lookup: (hosts: readonly string[]) => void = () => {
+        throw new Error('No second lookup');
+      };
+      const mock = vi
+        .mocked(egress.openConnection)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              respond = resolve;
+            }),
+        )
+        .mockResolvedValueOnce(reply(200, '{"results":[]}'));
+      const first = test()(signal);
+      await vi.waitFor(() => expect(mock).toHaveBeenCalledOnce());
+      const resolve = vi.mocked(egress.resolveHost).mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            lookup = done;
+          }),
+      );
+      const second = test()(signal);
+      await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
+      respond(reply(402, ''));
+      expect(await first).toBeUndefined();
+      expect(searchTestStatus(home, active()).pending).toBe(true);
+      lookup(['93.184.216.34']);
+      expect(await second).toContain('no matches');
+      expect(mock).toHaveBeenCalledTimes(2);
+      expect(searchTestStatus(home, active()).pending).toBe(false);
+    });
     it('does not overwrite a newer result or retry a superseded attempt', async () => {
       const signal = new AbortController().signal;
       let respond: (response: HopResponse) => void = () => {
         throw new Error('no send');
       };
       const mock = vi
-        .mocked(nodeEgressDeps.openConnection)
+        .mocked(egress.openConnection)
         .mockImplementationOnce(
           () =>
             new Promise((resolve) => {

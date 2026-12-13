@@ -38,9 +38,9 @@ export interface KeyedSetup {
 }
 
 export const searchAccountTerms = [
-  'Exa API · POST ' + EXA_SEARCH_ENDPOINT,
+  'Exa API · POST ' + EXA_SEARCH_ENDPOINT + ' · HTTPS port 443',
   'Exa receives your search key, exact public query and result count. Search type auto, highlights only. No location or device ID added.',
-  'Your Exa account may be charged separately from model costs. The model budget does not cap search charges.',
+  'Your Exa account may be charged separately from model costs. The model budget does not cap search charges, including queued Auto turns.',
 ];
 const actionNames = {
   save: 'Save key',
@@ -56,7 +56,7 @@ export function accountFailure(error: unknown, action: Action['id']) {
       case 'locked':
         return 'Check the OS keychain and reload Search.';
       case 'incomplete':
-        return 'Key change incomplete. Reload to finish or discard.';
+        return 'Key change incomplete. Reopen Search for recovery options.';
       case 'cleanup':
         if (action === 'remove') return 'Removal incomplete. Choose Remove key again.';
         if (action === 'discard') return 'Discard incomplete. Choose Discard pending key again.';
@@ -113,7 +113,11 @@ export function readKeyedSetup(
   scopeLines: string[],
   assertProject: () => void,
 ): KeyedSetup | undefined {
-  const profile = access?.profiles.keyed ?? { current: () => false, noninteractive: () => false };
+  const profile = access?.profiles.keyed ?? {
+    egress: undefined,
+    current: () => false,
+    noninteractive: () => false,
+  };
   const home = resolveHomeDir(context);
   const actions: Action[] = [];
   try {
@@ -121,7 +125,7 @@ export function readKeyedSetup(
     if (!access?.profiles.keyed && account.state === 'empty') return undefined;
     const eligible = () => {
       try {
-        return profile.current() && access?.tty.isTTY === true;
+        return !!profile.egress && profile.current() && access?.tty.isTTY === true;
       } catch {
         return false;
       }
@@ -180,7 +184,11 @@ export function readKeyedSetup(
         },
       });
     }
-    const source = eligible() ? keyedBinding(home, profile) : undefined;
+    const staged = account.state === 'staged';
+    const source = eligible()
+      ? keyedBinding(home, profile, staged ? 'existing' : 'setup')
+      : undefined;
+    const previous = staged && !!source;
     const test = searchTestStatus(home, source);
     const checked =
       test.checked !== undefined
@@ -204,6 +212,11 @@ export function readKeyedSetup(
       ...scopeLines,
       ...searchAccountTerms,
       state,
+      ...(previous
+        ? [
+            'Projects with existing approvals can still use credits on the previous key. Finish or discard the change before testing or selecting a key.',
+          ]
+        : []),
       ...(test.summary ? [test.summary] : []),
       count,
     ];
@@ -237,26 +250,28 @@ export function readKeyedSetup(
           : saved
             ? 'Saved · inactive'
             : 'Uses credits';
-    const status = !eligible()
-      ? 'Unavailable · Local key management only'
-      : !source
-        ? state
-        : !recipients
-          ? 'Check /models · Review recipients'
-          : !selected
-            ? state
-            : readiness === 'plan'
-              ? 'Plan · Switch to Ask to search'
-              : readiness === 'auto-blocked'
-                ? 'Off in Auto · Check /mode and keychain access'
-                : readiness === 'ready'
-                  ? chat?.mode === 'auto'
-                    ? 'Ready in Auto · Uses credits'
-                    : 'Search ready · Uses credits'
-                  : readiness
-                    ? 'Selected · Check tools and model'
-                    : 'Selected · Check at chat start';
-    if (source) {
+    const status = previous
+      ? 'Previous key active · Finish or discard change'
+      : !eligible()
+        ? 'Unavailable · Local key management only'
+        : !source
+          ? state
+          : !recipients
+            ? 'Check /models · Review recipients'
+            : !selected
+              ? state
+              : readiness === 'plan'
+                ? 'Plan · Switch to Ask to search'
+                : readiness === 'auto-blocked'
+                  ? 'Off in Auto · Check /mode and keychain access'
+                  : readiness === 'ready'
+                    ? chat?.mode === 'auto'
+                      ? 'Ready in Auto · Uses credits'
+                      : 'Search ready · Uses credits'
+                    : readiness
+                      ? 'Selected · Check tools and model'
+                      : 'Selected · Check at chat start';
+    if (source && !staged) {
       actions.unshift({
         id: 'test',
         label: 'Test key · may use credits',

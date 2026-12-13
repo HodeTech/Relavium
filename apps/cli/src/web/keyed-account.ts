@@ -16,6 +16,8 @@ import { apiSearchProof, type KeyedSearchBinding } from './project-search.js';
 /** An injected host profile. Neither a project file nor a provider option
  * can enable a destination or determine where the key comes from. */
 export interface KeyedProfile {
+  /** Explicit host capability. Local maintenance never needs a transport. */
+  readonly egress: import('@relavium/db').EgressDeps | undefined;
   readonly current: () => boolean;
   readonly noninteractive: () => boolean;
   readonly keychain?: (service: string) => KeychainStore;
@@ -86,18 +88,28 @@ function usable(value: Slot | undefined): value is Slot & { active: string } {
 }
 
 /** Metadata only, including the opaque reference. Recheck after every await. */
-export function keyedBinding(home: string, profile: KeyedProfile): KeyedSearchBinding | undefined {
-  if (!profile.current()) return undefined;
-  const { value } = readSlot(home);
-  if (!usable(value)) return undefined;
+export function keyedBinding(
+  home: string,
+  profile: KeyedProfile,
+  intent: 'existing' | 'setup' = 'existing',
+): KeyedSearchBinding | undefined {
+  const egress = profile.egress;
+  if (!egress || !profile.current()) return undefined;
+  const observed = readSlot(home);
+  const { value } = observed;
+  if (!usable(value) || (intent === 'setup' && value.state !== 'ready')) return undefined;
   const id = version(value);
   return Object.freeze({
     route: 'exa-api' as const,
     version: id,
     current: () => {
-      if (!profile.current()) return false;
-      const now = readSlot(home).value;
-      return usable(now) && version(now) === id;
+      if (egress !== profile.egress || !profile.current()) return false;
+      const now = readSlot(home);
+      return (
+        usable(now.value) &&
+        version(now.value) === id &&
+        (intent === 'existing' || now.version === observed.version)
+      );
     },
   });
 }
@@ -179,7 +191,10 @@ export function searchAccount(home: string, profile: KeyedProfile) {
           const check = () => {
             verify();
             assertCurrent();
-            if ((action === 'save' || action === 'finish') && !profile.current())
+            if (
+              (action === 'save' || action === 'finish') &&
+              (!profile.egress || !profile.current())
+            )
               throw new SearchAccountError('changed');
           };
           check();

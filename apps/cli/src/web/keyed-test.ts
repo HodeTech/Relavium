@@ -108,15 +108,24 @@ export function prepareSearchTest(
         outcome: { phase: 'prepared' as const },
       };
       check();
-      const version = replacePermission(home, attempt, expected, data, () => {
+      replacePermission(home, attempt, expected, data, () => {
         verify();
         check();
       });
-      return { data, version };
+      return data;
     });
     const current = () => {
       check();
-      if (readPermission(home, attempt).version !== prepared.version) return permissionConflict();
+      // Settling an older test can change the row while DNS is pending.
+      // Only the exact confirmed attempt may still enter the opener.
+      const head = readPermission(home, attempt).value;
+      if (
+        head?.id !== prepared.id ||
+        head.binding !== prepared.binding ||
+        head.started !== prepared.started ||
+        head.outcome.phase !== 'prepared'
+      )
+        return permissionConflict();
     };
     const reply = await sendKeyedSearch({
       home,
@@ -132,10 +141,10 @@ export function prepareSearchTest(
       const row = readPermission(home, attempt);
       const head = row.value;
       if (!head) return false;
-      if (head.id !== prepared.data.id) {
+      if (head.id !== prepared.id) {
         // A superseded caller can clear only its own pending entry. It
         // never verifies the account or changes the most recent outcome.
-        if (!head.previous?.includes(prepared.data.id)) return false;
+        if (!head.previous?.includes(prepared.id)) return false;
         const unknown = reply.sent && ['timeout', 'cancelled', 'unavailable'].includes(reply.state);
         replacePermission(
           home,
@@ -143,7 +152,7 @@ export function prepareSearchTest(
           row.version,
           {
             ...head,
-            previous: head.previous.filter((id) => id !== prepared.data.id),
+            previous: head.previous.filter((id) => id !== prepared.id),
             unresolved: head.unresolved === true || unknown,
           },
           verify,
@@ -161,9 +170,7 @@ export function prepareSearchTest(
       }
       const state = cancelled ? ('cancelled' as const) : reply.state;
       const checked =
-        reply.sent && (state === 'results' || state === 'empty')
-          ? Date.now()
-          : prepared.data.checked;
+        reply.sent && (state === 'results' || state === 'empty') ? Date.now() : prepared.checked;
       replacePermission(
         home,
         attempt,

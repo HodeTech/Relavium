@@ -165,7 +165,8 @@ export function keyedSession(
             },
             {
               name: 'Access',
-              value: 'Saved search key. Exa charges are separate from model costs.',
+              value:
+                'HTTPS port 443. Saved search key. Model budgets do not cap search charges, including queued Auto turns.',
             },
             { name: 'Models', value: recipients.labels.join(', ') },
           ],
