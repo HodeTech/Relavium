@@ -128,6 +128,25 @@ export function readMcpAttachmentDecisions(
   return withLocalMcpAuthority(home, false, inspect) ?? inspect();
 }
 
+export class McpDetachRequired extends Error {
+  constructor() {
+    super(
+      'Detach the current tools in this scope before changing between project Search and general tools.',
+    );
+  }
+}
+
+export function assertMcpAttachmentPurpose(
+  target: AttachmentTarget,
+  previous: 'guided-search' | 'tools' | undefined,
+) {
+  if (
+    (previous === 'guided-search') !==
+    ('network' in target && target.network.purpose === 'guided-search')
+  )
+    throw new McpDetachRequired();
+}
+
 export class McpListingUnavailable extends Error {
   readonly reason: 'discovery_incomplete' | 'no_eligible_tools';
   readonly omitted: number;
@@ -184,12 +203,8 @@ export function approveMcpAttachment(
         if (token !== expected) throw new McpAuthorityDatabaseError('conflict');
         // A dedicated search attachment must first be detached before it can
         // become a general tool attachment or replace one in this scope.
-        if (
-          'network' in target &&
-          current?.state === 'approved' &&
-          current.payload.networkPurpose !== target.network.purpose
-        )
-          throw new McpAuthorityDatabaseError('conflict');
+        if (current?.state === 'approved')
+          assertMcpAttachmentPurpose(target, current.payload.networkPurpose);
         const previousRevision = current?.revision ?? 0;
         const payload = attachmentSchema.parse({
           decisionId: randomUUID(),

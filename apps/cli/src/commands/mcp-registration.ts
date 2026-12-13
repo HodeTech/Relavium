@@ -335,6 +335,15 @@ export function mcpRegistrationCommand(
           'Pass --force with the current revision to remove this registration.',
         );
       const snapshot = inspectMcpConfigRevision(home);
+      // Reject a stale config before interpreting a changed or removed row.
+      // A network preview also carries an action-specific decision proof,
+      // compared in full below before publishing.
+      if (typeof supplied === 'string' && supplied.split('.', 1)[0] !== snapshot)
+        return refuse(
+          'revision_conflict',
+          'The registration changed. Refresh the preview.',
+          'conflict',
+        );
       const restrictive = action === 'disable' || action === 'remove';
       const selected = restrictive
         ? readMcpRegistrationInventory(options).entries.find(

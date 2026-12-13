@@ -317,6 +317,30 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     expect(connect).not.toHaveBeenCalled();
   });
 
+  it('permits a fresh reviewed network selection to replace a suspended stdio selection', async () => {
+    const previous = await approveLocal();
+    prepareMcpRegistration(context, {
+      action: 'edit',
+      registration: { name: local.name, transport: 'http', url: 'https://docs.example/mcp' },
+    }).publish();
+    const [entry] = readMcpRegistrations(context);
+    if (!entry) throw new Error('missing registration');
+    const profile = { current: () => true, enabled: () => true };
+    const target = prepareNetworkAttachmentTarget(context, entry, 'operator', profile, 'tools');
+    if (!target) throw new Error('missing target');
+    const version = approveMcpAttachment(
+      target,
+      {
+        identity: { protocolVersion: '2025-11-25', peerVersion: 'test', toolListRevision: 0 },
+        tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+      },
+      tools,
+      previous,
+      () => {},
+    );
+    expect(permittedNetworkTools(target, version)).toEqual(tools);
+    expect(permittedNetworkTools(target, previous)).toEqual([]);
+  });
   it.each(['http', 'sse', 'websocket'] as const)(
     'keeps D90 closed in the shell, Home and built-in chat when stdio changes to %s',
     async (transport) => {

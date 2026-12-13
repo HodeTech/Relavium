@@ -3,6 +3,8 @@ import { McpAuthorityDatabaseError } from '@relavium/db';
 import { StdioResolutionError } from '../engine/mcp-consent.js';
 import {
   McpListingUnavailable,
+  assertMcpAttachmentPurpose,
+  inspectMcpAttachment,
   approveMcpAttachment,
   mcpAttachmentVersion,
   mcpLiveToolProofs,
@@ -52,6 +54,8 @@ export async function prepareMcpAttachmentReview(
         });
   if (target === undefined) throw new McpAuthorityDatabaseError('conflict');
   const version = mcpAttachmentVersion(target);
+  const prior = version ? inspectMcpAttachment(context, target.name, scope) : undefined;
+  if (prior?.state === 'approved') assertMcpAttachmentPurpose(target, prior.payload.networkPurpose);
   const autoVersion =
     'network' in target && version
       ? networkAutoPermission(context, target.name, scope).version

@@ -1,4 +1,8 @@
-import { McpListingUnavailable, McpAttachmentTooLargeError } from '../mcp/attachment-authority.js';
+import {
+  McpDetachRequired,
+  McpListingUnavailable,
+  McpAttachmentTooLargeError,
+} from '../mcp/attachment-authority.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 import { McpError } from '@relavium/mcp';
 
@@ -90,7 +94,7 @@ export function openMcpAttachmentEditor(
         try {
           await operation();
         } catch (error) {
-          if (error instanceof McpListingUnavailable) {
+          if (error instanceof McpListingUnavailable || error instanceof McpDetachRequired) {
             if (!signal.aborted && context.stepIndex() === step)
               context.setContent(step, report([error.message]), [], false);
             return;

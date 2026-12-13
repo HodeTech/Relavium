@@ -87,10 +87,21 @@ export function searchBindingProof(
   return mcpDigest(['exa-mcp-v1', target.subject, attachment, tool, target.proof]);
 }
 
-function autoRevision(home: string, choice: ProjectSearch | null | undefined) {
+function autoRevision(
+  home: string,
+  choice: ProjectSearch | null | undefined,
+  source?: SearchBinding,
+) {
   if (choice?.route !== 'exa-mcp') return undefined;
   const row = networkAutoForSubject(home, choice.subject);
-  return Object.freeze({ version: row.version, state: row.state });
+  const mismatch =
+    row.value &&
+    (row.value.recipients !== choice.recipients ||
+      (source?.route === 'exa-mcp' && source.attachment !== row.value.attachment));
+  return Object.freeze({
+    version: row.version,
+    state: mismatch ? ('review_required' as const) : row.state,
+  });
 }
 
 /** The two routes occupy one slot. A review references an existing attachment
@@ -116,7 +127,7 @@ export function prepareSearchChoice(
     });
   };
   const proposed = choice();
-  const auto = autoRevision(home, proposed);
+  const auto = autoRevision(home, proposed, next?.source);
   const priorAuto = autoRevision(home, previous.value);
   return Object.freeze({
     route: proposed?.route,

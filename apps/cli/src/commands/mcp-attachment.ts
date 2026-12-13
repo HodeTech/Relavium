@@ -17,6 +17,8 @@ import {
 } from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
+  assertMcpAttachmentPurpose,
+  McpDetachRequired,
   approveMcpAttachment,
   McpListingUnavailable,
   McpAttachmentTooLargeError,
@@ -217,6 +219,8 @@ export function mcpAttachmentCommand(
           'attachment_target_unavailable',
           'Review the registration and choose its applicable scope.',
         );
+      if (existing?.state === 'approved')
+        assertMcpAttachmentPurpose(target, existing.payload.networkPurpose);
       const reviewedVersion = mcpAttachmentVersion(target);
       const suppliedTools = input.options['tool'];
       const tools = Array.isArray(suppliedTools)
@@ -408,6 +412,7 @@ export function mcpAttachmentCommand(
           'Refresh the attachment and live discovery before retrying.',
           true,
         );
+      if (error instanceof McpDetachRequired) return refuse('detach_required', error.message);
       if (error instanceof McpListingUnavailable)
         return report(
           {

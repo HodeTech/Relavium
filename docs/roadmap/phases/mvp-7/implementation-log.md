@@ -1333,3 +1333,27 @@ The final local checks covered 31 network permission cases, ten shell
 management cases and 14 registration editor cases.
 All 28 workspace validation tasks and seven builds passed, including
 33,536 passing CLI tests with 83 skipped.
+
+### Fifth management review at `7e08ebc7f`
+
+The two independent reviewers covered conditional writes, keyless
+discovery, attachment replacement and project Search handover.
+
+- Check the configuration revision before interpreting a repeated add or
+  remove. A preview involving network decisions carries both that revision
+  and the dependent decision digest. Compare the entire token before saving.
+- A completed keyless check in a workspace or project can finish without
+  initializing private storage. Only a missing journal skips reconciliation.
+  An existing journal still requires the verified path and operator claim.
+- Permit a reviewed replacement of ordinary stdio tools with ordinary
+  network tools. Require detachment before crossing the dedicated guided
+  boundary in either direction. Explain this before discovery.
+- When the model recipients change, a previous unattended approval needs
+  review for the proposed Search selection. Do not present it as reusable.
+
+The three focused suites passed all 51 tests in temporary homes.
+Two native input close tests reached their 15-second limit in the first
+workspace run with 13 workers. All four cases passed in isolation, then
+the full workspace passed with ten workers and unchanged deadlines.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,539 passed and 83 skipped.

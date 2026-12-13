@@ -542,7 +542,7 @@ describe.skipIf(process.platform === 'win32')(
       await expect(pending.publish([lookup], signal)).rejects.toMatchObject({ reason: 'conflict' });
       expect(networkAutoPermission(context, 'team', 'project').version).toBe(newer);
     });
-    it.each(['link', 'shared-folder'] as const)(
+    it.each(['link', 'shared-folder', 'project', 'workspace'] as const)(
       'keeps keyless tests available for a read-only %s config without granting access',
       async (kind) => {
         const operator = join(home, '.relavium');
@@ -551,7 +551,14 @@ describe.skipIf(process.platform === 'win32')(
           const destination = join(home, 'dotfiles.toml');
           renameSync(config, destination);
           symlinkSync(destination, config);
-        } else chmodSync(operator, 0o755);
+        } else {
+          if (kind === 'project' || kind === 'workspace') {
+            const dir = join(context.cwd, '.relavium');
+            mkdirSync(dir);
+            renameSync(config, join(dir, kind + '.toml'));
+          }
+          chmodSync(operator, 0o755);
+        }
         const connect = vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
           capability: { call: () => Promise.reject(new Error('unexpected')) },
           childPids: [],
@@ -563,7 +570,10 @@ describe.skipIf(process.platform === 'win32')(
         });
         const review = await prepareMcpConnectionReview(
           context,
-          { namespace: 'team', source: 'operator' },
+          {
+            namespace: 'team',
+            source: kind === 'project' || kind === 'workspace' ? kind : 'operator',
+          },
           { assertAdmitting: accept },
         );
         await expect(review.run(new AbortController().signal)).resolves.toMatchObject({
@@ -890,6 +900,12 @@ describe.skipIf(process.platform === 'win32')(
       prepareNetworkAuto(selected, attachment, plan, { isTTY: true })
         .review([search])
         .publish(accept);
+      expect(
+        prepareSearchChoice(context, first, {
+          source: live,
+          recipients: { ...plan, proof: '0'.repeat(64) },
+        }).nextAuto,
+      ).toBe('review_required');
       expect(() => outdated.publish(accept)).toThrow();
       expect(active(first)).toBe(true);
       const interrupted = change(first);
@@ -924,7 +940,7 @@ describe.skipIf(process.platform === 'win32')(
       expect(projectSearch(context).state).toBe('review_required');
       expect(() => projectSearch({ ...context, configPath: 'other' })).toThrow();
     });
-    it('pins the guided profile to one project tool and the entire reviewed schema', () => {
+    it('pins the guided profile to one project tool and the entire reviewed schema', async () => {
       expect(() => target('project', 'guided-search')).toThrow('no target');
       prepareMcpRegistration(context, {
         action: 'edit',
@@ -945,6 +961,15 @@ describe.skipIf(process.platform === 'win32')(
       const version = approveMcpAttachment(selected, discovery, [search], undefined, accept);
       expect(() => approveMcpAttachment(target(), discovery, [publish], version, accept)).toThrow();
       expect(permittedNetworkTools(target(), version)).toEqual([]);
+      await expect(
+        prepareMcpAttachmentReview(
+          context,
+          { source: 'operator', namespace: 'team' },
+          'project',
+          { assertAdmitting: accept },
+          profiles,
+        ),
+      ).rejects.toThrow('Detach the current tools');
     });
   },
 );

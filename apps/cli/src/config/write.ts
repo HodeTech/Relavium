@@ -893,7 +893,9 @@ export function prepareMcpRegistration(
   // dependent network decisions even when the config bytes have not changed.
   const reviewRevision =
     previous && previous.transport !== 'stdio' && changed && impacted && impacted !== '[]'
-      ? createHash('sha256')
+      ? revision +
+        '.' +
+        createHash('sha256')
           .update(
             JSON.stringify([
               'mcp-network-change-v1',

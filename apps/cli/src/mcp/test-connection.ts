@@ -9,7 +9,7 @@ import {
 } from '../engine/mcp-servers.js';
 import { resolveHomeDir } from '../config/load.js';
 import { withMcpOperatorClaim } from '../config/write.js';
-import { withLocalMcpAuthority } from './authority-store.js';
+import { mcpAuthorityExists } from './authority-store.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
 import {
   mcpAttachmentProjectIdentity,
@@ -78,7 +78,7 @@ export async function testMcpConnection(
       const home = resolveHomeDir(observed);
       // An empty store cannot contain an older permission. Do not create
       // operator state to run a keyless connection check.
-      if (withLocalMcpAuthority(home, false, () => true)) {
+      if (mcpAuthorityExists(home)) {
         withMcpOperatorClaim(home, (verify) => {
           const current = () => {
             verify();
