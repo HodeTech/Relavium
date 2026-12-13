@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
@@ -406,8 +406,8 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       expect(next.selected).toBe(false);
       expect(next.allowed).toBeFalsy();
       expect(next.manage).toBeDefined();
-      expect(next.stop).toBeDefined();
-      if (i === 2) next.stop?.publish();
+      expect(next.stops).toHaveLength(1);
+      if (i === 2) next.stops?.[0]?.publish();
     }
     expect(auto().state).toBe('off');
   });
@@ -452,7 +452,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     approveMcpAttachment(target, live, ['mcp_exa-search_other'], undefined, accept);
     expect(read().selected).toBe(true);
     expect(read().allowed).toBe(true);
-    read().stop?.publish();
+    read().stops?.[0]?.publish();
     expect(auto().state).toBe('off');
   });
   it.each(['https://mcp.exa.ai:443/mcp', 'https://MCP.exa.ai/mcp'])(
@@ -499,6 +499,95 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.host.dispose();
     }
   });
+  it.each(['first', 'final'])(
+    'distinguishes an incompatible listing on the %s check',
+    async (stage) => {
+      read().save?.().publish();
+      const ui = await open();
+      try {
+        ui.enter();
+        await ui.until('Check available tools');
+        if (stage === 'final') {
+          ui.confirm();
+          await ui.until('Use in this project');
+          ui.enter();
+          ui.choose('review');
+        }
+        const changed: McpDiscovery = {
+          ...live,
+          tools: [
+            {
+              name: 'web_search_exa',
+              inputSchema: { type: 'object', properties: { changed: { type: 'string' } } },
+            },
+          ],
+        };
+        connect.mockResolvedValueOnce({
+          capability: { call: () => Promise.reject(new Error('unexpected invocation')) },
+          toolDefs: [],
+          skipped: [],
+          toolIdsByServer: new Map(),
+          childPids: [],
+          readDiscovery: () => changed,
+          close: () => Promise.resolve(),
+        });
+        ui.confirm();
+        await ui.until('Needs review');
+        for (const renderer of ['alt', 'inline'] as const)
+          expect(ui.screen(renderer)).toContain('No compatible search tool');
+        expect(projectSearch(context).state).toBe('off');
+        expect(read().saved).toBe(true);
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
+  it.each([name, 'custom-exa'])(
+    'recovers the project Auto stop for %s without a TOML entry',
+    async (registered) => {
+      registration
+        .prepareMcpRegistrationReview(context, {
+          action: 'add',
+          name: registered,
+          transport: 'http',
+          target: 'https://mcp.exa.ai/mcp',
+        })
+        .publish();
+      const signal = new AbortController().signal;
+      const check = await read().checkTools?.();
+      if (!check) throw new Error('no review');
+      await (await check.discover(signal)).publish(signal);
+      read().auto?.().publish();
+      const stale = read().stops?.[0];
+      expect(stale).toBeDefined();
+      writeFileSync(join(context.home, '.relavium', 'config.toml'), '');
+      const other = join(context.home, 'second');
+      mkdirSync(other);
+      expect(
+        readGuidedSetup({ ...context, cwd: other }, { assertAdmitting: accept }, policy).stops,
+      ).toEqual([]);
+      const ui = await open();
+      try {
+        ui.choose('off');
+        await ui.until('Turn off search');
+        ui.confirm();
+        await ui.until('Project');
+        expect(() => stale?.publish()).toThrow();
+        expect(networkAutoPermission(context, registered, 'project').state).toBe('approved');
+        ui.choose('stop');
+        await ui.until('Stop Auto');
+        expect(JSON.stringify(ui.step().state.content)).toContain(registered);
+        ui.confirm();
+        await ui.until('Project');
+        expect(networkAutoPermission(context, registered, 'project').state).toBe('off');
+        expect(read().stops).toEqual([]);
+        expect(readMcpRegistrations(context)).toHaveLength(0);
+        expect(connect).toHaveBeenCalledTimes(2);
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
   it('rejects a changed project choice before the second listing', async () => {
     const first = read();
     first.save?.().publish();

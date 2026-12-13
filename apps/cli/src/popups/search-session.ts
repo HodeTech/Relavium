@@ -1,4 +1,5 @@
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import { McpListingUnavailable } from '../mcp/attachment-authority.js';
 import { McpRegistrationRestrictedError } from '../config/write.js';
 import { mcpRestrictionNotice } from './mcp-restriction.js';
 import { keyHint } from '../render/tui/legend.js';
@@ -79,15 +80,12 @@ function routes(state: GuidedSetup, origin: PopupOrigin, manage: boolean): Popup
       ...(state.selected && !state.allowed
         ? [{ id: 'auto', label: 'Use in Auto', detail: 'Off in Auto' }]
         : []),
-      ...(state.stop
-        ? [
-            {
-              id: 'stop',
-              label: 'Stop MCP Auto access',
-              detail: state.allowed && state.selected ? 'Approved' : 'Saved · inactive',
-            },
-          ]
-        : []),
+      ...(state.stops?.map(({ id, label, version }, i) => ({
+        id,
+        label: 'Stop Search in Auto' + (state.stops && state.stops.length > 1 ? ' ' + (i + 1) : ''),
+        detail: state.stops && state.stops.length > 1 ? label : undefined,
+        tag: version === state.allowedVersion ? 'Approved' : 'Saved · inactive',
+      })) ?? [{ id: 'check-auto', label: 'Cannot read Auto permissions', detail: 'Check access' }]),
       ...(state.offReview ? [{ id: 'off', label: 'Turn off search', detail: 'This project' }] : []),
       ...(manage && state.manage
         ? [{ id: 'manage', label: 'Manage connection', detail: 'Saved · Exa MCP' }]
@@ -136,6 +134,8 @@ export function openSearchSession(
     const failed = (cause: unknown) => {
       if (signal.aborted) return;
       const retryCheck = recheck && stillSaved?.() === true;
+      const incompatible =
+        cause instanceof McpListingUnavailable && cause.reason === 'no_eligible_tools';
       ctx.setContent(
         RETRY,
         {
@@ -143,11 +143,13 @@ export function openSearchSession(
           lead:
             cause instanceof McpRegistrationRestrictedError
               ? mcpRestrictionNotice(cause)
-              : attached
-                ? 'Attachment saved · Reload to check Search selection.'
-                : recheck && !retryCheck
-                  ? 'Connection or access changed. Reload settings.'
-                  : failure,
+              : incompatible && (!recheck || retryCheck)
+                ? 'No compatible search tool found. Check /mcp.'
+                : attached
+                  ? 'Attachment saved · Reload to check Search selection.'
+                  : recheck && !retryCheck
+                    ? 'Connection or access changed. Reload settings.'
+                    : failure,
           rows: [
             retryCheck
               ? { id: 'recheck', label: 'Check again', detail: 'Review before connecting' }
@@ -273,18 +275,27 @@ export function openSearchSession(
         'Model providers may charge for processing results. Chat history and terminal scrollback can retain facts and links.',
         'A connection check sends no search. Independent MCP tools keep their own permissions.',
       );
-    if (id === 'stop' || id === 'off') {
-      const edit = id === 'stop' ? current.stop : current.offReview;
+    if (id === 'check-auto')
+      return info(
+        ctx,
+        'Check the local permission store and reopen Search.',
+        'Turn off Search to block new project searches.',
+      );
+    const stop = current.stops?.find((entry) => entry.id === id);
+    if (stop || id === 'off') {
+      const edit = stop ?? current.offReview;
       if (!edit) return;
       review(
         ctx,
-        id === 'stop' ? STOP : OFF,
+        stop ? STOP : OFF,
         edit.lines,
-        id === 'stop' ? 'Stop MCP Auto for this project?' : 'Turn off Search for this project?',
+        stop ? 'Stop Search in Auto for this connection?' : 'Turn off Search for this project?',
         async (signal) => {
           edit.publish();
           ctx.notifyHost(
-            id === 'stop' ? 'Project MCP Auto stopped.' : 'Search turned off for this project.',
+            stop
+              ? 'Search Auto stopped for this connection.'
+              : 'Search turned off for this project.',
           );
           const next = await read(signal);
           if (!signal.aborted) show(ctx, next);

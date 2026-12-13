@@ -2,7 +2,7 @@ import { reviewedRecipients } from './recipient-plan.js';
 import { resolveHomeDir } from '../config/load.js';
 import { verifiedProjectScope } from '../config/project-model-default.js';
 import { permissionConflict } from '../mcp/anchored-permission.js';
-import { inspectMcpAttachment } from '../mcp/attachment-authority.js';
+import { guidedAutoDecisions, inspectMcpAttachment } from '../mcp/attachment-authority.js';
 import { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
 import {
   GUIDED_SEARCH_ENDPOINT,
@@ -69,8 +69,7 @@ function connection(context: McpRegistrationContext) {
           (row) => mcpRegistrationSelectionNamespace(row.registration.name) === namespace,
         )) ||
     (!guided && operator?.state === 'approved') ||
-    (project?.state === 'approved' &&
-      (!entry || project.payload.networkPurpose !== 'guided-search'));
+    (project?.state === 'approved' && !guided);
   return { name, selection, entry, guided, blocked: !!blocked };
 }
 
@@ -103,6 +102,37 @@ export function readGuidedSetup(
     )
       return permissionConflict();
   };
+  const withdrawals = () => {
+    try {
+      const decisions = guidedAutoDecisions(context, scope.key);
+      return decisions.map(({ name, version, revision }, i) => ({
+        id: i === 0 ? 'stop' : 'stop/' + i,
+        version,
+        label: exactMcpReviewValue(name),
+        lines: [
+          'Stop Search in Auto for ' + exactMcpReviewValue(name) + '?',
+          ...scopeLines,
+          'This only stops the saved Auto approval for this connection.',
+          'Existing requests may finish. Interactive approvals stay separate.',
+        ],
+        publish() {
+          withdrawNetworkAuto(context, name, 'project', version, () => {
+            assertProject();
+            const current = inspectMcpAttachment(context, name, 'project');
+            if (
+              current?.state !== 'approved' ||
+              current.token !== revision ||
+              current.payload.networkPurpose !== 'guided-search'
+            )
+              return permissionConflict();
+          });
+        },
+      }));
+    } catch {
+      return undefined;
+    }
+  };
+  const stops = withdrawals();
   const offReview =
     choice.state === 'off'
       ? undefined
@@ -113,7 +143,10 @@ export function readGuidedSetup(
             'Keep saved connections, keys and independent MCP tools. Page access stays separate.',
             ...(off.previousAuto && off.previousAuto !== 'off'
               ? [
-                  'The MCP Auto decision stays saved but cannot run through Search. Stop it separately in /mcp.',
+                  'The MCP Auto decision stays saved but cannot run through Search.',
+                  stops?.length
+                    ? 'Use Stop Search in Auto here to withdraw separately.'
+                    : 'Check saved MCP permissions separately.',
                 ]
               : []),
           ],
@@ -121,7 +154,7 @@ export function readGuidedSetup(
             off.publish(assertProject);
           },
         };
-  const base = { project, route, previous, offReview, version: choice.version };
+  const base = { project, route, previous, offReview, stops, version: choice.version };
   // A broken or unavailable profile must not prevent a restrictive project edit.
   try {
     return {
@@ -160,27 +193,6 @@ function guided(
     selected: false,
     saved,
     manage: saved ? selection : undefined,
-    stop:
-      auto && auto.state !== 'off'
-        ? {
-            lines: [
-              'Stop the project Auto decision for ' + exactMcpReviewValue(name) + '?',
-              scopeLines[0] ?? '',
-              'Existing requests may finish. Interactive approvals stay separate.',
-            ],
-            publish() {
-              withdrawNetworkAuto(context, name, 'project', auto.version, () => {
-                assertProject();
-                const current = inspectMcpAttachment(context, name, 'project');
-                if (
-                  current?.state !== 'approved' ||
-                  current.payload.networkPurpose !== 'guided-search'
-                )
-                  return permissionConflict();
-              });
-            },
-          }
-        : undefined,
   };
   try {
     if (blocked) return { ...local, reason: conflict };
@@ -217,7 +229,12 @@ function guided(
         version: auto.version,
         recipients: recipients.proof,
       }).length === 1;
-    const savedState = { ...local, selected, allowed };
+    const savedState = {
+      ...local,
+      selected,
+      allowed,
+      allowedVersion: allowed ? auto.version : undefined,
+    };
     const assertCurrent = () => {
       check();
       if (
@@ -400,7 +417,14 @@ export interface GuidedSetup {
   readonly offReview: Review<void> | undefined;
   readonly manage?: { readonly namespace: string; readonly source: string } | undefined;
   readonly allowed?: boolean;
-  readonly stop?: Review<void> | undefined;
+  readonly allowedVersion?: string | undefined;
+  readonly stops:
+    | readonly (Review<void> & {
+        readonly id: string;
+        readonly label: string;
+        readonly version: string;
+      })[]
+    | undefined;
   save?(): Review<'confirmed' | 'unconfirmed'>;
   checkTools?(): Promise<DiscoveryReview>;
   reuse?(): UseSearchReview;

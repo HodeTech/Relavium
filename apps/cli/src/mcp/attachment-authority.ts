@@ -28,7 +28,11 @@ import {
   publishWithdrawal,
   type McpAttachedTool,
 } from './attachment-records.js';
-import { withdrawDependentPermission } from './anchored-permission.js';
+import {
+  inspectPermission,
+  permissionDigest,
+  withdrawDependentPermission,
+} from './anchored-permission.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 import type { McpRegistrationContext } from './registrations.js';
 
@@ -66,6 +70,39 @@ function inspectSubject(
     token: mcpDigest(['mcp-attachment-review-v1', digest, marker ?? null]),
     current: marker === digest,
   };
+}
+
+/** Recovery cannot depend on the operator still having the registration
+ * in TOML. A name from another project never supplies a project decision. */
+export function guidedAutoDecisions(context: McpRegistrationContext, identity: string) {
+  const home = resolveHomeDir(context);
+  return (
+    withLocalMcpAuthority(home, false, (store) => {
+      const marker = mcpAttachmentAnchorReader(home);
+      return store.guidedRegistrationNames().flatMap((name) => {
+        const subject = mcpAttachmentSubject(context, name, 'project', identity);
+        const decision = subject && inspectSubject(home, store, subject, marker);
+        if (
+          !decision ||
+          decision.state !== 'approved' ||
+          decision.payload.registrationName !== name ||
+          decision.payload.networkPurpose !== 'guided-search' ||
+          decision.payload.scope !== 'project' ||
+          decision.payload.registrationSource !== 'operator'
+        )
+          return [];
+        const auto = inspectPermission(
+          home,
+          autoSubject(permissionDigest.parse(decision.subject)),
+          store,
+          marker,
+        );
+        return auto.state === 'off'
+          ? []
+          : [{ name, revision: decision.token, version: auto.version }];
+      });
+    }) ?? []
+  );
 }
 
 export function mcpAttachmentVersion(target: AttachmentTarget): string | undefined {

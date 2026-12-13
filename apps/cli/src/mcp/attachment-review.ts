@@ -158,6 +158,8 @@ export async function prepareMcpAttachmentReview(
               : mcpLiveToolProofs(target.id, live)
             ).map((tool) => [tool.id, tool]),
           );
+          if ('network' in target && target.network.purpose === 'guided-search' && fresh.size === 0)
+            throw new McpListingUnavailable(true, live.tools.length);
           if (
             selected.length === 0 ||
             live.identity.protocolVersion !== protocol ||

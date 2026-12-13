@@ -162,6 +162,33 @@ export function withMcpAuthorityDatabase<T>(
       verify();
       return operation({
         read,
+        guidedRegistrationNames() {
+          verify();
+          const rows = sqlite
+            .prepare(
+              "SELECT DISTINCT json_extract(payload, '$.registrationName') AS name FROM mcp_decisions row " +
+                "WHERE kind = 'attachment' AND state = 'approved' " +
+                "AND json_extract(payload, '$.networkPurpose') = 'guided-search' " +
+                "AND json_extract(payload, '$.registrationSource') = 'operator' " +
+                "AND json_extract(payload, '$.scope') = 'project' " +
+                'AND NOT EXISTS (SELECT 1 FROM mcp_decisions newer WHERE newer.kind = row.kind ' +
+                'AND newer.subject = row.subject AND newer.revision > row.revision) ORDER BY name LIMIT 513',
+            )
+            .all();
+          if (rows.length > 512) throw new McpAuthorityDatabaseError('unavailable');
+          return rows.map((row: unknown) => {
+            if (
+              typeof row !== 'object' ||
+              !row ||
+              !('name' in row) ||
+              typeof row.name !== 'string' ||
+              !row.name.length ||
+              row.name.length > 128
+            )
+              throw new McpAuthorityDatabaseError('unavailable');
+            return row.name;
+          });
+        },
         operatorRegistrationAttachments<Value>(
           name: string,
           schema: McpDecisionSubject<Value>['schema'],
@@ -228,6 +255,8 @@ export function withMcpAuthorityDatabase<T>(
 export interface McpAuthorityDatabase {
   admit<T>(operation: () => T): T;
   read<T>(subject: McpDecisionSubject<T>): McpAuthorityDecision<T> | undefined;
+  /** Candidate names for local withdrawal only. The caller verifies the project, record and revision. */
+  guidedRegistrationNames(): readonly string[];
   operatorRegistrationAttachments<T>(
     name: string,
     schema: McpDecisionSubject<T>['schema'],
