@@ -467,3 +467,23 @@ regressions failed and all 31 focused tests passed after correction.
 
 All 28 workspace checks and seven builds passed. Core passed 6,527
 tests with one skipped and the CLI passed 33,379 with 83 skipped.
+
+### Row 13b sixth review and corrections
+
+The independent config and egress sitting at `d5ac36dd2` passed with
+offline controls for changed fallback identity, removal despite a failed
+project read, suspension and recovery. Two other reviewers reproduced
+cross-state errors. Nine new cases failed before correction. All 42
+focused cases then passed.
+
+- Match tool results to outstanding Web calls within one model response.
+  A later file read can reuse an earlier identifier. The native fixture
+  distinguishes a refused request from an actual completed write with
+  that same identifier, and includes a distinct-identifier control.
+- Carry the previous Ctrl+Y time when a search or denial field closes.
+  Both hosts and both encodings now refuse a repeat after 1,700 ms in
+  each case. The mounted controls still accept a later deliberate answer.
+
+The final assertion uses the complete expected warning after lint
+rejected an untyped matcher. All 28 checks and seven builds passed.
+Core passed 6,530 tests with one skipped and CLI passed 33,387 with 83 skipped.

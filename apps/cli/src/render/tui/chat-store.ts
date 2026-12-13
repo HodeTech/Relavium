@@ -864,15 +864,32 @@ export function createChatStore(
 
   // Every input owner, including a popup, can precede an HTTP card.
   // Keep the stamp on the shared history across host replacements.
-  const observeAllowChord = (now: number, input?: string, key?: ChordKey): void => {
-    if (input === 'y' && key?.ctrl === true && key.meta !== true) keyHistory.lastAllowChordAt = now;
+  const observeAllowChord = (
+    now: number,
+    input?: string,
+    key?: ChordKey,
+    reviewing = false,
+  ): void => {
+    if (input !== 'y' || key?.ctrl !== true || key.meta === true) return;
+    const previous = keyHistory.lastAllowChordAt;
+    keyHistory.lastAllowChordAt = now;
+    if (review?.document?.network !== true || approvalGuard.lockoutMs === 0) return;
+    // Only the owner of an actual grant decision can compare against the
+    // previous press. Every other consumer starts the wait immediately,
+    // including search, denial text, popup input and reported repeats.
+    const stamp = reviewing && isAffirmativeReviewKey(review, input, key) ? previous : now;
+    if (stamp !== undefined && stamp > keyHistory.lastResolvedAt) {
+      keyHistory.lastResolvedAt = stamp;
+      answerLock.sync();
+    }
   };
   const consumeHeldQueueInput = (
     input: string,
     key: ChordKey,
     now = performance.now(),
+    reviewing = false,
   ): boolean => {
-    observeAllowChord(now, input, key);
+    observeAllowChord(now, input, key, reviewing);
     if (key.escape !== true || key.eventType === 'press') claimedQueueEscape.typed();
     if (key.escape === true && key.eventType === 'press') reportedQueueEscapeClaimed = false;
     const heldEscape =
@@ -1178,7 +1195,7 @@ export function createChatStore(
       observeQueuedTurn?.();
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
-      if (consumeHeldQueueInput(input, key, now)) return 'handled';
+      if (consumeHeldQueueInput(input, key, now, true)) return 'handled';
       const heldEnter = key.return === true && claimedEnter.holds(now);
       if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;

@@ -2132,17 +2132,17 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
 
   it.each(
     [CTRL_Y, '\x1b[121;5u'].flatMap((key) =>
-      [false, true].map((beforeCard) => ({ key, beforeCard })),
+      (['before', 'dwell', 'denial', 'search'] as const).map((when) => ({ key, when })),
     ),
   )(
-    'keeps a refused network chord visibly locked through repeats ($key, before card $beforeCard)',
-    async ({ key, beforeCard }) => {
+    'keeps a refused network chord visibly locked through repeats ($key, $when)',
+    async ({ key, when }) => {
       fakeClock();
       try {
         const f = fixture(host, true, false, undefined, {}, DEFAULT_APPROVAL_GUARD);
         await f.ready();
-        const start = performance.now();
-        if (beforeCard) {
+        let start = performance.now();
+        if (when === 'before') {
           await press(f, key);
           vi.advanceTimersByTime(250);
         }
@@ -2163,9 +2163,25 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
         );
         await vi.waitFor(() => expect(f.text()).toContain('Allow once'));
         await pause(60);
-        if (!beforeCard) await press(f, key);
+        if (when === 'denial' || when === 'search') {
+          if (when === 'search') {
+            await press(f, 'v');
+            await pause(65);
+          }
+          await press(f, when === 'search' ? '/' : CTRL_R);
+          await pause(65);
+          const active = f.store.getSnapshot().review;
+          expect(when === 'search' ? active?.searching : active?.denial !== undefined).toBe(true);
+          start = performance.now();
+          await press(f, key);
+          vi.advanceTimersByTime(80);
+          await press(f, '\x1b');
+          await pause(100);
+          expect(f.store.getSnapshot().review?.denial).toBeUndefined();
+          expect(f.store.getSnapshot().review?.searching).toBe(false);
+        } else if (when === 'dwell') await press(f, key);
         const held = f.store.answerLock.read();
-        vi.advanceTimersByTime(beforeCard ? 1700 - (performance.now() - start) : 650);
+        vi.advanceTimersByTime(when === 'dwell' ? 650 : 1700 - (performance.now() - start));
         await press(f, key);
         await pause(60);
         expect(f.store.getSnapshot().approval).toBeDefined();
