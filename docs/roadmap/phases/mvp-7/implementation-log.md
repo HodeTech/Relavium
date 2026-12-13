@@ -1180,3 +1180,24 @@ from a closed popup. All 522 checks in 18 suites passed after correction.
 All 28 workspace checks and seven builds passed. CLI reported 33,502
 passing tests with 83 skipped. Formatting, strip-only syntax, link,
 anchor and diff checks passed.
+
+### Home acceptance at `18f853982`
+
+Two fresh cumulative rounds, each including a separate policy sitting,
+reported no findings. Counts below describe individual selections. They
+overlap and must not be added together.
+
+| Round | Implementation and lifetime | Interface | Independent policy |
+|---|---|---|---|
+| 20 | 213 tests in eight suites | 664 in five suites | 1,611 in 26 suites, one optional skip |
+| 21 | 351 tests in ten suites | 861 in nine suites | 1,197 in 21 suites |
+
+The first surface pass also ran 4,416 assertions in 288 local scenarios
+across the three surfaces, both layouts, two terminal sizes and both
+glyph modes. Six further controls checked queued Enter after a changed
+selection. The second exercised both 80 by 24 layouts with long domains,
+review navigation, duplicate feedback and pending changes.
+
+This closes the controlled G30 Home increment. It does not authorize a
+production transport, establish accessibility on real assistive devices
+or replace the integrated qualification protocol.
