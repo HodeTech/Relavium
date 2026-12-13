@@ -35,6 +35,7 @@ import { openNetworkAttachment } from './network-attachment-client.js';
 
 export interface AttachedServer {
   readonly target: AttachmentTarget;
+  readonly retire?: () => void;
   readonly wrap?: (tool: McpClient['toolDefs'][number]) => McpClient['toolDefs'][number];
   readonly client: McpClient;
   readonly available: () => ReadonlySet<string>;
@@ -298,17 +299,26 @@ export async function connectAttachedMcp(
     failed: true as const,
   }));
   if (clients.size === 0 && !failures.length) return undefined;
-  const connected = [...clients.values()];
-  const capabilities = new Map(
-    connected.map(({ client, target }) => [target.id, client.capability]),
-  );
+  const candidates = [...clients.values()];
   const unique = new Set<string>();
   const collisions = new Set<string>();
-  for (const { client } of connected)
+  for (const { client } of candidates)
     for (const { id } of client.toolDefs) {
       if (unique.has(id)) collisions.add(id);
       unique.add(id);
     }
+  // No network client may outlive its turn policy. If every definition
+  // collided there will be no wrapper to carry the policy into the session.
+  // Retire synchronously and keep its close owned by the aggregate.
+  const connected = candidates.filter(({ client, retire, target }) => {
+    if (!retire || client.toolDefs.some(({ id }) => !collisions.has(id))) return true;
+    retire();
+    failures.push({ server: target.id, failed: true });
+    return false;
+  });
+  const capabilities = new Map(
+    connected.map(({ client, target }) => [target.id, client.capability]),
+  );
   let toolDefs: McpClient['toolDefs'];
   try {
     toolDefs = connected.flatMap(({ client, wrap }) =>

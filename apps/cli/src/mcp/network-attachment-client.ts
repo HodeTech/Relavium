@@ -232,6 +232,7 @@ export async function openNetworkAttachment(
       available: () => (selection && !session.searchAvailable() ? hidden : available()),
       observedTools,
       refresh,
+      retire,
       wrap,
     };
   } finally {
