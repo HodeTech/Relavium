@@ -3443,6 +3443,10 @@ export function createChatLineHandler(
       // `/cancel` ends the session TERMINALLY (session:cancelled) — its in-flight turn is aborted and
       // `chat-resume` (2.N) can reload the persisted session later. For a mid-turn abort that KEEPS the
       // session alive (Esc), use `session.abort()` (EA7, ADR-0057) — wired into the REPL in 2.5.E Step 4.
+      // A terminal user cancellation supersedes a pending swap. Normal teardown
+      // also calls cancelOnce and must preserve the driver's chosen swap.
+      clearRequested = false;
+      reseatRequested = undefined;
       cancelOnce();
       stop = true;
     },

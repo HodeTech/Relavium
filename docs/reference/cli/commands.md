@@ -881,7 +881,7 @@ file between the two. The chat's `/permissions` popup withdraws by the grant's i
 
 | Invocation | Behaviour | Exit |
 |---|---|---|
-| `relavium permissions` (optionally followed by one `--`), stdout **and** stdin a TTY, no `--json`, not CI | Opens the Home with the `/permissions` popup (the project's remembered commands only, with the repository's allowlist read-only under them); `Esc` (after dropping a waiting withdrawal line) or `Ctrl+C` closes the popup and the run ends. A store that cannot be read (no keychain, a corrupt or unreadable file) opens the popup with its fixed sentence in place of the rows | `0` |
+| `relavium permissions` (optionally followed by one `--`), stdout **and** stdin a TTY, no `--json`, not CI | Opens the Home with the `/permissions` popup with the project's remembered commands, the read-only repository allowlist, [Web access](chat-session.md#global-http-allowance) and [MCP permissions](mcp-management.md); `Esc` (after dropping a waiting withdrawal line) or `Ctrl+C` closes the popup and the run ends. A store that cannot be read (no keychain, a corrupt or unreadable file) opens the popup with its fixed sentence in place of the rows | `0` |
 | `relavium permissions`, stdout or stdin piped, or `--json`, or CI | The group's help **on stderr** (stdout empty); `--json` gives the structured `invalid_invocation` error on stderr instead, exactly as before | `2` |
 | `relavium permissions --help`, `permissions <unknown>`, `list …`, `revoke …`, and any form with more than one `--` or one before the word | Unchanged | unchanged |
 

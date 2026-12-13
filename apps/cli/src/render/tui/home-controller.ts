@@ -302,7 +302,7 @@ export interface HomeChatSession {
   readonly projectConfinementObservation?: ProjectConfinementObservation;
   readonly undo?: ChatUndo;
   /** Fresh instance over this exact bound agent/context; never infer a built-in from its id. */
-  readonly clear?: () => Promise<HomeChatSession>;
+  readonly clear?: (signal?: AbortSignal) => Promise<HomeChatSession>;
   readonly resumeAfterFailedClear?: () => void;
   /** Called once AFTER active publication; discarded builds must never consume disclosure evidence. */
   readonly onActivated?: (isActive: () => boolean) => void | Promise<void>;
@@ -1493,6 +1493,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let tearingDown: HomeChatSession | undefined;
   let activeTeardown: Promise<void> | undefined; // the in-flight teardown of `tearingDown`, so a signal can await it
   let buildInFlight: Promise<HomeChatSession> | undefined; // a `loading`-state build, so a signal can reap it
+  let pendingClear: AbortController | undefined;
   let nativeInFlight: Promise<void> | undefined;
   const activatedSessions = new WeakSet<HomeChatSession>();
   const activationPending = new WeakMap<HomeChatSession, Promise<void>>();
@@ -2557,12 +2558,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     set({ submitBusy: true }); // re-gate input for the whole swap (the old chat is still live underneath)
     old.store.updateQueue(pauseQueue);
-    const build = old.clear();
+    const clearing = new AbortController();
+    pendingClear = clearing;
+    const build = old.clear(clearing.signal);
     buildInFlight = build;
     const keepPrior = (error?: unknown): void => {
+      if (pendingClear === clearing) pendingClear = undefined;
       if (buildInFlight !== build) return;
       buildInFlight = undefined;
-      if (exiting || state.session !== old) return;
+      if (exiting || state.session !== old || tearingDown === old || clearing.signal.aborted)
+        return;
       old.resumeAfterFailedClear?.();
       old.store.note(
         configRepair(error) ??
@@ -2575,6 +2580,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       if (
         buildInFlight !== build ||
         exiting ||
+        tearingDown === old ||
+        clearing.signal.aborted ||
         state.session !== old ||
         fresh.buildCurrent?.() === false
       ) {
@@ -2582,6 +2589,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         keepPrior();
         return;
       }
+      pendingClear = undefined;
       buildInFlight = undefined;
       // Tear the OLD session down (bounded, like endChat) — its terminal marks the row 'ended' (still resumable).
       tearingDown = old;
@@ -3433,10 +3441,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       try {
         outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, requested));
       } catch (error) {
-        if (old === undefined || !configRepair(error)) throw error;
+        if (old === undefined || !(error instanceof ConfigError)) throw error;
         if (isCurrentChat(old))
           (deps.announce ?? old.settings?.announce)?.(
-            'Resume failed. Check /permissions → Web access.',
+            error.filePath === ''
+              ? 'Resume failed. Check /permissions → Web access.'
+              : 'Resume failed. Check project and workspace settings.',
           );
         return;
       }
@@ -5177,6 +5187,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const cancelActive = (active: HomeChatSession): void => {
     if (cancelFired) return;
     cancelFired = true;
+    pendingClear?.abort();
     void sendChatLine(active, '/cancel');
   };
   // Where the person is. An open card is not a context of its own here: it implies a running turn, and the host settles it (an
@@ -5965,6 +5976,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     },
     async teardownActive() {
       exiting = true; // terminating: a deferred endChat/clearChat skips the (about-to-close) db; an in-flight build reclaims itself
+      pendingClear?.abort();
       stopQueueObservation?.();
       stopHostedTimers(); // a signal ends the Home on its own bound: the exit guard's wait must not fire after it
       // During a `/clear` swap (ADR-0062 §7) BOTH are live at once — the OLD session (`state.session`, still

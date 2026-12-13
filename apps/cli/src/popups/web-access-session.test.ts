@@ -309,12 +309,26 @@ describe('Web access in /permissions', () => {
     f.save();
     expect(saved()).toBe(original);
     expect(f.step()).toBe(3);
+    expect(f.notifications.getSnapshot().current?.text).toBe(
+      'Read the entire review before confirming.',
+    );
     f.host.bindPageRows(() => 25);
     f.enter();
     f.host.shown(f.host.getSnapshot());
     f.press('y', { ctrl: true });
     expect(saved()).toBe(original);
     f.key('', ESC);
+    expect(saved()).toBe(original);
+  });
+  it('keeps early confirmation feedback within the narrow notification budget', async () => {
+    const f = await open();
+    f.key('d');
+    f.enter();
+    f.host.shown(f.host.getSnapshot());
+    f.press('y', { ctrl: true });
+    expect(f.notifications.getSnapshot().current?.text).toBe(
+      'Nothing saved. Read all pages and wait for unlock.',
+    );
     expect(saved()).toBe(original);
   });
   it('rechecks a competing edit and applies its removal without overwriting the file', async () => {

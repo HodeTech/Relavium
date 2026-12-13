@@ -546,6 +546,13 @@ describe('Home configured starting modes and frozen clear binding', () => {
       const access = f.freshOptions[0]?.startingMode?.http;
       expect(access?.domains()).toEqual(['a.example', 'b.example', 'c.example']);
       expect(f.freshOptions[0]?.startingMode?.ignoredAddition).toBe(true);
+      expect(
+        first.store
+          .getSnapshot()
+          .state.transcript.filter(
+            (entry) => entry.role === 'notice' && entry.text.startsWith('Added HTTP domains'),
+          ),
+      ).toHaveLength(1);
       expect(f.fresh[0]?.built.agent.tools ?? []).not.toContain('http_request');
       f.writeDomains('a.example', 'b.example');
       f.command('/clear');
@@ -570,6 +577,49 @@ describe('Home configured starting modes and frozen clear binding', () => {
       await f.close();
     }
   });
+
+  it.each([false, true])(
+    'cancels a held clear from the keyboard without retrying or starting a cancelled chat, owned=%s',
+    async (owned) => {
+      const pending = deferred();
+      const f = await fixture({
+        owned,
+        domains: ['a.example'],
+        beforeFreshReturn: async (_built, n) => {
+          if (n === 2) await pending.promise;
+        },
+      });
+      try {
+        f.command('first');
+        await f.ready();
+        f.command('/clear');
+        await vi.waitFor(() => expect(f.fresh).toHaveLength(2));
+        const late = f.fresh[1]?.built;
+        if (!late) throw new Error('missing held replacement');
+        const start = vi.spyOn(late.session, 'start');
+        const cancel = vi.spyOn(late.session, 'cancel');
+        if (owned) writeFileSync(f.configPath, 'broken [');
+        const controller = f.props.controller;
+        controller.handleKey('c', { ctrl: true });
+        controller.handleKey('c', { ctrl: true });
+        await vi.waitFor(() => expect(controller.getSnapshot().mode).toBe('home'));
+        expect(f.freshOptions).toHaveLength(2);
+        pending.release();
+        await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
+        expect(start).not.toHaveBeenCalled();
+        expect(f.publications).toHaveLength(1);
+        f.writeDomains('a.example');
+        f.command('new chat');
+        await f.ready();
+        expect(f.freshOptions).toHaveLength(3);
+        expect(f.publications).toHaveLength(2);
+      } finally {
+        pending.release();
+        f.writeDomains('a.example');
+        await f.close();
+      }
+    },
+  );
 
   it.each([false, true])(
     'discards an older clear after a newer build fails, owned=%s',

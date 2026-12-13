@@ -1484,15 +1484,24 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       });
       expect(invocation.registry.activeOwners).toBe(6);
       expect(props.controller.getSnapshot().session).toBe(original); // first replacement still initializes
-      props.controller.handleKey('c', CTRL_C); // sticky /clear starts a second replacement
-      props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
+      props.controller.handleKey('c', CTRL_C);
+      props.controller.handleKey('c', CTRL_C); // ADR-0115 §1 returns to Home even while /clear is waiting.
+      await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'), {
+        timeout: WAIT_MS,
+      });
+      expect(permits).toHaveLength(1);
+      expect(invocation.registry.activeOwners).toBe(5); // Home plus the held build and its process.
+      type(props, 'another chat');
+      props.controller.handleKey('', ENTER);
       await vi.waitFor(() => expect(permits).toHaveLength(2), { timeout: WAIT_MS });
-      expect(invocation.registry.activeOwners).toBe(8);
-      permits[1]?.(); // second replacement wins while both native creations remain live
-      await vi.waitFor(() => expect(props.controller.getSnapshot().session).not.toBe(original), {
+      expect(invocation.registry.activeOwners).toBe(7);
+      permits[1]?.(); // a deliberate fresh chat wins while both native creations remain live
+      await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('chat'), {
         timeout: WAIT_MS,
       });
       const winner = props.controller.getSnapshot().session;
+      expect(winner).toBeDefined();
+      expect(winner).not.toBe(original);
       expect(invocation.registry.activeOwners).toBe(7);
       permits[0]?.(); // stale completion may close only its own native creation
       await vi.waitFor(() => expect(invocation.registry.activeOwners).toBe(5), {

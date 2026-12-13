@@ -335,8 +335,10 @@ Then the engine re-reads the checkpoint under the lease: a gate already decided,
 
 ## `/permissions` on the bare Home (MVP-4 step 7, 2026-11-21; a popup since MVP-11 unit 8, 2026-11-27)
 
-The landing palette opens the repository's command allowlist as a read-only popup. The Home has
-no session approvals to list or withdraw. Open a chat and use [its permissions popup](command-permissions.md#in-the-chat-permissions-a-popup)
+The landing palette opens `/permissions`. The repository's command allowlist is read-only.
+You can withdraw remembered project commands, manage [Web access](chat-session.md#global-http-allowance)
+with `w` and inspect or withdraw [MCP attachments](mcp-management.md) with `m`.
+Open a chat and use [its permissions popup](command-permissions.md#in-the-chat-permissions-a-popup)
 to review or withdraw session approvals.
 
 A bare `relavium permissions` on a terminal opens the Home directly at this popup and skips

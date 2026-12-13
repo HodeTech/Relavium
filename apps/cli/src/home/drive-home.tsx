@@ -111,7 +111,6 @@ import {
   type SessionPersister,
 } from '../chat/persister.js';
 import { loadChatConfig } from '../config/load.js';
-import { IGNORED_DOMAINS } from '../chat/chat-http.js';
 import {
   McpRegistrationCollisionError,
   requiresVerifiedChatPricing,
@@ -1279,7 +1278,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         built.workOwner?.assertAdmitting();
         ownership?.surface.work.assertAdmitting();
         if (!opts.current()) throw superseded();
-        if (built.startingMode?.ignoredAddition === true) store.notice(IGNORED_DOMAINS);
         const delegationPort = opts.delegationPort ?? createDelegationPort();
         // Surface any config-level MCP tools the build skipped through the chat's ⚠ warnings channel (NOT stderr,
         // which would corrupt the live TUI) — parity with `relavium chat`'s surfaceMcpSkipped. It holds for the whole session (the tool stays
@@ -1610,7 +1608,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         );
         const chat: HomeChatSession = {
           buildCurrent: opts.current,
-          clear: () => startChat(built),
+          clear: (signal) => startChat(built, undefined, signal),
           resumeAfterFailedClear,
           store,
           processLine: async (line, display, source, admit) => {
@@ -1799,8 +1797,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const startChat = (
       bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy' | 'undo' | 'modelOrigin'>,
       agentRequest?: HomeAgentRequest,
+      clearSignal?: AbortSignal,
     ): Promise<HomeChatSession> =>
-      constructChat(async (host) => {
+      constructPendingChat(clearSignal, async (host) => {
         const cwd = bound?.context.workingDir ?? deps.global.cwd;
         const start = startingModes.forBuild(cwd);
         // An agent of the project (`c` on its detail, ADR-0140 §3): its file is read ONCE, through the catalog's hardened single-file read, and
@@ -1961,7 +1960,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         return wireHomeChatSession(built, store, {
           open: true,
           delegationPort,
-          current: start.current,
+          current: () => !clearSignal?.aborted && start.current(),
           usedNext,
         });
       });
@@ -1971,7 +1970,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // the original fallback_chain), carrying the text-only transcript + cumulative cost/turns; a NEW instance,
     // honoring ADR-0024's one-model-per-lifetime rule. The controller drains the old writer before adopting the row.
     const resumeCancelled = new CliError('invalid_invocation', 'Session restoration cancelled.');
-    const constructRestoredChat = async (
+    const constructPendingChat = async (
       signal: AbortSignal | undefined,
       factory: (host?: SessionHostOwner) => Promise<HomeChatSession>,
     ): Promise<HomeChatSession> => {
@@ -2013,7 +2012,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainedProjectConfinement?: ProjectConfinementObservation,
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
-      constructRestoredChat(restoreSignal, async (host) => {
+      constructPendingChat(restoreSignal, async (host) => {
         let start = startingModes.forBuild(deps.global.cwd);
         if (target?.connectionCurrent?.() === false)
           throw new CliError(

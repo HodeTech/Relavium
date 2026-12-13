@@ -297,7 +297,7 @@ export function openWebAccess(
         if (to === LIST && from !== LIST) list(context);
       },
       chordRefused(context) {
-        context.notify('Nothing saved. Review again and wait for confirmation to unlock.');
+        context.notify('Nothing saved. Read all pages and wait for unlock.');
       },
       closed() {
         pending = undefined;
