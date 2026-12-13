@@ -261,8 +261,8 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         await vi.waitFor(() => expect(runCancelled).toHaveBeenCalledOnce());
         expect(editor.step().spec.name).toBe('Registration');
         expect(failure).not.toHaveBeenCalled();
-        expect(mcpRead).toHaveBeenCalledOnce();
-        editor.up();
+        await vi.waitFor(() => expect(mcpRead).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(editor.rows().highlighted).toBe('overview'));
         editor.enter();
         expect(editor.body()).toContain('Discovered tools: 1');
       } finally {

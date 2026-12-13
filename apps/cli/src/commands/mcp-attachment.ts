@@ -151,8 +151,7 @@ export function mcpAttachmentCommand(
           auto &&
           (existing.state !== 'approved' ||
             !existing.payload.networkPurpose ||
-            auto.state === 'off' ||
-            (auto.value && auto.value.attachment !== existing.token))
+            auto.state === 'off')
         )
           return refuse('auto_unknown', 'No current Auto decision for this scope.');
         const supplied = input.options['ifRevision'];

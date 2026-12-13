@@ -1310,3 +1310,26 @@ terminal reviews reproduced these issues in ordinary offline management.
 
 Workspace validation passed all 28 tasks and seven builds. The CLI
 reported 33,531 passed and 83 skipped.
+
+### Fourth management review at `74ed1401d`
+
+The fresh policy, terminal and rigor reviewers identified four further
+management cases.
+
+- Determine local transport eligibility from the verified endpoint in
+  both paths. A public HTTPS address remains public with a local opt-in.
+- Keep a saved Auto record independently withdrawable when its referenced
+  attachment loses its marker. The decision needs review. It grants no
+  access. Shell tests cover both current and missing attachment evidence.
+- Refresh the parent even if a connection check starts with no attachments.
+  Exercise another terminal making the first Auto selection during an
+  uncached check. The returned list and details show the new selection.
+- Explicit keyless checks can still read linked operator settings and
+  settings in a directory unsuitable for private decisions. Neither test
+  creates a grant. An attachable source still pins its revision before
+  discovery and rechecks current decisions afterwards.
+
+The final local checks covered 31 network permission cases, ten shell
+management cases and 14 registration editor cases.
+All 28 workspace validation tasks and seven builds passed, including
+33,536 passing CLI tests with 83 skipped.

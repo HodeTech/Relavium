@@ -78,9 +78,7 @@ export function networkScopeLines(target: NetworkAttachmentTarget) {
       ? ['SSE continuation · ' + exactMcpReviewValue(target.network.continuationPath)]
       : []),
     target.network.bindingVersion ? 'Uses the approved server key.' : 'No server key.',
-    ...(target.entry.registration.allow_local_endpoint
-      ? ['Local endpoint exception enabled.']
-      : []),
+    ...(target.network.local ? ['Local endpoint exception enabled.'] : []),
     ...(target.network.purpose === 'guided-search'
       ? [
           'Only for project Search. Exa receives each public phrase twice, as query and objective. Five results requested.',

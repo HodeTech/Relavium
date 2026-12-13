@@ -239,6 +239,7 @@ export interface NetworkAttachmentTarget extends Omit<McpAttachmentTarget, 'spaw
     readonly projectIdentity: string;
     readonly projectRoot: string;
     readonly endpoint: string;
+    readonly local: boolean;
     readonly profiles: NetworkMcpProfiles;
     readonly bindingVersion?: string;
     readonly continuationPath?: string;
@@ -247,6 +248,42 @@ export interface NetworkAttachmentTarget extends Omit<McpAttachmentTarget, 'spaw
 }
 
 export type AttachmentTarget = McpAttachmentTarget | NetworkAttachmentTarget;
+
+/** Resolve locality from the endpoint. A local opt-in on a public URL
+ * does not select a local transport profile. Used by management and admission. */
+export function networkAttachmentProfile(
+  entry: LocalMcpRegistration,
+  profiles: NetworkMcpProfiles,
+) {
+  const { registration, source } = entry;
+  const { name, transport, url, auth } = registration;
+  if (
+    !profiles.current() ||
+    source === 'operator-alternate' ||
+    transport === 'stdio' ||
+    registration.disabled === true ||
+    !url ||
+    hasUnsafeMcpRegistrationFields(registration)
+  )
+    return undefined;
+  const id = mcpServerNamespace(name);
+  try {
+    const local =
+      assertSafeNetworkEndpoint(id, url, transport, registration.allow_local_endpoint === true) !==
+      undefined;
+    if (
+      (local && (source !== 'operator' || auth !== undefined)) ||
+      !profiles.enabled(transport, local, auth !== undefined)
+    )
+      return undefined;
+    const endpoint = new URL(url).href;
+    if (endpoint.includes('#') || scrubPopupText(endpoint) !== endpoint) return undefined;
+    return { id, endpoint, local };
+  } catch (error) {
+    if (error instanceof CliError || error instanceof TypeError) return undefined;
+    throw error;
+  }
+}
 
 /** Derive the proof from the selected source, exact registration, credential
  * binding and reviewed profile. This projection never connects or reads a key. */
@@ -259,33 +296,19 @@ export function prepareNetworkAttachmentTarget(
 ): NetworkAttachmentTarget | undefined {
   const { registration, source } = entry;
   const { name, transport, url, auth } = registration;
+  const profile = networkAttachmentProfile(entry, profiles);
   if (
-    !profiles.current() ||
+    !profile ||
     context.configPath !== undefined ||
-    source === 'operator-alternate' ||
-    (scope === 'operator' && source !== 'operator') ||
-    transport === 'stdio' ||
-    registration.disabled === true ||
-    !url ||
-    hasUnsafeMcpRegistrationFields(registration)
+    (scope === 'operator' && source !== 'operator')
   )
     return undefined;
-  const id = mcpServerNamespace(name);
+  const { id, endpoint, local } = profile;
   const project = verifiedProjectScope(context.cwd, resolveHomeDir(context));
   if (!project) return undefined;
   const subject = mcpAttachmentSubject(context, name, scope, project.key);
   const registrationRevision = registrationSnapshot(context, entry);
   if (!subject || !registrationRevision) return undefined;
-  const local =
-    assertSafeNetworkEndpoint(id, url, transport, registration.allow_local_endpoint === true) !==
-    undefined;
-  if (
-    (local && (source !== 'operator' || auth !== undefined)) ||
-    !profiles.enabled(transport, local, auth !== undefined)
-  )
-    return undefined;
-  const endpoint = new URL(url).href;
-  if (endpoint.includes('#') || scrubPopupText(endpoint) !== endpoint) return undefined;
   const binding = auth === undefined ? undefined : readMcpNetworkTarget(context, name, entry);
   const status = binding && inspectMcpNetworkCredential(resolveHomeDir(context), binding);
   if (auth !== undefined && !status?.ready) return undefined;
@@ -325,6 +348,7 @@ export function prepareNetworkAttachmentTarget(
     proof,
     network: {
       purpose,
+      local,
       projectRoot: project.location,
       projectIdentity: project.key,
       endpoint,
@@ -361,6 +385,7 @@ export function currentMcpAttachmentTarget(target: AttachmentTarget): boolean {
         next.registrationRevision === target.registrationRevision &&
         next.id === target.id &&
         next.network.endpoint === target.network.endpoint &&
+        next.network.local === target.network.local &&
         next.network.projectRoot === target.network.projectRoot &&
         next.network.continuationPath === target.network.continuationPath &&
         next.network.projectIdentity === target.network.projectIdentity &&

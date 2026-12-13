@@ -52,7 +52,17 @@ export async function testMcpConnection(
       ? context
       : undefined);
   const project = observed && mcpAttachmentProjectIdentity(observed);
-  const revision = observed && registrationSnapshot(observed, selected);
+  const revision = (() => {
+    if (!observed) return undefined;
+    try {
+      return registrationSnapshot(observed, selected);
+    } catch (error) {
+      // Readable linked settings and read-only configurations support a
+      // keyless explicit check, never attachment, authentication or custody.
+      if (program || registration.auth !== undefined) throw error;
+      return undefined;
+    }
+  })();
   const client = await connectAgentMcp([{ ref: registration.name }], {
     ...options,
     captureDiscovery: true,

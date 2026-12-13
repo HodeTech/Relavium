@@ -845,8 +845,7 @@ export function openMcpManagement(
           const { selection, test } = preparedTest;
           // Retirement is independent of cache publication, including on
           // cancellation or an error after a completed listing.
-          if (items.some((item) => idFor(item) === idFor(selection) && item.attachments.length))
-            savedTest = selection;
+          savedTest = selection;
           preparedTest = undefined;
           context.setContent(
             TEST_RESULT,
@@ -864,7 +863,7 @@ export function openMcpManagement(
             async () => {
               const outcome = await test.run(signal);
               if (signal.aborted || context.stepIndex() !== TEST_RESULT) return;
-              if (outcome.cached) savedTest = selection;
+
               context.setContent(
                 TEST_RESULT,
                 report([

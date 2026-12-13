@@ -3,7 +3,11 @@ import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
 import { networkAutoForSubject } from './network-permission.js';
 import type { NetworkReviewAccess } from './network-review.js';
-import { prepareNetworkAttachmentTarget, prepareMcpAttachmentTarget } from './attachment-target.js';
+import {
+  networkAttachmentProfile,
+  prepareNetworkAttachmentTarget,
+  prepareMcpAttachmentTarget,
+} from './attachment-target.js';
 import { readMcpDiscoverySummaries } from './discovery-cache.js';
 import { mcpToolRetirements } from './tool-retirement.js';
 import { readMcpNetworkManagement } from './network-custody.js';
@@ -89,14 +93,8 @@ export async function readMcpManagementView(
               const same = saved.value?.attachment === decision.token;
               auto = {
                 version: saved.version,
-                state: same
-                  ? saved.state
-                  : saved.state === 'review_required'
-                    ? 'review_required'
-                    : 'off',
-                ids: same
-                  ? (saved.value?.ids.filter((id) => !containsCredentialText(id)) ?? [])
-                  : [],
+                state: same || saved.state === 'off' ? saved.state : 'review_required',
+                ids: saved.value?.ids.filter((id) => !containsCredentialText(id)) ?? [],
               };
               const plan = access?.recipients();
               if (same && (!plan?.current() || saved.value?.recipients !== plan.proof))
@@ -177,13 +175,11 @@ export async function readMcpManagementView(
             : !effective?.networkPurpose || effective.auto?.state === 'off'
               ? 'none'
               : (effective.auto?.state ?? 'review_required'),
-        ...(access?.profiles.current() &&
-        row.registration.transport !== 'stdio' &&
-        access.profiles.enabled(
-          row.registration.transport,
-          row.registration.allow_local_endpoint === true,
-          row.registration.auth !== undefined,
-        )
+        ...(access &&
+        context.configPath === undefined &&
+        !conflicted &&
+        (!row.registration.auth || state?.phase === 'provisioned') &&
+        networkAttachmentProfile(row, access.profiles)
           ? { networkAvailable: true as const }
           : {}),
         ...(conflicted

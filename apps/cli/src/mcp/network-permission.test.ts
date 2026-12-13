@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  symlinkSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startMcpClient, type McpDiscovery } from '@relavium/mcp';
@@ -379,28 +389,34 @@ describe.skipIf(process.platform === 'win32')(
         }
       },
     );
-    it.each(['attach', 'test'] as const)(
-      'reloads the parent after an uncached %s retires the only tool',
+    it.each(['attach', 'test', 'first'] as const)(
+      'reloads the parent after uncached discovery changes a grant via %s',
       async (action) => {
         const selected = target();
-        const revision = approveMcpAttachment(selected, discovery, [lookup], undefined, accept);
-        prepareNetworkAuto(selected, revision, recipients, { isTTY: true })
-          .review([lookup])
-          .publish(accept);
+        const approve = () => {
+          const revision = approveMcpAttachment(selected, discovery, [lookup], undefined, accept);
+          prepareNetworkAuto(selected, revision, recipients, { isTTY: true })
+            .review([lookup])
+            .publish(accept);
+        };
+        if (action !== 'first') approve();
         const listing = {
           identity: discovery.identity,
-          tools: [],
+          tools: action === 'first' ? discovery.tools : [],
           hasUnadmittedTools: true as const,
           omittedCount: 1,
         };
-        const connect = vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
-          capability: { call: () => Promise.reject(new Error('unexpected tool call')) },
-          childPids: [],
-          toolDefs: [],
-          skipped: [{ server: 'team', name: 'unsupported', reason: 'unsupported' }],
-          toolIdsByServer: new Map(),
-          readDiscovery: () => listing,
-          close: () => Promise.resolve(),
+        const connect = vi.spyOn(servers, 'connectAgentMcp').mockImplementation(() => {
+          if (action === 'first') approve();
+          return Promise.resolve({
+            capability: { call: () => Promise.reject(new Error('unexpected tool call')) },
+            childPids: [],
+            toolDefs: [],
+            skipped: [{ server: 'team', name: 'unsupported', reason: 'unsupported' }],
+            toolIdsByServer: new Map(),
+            readDiscovery: () => listing,
+            close: () => Promise.resolve(),
+          });
         });
         const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
         const operator = createOperatorSettingsPort(
@@ -432,10 +448,11 @@ describe.skipIf(process.platform === 'win32')(
           rig.open({ operator }, 'mcp', 'home');
           await vi.waitFor(() => expect(rig.rows().highlighted).toBe('server/operator/team'));
           key();
-          expect(rig.rows().all.join(' ')).toContain('tools for Auto');
-          for (let i = 0; i < rig.rows().all.length && rig.rows().highlighted !== action; i++)
+          if (action !== 'first') expect(rig.rows().all.join(' ')).toContain('tools for Auto');
+          const open = action === 'first' ? 'test' : action;
+          for (let i = 0; i < rig.rows().all.length && rig.rows().highlighted !== open; i++)
             key(DOWN);
-          expect(rig.rows().highlighted).toBe(action);
+          expect(rig.rows().highlighted).toBe(open);
           key();
           if (action === 'attach') key();
           await vi.waitFor(() => expect(report()).toContain('grants no tool access'));
@@ -453,6 +470,12 @@ describe.skipIf(process.platform === 'win32')(
           }
           key({ escape: true });
           await vi.waitFor(() => expect(rig.rows().highlighted).toBe('overview'));
+          if (action === 'first') {
+            expect(rig.rows().all.join(' ')).toContain('Stop Auto use');
+            key();
+            expect(report()).toContain('Auto allowed');
+            return;
+          }
           expect(rig.rows().all.join(' ')).not.toContain('tools for Auto');
           key();
           expect(report()).not.toContain('Auto allowed');
@@ -518,6 +541,58 @@ describe.skipIf(process.platform === 'win32')(
       const newer = prepare().review([publish]).publish(accept);
       await expect(pending.publish([lookup], signal)).rejects.toMatchObject({ reason: 'conflict' });
       expect(networkAutoPermission(context, 'team', 'project').version).toBe(newer);
+    });
+    it.each(['link', 'shared-folder'] as const)(
+      'keeps keyless tests available for a read-only %s config without granting access',
+      async (kind) => {
+        const operator = join(home, '.relavium');
+        const config = join(operator, 'config.toml');
+        if (kind === 'link') {
+          const destination = join(home, 'dotfiles.toml');
+          renameSync(config, destination);
+          symlinkSync(destination, config);
+        } else chmodSync(operator, 0o755);
+        const connect = vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+          capability: { call: () => Promise.reject(new Error('unexpected')) },
+          childPids: [],
+          toolDefs: [],
+          skipped: [],
+          toolIdsByServer: new Map(),
+          readDiscovery: () => discovery,
+          close: () => Promise.resolve(),
+        });
+        const review = await prepareMcpConnectionReview(
+          context,
+          { namespace: 'team', source: 'operator' },
+          { assertAdmitting: accept },
+        );
+        await expect(review.run(new AbortController().signal)).resolves.toMatchObject({
+          authentication: 'none',
+        });
+        expect(connect).toHaveBeenCalledOnce();
+        expect(existsSync(join(operator, 'mcp-authority.db'))).toBe(false);
+      },
+    );
+    it('resolves a public endpoint independently of the local exception flag in both management and admission', async () => {
+      prepareMcpRegistration(context, {
+        action: 'edit',
+        registration: { ...registration, allow_local_endpoint: true },
+      }).publish();
+      const access = {
+        profiles,
+        tty: { isTTY: true },
+        recipients: () => ({ ...recipients, labels: ['Approved model'] }),
+      };
+      expect(target().network.local).toBe(false);
+      expect(
+        (await readMcpManagementView(context, {}, access)).registrations[0]?.networkAvailable,
+      ).toBe(true);
+      profiles = { ...profiles, enabled: (_transport, local) => local };
+      expect(() => target()).toThrow('no target');
+      expect(
+        (await readMcpManagementView(context, {}, { ...access, profiles })).registrations[0]
+          ?.networkAvailable,
+      ).toBeUndefined();
     });
     it('observes approvals made while a complete connection check is running', async () => {
       let active: () => readonly string[] = () => [];
