@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { networkDisclosure } from './network-disclosure.js';
 import { offlineMcpEndpoint } from './network-fixture.test-support.js';
 import { startMcpClient, type McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -106,6 +107,44 @@ describe.skipIf(process.platform === 'win32')(
       if (!value) throw new Error('no target');
       return value;
     };
+    it.each([true, false])(
+      'separates the SSE stream from the POST route in private review (bound %s)',
+      (bound) => {
+        const base = target();
+        const endpoint = 'https://team.example/events';
+        const preview = networkDisclosure(
+          lookup,
+          {
+            ...base,
+            entry: {
+              ...base.entry,
+              registration: { ...registration, transport: 'sse', url: endpoint },
+            },
+            network: {
+              ...base.network,
+              endpoint,
+              ...(bound ? { bindingVersion: 'a'.repeat(64), continuationPath: '/messages' } : {}),
+            },
+          },
+          'lookup',
+          { query: 'release notes' },
+          { ...recipients, labels: ['Approved model'] },
+        );
+        if (preview.kind !== 'operation') throw new Error('missing private review');
+        expect(preview.fields).toEqual(
+          expect.arrayContaining([
+            { name: 'Stream', value: endpoint },
+            {
+              name: 'Send',
+              value: bound
+                ? 'POST https://team.example/messages (approved path)'
+                : 'POST to a server-selected path on https://team.example',
+            },
+          ]),
+        );
+        expect(JSON.stringify(preview)).not.toContain('a'.repeat(64));
+      },
+    );
     const grant = () => {
       const selected = target();
       const version = approveMcpAttachment(

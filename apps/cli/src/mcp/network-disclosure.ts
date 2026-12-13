@@ -18,10 +18,28 @@ export function networkDisclosure(
   const action = guided
     ? 'Search without an account - Exa MCP'
     : 'Network MCP - May change remote data';
+  // Legacy SSE carries notifications on the registered stream. Tool
+  // messages use a distinct POST destination. Never inspect or display
+  // server-issued session parameters in the private review.
+  const destination =
+    entry.registration.transport === 'sse'
+      ? [
+          { name: 'Stream', value: network.endpoint },
+          {
+            name: 'Send',
+            value: network.continuationPath
+              ? 'POST ' +
+                new URL(network.endpoint).origin +
+                network.continuationPath +
+                ' (approved path)'
+              : 'POST to a server-selected path on ' + new URL(network.endpoint).origin,
+          },
+        ]
+      : [{ name: 'Send', value: network.endpoint }];
   const fields = [
     { name: 'Server', value: target.name },
     { name: 'Tool', value: name },
-    { name: 'Send', value: network.endpoint },
+    ...destination,
     { name: 'Transport', value: entry.registration.transport },
     { name: 'Access', value: network.bindingVersion ? 'Saved credential (Bearer)' : 'No key' },
     { name: 'Arguments', value: JSON.stringify(args) },
@@ -32,7 +50,7 @@ export function networkDisclosure(
             value: 'Exa receives the phrase twice. Five results requested. Limited free access.',
           },
         ]
-      : []),
+      : [{ name: 'Cost', value: 'Server charges may apply outside model budgets.' }]),
     { name: 'Models', value: recipients.labels.join(', ') },
   ];
   const text = [action, ...fields.map(({ name, value }) => name + ' ' + value)].join(' ');

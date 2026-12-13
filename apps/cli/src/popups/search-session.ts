@@ -50,12 +50,13 @@ export interface SearchChatActions {
   readonly refresh: () => void;
   readonly ask?: () => boolean;
 }
+const modelHint = 'Check /models · Review model and tool support';
 function activeStatus(state: GuidedSetup) {
   switch (state.readiness) {
     case 'plan':
       return 'Plan · Switch to Ask to search';
     case 'model':
-      return 'Selected · Choose a model with tools';
+      return modelHint;
     case 'ready':
       return state.activeMode === 'auto'
         ? 'Ready in Auto · Exa · No account'
@@ -75,25 +76,33 @@ function routes(
   manage: boolean,
   actions?: SearchChatActions,
 ): PopupContent {
-  const guided = state.selected
-    ? 'Selected'
-    : state.route === 'exa-mcp'
-      ? 'Needs review'
-      : state.reason
-        ? 'Unavailable'
-        : state.reuse
-          ? 'Saved · inactive'
-          : state.saved
-            ? 'Finish setup'
-            : 'Limited free access';
-  const status = state.selected
-    ? origin === 'home'
-      ? 'Selected for this project · Check at chat start'
-      : (activeStatus(state) ??
-        (actions
-          ? 'Selected · Refresh tools to reconnect'
-          : 'Selected · Check tools in a new chat'))
-    : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
+  const guided =
+    state.readiness === 'model'
+      ? state.route === 'exa-mcp'
+        ? 'Saved · inactive'
+        : 'Unavailable'
+      : state.selected
+        ? 'Selected'
+        : state.route === 'exa-mcp'
+          ? 'Needs review'
+          : state.reason
+            ? 'Unavailable'
+            : state.reuse
+              ? 'Saved · inactive'
+              : state.saved
+                ? 'Finish setup'
+                : 'Limited free access';
+  const status =
+    state.readiness === 'model'
+      ? modelHint
+      : state.selected
+        ? origin === 'home'
+          ? 'Selected for this project · Check at chat start'
+          : (activeStatus(state) ??
+            (actions
+              ? 'Selected · Refresh tools to reconnect'
+              : 'Selected · Check tools in a new chat'))
+        : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
   return {
     kind: 'list',
     lead: status,

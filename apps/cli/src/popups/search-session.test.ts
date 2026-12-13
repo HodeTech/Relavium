@@ -95,6 +95,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     surface: SettingsSurface = 'home',
     qualified = true,
     auto?: { configured: boolean },
+    textOnly = false,
   ) => {
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
     const runtime = createStartingModeRuntime(loadChatConfig(context), true);
@@ -105,7 +106,23 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       { configPath: undefined },
       accept,
       undefined,
-      qualified ? { network: policy, configuredAuto: () => auto?.configured === true } : undefined,
+      qualified
+        ? {
+            network: textOnly
+              ? {
+                  ...policy,
+                  recipients: () => undefined,
+                  chat: () => ({
+                    mode: 'ask' as const,
+                    toolModel: false,
+                    inRegistry: false,
+                    autoAccepted: false,
+                  }),
+                }
+              : policy,
+            configuredAuto: () => auto?.configured === true,
+          }
+        : undefined,
     );
     const search = operator.web?.search;
     const web =
@@ -796,6 +813,25 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     read().auto?.().publish();
     expect(networkAutoPermission(context, registrationName, 'project').state).toBe('approved');
   };
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'directs a text-only model to /models and keeps the off switch in %s',
+    async (surface) => {
+      await setupAuto();
+      const ui = await open(surface, true, undefined, true);
+      try {
+        for (const renderer of ['alt', 'inline'] as const)
+          expect(ui.screen(renderer)).toContain('/models');
+        expect(JSON.stringify(ui.step().state.content)).not.toContain('refresh-tools');
+        ui.choose('off');
+        await ui.until('Turn off search');
+        ui.confirm();
+        await ui.until('Project');
+        expect(projectSearch(context).state).toBe('off');
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
   it.each(['standalone-chat', 'home-chat', 'home'] as const)(
     'preserves both withdrawal actions after a failed refresh from %s',
     async (surface) => {

@@ -246,7 +246,12 @@ function guided(
       return { ...local, reason: unavailable };
     const recipients = reviewedRecipients(() => access.recipients());
     if (!recipients)
-      return { ...local, reason: 'Choose a supported model and review its recipients first.' };
+      return {
+        ...local,
+        ...(access.chat ? { readiness: 'model' as const } : {}),
+        reason:
+          'Check /models. Choose a supported model with tools and review its recipients first.',
+      };
     const schema = profile.guidedSchema;
 
     const target =
