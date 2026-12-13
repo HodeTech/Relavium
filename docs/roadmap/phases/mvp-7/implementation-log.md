@@ -1080,3 +1080,24 @@ three-second slot to finish before testing visibility.
 All 39 mounted cases passed in the full run. All 28 workspace checks
 and seven builds passed. CLI reported 33,482 passing tests with 83
 skipped. Formatting, strip-only syntax, link, anchor and diff checks passed.
+
+### Fourteenth Home review and correction
+
+At `96c9fc053` the lifecycle reviewer passed 102 checks in four suites
+and the independent policy sitting passed 514 in 12 suites, with one
+optional timing check skipped. The interface reviewer ran 228 existing
+checks and demonstrated outdated restart guidance on both layouts.
+
+A failed clear could queue the guidance. Removing the added domain and
+clearing again before display left a stale message for the new chat.
+Give restart guidance its own source. Observe the invocation's global
+refresh, suspension and write withdrawal. Retire both queued and visible
+guidance on change and unsubscribe at shutdown. Preserve other messages.
+
+Both mounted regressions failed before correction and passed afterwards.
+The invocation, Web editor and notification suites passed 78 checks,
+including observer disposal.
+
+All 28 workspace checks and seven builds passed, including 41 mounted
+Home cases. CLI reported 33,485 passing tests with 83 skipped.
+Formatting, strip-only syntax, link, anchor and diff checks passed.

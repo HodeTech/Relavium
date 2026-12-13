@@ -491,6 +491,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // What the Home itself says on that channel (its `announce`, a provider run's last word) carries this as its source, so the controller can
   // withdraw it when a chat comes in front: the Home's words are not the chat's (MVP-11 unit 7, round 1: CO76). No popup is this source.
   const homeAnnouncements: NotificationSource = {};
+  // A delayed compatibility notice belongs to one HTTP refresh. A subsequent
+  // build or Web access read replaces it even while another message has the row.
+  const restartAnnouncements: NotificationSource = {};
+  const stopWatchingRestarts = startingModes.observeHttp(() =>
+    notifications.discard(restartAnnouncements),
+  );
   let popups: PopupHost | undefined;
   // The `/doctor` popup's host identity (ADR-0148 §8): one per Home, so a completed deep result and a deep run in flight are the Home's,
   // whether the popup was opened on the landing or in a chat it hosts.
@@ -1261,7 +1267,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // activated. Until then a discarded candidate owes it to the surviving UI.
     const unpublishedRestarts = new WeakMap<HomeChatSession, () => boolean>();
     const announceRestart = (current?: () => boolean): void => {
-      if (rendererActive && !homeInputSealed && current?.()) notifications.notify(IGNORED_DOMAINS);
+      if (rendererActive && !homeInputSealed && current?.())
+        notifications.notify(IGNORED_DOMAINS, restartAnnouncements);
     };
     const wireHomeChatSession = async (
       built: BuiltChatSession,
@@ -3512,6 +3519,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     }
     nativePrompt.ui.dispose();
     popups?.dispose();
+    stopWatchingRestarts();
     notifications.dispose();
     ownership?.surface.work.signal.removeEventListener('abort', stopProviderSetup);
     if (

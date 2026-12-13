@@ -55,6 +55,10 @@ export class ChatHttpInvocation {
     permits: (url: string) => !this.#suspended && chatHttpPermits(this.#accepted, url),
   });
 
+  observe(listener: () => void): () => void {
+    return this.#access.observe(listener);
+  }
+
   suspended(): boolean {
     return this.#suspended;
   }

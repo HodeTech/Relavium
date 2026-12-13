@@ -1097,6 +1097,50 @@ describe('Home configured starting modes and frozen clear binding', () => {
     },
   );
 
+  it.each([true, false])(
+    'retires queued or visible restart guidance on a new refresh (inline %s)',
+    async (inline) => {
+      const f = await fixture({ inline, domains: ['first.example'], refuseFreshAttempt: 2 });
+      try {
+        f.command('first');
+        const first = await f.ready();
+        const notices = f.props.notifications;
+        if (!notices) throw new Error('Missing notifications');
+        const restarts = trackRestarts(f.props);
+        if (!inline) notices.notify('Unrelated notice.');
+        f.writeDomains('new.example');
+        f.command('/clear');
+        expect(await f.ready()).toBe(first);
+        expect(restarts()).toBe(1);
+        if (inline) await expectRestartFrame(f.stdout);
+        else expect(notices.getSnapshot().queued).toBeGreaterThan(0);
+        const boundary = f.stdout.frames.length;
+        f.writeDomains();
+        f.command('/clear');
+        await f.ready(first);
+        expect(f.freshOptions.at(-1)?.startingMode?.ignoredAddition).toBe(false);
+        expect(restarts()).toBe(1);
+        expect(notices.getSnapshot().current?.text).not.toBe(
+          'Added HTTP domains need a restart to take effect.',
+        );
+        if (!inline) {
+          await vi.waitFor(
+            () => expect(notices.getSnapshot().current?.text).toBe('Unrelated notice.'),
+            { timeout: NOTIFICATION_MS + 2000 },
+          );
+          expect(notices.getSnapshot().queued).toBe(0);
+        }
+        expect(
+          f.stdout.frames
+            .slice(boundary)
+            .some((line) => plain(line).includes('Added HTTP domains')),
+        ).toBe(false);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
   it.each(['clear', 'switch', 'project refresh'])(
     'shows one pending-domain notice after a failed %s',
     async (action) => {

@@ -21,6 +21,23 @@ describe('one chat HTTP authority per invocation', () => {
     configPath = join(home, 'operator.toml');
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
+  it('invalidates pending guidance on reads, suspension and withdrawal until the view closes', () => {
+    save('a.example');
+    const owner = start();
+    const changes: boolean[] = [];
+    const stop = owner.observe(() => changes.push(owner.suspended()));
+    save('a.example', 'next.example');
+    expect(owner.begin(cwd).ignoredAddition).toBe(true);
+    writeFileSync(configPath, 'broken [');
+    expect(() => owner.begin(cwd)).toThrow(ConfigError);
+    save('a.example');
+    owner.begin(cwd);
+    owner.withdraw(['a.example']);
+    stop();
+    owner.begin(cwd);
+    expect(changes).toEqual([false, true, false, false]);
+  });
+
   it('owns the ceiling, narrows synchronously even on failed replacement and fences stale publication', () => {
     save('A.example.', 'b.example');
     const loaded = initial();
