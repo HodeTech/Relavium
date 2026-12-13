@@ -1357,3 +1357,21 @@ workspace run with 13 workers. All four cases passed in isolation, then
 the full workspace passed with ten workers and unchanged deadlines.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,539 passed and 83 skipped.
+
+### Sixth management review at `16c7daa7b`
+
+The independent rigor and policy reviews reproduced two medium display
+errors. The new tests first reproduced both on the reviewed implementation.
+
+- Verify the recipient plan and active subset before showing an effective
+  Auto permission. Throwing recipient and profile checks leave the decision
+  available to stop, with its revision and IDs. A missing or empty plan
+  cannot confirm the permission.
+- A guided attachment with an independent Auto decision remains paused
+  before project selection, while using another route and after turning
+  Search off. Verify the selected binding before showing it as allowed.
+  A popup test stops the paused permission while Search stays off.
+
+The two focused suites passed 45 tests, then the additional popup case passed.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,541 passed and 83 skipped.

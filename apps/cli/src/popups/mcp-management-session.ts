@@ -101,9 +101,11 @@ export function openMcpManagement(
   const summary = (item: Item) =>
     item.unattended === 'approved'
       ? 'Auto allowed'
-      : item.unattended === 'none'
-        ? 'Auto off'
-        : 'Auto needs review';
+      : item.unattended === 'paused'
+        ? 'Auto paused'
+        : item.unattended === 'none'
+          ? 'Auto off'
+          : 'Auto needs review';
   const showActions = (context: PopupContext, item: Item) => {
     if (item.registrationCollision !== undefined) {
       const canRestrict =
@@ -676,9 +678,11 @@ export function openMcpManagement(
                                   att.auto?.state === 'review_required' ||
                                   !att.auto
                                 ? 'needs review'
-                                : att.auto.ids.includes(id)
-                                  ? 'allowed'
-                                  : 'off'),
+                                : att.auto.state === 'paused'
+                                  ? 'paused · Search inactive'
+                                  : att.auto.ids.includes(id)
+                                    ? 'allowed'
+                                    : 'off'),
                         ),
                         'Attachment alone does not establish readiness in this chat.',
                       ]

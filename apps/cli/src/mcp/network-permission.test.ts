@@ -149,6 +149,30 @@ describe.skipIf(process.platform === 'win32')(
         permittedNetworkTools(selected, version, { version: second, recipients: recipients.proof }),
       ).toEqual([lookup]);
     });
+    it('keeps saved Auto withdrawable when recipients or profile cannot be verified', async () => {
+      const { selected, version, auto } = grant();
+      const unavailable = (): never => {
+        throw new Error('unavailable');
+      };
+      const plan = { ...recipients, labels: ['Approved model'] };
+      for (const access of [
+        { profiles, recipients: unavailable },
+        { profiles, recipients: () => ({ ...plan, current: unavailable }) },
+        { profiles, recipients: () => ({ ...plan, labels: [] }) },
+        { profiles: { ...profiles, current: unavailable }, recipients: () => plan },
+        { profiles: { ...profiles, enabled: unavailable }, recipients: () => plan },
+      ]) {
+        const view = await readMcpManagementView(context, {}, { ...access, tty: { isTTY: true } });
+        expect(view.registrations[0]).toMatchObject({
+          unattended: 'review_required',
+          attachments: [
+            { revision: version, auto: { state: 'review_required', version: auto, ids: [lookup] } },
+          ],
+        });
+      }
+      withdrawNetworkAuto(context, selected.name, 'project', auto, accept);
+      expect(permittedNetworkTools(selected, version)).toEqual([lookup, publish]);
+    });
     it('invalidates stale consent, retired tools, disabled registrations and changed policy', () => {
       const { selected, version, read, prepare } = grant();
       const pending = prepare().review([lookup]);
@@ -870,7 +894,55 @@ describe.skipIf(process.platform === 'win32')(
         rig.host.dispose();
       }
     });
-    it('publishes one exact project choice and rejects a stale review across routes', () => {
+    it('shows a paused guided decision and lets the user stop it before choosing Search', async () => {
+      prepareMcpRegistration(context, {
+        action: 'edit',
+        registration: { ...registration, url: GUIDED_SEARCH_ENDPOINT },
+      }).publish();
+      const selected = target('project', 'guided-search');
+      const attachment = approveMcpAttachment(selected, discovery, [search], undefined, accept);
+      const network = {
+        profiles,
+        tty: { isTTY: true },
+        recipients: () => ({ ...recipients, labels: ['Approved model'] }),
+      };
+      prepareNetworkAuto(selected, attachment, network.recipients(), network.tty)
+        .review([search])
+        .publish(accept);
+      const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
+      const operator = createOperatorSettingsPort(
+        runtime,
+        context.cwd,
+        { configPath: undefined },
+        accept,
+        undefined,
+        { network },
+      );
+      const rig = settingsRig();
+      const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
+        rig.settle();
+        rig.press(input, button);
+      };
+      try {
+        expect(rig.open({ operator }, 'mcp', 'home-chat').opened).toBe(true);
+        await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('project · Auto paused'));
+        key();
+        expect(rig.rows().all.join(' ')).toContain('Stop Auto use');
+        for (let n = 0; n < rig.rows().all.length && rig.rows().highlighted !== 'stop/project'; n++)
+          key(DOWN);
+        expect(rig.rows().highlighted).toBe('stop/project');
+        key();
+        for (let n = 0; n < 8; n++) key(DOWN);
+        key();
+        key({ ctrl: true }, 'y');
+        await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('project · Auto off'));
+        expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+        expect(projectSearch(context).state).toBe('off');
+      } finally {
+        rig.host.dispose();
+      }
+    });
+    it('publishes one exact project choice and rejects a stale review across routes', async () => {
       prepareMcpRegistration(context, {
         action: 'edit',
         registration: { ...registration, url: GUIDED_SEARCH_ENDPOINT },
@@ -888,6 +960,18 @@ describe.skipIf(process.platform === 'win32')(
       const change = (version: string) =>
         prepareSearchChoice(context, version, { source: key, recipients: plan });
       const active = (revision: string) => selectedSearchCurrent(context, revision, live, plan);
+      const status = async () =>
+        (
+          await readMcpManagementView(
+            context,
+            {},
+            {
+              profiles,
+              tty: { isTTY: true },
+              recipients: () => plan,
+            },
+          )
+        ).registrations[0];
       const pending = enable(off.version);
       expect(active(off.version)).toBe(false);
       const first = pending.publish(accept);
@@ -908,6 +992,7 @@ describe.skipIf(process.platform === 'win32')(
       ).toBe('review_required');
       expect(() => outdated.publish(accept)).toThrow();
       expect(active(first)).toBe(true);
+      expect(await status()).toMatchObject({ unattended: 'approved' });
       const interrupted = change(first);
       expect(interrupted.previousAuto).toBe('approved');
       expect(() =>
@@ -921,6 +1006,10 @@ describe.skipIf(process.platform === 'win32')(
       expect(active(first)).toBe(false);
       expect(active(other)).toBe(false);
       expect(selectedSearchCurrent(context, other, key, plan)).toBe(true);
+      expect(await status()).toMatchObject({
+        unattended: 'paused',
+        attachments: [{ auto: { state: 'paused', ids: [search] } }],
+      });
       valid = false;
       expect(selectedSearchCurrent(context, other, key, plan)).toBe(false);
       expect(active(other)).toBe(false);
@@ -929,10 +1018,12 @@ describe.skipIf(process.platform === 'win32')(
       const again = renew.publish(accept);
       expect(active(first)).toBe(false);
       expect(active(again)).toBe(true);
+      expect(await status()).toMatchObject({ unattended: 'approved' });
       const db = join(home, '.relavium', 'mcp-authority.db');
       const snapshot = readFileSync(db);
       const stopped = prepareSearchChoice(context, again, null).publish(accept);
       expect(active(again)).toBe(false);
+      expect(await status()).toMatchObject({ unattended: 'paused' });
       expect(projectSearch(context)).toMatchObject({ state: 'off', version: stopped });
       expect(networkAutoPermission(context, 'team', 'project').state).toBe('approved');
       writeFileSync(db, snapshot);

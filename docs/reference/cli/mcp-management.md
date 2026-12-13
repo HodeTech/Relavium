@@ -55,6 +55,11 @@ tool arguments and results, secret values and unvalidated URLs. The
 [canonical permissions view](command-permissions.md) owns the management
 popup framework.
 
+A saved Auto approval for guided Search shows as paused when the project
+has turned Search off or selected another route. Stop Auto remains available.
+If the model recipients or transport policy cannot be verified, the saved
+approval needs review. The management view never grants access.
+
 Select a registration to inspect its connection, credential and discovery
 status, run a bounded test, or review its attachments. The list keeps the
 last complete local discovery through a failed or partial test. Manage
