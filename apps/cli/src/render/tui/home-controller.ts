@@ -59,6 +59,7 @@ import type { ChatRequestContext } from '../../chat/request-context-port.js';
 import type { ChatUndo } from '../../undo/session.js';
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { clearedNotice, modelSwitchNotice } from '../../chat/repl-info.js';
+import type { NotificationChannel } from '../../popups/notifications.js';
 import type { DoctorPort } from '../../popups/doctor-port.js';
 import type { OperatorSettingsPort, SettingsSection } from '../../popups/operator-settings-port.js';
 import { refusedOpenText, type PopupRefusal } from '../../popups/popup-host.js';
@@ -1013,6 +1014,8 @@ export interface HomeControllerDeps {
    * them in place of its own, its way back included. The chat's own notifications are not the Home's and stay. Absent ⇒ nothing is withdrawn.
    */
   readonly withdrawAnnouncements?: (() => void) | undefined;
+  /** Transient keyboard guidance belongs to one specific replacement. */
+  readonly swapNotices?: Pick<NotificationChannel, 'notify' | 'discard'>;
   /**
    * The one timer the run watch and the exit grace use: call `callback` once after `delayMs` and return the function that cancels it.
    * Default is `setTimeout` with an unreferenced handle; a test injects its own clock so nothing sleeps.
@@ -1509,8 +1512,33 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const disposeCandidate = (session: HomeChatSession): void => {
     trackSwap(session.teardown().catch(() => undefined));
   };
-  let pendingSwap: AbortController | undefined;
-  const pauseNotices = new WeakSet<AbortController>();
+  const newSwap = () => {
+    const controller = new AbortController();
+    let announced = false;
+    const withdraw = (): void => {
+      if (announced) deps.swapNotices?.discard(controller);
+      announced = false;
+    };
+    return {
+      signal: controller.signal,
+      pause: () => {
+        if (controller.signal.aborted || announced) return;
+        announced = true;
+        deps.swapNotices?.notify(SWAP_INPUT_PAUSED, controller);
+      },
+      abort: () => {
+        controller.abort();
+        withdraw();
+      },
+      withdraw,
+    };
+  };
+  type Swap = ReturnType<typeof newSwap>;
+  let pendingSwap: Swap | undefined;
+  const finishSwap = (swap: Swap): void => {
+    if (pendingSwap === swap) pendingSwap = undefined;
+    swap.withdraw();
+  };
   let nativeInFlight: Promise<void> | undefined;
   const activatedSessions = new WeakSet<HomeChatSession>();
   const activationPending = new WeakMap<HomeChatSession, Promise<void>>();
@@ -2579,21 +2607,28 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // a dead screen. Input is re-gated (submitBusy) for the whole swap so a message typed mid-swap can't land on the
   // about-to-be-cleared session. On success the old session is torn down (bounded, mirroring endChat) and the fresh
   // one is swapped in, its transcript opening with the clearedNotice saying the prior (resumable) conversation is saved.
-  const clearChat = (old: HomeChatSession): void => {
-    if (exiting || tearingDown === old) return; // permanent stop or a double-/clear race
+  const clearChat = (old: HomeChatSession, clearing: Swap): void => {
+    if (exiting || tearingDown === old || clearing.signal.aborted) {
+      finishSwap(clearing);
+      if (!exiting && tearingDown !== old) {
+        old.resumeAfterFailedClear?.();
+        old.store.note('Clear cancelled. Keeping this conversation.');
+      }
+      return;
+    }
     if (old.clear === undefined) {
+      finishSwap(clearing);
       old.resumeAfterFailedClear?.();
       old.store.notice('Starting a fresh conversation is unavailable for this bound agent.');
       return;
     }
     set({ submitBusy: true }); // re-gate input for the whole swap (the old chat is still live underneath)
     old.store.updateQueue(pauseQueue);
-    const clearing = new AbortController();
     pendingSwap = clearing;
     const build = old.clear(clearing.signal);
     buildInFlight = build;
     const keepPrior = (error?: unknown): void => {
-      if (pendingSwap === clearing) pendingSwap = undefined;
+      finishSwap(clearing);
       if (buildInFlight !== build) return;
       buildInFlight = undefined;
       if (exiting || state.session !== old || tearingDown === old) return;
@@ -2619,7 +2654,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         keepPrior();
         return fresh.teardown().catch(() => undefined);
       }
-      pendingSwap = undefined;
+      finishSwap(clearing);
       buildInFlight = undefined;
       // Tear the OLD session down (bounded, like endChat) — its terminal marks the row 'ended' (still resumable).
       tearingDown = old;
@@ -2666,7 +2701,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // persister/MCP — it never clears the view store — but capturing at the call makes the ordering explicit rather
     // than incidental). This is the conversation the reseated store will open with (2.6.C / F1).
     const carriedTranscript = old.store.getSnapshot().state.transcript;
-    const switching = new AbortController();
+    const switching = newSwap();
     pendingSwap = switching;
     const build = reseat(
       oldId,
@@ -2755,6 +2790,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               next.buildCurrent?.() === false
             ) {
               const pendingQueue = next.store.getSnapshot().queue;
+              finishSwap(switching);
               disposeCandidate(next);
               if (!exiting && state.session === old) {
                 if (tearingDown === old) {
@@ -2775,7 +2811,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             tearingDown = undefined;
           }
           if (buildInFlight === build) buildInFlight = undefined;
-          if (pendingSwap === switching) pendingSwap = undefined;
+          finishSwap(switching);
           cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
           next.store.notice(
             withGlyphForm(deps.plainGlyphs === true, () =>
@@ -2811,6 +2847,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           if (buildInFlight !== build) return;
           buildInFlight = undefined;
           if (exiting) return;
+          finishSwap(switching);
           // The reseat build FAILED — keep the OLD session live + resumable (do NOT tear it down); say so in a fully STATIC, secret-free
           // sentence (no model id interpolated) on the Home's channel, never the transcript (ADR-0148 §6), and un-gate it so the user can keep
           // going or /exit.
@@ -2826,7 +2863,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       )
       .finally(() => {
         if (buildInFlight === build) buildInFlight = undefined;
-        if (pendingSwap === switching) pendingSwap = undefined;
+        finishSwap(switching);
       });
     trackSwap(settled);
   };
@@ -2844,6 +2881,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // inside processLine AFTER session:turn_completed flipped the view idle. Without this a message typed then
     // would reach sendMessage → SessionStateError → crash (the same hazard `shellBusy` fixes for `!`-shell).
     if (!isCurrentChat(active)) return;
+    // Ink can deliver more keys in this same read, before the command settles.
+    // Reserve the composer now. Only the session's actual stop reason starts a build.
+    const clearing = admit === undefined && line.trim() === '/clear' ? newSwap() : undefined;
+    if (clearing) pendingSwap = clearing;
     set({ submitBusy: true });
     if (admit === undefined) active.store.updateQueue(startQueueWork);
     const submitted =
@@ -2857,14 +2898,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         () => {
           active.store.updateQueue(settleQueueHostWork);
           if (!exiting && state.session === active) set({ submitBusy: false });
-          if (!isCurrentChat(active)) return;
-          if (active.shouldStop()) {
-            // `/clear` (ADR-0062 §7) swaps in a FRESH session, staying in chat; `/exit`/`/cancel` end to the bare Home.
-            if (active.stopReason() === 'clear') clearChat(active);
-            else endChat(active);
+          const stopped = isCurrentChat(active) && active.shouldStop();
+          if (stopped && !cancelFired && active.stopReason() === 'clear') {
+            clearChat(active, clearing ?? newSwap());
+          } else {
+            if (clearing) finishSwap(clearing);
+            if (stopped) endChat(active);
           }
         },
         (err: unknown) => {
+          if (clearing) finishSwap(clearing);
           active.store.updateQueue(pauseQueue);
           if (!exiting && state.session === active) set({ submitBusy: false });
           tearingDown = active; // align with endChat's single-shot guard (the session closure is idempotent)
@@ -5751,16 +5794,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const swapOwnsInput = (input: string, key?: HomeKeyEvent): boolean => {
     const swap = pendingSwap;
     if (swap === undefined || state.mode !== 'chat') return false;
-    if (key !== undefined && isInterruptKey(input, key)) {
-      handleInterrupt();
-      return true;
-    }
+    // Keep the normal interrupt router, including dismissal of any active overlay.
+    if (key !== undefined && isInterruptKey(input, key)) return false;
     disarmInterrupt();
     if (key?.escape === true && plainQueueKey(key)) swap.abort();
-    else if (!swap.signal.aborted && !pauseNotices.has(swap)) {
-      pauseNotices.add(swap);
-      (deps.announce ?? state.session?.settings?.announce)?.(SWAP_INPUT_PAUSED);
-    }
+    else swap.pause();
     return true;
   };
 

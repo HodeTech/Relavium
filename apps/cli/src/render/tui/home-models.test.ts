@@ -19,6 +19,7 @@ import {
   type SettingsKind,
   type SettingsPort,
 } from '../../popups/settings-port.js';
+import { createNotificationChannel } from '../../popups/notifications.js';
 import { queueDraft } from './queue-host.js';
 import { createChatStore } from './chat-store.js';
 import {
@@ -443,6 +444,69 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     },
   );
 
+  it.each(['mention', 'queue', 'paste', 'interrupt', 'escape', 'end'])(
+    'reserves input synchronously when submitting /clear with %s in the same read',
+    async (key) => {
+      const active = chatSession('claude-opus-4-8');
+      const fresh = chatSession('claude-opus-4-8', 'fresh');
+      let finish = (): void => undefined;
+      const held = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const clear = vi.fn(() => held.then(() => fresh.session));
+      let stopped = false;
+      const session: HomeChatSession = {
+        ...active.session,
+        mentionReader: {
+          list: () => Promise.resolve([]),
+          read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
+        },
+        processLine(line) {
+          stopped = line === '/clear' || line === '/cancel';
+          return active.session.processLine(line);
+        },
+        shouldStop: () => stopped,
+        stopReason: () => 'clear',
+        resumeAfterFailedClear: () => {
+          stopped = false;
+        },
+        clear,
+      };
+      const notices = createNotificationChannel();
+      const { c, typeLine } = await inChat({ swapNotices: notices }, session);
+      expect(queueDraft(active.store, 'still here', [], true)).toBe(true);
+      const items = active.store.getSnapshot().queue.items;
+      typeLine('/clear');
+      if (key === 'mention') c.handleKey('@', {});
+      if (key === 'queue') c.handleKey('', { upArrow: true });
+      if (key === 'paste') c.handlePaste('same read');
+      if (key === 'escape') c.handleKey('', { escape: true });
+      if (key === 'interrupt' || key === 'end') c.handleKey('c', { ctrl: true });
+      if (key === 'end') c.handleKey('c', { ctrl: true });
+      await flush();
+      if (['mention', 'queue', 'paste'].includes(key)) {
+        expect(c.getSnapshot().mention).toBeUndefined();
+        expect(c.getSnapshot().input.text).toBe('');
+        expect(notices.getSnapshot().current?.text).toContain('Input paused');
+        expect(clear).toHaveBeenCalledOnce();
+        c.handleKey('c', { ctrl: true });
+      } else expect(clear).not.toHaveBeenCalled();
+      finish();
+      await flush();
+      expect(notices.getSnapshot().current).toBeUndefined();
+      if (key === 'end') expect(c.getSnapshot().mode).toBe('home');
+      else {
+        expect(c.getSnapshot().session).toBe(session);
+        expect(active.store.getSnapshot().queue.items).toEqual(items);
+        expect(stopped).toBe(false);
+        c.handleKey('z', {});
+        expect(c.getSnapshot().input.text).toBe('z');
+      }
+      await c.teardownActive();
+      notices.dispose();
+    },
+  );
+
   it.each(['escape', 'interrupt', 'double-interrupt', 'finish'])(
     'keeps the newer writer drain owned when a previous clear finishes (%s)',
     async (action) => {
@@ -463,7 +527,11 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       const finishSwitch = holdClose(active);
       const dispose = action === 'finish' ? undefined : holdClose(next);
       const persist = vi.fn();
-      const announce = vi.fn();
+      const notices = createNotificationChannel();
+      const priorSource = {};
+      const queued = action === 'interrupt';
+      if (queued) notices.notify('First notice.', priorSource);
+      const announce = (text: string) => notices.notify(text);
       const replacement: HomeChatSession = {
         ...next.session,
         async startReseated(drain) {
@@ -476,6 +544,7 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         {
           models: homeModels().port,
           announce,
+          swapNotices: notices,
           reseatChat: () => Promise.resolve(replacement),
           pickSession: () => Promise.resolve('sess-A'),
           resumeChat: () => Promise.resolve(restored.session),
@@ -508,7 +577,11 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       c.handleKey('q', {});
       expect(c.getSnapshot().input.text).toBe('');
       expect(active.store.getSnapshot().queueControls).toBeUndefined();
-      expect(announce).toHaveBeenCalledWith('Input paused during the switch · Esc cancels');
+      if (queued) expect(notices.getSnapshot().queued).toBe(1);
+      else
+        expect(notices.getSnapshot().current?.text).toBe(
+          'Input paused during the switch · Esc cancels',
+        );
       finishClear();
       await flush();
       if (action === 'escape') c.handleKey('', { escape: true });
@@ -516,6 +589,14 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       if (action === 'double-interrupt') c.handleKey('c', { ctrl: true });
       finishSwitch();
       await flush();
+      if (queued) {
+        expect(notices.getSnapshot().current?.text).toBe('First notice.');
+        notices.discard(priorSource);
+      }
+      if (action === 'finish') expect(notices.getSnapshot().current).toBeUndefined();
+      else expect(notices.getSnapshot().current?.text).toContain('Resume this conversation');
+      expect(notices.getSnapshot().queued).toBe(0);
+      notices.dispose();
       expect(active.lines).not.toContain('/cancel');
       expect(persist).toHaveBeenCalledTimes(action === 'finish' ? 1 : 0);
       if (action !== 'finish') {

@@ -972,3 +972,33 @@ The seven recorder checks and 58 controller and completeness checks passed.
 
 The repeat passed all 28 workspace checks and seven builds. CLI reported
 33,469 passing tests with 83 skipped.
+
+### Tenth Home review and corrections
+
+At `84f7af5cd` the separate policy sitting passed 158 checks across
+seven suites. The interface and lifecycle reviewers ran 183 and 213
+checks respectively. Two additional probes demonstrated timing errors
+in the previous correction.
+
+A terminal read can submit `/clear` and deliver another event before
+the command promise settles. Up could take a queued message back into
+the retiring composer. A paste could also land there, and a mention
+picker opened in this interval could consume subsequent interrupts
+without closing. Reserve input on submission. The session still decides
+whether it requested a clear. An early stop cancels the pending change
+before starting the builder. Dispatch Ctrl+C through the usual router
+so a visible overlay can process its dismissal.
+
+Bind the pause notice to the individual replacement. Withdraw it on
+cancellation or settlement whether showing or queued. Preserve unrelated
+notifications. A recovered Home can now explain how to resume at once.
+
+All ten new or extended cases failed before correction. Six cover same-read
+input and interruption. Four exercise a real notification channel across
+overlapping closes and check the surviving queue. All 275 focused tests in
+nine suites passed after correction. The 48-case controller exercise passed
+with the updated notice port. Formatting, strip-only syntax and diff checks
+passed.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,475
+passing tests with 83 skipped. Link and anchor checks passed.

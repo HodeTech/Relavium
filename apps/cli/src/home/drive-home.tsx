@@ -2903,6 +2903,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }),
           );
         },
+        swapNotices: notifications,
         // What a setting the bare Home applied says, and a chat's model switch that could not be built: the Home's own channel (ADR-0148 §6).
         announce: (text) => {
           notifications.notify(text, homeAnnouncements);
