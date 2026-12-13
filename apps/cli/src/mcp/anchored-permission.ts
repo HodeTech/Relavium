@@ -64,8 +64,9 @@ export function inspectPermission<T>(
   home: string,
   subject: Subject<T>,
   store?: McpAuthorityDatabase,
+  readMarker = (key: string) => readMcpAttachmentAnchor(home, key),
 ) {
-  const marker = readMcpAttachmentAnchor(home, subject.subject);
+  const marker = readMarker(subject.subject);
   const row = store?.read(subject);
   const digest = row && proof(subject, row.revision, row.state, row.payload);
   const revision = row?.revision ?? 0;

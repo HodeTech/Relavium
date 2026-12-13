@@ -30,6 +30,7 @@ import {
   type LocalMcpRegistration,
   type McpRegistrationContext,
 } from './registrations.js';
+import { mcpAttachmentAnchorReader } from './attachment-anchor.js';
 import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { soleMcpSecretName } from './secret-reference.js';
 import { inspectStdioSecret } from './stdio-custody.js';
@@ -69,34 +70,59 @@ export function registrationSnapshot(
   context: McpRegistrationContext,
   entry: LocalMcpRegistration,
 ): string | undefined {
-  const { registration, source } = entry;
-  if (source === 'operator-alternate' || registration.disabled === true) return undefined;
+  return registrationReader(context)(entry);
+}
+
+// A list has one reader per projection. Approval and dispatch construct a
+// fresh reader for each observation, including the final admission check.
+function registrationReader(context: McpRegistrationContext) {
   const home = resolveHomeDir(context);
-  const projectDir =
-    source === 'operator' ? undefined : loadRepositoryConfig(context.cwd, home).projectConfigDir;
-  if (source !== 'operator' && projectDir === undefined) return undefined;
-  const path =
-    projectDir === undefined
-      ? globalConfigPath(home)
-      : join(projectDir, source === 'workspace' ? 'workspace.toml' : 'project.toml');
-  const revision = readConfigRevision(path, false, true);
-  if (revision === undefined) return undefined;
-  const config =
-    projectDir === undefined
-      ? parseConfigRevision(path, GlobalConfigSchema, revision)
-      : parseConfigRevision(path, ProjectConfigSchema, revision, { projectLayer: true, home });
-  const current = config.mcp_servers?.find((row) => row.name === registration.name);
-  if (current === undefined || canonicalJson(registration) !== canonicalJson(current))
-    return undefined;
-  if (source === 'operator') return operatorMcpRegistrationVersion(home, current);
-  const { dev, ino, ctimeNs } = revision.stat;
-  return mcpDigest([
-    path,
-    String(dev),
-    String(ino),
-    String(ctimeNs),
-    revision.bytes.toString('base64'),
-  ]);
+  const files = new Map<
+    string,
+    { rows: ReadonlyMap<string, LocalMcpRegistration['registration']>; revision: string }
+  >();
+  let repository: ReturnType<typeof loadRepositoryConfig> | undefined;
+  let readMarker: ReturnType<typeof mcpAttachmentAnchorReader> | undefined;
+  return (entry: LocalMcpRegistration) => {
+    const { registration, source } = entry;
+    if (source === 'operator-alternate' || registration.disabled === true) return undefined;
+    if (source !== 'operator') repository ??= loadRepositoryConfig(context.cwd, home);
+    const projectDir = repository?.projectConfigDir;
+    if (source !== 'operator' && projectDir === undefined) return undefined;
+    const path =
+      source === 'operator'
+        ? globalConfigPath(home)
+        : join(projectDir ?? home, source === 'workspace' ? 'workspace.toml' : 'project.toml');
+    let file = files.get(path);
+    if (!file) {
+      const revision = readConfigRevision(path, false, true);
+      if (!revision) return undefined;
+      const config =
+        source === 'operator'
+          ? parseConfigRevision(path, GlobalConfigSchema, revision)
+          : parseConfigRevision(path, ProjectConfigSchema, revision, { projectLayer: true, home });
+      const { dev, ino, ctimeNs } = revision.stat;
+      file = {
+        rows: new Map((config.mcp_servers ?? []).map((row) => [row.name, row])),
+        revision:
+          source === 'operator'
+            ? ''
+            : mcpDigest([
+                path,
+                String(dev),
+                String(ino),
+                String(ctimeNs),
+                revision.bytes.toString('base64'),
+              ]),
+      };
+      files.set(path, file);
+    }
+    const current = file.rows.get(registration.name);
+    if (!current || canonicalJson(current) !== canonicalJson(registration)) return undefined;
+    if (source !== 'operator') return file.revision;
+    readMarker ??= mcpAttachmentAnchorReader(home);
+    return operatorMcpRegistrationVersion(home, registration, readMarker);
+  };
 }
 
 function credentialRevisions(
@@ -294,6 +320,44 @@ export function prepareNetworkAttachmentTarget(
   profiles: NetworkMcpProfiles,
   purpose: NetworkMcpPurpose,
 ): NetworkAttachmentTarget | undefined {
+  return networkTarget(context, entry, scope, profiles, purpose);
+}
+
+/** A local panel can compare ordinary tool proofs from its own load.
+ * Keep the target private to this function. Guided selection still checks
+ * the live project binding independently. */
+export function networkProofReader(context: McpRegistrationContext, profiles: NetworkMcpProfiles) {
+  const project = verifiedProjectScope(context.cwd, resolveHomeDir(context));
+  const read = registrationReader(context);
+  return (entry: LocalMcpRegistration, scope: McpAttachmentScope, credential?: PanelCredential) => {
+    if (!project) return undefined;
+    const target = networkTarget(context, entry, scope, profiles, 'tools', {
+      project,
+      read,
+      credential,
+    });
+    return target && { proof: target.proof, registrationRevision: target.registrationRevision };
+  };
+}
+
+type PanelCredential = {
+  readonly ready: boolean;
+  readonly bindingVersion: string;
+  readonly continuationPath?: string;
+};
+
+function networkTarget(
+  context: McpRegistrationContext,
+  entry: LocalMcpRegistration,
+  scope: McpAttachmentScope,
+  profiles: NetworkMcpProfiles,
+  purpose: NetworkMcpPurpose,
+  panel?: {
+    project: NonNullable<ReturnType<typeof verifiedProjectScope>>;
+    read: ReturnType<typeof registrationReader>;
+    credential: PanelCredential | undefined;
+  },
+): NetworkAttachmentTarget | undefined {
   const { registration, source } = entry;
   const { name, transport, url, auth } = registration;
   const profile = networkAttachmentProfile(entry, profiles);
@@ -304,13 +368,16 @@ export function prepareNetworkAttachmentTarget(
   )
     return undefined;
   const { id, endpoint, local } = profile;
-  const project = verifiedProjectScope(context.cwd, resolveHomeDir(context));
+  const project = panel?.project ?? verifiedProjectScope(context.cwd, resolveHomeDir(context));
   if (!project) return undefined;
   const subject = mcpAttachmentSubject(context, name, scope, project.key);
-  const registrationRevision = registrationSnapshot(context, entry);
+  const registrationRevision = panel ? panel.read(entry) : registrationSnapshot(context, entry);
   if (!subject || !registrationRevision) return undefined;
-  const binding = auth === undefined ? undefined : readMcpNetworkTarget(context, name, entry);
-  const status = binding && inspectMcpNetworkCredential(resolveHomeDir(context), binding);
+  const binding =
+    panel || auth === undefined ? undefined : readMcpNetworkTarget(context, name, entry);
+  const status = panel
+    ? panel.credential
+    : binding && inspectMcpNetworkCredential(resolveHomeDir(context), binding);
   if (auth !== undefined && !status?.ready) return undefined;
   const guidedSchema = purpose === 'guided-search' ? profiles.guidedSchema : undefined;
   if (

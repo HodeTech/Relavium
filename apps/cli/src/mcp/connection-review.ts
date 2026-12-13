@@ -184,6 +184,7 @@ export async function prepareMcpConnectionReview(
         },
         program,
         context,
+        status?.bindingVersion,
       );
     },
   };

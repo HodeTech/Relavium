@@ -18,6 +18,9 @@ import { loadResolvedConfig } from '../config/load.js';
 import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { ENTER, DOWN, settingsRig } from '../popups/settings.test-support.js';
 import { currentStep } from '../popups/popup-reducer.js';
+import * as authority from './authority-store.js';
+import * as config from '../config/load.js';
+import * as custody from './network-custody.js';
 import * as servers from '../engine/mcp-servers.js';
 import { readMcpManagementView } from './management-view.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
@@ -148,6 +151,41 @@ describe.skipIf(process.platform === 'win32')(
       expect(
         permittedNetworkTools(selected, version, { version: second, recipients: recipients.proof }),
       ).toEqual([lookup]);
+    });
+    it('reads an approved page as a batch and refreshes every proof on the next view', async () => {
+      for (const name of ['second', 'third', 'fourth'])
+        prepareMcpRegistration(context, {
+          action: 'add',
+          registration: { ...registration, name },
+        }).publish();
+      const access = {
+        profiles,
+        tty: { isTTY: true },
+        recipients: () => ({ ...recipients, labels: ['Approved model'] }),
+      };
+      for (const row of readMcpRegistrations(context)) {
+        const selected = prepareNetworkAttachmentTarget(context, row, 'project', profiles, 'tools');
+        if (!selected) throw new Error('missing attachment');
+        const tool = 'mcp_' + selected.id + '_lookup';
+        const version = approveMcpAttachment(selected, discovery, [tool], undefined, accept);
+        prepareNetworkAuto(selected, version, recipients, access.tty)
+          .review([tool])
+          .publish(accept);
+      }
+      const store = vi.spyOn(authority, 'withLocalMcpAuthority');
+      const load = vi.spyOn(config, 'readConfigRevision');
+      const view = () =>
+        readMcpManagementView(context, {}, access).then((v) =>
+          v.registrations.map((r) => r.unattended),
+        );
+      expect(await view()).toEqual(Array(4).fill('approved'));
+      expect(store).toHaveBeenCalledTimes(1);
+      expect(load).toHaveBeenCalledTimes(1);
+      const file = join(home, '.relavium', 'config.toml');
+      writeFileSync(file, readFileSync(file, 'utf8').replace('docs.example', 'other.example'));
+      expect(await view()).toEqual(['review_required', 'approved', 'approved', 'approved']);
+      expect(store).toHaveBeenCalledTimes(2);
+      expect(load).toHaveBeenCalledTimes(2);
     });
     it('keeps saved Auto withdrawable when recipients or profile cannot be verified', async () => {
       const { selected, version, auto } = grant();
@@ -596,6 +634,52 @@ describe.skipIf(process.platform === 'win32')(
         );
         draft.publish();
         expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+      },
+    );
+    it.each([false, true])(
+      'reconciles a completed listing only against its original binding (rotated=%s)',
+      async (rotated) => {
+        prepareMcpRegistration(context, {
+          action: 'edit',
+          registration: { ...registration, auth: { mode: 'bearer', secret: 'offline' } },
+        }).publish();
+        profiles = { ...profiles, enabled: () => true };
+        let version = 'a'.repeat(64);
+        vi.spyOn(custody, 'inspectMcpNetworkCredential').mockImplementation(() => ({
+          destinationApproved: true,
+          revision: 1,
+          ready: true,
+          cleanupPending: false,
+          bindingVersion: version,
+          mutationVersion: version,
+        }));
+        const check = await prepareMcpConnectionReview(
+          context,
+          { namespace: 'team', source: 'operator' },
+          { assertAdmitting: accept },
+        );
+        let current: ReturnType<typeof grant> | undefined;
+        const observed = {
+          ...discovery,
+          tools: discovery.tools.filter((t) => t.name !== 'lookup'),
+        };
+        vi.spyOn(servers, 'connectAgentMcp').mockImplementation(() => {
+          if (rotated) version = 'b'.repeat(64);
+          current = grant();
+          return Promise.resolve({
+            capability: { call: () => Promise.reject(new Error('unexpected call')) },
+            childPids: [],
+            toolDefs: [],
+            skipped: [],
+            toolIdsByServer: new Map(),
+            readDiscovery: () => observed,
+            close: () => Promise.resolve(),
+          });
+        });
+        const result = check.run(new AbortController().signal);
+        if (rotated) await expect(result).rejects.toMatchObject({ reason: 'conflict' });
+        else await result;
+        expect(current?.read()).toEqual(rotated ? [lookup] : []);
       },
     );
     it('compares a registration preview with the current Auto decision', () => {

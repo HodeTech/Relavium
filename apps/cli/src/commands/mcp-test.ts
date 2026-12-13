@@ -222,6 +222,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
               ),
         program,
         context,
+        binding?.bindingVersion,
       );
       return report(
         {

@@ -1410,3 +1410,46 @@ on the prior implementation. Four focused suites passed all 74 tests
 after the change.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,548 passed and 83 skipped.
+
+### Ninth management review at `a2750f67e`
+
+The independent policy reviewer ran 658 offline tests across 18 suites
+and reproduced an observation made with an earlier Bearer binding retiring
+a later approval. Carry the reviewed binding revision from both test
+entry points. Compare under the operator claim before reconciling a live
+listing. Controlled tests rotate synthetic binding metadata during the
+connection and keep a same-binding control. The first run reproduced
+the wrong result on rotation.
+
+The rigor reviewer measured the cost of reading a panel of 300 operator
+HTTP registrations, each with one approved project tool and Auto permission.
+For local management only, read related decisions during the existing
+read-only store visit and pin the marker directory. Reuse the project,
+parsed registration layers and credential observations for that one
+projection. The projection exposes no callable target. Setup, dispatch
+and a new panel still verify state independently. A regression test counts
+the reads, changes the operator file and checks the next view. Eleven
+focused suites passed all 148 tests.
+
+On macOS arm64 and Node 22.23.1, a temporary operator home, one synthetic
+tool per registration and no live services gave the following elapsed
+times. The four observations per cell include the first read.
+
+| Management data only | Before, ms | After, ms |
+|---|---|---|
+| Profiles closed | 267, 245, 242, 241 | 107, 98, 98, 96 |
+| Controlled HTTP profile | 465, 471, 465, 474 | 128, 126, 127, 127 |
+
+After two warmups, time popup opening through the first selectable row
+and the 80 × 24 body renderer with the controlled profile. Use the actual
+Home chat popup host. Check both the selected row and the displayed name.
+
+| Placement | Samples | p50 ms | p95 ms | Max ms |
+|---|---:|---:|---:|---:|
+| Overlay | 30 | 118.27 | 122.51 | 123.31 |
+| Replace | 30 | 117.99 | 120.06 | 121.97 |
+
+This isolated measurement excludes physical terminal output. It does
+not replace the paired integrated qualification.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,551 passed and 83 skipped.

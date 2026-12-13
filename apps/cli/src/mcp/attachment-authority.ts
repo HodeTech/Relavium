@@ -101,6 +101,14 @@ export function inspectMcpAttachment(
 export function readMcpAttachmentDecisions(
   context: McpRegistrationContext,
   names: readonly string[],
+  /** Collect related display facts synchronously while the read-only store
+   * is open. Never retain its handle across the panel's asynchronous work. */
+  inspectRelated?: (
+    decision: NonNullable<ReturnType<typeof inspectSubject>>,
+    store: McpAuthorityDatabase,
+    readMarker: ReturnType<typeof mcpAttachmentAnchorReader>,
+    project: string | null,
+  ) => void,
 ) {
   const home = resolveHomeDir(context);
   const projectKey = mcpAttachmentProjectIdentity(context);
@@ -118,6 +126,8 @@ export function readMcpAttachmentDecisions(
         if (subject === undefined) continue;
         const row =
           store === undefined ? undefined : inspectSubject(home, store, subject, readMarker);
+        if (row?.state === 'approved' && store)
+          inspectRelated?.(row, store, readMarker, projectKey);
         const decision = row ?? markerWithoutDecision(readMarker(subject));
         if (decision !== undefined) scopes[scope] = decision;
       }

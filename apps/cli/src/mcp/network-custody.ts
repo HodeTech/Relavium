@@ -388,7 +388,12 @@ export function readMcpNetworkManagement(
   const authenticated = rows.filter(({ registration }) => registration.auth !== undefined);
   const decisions = new Map<
     LocalMcpRegistration,
-    { phase: string; revision?: string; cleanupPending?: true }
+    {
+      phase: string;
+      revision?: string;
+      cleanupPending?: true;
+      credential?: McpNetworkCredentialState;
+    }
   >();
   if (authenticated.length === 0) return decisions;
   const project = projectModelKey(context.cwd, home);
@@ -407,6 +412,7 @@ export function readMcpNetworkManagement(
             : withdrawalTarget(store, registration.name, secret, source, project));
         const binding = prior === undefined ? undefined : bindingStatus(home, store, prior);
         decisions.set(row, {
+          ...(target && binding?.ready ? { credential: binding } : {}),
           phase:
             target === undefined || binding?.destinationApproved !== true
               ? 'binding_required'

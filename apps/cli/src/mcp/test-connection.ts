@@ -9,6 +9,7 @@ import {
 } from '../engine/mcp-servers.js';
 import { resolveHomeDir } from '../config/load.js';
 import { withMcpOperatorClaim } from '../config/write.js';
+import { inspectMcpNetworkCredential, readMcpNetworkTarget } from './network-custody.js';
 import { mcpAuthorityExists } from './authority-store.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
 import {
@@ -39,6 +40,7 @@ export async function testMcpConnection(
   ) => Promise<boolean>,
   program?: McpAttachmentTarget,
   context?: McpRegistrationContext,
+  reviewedBinding?: string,
 ): Promise<McpConnectionTestResult> {
   const { registration } = selected;
   // Explicit management checks can retire a permission even when activation
@@ -78,11 +80,20 @@ export async function testMcpConnection(
       const home = resolveHomeDir(observed);
       // An empty store cannot contain an older permission. Do not create
       // operator state to run a keyless connection check.
-      if (mcpAuthorityExists(home)) {
+      if (registration.auth || mcpAuthorityExists(home)) {
         withMcpOperatorClaim(home, (verify) => {
           const current = () => {
             verify();
             options.assertAdmitting?.();
+            // Identical TOML can point at a different account after a key
+            // replacement. A listing made under the old account cannot
+            // retire tools approved for the new one.
+            if (registration.auth) {
+              const target = readMcpNetworkTarget(observed, registration.name, selected);
+              const binding = target && inspectMcpNetworkCredential(home, target);
+              if (!binding?.ready || binding.bindingVersion !== reviewedBinding)
+                throw new McpAuthorityDatabaseError('conflict');
+            }
             if (
               read() !== live ||
               mcpAttachmentProjectIdentity(observed) !== project ||

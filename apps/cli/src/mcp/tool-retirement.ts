@@ -18,6 +18,41 @@ const retirementSchema = z
   })
   .strict();
 
+type Approval = { readonly subject: string; readonly token: string };
+function retirement(home: string, approval: Approval, project: string | null) {
+  const subject = {
+    kind: 'attachment' as const,
+    subject: mcpDigest(['mcp-tool-retirement-v1', approval.subject, approval.token, project]),
+    schema: retirementSchema,
+  };
+  const digest = (revision: number, ids: readonly string[]) =>
+    mcpDigest([subject.subject, revision, ids]);
+  const checked = (
+    store: McpAuthorityDatabase | undefined,
+    readMarker = (key: string) => readMcpAttachmentAnchor(home, key),
+  ) => {
+    const current = store?.read(subject);
+    const marker = readMarker(subject.subject);
+    if (
+      marker !== (current === undefined ? undefined : digest(current.revision, current.payload.ids))
+    )
+      throw new McpAuthorityDatabaseError('unavailable');
+    return current;
+  };
+  return { subject, digest, checked };
+}
+
+/** Read-only inspection in one bounded panel projection. */
+export function inspectMcpToolRetirements(
+  home: string,
+  approval: Approval,
+  project: string | null,
+  store: McpAuthorityDatabase | undefined,
+  readMarker: (key: string) => string | undefined,
+): readonly string[] {
+  return retirement(home, approval, project).checked(store, readMarker)?.payload.ids ?? [];
+}
+
 /** A live schema observation can restrict its exact approval only in the workspace that observed it. */
 export function mcpToolRetirements(
   context: McpRegistrationContext,
@@ -25,27 +60,11 @@ export function mcpToolRetirements(
   heldClaim?: () => void,
 ) {
   const home = resolveHomeDir(context);
-  const subject = {
-    kind: 'attachment' as const,
-    subject: mcpDigest([
-      'mcp-tool-retirement-v1',
-      approval.subject,
-      approval.token,
-      mcpAttachmentProjectIdentity(context),
-    ]),
-    schema: retirementSchema,
-  };
-  const digest = (revision: number, ids: readonly string[]) =>
-    mcpDigest([subject.subject, revision, ids]);
-  const checked = (store: McpAuthorityDatabase | undefined) => {
-    const current = store?.read(subject);
-    const marker = readMcpAttachmentAnchor(home, subject.subject);
-    if (
-      marker !== (current === undefined ? undefined : digest(current.revision, current.payload.ids))
-    )
-      throw new McpAuthorityDatabaseError('unavailable');
-    return current;
-  };
+  const { subject, digest, checked } = retirement(
+    home,
+    approval,
+    mcpAttachmentProjectIdentity(context),
+  );
   return {
     read(): readonly string[] {
       const result = withLocalMcpAuthority(home, false, (store) => ({ current: checked(store) }));
