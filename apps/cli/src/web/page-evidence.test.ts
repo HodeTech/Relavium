@@ -288,6 +288,34 @@ describe('static page corpus v1', () => {
       await extract('<title>Handling 404 errors</title><main>Return status 404.</main>'),
     ).toBeDefined();
   });
+  it.each([
+    '429 Too Many Requests',
+    '404 Sayfa bulunamadı',
+    'Too Many Requests',
+    '410 Gone',
+    'Gateway timeout',
+    'HTTP Error 451',
+    'Payment Required',
+    'Error 503',
+    'HTTP/1.1 408 Request Timeout',
+  ])('treats a successful response headed %s as an attempt', async (title) => {
+    expect(
+      await extract('<title>' + title + '</title><main>Please retry later.</main>'),
+    ).toBeUndefined();
+    expect(
+      await extract('<main><h1>' + title + '</h1><p>Please retry later.</p></main>'),
+    ).toBeUndefined();
+  });
+  it.each([
+    'Handling 429',
+    '429 ms timeout',
+    '450 projects supported',
+    '410 seconds',
+    'Gone fishing',
+    'Payment required for premium accounts',
+  ])('keeps a guide titled %s', async (title) => {
+    expect(await extract('<title>' + title + '</title><main>Using the guide</main>')).toBeDefined();
+  });
   it('distinguishes a measured value from a status code in a title', async () => {
     expect(
       await extract('<title>500 ms timeout</title><main>Set it to 500 ms.</main>'),

@@ -621,6 +621,37 @@ export function createChatStore(
     reviewPage = undefined;
     return true;
   };
+  // In Auto the next read can finish while an earlier call is being
+  // inspected. Rebuild only read-only details. Keep the same line when
+  // its field is unchanged, and require a new paint before copying.
+  const refreshDetails = () => {
+    if (review?.kind !== 'details' || review.screen !== 'full' || !review.callId) return;
+    const selected = toolDisplays.get(review.callId);
+    if (!selected) {
+      dismissDetails();
+      return;
+    }
+    const document = detailsDocument(selected, sources);
+    const before = review.document;
+    const anchor = before?.lines[review.cursor.line];
+    const line = anchor
+      ? document.lines.findIndex(
+          (item) =>
+            item.label === anchor.label &&
+            item.start === anchor.start &&
+            item.end === anchor.end &&
+            document.fields[item.field]?.text === before?.fields[anchor.field]?.text,
+        )
+      : -1;
+    review = {
+      ...initialToolReview('details', selected.callId, document),
+      ...(line < 0 ? {} : { cursor: { line, offset: review.cursor.offset } }),
+      selected: review.selected,
+      detailsOrigin: review.detailsOrigin,
+    };
+    acknowledgedReview = undefined;
+    reviewPage = undefined;
+  };
   let tickCount = 0;
   let dirty = false;
   let snapshot: ChatStoreSnapshot = {
@@ -1083,6 +1114,14 @@ export function createChatStore(
         ),
       );
       retainToolDisplays();
+      if (
+        event.phase === 'completed' &&
+        review?.kind === 'details' &&
+        review.screen === 'full' &&
+        review.callId &&
+        (event.callId === review.callId || sources?.related(review.callId, event.callId))
+      )
+        refreshDetails();
       flush();
     },
     bindSources(next) {
@@ -1091,24 +1130,10 @@ export function createChatStore(
       unbindSources?.();
       sources = next;
       unbindSources = next.onExpiry((expired) => {
-        if (
-          review?.kind !== 'details' ||
-          review.screen !== 'full' ||
-          !review.callId ||
-          !expired.has(review.callId)
-        )
-          return;
-        const selected = toolDisplays.get(review.callId);
-        if (selected) {
-          review = {
-            ...initialToolReview('details', selected.callId, detailsDocument(selected, sources)),
-            selected: review.selected,
-            detailsOrigin: review.detailsOrigin,
-          };
-          acknowledgedReview = undefined;
-          reviewPage = undefined;
-        } else dismissDetails();
-        flush();
+        if (review?.kind === 'details' && review.callId && expired.has(review.callId)) {
+          refreshDetails();
+          flush();
+        }
       });
     },
     sealToolPreviews: () => {

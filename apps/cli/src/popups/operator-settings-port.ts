@@ -51,7 +51,7 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
 import {
   hasPageChoices,
   pageSettings,
-  retirePageHosts,
+  preparePageRetirement,
   type PageSettings,
 } from '../web/page-permissions.js';
 import { globalConfigPath } from '../config/write.js';
@@ -265,6 +265,10 @@ export function createOperatorSettingsPort(
         const observed = runtime.refreshHttp(cwd);
         checkPageRefresh(observed.http);
         const edit = prepareChatHttpDomains(action, domains, writeOptions());
+        const retire =
+          action === 'remove' && standardFile
+            ? preparePageRetirement(runtime.homeDir, edit.domains)
+            : undefined;
         return {
           rewrite: edit.rewriteNeeded,
           ignoredAddition: observed.ignoredAddition,
@@ -281,10 +285,8 @@ export function createOperatorSettingsPort(
                   check();
                   verify();
                 };
-                const retired =
-                  action === 'remove' &&
-                  standardFile &&
-                  retirePageHosts(runtime.homeDir, edit.domains, validate);
+                if (retire) edit.assertCurrent();
+                const retired = retire?.(validate);
                 let result;
                 try {
                   result = edit.publish(validate);

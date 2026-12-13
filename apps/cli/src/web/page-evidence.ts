@@ -73,18 +73,29 @@ async function decode(
 // status alone does not make a sign-in wall or an error document useful.
 function unavailable(value: string) {
   const lead = value.trimStart().replace(/^#{1,6}\s+/u, '');
+  // Preserve common numeric error headings even when the explanation
+  // is localized. A duration or a data size can start with the same digits.
   if (
     /^\d+\s+(?:ns|µs|ms|s|sec|seconds?|minutes?|hours?|days?|[kmgt]?i?b|bytes?|saniye|dakika|saat|gün)\b/iu.test(
       lead,
     )
   )
     return false;
+  if (/^(?:40[0-4]|408|410|429|50[0-4])\b/u.test(lead)) return true;
+  if (
+    /^(?:http(?:\/\d(?:\.\d)?)?\s+(?:(?:status|error)[ :]+)?|(?:status|error)[ :]+)[45]\d\d\b/iu.test(
+      lead,
+    )
+  )
+    return true;
+  if (/^[45]\d\d(?:[.! ]*(?:$|\n)|\s*[|:–—-])/u.test(lead)) return true;
+  const heading = lead.replace(/^[45]\d\d[ \t]+/u, '');
   return (
-    /^(?:40[0134]|50[0-4]|access denied|(?:sign|log) in to continue|page not found|(?:please )?enable javascript|javascript (?:is )?required)\b/iu.test(
-      lead,
+    /^(?:access denied|(?:sign|log) in to continue|page not found|(?:please )?enable javascript|javascript (?:is )?required)\b/iu.test(
+      heading,
     ) ||
-    /^(?:not found|(?:sign|log) in|forbidden|unauthorized|bad gateway|internal server error|service unavailable)(?:[.! ]*(?:$|\n)|\s+[|–—-])/iu.test(
-      lead,
+    /^(?:not found|(?:sign|log) in|bad request|forbidden|unauthorized|payment required|request timeout|gone|too many requests|rate limit exceeded|unavailable for legal reasons|bad gateway|gateway timeout|internal server error|service unavailable)(?:[.! ]*(?:$|\n)|\s+[|–—-])/iu.test(
+      heading,
     )
   );
 }

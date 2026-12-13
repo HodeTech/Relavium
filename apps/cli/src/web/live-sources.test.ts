@@ -104,6 +104,33 @@ describe('host observations', () => {
     expect(displayed()).toContain('expired');
     store.sealToolPreviews();
   });
+  it.each(['search', 'read'])('updates an open %s as a related Auto read finishes', (callId) => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const book = liveSources();
+    store.bindSources?.(book);
+    book.begin();
+    const lookup = { callId: 'search', toolId: 'web_search' };
+    const load = { callId: 'read', toolId: 'http_request' };
+    store.applyToolLiveEvent({ ...lookup, phase: 'started' });
+    book.search(
+      'search',
+      'Results',
+      [{ id: book.identifier(), url, title: 'Guide', snippet: 'Earlier text' }],
+      false,
+    );
+    store.applyToolLiveEvent({ ...lookup, phase: 'completed', outcome: 'success' });
+    store.applyToolLiveEvent({ ...load, phase: 'started' });
+    store.openDetails(callId);
+    const displayed = () => JSON.stringify(store.getSnapshot().review?.document?.preview.fields);
+    expect(displayed()).not.toContain('Same destination');
+    const read = page(book.identifier());
+    book.page('read', 'Read', read, read);
+    store.applyToolLiveEvent({ ...load, phase: 'completed', outcome: 'success' });
+    expect(displayed()).toContain('Same destination');
+    expect(displayed()).toContain(read.id);
+    expect(displayed()).toContain(callId === 'read' ? read.text : 'Earlier text');
+    store.sealToolPreviews();
+  });
   it('distinguishes reads, excerpts and attempts in the chooser and transcript with fixed labels', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const book = liveSources();

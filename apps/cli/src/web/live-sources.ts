@@ -24,6 +24,10 @@ function destination(source: Observation) {
   return source.kind === 'Search hit' ? source.url?.split('#', 1)[0] : source.url;
 }
 
+function relatedEntries(a: Entry, b: Entry) {
+  return a.turn === b.turn || (!!a.url && destination(a) === destination(b));
+}
+
 /** Only host observations enter this generation. The store keeps no
  * requests or model citations. No persistent reader or refetch path. */
 export function liveSources() {
@@ -49,13 +53,20 @@ export function liveSources() {
     while (bytes > 128 * 1024 || entries.length > 32) {
       const first = entries.shift();
       if (!first) break;
-      expired.add(first.call);
+      const retire = (item: Entry) => {
+        expired.add(item.call);
+        for (const other of entries) if (relatedEntries(item, other)) expired.add(other.call);
+      };
+      retire(first);
       bytes -= size(first);
       // Hits are appended together. Retire a complete search so that
       // /details never presents a partial result as the whole call.
       while (entries[0]?.call === first.call) {
         const sibling = entries.shift();
-        if (sibling) bytes -= size(sibling);
+        if (sibling) {
+          retire(sibling);
+          bytes -= size(sibling);
+        }
       }
     }
     expire(expired);
@@ -144,6 +155,12 @@ export function liveSources() {
           if (name) names.add(name);
         }
       return [...names];
+    },
+    related(call: string, changed: string) {
+      const own = entries.filter((entry) => entry.call === call);
+      return entries.some(
+        (entry) => entry.call === changed && own.some((item) => relatedEntries(item, entry)),
+      );
     },
     display(call: string) {
       const item = entries.find((entry) => entry.call === call);

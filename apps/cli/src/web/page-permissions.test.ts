@@ -129,6 +129,31 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
       expect((await start()).permits()).toBe(true);
     },
   );
+  it.each(['replace', 'unrelated', 'generation'])(
+    'keeps choices when a pending global removal is stale after %s',
+    async (reason) => {
+      const a = await start(),
+        b = await start();
+      a.allow();
+      const stale = a.web.prepare('remove', [host]);
+      if (reason === 'replace') {
+        b.web.prepare('remove', [host]).publish();
+        b.web.prepare('add', [host]).publish();
+      } else if (reason === 'unrelated') b.web.prepare('add', ['extra.example']).publish();
+      else {
+        // A restrictive change can survive an interruption before file publication.
+        const { preparePageRetirement } = await import('./page-permissions.js');
+        const retire = preparePageRetirement(home, [host]);
+        withMcpOperatorClaim(home, (verify) => retire(verify));
+      }
+      const newer = await start();
+      if (reason !== 'unrelated') newer.allow();
+      expect(newer.permits()).toBe(true);
+      expect(() => stale.publish()).toThrow(configWrites.ConfigRevisionChangedError);
+      expect(newer.permits()).toBe(true);
+      expect((await start()).permits()).toBe(true);
+    },
+  );
   it('retries a blocked removal before permitting a re-added domain', async () => {
     const a = await start(),
       b = await start();

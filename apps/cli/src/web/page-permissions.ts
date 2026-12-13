@@ -4,7 +4,11 @@ import { z } from 'zod';
 import { normalizeChatHttpDomain, extractChatHttpAuthority } from '@relavium/shared';
 import { setTimeout } from 'node:timers/promises';
 import { recordRetirements, retiredPages } from './page-retirements.js';
-import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
+import {
+  ConfigRevisionChangedError,
+  globalConfigPath,
+  withMcpOperatorClaim,
+} from '../config/write.js';
 import { currentChatDomains, loadChatConfig, type LoadedConfig } from '../config/load.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { mcpAuthorityExists, mcpDigest } from '../mcp/authority-store.js';
@@ -59,21 +63,26 @@ function index(home: string, reconcile = false) {
   };
 }
 
-/** Called only under the operator claim. Shrink even on unqualified hosts.
- * A failure after the generation change cannot restore project access. */
-export function retirePageHosts(home: string, names: readonly string[], verify: () => void) {
-  if (!mcpAuthorityExists(home)) return false;
-  const { version, hosts } = index(home);
-  const next = { ...hosts };
-  let changed = false;
-  for (const name of names) {
-    if (next[key(name)]) {
-      delete next[key(name)];
-      changed = true;
+/** Bind removal to the reviewed generations, even when a previous
+ * restrictive write could not publish its config edit. Invoke under the
+ * operator claim after validating the prepared configuration. */
+export function preparePageRetirement(home: string, names: readonly string[]) {
+  const snapshot = mcpAuthorityExists(home) ? index(home).hosts : {};
+  const reviewed = names.map(key).map((digest) => ({ digest, generation: snapshot[digest] }));
+  return (verify: () => void) => {
+    const latest = mcpAuthorityExists(home) ? index(home) : undefined;
+    const next = { ...latest?.hosts };
+    let changed = false;
+    for (const { digest, generation } of reviewed) {
+      if (next[digest] !== generation) throw new ConfigRevisionChangedError(globalConfigPath(home));
+      if (generation) {
+        delete next[digest];
+        changed = true;
+      }
     }
-  }
-  if (changed) replacePermission(home, generations, version, next, verify);
-  return changed;
+    if (changed && latest) replacePermission(home, generations, latest.version, next, verify);
+    return changed;
+  };
 }
 
 export interface PageLaunch {

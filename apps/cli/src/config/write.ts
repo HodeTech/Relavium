@@ -476,7 +476,7 @@ export function prepareChatHttpDomains(
   action: 'add' | 'remove',
   input: readonly string[],
   options: OperatorSettingWriteOptions,
-): PreparedConfigWrite & { readonly domains: readonly string[] } {
+): CheckedConfigWrite & { readonly domains: readonly string[] } {
   const domains = new Set<string>();
   if (input.length === 0 || input.length > 128)
     throw new CliError('invalid_invocation', 'Choose between 1 and 128 domains.');
@@ -1103,6 +1103,12 @@ function preparePreferenceWrite(
   );
 }
 
+/** Check an edit before committing a dependent withdrawal. The atomic
+ * publication still repeats all of its own checks before rename. */
+interface CheckedConfigWrite extends PreparedConfigWrite {
+  assertCurrent(): void;
+}
+
 function prepareWrite(
   update: (existing: GlobalConfig) => unknown,
   home: string,
@@ -1110,7 +1116,7 @@ function prepareWrite(
   observer?: ConfigReadObserver,
   validateAtPublication?: (existing: GlobalConfig, candidate: GlobalConfig) => void,
   recoverOriginal = false,
-): PreparedConfigWrite {
+): CheckedConfigWrite {
   const target = resolve(targetPath ?? globalConfigPath(home));
   const dir = dirname(target);
   // This precedes the loader and any creation or chmod, including for dangling links.
@@ -1125,12 +1131,6 @@ function prepareWrite(
     throw cause;
   }
   observer?.observed(existing.preferences?.default_mode ?? 'ask');
-  const next = update(existing);
-  if (next === existing) return prepareGlobalPreferences({});
-  const validated = validateForWrite(next, target);
-  validateAtPublication?.(existing, validated);
-  const text = stringifyToml(validated);
-  verifyRoundTrips(text, target);
   const assertRevision = () => {
     let current: ConfigRevision | undefined;
     try {
@@ -1154,12 +1154,22 @@ function prepareWrite(
     }
     throw new ConfigRevisionChangedError(target);
   };
+  const next = update(existing);
+  if (next === existing) return { ...prepareGlobalPreferences({}), assertCurrent: assertRevision };
+  const validated = validateForWrite(next, target);
+  validateAtPublication?.(existing, validated);
+  const text = stringifyToml(validated);
+  verifyRoundTrips(text, target);
   let published = false;
   let recovery: ConfigRecovery | undefined;
   const original = recoverOriginal ? revision : undefined;
   const restoreTarget =
     original === undefined ? undefined : guardPreferenceRestore(target, original.stat);
   return {
+    assertCurrent() {
+      assertRevision();
+      validateAtPublication?.(existing, validated);
+    },
     rewriteNeeded: revision !== undefined,
     reformats:
       revision !== undefined && !revision.bytes.equals(Buffer.from(stringifyToml(existing))),
