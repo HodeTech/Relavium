@@ -63,10 +63,14 @@ export function searchTestStatus(home: string, binding?: Pick<KeyedSearchBinding
   const pending = open || earlier || unknown;
   const latest = open
     ? uncertain
-    : last?.phase === 'settled' && (same || unknown)
+    : last?.phase === 'settled'
       ? same
         ? searchSummary(last)
-        : uncertain
+        : unknown
+          ? uncertain
+          : last.sent
+            ? 'Previous key · Search sent. May use credits.'
+            : 'Previous key · Search not sent.'
       : undefined;
   const late = prior?.late;
   const summary =

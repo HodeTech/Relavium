@@ -126,7 +126,13 @@ export function readKeyedSetup(
 
     const eligible = () => {
       try {
-        return !!profile.egress && profile.current() && access?.tty.isTTY === true;
+        return (
+          access?.tty.isTTY === true &&
+          access.profiles.keyed === profile &&
+          !!profile.egress &&
+          access.profiles.current() &&
+          profile.current()
+        );
       } catch {
         return false;
       }
@@ -186,9 +192,20 @@ export function readKeyedSetup(
       });
     }
     const staged = account.state === 'staged';
-    const source = eligible()
+    const qualified = eligible();
+    const source = qualified
       ? keyedBinding(home, profile, staged ? 'existing' : 'setup')
       : undefined;
+    // Reading a key generation and consulting host eligibility may span
+    // another process's edit. Never display a different key's dated check
+    // on a test or selection, even when project and test rows stayed put.
+    if (qualified && source?.version !== account.savedVersion)
+      return {
+        status: 'Search key changed · Reopen Search',
+        tag: 'Needs review',
+        lines: ['Reopen Search to review the current key.'],
+        actions: [],
+      };
     const previous = staged && !!source;
     const test = searchTestStatus(
       home,

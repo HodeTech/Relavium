@@ -230,7 +230,12 @@ describe.skipIf(process.platform === 'win32')(
       searchAccount(home, profile).change('save', accept, 'new-example');
       expect(searchTestStatus(home, active()).checked).toBeUndefined();
     });
-    async function settings(work?: import('@relavium/db').EgressWorkOptions, offline = false) {
+    async function settings(
+      work?: import('@relavium/db').EgressWorkOptions,
+      offline = false,
+      current = () => true,
+      keyed = profile,
+    ) {
       const { readGuidedSetup } = await import('./guided-setup.js');
       return readGuidedSetup(
         { home, cwd: home },
@@ -239,11 +244,56 @@ describe.skipIf(process.platform === 'win32')(
           ? undefined
           : {
               tty: { isTTY: true },
-              profiles: { keyed: profile, current: () => true, enabled: () => false },
+              profiles: { keyed, current, enabled: () => false },
               recipients: () => undefined,
             },
       ).keyed;
     }
+    it('does not lend an earlier verification to a replacement while setup loads', async () => {
+      egress.openConnection.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+      await test()(new AbortController().signal);
+      const rotate = vi
+        .fn(() => true)
+        .mockImplementationOnce(() => {
+          searchAccount(home, profile).change('save', accept, 'replacement-fixture');
+          return true;
+        });
+      const view = await settings(undefined, false, () => true, { ...profile, current: rotate });
+      expect(rotate).toHaveBeenCalled();
+      expect(view?.actions.some((action) => action.id === 'test' || action.id === 'use')).toBe(
+        false,
+      );
+      expect(view?.tag).toBe('Needs review');
+      expect((await settings())?.lines.join(' ')).toContain('not checked');
+      expect(egress.openConnection).toHaveBeenCalledOnce();
+    });
+    it('closes a test on host withdrawal but keeps local repair', async () => {
+      let eligible = true;
+      const read = () => settings(undefined, false, () => eligible);
+      const action = (await read())?.actions.find((row) => row.id === 'test');
+      if (!action) throw new Error('Test not offered');
+      egress.resolveHost.mockImplementationOnce(() => {
+        eligible = false;
+        return Promise.resolve(['93.184.216.34']);
+      });
+      await action.run('home', new AbortController().signal);
+      expect(egress.openConnection).not.toHaveBeenCalled();
+      const local = await read();
+      expect(local?.actions.map((a) => a.id)).toEqual(['remove']);
+      expect(local?.lines.join(' ')).toContain('Search not sent');
+    });
+    it('preserves a stopped test receipt for an earlier binding after rotation', async () => {
+      egress.resolveHost.mockImplementationOnce(() => {
+        searchAccount(home, profile).change('save', accept, 'replacement-fixture');
+        return Promise.resolve(['93.184.216.34']);
+      });
+      await test()(new AbortController().signal);
+      expect(egress.openConnection).not.toHaveBeenCalled();
+      const status = searchTestStatus(home, active());
+      expect(status.checked).toBeUndefined();
+      expect(status.summary).toContain('Previous key · Search not sent');
+      expect(status.pending).toBe(false);
+    });
     it('keeps a dated observation and unresolved charge visible without a profile or key', async () => {
       egress.openConnection.mockResolvedValueOnce(reply(200, '{"results":[]}'));
       await test()(new AbortController().signal);
