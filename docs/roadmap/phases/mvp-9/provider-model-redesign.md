@@ -331,7 +331,8 @@ flowchart LR
 ### Implementation and review plan
 
 The nine increments are the delivery dependencies. The
-[four local changes](implementation-log.md) cover them in order. A checked
+[four implementation steps](implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+merged in PR #106. A checked
 item below has the stated local proof. An open item can include delivered
 code. Use the [rollout register](implementation-log.md#rollout-register)
 to see which consumers can run, which are exercised with fixtures and

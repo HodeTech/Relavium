@@ -171,14 +171,14 @@ platform-specific. Read the [architecture overview](docs/architecture/) or the
 
 ## Where things stand
 
-Relavium is under active development, and the CLI comes first. Three states, kept apart on
-purpose, because "built" and "published" are not the same thing:
+The CLI comes first. The source build includes features scheduled for v0.2.0.
 
 | State | What it is |
 |---|---|
 | **Published** — `relavium@0.1.1` on npm | The workflow runtime, the chat, authoring, and the inbound MCP client, listed in full [below](#whats-in-relavium011). |
 | **Built on `main`, not published** — on the way to v0.2.0 | `relavium` opens a full-screen **Home** where you do everything ([ADR-0122](docs/decisions/0122-the-home-is-the-interactive-product.md)): connect a provider, start a project, chat, run a workflow, answer its gates, browse and resume past work. The chat can read, search and edit files and run commands, under four honest modes (`ask`, `plan`, `accept-edits`, `auto`) with a docked approval card and per-session command approvals. One **surface language** runs through the whole CLI ([PR #103](https://github.com/HodeTech/Relavium/pull/103), MVP-11): reports, settings and flows are centred popups, the questions the system asks are bottom sheets, the slash palette is ordered, the Home is calm and two pages deep, and the transcript has a margin the host draws, so the product's own marks and the words a model writes stay apart. Its [close-out evidence](docs/roadmap/phases/mvp-11/closeout-evidence.md) lists what is still owed. |
-| **In development** | MVP-5 adds project instructions, Notes, Skills, file Undo, waiting messages, operator settings and a revised Auto mode. See the [MVP-5 implementation record](docs/roadmap/phases/mvp-5/implementation-log.md). |
+| **Also on `main`** | [Project instructions, Notes, Skills and Undo](docs/roadmap/phases/mvp-5/implementation-log.md), [workflow authoring in chat](docs/roadmap/phases/mvp-6/implementation-log.md) and [provider, model and local MCP management](docs/roadmap/phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13). Inspect a model's route and limits, check account availability and select local MCP tools. |
+| **Next for the CLI** | [Web search, page reading and network MCP in chat](docs/roadmap/phases/mvp-7.md). [Production catalog qualification](docs/roadmap/phases/mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect) continues in parallel. |
 | **Planned** | A Tauri desktop app (the agent-management center, not an IDE), a VS Code extension, managed inference, and cloud execution. |
 
 Publication of v0.2.0 is held by a release guard until the pre-1.0 release path is decided,

@@ -1,5 +1,9 @@
 # Provider and model qualification · 2026-12-13
 
+The [PR #106 merge checkpoint](implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+records the final hosted results and the scope delivered to `main`.
+The measurements below identify the local revisions under test.
+
 The initial qualification covers Relavium `9709036f2..248b4355f` and relavium-catalog
 `99a7e23..0b92d81` on `development`. The [implementation log](implementation-log.md)
 and [PR corrections](pr-106-corrections.md) give the earlier baselines.
@@ -140,7 +144,8 @@ controlled removal and restored test file times were 22.15, 29.75 and
 28.48 seconds. All 23 cases passed before and after the removal. Only
 the intended case failed while the change was active.
 Treat these as local observations. The hosted Linux worker had a different
-load and machine. The next remote run must verify the result there.
+load and machine. All three filesystem shards passed in the
+[final hosted run](https://github.com/HodeTech/Relavium/actions/runs/49046595153).
 
 Reproduce the diagnostics separately on a stable checkout with the
 reviewed native assets, installed workspace and built packages.

@@ -769,6 +769,10 @@ ADR-0036 additively).
 > and model lifecycle across 2.6.I and the catalog successor. This workstream retains the original
 > MCP scope and acceptance, as well as the history of the provider work.
 
+**Merged 2026-12-13.** [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+delivered provider and model management and the local MCP lifecycle on `main`.
+The [network portion of MVP-A21](mvp-7/network-mcp.md) remains in MVP-7.
+
 This workstream addressed two gaps in the original CLI, provider and key management
 outside the onboarding wizard and MCP registration through hand-edited `[[mcp_servers]]`
 config. The implemented [provider](../../reference/cli/provider-and-model-management.md)
@@ -1569,8 +1573,8 @@ on 2026-11-08, when MVP-2 was re-planned around the Home
 | MVP-A17 | 2.6.E | **Session entry flags.** `relavium chat --model/--provider` and a one-shot prompt mode; headless stays fail-closed; both follow ADR-0110's compatibility rules. **Planned 2026-11-29:** MVP-5 unit 7 ([plan](mvp-5/unit-7-input-and-entry.md)), together with the type-ahead queue ([ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)). |
 | MVP-A18 | 2.6.B | **A minimal `relavium init`** scaffolds `.relavium/` instead of being a dead command. **Home-first (2026-11-08):** `/init` in the Home shares its core and shows what it will create before writing; the search for a project's `.relavium/` stops treating the global `~/.relavium` as a project folder ([MVP-2 plan](#mvp-2-plan--home-first-2026-11-08), decision 9). |
 | MVP-A19 | 2.6.B | **Starter content.** Two or three starter workflows and agents a new user can run unchanged. |
-| MVP-A20 | 2.6.I | **Masked `provider set-key` on a TTY** instead of refusing an interactive terminal. Secret-input sitting. |
-| MVP-A21 | 2.6.I | **Explicitly attach selected MCP tools to the built-in chat agent** under [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md). Stdio uses ADR-0084 consent. Network attachment and execution wait for MVP-7/D90. |
+| MVP-A20 | 2.6.I | **Complete in PR #106.** Masked `provider set-key` on a TTY. See the [provider checks](mvp-9.md#step-6-guided-setup-and-registration-correction--2026-12-07). |
+| MVP-A21 | 2.6.I | **Partially complete.** PR #106 delivered explicit local stdio tool attachments for the built-in agent under [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) and ADR-0084 consent. [Network attachment, execution and withdrawal](mvp-7/network-mcp.md) remain in MVP-7/D90. |
 | MVP-A22 | 2.6.F | **Upgrade from `0.1.1`.** A populated `0.1.1` home (history.db with migrations 0000–0004, config.toml, keychain entries) upgrades through v0.2.0, with a seeded-then-migrated test. |
 | MVP-A23 | 2.6.F | **Release prerequisites for v0.2.0.** The D59 release ADR and guard change; version and CHANGELOG including the Node ≥22 break; npm token, 2FA, provenance and the `v*` ruleset verified; the publish credential scoped to the release job, either npm trusted publishing (OIDC, no long-lived token) or the `release` deployment environment with a `v*`-tag deployment policy and a required reviewer holding `NPM_TOKEN`, with the repository-level secret deleted (PR #96 review, 2026-11-04; chosen in the D59 release ADR); the interactive Home and chat checked on a real Windows terminal; a manual three-provider end-to-end turn; first-read docs (README, npm README, tutorials, runbooks) describing what ships. |
 | MVP-A24 | 2.6.G | **Actionable Continue rows (first slice of the actionable strip).** At an empty Home prompt, Down moves focus into the recent sessions; Up and Down move, Enter resumes, Esc returns to the prompt. Run and gate rows stay display-only until the hub milestone. A row from another directory shows that directory and, on Enter, how to open it there. The focused row and the keyless row always stay on screen at 80×24, until MVP-3's row budget replaces this rule. Keyboard-first, inline parity ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §4). |

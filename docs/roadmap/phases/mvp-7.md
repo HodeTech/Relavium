@@ -1,6 +1,6 @@
 # MVP-7 — Web search, page reading and network MCP in chat
 
-> Status: Search and Auto experience selected · Network policy and delivery proposed · 2026-12-13 · CLI v0.2.0 · no activation or implementation claimed
+> Status: Next CLI implementation milestone · Search and Auto decisions merged in PR #106 · Activation requires qualification · 2026-12-13
 
 A developer asks, “Does the current migration guide still recommend this option?”
 In Ask they see the **query** before it leaves. In every mode they can
@@ -76,8 +76,11 @@ exercises policy at `3df14a3e8` and `53bf76f8e`.
 Provider management and local MCP moved ahead of Web. The
 [product sequence](../current.md#next-work--the-cli-mvp) still requires
 the network-policy review before MVP-9 completion and MVP-10 release work.
-Reconcile the integration head with [MVP-9's implementation evidence](mvp-9/implementation-log.md)
-and [review corrections](mvp-9/pr-106-corrections.md) before implementing.
+[PR #106 merged](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+on 2026-12-13. Start [unit 0](#delivery-order) from `7d0c44f0e` or its
+equivalent `development` tree at `b9cd41a5f`. Recheck later changes against
+this baseline. ADR-0215 and ADR-0216 were Accepted at the merge.
+No Web capability was enabled by PR #106.
 
 | Existing obligation | MVP-7 deliverable | Limit |
 |---|---|---|

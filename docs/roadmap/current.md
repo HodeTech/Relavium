@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-12
+> Last updated: 2026-12-13
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -14,7 +14,19 @@ This page tracks what is active **right now** and the order of the next work. Th
 milestone spine are in [README.md](README.md). Finished work keeps its record in the phase registers; this page
 links to those records instead of restating them ([History](#history)).
 
-**Current milestone (2026-12-06).** MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
+**Current milestone (2026-12-13).** [PR #106](https://github.com/HodeTech/Relavium/pull/106)
+merged the MVP-9 provider, model, catalog and local MCP implementation into
+`main` as `7d0c44f0e`. The [merge checkpoint](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+records the final checks and what remains disabled.
+
+**Next — [MVP-7](phases/mvp-7.md#delivery-order).** Check the network
+policy and test conditions against the merged CLI in unit 0. The first
+code increment is 13a, the shared policy foundation for both chat hosts.
+The Web and Auto decisions landed as documentation in PR #106.
+In parallel, continue the [MVP-9 qualification work](phases/mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect).
+MVP-10 owns the v0.2.0 release.
+
+**Previous milestones.** MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 as `670c2386`. [MVP-6](phases/mvp-6.md) is complete and on `main` through
 [PR #105](https://github.com/HodeTech/Relavium/pull/105) (merge commit `ee5514136`, merged 2026-12-06);
 the [PR #105 merge checkpoint](phases/mvp-6/implementation-log.md#pr-105-merge-checkpoint-2026-12-06)
@@ -94,21 +106,21 @@ evidence summary, the recorded Wave 3 splits and the process amendments.
 | Phase 2.6 — Conversational authoring | 2.6.C done; 2.6.F done except its release clause; 2.6.Q P1–P5 landed. **MVP-1, MVP-2 and MVP-3 (with MVP-3b, MVP-3c and MVP-3d) are complete on `main`** (PR #97, PR #98 and PR #99, merged 2026-11-18). Between MVP-3 and MVP-4 the native adapter's first increment (concurrent processes on one operator home, [ADR-0135](../decisions/0135-concurrent-processes-on-one-operator-home-wait-for-the-allocation-claim.md)) and two CI decisions also landed on `main` (PR #100, 2026-11-18). **MVP-4 (steps 1–7) is complete on `main`** (PR #101, merged 2026-11-21; two review rounds each, three for step 5; steps 1–4 on 2026-11-19, step 5 — the `/permissions` sheet — on 2026-11-20 and 21, steps 6 and 7 — `Esc` out of the full view and the Home entry points — on 2026-11-21; [ADR-0137](../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md), Accepted 2026-11-20, added steps 5, 6 and 7, all implemented before the pull request; **[PR #101](https://github.com/HodeTech/Relavium/pull/101) (`development`→`main`) was opened and merged on 2026-11-21 as `0a599a36`**, after its review (three reports) was answered on the same day by corrections, listed in [PR #101 review corrections](phases/phase-2.6-conversational-authoring.md#pr-101-review-corrections--2026-11-21) with what was fixed, refuted, deferred and what needs a human; the [PR #101 merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-101-merge-checkpoint-2026-11-21) records the evidence and what is still owed, above all the Windows runbook rows 1–16; the [implementation record](phases/phase-2.6-conversational-authoring.md#mvp-4-implementation-record) owns progress). **MVP-8 (the Home as hub, steps 1 to 5) is complete on `main`** (PR #102, merged 2026-11-24 as `c17e9763`; [ADR-0139](../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) and [ADR-0140](../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) accepted 2026-11-22; three external review reports and three security sittings answered before the merge; the [PR #102 merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-102-merge-checkpoint-2026-11-24) records the evidence and what is still owed, above all the Windows runbook rows 1–38 on real terminals). **MVP-11** (one surface language for the CLI: popups, sheets, the palette order, the Home and the chat; [plan](phases/mvp-11.md)) is **complete on `main`**: built in units 1 to 10 (2026-11-24 to 2026-11-28) and merged as [PR #103](https://github.com/HodeTech/Relavium/pull/103) (`79479a62`, 2026-11-28; the [close-out evidence](phases/mvp-11/closeout-evidence.md) records what is met, partly met and owed, and the [PR #103 merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-103-merge-checkpoint-2026-11-28) the merge) (D79); the remaining workstreams and whole-phase exit stay open (D73, [ADR-0122](../decisions/0122-the-home-is-the-interactive-product.md)). **2.6.N/O's first delegation increment is on `development` (2026-12-05)** ([phase record](phases/phase-2.6-conversational-authoring.md#first-delegation-increment--2026-12-05)) |
 | Phases 3–7 | Not started — desktop, VS Code, then Product Phase 2 (managed inference, cloud) |
 | Publication | npm serves `0.1.1`. Nothing newer can be published yet: Step 9a.1's interim guard, on `main` since PR #96, refuses every artifact until D59's superseding release ADR is Accepted |
-| Branches | As of 2026-12-12, `main` is at `ee5514136` ([PR #105](https://github.com/HodeTech/Relavium/pull/105)). [PR #106](https://github.com/HodeTech/Relavium/pull/106) covers the MVP-9 foundation on `development`. See the [review corrections](phases/mvp-9/pr-106-corrections.md) for local changes since `a14124625`. |
+| Branches | On 2026-12-13 [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) merged `development` at `b9cd41a5f` into `main` as `7d0c44f0e`. |
 | Open CI observations | **2026-11-29, PR #103:** the runs on its last heads failed on test limits, in turn: `2d6f7a8e` (five tests on vitest's 5 s default and a 200 ms bound), `395b8815` (one test's own 5 s wait for the `/models` popup, whose cause was not found) and `b29a0adc` (three secrets shards: the causal controls fence every test of their files at 15 s, and a sweep of the limits had raised four); the maintainer's `66e362a7` put the four back and was merged, **its run (`46192569156`) and the merge commit's (`46192591449`) had not finished when this was written**. The rule since: a limit in a test is a ceiling on a hang, not a measure of speed (`vitest.config.ts`: 60 s a test and a hook), and a test in a file a causal control runs keeps at most 15 s ([PR #103 merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-103-merge-checkpoint-2026-11-28)). **2026-12-06:** [ADR-0206](../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md) moves the complete Node 22 suite off the per-commit path; `floor-check` now runs typecheck, a targeted runtime-sensitive slice and build, while `node-floor-full` runs the complete sharded suite nightly and on demand. The 55-minute timeout observation is closed by that change, not by raising the limit. `node-floor-full.yml` is on `main` since the PR #105 merge (`ee5514136`), so the nightly and on-demand full-suite checks are active; the per-commit targeted `floor-check` is active on `development`. Dispatch the full suite against a development head with `gh workflow run node-floor-full.yml --ref development`. Earlier observations follow. PR #101's final-head run `44941661476` (`9e77ff04`) passed all 29 jobs before the merge, and SonarCloud's gate on the pull request went from red (`new_reliability_rating` C, one S7727 bug on `60b65954`) to OK on `9e77ff04`; the merge commit's own `push` run (`44945900314`) and Sonar's analysis of `main` had not finished when this was written, and a Sonar status is per branch. PR #100's final-head run `44402914088` (`2ce6a252`) passed all 29 jobs, and the narrowed `coverage` job took 10–12 minutes (it took 26–45+ before), so PR #99's limit observation is closed (the `coverage` job had stopped at the 45-minute limit on PR #99's final head in both runs; the merge commit's identical tree passed it in 41 min 10 s). The completed runs that were missing exist and passed: `44424575691` on `639134b2` (the docs-only final head of PR #100, `push`, success), `44424607930` on the merge commit `1e71f652` (`push`, success) and `44895457644` on `9c5985ac` (the head of PR #101 when it was opened, `push`, success). Open: one acceptance-tool test timed out once in a secrets-control shard on `main`'s PR #99 merge run (its case bound is 30 s now, the cause is not measured); a scheduled `model-catalog` live effort test hit its five-second default on 2026-11-18. See [deferred-tasks.md](deferred-tasks.md#pr-99-merge-ci-observations-2026-11-18); none is classified as flaky without a measured rate |
 
 ### What a CLI user meets today
 
-The published npm package remains `0.1.1`; the following describes the current
-`main` checkout after PR #101. MVP-1 supplies visible run outputs, run ids, liveness
+The published npm package remains `0.1.1`. The following describes the
+`main` checkout after PR #106. MVP-1 supplies visible run outputs, run ids, liveness
 and useful missing-key handling. MVP-2 adds readable Markdown and wrapping, native
 provider setup and key management, safe project initialization, and searchable
 session discovery/resume with visible history. MVP-3 makes the chat agent able to edit. Several `relavium` processes on one operator home can now write at the same time: each
 waits its turn for the staging inventory instead of failing a write (PR #100, ADR-0135).
 
 The built-in chat agent starts in `ask`: it asks before an effect, `plan` only reads,
-`accept-edits` accepts file edits and `auto` is unchanged
-([ADR-0130](../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md)).
+`accept-edits` accepts file edits and `auto` follows the
+[accepted risk policy](../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md).
 It reads, searches, edits and writes files under a docked approval card; the card's
 full view (`[v]`) and `/details` show the change on one scrollable screen
 ([ADR-0129](../decisions/0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md),
@@ -122,8 +134,9 @@ withdraw what you remembered, one interrupt keymap rules `Ctrl+C` and `Esc`, and
 instead of dying at it. The Home covers first-run, project and session
 journeys. With MVP-8 (PR #102) the Home is the hub: it runs a workflow and answers its
 gates and budget questions inside it, browses and resumes runs, looks at agents, reads help, and
-imports a workflow or sets a model price in a form; broader provider/MCP
-management is MVP-9. The
+imports a workflow or sets a model price in a form. [MVP-9](phases/mvp-9.md)
+adds provider setup, account-aware model selection, diagnostic history and
+local MCP management on `main`. The
 [MVP-3 merge checkpoint](phases/phase-2.6-conversational-authoring.md#mvp-3-merge-checkpoint-2026-11-18)
 owns delivered scope and acceptance evidence; the
 [MVP-2 merge checkpoint](phases/phase-2.6-conversational-authoring.md#mvp-2-merge-checkpoint-2026-11-11)
@@ -642,14 +655,14 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    `/export` hint, 2.6.D's `{{ctx.*}}` and `agent run --input`, and starter content (MVP-A19). The generated
    workflow is offered for an operator-confirmed run. See the [MVP and orchestration boundary](phases/phase-2.6-conversational-authoring.md#chat-orchestration-and-the-cli-mvp-boundary)
    for chat delegation, task-specific models and model-initiated background runs.
-7. **MVP-7 — Web.** The [proposed plan](phases/mvp-7.md) covers G30 (rows 13a–13c,
+7. **MVP-7 — Web. Next implementation milestone.** The [delivery plan](phases/mvp-7.md) covers G30 (rows 13a–13c,
    with 13c recut while Step 12b is paused), 2.6.M search activation and page reading
    through `http_request`. [ADR-0215](../decisions/0215-offer-account-free-search-through-one-selected-route.md)
    selects account-free Exa MCP first and a separate, optional Exa API key.
    [ADR-0216](../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md)
    requires no approval cards for enabled search, page reads or MCP tools in Auto.
    The phase includes [MVP-A21 network MCP attachment and use](phases/mvp-7/network-mcp.md)
-   for the built-in chat agent. The D90 network-policy review remains open.
+   for the built-in chat agent. PR #106 left network activation to MVP-7.
 8. **MVP-8 — The Home as hub.** *(**Complete on `main`: [PR #102](https://github.com/HodeTech/Relavium/pull/102), merged 2026-11-24 as `c17e9763`; the [merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-102-merge-checkpoint-2026-11-24) has the evidence.** Pre-flight 2026-11-22; [ADR-0139](../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) and [ADR-0140](../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) Accepted on 2026-11-22; five steps in the [plan](phases/phase-2.6-conversational-authoring.md#mvp-8-pre-flight-review-and-plan-2026-11-22).)* Phase 2.6 ADR row 6; 2.6.H's history data layer as far as G needs it (one additive migration, pins, the durable tool trace); 2.6.K's
    shared resume core; 2.6.G's `/agents` and its detail, the actionable strip's content (within MVP-3's row budget) with an idle refresh,
    `/workflows` (defined, active, history, run detail, node detail) and the bound-agent view (`/agent`); Home `/help`; `logs --follow/--failed`; the `/import` and `models pricing` forms.
@@ -685,8 +698,8 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    The [guided setup and registration checkpoint](phases/mvp-9.md#step-6-guided-setup-and-registration-correction--2026-12-07)
    records the terminal journeys and both separate security checks. [ADR-0208](../decisions/0208-provider-account-limits-govern-uncapped-byok.md)
    governs provider-managed uncapped BYOK and the [account usage follow-up](phases/mvp-9.md#provider-managed-allowance-follow-up).
-   The [2026-12-12 provider and model work](phases/mvp-9/implementation-log.md)
-   on `development` adds ordered selection, account-aware discovery, durable
+   The [implementation merged in PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+   adds ordered selection, account-aware discovery, durable
    check history, recovery and publisher comparison. The [rollout register](phases/mvp-9/implementation-log.md#rollout-register)
    separates active paths from offline tests and routes that remain disabled.
    Production signing, the catalog operating trial and cross-platform qualification remain in V7.
@@ -708,13 +721,13 @@ remains open and adds ADR-0195 admission/recovery as a prerequisite to ADR-0194 
 0a/0b and producer-specific gates before the first reviewed private/generated tool-free text/data workflow;
 0c (remaining profiles and producers, including media) remains owed independently. No marked production
 launch or general follow-up close-out is qualified yet.
-The product delivery order remains **MVP-7 → MVP-9 → MVP-10**. The maintainer approved
-continuing the [MVP-9 provider and model foundation](phases/mvp-9.md#provider-draft-checkpoint--2026-12-07)
-on `development` after PR #105. That foundation is implemented and under review in PR #106.
-The MVP-7/D90 network-policy review remains
-open. It gates built-in network MCP activation and product completion.
+The remaining delivery order is **MVP-7 → MVP-9 qualification and handover → MVP-10**.
+The [MVP-9 foundation](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+landed ahead of Web. D105 records how enabled tools behave in Auto.
+Activation of built-in network MCP requires the MVP-7 policy and
+qualification evidence before product completion.
 [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
-permits independent local management and controlled qualification while it is open.
+permits independent local management and controlled qualification.
 
 **Owed before v0.2.0 (recorded rulings):** the liveness-1 ruling (a 0.1.x run settled by a newer reconcile, MVP-1
 1b); the superset-safe URL-password reading (A4); the ReDoS vector in a cloned repository's workflow defaults (M8);

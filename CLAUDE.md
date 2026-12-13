@@ -106,11 +106,13 @@ and the remaining qualification items stay open. The same merge landed the bound
 history after `chat resume` and [ADR-0206](docs/decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md)'s
 two-tier Node 22 verification (a targeted per-commit slice plus a nightly/on-demand full suite).
 
-[PR #106](https://github.com/HodeTech/Relavium/pull/106) is under review on `development`
-against the PR #105 baseline. It implements the MVP-9 provider, model and catalog
-foundation and local MCP management. Read the [implementation log](docs/roadmap/phases/mvp-9/implementation-log.md)
+[PR #106](https://github.com/HodeTech/Relavium/pull/106) merged the MVP-9 provider,
+model and catalog foundation and local MCP management into `main` on 2026-12-13
+(`7d0c44f0e`). Read the [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 and [review corrections](docs/roadmap/phases/mvp-9/pr-106-corrections.md) before changing these paths.
-Production catalog trust, D90 network MCP activation and release remain separate decisions.
+Next is [MVP-7 unit 0](docs/roadmap/phases/mvp-7.md#delivery-order). ADR-0215 and
+ADR-0216 document decisions. D90 network activation, MVP-9 production qualification
+and MVP-10 release remain open.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),
