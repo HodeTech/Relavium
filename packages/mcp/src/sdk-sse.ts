@@ -34,7 +34,7 @@ export interface SseServerSpec {
  * Stop the validated GET first. Keep its error listener in place until the
  * real SDK promise settles. Its native work remains in the owner's scope. */
 class LegacyTransport extends SSEClientTransport {
-  readonly setup = new AbortController();
+  readonly stream = new AbortController();
   #starting: Promise<void> | undefined;
 
   override async start(): Promise<void> {
@@ -48,8 +48,10 @@ class LegacyTransport extends SSEClientTransport {
 
   override async close(): Promise<void> {
     const starting = this.#starting;
+    // A refused status or media type closes EventSource without stopping
+    // the GET. Its body still belongs to this transport in that case.
+    this.stream.abort();
     if (starting) {
-      this.setup.abort();
       try {
         await starting;
       } catch {
@@ -110,7 +112,7 @@ export async function openSseConnection(
       fetch: async (url, init) => {
         const fetch = spec.fetch.bind(spec);
         if (init?.method?.toUpperCase() === 'POST') return owner.legacyFetch(fetch, url, init);
-        const stop = transport.setup.signal;
+        const stop = transport.stream.signal;
         const signal = init?.signal ? AbortSignal.any([init.signal, stop]) : stop;
         try {
           return endpointStream(await owner.legacyFetch(fetch, url, { ...init, signal }));

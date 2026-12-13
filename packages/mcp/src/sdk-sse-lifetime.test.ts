@@ -105,6 +105,51 @@ function wire(onCall: (send: Send) => Promise<Response>, getNative = Promise.res
 
 describe('actual installed legacy SSE session lifetime', () => {
   it.each([
+    [503, 'text/event-stream'],
+    [200, 'text/plain'],
+  ] as const)(
+    'stops a rejected GET even after EventSource closed itself (%i %s)',
+    async (status, type) => {
+      const host = parent();
+      const released = deferred<void>();
+      let stops = 0;
+      try {
+        const opening = openSseConnection(
+          'sse',
+          {
+            url: 'https://legacy.example/events',
+            fetch(_url, init, options) {
+              if (!init?.signal || !options?.retainWork) throw new Error('missing GET lifetime');
+              void options.retainWork(() => released.promise);
+              init.signal.addEventListener(
+                'abort',
+                () => {
+                  stops++;
+                  released.resolve();
+                },
+                { once: true },
+              );
+              return Promise.resolve(
+                new Response(new ReadableStream<Uint8Array>(), {
+                  status,
+                  headers: { 'content-type': type },
+                }),
+              );
+            },
+          },
+          undefined,
+          host.options,
+        );
+        await expect(opening).rejects.toMatchObject({ name: 'McpConnectError' });
+        await tick();
+        expect(stops).toBe(1);
+        await Promise.all(host.admitted);
+      } finally {
+        released.resolve();
+      }
+    },
+  );
+  it.each([
     'pending fetch',
     'waiting for endpoint',
     'stream abort',
