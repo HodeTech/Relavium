@@ -11,7 +11,11 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import * as local from '../mcp/anchored-permission.js';
 import * as servers from '../engine/mcp-servers.js';
 import { autoSubject } from '../mcp/attachment-records.js';
-import { prepareNetworkAttachmentTarget } from '../mcp/attachment-target.js';
+import { mcpDigest } from '../mcp/authority-store.js';
+import {
+  mcpAttachmentProjectIdentity,
+  prepareNetworkAttachmentTarget,
+} from '../mcp/attachment-target.js';
 import {
   approveMcpAttachment,
   mcpLiveToolProofs,
@@ -359,6 +363,44 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
+  it('reports the durable attachment on interrupt during cleanup before selection', async () => {
+    read().save?.().publish();
+    const ui = await open();
+    let finish = () => {};
+    const cleanup = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    try {
+      ui.enter();
+      await ui.until('Check available tools');
+      ui.confirm();
+      await ui.until('Use in this project');
+      ui.enter();
+      ui.choose('review');
+      const close = vi.fn(() => cleanup);
+      connect.mockResolvedValueOnce({
+        capability: { call: () => Promise.reject(new Error('unexpected invocation')) },
+        toolDefs: [],
+        skipped: [],
+        toolIdsByServer: new Map(),
+        childPids: [],
+        readDiscovery: () => live,
+        close,
+      });
+      ui.confirm();
+      await vi.waitFor(() => expect(close).toHaveBeenCalled());
+      expect(inspectMcpAttachment(context, name, 'project')?.state).toBe('approved');
+      ui.key('c', { ctrl: true });
+      expect(ui.host.getSnapshot().frame).toBeUndefined();
+      expect(ui.notifications.getSnapshot().current?.text).toContain('Attachment saved');
+      finish();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(projectSearch(context).state).toBe('off');
+    } finally {
+      finish();
+      ui.host.dispose();
+    }
+  });
   it('offers a local reload rather than discovery after attachment commits', async () => {
     read().save?.().publish();
     const ui = await open();
@@ -682,6 +724,88 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     expect(auto().state).toBe('approved');
     expect(readMcpRegistrations(context)).toEqual([]);
   });
+  it('keeps withdrawal available without TOML when the independent Search marker cannot be read', async () => {
+    await setupAuto();
+    const marker = join(
+      context.home,
+      '.relavium',
+      'mcp-attachment-anchors-v1',
+      mcpDigest([
+        'chat-permission-v1',
+        'destination',
+        'project-search',
+        mcpAttachmentProjectIdentity(context),
+      ]),
+    );
+    const original = readFileSync(marker);
+    writeFileSync(join(context.home, '.relavium', 'config.toml'), '');
+    writeFileSync(marker, 'damaged');
+    const recovery = read();
+    expect(recovery.selected).toBe(false);
+    for (const action of ['save', 'auto', 'checkTools', 'reuse'])
+      expect(recovery).not.toHaveProperty(action);
+    expect(recovery.offReview).toBeUndefined();
+    const stale = recovery.stops?.[0];
+    if (!stale) throw new Error('no withdrawal');
+    writeFileSync(marker, original);
+    expect(() => stale.publish()).toThrow();
+    expect(auto().state).toBe('approved');
+    writeFileSync(marker, 'damaged');
+    const ui = await open();
+    try {
+      ui.choose('stop');
+      await ui.until('Stop Auto');
+      ui.confirm();
+      await ui.until('Project');
+      expect(auto().state).toBe('off');
+      expect(readFileSync(marker, 'utf8')).toBe('damaged');
+      expect(connect).toHaveBeenCalledTimes(2);
+    } finally {
+      ui.host.dispose();
+    }
+  });
+  it('distinguishes interrupted first Auto publication from a saved inactive decision', async () => {
+    read().save?.().publish();
+    const signal = new AbortController().signal;
+    const check = await read().checkTools?.();
+    if (!check) throw new Error('no review');
+    await (await check.discover(signal)).publish(signal);
+    const selected = projectSearch(context).value;
+    if (selected?.route !== 'exa-mcp') throw new Error('missing choice');
+    writeFileSync(
+      join(
+        context.home,
+        '.relavium',
+        'mcp-attachment-anchors-v1',
+        autoSubject(selected.subject).subject,
+      ),
+      'e'.repeat(64),
+      { mode: 0o600 },
+    );
+    expect(auto().state).toBe('review_required');
+    const ui = await open();
+    try {
+      for (const renderer of ['inline', 'alt'] as const) {
+        const screen = ui.screen(renderer);
+        expect(screen).not.toMatch(/Saved · inactive|Off in Auto/u);
+        expect(screen).toMatch(/Use in Auto.*Needs review/u);
+        expect(screen).toMatch(/Stop Search in Auto.*Needs review/u);
+      }
+      ui.choose('off');
+      await ui.until('Turn off search');
+      expect(ui.screen('alt')).not.toContain('decision stays saved');
+      expect(ui.screen('alt')).toContain('Auto needs review');
+      ui.confirm();
+      await ui.until('Project');
+      ui.choose('stop');
+      await ui.until('Stop Auto');
+      ui.confirm();
+      await ui.until('Project');
+      expect(auto().state).toBe('off');
+    } finally {
+      ui.host.dispose();
+    }
+  });
   it('lets a project switch off with an unreadable Auto marker but rechecks a repaired marker', async () => {
     await setupAuto();
     const selected = projectSearch(context).value;
@@ -810,6 +934,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     const review = await read().checkTools?.();
     if (!review) throw new Error('no check');
     const use = await review.discover(signal);
+    if (!first.version) throw new Error('missing choice version');
     prepareSearchChoice(context, first.version, {
       source: { route: 'exa-api', version: 'b'.repeat(64), current: () => true },
       recipients: policy.recipients(),

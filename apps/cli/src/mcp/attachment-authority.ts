@@ -100,7 +100,14 @@ export function guidedAutoDecisions(context: McpRegistrationContext, identity: s
           );
           return auto.state === 'off'
             ? []
-            : [{ name, revision: decision.token, version: auto.version }];
+            : [
+                {
+                  name,
+                  revision: decision.token,
+                  version: auto.version,
+                  needsReview: !decision.current || auto.state === 'review_required',
+                },
+              ];
         } catch {
           // A broken independent decision cannot hide a readable withdrawal.
           return [null];

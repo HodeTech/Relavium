@@ -83,15 +83,27 @@ export function readGuidedSetup(
   const scope = verifiedProjectScope(context.cwd, resolveHomeDir(context));
   if (!scope || context.configPath !== undefined) return permissionConflict();
   const project = exactMcpReviewValue(scope.location);
-  const choice = projectSearch(context);
-  const off = prepareSearchChoice(context, choice.version, null);
-  const route = choice.value?.route;
+  // Withdrawal of an independently verified approval is still possible if
+  // this project has an unreadable Search marker. Never make that an Off choice.
+  const readChoice = () => {
+    try {
+      return projectSearch(context);
+    } catch {
+      return undefined;
+    }
+  };
+  const choice = readChoice();
+  const off =
+    choice && choice.state !== 'off'
+      ? prepareSearchChoice(context, choice.version, null)
+      : undefined;
+  const route = choice?.value?.route;
   const previous =
     route === 'exa-api'
       ? 'Exa API · uses account credits'
       : route === 'exa-mcp'
         ? 'Exa MCP · limited free access'
-        : choice.state === 'off'
+        : choice?.state === 'off'
           ? 'Off'
           : 'Needs review';
   const scopeLines = ['Project · ' + project, 'Previous Search selection · ' + previous];
@@ -99,7 +111,7 @@ export function readGuidedSetup(
     owner.assertAdmitting();
     if (
       mcpAttachmentProjectIdentity(context) !== scope.key ||
-      projectSearch(context).version !== choice.version
+      readChoice()?.version !== choice?.version
     )
       return permissionConflict();
   };
@@ -110,14 +122,15 @@ export function readGuidedSetup(
       autoUnknown = decisions.includes(null);
       return decisions
         .filter((decision) => decision !== null)
-        .map(({ name, version, revision }, i) => ({
+        .map(({ name, version, revision, needsReview }, i) => ({
+          needsReview,
           id: i === 0 ? 'stop' : 'stop/' + i,
           version,
           label: exactMcpReviewValue(name),
           lines: [
             'Stop Search in Auto for ' + exactMcpReviewValue(name) + '?',
             ...scopeLines,
-            'This only stops the saved Auto approval for this connection.',
+            'Withdraw any Auto approval for this connection only.',
             'Existing requests may finish. Interactive approvals stay separate.',
           ],
           publish() {
@@ -138,31 +151,32 @@ export function readGuidedSetup(
     }
   };
   const stops = withdrawals();
-  const offReview =
-    choice.state === 'off'
-      ? undefined
-      : {
-          lines: [
-            ...scopeLines,
-            'Block new searches here in all modes. Already sent requests may finish.',
-            'Keep saved connections, keys and independent MCP tools. Page access stays separate.',
-            ...(off.previousAuto === 'unavailable'
+  const offReview = !off
+    ? undefined
+    : {
+        lines: [
+          ...scopeLines,
+          'Block new searches here in all modes. Already sent requests may finish.',
+          'Keep saved connections, keys and independent MCP tools. Page access stays separate.',
+          ...(off.previousAuto === 'unavailable'
+            ? [
+                'Auto status unknown. Any saved Auto permission stays stored. It cannot run through Search while off.',
+              ]
+            : off.previousAuto && off.previousAuto !== 'off'
               ? [
-                  'Auto status unknown. Any saved Auto permission stays stored. It cannot run through Search while off.',
+                  off.previousAuto === 'review_required'
+                    ? 'Auto needs review. Any saved approval cannot run through Search while off.'
+                    : 'The MCP Auto decision stays saved but cannot run through Search.',
+                  stops?.length
+                    ? 'Use Stop Search in Auto here to withdraw separately.'
+                    : 'Check saved MCP permissions separately.',
                 ]
-              : off.previousAuto && off.previousAuto !== 'off'
-                ? [
-                    'The MCP Auto decision stays saved but cannot run through Search.',
-                    stops?.length
-                      ? 'Use Stop Search in Auto here to withdraw separately.'
-                      : 'Check saved MCP permissions separately.',
-                  ]
-                : []),
-          ],
-          publish() {
-            off.publish(assertProject);
-          },
-        };
+              : []),
+        ],
+        publish() {
+          off.publish(assertProject);
+        },
+      };
   const base = {
     project,
     route,
@@ -170,8 +184,15 @@ export function readGuidedSetup(
     offReview,
     stops,
     autoUnknown: autoUnknown || !stops,
-    version: choice.version,
+    version: choice?.version,
   };
+  if (!choice)
+    return {
+      ...base,
+      reason: 'Cannot read the project Search selection. Check local permissions.',
+      saved: false,
+      selected: false,
+    };
   // A broken or unavailable profile must not prevent a restrictive project edit.
   try {
     return {
@@ -251,6 +272,8 @@ function guided(
       selected,
       allowed,
       allowedVersion: allowed ? auto.version : undefined,
+      reviewVersion:
+        auto && auto.state !== 'off' && selected && !allowed ? auto.version : undefined,
     };
     const assertCurrent = () => {
       check();
@@ -425,7 +448,7 @@ export interface DiscoveryReview {
 }
 export interface GuidedSetup {
   readonly project: string;
-  readonly version: string;
+  readonly version: string | undefined;
   readonly route: 'exa-api' | 'exa-mcp' | undefined;
   readonly previous: string;
   readonly selected: boolean;
@@ -434,12 +457,14 @@ export interface GuidedSetup {
   readonly offReview: Review<void> | undefined;
   readonly manage?: { readonly namespace: string; readonly source: string } | undefined;
   readonly allowed?: boolean;
+  readonly reviewVersion?: string | undefined;
   readonly allowedVersion?: string | undefined;
   readonly autoUnknown: boolean;
   readonly stops:
     | readonly (Review<void> & {
         readonly id: string;
         readonly label: string;
+        readonly needsReview: boolean;
         readonly version: string;
       })[]
     | undefined;

@@ -78,13 +78,24 @@ function routes(state: GuidedSetup, origin: PopupOrigin, manage: boolean): Popup
       { id: 'link', label: 'Read a known URL', detail: 'Choose a site' },
       { id: 'details', label: 'Limits and data use', detail: 'Public text only' },
       ...(state.selected && !state.allowed
-        ? [{ id: 'auto', label: 'Use in Auto', detail: 'Off in Auto' }]
+        ? [
+            {
+              id: 'auto',
+              label: 'Use in Auto',
+              detail: state.reviewVersion ? 'Needs review' : 'Off in Auto',
+            },
+          ]
         : []),
-      ...(state.stops?.map(({ id, label, version }, i) => ({
+      ...(state.stops?.map(({ id, label, version, needsReview }, i) => ({
         id,
         label: 'Stop Search in Auto' + (state.stops && state.stops.length > 1 ? ' ' + (i + 1) : ''),
         detail: state.stops && state.stops.length > 1 ? label : undefined,
-        tag: version === state.allowedVersion ? 'Approved' : 'Saved · inactive',
+        tag:
+          needsReview || state.version === undefined || state.reviewVersion === version
+            ? 'Needs review'
+            : version === state.allowedVersion
+              ? 'Approved'
+              : 'Saved · inactive',
       })) ?? []),
       ...(state.autoUnknown
         ? [{ id: 'check-auto', label: 'Cannot read Auto permissions', detail: 'Check access' }]
@@ -446,8 +457,9 @@ export function openSearchSession(
               'Use Exa MCP for Search in this project?',
               async (signal) => {
                 const version = await proposal.publish(signal, () => {
-                  if (!signal.aborted)
-                    committed = 'Attachment saved · Reload to check Search selection.';
+                  if (signal.aborted) return;
+                  committed = 'Attachment saved · Reload to check Search selection.';
+                  ctx.notifyHost('Attachment saved. Check Search selection.');
                 });
                 signal.throwIfAborted();
                 committed = 'Search selection saved.';
