@@ -159,6 +159,25 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
             return factory();
           }
         }
+        for (const preempt of [true, false]) {
+          const abort = new AbortController();
+          if (preempt) abort.abort();
+          await expect(
+            call(def, input('cancelled'), abort.signal, undefined, {
+              current() {
+                abort.abort();
+              },
+              admit() {
+                admitted.push('cancelled');
+              },
+            }),
+          ).rejects.toMatchObject({ name: 'McpAbortedError', phase: 'call', serverId: 'fixture' });
+          expect(
+            fixture.sent.filter(
+              (row) => isJSONRPCRequest(row.message) && row.message.method === 'tools/call',
+            ),
+          ).toHaveLength(0);
+        }
         const denied = new Parent(true);
         await expect(
           call(def, input('not admitted'), undefined, denied, review('denied')),

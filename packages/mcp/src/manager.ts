@@ -1,6 +1,7 @@
 import type { McpCallInput, McpCapability, ToolDef, ToolHostCallOptions } from '@relavium/core';
 import { canonicalJson, type AbortSignalLike } from '@relavium/shared';
 
+import { McpAbortedError } from './deadlines.js';
 import { McpWorkScope } from './work-scope.js';
 import type {
   DiscoveredTool,
@@ -441,18 +442,20 @@ export async function startMcpClient(
         snapshot === undefined
       )
         return Promise.reject(new McpNoConnectionError(input.server));
+      const refusal = () =>
+        review && signal?.aborted
+          ? new McpAbortedError(server, 'call')
+          : new McpNoConnectionError(server);
       let settled = false;
       try {
         const args = definition.parseArgs(input.args);
         if (!review) return call({ server, tool, args }, signal, options);
         const expected = canonicalJson(args);
-        if (signal?.aborted || expected !== canonicalJson(input.args))
-          throw new McpNoConnectionError(server);
+        if (signal?.aborted || expected !== canonicalJson(input.args)) throw refusal();
         const current = review.current.bind(review);
         const admit = review.admit.bind(review);
         const assertLive = () => {
-          if (settled || signal?.aborted || snapshot !== readDiscovery(server))
-            throw new McpNoConnectionError(server);
+          if (settled || signal?.aborted || snapshot !== readDiscovery(server)) throw refusal();
         };
         current();
         assertLive();
@@ -473,7 +476,7 @@ export async function startMcpClient(
               expected !== canonicalJson(actual) ||
               continuation !== sent
             )
-              throw new McpNoConnectionError(server);
+              throw refusal();
             current();
             assertLive();
             if (!continuation) {
@@ -487,12 +490,12 @@ export async function startMcpClient(
             settled = true;
           })
           .then((result) => {
-            if (!sent) throw new McpNoConnectionError(server);
+            if (!sent) throw refusal();
             return result;
           });
       } catch {
         settled = true;
-        return Promise.reject(new McpNoConnectionError(input.server));
+        return Promise.reject(refusal());
       }
     },
   };
