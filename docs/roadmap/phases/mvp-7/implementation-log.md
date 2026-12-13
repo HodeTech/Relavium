@@ -1284,3 +1284,29 @@ The focused pass included 23 manager tests, 23 network management tests,
 nine shell management tests and 14 registration editor tests.
 All 28 workspace validation tasks and seven builds passed. The CLI ran
 33,527 passing tests with 83 skips.
+
+### Third management review at `8f2d0e7c6`
+
+The separate policy sitting passed 47 checks. The independent rigor and
+terminal reviews reproduced these issues in ordinary offline management.
+
+- A first approval made during a connection check escaped retirement.
+  Pin registration and project identity before connecting, then inspect
+  and reconcile both current scopes under one operator claim after a
+  complete listing. The test grants tools inside the delayed connector.
+- A keyless connection check could fail on systems without user identity
+  support. A simulated missing `geteuid` verifies that explicit testing
+  remains possible. It cannot create an attachment. No native Windows
+  qualification is implied.
+- The popup lost the distinction between an explicitly stopped Auto choice
+  and an attachment needing review. Display effective scope and Auto
+  status in the list and details. Test the actual confirmation after
+  retirement and restore focus to the overview.
+- An open registration change could withdraw a more recent Auto approval.
+  Bind the dependent revisions to the registration preview, including
+  [shell dry runs](../../../reference/cli/commands.md#mvp-9-mcp-commands).
+  State that a change withdraws dependent Auto permissions. Check the
+  same race on reattachment.
+
+Workspace validation passed all 28 tasks and seven builds. The CLI
+reported 33,531 passed and 83 skipped.

@@ -879,16 +879,36 @@ export function prepareMcpRegistration(
   const affectedAttachments = () =>
     JSON.stringify(
       readOperatorRegistrationAttachments(home, name)
-        .map(({ subject, revision, payload }) => [subject, revision, payload.decisionId] as const)
+        .map(
+          ({ subject, revision, payload, autoVersion }) =>
+            [subject, revision, payload.decisionId, autoVersion] as const,
+        )
         .sort(([left], [right]) => left.localeCompare(right)),
     );
   const impacted = change.action === 'add' ? undefined : affectedAttachments();
   const changed =
     stringifyToml({ mcp_servers: previous === undefined ? [] : [previous] }) !==
     stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
+  // A shell dry run may be confirmed in a different process. Include the
+  // dependent network decisions even when the config bytes have not changed.
+  const reviewRevision =
+    previous && previous.transport !== 'stdio' && changed && impacted && impacted !== '[]'
+      ? createHash('sha256')
+          .update(
+            JSON.stringify([
+              'mcp-network-change-v1',
+              name,
+              revision,
+              impacted,
+              change.action,
+              candidate ?? null,
+            ]),
+          )
+          .digest('hex')
+      : revision;
   let published = false;
   return {
-    revision,
+    revision: reviewRevision,
     previous,
     candidate,
     rewriteNeeded: before !== undefined,

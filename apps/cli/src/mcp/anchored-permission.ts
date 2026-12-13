@@ -60,7 +60,11 @@ function proof<T>(subject: Subject<T>, revision: number, state: string, payload:
   ]);
 }
 
-function inspect<T>(home: string, subject: Subject<T>, store?: McpAuthorityDatabase) {
+export function inspectPermission<T>(
+  home: string,
+  subject: Subject<T>,
+  store?: McpAuthorityDatabase,
+) {
   const marker = readMcpAttachmentAnchor(home, subject.subject);
   const row = store?.read(subject);
   const digest = row && proof(subject, row.revision, row.state, row.payload);
@@ -76,8 +80,8 @@ function inspect<T>(home: string, subject: Subject<T>, store?: McpAuthorityDatab
 
 export function readPermission<T>(home: string, subject: Subject<T>): LocalPermission<T> {
   return (
-    withLocalMcpAuthority(home, false, (store) => inspect(home, subject, store)) ??
-    inspect(home, subject)
+    withLocalMcpAuthority(home, false, (store) => inspectPermission(home, subject, store)) ??
+    inspectPermission(home, subject)
   );
 }
 
@@ -116,7 +120,7 @@ function publish<T>(
   value: T | null,
   verify: () => void,
 ): string {
-  const current = inspect(home, subject, store);
+  const current = inspectPermission(home, subject, store);
   if (expected !== undefined && current.version !== expected) return permissionConflict();
   verify();
   if (current.state === 'off' && value === null) return current.version;

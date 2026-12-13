@@ -168,6 +168,7 @@ export async function readMcpManagementView(
       return {
         ...safe,
         namespace: row.namespace,
+        ...(effective ? { attachmentScope: effectiveScope } : {}),
         // The row summary follows project precedence. A saved decision in
         // another scope remains separately inspectable and revocable.
         unattended:

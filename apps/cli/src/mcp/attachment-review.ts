@@ -8,6 +8,7 @@ import {
   mcpLiveToolProofs,
   type McpAttachedTool,
 } from './attachment-authority.js';
+import { networkAutoPermission } from './network-permission.js';
 import { networkReviewTools, networkScopeLines } from './network-review.js';
 import {
   currentMcpAttachmentTarget,
@@ -51,6 +52,10 @@ export async function prepareMcpAttachmentReview(
         });
   if (target === undefined) throw new McpAuthorityDatabaseError('conflict');
   const version = mcpAttachmentVersion(target);
+  const autoVersion =
+    'network' in target && version
+      ? networkAutoPermission(context, target.name, scope).version
+      : undefined;
   const test = await prepareMcpConnectionReview(context, selection, {
     ...owner,
     assertAdmitting() {
@@ -143,6 +148,11 @@ export async function prepareMcpAttachmentReview(
           committed = approveMcpAttachment(target, live, selected, version, () => {
             signal.throwIfAborted();
             owner.assertAdmitting();
+            if (
+              autoVersion &&
+              networkAutoPermission(context, target.name, scope).version !== autoVersion
+            )
+              throw new McpAuthorityDatabaseError('conflict');
             if (!current()) throw new McpAuthorityDatabaseError('conflict');
           });
           onCommitted?.(committed);

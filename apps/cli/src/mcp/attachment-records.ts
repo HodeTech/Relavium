@@ -6,6 +6,7 @@ import { canonicalJson } from '@relavium/shared';
 import { z } from 'zod';
 
 import {
+  inspectPermission,
   permissionDigest,
   permissionSubject,
   withdrawDependentPermission,
@@ -57,7 +58,12 @@ export function attachmentSubject(subject: string) {
 export function readOperatorRegistrationAttachments(home: string, name: string) {
   return (
     withLocalMcpAuthority(home, false, (store) =>
-      store.operatorRegistrationAttachments(name, attachmentSchema),
+      store.operatorRegistrationAttachments(name, attachmentSchema).map((row) => ({
+        ...row,
+        ...(row.payload.networkPurpose
+          ? { autoVersion: inspectPermission(home, autoSubject(row.subject), store).version }
+          : {}),
+      })),
     ) ?? []
   );
 }

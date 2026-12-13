@@ -243,6 +243,12 @@ export function mcpRegistrationCommand(
                 .map(
                   (row) =>
                     `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}` +
+                    (row.transport === 'stdio'
+                      ? ''
+                      : ' · ' +
+                        (row.attachmentScope ?? 'this project') +
+                        ' · Auto ' +
+                        (row.unattended === 'none' ? 'off' : row.unattended.replaceAll('_', ' '))) +
                     (row.namespace.startsWith('legacy/') ? ` · ${row.namespace}` : '') +
                     (row.credential === 'none' ? '' : ` · ${row.credential.replaceAll('_', ' ')}`) +
                     (row.lastCheck === 'never' ? '' : ` · discovery ${row.lastCheck}`) +
@@ -363,10 +369,13 @@ export function mcpRegistrationCommand(
               ),
             }
           : { action, name };
-      const draft = prepareMcpRegistration(
-        { ...options, ifRevision: typeof supplied === 'string' ? supplied : snapshot },
-        change,
-      );
+      const draft = prepareMcpRegistration({ ...options, ifRevision: snapshot }, change);
+      if (typeof supplied === 'string' && supplied !== draft.revision)
+        return refuse(
+          'revision_conflict',
+          'The registration or a related approval changed. Refresh the preview.',
+          'conflict',
+        );
       const impact = describeMcpRegistrationImpact(options, draft, action).map(scrubPopupText);
       const preview = registrationPreview(draft, impact);
       const row = draft.candidate ?? draft.previous;
@@ -405,7 +414,7 @@ export function mcpRegistrationCommand(
       if (error instanceof ConfigRevisionChangedError)
         return refuse(
           'revision_conflict',
-          'The operator config changed. Refresh the preview.',
+          'The registration or a related approval changed. Refresh the preview.',
           'conflict',
         );
       if (error instanceof ConfigWriteRefusedError)

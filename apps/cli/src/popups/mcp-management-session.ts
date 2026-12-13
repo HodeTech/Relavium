@@ -98,6 +98,12 @@ export function openMcpManagement(
   let withdrawal:
     | { item: Item; attachment: Item['attachments'][number]; autoVersion?: string }
     | undefined;
+  const summary = (item: Item) =>
+    item.unattended === 'approved'
+      ? 'Auto allowed'
+      : item.unattended === 'none'
+        ? 'Auto off'
+        : 'Auto needs review';
   const showActions = (context: PopupContext, item: Item) => {
     if (item.registrationCollision !== undefined) {
       const canRestrict =
@@ -287,6 +293,7 @@ export function openMcpManagement(
                 detail: [
                   item.source,
                   item.transport,
+                  ...(item.transport === 'stdio' ? [] : [item.attachmentScope, summary(item)]),
                   item.state === 'disabled' ? 'disabled' : undefined,
                   item.lastCheck === 'never' ? undefined : 'discovery ' + item.lastCheck,
                   item.credential === 'none' ? undefined : item.credential.replaceAll('_', ' '),
@@ -632,6 +639,14 @@ export function openMcpManagement(
                 'Credential: ' + item.credential.replaceAll('_', ' '),
                 ...(item.cleanupPending === true ? ['Keychain cleanup is pending.'] : []),
                 'Chat attachment: ' + item.attachment.replaceAll('_', ' '),
+                ...(item.transport === 'stdio'
+                  ? []
+                  : [
+                      'Effective · ' +
+                        (item.attachmentScope ?? 'this project') +
+                        ' · ' +
+                        summary(item),
+                    ]),
                 ...(item.namespace.startsWith('legacy/')
                   ? ['Review the saved registration name before testing or attaching.']
                   : []),
@@ -655,13 +670,15 @@ export function openMcpManagement(
                           (id) =>
                             id +
                             ' · Auto ' +
-                            (!att.activeToolIds?.includes(id) ||
-                            att.auto?.state === 'review_required' ||
-                            !att.auto
-                              ? 'needs review'
-                              : att.auto.ids.includes(id)
-                                ? 'allowed'
-                                : 'off'),
+                            (att.auto?.state === 'off'
+                              ? 'off'
+                              : !att.activeToolIds?.includes(id) ||
+                                  att.auto?.state === 'review_required' ||
+                                  !att.auto
+                                ? 'needs review'
+                                : att.auto.ids.includes(id)
+                                  ? 'allowed'
+                                  : 'off'),
                         ),
                         'Attachment alone does not establish readiness in this chat.',
                       ]
@@ -889,6 +906,12 @@ export function openMcpManagement(
               : detach;
         if (!action) return;
         const message = autoVersion ? 'MCP Auto use stopped.' : 'MCP tools detached.';
+        context.setContent(
+          ACTIONS,
+          { kind: 'loading', what: 'Refreshing available actions' },
+          [],
+          false,
+        );
         context.goToStep(LIST);
         context.setContent(
           LIST,

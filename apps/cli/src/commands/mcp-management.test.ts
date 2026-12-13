@@ -161,6 +161,10 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
         ],
       },
     });
+    const draft = prepareMcpRegistration(context, { action: 'disable', name: local.name });
+    expect(await run('disable', { dryRun: true })).toMatchObject({
+      record: { revision: draft.revision },
+    });
     const withdraw = (ifRevision: string, force: boolean) =>
       run('detach', { scope, autoOnly: true, ifRevision, force });
     expect(await withdraw(attachment, true)).toMatchObject({
@@ -173,6 +177,10 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     });
     expect(networkAutoPermission(context, local.name, scope).state).toBe('approved');
     expect(await withdraw(auto, true)).toMatchObject({ code: 0, record: { autoOnly: true } });
+    expect(await run('disable', { ifRevision: draft.revision })).toMatchObject({
+      code: 2,
+      record: { reason: 'revision_conflict' },
+    });
     expect(networkAutoPermission(context, local.name, scope).state).toBe('off');
     expect(permittedNetworkTools(target, attachment)).toEqual(tools);
     expect(await run('list')).toMatchObject({

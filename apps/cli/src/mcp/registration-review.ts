@@ -105,6 +105,10 @@ export function describeMcpRegistrationImpact(
   return [
     ...referenceLines,
     ...attachments,
+    ...(scoped.some((entry) => entry.payload.networkPurpose) &&
+    (action === 'remove' || JSON.stringify(draft.previous) !== JSON.stringify(draft.candidate))
+      ? ['This change also withdraws dependent Auto permissions in all listed scopes.']
+      : []),
     ...(row.auth === undefined
       ? []
       : [

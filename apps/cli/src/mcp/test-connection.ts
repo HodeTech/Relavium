@@ -7,8 +7,12 @@ import {
   connectAgentMcp,
   type ConnectAgentMcpOptions,
 } from '../engine/mcp-servers.js';
-import { inspectMcpAttachment } from './attachment-authority.js';
+import { resolveHomeDir } from '../config/load.js';
+import { withMcpOperatorClaim } from '../config/write.js';
+import { withLocalMcpAuthority } from './authority-store.js';
+import { readMcpAttachmentDecisions } from './attachment-authority.js';
 import {
+  mcpAttachmentProjectIdentity,
   currentMcpAttachmentTarget,
   registrationSnapshot,
   type McpAttachmentTarget,
@@ -41,24 +45,14 @@ export async function testMcpConnection(
   // is gated. A complete observation does not depend on accepting a new grant.
   const observed =
     program?.context ??
-    (registration.transport !== 'stdio' && context?.configPath === undefined ? context : undefined);
-  const approvals = !observed
-    ? []
-    : (['project', 'operator'] as const).flatMap((scope) => {
-        if (scope === 'operator' && selected.source !== 'operator') return [];
-        const approval = inspectMcpAttachment(observed, registration.name, scope);
-        if (approval?.state !== 'approved' || !approval.current) return [];
-        const matches = program
-          ? () =>
-              approval.payload.proof === program.proof &&
-              approval.payload.registrationRevision === program.registrationRevision &&
-              currentMcpAttachmentTarget(program)
-          : () =>
-              approval.payload.networkPurpose !== undefined &&
-              approval.payload.registrationSource === selected.source &&
-              registrationSnapshot(observed, selected) === approval.payload.registrationRevision;
-        return matches() ? [{ approval, scope, matches }] : [];
-      });
+    (registration.transport !== 'stdio' &&
+    context?.configPath === undefined &&
+    process.geteuid?.() !== undefined &&
+    (process.platform === 'linux' || process.platform === 'darwin')
+      ? context
+      : undefined);
+  const project = observed && mcpAttachmentProjectIdentity(observed);
+  const revision = observed && registrationSnapshot(observed, selected);
   const client = await connectAgentMcp([{ ref: registration.name }], {
     ...options,
     captureDiscovery: true,
@@ -70,26 +64,55 @@ export async function testMcpConnection(
     const id = mcpServerNamespace(registration.name);
     const read = () => client.readDiscovery?.(id);
     const live = read();
-    if (live !== undefined && observed !== undefined) {
-      for (const { approval, scope, matches } of approvals) {
-        reconcileMcpToolRetirements(
-          mcpToolRetirements(observed, approval),
-          approval.payload,
-          id,
-          live,
-          () => {
+    if (live && observed && project && revision) {
+      const home = resolveHomeDir(observed);
+      // An empty store cannot contain an older permission. Do not create
+      // operator state to run a keyless connection check.
+      if (withLocalMcpAuthority(home, false, () => true)) {
+        withMcpOperatorClaim(home, (verify) => {
+          const current = () => {
+            verify();
             options.assertAdmitting?.();
-            const current = inspectMcpAttachment(observed, registration.name, scope);
             if (
-              !matches() ||
-              current?.state !== 'approved' ||
-              !current.current ||
-              current.token !== approval.token ||
-              read() !== live
+              read() !== live ||
+              mcpAttachmentProjectIdentity(observed) !== project ||
+              registrationSnapshot(observed, selected) !== revision ||
+              (program && !currentMcpAttachmentTarget(program))
             )
               throw new McpAuthorityDatabaseError('conflict');
-          },
-        );
+          };
+          current();
+          // Another terminal may approve, replace or withdraw while discovery
+          // runs. Reconcile current decisions only, inside a single claim.
+          const approvals = readMcpAttachmentDecisions(observed, [registration.name]).get(
+            registration.name,
+          );
+          for (const scope of ['project', 'operator'] as const) {
+            const approval = approvals?.[scope];
+            if (
+              !approval ||
+              approval.state !== 'approved' ||
+              !approval.current ||
+              approval.payload.registrationRevision !== revision ||
+              (scope === 'operator' && selected.source !== 'operator')
+            )
+              continue;
+            if (
+              program
+                ? approval.payload.proof !== program.proof
+                : !approval.payload.networkPurpose ||
+                  approval.payload.registrationSource !== selected.source
+            )
+              continue;
+            reconcileMcpToolRetirements(
+              mcpToolRetirements(observed, approval, verify),
+              approval.payload,
+              id,
+              live,
+              current,
+            );
+          }
+        });
       }
     }
     const unsupported = client.hasToolsCapability?.(id) === false;

@@ -39,6 +39,7 @@ import {
   prepareNetworkAuto,
   withdrawNetworkAuto,
 } from './network-permission.js';
+import { prepareMcpRegistrationReview } from './registration-review.js';
 import { readMcpRegistrations } from './registrations.js';
 import { mcpToolRetirements } from './tool-retirement.js';
 
@@ -370,6 +371,9 @@ describe.skipIf(process.platform === 'win32')(
             expect(networkAutoPermission(context, 'team', 'project').state).toBe('off'),
           );
           expect(permittedNetworkTools(selected, token)).toEqual([lookup, publish]);
+          await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('project · Auto off'));
+          key();
+          expect(rig.rows().highlighted).toBe('overview');
         } finally {
           rig.host.dispose();
         }
@@ -453,6 +457,22 @@ describe.skipIf(process.platform === 'win32')(
           key();
           expect(report()).not.toContain('Auto allowed');
           expect(report()).toContain('needs review');
+          key({ escape: true });
+          for (
+            let i = 0;
+            i < rig.rows().all.length && rig.rows().highlighted !== 'stop/project';
+            i++
+          )
+            key(DOWN);
+          key();
+          key();
+          key({ ctrl: true }, 'y');
+          await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('Auto off'));
+          key();
+          expect(rig.rows().highlighted).toBe('overview');
+          key();
+          expect(report()).toContain('Auto off');
+          expect(report()).not.toContain('Auto needs review');
           expect(connect).toHaveBeenCalledOnce();
         } finally {
           rig.host.dispose();
@@ -460,6 +480,95 @@ describe.skipIf(process.platform === 'win32')(
       },
     );
 
+    it('compares a registration preview with the current Auto decision', () => {
+      const { prepare, read } = grant();
+      const preview = prepareMcpRegistrationReview(context, {
+        action: 'disable',
+        selection: { source: 'operator', namespace: 'team' },
+      });
+      expect(preview.lines.join(' ')).toContain('withdraws dependent Auto');
+      expect(read()).toEqual([lookup]);
+      const next = prepare().review([publish]).publish(accept);
+      expect(() => preview.publish(accept)).toThrow();
+      expect(networkAutoPermission(context, 'team', 'project')).toMatchObject({
+        version: next,
+        state: 'approved',
+      });
+    });
+    it('keeps a renewed Auto selection when an older attachment review reaches confirmation', async () => {
+      const { prepare } = grant();
+      vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+        capability: { call: () => Promise.reject(new Error('unexpected')) },
+        toolDefs: [],
+        childPids: [],
+        skipped: [],
+        toolIdsByServer: new Map(),
+        readDiscovery: () => discovery,
+        close: () => Promise.resolve(),
+      });
+      const pending = await prepareMcpAttachmentReview(
+        context,
+        { namespace: 'team', source: 'operator' },
+        'project',
+        { assertAdmitting: accept },
+        profiles,
+      );
+      const signal = new AbortController().signal;
+      await pending.discover(signal);
+      const newer = prepare().review([publish]).publish(accept);
+      await expect(pending.publish([lookup], signal)).rejects.toMatchObject({ reason: 'conflict' });
+      expect(networkAutoPermission(context, 'team', 'project').version).toBe(newer);
+    });
+    it('observes approvals made while a complete connection check is running', async () => {
+      let active: () => readonly string[] = () => [];
+      const observed = { ...discovery, tools: discovery.tools.filter((t) => t.name !== 'lookup') };
+      vi.spyOn(servers, 'connectAgentMcp').mockImplementation(() => {
+        const { selected, version, read } = grant();
+        expect(read()).toEqual([lookup]);
+        active = () => permittedNetworkTools(selected, version);
+        return Promise.resolve({
+          capability: { call: () => Promise.reject(new Error('unexpected')) },
+          toolDefs: [],
+          childPids: [],
+          skipped: [],
+          toolIdsByServer: new Map(),
+          readDiscovery: () => observed,
+          close: () => Promise.resolve(),
+        });
+      });
+      const operation = await prepareMcpConnectionReview(
+        context,
+        { namespace: 'team', source: 'operator' },
+        { assertAdmitting: accept },
+      );
+      await operation.run(new AbortController().signal);
+      expect(active()).toEqual([publish]);
+    });
+    it('preserves explicit keyless connection checks when ownership verification is unsupported', async () => {
+      const connect = vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+        capability: { call: () => Promise.reject(new Error('unexpected')) },
+        toolDefs: [],
+        childPids: [],
+        skipped: [],
+        toolIdsByServer: new Map(),
+        readDiscovery: () => discovery,
+        close: () => Promise.resolve(),
+      });
+      const operation = await prepareMcpConnectionReview(
+        context,
+        { namespace: 'team', source: 'operator' },
+        { assertAdmitting: accept },
+      );
+      const original = Object.getOwnPropertyDescriptor(process, 'geteuid');
+      if (!original) throw new Error('missing platform control');
+      try {
+        Object.defineProperty(process, 'geteuid', { value: undefined, configurable: true });
+        await operation.run(new AbortController().signal);
+        expect(connect).toHaveBeenCalledOnce();
+      } finally {
+        Object.defineProperty(process, 'geteuid', original);
+      }
+    });
     it('binds the displayed scope to the canonical root and fences targets across project changes', () => {
       mkdirSync(join(context.cwd, '.relavium'));
       const parent = context.cwd;

@@ -22,6 +22,7 @@ const retirementSchema = z
 export function mcpToolRetirements(
   context: McpRegistrationContext,
   approval: { readonly subject: string; readonly token: string },
+  heldClaim?: () => void,
 ) {
   const home = resolveHomeDir(context);
   const subject = {
@@ -52,7 +53,8 @@ export function mcpToolRetirements(
     },
     record(affected: readonly string[], assertCurrent: () => void): void {
       if (affected.length === 0) return;
-      withMcpOperatorClaim(home, (verify) => {
+      const write = (verify: () => void) => {
+        verify();
         assertCurrent();
         const result = withLocalMcpAuthority(
           home,
@@ -74,7 +76,9 @@ export function mcpToolRetirements(
           true,
         );
         if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
-      });
+      };
+      if (heldClaim) write(heldClaim);
+      else withMcpOperatorClaim(home, write);
     },
   };
 }
