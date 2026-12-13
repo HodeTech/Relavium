@@ -1,5 +1,6 @@
 import { chatHttpPermits } from '@relavium/shared';
 import { resolve } from 'node:path';
+import { ConfigError } from '../config/errors.js';
 import { globalConfigDir } from '../config/paths.js';
 import {
   loadChatConfig,
@@ -34,7 +35,13 @@ export function loadInitialChatConfig(options: LoadConfigOptions): LoadedConfig 
   } catch (error) {
     const pending = observed && pendingPageLaunch(observed, false);
     if (pending)
-      return pending.then(() => {
+      return pending.then((launch) => {
+        if (launch?.pending())
+          throw new ConfigError(
+            '',
+            'Page permissions could not be reconciled. Keep removed domains off and restart after checking project settings.',
+            { pathFree: true },
+          );
         throw error;
       });
     throw error;

@@ -23,7 +23,11 @@ import {
   RepositoryConfigTargetError,
   prepareChatHttpDomains,
 } from '../config/write.js';
-import { createOperatorSettingsPort, type WebPermissionsPort } from './operator-settings-port.js';
+import {
+  PagesRetiredError,
+  createOperatorSettingsPort,
+  type WebPermissionsPort,
+} from './operator-settings-port.js';
 import { popupBody, popupFrameLines } from './frame-model.js';
 import { popupGeometry } from './geometry.js';
 import { NOTIFICATION_MS } from './notifications.js';
@@ -111,7 +115,7 @@ describe('Web access in /permissions', () => {
     };
     return { ...rig, content, key, enter, save, paste, http, frames, step, rowsWithStatus };
   };
-  const controlled = async (surface: SettingsSurface) => {
+  const controlled = async (surface: SettingsSurface, limit = false) => {
     const { pageLaunch } = await import('../web/page-permissions.js');
     const { liveSources } = await import('../web/live-sources.js');
     const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
@@ -124,7 +128,8 @@ describe('Web access in /permissions', () => {
       undefined,
       await pageLaunch(initial, true),
     );
-    const current = () => true;
+    let active = true;
+    const current = () => active;
     const egress = offlineWebEgress();
     const web = createOperatorSettingsPort(
       runtime,
@@ -142,7 +147,11 @@ describe('Web access in /permissions', () => {
       },
     ).web;
     if (!web?.pages) throw new Error('No page selection.');
-    const ui = await open(surface, web);
+    const readPages = web.pages;
+    const ui = await open(
+      surface,
+      limit ? { ...web, pages: () => ({ ...readPages(), atLimit: true }) } : web,
+    );
     const choose = (id: string) => {
       ui.key('', { home: true });
       for (let i = 0; i < ui.rows().all.length && ui.rows().highlighted !== id; i++)
@@ -157,9 +166,48 @@ describe('Web access in /permissions', () => {
     };
     ui.key('p');
     expect(ui.step()).toBe(4);
-    return { ...ui, sources, egress, choose, confirm, pages: web.pages };
+    return {
+      ...ui,
+      sources,
+      egress,
+      choose,
+      confirm,
+      pages: web.pages,
+      withdraw: () => {
+        active = false;
+      },
+    };
   };
   describe.skipIf(process.platform === 'win32')('project page selection', () => {
+    it('keeps withdrawal available after the page profile goes offline', async () => {
+      const ui = await controlled('standalone-chat');
+      try {
+        ui.enter();
+        ui.confirm();
+        ui.withdraw();
+        ui.key('r');
+        expect(JSON.stringify(ui.content())).toContain('Page reads unavailable');
+        expect(JSON.stringify(ui.content())).not.toContain('/models');
+        ui.key('d');
+        expect(JSON.stringify(ui.content())).toContain('Stop using here');
+        ui.confirm();
+        expect(ui.pages().destinations.some((d) => d.selected)).toBe(false);
+      } finally {
+        ui.host.dispose();
+      }
+    });
+    it('explains the project limit on a new port', async () => {
+      const ui = await controlled('home', true);
+      try {
+        ui.key('p');
+        ui.paste('8443');
+        ui.enter();
+        expect(ui.host.getSnapshot().notice).toContain('128 origins');
+        expectVisibleNotice(ui.host.getSnapshot().notice);
+      } finally {
+        ui.host.dispose();
+      }
+    });
     it('starts a new port entry after cancelling a review on a different host', async () => {
       writeFileSync(file, original.replace('["old.example"]', '["old.example","two.example"]'));
       const ui = await controlled('home-chat');
@@ -851,6 +899,22 @@ describe('Web access in /permissions', () => {
     },
   );
 
+  it('shows the partial edit outcome on both narrow layouts', async () => {
+    const f = await open('home', {
+      prepare: () => ({
+        rewrite: true,
+        ignoredAddition: false,
+        publish: () => {
+          throw new PagesRetiredError();
+        },
+      }),
+    });
+    f.key('d');
+    f.enter();
+    f.save();
+    expect(f.host.getSnapshot().notice).toContain('Check global domain save');
+    expectVisibleNotice(f.host.getSnapshot().notice);
+  });
   it('keeps a sync warning distinct from a confirmed save', async () => {
     const publish = vi.fn(() => 'unconfirmed' as const);
     const f = await open('home', {

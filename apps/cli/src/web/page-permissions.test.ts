@@ -1,9 +1,10 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { it, describe, expect, beforeEach, afterEach } from 'vitest';
+import { vi, it, describe, expect, beforeEach, afterEach } from 'vitest';
 import { loadChatConfig } from '../config/load.js';
 import { loadInitialChatConfig } from '../chat/chat-http.js';
+import * as configWrites from '../config/write.js';
 import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
 import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -152,6 +153,33 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
     save([host]);
     expect(a.permits()).toBe(false);
     expect((await start()).permits()).toBe(false);
+  });
+  it('retains a removal across failed startup while the operator claim stays busy', async () => {
+    const a = await start();
+    a.allow();
+    const folder = join(cwd, '.relavium');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'project.toml'), '[invalid');
+    save([]);
+    const claim = vi.spyOn(configWrites, 'withMcpOperatorClaim').mockImplementation(() => {
+      throw new configWrites.ConfigRevisionChangedError(globalConfigPath(home));
+    });
+    try {
+      await expect(async () => loadInitialChatConfig({ home, cwd })).rejects.toThrow(
+        /removed domains/u,
+      );
+      expect(claim.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      claim.mockRestore();
+    }
+    rmSync(folder, { recursive: true });
+    save([host]);
+    expect(a.permits()).toBe(false);
+    const b = await start();
+    expect(b.permits()).toBe(false);
+    b.allow();
+    expect(b.permits()).toBe(true);
+    expect(a.permits()).toBe(false);
   });
   it('requires a tool refresh when registration is paused', async () => {
     const a = await start(cwd, false);

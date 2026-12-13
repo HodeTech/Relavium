@@ -75,7 +75,13 @@ export function pageControls(
         label: origin(item),
         tag: item.status,
         effect:
-          origin(item) + ' · ' + (item.approved || state?.canSelect ? tag(item) : 'Check /models'),
+          origin(item) +
+          ' · ' +
+          (item.approved || state?.canSelect
+            ? tag(item)
+            : state?.profileAvailable
+              ? 'Check /models'
+              : 'Unavailable'),
         controls: [
           refresh,
           ...(item.port === 443 && state?.canSelect ? [{ key: 'p', verb: 'other port' }] : []),
@@ -88,11 +94,13 @@ export function pageControls(
         PAGES,
         {
           kind: 'list',
-          lead: !state.canSelect
-            ? 'Select a supported model in /models to enable reads.'
-            : rows.length
-              ? 'Project · HTTPS GET only · Select each origin separately'
-              : 'No domains yet · Save a domain first, then select it here.',
+          lead: !state.profileAvailable
+            ? 'Page reads unavailable. You can still stop saved choices.'
+            : !state.canSelect
+              ? 'Select a supported model in /models to enable reads.'
+              : rows.length
+                ? 'Project · HTTPS GET only · Select each origin separately'
+                : 'No domains yet · Save a domain first, then select it here.',
           initialRow: focus ?? rows[0]?.id,
           rows: [
             ...rows,
@@ -163,7 +171,11 @@ export function pageControls(
   };
   const review = (ctx: PopupContext, target: Site, remove: boolean) => {
     const view = state;
-    if (!view || (!remove && !view.canSelect)) return ctx.notify('Check access and /models first.');
+    if (!view || (!remove && !view.profileAvailable))
+      return ctx.notify('Page reads unavailable. Refresh to check again.');
+    if (!remove && !view.canSelect) return ctx.notify('Check access and /models first.');
+    if (!remove && !target.selected && view.atLimit)
+      return ctx.notify('128 origins selected. Stop one before adding more.');
     try {
       site = target;
       pending = view.prepare(target.name, target.port, remove);
@@ -299,7 +311,7 @@ export function pageControls(
         pages(ctx, adding || !site ? undefined : origin(site));
         ctx.notifyHost(
           adding
-            ? 'Domains saved for next launch. Choose page access separately.'
+            ? 'Domains saved for next launch. Pages still off.'
             : 'Project page access updated.',
         );
       } catch (error) {

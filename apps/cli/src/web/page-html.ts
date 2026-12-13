@@ -77,13 +77,13 @@ class Passage {
   append(value: string, verbatim = false) {
     if (this.cut) return;
     const remaining = 24 * 1024 - this.#text.length;
-    if (value.length > remaining) this.cut = true;
-    let part = value.slice(0, remaining);
+    let part = value;
     if (!verbatim) {
       part = part.replace(/\s+/gu, ' ');
       if (!this.#text || /[ \n]$/u.test(this.#text)) part = part.trimStart();
     }
-    this.#text += part;
+    if (part.length > remaining) this.cut = true;
+    this.#text += part.slice(0, remaining);
   }
   line() {
     if (!this.#text || this.cut || this.#text.endsWith('\n')) return;
@@ -107,6 +107,7 @@ interface Frame {
   readonly hidden: boolean;
   readonly head: boolean;
   readonly title: boolean;
+  readonly annotation?: string | undefined;
   readonly pre: boolean;
   readonly content: boolean;
 }
@@ -152,6 +153,7 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
     const head = name === 'head' || !!parent?.head;
     const row = name === 'tr' ? { cells: 0 } : parent?.row;
     const cell = name === 'td' || name === 'th';
+    if (row && !hidden && name === 'pre') return reject();
     // A flat row cannot faithfully express a grid with spans or a nested table.
     if (
       !parent?.hidden &&
@@ -177,6 +179,14 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
         content,
         row,
         title: name === 'title',
+        annotation:
+          name === 'sup' || name === 'sub'
+            ? name
+            : name === 'del' || name === 's' || name === 'strike'
+              ? 'deleted'
+              : name === 'ins'
+                ? 'inserted'
+                : parent?.annotation,
         pre: name === 'pre' || !!parent?.pre,
       });
     if (cell && row && !parent?.hidden && !head) {
@@ -199,8 +209,12 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
     const frame = stack.at(-1);
     if (frame?.hidden) return;
     if (frame?.title) title.append(text);
-    else if (frame?.row && !frame.head) target().append(text.replaceAll('|', '\\|'));
-    else if (!frame?.head) target().append(text, frame?.pre);
+    else if (!frame?.head) {
+      const value = frame?.row ? text.replaceAll('|', '\\|') : text;
+      if (frame?.annotation && value.trim())
+        target().append('[' + frame.annotation + ' ' + value + ']', frame.pre);
+      else target().append(value, frame?.pre);
+    }
   });
   parser.resume();
   const complete = finished(parser, { cleanup: true });
@@ -217,5 +231,5 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
   }
   const passage = preferred ? main : body;
   if (invalid) return undefined;
-  return { text: passage.text(), title: title.text(), cut: passage.cut };
+  return { text: passage.text(), title: title.cut ? '' : title.text(), cut: passage.cut };
 }

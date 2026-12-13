@@ -56,6 +56,11 @@ async function decode(
       typeof json !== 'object' ||
       'error' in json ||
       'errors' in json ||
+      ('status' in json &&
+        'title' in json &&
+        typeof json.title === 'string' &&
+        (typeof json.status === 'number' || typeof json.status === 'string') &&
+        /^[45][0-9]{2}$/u.test(String(json.status))) ||
       !Object.keys(json).length
     )
       return undefined;
@@ -114,11 +119,13 @@ export async function extractPage(
   const remaining = maxBytes - Buffer.byteLength(JSON.stringify(base));
   const parts: string[] = [];
   let used = 0;
+  let shortened = false;
   const lines = text.split('\n', maxLines + 1);
   for (const line of lines) {
     if (parts.length === maxLines) break;
     const next = Buffer.byteLength(JSON.stringify(line)) - 2 + (parts.length ? 2 : 0);
     if (used + next > remaining) {
+      shortened = true;
       // Keep a usable lead from a long introductory paragraph.
       if (parts.length === 0) {
         const sentences = line.matchAll(/[.!?。！？](?:\s+|$)/gu);
@@ -136,13 +143,17 @@ export async function extractPage(
     used += next;
     parts.push(line);
   }
+  // Even a short visible line may be a partial value after the parser
+  // prefix was normalized or sanitized. Only keep a proved boundary.
+  if (data.cut && !shortened && parts.length === lines.length) parts.pop();
   if (data.cut || parts.length < lines.length) {
     // A line boundary can be inside a quantity. Drop dangling values
     // when the next line cannot fit, including at the byte boundary.
     while (parts.length && /(?:^|\p{N})\s*$/u.test(parts.at(-1) ?? '')) parts.pop();
   }
   const passage = parts.join('\n').trimEnd();
-  if (!passage.trim()) return undefined;
+  if (!passage.trim() || (type === 'text/html' && !passage.replaceAll('|', '').trim()))
+    return undefined;
   return {
     ...base,
     text: passage,

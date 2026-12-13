@@ -2,6 +2,8 @@ import { verifiedProjectScope } from '../config/project-model-default.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { normalizeChatHttpDomain, extractChatHttpAuthority } from '@relavium/shared';
+import { setTimeout } from 'node:timers/promises';
+import { recordRetirements, retiredPages } from './page-retirements.js';
 import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
 import { loadChatConfig, type LoadedConfig } from '../config/load.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
@@ -44,7 +46,12 @@ function project(ctx: Project) {
 function index(home: string) {
   const state = readPermission(home, generations);
   if (state.state === 'review_required') return permissionConflict();
-  return { version: state.version, hosts: state.value ?? {} };
+  const recorded = state.value ?? {};
+  return {
+    version: state.version,
+    recorded,
+    hosts: state.value ? retiredPages(home, recorded) : recorded,
+  };
 }
 
 /** Called only under the operator claim. Shrink even on unqualified hosts.
@@ -94,12 +101,12 @@ export async function pageLaunch(
       withMcpOperatorClaim(
         home,
         (verify) => {
-          const { hosts, version } = index(home);
+          const { hosts, version, recorded } = index(home);
           const next: Record<string, string> = {};
           for (const [digest, generation] of Object.entries(hosts))
             if (retained.has(digest)) next[digest] = generation;
           if (enabled) for (const digest of accepted) next[digest] ??= randomUUID();
-          if (JSON.stringify(hosts) !== JSON.stringify(next))
+          if (JSON.stringify(recorded) !== JSON.stringify(next))
             replacePermission(home, generations, version, next, verify);
           first ??= next;
         },
@@ -109,10 +116,29 @@ export async function pageLaunch(
     } catch {
       pending = retained;
       first ??= {};
+      try {
+        if (mcpAuthorityExists(home)) {
+          const { hosts } = index(home);
+          recordRetirements(
+            home,
+            Object.entries(hosts).flatMap(([digest, generation]) =>
+              retained.has(digest) ? [] : [generation],
+            ),
+          );
+        }
+      } catch {
+        // A damaged or unavailable store leaves the launch blocked.
+      }
     }
   };
   await preparePermissionState();
-  refresh(initial.globalConfig?.chat_http?.allowed_domains ?? []);
+  const initialDomains = initial.globalConfig?.chat_http?.allowed_domains ?? [];
+  refresh(initialDomains);
+  for (const delay of [20, 60, 120]) {
+    if (!pending) break;
+    await setTimeout(delay);
+    refresh(initialDomains);
+  }
   return {
     refresh,
     pending: () => !!pending,
@@ -162,12 +188,13 @@ export function pageSettings(
   if (!scope) return permissionConflict();
   const { hosts, choices, subject, permission, version } = readProject(ctx);
   const recipients = reviewedRecipients(() => access?.recipients());
-  const eligible = () =>
+  const profileCurrent = () =>
     !!access?.tty.isTTY &&
     !access.keyedOnly &&
     access.profiles.current() &&
-    !!access.profiles.pages?.current() &&
-    currentWebRecipients(recipients);
+    !!access.profiles.pages?.current();
+  const profileAvailable = profileCurrent();
+  const eligible = () => profileCurrent() && currentWebRecipients(recipients);
   const available = eligible();
   const chat = access?.chat?.('http_request');
   const refreshTools = !!chat && !access?.networkTool?.('http_request');
@@ -196,17 +223,21 @@ export function pageSettings(
                   : mode
                     ? 'Selected · This chat'
                     : 'Selected · Check at chat start'
-        : entry
-          ? 'Needs review'
-          : permission.state === 'review_required'
-            ? 'Check permissions'
-            : 'Off here';
+        : !profileAvailable
+          ? 'Unavailable'
+          : entry
+            ? 'Needs review'
+            : permission.state === 'review_required'
+              ? 'Check permissions'
+              : 'Off here';
       return { name, port, active, selected: !!entry, status, approved };
     });
   });
   return {
     destinations,
     project: scope.location,
+    profileAvailable,
+    atLimit: choices.length >= 128,
     canSelect: available,
     refreshTools,
     labels: recipients?.labels ?? [],
@@ -244,7 +275,12 @@ export function pageSettings(
           };
           check();
           const current = loadChatConfig(ctx).globalConfig?.chat_http?.allowed_domains ?? [];
-          if (!current.includes(name) || index(home).version !== version)
+          const latest = index(home);
+          if (
+            !current.includes(name) ||
+            latest.version !== version ||
+            latest.hosts[host] !== generation
+          )
             return permissionConflict();
           replacePermission(home, subject, permission.version, next.length ? next : null, check);
         });

@@ -202,6 +202,41 @@ describe('static page corpus v1', () => {
       excerpt: false,
     });
   });
+  it('keeps superscripts, footnotes and revisions distinct from values', async () => {
+    expect(
+      (await extract('<main>Timeout: 30<sup><a href="#fn1">1</a></sup> ms</main>'))?.text,
+    ).toBe('Timeout: 30[sup 1] ms');
+    expect((await extract('<main>Timeout: <del>15</del><ins>30</ins> seconds</main>'))?.text).toBe(
+      'Timeout: [deleted 15][inserted 30] seconds',
+    );
+    expect((await extract('<main>H<sub>2</sub>O</main>'))?.text).toBe('H[sub 2]O');
+  });
+  it('budgets visible text before truncation and excludes the unproven tail', async () => {
+    const padding = ' '.repeat(24564);
+    expect((await extract('<main>' + padding + 'Timeout: 30ms.</main>'))?.text).toBe(
+      'Timeout: 30ms.',
+    );
+    expect(
+      (await extract('<main>Guide<pre>' + padding + 'Timeout: 30ms.</pre></main>'))?.text,
+    ).toBe('Guide');
+  });
+  it('withholds empty and unsupported tables and JSON problem details', async () => {
+    for (const cells of [
+      '<td></td><td></td>',
+      '<td hidden>A</td><td><img></td>',
+      '<td><pre>if ok:\n    run()</pre></td>',
+    ])
+      expect(await extract('<main><table><tr>' + cells + '</tr></table></main>')).toBeUndefined();
+    expect(
+      await extract(
+        '{"status":404,"title":"Not Found","detail":"No such guide"}',
+        'application/json',
+      ),
+    ).toBeUndefined();
+    expect(
+      await extract('{"title":"Handling 404","example":{"status":404}}', 'application/json'),
+    ).toBeDefined();
+  });
   it('retains empty or hidden cells and their column positions', async () => {
     const table =
       '<main><table><tr><th>Short (ms)</th><th>Long (s)</th><th>Flag</th></tr>' +
