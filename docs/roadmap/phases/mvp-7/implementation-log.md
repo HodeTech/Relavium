@@ -1655,3 +1655,214 @@ withdrawal during pending work, changed listings, cancellation and
 independent calls on the same connection. Preserve the existing stdio,
 management and authored paths. Keep runtime offers and production
 activation closed until the next integration and qualification steps.
+
+### Controlled network entry at `39922e80a`
+
+The [MCP manager](../../../../packages/mcp/src/manager.ts) retains the
+original tool definition, schema and connection. Each reviewed call
+receives its own local check through the SDK request owner. HTTP stream
+continuations recheck the call without admitting another tool operation.
+A legacy SSE POST uses its root request ID. The local WebSocket fixture
+observes the SDK constructor and sends inside synchronous host admission.
+
+The CLI checks a single named registration, source authority, exact
+endpoint, local permission, transport and credential binding. Keyless
+HTTP takes the operator claim at native entry. Bearer transport reuses
+the custody claim and checks before key access and at send. The checks
+do not hold the claim over the response. The tests inject DNS and native
+I/O. No live service or user key was involved.
+
+The initial focused pass covered 532 tests in 25 suites after fixing an
+unbound test method. All 28 validation tasks and seven builds passed,
+with 264 MCP tests and 33,665 CLI tests passed and 83 CLI tests skipped.
+
+### First transport review at `39922e80a`
+
+The protocol, compatibility and separate policy reviews identified five
+distinct cases. Two reviewers independently reproduced the first-use and
+unguarded WebSocket cases. The original protocol suites passed 59 tests.
+The targeted policy run passed ten tests.
+
+| Observed behavior before correction | Verified change at `34b87dc66` and `7c0ca99c5` |
+|---|---|
+| A WebSocket without native admission advertised a reviewed tool and wrote the frame before rejecting the result. | Withhold its definitions. Preserve ordinary WebSocket behavior. |
+| Cancellation while checking the call still allowed a send. | Recheck the signal, live listing, owner and request after callbacks. |
+| A work owner with a prototype method was lost while copying options. | Invoke the original method on the parent. Test both successful transfer and refusal. |
+| The keyless listing client allowed tool calls through both invocation routes. | Expose listing evidence alone. Refuse both routes and keep the tool count. |
+| A first attachment check using only project TOML stopped before native entry on a fresh home. | A confirmed listing may create the private operator directory. The actual SDK lists three tools without invoking them or writing operator configuration. |
+
+Regression cases failed before correction. The focused pass covered 534
+tests in 25 suites. The first-use case also passed with the full synthetic
+SDK response. Give the async body fixture a real scheduling boundary as
+required by lint. All 28 validation tasks and seven builds passed. The
+MCP suite passed 264 tests. The CLI passed 33,667 and skipped 83.
+
+### Second transport review at `7c0ca99c5`
+
+The new rigor reviewer passed 74 focused tests and the separate policy
+sitting passed 28. Additional fixture cases reproduced two issues.
+Synchronous cancellation could still enter the WebSocket constructor,
+handshake or listing. An adapter could retain its request check after
+settlement. Eight new assertions failed before correction. Separate the
+connect signal from each request and allow later discovery on the same
+connection. Retire the manager check on a throw, rejection, missing
+admission or success. The focused pass then covered 542 tests across
+25 suites.
+All 28 validation tasks and seven builds passed at `cd4eaf801`.
+The MCP suite passed 272 tests. The CLI passed 33,667 tests and
+skipped 83.
+
+### Third transport review at `cd4eaf801`
+
+The policy reviewer passed 117 checks across eight suites. The independent
+rigor reviewer passed 74 checks and reproduced a startup cleanup problem
+with a nested schema and a failed hook installation. Both had left live
+connections open. Keep ownership through synchronous assembly and join all
+opened connections on either failure. Test the opaque exception case too.
+Reading the thrown value to classify it had prevented cleanup when its
+name accessor threw. Preserve it behind a local error.
+
+Retain the receiver of each supplied method through review, the native
+socket guard and the pre-key check. Exercise those methods with real
+receiver state. Six cases failed before correction. The two interrupted
+concurrent tests also reported pending request failures on fixture close.
+Observe that pending promise independently of the later assertion.
+The focused run passed 544 tests, then all 31 manager tests passed
+including the added opaque exception regression. At `5660e7b98` and
+`0927c44ac` all 28 validation tasks and seven builds passed. The MCP
+suite passed 275 tests. The CLI passed 33,667 and skipped 83.
+
+### Fourth transport review at `0927c44ac`
+
+The separate policy sitting passed 147 checks across eight suites.
+The rigor reviewer passed 163 checks and reproduced a cancelled call
+reported as a lost connection, plus a low finding for a class-based
+DNS resolver. The focused fixtures failed before correction.
+Return the typed cancellation with the call phase. Test both preemption
+and cancellation by the first local check, no sends, and successful reuse
+of the connection. Forward DNS on the original adapter and check a
+resolver with private state. The two focused runs passed 66 and 81 tests.
+At `a41f2fe92` and `5ae3fa4b0`, all 28 validation tasks and seven builds
+passed. The MCP suite passed 275 tests. The CLI passed 33,668 and skipped 83.
+
+### Fifth transport review at `5ae3fa4b0`
+
+The independent policy reviewer passed 36 checks across eight suites.
+The rigor reviewer passed 70 SDK and manager checks and eight CLI checks.
+Both previous corrections held. Cancellation inside the final connection
+check still reached the native adapter once on HTTP and once on legacy
+SSE, even though both opens reported cancellation. Two host tests with
+the installed SDK reproduced this at the last check inside a synthetic
+Bearer admission. Forward the temporary setup signal through the initial
+fetches and check it after the listing owner returns. Verify zero native
+entries. Disconnect the bridge after setup so a later abort leaves the
+established session usable. The focused pass covered 548 tests and the
+two SDK suites passed 18 checks including the detach assertions.
+
+At `d3f938d07` and `f5ed34da2` all 28 validation tasks and seven builds
+passed. The MCP suite passed 275 tests. The CLI passed 33,670 and skipped 83.
+
+### Sixth transport review at `f5ed34da2`
+
+The separate policy sitting passed 114 checks across eight suites. The
+rigor reviewer passed 319 tests in 13 suites. Both cleared the material
+corrections. The reviewer also reproduced a low finding in error precedence
+when a reviewed call was already cancelled and the listing revision had
+changed. It returned a connection error and sent nothing. The added
+assertion failed before the fix. Check cancellation before reading the
+listing and preserve the server and phase on the error. All 45 focused
+manager and HTTP lifetime tests then passed.
+
+At `892556a36` all 28 validation tasks and seven builds passed.
+The MCP suite passed 275 tests. The CLI passed 33,670 and skipped 83.
+
+### Seventh transport review at `892556a36`
+
+The separate policy sitting passed 211 offline checks in eight suites.
+The rigor reviewer passed 70 MCP and ten CLI checks. Both rechecked
+the sixth round's low. The rigor reviewer also reproduced a medium
+finding on the session admission hook. Cancelling inside the check just
+before address resolution still started an uninterruptible lookup. The
+new HTTP and SSE tests both failed. Check after the callback and at
+the resolver itself. The reviewer independently confirmed zero DNS
+and zero native connects on the corrected paths. The first focused
+pass covered 550 tests.
+
+The reviewer traced a separate failure of the legacy SSE handshake
+back to `d079bd9f3`. Closing EventSource before the initial endpoint
+event could leave the SDK waiting forever, even after actual network
+work ended. Four installed-SDK regressions failed before correction,
+covering an outstanding GET, a pending endpoint, a body abort and a
+deadline. Stop the GET before closing EventSource. Deliver a bounded
+stream error to the SDK on a read failure. Wait for the actual start
+promise and independently retained work. Hold and then release a
+synthetic native tail in each case. Also join the parent in the CLI
+pre-DNS tests. All 554 focused checks across 25 suites passed. A
+standalone lint pass on the body reader required explicit byte
+narrowing. The corrected MCP sources passed lint and type checking.
+
+A validation run begun before the SSE changes timed out in the new
+parent-join case. Discard that mixed run. Both pre-DNS cases passed
+in five separate processes each with a four-second limit. With the
+files held constant at `d848fce8c` and `ef40bf4ff` all 28 validation
+tasks and seven builds passed. The MCP suite passed 279 tests. The
+CLI passed 33,672 and skipped 83.
+
+### Eighth transport review at `ef40bf4ff`
+
+Both sittings cleared the seventh round's changes. The separate policy
+reviewer passed 74 MCP and 36 CLI cases. The rigor reviewer passed 74 MCP
+and five CLI cases. The latter verified another older lifetime defect
+with the CLI's real fetch and a synthetic 503. EventSource marks itself
+closed on a rejected response, so its own close can leave the GET alive.
+The upstream status refusal still reached the caller. The parent stayed
+pending without a disposal.
+
+Two adapter tests retaining work on a 503 and an unsupported media type
+failed before the fix. Always abort the transport-owned stream on close,
+including after startup rejects. The focused run passed 127 tests across
+the installed legacy SDK, network adapters and CLI assembly.
+
+At `11eff12cd` all 28 validation tasks and seven builds passed.
+The MCP suite passed 281 tests. The CLI passed 33,672 and skipped 83.
+
+### Ninth transport review at `11eff12cd`
+
+The independent rigor reviewer passed 76 MCP and six CLI cases. A
+separate offline exercise with the installed SDK and CLI fetch showed
+one disposal and a joined parent after SSE status refusal or startup
+timeout. Cancellation before resolution prevented DNS on both HTTP
+and SSE. Cancellation during resolution prevented the connection.
+The separate policy reviewer passed 307 checks across eight suites.
+Both reported a clean round.
+
+### Tenth transport review at `11eff12cd`
+
+Fresh reviewers repeated the cumulative checks. The rigor sitting
+passed 83 offline cases. The separate policy sitting passed 148.
+The controlled listing only initialized and enumerated the server.
+The reviewers confirmed the cancellation, cleanup, discovery identity
+and native admission corrections across the three transports. Neither
+reported a blocker, high, medium or regression. Rounds nine and ten
+close this controlled transport increment. They do not qualify a service,
+a credential store, platform support or runtime activation.
+
+## Controlled session integration for units 5a and 5b
+
+Keep the two chat hosts on their shared session builder and resume path.
+Build one registry with independent stdio and reviewed network clients.
+Use the current model plan, live discovery and the existing private
+operator records to narrow the selection before any connection. Capture
+the original definitions and check both project and unattended decisions
+again at dispatch. Exercise a mixed registry, changed discovery, unsupported
+models, cancellation, connection failure and withdrawal with offline endpoints.
+
+Project the guided tool to one public phrase, validate the expanded request
+against the original definition and carry it through private review and the
+tier 3 journal. Keep the generic call unavailable. Share search capacity
+across the turn, bound the evidence and recheck recipients on delivery.
+Verify the exact model offer, private inspection and refusal, native sends,
+result and durable receipt in Ask, Accept Edits, Plan and Auto. Cover
+automatic delivery and resume. Version the expanded Auto acceptance and
+prove that the old acceptance has no new power. Keep the controlled profile
+out of ordinary CLI composition until qualification.
