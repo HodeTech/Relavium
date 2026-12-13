@@ -68,6 +68,7 @@ export interface StartingModeRuntime {
   configWriteDirectories(cwd: string): readonly string[];
   read(cwd: string): LoadedConfig;
   refreshHttp(cwd: string): ChatBuild;
+  httpSuspended(): boolean;
   withdrawHttp(domains: readonly string[]): void;
   forBuild(cwd: string): ChatBuild & {
     readonly startingMode: ChatModeSelection;
@@ -174,6 +175,7 @@ export function createStartingModeRuntime(
     configWriteDirectories: writeDirectories,
     read,
     refreshHttp,
+    httpSuspended: () => http.suspended(),
     withdrawHttp: (domains: readonly string[]) => http.withdraw(domains),
     resolve: (cwd: string) => select(read(cwd)),
     forBuild(cwd: string) {

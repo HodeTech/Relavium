@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import { OperatorConfigError } from '../../config/errors.js';
 import type { HomeChatSession } from './home-controller.js';
 import { createHomeController, RESUME_CANCELLED } from './home-controller.js';
 import { createChatStore } from './chat-store.js';
@@ -85,6 +86,22 @@ function rig(options: {
 }
 
 describe('a resume answered after the Home began to close does nothing', () => {
+  it('reports a rejected refresh to the retained chat, after its resume frame', async () => {
+    const open = chatSession(
+      'prior',
+      vi.fn(() => Promise.resolve()),
+    );
+    const r = rig({ pick: Promise.resolve('another'), open });
+    await r.toChat();
+    r.resumeChat.mockRejectedValueOnce(new OperatorConfigError('chat_http', false));
+    await r.typeResume();
+    expect(r.frames).toEqual(['chat']);
+    expect(r.controller.getSnapshot().session).toBe(open);
+    expect(r.controller.getSnapshot().notice).toBeUndefined();
+    expect(r.announced).toEqual(['Resume failed. Check /permissions → Web access.']);
+    expect(JSON.stringify(open.store.getSnapshot().state.transcript)).not.toContain('chat_http');
+  });
+
   it('Z21: a picker that answers after teardownActive restores nothing and says nothing', async () => {
     const pick = deferred<string | undefined>();
     const r = rig({ pick: pick.promise });

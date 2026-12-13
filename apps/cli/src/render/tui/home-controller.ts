@@ -2773,7 +2773,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           // sentence (no model id interpolated) on the Home's channel, never the transcript (ADR-0148 §6), and un-gate it so the user can keep
           // going or /exit.
           if (state.session === old) {
-            (deps.announce ?? old.settings?.announce)?.(configRepair(error) ?? MODEL_SWITCH_FAILED);
+            (deps.announce ?? old.settings?.announce)?.(
+              configRepair(error)
+                ? 'Switch failed. Check /permissions → Web access.'
+                : MODEL_SWITCH_FAILED,
+            );
             set({ submitBusy: false });
           }
         },
@@ -3425,7 +3429,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     const operation = async (): Promise<void> => {
       const old = state.session;
-      const outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, requested));
+      let outcome: ResumeOutcome;
+      try {
+        outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, requested));
+      } catch (error) {
+        if (old === undefined || !configRepair(error)) throw error;
+        if (isCurrentChat(old))
+          (deps.announce ?? old.settings?.announce)?.(
+            'Resume failed. Check /permissions → Web access.',
+          );
+        return;
+      }
       if (outcome === undefined) return;
       if ('adopt' in outcome) await adoptResumed(old, outcome.adopt);
       else if (!exiting) deps.announce?.(outcome.say);

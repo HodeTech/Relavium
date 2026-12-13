@@ -19,6 +19,8 @@ import {
   prepareChatHttpDomains,
 } from '../config/write.js';
 import { createOperatorSettingsPort, type WebPermissionsPort } from './operator-settings-port.js';
+import { popupBody } from './frame-model.js';
+import { popupGeometry } from './geometry.js';
 import { currentStep } from './popup-reducer.js';
 import type { SettingsSurface } from './settings-port.js';
 import { ENTER, ESC, settingsRig } from './settings.test-support.js';
@@ -82,14 +84,20 @@ describe('Web access in /permissions', () => {
       rig.press(input, keyOptions);
     };
     key('w');
-    await vi.waitFor(() => expect(rig.rows().all).toContain('old.example in scope'));
+    const rowsWithStatus = () => {
+      const shown = content();
+      return shown?.kind === 'list'
+        ? shown.rows.map((row) => [row.label, row.tag].filter(Boolean).join(' '))
+        : [];
+    };
+    await vi.waitFor(() => expect(rowsWithStatus()).toContain('old.example in scope'));
     const enter = () => key('', ENTER);
     const save = () => key('y', { ctrl: true });
     const paste = (text: string) => {
       rig.settle();
       rig.host.paste(text);
     };
-    return { ...rig, content, key, enter, save, paste, http, frames, step };
+    return { ...rig, content, key, enter, save, paste, http, frames, step, rowsWithStatus };
   };
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
     'extracts a host locally, reviews, saves and withdraws on %s',
@@ -119,7 +127,7 @@ describe('Web access in /permissions', () => {
       expect(saved()).toContain('default_mode');
       expect(saved()).not.toMatch(/private|8443|marker/);
       expect(f.rows().highlighted).toBe('docs.example');
-      expect(f.rows().all).toContain('docs.example next launch');
+      expect(f.rowsWithStatus()).toContain('docs.example next launch');
       expect(f.http.domains()).toEqual(['old.example']);
       f.key('', { upArrow: true });
       f.key('d');
@@ -132,13 +140,142 @@ describe('Web access in /permissions', () => {
       f.enter();
       f.enter();
       f.save();
-      expect(f.rows().all).toContain('old.example next launch');
+      expect(f.rowsWithStatus()).toContain('old.example next launch');
       expect(f.http.domains()).toEqual([]);
       f.key('', ESC);
       expect(f.host.getSnapshot().frame?.spec.id).toBe('permissions');
       expect(f.frames.join('')).not.toContain('private-path');
     },
   );
+  it.each(['overlay', 'replace'] as const)(
+    'retains shortcuts and long-domain status at 80 × 24 in %s',
+    async (placement) => {
+      const long = 'a'.repeat(62) + '.example';
+      writeFileSync(file, original.replace('old.example', long));
+      const { operator, web } = create();
+      await web.ready();
+      const rig = settingsRig();
+      rig.open(
+        {
+          operator,
+          permissions: {
+            port: {
+              surface: 'chat',
+              load: () => ({
+                session: [{ argv: ['git', 'status'], text: 'git status' }],
+                decisions: {
+                  total: 1,
+                  dropped: 0,
+                  rows: [
+                    {
+                      turnIndex: 1,
+                      createdAt: 0,
+                      mode: 'ask',
+                      actionClass: 'process',
+                      toolLabel: 'run_command',
+                      commandClass: 'C2',
+                      answer: 'approve',
+                      scope: 'once',
+                      denialClass: null,
+                      latencyMs: 600,
+                    },
+                  ],
+                },
+              }),
+              withdraw() {
+                throw new Error('unexpected');
+              },
+            },
+          },
+        },
+        'permissions',
+        'home-chat',
+      );
+      const geometry = popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement,
+        rail: true,
+      });
+      const paint = () => {
+        const frame = rig.host.getSnapshot().frame;
+        if (!frame || !geometry.fits) throw new Error('Missing popup');
+        const { state } = currentStep(frame);
+        return popupBody(state.content, { selected: state.selected, offset: 0 }, geometry)
+          .lines.map((line) => line.text)
+          .join(' ');
+      };
+      for (const key of ['[w] Web access', '[m] MCP permissions', '[r] recent decisions'])
+        expect(paint()).toContain(key);
+      rig.settle();
+      rig.press('w');
+      await vi.waitFor(() => expect(paint()).toContain('[r] refresh'));
+      expect(paint()).toContain('in scope');
+      rig.settle();
+      rig.press('d');
+      expect(paint()).toContain('In scope this launch.');
+    },
+  );
+  it('shows a private-entry problem immediately and clears it before a valid retry', async () => {
+    const f = await open();
+    f.key('l');
+    f.paste('http://private.example');
+    f.enter();
+    expect(JSON.stringify(f.content())).toContain('Use one valid HTTPS link');
+    expect(f.notifications.getSnapshot().queued).toBe(0);
+    f.paste('https://other.example');
+    expect(JSON.stringify(f.content())).not.toContain('Use one valid HTTPS link');
+    f.enter();
+    expect(f.step()).toBe(3);
+    expect(f.host.getSnapshot().notice).toBeUndefined();
+    expect(f.frames.join('')).not.toContain('private.example');
+  });
+
+  it.each(['escape', 'deny'] as const)(
+    'refreshes a stale domain on %s and rechecks a duplicate',
+    async (action) => {
+      const f = await open();
+      f.key('a');
+      f.paste('first.example');
+      writeFileSync(file, original.replace('old.example', 'other.example'));
+      f.enter();
+      if (action === 'deny') {
+        f.enter();
+        f.key('n', { ctrl: true });
+      } else f.key('', ESC);
+      expect(f.rows().all.join(' ')).not.toContain('old.example');
+      expect(f.http.domains()).toEqual([]);
+      f.key('a');
+      f.paste('other.example');
+      writeFileSync(file, original);
+      f.enter();
+      expect(f.step()).toBe(3);
+      expect(JSON.stringify(f.content())).toContain('other.example');
+    },
+  );
+
+  it('distinguishes suspension from project refusal after a valid global read', async () => {
+    const f = await open();
+    writeFileSync(file, '[chat_http]\nallowed_domains=["private.internal"]');
+    f.key('r');
+    expect(f.http.suspended()).toBe(true);
+    expect(JSON.stringify(f.content())).toContain('suspended');
+    expect(JSON.stringify(f.content())).toContain('[chat_http].allowed_domains');
+    mkdirSync(join(cwd, '.relavium'));
+    writeFileSync(join(cwd, '.relavium', 'project.toml'), '[chat_http]');
+    writeFileSync(file, original);
+    f.key('r');
+    expect(f.http.suspended()).toBe(false);
+    expect(f.http.domains()).toEqual(['old.example']);
+    expect(JSON.stringify(f.content())).not.toContain('suspended');
+    expect(JSON.stringify(f.content())).toContain('Remove the entire');
+    writeFileSync(join(cwd, '.relavium', 'project.toml'), 'invalid [');
+    f.key('r');
+    expect(JSON.stringify(f.content())).toContain('project');
+    expect(JSON.stringify(f.content())).not.toContain(home);
+  });
+
   it.each([
     ['a', '*.private.example'],
     ['a', 'private.example:443'],
@@ -162,6 +299,7 @@ describe('Web access in /permissions', () => {
     f.key('a');
     f.paste('erase.example');
     f.paste('x'.repeat(4097));
+    expect(JSON.stringify(f.content())).toContain('too long');
     f.enter();
     expect(f.step()).toBe(1);
     f.paste('new.example');
@@ -189,7 +327,7 @@ describe('Web access in /permissions', () => {
     writeFileSync(file, other);
     f.save();
     expect(saved()).toBe(other);
-    expect(f.rows().all).toContain('other.example next launch');
+    expect(f.rowsWithStatus()).toContain('other.example next launch');
     expect(f.http.domains()).toEqual([]);
   });
   it('reads the entire multi-page review before showing an answer and preserves files on cancel', async () => {

@@ -26,6 +26,7 @@ import type {
   PermissionsSnapshot,
   WithdrawAnswer,
 } from '../permissions/chat-permissions.js';
+import { keyHint } from '../render/tui/legend.js';
 import {
   DECISIONS_CONTROL,
   recentDecisionsContent,
@@ -42,6 +43,7 @@ import {
   withdrawnAnnouncement,
   withdrawRefusedText,
 } from './permissions-popup.js';
+import type { PopupContent } from './frame-model.js';
 import { openWebAccess } from './web-access-session.js';
 import { openMcpManagement } from './mcp-management-session.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
@@ -93,21 +95,33 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       );
       return;
     }
-    context.setContent(
-      PERMISSIONS_STEP.list,
-      // The bare Home has no chat: a `project` port (the repository's allowlist, no session) draws the Home's report, which names no mode and
-      // has nothing to withdraw, so no key; a chat's port draws the chat's lists, as it always did.
-      forHome
-        ? homePermissionsContent(snapshot, permissions.confinement?.peek())
-        : permissionsContent(
-            snapshot,
-            permissions.mode?.() ?? 'ask',
-            result,
-            permissions.confinement?.peek(),
-            permissions.autoAccepted?.(),
-          ),
-      [...(forHome ? [] : permissionsControls(snapshot)), ...network],
+    const local = forHome ? [] : permissionsControls(snapshot);
+    const summary = forHome
+      ? homePermissionsContent(snapshot, permissions.confinement?.peek())
+      : permissionsContent(
+          snapshot,
+          permissions.mode?.() ?? 'ask',
+          result,
+          permissions.confinement?.peek(),
+          permissions.autoAccepted?.(),
+        );
+    // The 80-column legend prioritizes withdrawal. Keep network and history
+    // shortcuts discoverable even when that leaves no room for another key.
+    const shortcuts = keyHint(
+      [...network, ...local.filter((control) => control.key !== 'd')].map(({ key, verb }) => ({
+        keys: key,
+        verb,
+      })),
     );
+    let content: PopupContent = summary;
+    if (network.length && shortcuts) {
+      if (summary.kind === 'list') content = { ...summary, lead: shortcuts };
+      else if (summary.kind === 'report')
+        content = { ...summary, lines: [shortcuts, '', ...summary.lines] };
+      else if (summary.kind === 'empty')
+        content = { kind: 'report', lines: [shortcuts, '', summary.what, summary.next] };
+    }
+    context.setContent(PERMISSIONS_STEP.list, content, [...local, ...network]);
   };
 
   const handlers: PopupHandlers = {

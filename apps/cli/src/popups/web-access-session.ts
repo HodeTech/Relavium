@@ -6,7 +6,9 @@ import {
   ConfigWriteSizeError,
   RepositoryConfigTargetError,
 } from '../config/write.js';
+import { ConfigError } from '../config/errors.js';
 import { CliError } from '../process/cli-error.js';
+import { keyHint } from '../render/tui/legend.js';
 import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
 import type { WebPermissionsPort } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -17,11 +19,9 @@ const LIST = 0;
 const DOMAIN = 1;
 const LINK = 2;
 const REVIEW = 3;
-const controls = [
-  { key: 'a', verb: 'add' },
-  { key: 'l', verb: 'from link' },
-  { key: 'r', verb: 'refresh' },
-];
+const refresh = { key: 'r', verb: 'refresh' };
+const refreshHint = keyHint([{ keys: refresh.key, verb: refresh.verb }]);
+const controls = [{ key: 'a', verb: 'add' }, { key: 'l', verb: 'from link' }, refresh];
 
 function report(lines: readonly string[]): PopupContent {
   return {
@@ -68,12 +68,16 @@ export function openWebAccess(
     | { action: 'add' | 'remove'; domain: string; edit: ReturnType<WebPermissionsPort['prepare']> }
     | undefined;
   let domains: readonly string[] = [];
+  let effective: readonly string[] = [];
   const source = port.explicit ? 'Selected global file (--config)' : 'Global config';
   const list = (context: PopupContext, focus?: string): void => {
     pending = undefined;
     domains = [];
+    effective = [];
     try {
-      const { saved, effective } = port.refresh();
+      const current = port.refresh();
+      const { saved } = current;
+      effective = current.effective;
       domains = saved;
       if (focus !== undefined)
         context.setContent(LIST, { kind: 'loading', what: 'Refreshing domains' });
@@ -81,13 +85,14 @@ export function openWebAccess(
         LIST,
         {
           kind: 'list',
-          lead: source + ' · Chat HTTP disabled here',
+          lead: source + ' · Chat HTTP off · ' + refreshHint,
           initialRow: focus,
           rows: [
             ...saved.map((domain) => ({
               id: domain,
               label: domain,
-              detail: effective.includes(domain) ? 'in scope' : 'next launch',
+              tag: effective.includes(domain) ? 'in scope' : 'next launch',
+              ...(domain.length > 41 ? { effect: domain } : {}),
             })),
             { id: 'add', label: 'Add an exact domain' },
             { id: 'link', label: 'Use host from HTTPS link', detail: 'local only' },
@@ -96,15 +101,22 @@ export function openWebAccess(
         saved.length ? [...controls, { key: 'd', verb: 'remove' }] : controls,
         'review',
       );
-    } catch {
+    } catch (error) {
+      const suspended = port.suspended();
+      const detail =
+        error instanceof ConfigError && error.filePath === ''
+          ? error.message
+          : suspended
+            ? 'Check the selected global config and its links.'
+            : 'Check project and workspace settings.';
       context.setContent(
         LIST,
-        {
-          kind: 'error',
-          what: 'Web access suspended. Check global settings.',
-          next: 'Check the selected global config and its links, then refresh.',
-        },
-        [{ key: 'r', verb: 'refresh' }],
+        report([
+          suspended ? 'Web access suspended.' : 'Could not refresh Web access.',
+          detail,
+          refreshHint,
+        ]),
+        [refresh],
         false,
       );
     }
@@ -116,6 +128,13 @@ export function openWebAccess(
   };
   const review = (context: PopupContext, action: 'add' | 'remove', domain: string): void => {
     try {
+      const current = port.refresh();
+      if (action === 'add' && current.saved.includes(domain)) {
+        list(context, domain);
+        if (domains.includes(domain)) context.notify('This domain is already saved.');
+        return;
+      }
+      effective = current.effective;
       const edit = port.prepare(action, [domain]);
       pending = { action, domain, edit };
       context.setContent(
@@ -127,6 +146,9 @@ export function openWebAccess(
           domain,
           'Exact name on all HTTPS ports. Subdomains excluded.',
           source + ' · across projects',
+          ...(action === 'remove'
+            ? [effective.includes(domain) ? 'In scope this launch.' : 'Saved for next launch only.']
+            : []),
           ...(port.explicit ? ['To keep file formatting, edit --config manually.'] : []),
           ...(action === 'add'
             ? [
@@ -240,16 +262,15 @@ export function openWebAccess(
         const domain =
           step === LINK ? linkDomain(entry ?? '') : normalizeChatHttpDomain(entry ?? '');
         if (!domain) {
-          context.notify(
-            step === LINK
-              ? 'Use one valid HTTPS link without credentials.'
-              : 'Use a DNS name without a port, URL or wildcard.',
+          context.setContent(
+            step,
+            report([
+              step === LINK
+                ? 'Use one valid HTTPS link without credentials.'
+                : 'Use a DNS name without a port, URL or wildcard.',
+              keyHint([{ text: 'Entry cleared. Try again' }, { keys: 'Esc', verb: 'back' }]),
+            ]),
           );
-          return;
-        }
-        if (domains.includes(domain)) {
-          list(context, domain);
-          context.notify('This domain is already saved.');
           return;
         }
         review(context, 'add', domain);
@@ -272,8 +293,11 @@ export function openWebAccess(
           fail(context, error);
         }
       },
-      stepChanged(_context, from) {
-        if (from === REVIEW) pending = undefined;
+      stepChanged(context, from, to) {
+        if (to === LIST && from !== LIST) list(context);
+      },
+      chordRefused(context) {
+        context.notify('Nothing saved. Review again and wait for confirmation to unlock.');
       },
       closed() {
         pending = undefined;

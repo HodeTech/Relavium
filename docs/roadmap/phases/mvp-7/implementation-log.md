@@ -597,3 +597,69 @@ in-flight run. All 30 focused cases passed on the updated sources.
 A fresh full run passed 28 checks and seven builds. CLI passed 33,419
 tests with 83 skipped. Changed links, formatting, diff and Node strip-only
 syntax checks passed.
+
+### Home review and corrections
+
+Three independent readers at `af9ccffc0` checked lifecycle, both
+renderers and the separate config and egress policy. The policy review
+passed 29 focused checks but found an incorrect suspension report,
+also reproduced in the lifecycle review. Six new regression tests
+failed on the original changes.
+
+- Report the live suspension state separately from a project read
+  failure. Keep the specific safe repair, including project placement.
+  Report a failed in-chat resume on the notification channel visible
+  after the frame closes. Keep the old session.
+- Explain invalid or oversized input inside the private entry step.
+  Clear that explanation on retry or exit. A rejected save chord
+  gives feedback. A cancelled review or a duplicate check now reads
+  current state before reporting the old domain.
+- Keep the network and history shortcuts in the permissions body.
+  Reserve width for each domain's status and wrap the long selection.
+  The 80 × 24 overlay and replacement projections passed with a
+  populated chat, a recent decision and a long DNS name.
+
+Using the earlier first-frame procedure with the integrated Home at
+`af9ccffc0`, all 120 processes exited successfully with no network
+operation. These are heading times, before measuring usable keyboard
+input. The paired p95 differences were below 100 ms in both tests.
+
+| State | Baseline p50 / p95 / max ms | Candidate p50 / p95 / max ms | Paired difference p50 / p95 / max ms | Probes per process |
+|---|---:|---:|---:|---:|
+| Empty | 642.66 / 679.69 / 681.80 | 642.18 / 660.75 / 673.59 | −0.48 / 29.78 / 62.74 | 12 |
+| Saved Ask and setup skipped | 638.66 / 653.37 / 653.50 | 639.36 / 657.77 / 666.87 | 2.35 / 25.22 / 27.21 | 4 |
+
+In a guarded PTY, start the built permissions command with an isolated
+home and 128 synthetic domains. Measure from writing `w` until the first
+domain reaches the PTY. Return to permissions between visits. Timing
+includes concurrent test load and excludes the opening key guard.
+Both processes exited normally, with no network operation.
+
+| Cells | First visit ms | Next 30 visits p50 / p95 / max ms |
+|---|---:|---:|
+| 80 × 24 | 97.16 | 11.31 / 13.18 / 14.84 |
+| 100 × 30 | 37.31 | 11.93 / 15.13 / 15.46 |
+
+An earlier 100 × 30 run exited 9 as the workspace CLI build replaced
+its output. The first isolated copy lacked migrations and failed at
+startup. The table uses a fixed copy including migrations for both
+sizes. These trials cover one local filesystem and no MCP servers.
+
+The full suite identified four hand-written key hints. Use the shared
+legend builder for in-body shortcuts and leave the confirmation guard's
+live key state to the popup. All 86 targeted tests passed. The rerun
+passed 28 workspace tasks (CLI 33,426 passed, 83 skipped) and seven
+builds.
+
+On this revision the same 30 warm visits measured 9.63 / 12.26 / 12.74 ms
+at 80 × 24 and 10.93 / 14.81 / 14.94 ms at 100 × 30. The respective first
+visits took 107.12 and 31.54 ms to the first domain. To distinguish
+feedback from content, start 30 more processes per size in alternating
+order. After the initial permissions frame settles, measure the first
+Web frame (loading text, heading or first domain) and the first domain
+from the same key. All 60 exited normally under the offline guard.
+
+| Cells | First feedback p50 / p95 / max ms | First domain p50 / p95 / max ms |
+|---|---:|---:|
+| 80 × 24 | 7.19 / 8.73 / 9.53 | 28.99 / 32.79 / 34.98 |
+| 100 × 30 | 8.48 / 10.15 / 10.71 | 33.53 / 36.90 / 38.92 |

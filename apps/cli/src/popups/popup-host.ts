@@ -958,8 +958,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
    */
   const moveTo = (record: FrameRecord, next: PopupFrame): number => {
     const from = record.frame.stepIndex;
-    if (next.stepIndex !== from && privateDrafts.delete(record)) {
-      next = withEntry(next, from, { value: '' });
+    const previous = currentStep(record.frame).spec;
+    if (next.stepIndex !== from && previous.textEntry && previous.holds === 'secret') {
+      privateDrafts.delete(record);
+      next = withEntry(withContent(next, from, previous.content), from, { value: '' });
     }
     if (next.stepIndex !== from && currentStep(record.frame).spec.chordOnDemand === true) {
       const disarmed = withArmedChord({ ...next, stepIndex: from }, false);
@@ -1217,7 +1219,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     if (control !== undefined) guarded(() => control(contextOf(runId), key, row));
   };
 
-  /** Apply one admitted key's action to the record on top (its stamp is the key's own, `typedBefore` the typing that came before it). */
+  /** The notification channel is held during private input. Show validation in the body. */
   const editPrivate = (record: FrameRecord, action: PopupKeyAction): boolean => {
     const { spec } = currentStep(record.frame);
     if (spec.holds !== 'secret' || spec.textEntry !== true) return false;
@@ -1227,12 +1229,22 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       action.kind === 'append' ? prior + action.text : Array.from(prior).slice(0, -1).join('');
     if (value.length > TEXT_ENTRY_LIMIT) {
       privateDrafts.delete(record);
-      record.frame = withEntry(record.frame, record.frame.stepIndex, { value: '' });
+      const step = record.frame.stepIndex;
+      record.frame = withEntry(
+        withContent(record.frame, step, {
+          kind: 'error',
+          what: 'Input too long. Entry cleared.',
+          next: 'Enter a shorter value.',
+        }),
+        step,
+        { value: '' },
+      );
       publish();
-      notify(ENTRY_OVERFLOW_NOTICE);
       return true;
     }
     privateDrafts.set(record, value);
+    if (currentStep(record.frame).state.content !== spec.content)
+      record.frame = withContent(record.frame, record.frame.stepIndex, spec.content);
     record.frame = withEntry(record.frame, record.frame.stepIndex, {
       value: '*'.repeat(Array.from(value).length),
     });
@@ -1240,6 +1252,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     return true;
   };
 
+  /** Apply one admitted key's action to the record on top. */
   const applyKey = (
     record: FrameRecord,
     action: PopupKeyAction,

@@ -45,6 +45,7 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
 export interface WebPermissionsPort {
   readonly explicit: boolean;
   ready(): Promise<void>;
+  suspended(): boolean;
   refresh(): { readonly saved: readonly string[]; readonly effective: readonly string[] };
   prepare(
     action: 'add' | 'remove',
@@ -148,6 +149,7 @@ export function createOperatorSettingsPort(
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {
       explicit,
+      suspended: () => runtime.httpSuspended(),
       async ready() {
         const { preparePermissionState } =
           await import('../engine/tool-host/fs-native-metadata.js');
