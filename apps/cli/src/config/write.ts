@@ -901,11 +901,14 @@ export function prepareMcpRegistration(
   // reviewed impact and the write must refer to the same saved decisions.
   const affected = affectedAttachments();
   const impacted = snapshot(affected);
+  // An explicit disable also fences a manual disable. Restoring the
+  // previous file must not bring the old generation back.
   const changed =
+    (change.action === 'disable' && affected.length > 0) ||
     stringifyToml({ mcp_servers: previous === undefined ? [] : [previous] }) !==
-    stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
+      stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
   const withdrawsAuto =
-    changed && affected.some(({ payload }) => payload.networkPurpose !== undefined);
+    changed && affected.some(({ autoState }) => autoState !== undefined && autoState !== 'off');
   // A shell dry run may be confirmed in a different process. Include the
   // dependent network decisions even when the config bytes have not changed.
   const reviewRevision =

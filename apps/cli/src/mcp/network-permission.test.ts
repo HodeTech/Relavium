@@ -18,6 +18,7 @@ import { loadResolvedConfig } from '../config/load.js';
 import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { ENTER, DOWN, settingsRig } from '../popups/settings.test-support.js';
 import { currentStep } from '../popups/popup-reducer.js';
+import type { NativeProcessController } from '../process/native-process-owner.js';
 import * as authority from './authority-store.js';
 import * as config from '../config/load.js';
 import * as custody from './network-custody.js';
@@ -36,6 +37,7 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import {
   approveMcpAttachment,
   mcpAttachmentVersion,
+  inspectMcpAttachment,
   mcpLiveToolProofs,
   withdrawMcpAttachment,
 } from './attachment-authority.js';
@@ -716,6 +718,91 @@ describe.skipIf(process.platform === 'win32')(
         expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
       },
     );
+    it.each(['never', 'stopped'] as const)(
+      'keeps Auto off without reporting a withdrawal (%s)',
+      (state) => {
+        if (state === 'never')
+          approveMcpAttachment(target(), discovery, [lookup], undefined, accept);
+        else {
+          const { auto } = grant();
+          withdrawNetworkAuto(context, 'team', 'project', auto, accept);
+        }
+        const saved = networkAutoPermission(context, 'team', 'project');
+        const preview = prepareMcpRegistrationReview(context, {
+          action: 'remove',
+          selection: { source: 'operator', namespace: 'team' },
+        });
+        let failure: unknown;
+        try {
+          preview.publish(() => {
+            if (inspectMcpAttachment(context, 'team', 'project')?.state === 'withdrawn')
+              writeFileSync(join(home, '.relavium', 'config.toml'), '# concurrent save');
+          });
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).toMatchObject({ attachmentDisposition: 'withdrawn', autoWithdrawn: false });
+        expect(preview.lines.join(' ')).not.toContain('withdraws dependent Auto');
+        expect(networkAutoPermission(context, 'team', 'project')).toEqual(saved);
+      },
+    );
+    it('keeps an explicit disable effective when the operator restores a manually disabled file', () => {
+      const { selected, version, read } = grant();
+      const file = join(home, '.relavium', 'config.toml');
+      const original = readFileSync(file, 'utf8');
+      writeFileSync(file, original + '\ndisabled = true\n');
+      expect(readMcpRegistrations(context)[0]?.registration.disabled).toBe(true);
+      expect(read()).toEqual([]);
+      const draft = prepareMcpRegistration(context, { action: 'disable', name: 'team' });
+      draft.publish();
+      writeFileSync(file, original);
+      expect(read()).toEqual([]);
+      expect(permittedNetworkTools(selected, version)).toEqual([]);
+      expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+    });
+    it('reviews Auto impact and compares the saved revision when local tools replace network tools', async () => {
+      const { auto } = grant();
+      const file = join(home, '.relavium', 'config.toml');
+      writeFileSync(
+        file,
+        '[[mcp_servers]]\nname="team"\ntransport="stdio"\ncommand=' +
+          JSON.stringify(process.execPath) +
+          '\n',
+      );
+      const owner = {
+        assertAdmitting: accept,
+        native: {
+          reserve: vi.fn<NativeProcessController['reserve']>(),
+          observeMcp: vi.fn<NativeProcessController['observeMcp']>(),
+        },
+      };
+      const prepare = () =>
+        prepareMcpAttachmentReview(
+          context,
+          { source: 'operator', namespace: 'team' },
+          'project',
+          owner,
+        );
+      const review = await prepare();
+      expect(review.attachLines.join(' ')).toContain('dependent Auto');
+      vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+        capability: { call: () => Promise.reject(new Error('unexpected call')) },
+        childPids: [],
+        toolDefs: [],
+        skipped: [],
+        toolIdsByServer: new Map(),
+        readDiscovery: () => discovery,
+        close: () => Promise.resolve(),
+      });
+      const signal = new AbortController().signal;
+      await review.discover(signal);
+      withdrawNetworkAuto(context, 'team', 'project', auto, accept);
+      await expect(review.publish([lookup], signal)).rejects.toMatchObject({ reason: 'conflict' });
+      const fresh = await prepare();
+      await fresh.discover(signal);
+      await fresh.publish([lookup], signal);
+      expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+    });
     it('compares a registration preview with the current Auto decision', () => {
       const { prepare, read } = grant();
       const preview = prepareMcpRegistrationReview(context, {

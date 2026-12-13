@@ -59,12 +59,12 @@ export function readOperatorRegistrationAttachments(home: string, name: string) 
   if (!mcpAuthorityExists(home)) return [];
   return (
     withLocalMcpAuthority(home, false, (store) =>
-      store.operatorRegistrationAttachments(name, attachmentSchema).map((row) => ({
-        ...row,
-        ...(row.payload.networkPurpose
-          ? { autoVersion: inspectPermission(home, autoSubject(row.subject), store).version }
-          : {}),
-      })),
+      store.operatorRegistrationAttachments(name, attachmentSchema).map((row) => {
+        const auto = row.payload.networkPurpose
+          ? inspectPermission(home, autoSubject(row.subject), store)
+          : undefined;
+        return { ...row, autoVersion: auto?.version, autoState: auto?.state };
+      }),
     ) ?? []
   );
 }

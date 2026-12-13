@@ -105,7 +105,7 @@ export function describeMcpRegistrationImpact(
     ...referenceLines,
     ...attachments,
     ...(draft.withdrawsAuto
-      ? ['This change also withdraws dependent Auto permissions in all listed scopes.']
+      ? ['This change also withdraws dependent Auto decisions where present.']
       : []),
     ...(!draft.previous || row.auth === undefined
       ? []

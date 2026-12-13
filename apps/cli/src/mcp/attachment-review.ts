@@ -15,6 +15,7 @@ import { networkReviewTools, networkScopeLines } from './network-review.js';
 import {
   currentMcpAttachmentTarget,
   prepareNetworkAttachmentTarget,
+  type AttachmentTarget,
   type NetworkMcpProfiles,
   type NetworkMcpPurpose,
   prepareMcpAttachmentTarget,
@@ -27,6 +28,36 @@ import {
   type McpRegistrationSelection,
 } from './registration-review.js';
 import type { McpRegistrationContext } from './registrations.js';
+
+// The previous attachment determines the effect of a replacement. Its
+// transport can differ from the current registration after a manual edit.
+export function prepareMcpReplacement(target: AttachmentTarget) {
+  const { context, name, scope } = target;
+  const version = mcpAttachmentVersion(target);
+  const prior = version ? inspectMcpAttachment(context, name, scope) : undefined;
+  if (prior?.state === 'approved') {
+    if (prior.token !== version) throw new McpAuthorityDatabaseError('conflict');
+    assertMcpAttachmentPurpose(target, prior.payload.networkPurpose);
+  }
+  const auto =
+    prior?.state === 'approved' && prior.payload.networkPurpose
+      ? networkAutoPermission(context, name, scope)
+      : undefined;
+  const lines = version
+    ? [
+        'Replace any previous selection in this scope.',
+        ...(auto && auto.state !== 'off' ? ['End its dependent Auto access.'] : []),
+      ]
+    : [];
+  return {
+    version,
+    lines,
+    assertCurrent() {
+      if (auto && networkAutoPermission(context, name, scope).version !== auto.version)
+        throw new McpAuthorityDatabaseError('conflict');
+    },
+  };
+}
 
 /** Home owns the separate spawn review, exact tool selection, and final attachment review. */
 export async function prepareMcpAttachmentReview(
@@ -53,13 +84,7 @@ export async function prepareMcpAttachmentReview(
           throw error;
         });
   if (target === undefined) throw new McpAuthorityDatabaseError('conflict');
-  const version = mcpAttachmentVersion(target);
-  const prior = version ? inspectMcpAttachment(context, target.name, scope) : undefined;
-  if (prior?.state === 'approved') assertMcpAttachmentPurpose(target, prior.payload.networkPurpose);
-  const autoVersion =
-    'network' in target && version
-      ? networkAutoPermission(context, target.name, scope).version
-      : undefined;
+  const replacement = prepareMcpReplacement(target);
   const test = await prepareMcpConnectionReview(context, selection, {
     ...owner,
     assertAdmitting() {
@@ -87,13 +112,7 @@ export async function prepareMcpAttachmentReview(
       ...test.destinationLines,
       ...scopeLines,
       'Check the listing again and grant the selected tools to built-in chat.',
-      ...(version
-        ? [
-            'network' in target
-              ? 'Replace any previous selection in this scope and end its dependent Auto access.'
-              : 'Replace any previous selection in this scope.',
-          ]
-        : []),
+      ...replacement.lines,
     ],
     summary: (id: string) => summaries.get(id),
     omitted: () => omitted,
@@ -149,14 +168,10 @@ export async function prepareMcpAttachmentReview(
             })
           )
             throw new McpAuthorityDatabaseError('conflict');
-          committed = approveMcpAttachment(target, live, selected, version, () => {
+          committed = approveMcpAttachment(target, live, selected, replacement.version, () => {
             signal.throwIfAborted();
             owner.assertAdmitting();
-            if (
-              autoVersion &&
-              networkAutoPermission(context, target.name, scope).version !== autoVersion
-            )
-              throw new McpAuthorityDatabaseError('conflict');
+            replacement.assertCurrent();
             if (!current()) throw new McpAuthorityDatabaseError('conflict');
           });
           onCommitted?.(committed);

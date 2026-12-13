@@ -1471,3 +1471,21 @@ change and preserved the competing edit. The focused suites passed all
 Lint rejected the asymmetric exception matcher. Inspect the caught value as
 `unknown` instead. All 28 validation tasks and seven builds then passed.
 The CLI reported 33,554 passed and 83 skipped.
+
+### Eleventh management review at `e41139e3d`
+
+- Report Auto withdrawal only for dependent decisions that were not
+  already off. Keep the conditional token for a never-granted or previously
+  stopped decision so a later grant still invalidates the preview.
+- Both the shell and popup inspect the previous attachment for the
+  Auto impact of replacing it. Compare that decision at publication
+  even if a manual edit has changed the transport to stdio.
+- An explicit disable suspends existing decisions even if a manual edit
+  already disabled the registration. The independent policy reviewer
+  reproduced the earlier revival on manual restore and rechecked the
+  corrected result. The old tool and Auto approval stayed unavailable.
+
+All four regression cases reproduced the earlier behavior. The focused
+pass covered 155 tests across 11 suites.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,558 passed and 83 skipped.

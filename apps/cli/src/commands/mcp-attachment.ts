@@ -35,7 +35,7 @@ import {
   prepareMcpAttachmentTarget,
 } from '../mcp/attachment-target.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
-import { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
+import { prepareMcpAttachmentReview, prepareMcpReplacement } from '../mcp/attachment-review.js';
 import { networkAutoPermission, withdrawNetworkAuto } from '../mcp/network-permission.js';
 import { mcpRegistrationSelectionNamespace, readMcpRegistrations } from '../mcp/registrations.js';
 import { mcpToolRetirements } from '../mcp/tool-retirement.js';
@@ -172,7 +172,12 @@ export function mcpAttachmentCommand(
               'Attachment scope: ' + scope,
               ...(auto
                 ? ['Stop Auto use only. Keep the attachment.', ...(auto.value?.ids ?? [])]
-                : existing.payload.tools.map(({ id }) => id)),
+                : [
+                    ...existing.payload.tools.map(({ id }) => id),
+                    ...(existing.payload.networkPurpose
+                      ? ['Any dependent Auto access ends too.']
+                      : []),
+                  ]),
             ],
             {
               title: 'MCP attachment review',
@@ -221,7 +226,6 @@ export function mcpAttachmentCommand(
         );
       if (existing?.state === 'approved')
         assertMcpAttachmentPurpose(target, existing.payload.networkPurpose);
-      const reviewedVersion = mcpAttachmentVersion(target);
       const suppliedTools = input.options['tool'];
       const tools = Array.isArray(suppliedTools)
         ? [...new Set(suppliedTools.filter((id): id is string => typeof id === 'string'))]
@@ -307,6 +311,7 @@ export function mcpAttachmentCommand(
           'MCP attachment saved. Review Auto separately in /mcp.',
         );
       }
+      const replacement = prepareMcpReplacement(target);
       const supplied = input.options['allowMcpStdio'];
       const allowed = Array.isArray(supplied) ? supplied.filter(isMcpConsentDigest) : [];
       if (Array.isArray(supplied) && supplied.length !== allowed.length)
@@ -380,6 +385,7 @@ export function mcpAttachmentCommand(
             'Executable: ' + target.spawn.resolvedCommand,
             'Working directory: ' + target.spawn.cwd,
             'Stdio consent: ' + fingerprint(target.spawn),
+            ...replacement.lines,
             'Selected tool IDs:',
             ...chosen,
           ],
@@ -392,8 +398,9 @@ export function mcpAttachmentCommand(
         if (review === 'terminal_changed')
           return refuse('terminal_changed', 'Resize the terminal and review again.');
         if (review !== 'approved') return cancelled();
-        const revision = approveMcpAttachment(target, live, chosen, reviewedVersion, () => {
+        const revision = approveMcpAttachment(target, live, chosen, replacement.version, () => {
           assertAdmitting();
+          replacement.assertCurrent();
           if (client.readDiscovery?.(target.id) !== live)
             throw new McpAuthorityDatabaseError('conflict');
         });
