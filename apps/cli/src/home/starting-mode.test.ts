@@ -32,6 +32,7 @@ import { invocationFixture } from '../process/invocation.test-support.js';
 import { acknowledgeWrite } from '../process/io.js';
 import { stripTerminalControls } from '../render/sanitize.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
+import { queueDraft } from '../render/tui/queue-host.js';
 import type { HomeChatSession } from '../render/tui/home-controller.js';
 import { OwnedTtyInput, OwnedTtyOutput } from '../test-support.js';
 import { driveHome, type HomeDeps } from './drive-home.js';
@@ -803,16 +804,19 @@ describe('Home configured starting modes and frozen clear binding', () => {
   );
 
   it.each([
-    { owned: true, escape: false },
-    { owned: false, escape: true },
+    { owned: true, inline: false, queued: false, escape: false },
+    { owned: false, inline: true, queued: true, escape: true },
+    { owned: true, inline: true, queued: false, escape: true },
+    { owned: false, inline: false, queued: true, escape: false },
   ])(
-    'cancels a model switch during the writer drain ($owned, $escape)',
-    async ({ owned, escape }) => {
+    'cancels a model switch during the writer drain (inline $inline, queued $queued)',
+    async ({ owned, inline, queued, escape }) => {
       const draining = deferred();
       const finish = deferred();
       const closed = vi.fn();
       const f = await fixture({
         owned,
+        inline,
         claimWriter: true,
         seedAgent: switchAgent,
         buildResumed: (options) =>
@@ -841,11 +845,22 @@ describe('Home configured starting modes and frozen clear binding', () => {
       });
       try {
         const first = await f.resume();
+        if (queued) expect(queueDraft(first.store, 'Keep this', [], true)).toBe(true);
         await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
         await draining.promise;
         const controller = f.props.controller;
         await vi.waitFor(() => expect(controller.getSnapshot().nativeActionBusy).toBe(false));
         const signal = f.resumedOptions[1]?.mcpConnectSignal;
+        const expectHint = async (text: string) => {
+          await vi.waitFor(() => {
+            const frame = plain(
+              f.stdout.frames.findLast((line) => plain(line).trim().length > 0) ?? '',
+            );
+            expect(frame).toContain(text);
+            expect(frame).not.toMatch(/Enter queue|take back|stops the turn|queues the draft/iu);
+          });
+        };
+        await expectHint('Input paused');
         expect(signal?.aborted).toBe(false);
         controller.handleKey('', ENTER);
         expect(signal?.aborted).toBe(false);
@@ -854,6 +869,9 @@ describe('Home configured starting modes and frozen clear binding', () => {
           controller.handleKey('c', { ctrl: true });
           controller.handleKey('c', { ctrl: true });
         }
+        controller.handlePaste('no late edit');
+        await expectHint('Cancelling');
+        expect(controller.getSnapshot().input.text).toBe('');
         finish.release();
         await vi.waitFor(() => expect(controller.getSnapshot().submitBusy).toBe(false));
         expect(signal?.aborted).toBe(true);
@@ -1014,6 +1032,34 @@ describe('Home configured starting modes and frozen clear binding', () => {
         expect(f.restored[0]?.built.fsPolicy).toBeDefined();
         expect(f.freshOptions[0]?.fsPolicy).toBe(f.restored[0]?.built.fsPolicy);
         expect(cleared.store.getSnapshot().mode).toBe('accept-edits');
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  it.each(['clear', 'switch'])(
+    'shows one pending-domain notice after a failed %s',
+    async (action) => {
+      const f = await fixture({
+        domains: ['first.example'],
+        refuseFreshAttempt: 2,
+        buildResumed: () => Promise.reject(new Error('fixture refusal')),
+      });
+      try {
+        f.command('first');
+        const prior = await f.ready();
+        f.writeDomains('new.example');
+        if (action === 'clear') f.command('/clear');
+        else await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+        expect(await f.ready()).toBe(prior);
+        expect(f.freshOptions[0]?.startingMode?.http?.domains()).toEqual([]);
+        const notices = prior.store
+          .getSnapshot()
+          .state.transcript.filter(
+            (entry) => entry.role === 'notice' && entry.text.startsWith('Added HTTP domains'),
+          );
+        expect(notices).toHaveLength(1);
       } finally {
         await f.close();
       }

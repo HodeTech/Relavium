@@ -59,7 +59,6 @@ import type { ChatRequestContext } from '../../chat/request-context-port.js';
 import type { ChatUndo } from '../../undo/session.js';
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { clearedNotice, modelSwitchNotice } from '../../chat/repl-info.js';
-import type { NotificationChannel } from '../../popups/notifications.js';
 import type { DoctorPort } from '../../popups/doctor-port.js';
 import type { OperatorSettingsPort, SettingsSection } from '../../popups/operator-settings-port.js';
 import { refusedOpenText, type PopupRefusal } from '../../popups/popup-host.js';
@@ -418,6 +417,8 @@ export interface HomeControllerState {
    *  spinner for the WHOLE submit, INCLUDING after-turn auto-compaction (which runs after the view goes idle,
    *  so the view-status `running` alone leaves a crash/frozen window — the same hazard `shellBusy` closes). */
   readonly submitBusy: boolean;
+  /** Own the hint and cursor while neither chat can accept drafts. */
+  readonly swapHint?: string | undefined;
   /** The in-flight `!`-command line labeling the busy indicator (2.5.D) — `undefined` between commands. A `!`-
    *  command emits no session tokens, so this labels WHAT is running + how to cancel (Esc). */
   readonly shellCommand: string | undefined;
@@ -1014,8 +1015,6 @@ export interface HomeControllerDeps {
    * them in place of its own, its way back included. The chat's own notifications are not the Home's and stay. Absent ⇒ nothing is withdrawn.
    */
   readonly withdrawAnnouncements?: (() => void) | undefined;
-  /** Transient keyboard guidance belongs to one specific replacement. */
-  readonly swapNotices?: Pick<NotificationChannel, 'notify' | 'discard'>;
   /**
    * The one timer the run watch and the exit grace use: call `callback` once after `delayMs` and return the function that cancels it.
    * Default is `setTimeout` with an unreferenced handle; a test injects its own clock so nothing sleeps.
@@ -1512,32 +1511,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const disposeCandidate = (session: HomeChatSession): void => {
     trackSwap(session.teardown().catch(() => undefined));
   };
-  const newSwap = () => {
-    const controller = new AbortController();
-    let announced = false;
-    const withdraw = (): void => {
-      if (announced) deps.swapNotices?.discard(controller);
-      announced = false;
-    };
-    return {
-      signal: controller.signal,
-      pause: () => {
-        if (controller.signal.aborted || announced) return;
-        announced = true;
-        deps.swapNotices?.notify(SWAP_INPUT_PAUSED, controller);
-      },
-      abort: () => {
-        controller.abort();
-        withdraw();
-      },
-      withdraw,
-    };
-  };
-  type Swap = ReturnType<typeof newSwap>;
+  type Swap = AbortController;
   let pendingSwap: Swap | undefined;
+  const newSwap = (): Swap => {
+    const swap = new AbortController();
+    pendingSwap = swap;
+    set({ swapHint: SWAP_INPUT_PAUSED, submitBusy: true });
+    return swap;
+  };
+  const abortSwap = (): void => {
+    const swap = pendingSwap;
+    if (swap === undefined || swap.signal.aborted) return;
+    swap.abort();
+    if (!exiting && pendingSwap === swap) set({ swapHint: 'Cancelling · Input paused' });
+  };
   const finishSwap = (swap: Swap): void => {
-    if (pendingSwap === swap) pendingSwap = undefined;
-    swap.withdraw();
+    if (pendingSwap !== swap) return;
+    pendingSwap = undefined;
+    if (!exiting) set({ swapHint: undefined });
   };
   let nativeInFlight: Promise<void> | undefined;
   const activatedSessions = new WeakSet<HomeChatSession>();
@@ -2545,6 +2536,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   >();
   const returnFromChat = (): void => {
     tearingDown = undefined;
+    pendingSwap = undefined;
     cancelFired = false;
     if (exiting) return;
     // The draft a conversation resumed from the Home kept is the returned Home's prompt again (SE74); any other chat leaves it empty.
@@ -2552,6 +2544,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     keptDraft = undefined;
     set({
       session: undefined,
+      swapHint: undefined,
       input,
       notice: undefined,
       pendingMessage: '',
@@ -2624,7 +2617,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     set({ submitBusy: true }); // re-gate input for the whole swap (the old chat is still live underneath)
     old.store.updateQueue(pauseQueue);
-    pendingSwap = clearing;
     const build = old.clear(clearing.signal);
     buildInFlight = build;
     const keepPrior = (error?: unknown): void => {
@@ -2696,13 +2688,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (reseat === undefined) return; // the chat's `/models` member is built only when a builder IS wired (defensive)
     old.store.updateQueue(pauseQueue);
     const oldId = old.sessionId;
-    set({ submitBusy: true }); // re-gate input for the whole swap
     // Captured HERE, before the build resolves and the old session is torn down (the teardown below only closes the
     // persister/MCP — it never clears the view store — but capturing at the call makes the ordering explicit rather
     // than incidental). This is the conversation the reseated store will open with (2.6.C / F1).
     const carriedTranscript = old.store.getSnapshot().state.transcript;
     const switching = newSwap();
-    pendingSwap = switching;
     const build = reseat(
       oldId,
       target,
@@ -2884,8 +2874,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // Ink can deliver more keys in this same read, before the command settles.
     // Reserve the composer now. Only the session's actual stop reason starts a build.
     const clearing = admit === undefined && line.trim() === '/clear' ? newSwap() : undefined;
-    if (clearing) pendingSwap = clearing;
-    set({ submitBusy: true });
+    if (!clearing) set({ submitBusy: true });
     if (admit === undefined) active.store.updateQueue(startQueueWork);
     const submitted =
       admit !== undefined
@@ -5256,7 +5245,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     } else active.store.pauseQueueForStop();
     submitEpoch += 1;
     if (pendingSwap !== undefined) {
-      pendingSwap.abort();
+      abortSwap();
       return;
     }
     if (active.onAbort !== undefined) {
@@ -5270,8 +5259,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (cancelFired) return;
     cancelFired = true;
     buildInFlight = undefined;
-    pendingSwap?.abort();
-    pendingSwap = undefined;
+    abortSwap();
     void sendChatLine(active, '/cancel');
   };
   // Where the person is. An open card is not a context of its own here: it implies a running turn, and the host settles it (an
@@ -5342,7 +5330,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (active !== undefined && tearingDown === active) {
       // Retirement cannot be undone. Stop only the replacement. Never dispatch /cancel
       // to a closing writer or leave an interrupt armed on the returning Home.
-      pendingSwap?.abort();
+      abortSwap();
       disarmInterrupt();
       return true;
     }
@@ -5797,8 +5785,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // Keep the normal interrupt router, including dismissal of any active overlay.
     if (key !== undefined && isInterruptKey(input, key)) return false;
     disarmInterrupt();
-    if (key?.escape === true && plainQueueKey(key)) swap.abort();
-    else swap.pause();
+    if (key?.escape === true && plainQueueKey(key)) abortSwap();
     return true;
   };
 

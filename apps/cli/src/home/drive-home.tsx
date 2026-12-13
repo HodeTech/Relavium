@@ -117,6 +117,7 @@ import {
   chatDriverPreferenceFields,
 } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
+import { IGNORED_DOMAINS } from '../chat/chat-http.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -1799,9 +1800,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       agentRequest?: HomeAgentRequest,
       clearSignal?: AbortSignal,
     ): Promise<HomeChatSession> =>
-      constructPendingChat(clearSignal, async (host) => {
+      constructPendingChat(clearSignal, async (host, refresh) => {
         const cwd = bound?.context.workingDir ?? deps.global.cwd;
-        const start = startingModes.forBuild(cwd);
+        const start = refresh(cwd);
         // An agent of the project (`c` on its detail, ADR-0140 §3): its file is read ONCE, through the catalog's hardened single-file read, and
         // before anything is built; the definition that read produced is what is bound, and the file is never read again. A file that
         // vanished, is refused by that read (a link out of the project, a FIFO), no longer parses, or is no longer the definition the
@@ -1973,12 +1974,21 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const resumeCancelled = new CliError('invalid_invocation', 'Session restoration cancelled.');
     const constructPendingChat = async (
       signal: AbortSignal | undefined,
-      factory: (host?: SessionHostOwner) => Promise<HomeChatSession>,
+      factory: (
+        host: SessionHostOwner | undefined,
+        refresh: typeof startingModes.forBuild,
+      ) => Promise<HomeChatSession>,
     ): Promise<HomeChatSession> => {
-      if (signal === undefined) return constructChat(factory);
+      const prior = controller?.getSnapshot().session;
+      let latest: ReturnType<typeof startingModes.forBuild> | undefined;
+      const refresh = (cwd: string) => {
+        latest = startingModes.forBuild(cwd);
+        return latest;
+      };
       let pendingWork: SessionWorkOwner | undefined;
       try {
         return await constructChat(async (host) => {
+          if (signal === undefined) return factory(host, refresh);
           pendingWork = host?.work;
           const cancelPending = (): void => host?.cancel();
           signal.addEventListener('abort', cancelPending, { once: true });
@@ -1987,14 +1997,27 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               cancelPending();
               throw resumeCancelled;
             }
-            return await factory(host);
+            return await factory(host, refresh);
           } finally {
             signal.removeEventListener('abort', cancelPending);
           }
         });
       } catch (cause) {
+        // A successful refresh can narrow the live ceiling even if the builder later
+        // fails. The new chat normally carries this notice, so deliver it here only
+        // when that same refresh failed to produce a chat and still owns the view.
+        if (
+          rendererActive &&
+          !signal?.aborted &&
+          latest?.ignoredAddition &&
+          latest.current() &&
+          controller?.getSnapshot().session === prior
+        ) {
+          if (prior) prior.store.notice(IGNORED_DOMAINS);
+          else notifications.notify(IGNORED_DOMAINS, homeAnnouncements);
+        }
         // Only this replacement owner's stop is benign; unrelated faults keep their original disposition.
-        if (signal.aborted && pendingWork?.isStoppedFailure(cause)) {
+        if (signal?.aborted && pendingWork?.isStoppedFailure(cause)) {
           assertHomeAdmitting();
           throw resumeCancelled;
         }
@@ -2013,8 +2036,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainedProjectConfinement?: ProjectConfinementObservation,
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
-      constructPendingChat(restoreSignal, async (host) => {
-        let start = startingModes.forBuild(deps.global.cwd);
+      constructPendingChat(restoreSignal, async (host, refresh) => {
+        let start = refresh(deps.global.cwd);
         if (target?.connectionCurrent?.() === false)
           throw new CliError(
             'invalid_invocation',
@@ -2049,7 +2072,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 },
         };
         if (record.context.workingDir !== deps.global.cwd)
-          start = startingModes.forBuild(record.context.workingDir);
+          start = refresh(record.context.workingDir);
         const resolvePrice = readUserPricingOverlay(opened.db);
         // The store's SEED comes from the build (it needs `built.resumeState`), so it cannot exist before the build —
         // yet a governor/effort callback could fire DURING it. Every notice sink here goes through this one indirection:
@@ -2903,7 +2926,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }),
           );
         },
-        swapNotices: notifications,
         // What a setting the bare Home applied says, and a chat's model switch that could not be built: the Home's own channel (ADR-0148 §6).
         announce: (text) => {
           notifications.notify(text, homeAnnouncements);

@@ -1002,3 +1002,30 @@ passed.
 
 All 28 workspace checks and seven builds passed. CLI reported 33,475
 passing tests with 83 skipped. Link and anchor checks passed.
+
+### Eleventh Home review and corrections
+
+At `6b5963723` the lifecycle reviewer ran 183 tests in four suites.
+The interface reviewer ran 205 in five suites and exercised 12 mounted
+variants. The independent policy sitting ran 137 checks in six suites.
+
+A mounted chat could still advertise queue input, take-back and turn
+controls during the writer drain. A transient notification did not cover
+the whole pause. Give the active replacement its own hint, hide the
+cursor, hold unrelated notifications and show cancellation until the
+operation settles. Test the rendered rows in both layouts with and
+without queued work. Check that typing and paste stay paused.
+
+When a refresh ignored added domains and the replacement failed, the
+retained chat missed its restart guidance. Deliver it once to the
+surviving view when the refresh is still current. Exercise failed clear
+and model switch with simultaneous removal and addition.
+
+Four regressions failed before correction and passed after it.
+The expanded nine suites passed 279 tests. The 48 controller cases
+passed with assertions on the hint during drain, cancellation and
+recovery.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,479
+passing tests with 83 skipped. Formatting, strip-only syntax, link,
+anchor and diff checks passed.

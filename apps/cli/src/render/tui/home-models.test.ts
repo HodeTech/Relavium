@@ -472,8 +472,7 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         },
         clear,
       };
-      const notices = createNotificationChannel();
-      const { c, typeLine } = await inChat({ swapNotices: notices }, session);
+      const { c, typeLine } = await inChat({}, session);
       expect(queueDraft(active.store, 'still here', [], true)).toBe(true);
       const items = active.store.getSnapshot().queue.items;
       typeLine('/clear');
@@ -487,13 +486,13 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       if (['mention', 'queue', 'paste'].includes(key)) {
         expect(c.getSnapshot().mention).toBeUndefined();
         expect(c.getSnapshot().input.text).toBe('');
-        expect(notices.getSnapshot().current?.text).toContain('Input paused');
+        expect(c.getSnapshot().swapHint).toContain('Input paused');
         expect(clear).toHaveBeenCalledOnce();
         c.handleKey('c', { ctrl: true });
       } else expect(clear).not.toHaveBeenCalled();
       finish();
       await flush();
-      expect(notices.getSnapshot().current).toBeUndefined();
+      expect(c.getSnapshot().swapHint).toBeUndefined();
       if (key === 'end') expect(c.getSnapshot().mode).toBe('home');
       else {
         expect(c.getSnapshot().session).toBe(session);
@@ -503,7 +502,6 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         expect(c.getSnapshot().input.text).toBe('z');
       }
       await c.teardownActive();
-      notices.dispose();
     },
   );
 
@@ -544,7 +542,6 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         {
           models: homeModels().port,
           announce,
-          swapNotices: notices,
           reseatChat: () => Promise.resolve(replacement),
           pickSession: () => Promise.resolve('sess-A'),
           resumeChat: () => Promise.resolve(restored.session),
@@ -577,18 +574,17 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       c.handleKey('q', {});
       expect(c.getSnapshot().input.text).toBe('');
       expect(active.store.getSnapshot().queueControls).toBeUndefined();
-      if (queued) expect(notices.getSnapshot().queued).toBe(1);
-      else
-        expect(notices.getSnapshot().current?.text).toBe(
-          'Input paused during the switch · Esc cancels',
-        );
+      expect(c.getSnapshot().swapHint).toBe('Input paused during the switch · Esc cancels');
+      expect(notices.getSnapshot().queued).toBe(0);
       finishClear();
       await flush();
       if (action === 'escape') c.handleKey('', { escape: true });
       if (action.includes('interrupt')) c.handleKey('c', { ctrl: true });
       if (action === 'double-interrupt') c.handleKey('c', { ctrl: true });
+      if (action !== 'finish') expect(c.getSnapshot().swapHint).toContain('Cancelling');
       finishSwitch();
       await flush();
+      expect(c.getSnapshot().swapHint).toBeUndefined();
       if (queued) {
         expect(notices.getSnapshot().current?.text).toBe('First notice.');
         notices.discard(priorSource);
