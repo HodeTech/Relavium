@@ -5,7 +5,7 @@
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
 and [hard-stop table](#the-hard-stops) for current behavior. Inside a chat, `/permissions`
 shows session approvals, confinement and reviewer status, and recent decisions. The Home shows the repository allowlist.
-To withdraw a session approval select it, press `d` and confirm with `Enter`. Press `r` for recent decisions.
+To withdraw a session approval select it, press `d` and confirm with `Enter`. Press `r` when recent decisions are available.
 On either surface use `w` for [Web access](chat-session.md#global-http-allowance) and `m` for
 [MCP permissions](mcp-management.md) when available.
 The [availability reference](#confinement-availability) describes the conditions for OS confinement.

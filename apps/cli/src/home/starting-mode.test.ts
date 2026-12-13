@@ -717,6 +717,15 @@ describe('Home configured starting modes and frozen clear binding', () => {
     },
   );
 
+  const switchAgent = AgentSchema.parse({
+    id: 'agent-home',
+    model: 'claude-haiku-5-5',
+    provider: 'anthropic',
+    system_prompt: 'Test.',
+    tools: [],
+    mcp_servers: [{ id: 'fixture', transport: 'stdio', command: 'fixture' }],
+  });
+
   it.each([
     { owned: false, claimWriter: false },
     { owned: true, claimWriter: false },
@@ -738,14 +747,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
       const f = await fixture({
         owned,
         claimWriter,
-        seedAgent: AgentSchema.parse({
-          id: 'agent-home',
-          model: 'claude-haiku-5-5',
-          provider: 'anthropic',
-          system_prompt: 'Test.',
-          tools: [],
-          mcp_servers: [{ id: 'fixture', transport: 'stdio', command: 'fixture' }],
-        }),
+        seedAgent: switchAgent,
         buildResumed: async (options) => {
           const switchModel = options.reseated;
           const build = async () =>
@@ -795,6 +797,75 @@ describe('Home configured starting modes and frozen clear binding', () => {
         expect(f.resumedOptions[1]?.mcpConnectSignal?.aborted).toBe(true);
       } finally {
         pending.release();
+        await f.close();
+      }
+    },
+  );
+
+  it.each([
+    { owned: true, escape: false },
+    { owned: false, escape: true },
+  ])(
+    'cancels a model switch during the writer drain ($owned, $escape)',
+    async ({ owned, escape }) => {
+      const draining = deferred();
+      const finish = deferred();
+      const closed = vi.fn();
+      const f = await fixture({
+        owned,
+        claimWriter: true,
+        seedAgent: switchAgent,
+        buildResumed: (options) =>
+          buildResumedChatSession({
+            ...options,
+            consentGate: () => Promise.resolve(new Map()),
+            startMcpClient: () =>
+              startMcpClient([
+                {
+                  id: 'fixture',
+                  open: () =>
+                    Promise.resolve({
+                      listTools: () => Promise.resolve([]),
+                      callTool: () => Promise.resolve({ content: [], isError: false }),
+                      close: async () => {
+                        if (options.reseated) closed();
+                        else {
+                          draining.release();
+                          await finish.promise;
+                        }
+                      },
+                    }),
+                },
+              ]),
+          }),
+      });
+      try {
+        const first = await f.resume();
+        await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+        await draining.promise;
+        const controller = f.props.controller;
+        await vi.waitFor(() => expect(controller.getSnapshot().nativeActionBusy).toBe(false));
+        const signal = f.resumedOptions[1]?.mcpConnectSignal;
+        expect(signal?.aborted).toBe(false);
+        controller.handleKey('', ENTER);
+        expect(signal?.aborted).toBe(false);
+        if (escape) controller.handleKey('', { escape: true });
+        else {
+          controller.handleKey('c', { ctrl: true });
+          controller.handleKey('c', { ctrl: true });
+        }
+        finish.release();
+        await vi.waitFor(() => expect(controller.getSnapshot().submitBusy).toBe(false));
+        expect(signal?.aborted).toBe(true);
+        expect(controller.getSnapshot()).toMatchObject({ mode: 'home', interruptArmed: false });
+        expect(f.publications).toHaveLength(1);
+        expect(f.store.loadSession(first.sessionId)?.agentSnapshot?.model).toBe('claude-haiku-5-5');
+        await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+        const restored = await f.resume();
+        expect(restored.sessionId).toBe(first.sessionId);
+        expect(restored.store.getSnapshot().state.model).toBe('claude-haiku-5-5');
+      } finally {
+        finish.release();
         await f.close();
       }
     },

@@ -105,7 +105,7 @@ export const DOWN: PopupKey = { downArrow: true };
 export const UP: PopupKey = { upArrow: true };
 
 /** A popup host on a manual clock with its frame "on screen", and a settings popup opened on it through the opener table. */
-export function settingsRig() {
+export function settingsRig(placement: 'overlay' | 'replace' = 'overlay') {
   const clock = manualClock();
   const notifications = createNotificationChannel({ schedule: clock.schedule });
   const host = createPopupHost({
@@ -113,7 +113,7 @@ export function settingsRig() {
     schedule: clock.schedule,
     notifications,
     history: createChordHistory(),
-    placement: 'overlay',
+    placement,
   });
   host.bindVisibility(() => true);
   host.bindOpenGate(() => undefined);

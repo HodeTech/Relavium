@@ -566,7 +566,7 @@ export function permissionsSpec(
         content: { kind: 'report', lines: [] },
         back: PERMISSIONS_STEP.list,
         holds: 'chord',
-        chord: { verb: 'withdraw', key: 'enter' },
+        chord: { verb: 'withdraw', key: 'enter', armedBy: WITHDRAW_CONTROL.key },
         exitVerb: 'keep',
       },
       ...(origin === 'chat'

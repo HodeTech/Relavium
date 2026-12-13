@@ -859,3 +859,39 @@ exit 2 and empty stdout. Group help went to stdout with exit 0.
 
 All 28 workspace checks and seven builds passed. CLI ran 33,455 passing
 tests and skipped 83. Relative link, anchor and diff checks passed.
+
+### Seventh Home review and corrections
+
+The three fresh reviews at `a312ea468` confirmed the distinction between
+Home and old grant cleanup. The policy review passed 110 cases across
+five suites. Two other exercises failed despite the earlier controls.
+
+- During a model change with a retained writer, the old MCP client can
+  take time to close. The keyboard stopped reaching the pending switch
+  in that interval. The lifecycle reviewer reproduced a second publication
+  after two interrupts with both ownership modes. Stop the replacement
+  on Ctrl+C or Esc and check the signal again after the drain. Once
+  retirement has started, return to Home without sending a command into
+  the retiring session. Preserve the paused queue for resume.
+- After unrelated typing, the withdrawal guard rejected Web access.
+  The surface reviewer observed 18 failures and six passing controls
+  across both renderers and three surfaces. Apply the guard to the
+  withdrawal control only. Its Delete and Backspace aliases still use
+  that control. Mention the decisions key only when rows exist.
+
+The eight regression cases failed before the correction. The mounted
+Home tests hold a scripted MCP close with the real writer claim, check
+that no replacement was published and resume on the saved model. The
+controller case checks queue recovery and zero persistence starts. The
+permissions cases exercise both placements with and without session
+approvals. Ten selected suites passed 248 tests. Formatting, strip-only
+syntax, links, anchors and diff checks passed.
+
+In guarded PTYs, send Enter, x and w with gaps above the input guard
+to the bare permissions command. At 80 × 24 and 100 × 30 in both
+renderers, all four runs of the prior build showed the false withdrawal refusal.
+All four matching runs with the correction opened Web access and
+refreshed its 127 rows. All eight processes exited 0.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,461
+passing tests and 83 skipped.

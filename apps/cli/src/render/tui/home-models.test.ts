@@ -443,7 +443,7 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     },
   );
 
-  it.each(['writer-timeout', 'persistence-failure'])(
+  it.each(['writer-timeout', 'persistence-failure', 'interrupt'])(
     'recovers the paused queue after a failed switch (%s)',
     async (failure) => {
       const active = chatSession('claude-opus-4-8');
@@ -460,10 +460,12 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       const pending = active.store.getSnapshot().queue.items;
       const timeout = failure === 'writer-timeout';
       if (timeout) active.teardown.mockReturnValue(new Promise<void>(() => {}));
+      const started = vi.fn();
       const next: HomeChatSession = {
         ...target.session,
         async startReseated(drain) {
           if (!(await drain())) return false;
+          started();
           throw new Error('Fixture persistence failed');
         },
       };
@@ -479,7 +481,14 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       );
       typeLine('/models');
       membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      if (failure === 'interrupt') {
+        await Promise.resolve();
+        expect(active.teardown).toHaveBeenCalledOnce();
+        c.handleKey('c', { ctrl: true });
+      }
       await vi.waitFor(() => expect(c.getSnapshot().mode).toBe('home'));
+      expect(started).toHaveBeenCalledTimes(failure === 'persistence-failure' ? 1 : 0);
+      expect(active.lines).not.toContain('/cancel');
       typeLine('/resume');
       await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
       expect(restored.store.getSnapshot().queue.items).toEqual(pending);

@@ -57,9 +57,10 @@ describe('Web access in /permissions', () => {
   const open = async (
     surface: SettingsSurface = 'home',
     override?: Partial<WebPermissionsPort>,
+    afterTyping?: 'overlay' | 'replace',
   ) => {
     const { operator, web, http } = create();
-    const rig = settingsRig();
+    const rig = settingsRig(afterTyping);
     const frames: string[] = [];
     rig.host.subscribe(() => frames.push(JSON.stringify(rig.host.getSnapshot().frame)));
     const result = rig.open(
@@ -88,6 +89,11 @@ describe('Web access in /permissions', () => {
       rig.settle();
       rig.press(input, keyOptions);
     };
+    if (afterTyping) {
+      key('', ENTER);
+      key('r'); // No decisions in the empty list.
+      key('x');
+    }
     key('w');
     const rowsWithStatus = () => {
       const shown = content();
@@ -104,6 +110,16 @@ describe('Web access in /permissions', () => {
     };
     return { ...rig, content, key, enter, save, paste, http, frames, step, rowsWithStatus };
   };
+  it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+    'opens Web access after unrelated keys on an empty permissions list in %s',
+    async (surface) => {
+      for (const layout of ['overlay', 'replace'] as const) {
+        const f = await open(surface, undefined, layout);
+        expect(f.frames.join('')).not.toContain('Nothing withdrawn');
+        expect(saved()).toBe(original);
+      }
+    },
+  );
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
     'extracts a host locally, reviews, saves and withdraws on %s',
     async (surface) => {
@@ -159,7 +175,7 @@ describe('Web access in /permissions', () => {
       writeFileSync(file, original.replace('old.example', long));
       const { operator, web } = create();
       await web.ready();
-      const rig = settingsRig();
+      const rig = settingsRig(placement);
       rig.open(
         {
           operator,
@@ -213,6 +229,11 @@ describe('Web access in /permissions', () => {
       };
       for (const key of ['[w] Web access', '[m] MCP permissions', '[r] recent decisions'])
         expect(paint()).toContain(key);
+      rig.settle();
+      rig.press('x');
+      rig.settle();
+      rig.press('d');
+      expect(rig.host.getSnapshot().frame?.stepIndex).toBe(0);
       rig.settle();
       rig.press('w');
       await vi.waitFor(() => expect(paint()).toContain('[r] refresh'));

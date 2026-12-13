@@ -2726,6 +2726,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                 );
                 return (
                   retired &&
+                  !switching.signal.aborted &&
                   buildInFlight === build &&
                   next.buildCurrent?.() !== false &&
                   !exiting &&
@@ -2749,7 +2750,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                   if (carried > 0) recoveryQueues.set(oldId, pendingQueue);
                   returnFromChat();
                   deps.announce?.(
-                    'The model could not be switched. Resume this conversation from Home.',
+                    switching.signal.aborted
+                      ? 'Model switch cancelled. Resume this conversation from Home.'
+                      : 'The model could not be switched. Resume this conversation from Home.',
                   );
                 } else {
                   (deps.announce ?? old.settings?.announce)?.(switchNotice());
@@ -5282,7 +5285,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return true;
     }
     const active = state.mode === 'chat' ? state.session : undefined;
-    if (active !== undefined && tearingDown === active) return true; // a key arriving mid-teardown drives nothing
+    if (active !== undefined && tearingDown === active) {
+      // Retirement cannot be undone. Stop only the replacement. Never dispatch /cancel
+      // to a closing writer or leave an interrupt armed on the returning Home.
+      pendingSwap?.abort();
+      disarmInterrupt();
+      return true;
+    }
     const decision = pressInterrupt(
       interrupt,
       cardStopped ? { kind: 'card' } : interruptContext(active),
@@ -5397,7 +5406,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
 
   const handleChatKey = (active: HomeChatSession, input: string, key: ChordKey): void => {
-    if (tearingDown === active) return; // a key arriving mid-teardown must not drive sendMessage on a cancelled session
+    if (tearingDown === active) {
+      if (key.escape === true && plainQueueKey(key)) pendingSwap?.abort();
+      return;
+    }
     // Busy = a streaming turn OR a `!`-shell command in flight (`state.shellBusy` — the session has no store status
     // for it). A gated keystroke can't reach `sendMessage` → no `SessionStateError` crash.
     const snap = active.store.getSnapshot();
