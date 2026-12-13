@@ -2376,7 +2376,8 @@ It conflicts with `--allow-local-endpoint`. Replacing or clearing confirmed
 fields keeps the same publication and fresh-consent rules. When the list
 withholds an operator registration name, pass its `legacy/<digest>` identifier
 to `disable` or `remove`. Enable and disable never change authored project files.
-Registration previews include dependent attachment revisions. A change
+Registration previews include dependent attachment, destination and
+credential revisions, including before the first attachment. A change
 withdraws saved network Auto permissions for that operator registration
 even if the TOML entry was manually removed or changed to another transport.
 An explicit disable invalidates prior destination approval even before the

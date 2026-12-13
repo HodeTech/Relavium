@@ -43,7 +43,7 @@ import {
   reviewableMcpBearerEndpoint,
 } from '../mcp/endpoint.js';
 import {
-  readOperatorRegistrationAttachments,
+  readOperatorRegistrationImpact,
   withdrawOperatorRegistrationAttachments,
 } from '../mcp/attachment-records.js';
 import { hasUnsafeMcpRegistrationFields } from '../mcp/registration-field-safety.js';
@@ -794,7 +794,8 @@ export interface PreparedMcpRegistration extends PreparedConfigWrite {
   readonly revision: string;
   readonly previous: McpServerRegistration | undefined;
   readonly candidate: McpServerRegistration | undefined;
-  readonly affected: ReturnType<typeof readOperatorRegistrationAttachments>;
+  readonly affected: ReturnType<typeof readOperatorRegistrationImpact>['affected'];
+  readonly affectsDestination: boolean;
   readonly withdrawsAuto: boolean;
   readonly changed: boolean;
 }
@@ -887,20 +888,23 @@ export function prepareMcpRegistration(
     if (current.dev !== homeIdentity.dev || current.ino !== homeIdentity.ino)
       throw new ConfigWriteRefusedError();
   };
-  const affectedAttachments = () => readOperatorRegistrationAttachments(home, name);
-  const snapshot = (attachments: PreparedMcpRegistration['affected']) =>
-    JSON.stringify(
-      attachments
+  const impact = () => readOperatorRegistrationImpact(home, name);
+  const snapshot = ({ affected, destination }: ReturnType<typeof impact>) =>
+    JSON.stringify([
+      destination,
+      affected
         .map(
           ({ subject, revision, payload, autoVersion }) =>
             [subject, revision, payload.decisionId, autoVersion] as const,
         )
         .sort(([left], [right]) => left.localeCompare(right)),
-    );
-  // Decisions outlive a manual edit or removal of the TOML row. The
-  // reviewed impact and the write must refer to the same saved decisions.
-  const affected = affectedAttachments();
-  const impacted = snapshot(affected);
+    ]);
+  // A destination can be approved before any tool is attached. Both
+  // decisions survive manual removal of the configuration row.
+  const observed = impact();
+  const { affected, destination } = observed;
+  const hasDecisions = affected.length > 0 || destination !== undefined;
+  const impacted = snapshot(observed);
   // An explicit disable also fences a manual disable. Restoring the
   // previous file must not bring the old generation back.
   const changed =
@@ -912,7 +916,7 @@ export function prepareMcpRegistration(
   // A shell dry run may be confirmed in a different process. Include the
   // dependent network decisions even when the config bytes have not changed.
   const reviewRevision =
-    changed && affected.length > 0
+    changed && hasDecisions
       ? revision +
         '.' +
         createHash('sha256')
@@ -932,6 +936,7 @@ export function prepareMcpRegistration(
   return {
     revision: reviewRevision,
     affected,
+    affectsDestination: changed && destination !== undefined,
     withdrawsAuto,
     changed,
     previous,
@@ -969,7 +974,7 @@ export function prepareMcpRegistration(
         let autoWithdrawn = false;
         // A manual removal can leave approvals even with no previous TOML
         // row. The generation marker belongs to the name in either case.
-        const tracked = previous ?? (affected.length ? candidate : undefined);
+        const tracked = previous ?? (hasDecisions ? candidate : undefined);
         const prior = tracked && operatorMcpRegistrationVersion(home, tracked);
         try {
           return writeFileAtomic(
@@ -978,8 +983,7 @@ export function prepareMcpRegistration(
             text,
             () => {
               admit();
-              if (impacted !== snapshot(affectedAttachments()))
-                throw new ConfigRevisionChangedError(target);
+              if (impacted !== snapshot(impact())) throw new ConfigRevisionChangedError(target);
               if (changed) advanceOperatorMcpRegistration(home, name, admit);
               if (change.action === 'remove') {
                 withdrawOperatorRegistrationAttachments(home, name, admit);

@@ -10,7 +10,7 @@ import {
   type PreparedMcpRegistration,
 } from '../config/write.js';
 import { discoverMcpRegistrationReferences } from '../workflows/catalog.js';
-import { inspectMcpNetworkCredential, readMcpWithdrawalTarget } from './network-custody.js';
+import { readMcpWithdrawalTarget } from './network-custody.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { CliError } from '../process/cli-error.js';
 import { scrubPopupText } from '../popups/popup-text.js';
@@ -75,7 +75,7 @@ export function describeMcpRegistrationImpact(
   action: McpRegistrationChange['action'],
 ): readonly string[] {
   const row = draft.previous ?? draft.candidate;
-  if (!row || (!draft.previous && !draft.affected.length)) return [];
+  if (!row || (!draft.previous && !draft.affected.length && !draft.affectsDestination)) return [];
   const home = resolveHomeDir(context);
   const project = loadRepositoryConfig(context.cwd, home).projectConfigDir;
   const referenceLines =
@@ -99,11 +99,11 @@ export function describeMcpRegistrationImpact(
     !draft.previous || row.auth === undefined
       ? undefined
       : readMcpWithdrawalTarget(context, row.name, row.auth.secret, 'operator');
-  const active = custody === undefined ? undefined : inspectMcpNetworkCredential(home, custody);
   const stdio = draft.previous ? stdioCredentialNames(row) : [];
   return [
     ...referenceLines,
     ...attachments,
+    ...(draft.affectsDestination ? ['A saved network destination will require fresh review.'] : []),
     ...(draft.withdrawsAuto
       ? ['This change also withdraws dependent Auto decisions where present.']
       : []),
@@ -113,9 +113,6 @@ export function describeMcpRegistrationImpact(
           containsCredentialText(row.auth.secret)
             ? 'Previous authentication reference withheld. Review the credential reference.'
             : 'Previous authentication reference: ' + row.auth.secret,
-          ...(active?.ready === true
-            ? ['The current destination binding will require review.']
-            : []),
         ]),
     ...stdio
       .filter((name) => !containsCredentialText(name))

@@ -1505,3 +1505,21 @@ All 28 validation tasks and seven builds passed. The CLI reported
 The three focused suites passed 79 tests.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,559 passed and 83 skipped.
+
+### Thirteenth management review at `5c5f7cd5c`
+
+The independent rigor and UX review passed 284 checks across 14 suites.
+The policy sitting passed 476 tests across 22 suites and reproduced a
+late save conflict for a manually removed destination before first
+attachment. Include the approved destination and dependent credential
+revision in the same operator observation as the tools. The preview
+uses an opaque digest and a disclosure, with no account data or key
+access. Compare the observation again under the claim.
+
+A first add without a decision still reports an ordinary conflict. An add
+after approval reports the completed restriction. The second case failed
+before the correction. Also check a new approval or credential invalidating
+an open preview and a shell token. The focused pass covered 159 tests
+across 11 suites.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,562 passed and 83 skipped.

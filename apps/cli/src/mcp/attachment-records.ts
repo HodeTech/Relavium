@@ -11,6 +11,7 @@ import {
   permissionSubject,
   withdrawDependentPermission,
 } from './anchored-permission.js';
+import { operatorDestinationRevision } from './network-records.js';
 import { publishMcpAttachmentAnchor } from './attachment-anchor.js';
 import { mcpAuthorityExists, mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 
@@ -55,17 +56,19 @@ export function attachmentSubject(subject: string) {
   return { kind: 'attachment' as const, subject, schema: attachmentSchema };
 }
 
-export function readOperatorRegistrationAttachments(home: string, name: string) {
-  if (!mcpAuthorityExists(home)) return [];
+export function readOperatorRegistrationImpact(home: string, name: string) {
+  const empty = { affected: [], destination: undefined };
+  if (!mcpAuthorityExists(home)) return empty;
   return (
-    withLocalMcpAuthority(home, false, (store) =>
-      store.operatorRegistrationAttachments(name, attachmentSchema).map((row) => {
+    withLocalMcpAuthority(home, false, (store) => ({
+      destination: operatorDestinationRevision(store, name),
+      affected: store.operatorRegistrationAttachments(name, attachmentSchema).map((row) => {
         const auto = row.payload.networkPurpose
           ? inspectPermission(home, autoSubject(row.subject), store)
           : undefined;
         return { ...row, autoVersion: auto?.version, autoState: auto?.state };
       }),
-    ) ?? []
+    })) ?? empty
   );
 }
 

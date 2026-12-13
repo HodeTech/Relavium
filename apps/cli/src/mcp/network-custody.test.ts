@@ -12,7 +12,12 @@ import { createNativePromptChannel } from '../render/tui/native-prompt-channel.j
 import { KeychainUnavailableError } from '../secrets/keychain.js';
 import * as keychain from '../secrets/os-keychain.js';
 import { prepareMcpCredentialReview } from './credential-review.js';
-import { prepareMcpRegistration } from '../config/write.js';
+import {
+  prepareMcpRegistration,
+  ConfigRevisionChangedError,
+  McpRegistrationRestrictedError,
+} from '../config/write.js';
+import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { connectAgentMcp } from '../engine/mcp-servers.js';
 import { readMcpRegistrations } from './registrations.js';
 import { createMcpFetch, type McpFetchConfig } from '../engine/mcp-fetch.js';
@@ -557,6 +562,53 @@ describe.skipIf(process.platform === 'win32')(
         } finally {
           await client.close();
         }
+      });
+    });
+
+    it.each([true, false])(
+      'reports a late conflict on add according to prior destination approval (%s)',
+      async (approved) => {
+        await withFixture((f) => {
+          const registration = readMcpRegistrations(f.context)[0]?.registration;
+          if (!registration) throw new Error('No fixture registration.');
+          if (approved) f.approve();
+          const file = join(f.context.home, '.relavium', 'config.toml');
+          const original = readFileSync(file, 'utf8');
+          writeFileSync(file, '');
+          const draft = prepareMcpRegistration(f.context, { action: 'add', registration });
+          const before = operatorMcpRegistrationVersion(f.context.home, registration);
+          const publish = () =>
+            draft.publish(() => {
+              if (operatorMcpRegistrationVersion(f.context.home, registration) !== before)
+                writeFileSync(file, original);
+            });
+          expect(publish).toThrow(
+            approved ? McpRegistrationRestrictedError : ConfigRevisionChangedError,
+          );
+          const restored = readMcpNetworkTarget(f.context, name);
+          if (!restored) throw new Error('No restored registration.');
+          expect(inspectMcpNetworkCredential(f.context.home, restored).destinationApproved).toBe(
+            false,
+          );
+          expect(f.keychain).not.toHaveBeenCalled();
+        });
+      },
+    );
+
+    it('invalidates a preview when a destination or its binding changes without any attachment', async () => {
+      await withFixture((f) => {
+        const preview = () => prepareMcpRegistration(f.context, { action: 'disable', name });
+        const before = preview();
+        expect(before.affectsDestination).toBe(false);
+        f.approve();
+        const decision = preview();
+        expect(decision.affectsDestination).toBe(true);
+        expect(before.revision).not.toBe(decision.revision);
+        expect(() => before.publish()).toThrow(ConfigRevisionChangedError);
+        f.provision(first);
+        expect(preview().revision).not.toBe(decision.revision);
+        expect(() => decision.publish()).toThrow(ConfigRevisionChangedError);
+        expect(f.status().ready).toBe(true);
       });
     });
 
