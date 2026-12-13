@@ -355,7 +355,10 @@ export function ToolReviewHost(
       title={
         review.detailsOrigin === 'transcript'
           ? 'Tool details'
-          : inspectionTitle(review.kind, review.facts !== undefined)
+          : inspectionTitle(
+              review.kind,
+              review.facts !== undefined || review.document?.network === true,
+            )
       }
       origin={inspectionOrigin(review.kind)}
       color={props.color === true}
@@ -596,6 +599,7 @@ function buildFullChrome(
           cacheable,
           scope: escaped(cardScopePhrase(snapshot.approval?.request.toolId ?? '')),
           confirmAlways: snapshot.alwaysConfirm && cacheable,
+          network: review.document?.network === true,
           ...commandKeys(review),
           locked,
           columns: Math.max(1, columns - 2),
@@ -945,6 +949,7 @@ function ReviewCardBody({
     confirmAlways:
       snapshot.alwaysConfirm &&
       reviewOffersAlways(review, page, snapshot.approval?.cacheable === true),
+    network: review.document?.network === true,
     ...commandKeys(review),
     locked,
     columns: Math.max(1, columns - 2),

@@ -1,0 +1,117 @@
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ConfigError } from '../config/errors.js';
+import { loadChatConfig } from '../config/load.js';
+import { ChatHttpInvocation } from './chat-http.js';
+
+describe('one chat HTTP authority per invocation', () => {
+  let home: string;
+  let cwd: string;
+  let configPath: string;
+  const save = (...domains: string[]) =>
+    writeFileSync(configPath, '[chat_http]\nallowed_domains = ' + JSON.stringify(domains));
+  const initial = () => loadChatConfig({ cwd, home, configPath });
+  const start = () => new ChatHttpInvocation(initial());
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'chat-domains-'));
+    cwd = join(home, 'project');
+    mkdirSync(cwd);
+    configPath = join(home, 'operator.toml');
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+  it('owns the ceiling, narrows synchronously even on failed replacement and fences stale publication', () => {
+    save('A.example.', 'b.example');
+    const loaded = initial();
+    const owner = new ChatHttpInvocation(loaded);
+    loaded.globalConfig?.chat_http?.allowed_domains?.push('c.example');
+    const old = owner.begin(cwd);
+    expect(old.http.domains()).toEqual(['a.example', 'b.example']);
+    expect(old.http.permits('https://a.example:8443')).toBe(true);
+    save('b.example', 'c.example');
+    const pending = owner.begin(cwd);
+    expect(pending.ignoredAddition).toBe(true);
+    expect(old.http.domains()).toEqual(['b.example']);
+    expect(old.http.permits('https://a.example')).toBe(false);
+    expect(old.http.permits('https://sub.b.example')).toBe(false);
+    expect(old.current()).toBe(false);
+    expect(pending.current()).toBe(true);
+    save('c.example');
+    mkdirSync(join(cwd, '.relavium'));
+    writeFileSync(join(cwd, '.relavium', 'project.toml'), 'malformed [');
+    expect(() => owner.begin(cwd)).toThrow(ConfigError);
+    expect(pending.current()).toBe(false);
+    expect(pending.http.domains()).toEqual([]);
+    expect(pending.http.suspended()).toBe(false);
+    rmSync(join(cwd, '.relavium', 'project.toml'));
+    save('b.example');
+    expect(owner.begin(cwd).http.domains()).toEqual([]);
+    expect(start().begin(cwd).http.domains()).toEqual(['b.example']);
+  });
+  it('suspends on loss or invalid content and can recover only the last accepted set', () => {
+    save('a.example', 'b.example');
+    const owner = start();
+    save('b.example');
+    const first = owner.begin(cwd);
+    for (const change of [
+      () => rmSync(configPath),
+      () => writeFileSync(configPath, 'broken-private ['),
+      () => save('bad.internal'),
+    ]) {
+      change();
+      try {
+        owner.begin(cwd);
+        expect.fail('failed reads must stop the build');
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        expect(error.filePath).toBe('');
+        expect(error.message).not.toContain(home);
+        expect(error.message).not.toContain('broken-private');
+        expect(error.message).toContain('global');
+      }
+      expect(first.http.suspended()).toBe(true);
+      expect(first.http.permits('https://b.example')).toBe(false);
+      save('a.example', 'b.example');
+      const next = owner.begin(cwd);
+      expect(next.ignoredAddition).toBe(true);
+      expect(first.http.domains()).toEqual(['b.example']);
+      expect(first.http.permits('https://b.example')).toBe(true);
+    }
+    save();
+    expect(owner.begin(cwd).ignoredAddition).toBe(false);
+    save('b.example');
+    expect(owner.begin(cwd).http.domains()).toEqual([]);
+  });
+  it('keeps an initially absent policy closed even after creation and detects later disappearance', () => {
+    const owner = start();
+    expect(owner.begin(cwd).http.domains()).toEqual([]);
+    save('a.example');
+    expect(owner.begin(home).ignoredAddition).toBe(true);
+    rmSync(configPath);
+    expect(() => owner.begin(cwd)).toThrow(ConfigError);
+  });
+  it.skipIf(process.platform === 'win32')(
+    'follows intentional links, rejects dangling selections and dangling ancestors',
+    () => {
+      save('a.example', 'b.example');
+      const file = join(home, 'one.toml');
+      renameSync(configPath, file);
+      symlinkSync(file, configPath);
+      const owner = start();
+      const first = owner.begin(cwd);
+      rmSync(file);
+      expect(initial).toThrow(ConfigError);
+      expect(() => owner.begin(cwd)).toThrow(ConfigError);
+      expect(first.http.suspended()).toBe(true);
+      rmSync(configPath);
+      writeFileSync(file, '[chat_http]\nallowed_domains=["b.example"]');
+      symlinkSync(file, configPath);
+      expect(owner.begin(cwd).http.domains()).toEqual(['b.example']);
+      rmSync(configPath);
+      symlinkSync(join(home, 'missing'), configPath);
+      configPath = join(configPath, 'nested', 'config.toml');
+      expect(initial).toThrow(ConfigError);
+    },
+  );
+});

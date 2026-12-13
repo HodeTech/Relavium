@@ -57,6 +57,8 @@ import { createMcpSecretResolver } from '../secrets/mcp-secret.js';
 import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
+import { loadChatConfig } from '../config/load.js';
+import { createStartingModeRuntime } from './starting-mode.js';
 import { createChatModeControl } from '../commands/chat.js';
 import { admitNestedAttempt } from '../engine/parent-budget.js';
 import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
@@ -127,7 +129,14 @@ async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
       receipts.push(draft);
     },
   });
-  return { ...built, receipts, recordedEvents: collectSubscribedSessionEvents(built.handle) };
+  return {
+    ...built,
+    get wiredTools() {
+      return built.wiredTools;
+    },
+    receipts,
+    recordedEvents: collectSubscribedSessionEvents(built.handle),
+  };
 }
 async function buildResumedChatSession(opts: Parameters<typeof buildRestoredSession>[0]) {
   const built = await buildRestoredSession(opts);
@@ -155,7 +164,13 @@ async function buildResumedChatSession(opts: Parameters<typeof buildRestoredSess
     disposition: () => undefined,
     record: () => undefined,
   });
-  return { ...built, recordedEvents: collectSubscribedSessionEvents(built.handle) };
+  return {
+    ...built,
+    get wiredTools() {
+      return built.wiredTools;
+    },
+    recordedEvents: collectSubscribedSessionEvents(built.handle),
+  };
 }
 
 /** A tool-call turn that carries JSON args (the `toolUseTurn` helper sends none) — for read_file/write_file. */
@@ -3663,7 +3678,131 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     },
   );
 
-  it('the advertise-filter keeps http_request now that egress is wired (chat-read-write, 2.5.E)', async () => {
+  it.each(['approve', 'withdraw', 'suspend', 'decline', 'recipient', 'prepared', 'sent'] as const)(
+    'reviews authored HTTP privately and rechecks the live authority (%s)',
+    async (action) => {
+      const cwd = mkdtempSync(join(tmpdir(), 'relavium-http-'));
+      const configPath = join(cwd, 'operator.toml');
+      writeFileSync(configPath, '[chat_http]\nallowed_domains=["api.example"]');
+      const runtime = createStartingModeRuntime(
+        loadChatConfig({ cwd, home: cwd, configPath }),
+        true,
+      );
+      const { startingMode } = runtime.forBuild(cwd);
+      const url = 'https://api.example:9443/guide?q=request-canary';
+      const { providers, requests } = capturingResolver([
+        callWithArgs('request', 'http_request', {
+          url,
+          method: 'POST',
+          headers: { Accept: 'text/plain' },
+          body: 'body-canary',
+        }),
+        textTurn('done'),
+      ]);
+      const sends: unknown[] = [];
+      let current = true;
+      const built = await buildChatSession({
+        cwd,
+        instructions: noInstructions,
+        chat: EMPTY_CHAT,
+        projectConfigDir: undefined,
+        ...deterministicIds(),
+        requestContext: 'chat',
+        noticeSurface: 'tui',
+        startingMode,
+        agentRef: writeAgent(['http_request']),
+        providers: { ...providers, endpointKind: () => 'official', endpointCurrent: () => current },
+        toolHost: {
+          egress: {
+            fetch: (request) => {
+              sends.push(request);
+              if (action === 'sent') current = false;
+              return Promise.resolve({ status: 200, headers: {}, body: 'response-canary' });
+            },
+          },
+        },
+      });
+      let discarded = 0;
+      built.attachEffectJournal((correlation) => {
+        const journal = createInMemoryEffectJournal(correlation);
+        return {
+          ...journal,
+          prepare: async (...input) => {
+            const verdict = await journal.prepare(...input);
+            if (action === 'prepared') {
+              writeFileSync(configPath, '[chat_http]\nallowed_domains=[]');
+              runtime.forBuild(cwd);
+            }
+            return verdict;
+          },
+          discard: async (...input) => {
+            discarded++;
+            await journal.discard(...input);
+          },
+        };
+      });
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      createChatModeControl(built, store, { commandPaths: undefined });
+      built.session.start();
+      const turn = built.session.sendMessage('check the guide');
+      try {
+        await vi.waitFor(
+          () => expect(store.getSnapshot().approval?.request.toolId).toBe('http_request'),
+          { timeout: 4000 },
+        );
+        const card = store.getSnapshot();
+        expect(card.approval?.cacheable).toBe(false);
+        const local = card.review?.document?.fields.map(({ text }) => text).join(' ');
+        for (const text of [
+          'POST',
+          url,
+          'body-canary',
+          'text/plain',
+          'anthropic',
+          'claude-sonnet-4-6',
+        ])
+          expect(local).toContain(text);
+        expect(JSON.stringify([card.approval, ...card.toolDisplays.values()])).not.toContain(
+          'canary',
+        );
+        expect(requests[0]?.tools?.some((t) => t.name === 'http_request')).toBe(true);
+        expect(sends).toEqual([]);
+        if (action === 'withdraw') {
+          writeFileSync(configPath, '[chat_http]\nallowed_domains=[]');
+          runtime.forBuild(cwd);
+        }
+        if (action === 'suspend') {
+          writeFileSync(configPath, 'broken [');
+          expect(() => runtime.forBuild(cwd)).toThrow();
+        }
+        if (action === 'recipient') current = false;
+        store.answerApproval(
+          action === 'decline' ? { outcome: 'reject' } : { outcome: 'approve', scope: 'once' },
+        );
+        await turn;
+        expect(sends).toHaveLength(action === 'approve' || action === 'sent' ? 1 : 0);
+        if (action === 'prepared') expect(discarded).toBe(1);
+        if (action === 'sent') expect(requests).toHaveLength(1);
+        expect(store.getSnapshot().review).toBeUndefined();
+        if (action === 'approve') {
+          expect(sends[0]).toMatchObject({
+            method: 'POST',
+            url,
+            body: 'body-canary',
+            headers: { Accept: 'text/plain' },
+          });
+          expect(JSON.stringify(requests.at(-1)?.messages)).toContain('response-canary');
+        } else if (action !== 'decline') expect(built.wiredTools).not.toContain('http_request');
+      } finally {
+        built.session.cancel();
+        const events = await built.recordedEvents;
+        rmSync(cwd, { recursive: true, force: true });
+        expect(JSON.stringify(events)).not.toContain('canary');
+      }
+    },
+  );
+
+  it('hides authored HTTP without current domain and review authority while retaining the original grant', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'relavium-ws-'));
     const { providers, requests } = capturingResolver([textTurn('hi')]);
     const built = await build({
@@ -3678,7 +3817,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
 
     const advertised = (requests[0]?.tools ?? []).map((t) => t.name);
     expect(advertised).toContain('read_file'); // fs wired ⇒ advertised
-    expect(advertised).toContain('http_request'); // egress wired now ⇒ advertised (was dropped in 2.5.A)
+    expect(advertised).not.toContain('http_request');
     expect(built.agent.tools).toEqual(['read_file', 'http_request']); // the ORIGINAL keeps the author's grant
   });
 });

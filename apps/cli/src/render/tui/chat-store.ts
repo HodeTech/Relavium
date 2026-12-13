@@ -13,7 +13,12 @@ import {
 } from '@relavium/core';
 
 import { createPickEnterLock } from './attachments.js';
-import { createReviewDocument, reviewBytes, type ReviewPage } from './tool-review-projection.js';
+import {
+  createReviewDocument,
+  networkReviewDocument,
+  reviewBytes,
+  type ReviewPage,
+} from './tool-review-projection.js';
 import {
   approvalKeyRefusal,
   APPROVAL_CONFIRM_MAX_MS,
@@ -1719,6 +1724,30 @@ export function createChatStore(
         // A command card is built from the command's own preview. Without one, or with one that holds nothing (no target, no row, no
         // diff), there is nothing to show, and a card that shows nothing must not offer an answer: the person would approve an argv
         // they cannot see (the built-in `run_command` always publishes rows; a hand-built tool might not). Refused in fixed words.
+        if (
+          (request.toolId === 'http_request' || request.toolId === 'web_search') &&
+          live?.privateReview === undefined
+        ) {
+          resolve({
+            outcome: 'reject',
+            denialClass: 'mode',
+            reason: 'The full network request is unavailable for review.',
+          });
+          return;
+        }
+        const disclosure =
+          live?.privateReview === undefined ? undefined : networkReviewDocument(live.privateReview);
+        if (
+          disclosure !== undefined &&
+          (!disclosure.valid || disclosure.masks.length !== 0 || !disclosure.preview.target)
+        ) {
+          resolve({
+            outcome: 'reject',
+            denialClass: 'mode',
+            reason: 'The network request cannot be reviewed safely.',
+          });
+          return;
+        }
         if (facts !== undefined && previewHoldsNothing(live?.preview)) {
           resolve({ outcome: 'reject', denialClass: 'mode', reason: EMPTY_COMMAND_REASON });
           return;
@@ -1752,8 +1781,8 @@ export function createChatStore(
         cancelPendingApproval = onAbort;
         approval = {
           request,
-          cacheable,
-          ...(live === undefined ? {} : { live }),
+          cacheable: disclosure === undefined && cacheable,
+          ...(live === undefined ? {} : { live: { callId: live.callId, preview: live.preview } }),
           ...(facts === undefined ? {} : { facts }),
           ...(presentation === undefined ? {} : { why: presentation.why }),
         };
@@ -1767,7 +1796,10 @@ export function createChatStore(
         review = initialToolReview(
           'approval',
           live?.callId,
-          createReviewDocument(live?.preview ?? fallback, { requireAllMasks: facts !== undefined }),
+          disclosure ??
+            createReviewDocument(live?.preview ?? fallback, {
+              requireAllMasks: facts !== undefined,
+            }),
           facts,
         );
         signal?.addEventListener('abort', onAbort);

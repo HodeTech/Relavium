@@ -190,3 +190,97 @@ The corrected build passed 28 workspace tasks and seven builds with
 33,311 CLI tests passing and 83 skipped. In the compiled CLI an empty
 project table produced the new instruction with exit 2. Removing the
 table restored exit 0 in the same temporary home.
+
+At `e47cfca2f` two further cumulative rounds were clean. Three fresh
+reviewers covered the engine, the operator configuration and the shared
+policy. Two more independently checked the operator experience and the
+contract. The checks included 480 authority comparisons, six valid and
+six invalid TOML inputs and 343 focused tests.
+
+## Standalone chat and the private review (13b)
+
+One invocation pins its global file and upper bound. The CLI reads that
+policy before building a new host, retaining removals even when project
+validation or a later step fails. An unreadable selection suspends access.
+Startup mode, availability and the live permission remain separate. The
+one-shot entry points get no additional authority.
+
+For this increment the positive path requires a controlled tool host.
+The installed CLI has no newly enabled HTTP transport. The private
+[approval view](../../../reference/cli/chat-session.md#authored-http-review)
+uses the existing inspection screen and host acknowledgement. The
+[registry](../../../reference/shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)
+freezes the parsed HTTP arguments, including the headers, and keeps the
+local disclosure out of public tool events. A result can go to the
+reviewed model plan. Removals take effect at the next admission. A
+recipient change stops further delivery without replaying a send.
+
+- Two standalone interactive tests drove fresh and resumed sessions
+  through clear and model replacement. Seven controlled host cases
+  exercised approval, rejection, removal, suspension, recipient drift
+  and the two sides of dispatch. Revocation after prepare discarded
+  the pending effect. A change after sending produced just one send
+  and no second model request.
+- The live review includes the effective URL, host and port, method,
+  effects, recipients, explicit headers and body. The registry test
+  used an 80,000-character response with a marker, checking the result
+  in memory, the spill port, the event stream and the effect receipt.
+- The first workspace pass exposed outdated Auto assumptions in the
+  standalone, Home and mode-effect tests. The mode popup now states the
+  restriction and keeps the existing height at 80 columns.
+- The first terminal trial called an HTTP review a file diff. After
+  separating the fields and changing the legend, all 16 combinations
+  passed in Ink with controlled terminal streams. These covered Home
+  and standalone, 80 × 24 and 100 × 30, colour on and off and both
+  alternate and inline screens. Two persistent host tests also page
+  through the request and allow it once. A second set of 16 checks
+  used a short GET. All fields fit on the card, Ctrl+G had no effect
+  and Ctrl+Y allowed the request once. No live service was contacted.
+
+### Local disclosure timing
+
+Used the Ink host fixture with a synthetic monochrome alternate terminal,
+an active chat, one warmup pair and 30 alternating pairs per host. A
+GET to `docs.example:9443` carried 360 short repeated query fields
+(about 3.6 KiB). The earlier continuous token fixture was refused before
+display by secret screening. The workspace tests ran concurrently.
+
+Counted from local disclosure construction to the first output frame
+with the denial controls, then from `v` to the first full view frame,
+polling at 1 ms. Denial measures input to the resolved decision.
+These observations exclude deliberate consent dwell, terminal emulator
+paint, network and model time. Each cell gives median / p95 / max in ms.
+
+| Host and columns × rows | Card | Full view | Deny |
+|---|---:|---:|---:|
+| Standalone 80 × 24 | 10.04 / 13.29 / 14.90 | 6.87 / 8.87 / 11.63 | 1.98 / 3.44 / 3.99 |
+| Standalone 100 × 30 | 14.09 / 17.07 / 18.30 | 9.07 / 11.86 / 12.07 | 2.42 / 3.33 / 3.38 |
+| Home 80 × 24 | 8.16 / 9.56 / 9.72 | 7.71 / 8.89 / 9.68 | 1.54 / 1.98 / 2.01 |
+| Home 100 × 30 | 10.52 / 11.68 / 11.79 | 9.16 / 10.44 / 10.85 | 1.64 / 1.99 / 2.14 |
+
+### Additional controls
+
+- In a separate copy of the session fixture, eight cases produced zero
+  sends and no pending card. They covered an unlisted host, an empty
+  ceiling, a stale recipient, a custom endpoint, Plan, a missing
+  confirmer, a secret-shaped query and user information in the URL.
+- A second isolated matrix exercised the primary and first fallback
+  independently. All 12 checks passed for unavailable, tool-incompatible,
+  unofficial, changed, withdrawn and current endpoints. The disclosure
+  named both recipients. A change after admission withheld delivery.
+- Scoped V8 coverage passed 881 cases with one skip across 16 suites.
+  All 51 instrumented lines and 23 branches of `chat-http.ts` ran.
+  In `http-review.ts` 162 lines and 61 of 69 branches ran. The CLI
+  consumes compiled core. A separate run against the core source
+  exercised all eight selected session-host cases, including the
+  post-send handoff check. The focused runs omit some stale construction
+  cleanup, error paths and unrelated tool branches. They do not replace
+  the full workspace coverage run.
+- The startup confirmation test also required the plain-language warning
+  that edits and commands run unasked. Restoring that warning beside the
+  exception for authored HTTP kept all 93 mode and confirmation tests
+  green.
+- The corrected workspace passed 28 of 28 lint, typecheck and test
+  tasks (24 cached) and all seven builds. The CLI ran uncached with
+  13 workers, 33,345 passes and 83 skips. Formatting, changed links
+  and diff checks passed.

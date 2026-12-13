@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { authoredHttp } from './http-review.js';
 
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { combineMcpConnectSignals } from './mcp-connect-signal.js';
@@ -619,7 +620,7 @@ type SessionRuntimeOptions = Pick<
  */
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
-    readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>;
+    readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>;
     readonly requestContextState?: ChatRequestContext;
     readonly retainedUndo?: ChatUndo;
     readonly retainedProjectConfinement?: ProjectConfinementObservation;
@@ -742,6 +743,16 @@ function buildSessionRuntime(
     },
   });
   const providers = opts.providers ?? createProviderResolver();
+  // 13b exercises controlled hosts. The production transport remains closed
+  // until integrated Home and standalone qualification (ADR-0217).
+  const http =
+    opts.requestContext === 'chat' &&
+    opts.oneShot !== true &&
+    noticeSurface === 'tui' &&
+    context.builtInChat !== true &&
+    opts.toolHost !== undefined
+      ? authoredHttp(opts.startingMode?.http, opts.binding, providers)
+      : undefined;
   const boundEffortTiers =
     context.modelDeployment === undefined
       ? undefined
@@ -909,6 +920,9 @@ function buildSessionRuntime(
         | undefined;
       const outcome = await innerRegistry.dispatch(call, {
         ...ctx,
+        ...(http !== undefined && call.name === 'http_request'
+          ? { reviewNetwork: http.review }
+          : {}),
         ...(undo === undefined || ctx.onToolLiveEvent === undefined
           ? {}
           : {
@@ -918,6 +932,11 @@ function buildSessionRuntime(
               },
             }),
         beforeDispatch: (toolId, target) => {
+          if (toolId === 'http_request') {
+            if (http === undefined)
+              throw new ToolExecutionError(toolId, 'HTTP is unavailable for this chat.');
+            http.admit(target);
+          }
           ctx.beforeDispatch?.(toolId, target);
           assertDurableDispatch(toolId);
           activateUndo();
@@ -1004,6 +1023,7 @@ function buildSessionRuntime(
   // mode-aware approval hook as a request (ADR-0118 §1).
   const chatToolPolicy: ToolPolicy = {
     ...factoryEnv.policy,
+    ...(http === undefined ? {} : { allowedDomains: [...http.ceiling] }),
     ...(opts.chat.allowedCommands === undefined
       ? {}
       : { allowedCommands: opts.chat.allowedCommands }),
@@ -1531,6 +1551,8 @@ function buildSessionRuntime(
   };
   const beginUsage = moneyPort.beginUsageInvocation;
   const deps: SessionDeps = {
+    ...liveMcpAdvertisement(mcp, http),
+    ...(http === undefined ? {} : { networkRecipientsCurrent: http.recipientsCurrent }),
     ...(notes === undefined ? {} : { notes }),
     ...(skills === undefined
       ? {}
@@ -2565,7 +2587,6 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       invocationInputs,
       deps: {
         ...deps,
-        ...liveMcpAdvertisement(mcp),
         ...(opts.oneShot === true ? {} : chatAttemptDeadline(sessionAgent)),
         whenReady,
       },
@@ -2597,7 +2618,10 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       announceContextLoaded,
       publishContextLoaded,
       get wiredTools() {
-        return visibleToolGrants(sessionAgent.tools ?? [], skills);
+        const admitted = deps.captureToolAdvertisement?.();
+        return visibleToolGrants(sessionAgent.tools ?? [], skills).filter(
+          (id) => admitted?.(id) ?? true,
+        );
       },
       ...(mcpArtifact === undefined
         ? {}
@@ -2643,16 +2667,22 @@ function liveMcpAdvertisement(
   client:
     | (McpClient & Partial<Pick<AttachedMcpClient, 'availableToolIds' | 'refreshToolDiscovery'>>)
     | undefined,
+  http: ReturnType<typeof authoredHttp>,
 ) {
   const refresh = client?.refreshToolDiscovery;
   const read = client?.availableToolIds;
-  if (client === undefined || refresh === undefined || read === undefined) return {};
-  const managed = new Set(client.toolDefs.map(({ id }) => id));
+  const managed = new Set(client?.toolDefs.map(({ id }) => id) ?? []);
+  const attached = refresh !== undefined && read !== undefined;
   return {
-    refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal),
+    ...(attached ? { refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal) } : {}),
     captureToolAdvertisement: () => {
-      const available = read();
-      return (id: string) => !managed.has(id) || available.has(id);
+      const available = attached ? read() : undefined;
+      const enabled = http?.available() === true;
+      return (id: string) => {
+        if (id === 'http_request') return enabled;
+        if (id === 'web_search') return false;
+        return available === undefined || !managed.has(id) || available.has(id);
+      };
     },
   };
 }
@@ -3284,7 +3314,6 @@ export async function buildResumedChatSession(
         context,
         deps: {
           ...deps,
-          ...liveMcpAdvertisement(mcp),
           ...chatAttemptDeadline(sessionAgent),
           whenReady: () => attached.handle?.whenConsumersReady() ?? Promise.resolve(),
         },
@@ -3326,7 +3355,10 @@ export async function buildResumedChatSession(
       announceContextLoaded,
       publishContextLoaded,
       get wiredTools() {
-        return visibleToolGrants(sessionAgent.tools ?? [], skills);
+        const admitted = deps.captureToolAdvertisement?.();
+        return visibleToolGrants(sessionAgent.tools ?? [], skills).filter(
+          (id) => admitted?.(id) ?? true,
+        );
       },
       context,
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),

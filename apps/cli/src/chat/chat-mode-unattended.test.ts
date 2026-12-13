@@ -103,8 +103,10 @@ const decide = (
 describe('buildTurnPolicy with no one to ask, in a one-shot auto run', () => {
   const run = { canAsk: false, unattended: true } as const;
 
-  it('advertises every granted tool', () => {
-    expect(policyFor('auto', run).policy.advertise).toBeUndefined();
+  it('keeps unrelated automation and omits interactive Web tools', () => {
+    const { advertise } = policyFor('auto', run).policy;
+    expect(advertise?.('http_request')).toBe(false);
+    expect(advertise?.('run_command')).toBe(true);
   });
 
   it('acts on its own: a command no stop names and an unprotected write pass without asking', async () => {
@@ -260,7 +262,8 @@ describe('the host that applies the mode', () => {
     applyChatMode(env, 'auto', authority.explicit('auto'));
     const policy = policies.at(-1);
     expect(policy).toMatchObject({ hostLabel: 'auto', canAnswer: false });
-    expect(policy?.advertise).toBeUndefined();
+    expect(policy?.advertise?.('http_request')).toBe(false);
+    expect(policy?.advertise?.('run_command')).toBe(true);
   });
 
   it('applies `ask` for a non-interactive host that was not started as a one-shot auto run', () => {

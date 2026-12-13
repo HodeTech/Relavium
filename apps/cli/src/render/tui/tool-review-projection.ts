@@ -47,6 +47,7 @@ export interface ReviewSourceLine extends SourceRange {
   readonly showEnding?: boolean;
 }
 export interface ReviewDocument {
+  readonly network?: boolean;
   readonly valid: boolean;
   readonly preview: ToolPreview;
   readonly fields: readonly ReviewField[];
@@ -291,6 +292,29 @@ function analyseTitle(title: string, args: readonly TextAnalysis[]): TextAnalysi
   return titleHidesArguments(analysis, args)
     ? analysis
     : { ...analysis, spans: [{ start: 0, end: title.length }] };
+}
+
+/** Disclosure labels are short host vocabulary. Values retain their own source coordinates. */
+export function networkReviewDocument(preview: ToolPreview): ReviewDocument {
+  const document = createReviewDocument({
+    kind: 'operation',
+    ...(preview.target === undefined ? {} : { target: preview.target }),
+    fields: preview.fields.map(({ value }) => ({ name: '', value })),
+  });
+  const valid =
+    document.valid &&
+    document.masks.length === 0 &&
+    Boolean(preview.target) &&
+    preview.fields.length > 0 &&
+    preview.fields.every(({ name, value }) => /^[A-Za-z]{1,12}$/u.test(name) && value.length > 0);
+  return {
+    ...document,
+    valid,
+    network: true,
+    lines: document.lines.map((line, i) =>
+      i === 0 ? line : { ...line, label: preview.fields[i - 1]?.name ?? 'Data' },
+    ),
+  };
 }
 
 function buildReviewDocument(

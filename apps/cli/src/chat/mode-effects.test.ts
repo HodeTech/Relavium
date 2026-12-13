@@ -50,7 +50,7 @@ describe('the effects', () => {
       'Edits apply without asking. Moves, deletes and new folders ask unless undo covers them. Commands, network and OS ask unless approved here or by live verify. Protected paths refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'Acts on its own: edits, commands, network and MCP run unasked. It asks only before admin rights, secret files, instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
+      'Acts on its own. Edits, commands and MCP run unasked. Authored HTTP is off. It asks only before admin rights, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
     );
   });
 
@@ -168,7 +168,7 @@ describe('the sentences follow the policy: each class of action, through the rea
       'auto',
       {
         'file edit': 'no card',
-        'network call': 'no card',
+        'network call': 'refused',
         'OS action': 'no card',
         command: 'no card',
       },
@@ -191,8 +191,8 @@ describe('the sentences follow the policy: each class of action, through the rea
     // accept-edits: the file edit is the one class without a card, and the other three still ask.
     expect(MODE_EFFECT['accept-edits'].full).toContain('Edits apply without asking');
     expect(MODE_EFFECT['accept-edits'].full).toContain('Commands, network and OS ask');
-    // auto: a file edit, a command, a network call and an OS action are all unasked; only a hard stop asks.
-    expect(MODE_EFFECT.auto.full).toContain('edits, commands, network and MCP run unasked');
+    // auto: a file edit, a command, and an OS action are unasked. Authored HTTP is unavailable.
+    expect(MODE_EFFECT.auto.full).toContain('Authored HTTP is off');
     expect(MODE_EFFECT.auto.full).toContain('It asks only before');
   });
 

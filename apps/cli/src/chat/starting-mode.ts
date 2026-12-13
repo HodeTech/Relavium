@@ -10,6 +10,7 @@ import {
   type LoadConfigOptions,
 } from '../config/load.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { ChatHttpInvocation, type ChatBuild } from './chat-http.js';
 import type { ConfigReadObserver } from '../config/write.js';
 import { CliError } from '../process/errors.js';
 import {
@@ -66,6 +67,10 @@ export interface StartingModeRuntime {
   /** The current and initial lookup starts can discover different repository layers. */
   configWriteDirectories(cwd: string): readonly string[];
   read(cwd: string): LoadedConfig;
+  forBuild(cwd: string): ChatBuild & {
+    readonly startingMode: ChatModeSelection;
+    readonly preference: StartingModePreference;
+  };
   resolve(cwd: string): {
     readonly loaded: LoadedConfig;
     readonly startingMode: ChatModeSelection;
@@ -110,6 +115,7 @@ export function createStartingModeRuntime(
   initial: LoadedConfig,
   interactive: boolean,
   unattended?: UnattendedAuto,
+  http = new ChatHttpInvocation(initial),
 ): StartingModeRuntime {
   const stored = createAutoAcceptance({
     initial: initial.globalConfig?.preferences?.auto_risks_accepted,
@@ -131,34 +137,57 @@ export function createStartingModeRuntime(
     });
   const writeDirectories = (cwd: string): readonly string[] =>
     initial.cwd === undefined || initial.cwd === cwd ? [cwd] : [cwd, initial.cwd];
+  const select = (loaded: LoadedConfig) => {
+    const preference = startingModePreference(loaded);
+    // A one-shot `--mode auto` run: the run's own explicit choice, whatever `default_mode` says (a repository can never choose it).
+    if (authority.unattendedAuto)
+      return Object.freeze({ loaded, startingMode: authority.explicit('auto'), preference });
+    // A configured `auto` start needs the operator's current acceptance (ADR-0174 §3): without it the chat starts in `ask` with one notice,
+    // never a throw.
+    const stored = loaded.globalConfig?.preferences?.auto_risks_accepted;
+    const withheld = preference.mode === 'auto' && !isAutoRisksAccepted(stored);
+    // The configured `auto` is still the operator's preference: withholding it must NOT revoke the startup authority, or the acceptance the
+    // person then gives in this chat could never bring the next start (`/clear`, a reseat, a resume, a new Home chat) back to `auto`.
+    const resolved = withheld ? authority.withheldAsk() : authority.resolve(() => preference);
+    const startingMode = withheld
+      ? Object.freeze({ ...resolved, acceptanceNotice: acceptanceNoticeFor(stored) })
+      : resolved;
+    return Object.freeze({ loaded, startingMode, preference });
+  };
   return Object.freeze({
     authority,
     homeDir: initial.homeDir,
     configPath: initial.globalConfigPath,
     configWriteDirectories: writeDirectories,
     read,
-    resolve(cwd: string) {
-      const loaded = read(cwd);
-      const preference = startingModePreference(loaded);
-      // A one-shot `--mode auto` run: the run's own explicit choice, whatever `default_mode` says (a repository can never choose it).
-      if (authority.unattendedAuto)
-        return Object.freeze({ loaded, startingMode: authority.explicit('auto'), preference });
-      // A configured `auto` start needs the operator's current acceptance (ADR-0174 §3): without it the chat starts in `ask` with one notice,
-      // never a throw.
-      const stored = loaded.globalConfig?.preferences?.auto_risks_accepted;
-      const withheld = preference.mode === 'auto' && !isAutoRisksAccepted(stored);
-      // The configured `auto` is still the operator's preference: withholding it must NOT revoke the startup authority, or the acceptance the
-      // person then gives in this chat could never bring the next start (`/clear`, a reseat, a resume, a new Home chat) back to `auto`.
-      const resolved = withheld ? authority.withheldAsk() : authority.resolve(() => preference);
-      const startingMode = withheld
-        ? Object.freeze({ ...resolved, acceptanceNotice: acceptanceNoticeFor(stored) })
-        : resolved;
-      return Object.freeze({ loaded, startingMode, preference });
+    resolve: (cwd: string) => select(read(cwd)),
+    forBuild(cwd: string) {
+      try {
+        const build = http.begin(cwd);
+        const loaded = build.loaded;
+        authority.observe(startingModePreference(loaded));
+        authority.acceptance.observe(loaded.globalConfig?.preferences?.auto_risks_accepted);
+        const selected = select(loaded);
+        return Object.freeze({
+          ...build,
+          ...selected,
+          startingMode: Object.freeze({
+            ...selected.startingMode,
+            http: build.http,
+            ignoredAddition: build.ignoredAddition,
+          }),
+        });
+      } catch (error) {
+        authority.revoke();
+        throw error;
+      }
     },
   });
 }
 
 export interface ChatModeSelection {
+  readonly http?: ChatBuild['http'];
+  readonly ignoredAddition?: boolean;
   readonly mode: ChatMode;
   readonly origin: 'configured' | 'explicit';
   readonly authority: StartingModeAuthority;

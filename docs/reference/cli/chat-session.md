@@ -674,10 +674,10 @@ The session's `ToolHost` is bound **full-capability** for its lifetime (fs read+
 
 | Mode | Advertised tools | A governed action (write / command / network / clipboard) |
 | --- | --- | --- |
-| `ask` (default) | every granted tool | A card for governed actions unless a session approval or live verify grant applies. |
+| `ask` (default) | eligible granted tools | A card for governed actions unless a session approval or live verify grant applies. |
 | `plan` | granted **non-governed** tools (the built-in agent has read/list/Git inspection/search/find, and `ask_user` where a card can answer) | **Refused** with a fixed mode text that returns to the model. [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md) |
-| `accept-edits` | every granted tool | Ordinary edits within admitted roots apply unasked. Commands, network calls, OS actions and delivered saved results use the card and applicable session grants. |
-| `auto` (with current risk acceptance) | every granted tool | Ordinary edits, commands, network, MCP and OS actions run without a card. A command on the [hard-stop list](command-permissions.md#the-hard-stops) asks for Allow once. Delivered saved results use the card. |
+| `accept-edits` | eligible granted tools | Ordinary edits within admitted roots apply unasked. Commands, network calls, OS actions and delivered saved results use the card and applicable session grants. |
+| `auto` (with current risk acceptance) | eligible granted tools | Ordinary edits, commands, network, MCP and OS actions run without a card. A command on the [hard-stop list](command-permissions.md#the-hard-stops) asks for Allow once. Delivered saved results use the card. |
 
 The descriptions in `/mode`, the startup-default choice and the built-in agent's prompt follow
 this policy. A file tool still refuses protected targets during preparation in all modes.
@@ -1033,6 +1033,35 @@ The card is docked where the approval card sits, wearing the [sheet frame](#the-
 A "stop" is an **answer**, not an abort: the turn ends the same way whichever key was pressed, and the live view says so, `stopped at a checkpoint after N tool rounds` on the summary line and `You stopped the turn at a checkpoint. The session is still active; send another message to continue.` as its hint, where a hard stop says `error: turn_limit` and the general limit hint. That wording lives only in the live view: the stored interruption, and so a resumed transcript and what the model reads on the next turn, says the general `turn_limit` sentence, because no history field is added. An abort while the card is open (the session is being ended, a second `Ctrl+C`, a signal) takes the usual cancellation path. The card carries only host-authored fixed text, two numbers and one elapsed time, so it is not a terminal sink for untrusted content. In the alt screen the wheel and mouse selection are not offered while it is open, as at the other cards, and a terminal below 80×24 draws a refusal row instead (`Ctrl+N`, `Esc` and `Ctrl+C` still stop).
 
 Three things a "continue" does not do. It does not reset `max_tool_corrections`, and a checkpoint can fall on a round the model got wrong (an unknown tool, invalid arguments, a repeat of a declined call): a continue then spends at most one more correction round, and the correction budget still ends a failing streak. It does not buy money: a configured cost cap still governs every provider call, so a turn that continues into the cap ends with `budget_exceeded`, not a checkpoint stop. And it does not apply where nobody can answer, where an enabled hard cap holds the round the model asked for rather than running it.
+
+### Authored HTTP review
+
+**Development status, 2026-12-13.** The [G30 implementation](../../roadmap/phases/mvp-7/implementation-log.md)
+exercises the interactive path with an injected transport. The production
+transport remains unavailable pending integrated qualification.
+
+An authored `http_request` requires an explicit tool declaration, the
+[global ceiling](../contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences)
+and compatible model recipients. Check the live ceiling on each offer and
+again after approval and effect preparation. This profile requires an
+official endpoint for every model in the plan. Auto and Plan omit the tool.
+Changing a global entry takes effect on a rebuild. Additions require a new
+invocation. A failed global read suspends HTTP until a successful refresh.
+
+In Ask and Accept Edits, read the method, effective HTTPS URL and port,
+headers, body, possible changes and model recipients. Use `v` to inspect
+the whole request when the card shortens it. Allow once becomes available
+after every field of the request has been drawn. No decision is reusable. The
+[registry](../shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)
+keeps this disclosure separate from public tool details.
+
+The local review fits a combined total of 4,096 UTF-16 code units and
+12 KiB UTF-8, including labels. The URL alone is limited to 4 KiB.
+Reject fragments, credentials, hidden control characters, secret-shaped
+data and a body on GET. Permit one each of `Accept`, `Accept-Language`,
+`Content-Type`, `If-Modified-Since` and `If-None-Match` with printable
+ASCII values up to 1,024 characters. The generic workflow HTTP schema
+and the existing connection checks remain in force.
 
 ## Tool availability
 

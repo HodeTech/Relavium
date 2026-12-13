@@ -1,0 +1,183 @@
+import {
+  ToolDeniedByUserError,
+  secretShapedRanges,
+  type AgentDefinition,
+  type PolicyTarget,
+  type ToolPreview,
+} from '@relavium/core';
+import { toolProtocolRestriction } from '@relavium/llm';
+import { extractChatHttpAuthority, isBuiltInLlmProviderId } from '@relavium/shared';
+import { z } from 'zod';
+import type { ProviderResolver } from '../engine/providers.js';
+import { untrustedSecretMaskRanges } from '../render/sanitize.js';
+import type { ChatHttpAccess } from './chat-http.js';
+
+// Narrow the parsed HTTP call to data the person can inspect completely. A
+// different workflow using the same tool keeps its independent transport policy.
+const reviewable = z
+  .object({
+    url: z.string().min(1).max(4096),
+    method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).optional(),
+    headers: z.record(z.string().max(1024)).optional(),
+    body: z.string().max(4096).optional(),
+  })
+  .strict();
+
+const publicHeaders = new Set([
+  'accept',
+  'accept-language',
+  'content-type',
+  'if-modified-since',
+  'if-none-match',
+]);
+function refuse(reason: string): never {
+  throw new ToolDeniedByUserError('http_request', 'user_rejected', reason, {
+    denialClass: 'mode',
+    explanation: reason,
+  });
+}
+function unsafe(text: string): boolean {
+  return (
+    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text) ||
+    secretShapedRanges(text).length !== 0 ||
+    untrustedSecretMaskRanges(text).length !== 0
+  );
+}
+const unsafeRequest =
+  'Cannot show this HTTP request safely. Remove secrets, unsupported headers or hidden characters and shorten the request.';
+const revoked =
+  'HTTP permission or a model destination changed. Review permissions and /models before continuing.';
+
+export function httpDisclosure(
+  args: unknown,
+  target: PolicyTarget,
+  recipients: string,
+): ToolPreview {
+  const parsed = reviewable.safeParse(args);
+  if (!parsed.success) return refuse(unsafeRequest);
+  const { url, method = 'GET', headers = {}, body } = parsed.data;
+  const destination = extractChatHttpAuthority(url);
+  if (
+    destination === null ||
+    url !== target.url ||
+    Buffer.byteLength(url) > 4096 ||
+    url.includes('#') ||
+    unsafe(url)
+  )
+    return refuse(unsafeRequest);
+  let wire: URL;
+  let decoded: string;
+  try {
+    wire = new URL(url);
+    decoded = decodeURIComponent(url);
+  } catch {
+    return refuse(unsafeRequest);
+  }
+  const host = wire.hostname.endsWith('.') ? wire.hostname.slice(0, -1) : wire.hostname;
+  if (
+    host !== destination.host ||
+    Number(wire.port || 443) !== destination.port ||
+    unsafe(decoded) ||
+    /[?&](?:token|key|password|secret|access_token|auth|api[_-]?key|signature|session)=/iu.test(
+      decoded,
+    )
+  )
+    return refuse(unsafeRequest);
+  const names = new Set<string>();
+  for (const [key, value] of Object.entries(headers)) {
+    const name = key.toLowerCase();
+    if (
+      !publicHeaders.has(name) ||
+      names.has(name) ||
+      !value ||
+      value.trim() !== value ||
+      /[^ -~]/u.test(value) ||
+      unsafe(value)
+    )
+      return refuse(unsafeRequest);
+    names.add(name);
+  }
+  if (body !== undefined && (method === 'GET' || unsafe(body.replace(/[\r\n\t]/gu, ' '))))
+    return refuse(unsafeRequest);
+  const title =
+    method +
+    ' ' +
+    destination.host +
+    ':' +
+    String(destination.port) +
+    (method === 'GET' ? ' - Read' : ' - May change remote data');
+  const fields = [
+    { name: 'URL', value: wire.origin + wire.pathname + wire.search },
+    { name: 'Models', value: recipients },
+    ...(names.size === 0 ? [] : [{ name: 'Headers', value: JSON.stringify(headers) }]),
+    ...(body === undefined ? [] : [{ name: 'Body', value: JSON.stringify(body) }]),
+    { name: 'Access', value: 'No saved credentials. Allow once.' },
+  ];
+  const disclosure = [title, ...fields.map(({ name, value }) => name + ' ' + value)].join(' ');
+  if (disclosure.length > 4096 || Buffer.byteLength(disclosure) > 12 * 1024 || unsafe(disclosure))
+    return refuse(unsafeRequest);
+  return Object.freeze({
+    kind: 'operation',
+    target: title,
+    fields: Object.freeze(fields.map((field) => Object.freeze(field))),
+  });
+}
+
+/** Only identity-backed model destinations can receive a reviewed HTTP result.
+ * Revalidate all fallback positions even for a continuation with no tools. */
+export function authoredHttp(
+  access: ChatHttpAccess | undefined,
+  agent: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>,
+  providers: ProviderResolver,
+) {
+  if (access === undefined || !agent.tools?.includes('http_request')) return undefined;
+  const plan = [agent, ...(agent.fallback_chain ?? [])].map(({ provider, model }) => ({
+    provider,
+    model,
+  }));
+  const labels: string[] = [];
+  const checks: Array<() => boolean> = [];
+  for (const [i, { provider, model }] of plan.entries()) {
+    if (!isBuiltInLlmProviderId(provider) || providers.endpointKind?.(provider) !== 'official')
+      return undefined;
+    const adapter = providers.resolveProvider(provider, model);
+    if (
+      !adapter?.supports.tools ||
+      toolProtocolRestriction(provider, model, adapter.officialProtocol) !== undefined
+    )
+      return undefined;
+    const endpoint = providers.endpointBaseIdentity?.(provider);
+    labels.push(
+      (i === 0 ? 'primary ' : 'fallback ' + String(i) + ' ') +
+        provider +
+        '/' +
+        JSON.stringify(model) +
+        (endpoint === undefined ? '' : ' at ' + endpoint),
+    );
+    checks.push(
+      () =>
+        providers.endpointKind?.(provider) === 'official' &&
+        providers.endpointCurrent?.(provider) !== false &&
+        providers.endpointBaseIdentity?.(provider) === endpoint,
+    );
+  }
+  const current = () => checks.every((check) => check());
+  const recipients = labels.join(', ');
+  let exposed = false;
+  const assertAllowed = (target: PolicyTarget) => {
+    if (target.url === undefined || !access.permits(target.url) || !current()) refuse(revoked);
+  };
+  return Object.freeze({
+    ceiling: access.domains(),
+    available: () => access.domains().length > 0 && current(),
+    recipientsCurrent: () => !exposed || current(),
+    review: (args: unknown, target: PolicyTarget) => {
+      assertAllowed(target);
+      return httpDisclosure(args, target, recipients);
+    },
+    admit: (target: PolicyTarget) => {
+      assertAllowed(target);
+      exposed = true;
+    },
+  });
+}

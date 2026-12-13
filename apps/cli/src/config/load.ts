@@ -10,7 +10,7 @@ import {
   type BigIntStats,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import {
   COMMAND_LINE_ENTRY_ISSUE,
@@ -247,6 +247,81 @@ export function resolveHomeDir(options: Pick<LoadConfigOptions, 'home'>): string
  * by walking up from cwd. Returns the resolved config and the discovered project dir.
  */
 export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
+  return resolveLayers(options);
+}
+
+/** Chat must observe the global layer even if a later project read refuses the build. */
+export interface ChatGlobalObserver {
+  accept(config: GlobalConfig | undefined): void;
+  suspend(): void;
+}
+
+export function loadChatConfig(
+  options: LoadConfigOptions,
+  observer?: ChatGlobalObserver,
+): LoadedConfig {
+  return resolveLayers(options, observer ?? 'initial');
+}
+
+export function unreadableChatPolicy(): ConfigError {
+  return new ConfigError(
+    '',
+    'Cannot verify chat HTTP permissions. Check the selected global config and its links, then try again.',
+    { pathFree: true },
+  );
+}
+
+// stat follows intentional links. On ENOENT walk back to an existing entry so a
+// dangling link anywhere in the selection cannot look like a new operator home.
+function confirmAbsent(path: string): void {
+  let cursor = path;
+  for (;;) {
+    const entry = lstatSync(cursor, { throwIfNoEntry: false });
+    if (entry !== undefined) {
+      if (cursor === path || !statSync(cursor).isDirectory()) throw unreadableChatPolicy();
+      return;
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) throw unreadableChatPolicy();
+    cursor = parent;
+  }
+}
+
+function readChatGlobal(file: string, heal: boolean, observer: ChatGlobalObserver | 'initial') {
+  try {
+    const revision = readConfigRevision(file, heal);
+    let global: GlobalConfig | undefined;
+    if (revision === undefined) {
+      confirmAbsent(file);
+    } else {
+      global = parseConfigRevision(file, GlobalConfigSchema, revision);
+      const current = statSync(file, { bigint: true });
+      const before = revision.stat;
+      if (
+        current.dev !== before.dev ||
+        current.ino !== before.ino ||
+        current.mtimeNs !== before.mtimeNs ||
+        current.size !== before.size ||
+        current.size !== BigInt(revision.bytes.length) ||
+        (!heal && current.ctimeNs !== before.ctimeNs)
+      )
+        throw unreadableChatPolicy();
+    }
+    if (observer !== 'initial') observer.accept(global);
+    return global;
+  } catch (error) {
+    if (observer !== 'initial') observer.suspend();
+    if (error instanceof OperatorConfigError) throw error;
+    if (error instanceof ConfigError || errnoCode(error) !== undefined)
+      throw unreadableChatPolicy();
+    throw error;
+  }
+}
+
+function resolveLayers(
+  options: LoadConfigOptions,
+  chat?: ChatGlobalObserver | 'initial',
+): LoadedConfig {
   const home = resolveHomeDir(options);
   const globalFile = resolve(options.configPath ?? join(globalConfigDir(home), 'config.toml'));
   // #33's `0600` self-heal applies to the CANONICAL global config and nothing else (#W15-13). It used to run
@@ -255,9 +330,12 @@ export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
   // showed up as an unexplained `git diff`. `--config` is excluded for the same reason: it names an arbitrary
   // path the user chose, and mutating permissions on it is a surprise, not a guarantee. Skipping the heal is
   // never a regression — the file's mode is simply left as it was.
-  const global = loadConfigFile<GlobalConfig>(globalFile, GlobalConfigSchema, {
-    selfHealMode: options.configPath === undefined,
-  });
+  const global =
+    chat === undefined
+      ? loadConfigFile<GlobalConfig>(globalFile, GlobalConfigSchema, {
+          selfHealMode: options.configPath === undefined,
+        })
+      : readChatGlobal(globalFile, options.configPath === undefined, chat);
 
   const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home);
 

@@ -215,7 +215,8 @@ describe('standalone starting mode construction', () => {
     expect(freshModes).toEqual(['auto']);
     expect(footer).toEqual(['auto']);
     const policy = policies[0]?.();
-    expect(policy?.advertise).toBeUndefined();
+    expect(policy?.advertise?.('write_file')).toBe(true);
+    expect(policy?.advertise?.('http_request')).toBe(false);
     expect(policy?.confirm).toBeTypeOf('function');
     await expect(
       policy?.confirm?.({

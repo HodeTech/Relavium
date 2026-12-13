@@ -663,9 +663,12 @@ deletes it for compatibility.
 
 ## Proposed Wave 3 chat policy and preferences
 
-**G30 row 13a on development — 2026-12-13.** [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
+**G30 rows 13a and 13b on development — 2026-12-13.** [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
 defines the invocation rules below. The global field is parsed and validated.
-Row 13a supplies no runtime grant. The remaining chat integration is tracked
+Standalone chat validates the pinned file and shares one live policy
+on fresh start, resume, clear and model changes. One-shot agent runs
+verify the file and receive no Web authority. The controlled transport
+checks do not enable production HTTP. The remaining integration is tracked
 in the [MVP-7 record](../../roadmap/phases/mvp-7/implementation-log.md).
 
 - Global-only `[chat_http].allowed_domains: string[]`, optional, absent/empty deny-all.

@@ -131,9 +131,11 @@ export function fullWarnings(input: FullWarningInput): readonly string[] {
         targetField !== undefined &&
         (input.document?.masks.some((mask) => mask.field === targetField) ?? false);
       warnings.push(
-        masked
-          ? `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')}, reveal its masked value with ${keyToken('r')}, and page through it (${keyToken('PgDn')}).`
-          : `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')} and page through it (${keyToken('PgDn')}).`,
+        input.document?.network === true
+          ? `${glyph('warning')} Read the whole request to allow it once. Press ${keyToken('Home')} then ${keyToken('PgDn')} to see each page.`
+          : masked
+            ? `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')}, reveal its masked value with ${keyToken('r')}, and page through it (${keyToken('PgDn')}).`
+            : `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')} and page through it (${keyToken('PgDn')}).`,
       );
     }
     if (input.pending.masks > 0) {
@@ -526,9 +528,9 @@ export function inspectionGeometry(
 }
 
 /** The inspection popup's name on its top edge: what the card's `[v]` called it, or the command that opened the call list. */
-export function inspectionTitle(kind: ScreenKind, command: boolean): string {
+export function inspectionTitle(kind: ScreenKind, fullView: boolean): string {
   if (kind !== 'approval') return '/details';
-  return command ? 'Full view' : 'Full diff';
+  return fullView ? 'Full view' : 'Full diff';
 }
 
 /** Where the inspection popup came from, on its top edge's right. */

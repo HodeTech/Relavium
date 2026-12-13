@@ -235,7 +235,13 @@ import {
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
-import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
+import { ChatHttpInvocation, IGNORED_DOMAINS } from '../chat/chat-http.js';
+import {
+  loadChatConfig,
+  loadResolvedConfig,
+  resolveHomeDir,
+  type LoadedConfig,
+} from '../config/load.js';
 import {
   chatDriverPreferenceFields,
   requiresVerifiedChatPricing,
@@ -1082,6 +1088,28 @@ export const AUTO_ONE_SHOT_NEEDS_ACCEPTANCE = `chat: --mode auto needs your acce
 /** The one notice of a run that carried the flag: the acceptance is this run's argument, and nothing was saved. It is said when the run starts, not before a prompt or a key that may still be missing. */
 export const AUTO_ONE_SHOT_FLAG_NOTICE = `auto risks (version ${String(AUTO_RISKS_VERSION)}) accepted for this run by --accept-auto-risks.`;
 
+async function discardStaleBuild(built: BuiltChatSession): Promise<never> {
+  if (built.hostOwner !== undefined) {
+    built.hostOwner.cancel();
+    await built.hostOwner.work.close();
+  } else {
+    try {
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+    } finally {
+      try {
+        await built.closeMcp?.();
+      } finally {
+        await built.closeOutputStore?.();
+      }
+    }
+  }
+  throw new CliError(
+    'invalid_invocation',
+    'Another chat build superseded this one. Use the latest chat.',
+  );
+}
+
 function admitUnattendedAuto(startingModes: StartingModeRuntime): void {
   if (!startingModes.authority.acceptance.reread())
     throw new CliError('invalid_invocation', AUTO_ONE_SHOT_NEEDS_ACCEPTANCE);
@@ -1104,7 +1132,7 @@ async function chatCommandBody(
   // Config (2.B): a malformed layer is exit 2; the project dir powers bare-id --agent discovery, homeDir
   // locates ~/.relavium/history.db (2.H/ADR-0050).
   let loadedConfig = readProjectModelDefault(
-    loadResolvedConfig({
+    loadChatConfig({
       cwd: deps.global.cwd,
       configPath: deps.global.configPath,
     }),
@@ -1239,7 +1267,7 @@ async function chatCommandBody(
     // The build is async (2.R): it connects the agent's inline stdio `mcp_servers` (a connect failure is a
     // fail-loud exit-2 CliError, cause stripped) before the session is live.
     const prepare = async (host?: SessionHostOwner) => {
-      const start = startingModes.resolve(deps.global.cwd);
+      const start = startingModes.forBuild(deps.global.cwd);
       const askPort = createAskUserPort();
       askPort.bind(store);
       // Delegation is an interactive-chat capability in this increment: a print/JSON run has no safe
@@ -1339,6 +1367,7 @@ async function chatCommandBody(
           onUnpriced: (note) => emitLiveNotice(deps.io, note),
         });
       const built = host === undefined ? await build() : await host.build(build);
+      if (!start.current()) await discardStaleBuild(built);
       // The session now OWNS the live MCP connections (built.closeMcp). `runReplLoop`'s finally is the steady-state
       // teardown, but the build→loop window (opening history.db can throw) runs first — guard it so a pre-loop fault
       // tears the connections down rather than orphaning the spawned children (ADR-0052 §2 teardown-on-terminal).
@@ -1641,6 +1670,12 @@ async function chatResumeCommandBody(
 
   const grants = admitFsInvocation(deps.global);
   const homeDir = resolveHomeDir({});
+  const initial = loadChatConfig({
+    cwd: homeDir,
+    home: homeDir,
+    configPath: deps.global.configPath,
+  });
+  const http = new ChatHttpInvocation(initial);
   const opened =
     ownership === undefined
       ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
@@ -1675,11 +1710,7 @@ async function chatResumeCommandBody(
         if (ownership === undefined) throw new CliError('cli_internal', '');
         // Picker presentation uses operator preferences only; a selected session
         // later re-derives its own project and authority, as explicit resume does.
-        const pickerConfig = loadResolvedConfig({
-          cwd: homeDir,
-          home: homeDir,
-          configPath: deps.global.configPath,
-        });
+        const pickerConfig = initial;
         chosen = await runStandaloneNativeFlow(
           {
             lifetime: ownership,
@@ -1778,13 +1809,12 @@ async function chatResumeCommandBody(
           'This legacy session has an ambiguous workspace alias and cannot be safely resumed.',
         );
       }
-      let loadedConfig = loadResolvedConfig({
-        cwd: originalCwd,
-        configPath: deps.global.configPath,
-      });
+      let loadedConfig = http.begin(originalCwd).loaded;
       startingModes = createStartingModeRuntime(
         loadedConfig,
         chatIsInteractive(deps.io, deps.global),
+        undefined,
+        http,
       );
       ({ config, projectConfigDir } = loadedConfig);
       fsPolicy = admitChatFsPolicy(grants, originalCwd, config.chat.extraRoots);
@@ -1885,7 +1915,7 @@ async function chatResumeCommandBody(
         homeDir,
         prompt: createConsentPrompter(),
       });
-      const start = startingModes.resolve(originalCwd);
+      const start = startingModes.forBuild(originalCwd);
       const askPort = createAskUserPort();
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
@@ -1963,6 +1993,7 @@ async function chatResumeCommandBody(
           onUnpriced: (note) => emitLiveNotice(deps.io, note),
         });
       const resumed = host === undefined ? await build() : await host.build(build);
+      if (!start.current()) await discardStaleBuild(resumed);
       closeMcp = resumed.closeMcp;
       closeOutputStore = resumed.closeOutputStore;
       surfaceMcpSkipped(deps.io, resumed.mcpSkipped);
@@ -2550,6 +2581,7 @@ export function createChatModeControl(
     interactive || unattendedAuto ? built.startingMode : undefined,
   );
   // A configured `auto` start without the operator's current acceptance began in `ask` (ADR-0174 §3): one notice says why, never a refusal.
+  if (interactive && built.startingMode?.ignoredAddition === true) store.notice(IGNORED_DOMAINS);
   if (interactive && built.startingMode?.acceptanceNotice !== undefined)
     store.notice(built.startingMode.acceptanceNotice);
   // ADR-0066/0071: seed the footer's effort indicator from the session's initial effective tier (override ??
@@ -3287,7 +3319,11 @@ export function createChatLineHandler(
   // declared tool that the model is never offered and names the file the person chose.
   const boundAgent = (): BoundAgentView =>
     boundAgentView(built.agent, store.getSnapshot().reasoningEffort, {
-      wiredTools: built.wiredTools,
+      wiredTools: built.wiredTools.filter(
+        (id) =>
+          id !== 'http_request' ||
+          (store.getSnapshot().mode !== 'plan' && store.getSnapshot().mode !== 'auto'),
+      ),
       sourceLabel: built.agentSourceLabel,
     });
 
@@ -3947,7 +3983,11 @@ export function createChatLineHandler(
     const deliveryGuard = kind === 'delegated';
     const deliveryMode: ChatMode =
       modeForDelivery === 'auto' || modeForDelivery === 'accept-edits' ? 'ask' : modeForDelivery;
-    if (deliveryGuard) modeControl.applyTurnPolicy(deliveryMode, { ignoreStandingGrants: true });
+    if (deliveryGuard)
+      modeControl.applyTurnPolicy(deliveryMode, {
+        ignoreStandingGrants: true,
+        automaticDelivery: modeForDelivery === 'auto',
+      });
     built.notes?.ready();
     built.notes?.setMode(store.getSnapshot().mode);
     built.notes?.setNotice((message) => {
@@ -4740,7 +4780,7 @@ async function buildFreshChatWiring(
   intro: string,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
-  const start = deps.startingModes.resolve(deps.cwd);
+  const start = deps.startingModes.forBuild(deps.cwd);
   // Re-read the ADR-0065 §2 user-pricing overlay FRESH from the shared db on each `/clear` rebuild (2.5.G S10) — so
   // a `models pricing` write made in another terminal mid-session takes effect on the very next `/clear` session,
   // the SAME freshness guarantee `readEffectiveDefault()` gives the default model (and the Home already gives
@@ -4817,6 +4857,7 @@ async function buildFreshChatWiring(
       onUnpriced: deps.onUnpriced,
     });
   const built = host === undefined ? await build() : await host.build(build);
+  if (!start.current()) await discardStaleBuild(built);
   // The SAME signals `runReplLoop` used for the hoist (`deps.altScreen` is `[preferences].alt_screen`, carried here
   // precisely so a `/clear` re-drive keeps the mode) — so a rebuilt session cannot silently re-acquire the 4000-char
   // transcript bound mid-conversation.
@@ -5182,7 +5223,7 @@ async function buildReseatWiring(
       );
   };
   checkConnection();
-  let start = deps.startingModes.resolve(deps.global.cwd);
+  let start = deps.startingModes.forBuild(deps.global.cwd);
   const loaded = loadSessionSpendSnapshot(deps.opened.db, deps.opened.store, oldSessionId);
   if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
     // The session we just drove is gone / has no snapshot — cannot resume it under a new model. Loud: runReplLoop
@@ -5213,7 +5254,7 @@ async function buildReseatWiring(
           },
         };
   if (record.context.workingDir !== deps.global.cwd)
-    start = deps.startingModes.resolve(record.context.workingDir);
+    start = deps.startingModes.forBuild(record.context.workingDir);
   // Re-read the user-pricing overlay FRESH from the shared db (mirrors buildFreshChatWiring) so a mid-session
   // `models pricing` write applies to the reseated session. Empty ⇒ omitted (unknown models degrade to allow).
   const resolvePrice = readUserPricingOverlay(deps.opened.db);
@@ -5288,6 +5329,7 @@ async function buildReseatWiring(
       onUnpriced: deps.onUnpriced,
     });
   const resumed = host === undefined ? await build() : await host.build(build);
+  if (!start.current()) await discardStaleBuild(resumed);
   let seeded: { store: ChatStoreController; persister: SessionPersister };
   try {
     checkConnection();

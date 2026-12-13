@@ -233,7 +233,10 @@ export function inspectionPending(
   const seen = coverage(state.inspected);
   const target = state.requiredTarget ?? shownTarget;
   return {
-    target: target !== undefined && !seen(target),
+    target:
+      (target !== undefined && !seen(target)) ||
+      (state.document?.network === true &&
+        state.document.lines.some((line) => line.field !== 0 && !seen(line))),
     masks: (state.document?.required ?? []).filter((required) => !seen(required)).length,
   };
 }
@@ -293,12 +296,14 @@ export function acknowledgeToolReview(state: ToolReviewState, page: ReviewPage):
       }),
     );
   const needed =
-    state.screen !== 'full'
-      ? []
-      : [
-          ...(state.reveal ? intersect(page.shown, state.document?.required ?? []) : []),
-          ...intersect(page.visibleSource, requiredTarget === undefined ? [] : [requiredTarget]),
-        ];
+    state.document?.network === true
+      ? page.visibleSource
+      : state.screen !== 'full'
+        ? []
+        : [
+            ...(state.reveal ? intersect(page.shown, state.document?.required ?? []) : []),
+            ...intersect(page.visibleSource, requiredTarget === undefined ? [] : [requiredTarget]),
+          ];
   const merged = [...state.inspected, ...needed].sort(
     (a, b) => a.field - b.field || a.start - b.start || a.end - b.end,
   );

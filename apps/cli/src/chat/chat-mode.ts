@@ -415,6 +415,7 @@ export interface TurnPolicyDeps {
    * works; a deliberate session grant must come from the person's own turn. Absent ⇒ ordinary behaviour.
    */
   readonly ignoreStandingGrants?: boolean;
+  readonly automaticDelivery?: boolean;
   /**
    * A one-shot run started with `--mode auto` (ADR-0174 §3.5): no person can answer ({@link TurnPolicyDeps.canAsk} is `false`), yet the mode is
    * `auto` by the run's own argument and the acceptance. `auto` then acts on its own and advertises every granted tool, and each action that would
@@ -501,7 +502,11 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
     (requested === 'auto' && !deps.autoAccepted())
       ? 'ask'
       : requested;
-  const advertise = advertiseFor(mode, deps.governed, canAsk || (unattended && mode === 'auto'));
+  const base = advertiseFor(mode, deps.governed, canAsk || (unattended && mode === 'auto'));
+  const advertise =
+    mode === 'auto' || deps.automaticDelivery === true
+      ? (id: string) => !reviewedWeb(id) && (base?.(id) ?? true)
+      : base;
   const confirm = confirmFor(mode, deps);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
   return advertise === undefined ? { confirm, ...live } : { advertise, confirm, ...live };
@@ -572,6 +577,10 @@ function isInformative(value: string | undefined): boolean {
  * prompt-injection-after-one-grant hazard, ADR-0057 review). For those the grant is once-only (cacheable=false
  * ⇒ the REPL greys out `Ctrl+G` and toDecision never caches).
  */
+function reviewedWeb(id: string): boolean {
+  return id === 'http_request' || id === 'web_search';
+}
+
 async function askPerson(
   request: ToolApprovalRequest,
   deps: TurnPolicyDeps,
@@ -581,12 +590,16 @@ async function askPerson(
 ): Promise<ToolApprovalDecision> {
   const why = basicWhy(trace, deps, request, live);
   const cacheable =
+    !reviewedWeb(request.toolId) &&
+    live?.privateReview === undefined &&
     deps.ignoreStandingGrants !== true &&
     request.action !== 'process' &&
     why !== 'saved_result' &&
     why !== 'protected_path' &&
     !isBlankPreview(request.preview);
   if (
+    !reviewedWeb(request.toolId) &&
+    live?.privateReview === undefined &&
     deps.ignoreStandingGrants !== true &&
     request.action !== 'process' &&
     why !== 'saved_result' &&
@@ -1059,6 +1072,12 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
     // The acceptance is read on every decision (ADR-0174 §3): a withdrawal, here or in another process, narrows the very next call of a running
     // turn, and an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
+    if (reviewedWeb(request.toolId) && (builtMode === 'auto' || deps.automaticDelivery === true))
+      return {
+        outcome: 'reject',
+        denialClass: 'mode',
+        reason: 'This Web tool is unavailable in Auto.',
+      };
     const lost = builtMode === 'auto' && !deps.autoAccepted();
     if (lost) deps.onAutoLost?.();
     const mode: ChatMode = lost ? 'ask' : builtMode;

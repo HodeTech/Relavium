@@ -4107,6 +4107,69 @@ describe('chatCommand', () => {
     expect(existsSync(marker)).toBe(true);
   }, 10000);
 
+  it.each(['fresh', 'resumed'] as const)(
+    'shares the pinned HTTP ceiling through %s, clear and reseat',
+    async (entry) => {
+      const configPath = join(home, 'chosen.toml');
+      const save = (...domains: string[]) =>
+        writeFileSync(configPath, '[chat_http]\nallowed_domains = ' + JSON.stringify(domains));
+      save('a.example', 'b.example');
+      const { d, store } = deps([], []);
+      const global = { ...d.global, configPath };
+      let sessionId = '';
+      if (entry === 'resumed') {
+        await chatCommand({ agent: undefined }, { ...d, global, drive: linesDriver(['/exit']) });
+        sessionId = store.listSessions()[0]?.id ?? '';
+        expect(sessionId).not.toBe('');
+      }
+      const starts: NonNullable<Parameters<typeof buildChatSession>[0]['startingMode']>[] = [];
+      const capture = (options: Pick<Parameters<typeof buildChatSession>[0], 'startingMode'>) => {
+        if (!options.startingMode?.http) throw new Error('Missing HTTP owner');
+        starts.push(options.startingMode);
+        expect(options.startingMode.http.domains()).toEqual(
+          starts.length === 1 ? ['a.example', 'b.example'] : ['b.example'],
+        );
+      };
+      const invocation = createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() });
+      const run: ChatCommandDeps & ChatResumeCommandDeps = {
+        ...d,
+        ...INERT_HOIST,
+        global,
+        invocation,
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+        buildSession: (options) => {
+          capture(options);
+          return buildChatSession(options);
+        },
+        buildResumedSession: (options) => {
+          capture(options);
+          return buildResumedChatSession(options);
+        },
+        drive: async (ctx) => {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          if (starts.length === 1) {
+            save('b.example');
+            return { kind: 'clear' };
+          }
+          if (starts.length === 2) {
+            save('a.example', 'b.example', 'c.example');
+            ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+            return { kind: ctx.stopReason() };
+          }
+          await ctx.processLine('/exit');
+          return { kind: ctx.stopReason() };
+        },
+      };
+      if (entry === 'resumed') await chatResumeCommand({ sessionId }, run);
+      else await chatCommand({ agent: undefined }, run);
+      expect(starts).toHaveLength(3);
+      expect(starts[0]?.http).toBe(starts[2]?.http);
+      expect(starts[0]?.http?.permits('https://a.example')).toBe(false);
+      expect(starts.map((item) => item.ignoredAddition)).toEqual([false, false, true]);
+    },
+  );
+
   it.each([
     ['fresh', 'clear'],
     ['fresh', 'reseat'],

@@ -244,7 +244,8 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
       for (const mode of ['accept-edits', 'auto'] as const) {
         const d = deps({ ...(canAsk === undefined ? {} : { canAsk }) });
         const policy = buildTurnPolicy(mode, d);
-        expect(policy.advertise).toBeUndefined();
+        expect(policy.advertise?.('write_file') ?? true).toBe(true);
+        expect(policy.advertise?.('http_request') ?? true).toBe(mode !== 'auto');
         expect(await policy.confirm!(req())).toEqual({ outcome: 'approve' });
         expect(d.prompt).not.toHaveBeenCalled();
       }
@@ -291,7 +292,7 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     expect(prompt).toHaveBeenCalledTimes(1);
   });
 
-  it('ask: a CONCRETE egress preview (host) STILL caches "always" — the blank-check did not over-correct', async () => {
+  it('ask: an HTTP request always requires a separate review, even for the same host', async () => {
     const prompt = vi.fn<ApprovalPrompt>(() =>
       Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'always' }),
     );
@@ -305,19 +306,18 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     expect(prompt).toHaveBeenNthCalledWith(
       1,
       egressReq,
-      true,
+      false,
       undefined,
       undefined,
       undefined,
       expect.objectContaining({ why: 'mode_ask' }),
-    ); // cacheable=true (a concrete host)
-    // A concrete-preview grant IS cached — the second call short-circuits (proves isBlankPreview's `host` check).
+    );
     expect(
       await policy.confirm!(
         req({ toolId: 'http_request', action: 'egress', preview: { host: 'api.example.com' } }),
       ),
     ).toEqual({ outcome: 'approve' });
-    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt).toHaveBeenCalledTimes(2);
   });
 
   it('ask: a FULLY REDACTED preview does NOT earn a blanket grant (#W15-12)', async () => {
@@ -577,10 +577,11 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     expect(cache.isAlways('write_file')).toBe(false); // a reject never remembers
   });
 
-  it('auto: advertises all + auto-approves a normal target without prompting', async () => {
+  it('auto: hides authored HTTP and still auto-approves a normal target', async () => {
     const d = deps();
     const policy = buildTurnPolicy('auto', d);
-    expect(policy.advertise).toBeUndefined();
+    expect(policy.advertise?.('http_request')).toBe(false);
+    expect(policy.advertise?.('write_file')).toBe(true);
     expect(await successful(policy.confirm!(req()))).toEqual({ outcome: 'approve' });
     expect(d.prompt).not.toHaveBeenCalled();
   });

@@ -9,7 +9,7 @@
  * write, run a command or use the network (nothing here makes it draft a plan); in `accept-edits` a file edit is applied without a card while a
  * command, the network and an ambient OS action (the clipboard, a notification) still ask, and a protected path is refused; in `auto` (once the
  * person has accepted its risks, [ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)) the agent
- * acts on its own: a file edit, a command, a network call and any other granted action run without a card, and it asks only at a hard stop
+ * acts on its own: a file edit, a command, a granted MCP call and other enabled actions run without a card, and it asks only at a hard stop
  * (administrator rights, a secret file, an instruction file, remote publishing, a change outside the project, discarding uncommitted work); the
  * scope and protected-path rules hold in every mode. The one canonical table of this is [chat-session.md](../../../../docs/reference/cli/chat-session.md#chat-modes--per-tool-approval-25e-adr-0057);
  * the bare `/mode` list and the startup-default choice read the sentences below (`MODE_DESCRIPTION` is not a second copy), and the model's own
@@ -55,7 +55,7 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'files are edited without asking',
   },
   auto: {
-    full: 'Acts on its own: edits, commands, network and MCP run unasked. It asks only before admin rights, secret files, instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
+    full: 'Acts on its own. Edits, commands and MCP run unasked. Authored HTTP is off. It asks only before admin rights, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
     short: 'acts on its own; asks only at hard stops',
   },
 };

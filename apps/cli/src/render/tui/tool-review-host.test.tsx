@@ -7,6 +7,7 @@ import stringWidth from 'string-width';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolApprovalRequest, ToolPreview } from '@relavium/core';
 import { OwnedTtyInput, OwnedTtyOutput, PlainTtyOutput } from '../../test-support.js';
+import { httpDisclosure } from '../../chat/http-review.js';
 import { createChatStore } from './chat-store.js';
 import { ChatApp } from './chat-ink.js';
 import { RootApp } from './home-app.js';
@@ -828,6 +829,49 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       const narrow = cardFrames(f, mark).filter((frame) => frame.includes('Target shortened'));
       expect(narrow[0]).toContain('Allow is locked until you inspect the change');
       for (const frame of narrow) expect(frame).not.toContain('[Ctrl+Y] Allow');
+    });
+
+    it('keeps an HTTP approval locked until the request has been displayed and never offers a session grant', async () => {
+      const f = fixture(host, true, false);
+      await f.ready();
+      f.resize(80, 24);
+      const url = 'https://docs.example:9443/guide?q=%C4%B0zmir';
+      const privateReview = httpDisclosure(
+        { url, method: 'POST', body: 'check body' + 'x'.repeat(840) },
+        { url },
+        'primary anthropic/model',
+      );
+      const answer = f.store.requestApproval(
+        { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+        false,
+        undefined,
+        {
+          callId: 'http1',
+          preview: { kind: 'operation', target: 'docs.example', fields: [] },
+          privateReview,
+        },
+      );
+      await vi.waitFor(() => expect(f.lastFrameWith('Esc stops the turn')).toContain('full view'));
+      const card = f.lastFrameWith('Esc stops the turn');
+      expect(card).toContain('POST docs.example:9443');
+      expect(card).toContain('primary anthropic/model');
+      expect(card).not.toContain('Ctrl+G');
+      f.input.push(CTRL_Y);
+      await settle();
+      expect(f.store.getSnapshot().approval?.request.toolId).toBe('http_request');
+      f.input.push('v');
+      await vi.waitFor(() =>
+        expect(f.rawFrameWith('Full view')).toContain('Read the whole request'),
+      );
+      await settle();
+      f.input.push('\x1b[6~');
+      await vi.waitFor(() =>
+        expect(f.lastFrameWith('[Ctrl+Y] Allow')).toContain('No saved credentials'),
+      );
+      expect(f.lastFrameWith('[Ctrl+Y] Allow')).not.toContain('Ctrl+G');
+      f.input.push(CTRL_Y);
+      expect(await answer).toMatchObject({ outcome: 'approve' });
+      expect(f.store.getSnapshot().review).toBeUndefined();
     });
 
     it('offers Allow again once the whole target has been read in the full view', async () => {

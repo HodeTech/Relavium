@@ -441,7 +441,8 @@ describe('Home configured starting modes and frozen clear binding', () => {
       const first = await f.ready();
       expect(f.publications[0]?.mode).toBe('auto');
       expect(f.firstFrames.get(first)).toContain('auto mode');
-      expect(f.publications[0]?.policy?.advertise).toBeUndefined();
+      expect(f.publications[0]?.policy?.advertise?.('write_file')).toBe(true);
+      expect(f.publications[0]?.policy?.advertise?.('http_request')).toBe(false);
       await expect(
         f.publications[0]?.policy?.confirm?.({
           toolId: 'write_file',
