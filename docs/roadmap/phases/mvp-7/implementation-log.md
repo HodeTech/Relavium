@@ -1563,3 +1563,95 @@ interruption at every durable boundary. Share query validation, turn
 reservations and the bounded evidence projection for controlled calls.
 Integrate session and transport admission separately before the first
 model-initiated lookup. Keep each unqualified profile closed.
+
+### Controlled setup at `2a9e26517`
+
+Use the Project, Web access and Search path in Home, hosted chat and
+standalone chat. The same popup opens a review for each durable change.
+Check and use each require their own live listing with an injected
+profile. Registration survives a cancelled check. Attachment survives a
+failed project edit. Auto remains a separate decision. The builds without
+a qualified profile retain local inspection and withdrawal.
+
+Offline tests exercise the project choice, exact phrase and word limits,
+shared turn reservations, local readiness and the serialized evidence
+budget. The first full pass found a missing hint in the terminal ledger.
+Use the shared key hint renderer. The next pass completed all 28 validation
+tasks and seven builds with 33,615 CLI tests passed and 83 skipped.
+
+### Guided setup review record
+
+Each row covers the implementation at the reviewed commit and reports
+the CLI pass count after corrections. Each successful full pass also ran
+the 28 validation tasks and seven builds. The CLI skipped 83 tests each
+time. Counts overlap across passes.
+
+| Round | Reviewed commit | Correction and regression coverage | CLI passed |
+|---|---|---|---|
+| 1 | `2a9e26517` | Disclose terminal retention, preserve the last save on restriction or interrupted setup, recheck recipients, fit Unicode and serialized data without partial links and show Space on the selection step. | 33,626 |
+| 2 | `8c1b165aa` | Share the model recipient plan. Preserve project precedence. Check equivalent endpoints and changed registrations. Report shortcut refusal. Give links priority over titles and preserve complete Markdown destinations. | 33,634 |
+| 3 | `5a4fe902a` | Find independently revocable guided decisions after TOML removal through the bounded, read-only name projection. Recheck the project. Report incompatible schemas on either listing. The database suite passed 1,454 tests. | 33,638 |
+| 4 | `e0b4817bd` | Keep Search reachable after a failed domain refresh. Show the complete active inventory. Explain effects on other projects without exposing private paths. | 33,643 |
+| 5 | `382123c05` | Match the actual transport target for an empty query delimiter. Keep Search withdrawal and other Auto decisions usable when one independent marker is unreadable. | 33,648 |
+| 6 | `67a319b52` | Keep the last committed outcome visible when reload fails after any of six edits. Test recovery on both renderers. | 33,654 |
+| 7 | `a534e17ee` | Allow an independent Auto withdrawal with unreadable project state, distinguish an unfinished first approval from an inactive decision and show the attachment outcome before cleanup. | 33,657 |
+
+In round 7 both independent sittings passed 195 existing offline checks.
+All three additional cases failed before the correction. The focused
+pass covered 94 tests. One lint pass rejected unbound methods in a new
+assertion. Check the absence of the actions directly.
+
+The large evidence fixture showed roughly 190 ms of synchronous work
+near the input ceiling. Keep this projection off the UI path before
+using it for network replies. These are local preparation checks. They
+do not establish a service, charge, latency or rights qualification.
+
+### Eighth guided review at `3f8e6206f`
+
+Both fresh reviewers passed 198 checks across four suites. The rigor
+reviewer also exercised 154 synthetic evidence projections within
+8,192 serialized bytes. Neither sitting reported a regression or a
+finding above low. The policy reviewer recorded one low disclosure gap.
+The attachment step omitted the bounded schema summary and number of
+tools outside the eligible listing.
+
+The three entry point tests failed on the missing summary before the
+copy change in `900270acd`. Exercise the common listing with three
+inputs, two required, one excluded tool and a server description that
+must stay off the screen. Check the selection on both 80 × 24 renderers
+and the complete confirmation before attachment. All 145 focused tests,
+28 validation tasks and seven builds passed. The CLI passed 33,657 tests
+and skipped 83. There was no change to authorization or dispatch.
+
+### Ninth guided review at `900270acd`
+
+The new policy sitting passed 245 checks across nine suites. The new
+rigor reviewer passed 198 checks across four suites. Both rechecked the
+previous low on both renderers and three entry points. The remaining
+low concerned returning from details or MCP management. Escape dropped
+the person into Permissions or reset focus to the first row.
+The three new host cases reproduced the wrong destination. At
+`d3fd244e7`, restore the row on a fresh read. Reuse the current parent
+after the full MCP editor and fall back to the default row if the
+registration was removed. The three suites passed 124 tests. All 28
+validation tasks and seven builds passed. The CLI passed 33,660 tests
+and skipped 83.
+
+The originating reviewer repeated the popup traversal and passed all
+three focused cases on the correction. Rounds eight and nine had no
+blocker, high, medium or regression after the last material correction.
+Both tracked lows are resolved. This closes the controlled setup and
+preparation increment. Model exposure, transport admission and the
+integrated journeys remain separate work.
+
+## Network MCP connection and call admission
+
+Bind each reviewed SDK call to the original definition and one request
+lifetime. Compose discovery and per-call checks in the manager and
+transport. Apply the operator claim at native entry to both authenticated
+and unauthenticated sends, including setup traffic. Refuse transports
+without the required hooks. Verify with controlled fixtures, including
+withdrawal during pending work, changed listings, cancellation and
+independent calls on the same connection. Preserve the existing stdio,
+management and authored paths. Keep runtime offers and production
+activation closed until the next integration and qualification steps.
