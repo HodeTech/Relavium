@@ -1257,6 +1257,8 @@ reproducible; snapshots satisfying current authored validation round-trip):
   Calling `http_request` or `web_search` in chat cannot establish a workflow
   grant. Keep only structural Web receipts, with zero input and result byte
   counts. An interactive-only turn emits an explicit empty tool list.
+  A prose turn also emits an empty list if omission would inherit Web tools
+  from the saved agent.
   Preserve the saved agent definition in `workflow.agents`.
   The fixed unresolved `unknown_tool` marker never becomes a grant. No
   `model`/`temperature`/`max_tokens`/`retry`/`output_schema` are emitted — those are authoring concerns the

@@ -57,6 +57,7 @@ function modelStream(name = 'http_request', id = 'a') {
 it.each([
   'before lookup',
   'during final binding check',
+  'during final credential check without a metadata change',
   'after dispatch',
   'after denial and reused ID',
   'after denial and new ID',
@@ -91,6 +92,8 @@ it.each([
     credentialCurrent: () => {
       checks++;
       if (checks === 2 && stage === 'during final binding check') current = false;
+      if (checks === 2 && stage === 'during final credential check without a metadata change')
+        return false;
       return current;
     },
   };

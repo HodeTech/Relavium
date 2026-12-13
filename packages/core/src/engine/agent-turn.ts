@@ -1095,7 +1095,9 @@ function throwMappedChainError(
   // later change tells us nothing about delivery of the earlier attempt.
   const withheld =
     usage.withheldNetwork ??
-    (usage.modelRequestInvoked ? undefined : networkHandoffFailure(params, request));
+    (usage.modelRequestInvoked
+      ? undefined
+      : networkHandoffFailure(params, request, FallbackChain.isLocalBindingRefusal(error)));
   if (withheld !== undefined) throw handoffError(withheld);
   const code = codeForLlmError(error);
   const privateRequest =
@@ -1392,7 +1394,11 @@ function handoffError(message: string): AgentTurnError {
 }
 
 /** Only a request carrying a call or its result needs the live model plan. */
-function networkHandoffFailure(params: AgentTurnParams, request: LlmRequest): string | undefined {
+function networkHandoffFailure(
+  params: AgentTurnParams,
+  request: LlmRequest,
+  localBindingRefused = false,
+): string | undefined {
   if (!params.networkRecipientsCurrent) return undefined;
   const pending = new Set<string>();
   let hasWebCall = false;
@@ -1410,7 +1416,7 @@ function networkHandoffFailure(params: AgentTurnParams, request: LlmRequest): st
         completed = true;
     }
   }
-  if (!hasWebCall || params.networkRecipientsCurrent()) return undefined;
+  if (!hasWebCall || (!localBindingRefused && params.networkRecipientsCurrent())) return undefined;
   return completed
     ? NETWORK_RESULT_WITHHELD
     : 'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.';

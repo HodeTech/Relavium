@@ -245,6 +245,19 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
   });
 
   it.each(['http_request', 'web_search'])(
+    'keeps a prose step from inheriting the saved %s grant',
+    (name) => {
+      const agentSnapshot = { ...AGENT, tools: [name, 'read_file'] };
+      const { workflow } = sessionToWorkflow(session({ agentSnapshot }), [
+        msg(0, 'user', [{ type: 'text', text: 'explain' }]),
+        msg(1, 'assistant', [{ type: 'text', text: 'done' }]),
+      ]);
+      expect(workflow.nodes[1]).toMatchObject({ tools: [] });
+      expect(workflow.agents).toEqual([agentSnapshot]);
+    },
+  );
+
+  it.each(['http_request', 'web_search'])(
     'does not turn a chat %s call into a workflow grant',
     (name) => {
       const def = sessionToWorkflow(session(), [

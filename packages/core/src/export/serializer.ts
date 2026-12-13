@@ -215,6 +215,11 @@ export function sessionToWorkflow(
 ): WorkflowDefinition {
   const ordered = [...messages].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
 
+  const snapshot = record.agentSnapshot;
+  // An omitted node list inherits the saved tools, including on adjacent prose turns.
+  const wouldInheritWeb = snapshot?.tools?.some(
+    (name) => name === 'http_request' || name === 'web_search',
+  );
   const nodes: WorkflowNode[] = [{ id: 'input', type: 'input' }];
   const edges: WorkflowEdge[] = [];
   let previousNodeId = 'input';
@@ -250,7 +255,7 @@ export function sessionToWorkflow(
       agent_ref: record.agentSlug,
       ...(prompt.length > 0 ? { prompt_template: prompt } : {}),
       // An interactive-only call leaves an explicitly empty grant, never an inert tool name.
-      ...(tools.length > 0 || usedSessionOnly ? { tools } : {}),
+      ...(tools.length > 0 || usedSessionOnly || wouldInheritWeb ? { tools } : {}),
     };
     carriedPrefix = [];
     nodes.push(node);
@@ -280,7 +285,6 @@ export function sessionToWorkflow(
     },
   };
 
-  const snapshot = record.agentSnapshot;
   const exportedAgent =
     snapshot?.session_context === undefined
       ? snapshot
