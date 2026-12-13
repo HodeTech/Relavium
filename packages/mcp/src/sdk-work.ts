@@ -274,7 +274,12 @@ export class SdkTransportOwner {
   #networkToolAdmission: McpNetworkToolAdmission | undefined;
 
   installNetworkToolAdmission(assertCurrent: McpNetworkToolAdmission): boolean {
-    if (this.#closed || this.#networkToolAdmission !== undefined) return false;
+    if (
+      this.#closed ||
+      this.#networkToolAdmission !== undefined ||
+      (this.#nativeClose && !this.#nativeClose.guardSend)
+    )
+      return false;
     this.#networkToolAdmission = assertCurrent;
     return true;
   }
@@ -587,6 +592,8 @@ export class SdkTransportOwner {
             send.assertActive();
             this.#assertOpen();
             this.#dispatchGuard(message)?.();
+            send.assertActive();
+            this.#assertOpen();
             return dispatch();
           });
         const admission = this.#stdioToolAdmission;
@@ -664,6 +671,7 @@ export class SdkTransportOwner {
     return (continuation) => {
       if (!request || request.retired || this.#closed) throw new McpLifetimeError('retired');
       assertCurrent(name, args, request.checkRequest, continuation);
+      if (request.retired || this.#closed) throw new McpLifetimeError('retired');
     };
   }
 

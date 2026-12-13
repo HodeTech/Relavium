@@ -200,6 +200,7 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
   });
 
   it('holds native admission across the actual SDK socket constructor and each local frame', async () => {
+    let verifyGuard = true;
     let allowed = false;
     let held = false;
     const sent: string[] = [];
@@ -219,7 +220,7 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
       onclose?: () => void;
       onmessage?: (event: { data: string }) => void;
       constructor() {
-        expect(held).toBe(true);
+        expect(held).toBe(verifyGuard);
         connections++;
         queueMicrotask(() => this.onopen?.());
       }
@@ -227,7 +228,7 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
         queueMicrotask(() => this.onclose?.());
       }
       send(data: string) {
-        expect(held).toBe(true);
+        expect(held).toBe(verifyGuard);
         const { method, id } = envelope.parse(JSON.parse(data));
         sent.push(method);
         if (id === undefined) return;
@@ -270,13 +271,49 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
           { current: () => {}, admit },
         );
       await expect(run()).resolves.toBeDefined();
+      const controller = new AbortController();
+      let reads = 0;
+      await expect(
+        client.capability.callDiscovered?.(
+          tool,
+          { server: 'ws', tool: 'lookup', args: {} },
+          controller.signal,
+          undefined,
+          {
+            current() {
+              if (++reads === 2) controller.abort();
+            },
+            admit,
+          },
+        ),
+      ).rejects.toThrow();
+      expect(admit).toHaveBeenCalledTimes(1);
+      expect(sent.filter((method) => method === 'tools/call')).toHaveLength(1);
       allowed = false;
       await expect(run()).rejects.toThrow();
       expect(connections).toBe(1);
       expect(admit).toHaveBeenCalledTimes(1);
-      expect(sent).toEqual(['initialize', 'notifications/initialized', 'tools/list', 'tools/call']);
+      expect(sent.filter((method) => method !== 'notifications/cancelled')).toEqual([
+        'initialize',
+        'notifications/initialized',
+        'tools/list',
+        'tools/call',
+      ]);
     } finally {
       await client.close();
+    }
+    verifyGuard = false;
+    const bare = () =>
+      openWebSocketConnection('ws', { url: 'ws://localhost/mcp', connectTimeoutMs: 1000 });
+    for (const reviewed of [false, true]) {
+      const unguarded = await startMcpClient([
+        { id: 'ws', open: bare, ...(reviewed ? { reviewedNetwork: true as const } : {}) },
+      ]);
+      try {
+        expect(unguarded.toolDefs).toHaveLength(reviewed ? 0 : 1);
+      } finally {
+        await unguarded.close();
+      }
     }
   });
   it('fails loud with a clear, typed McpError when there is no global WebSocket (Node < 22)', async () => {

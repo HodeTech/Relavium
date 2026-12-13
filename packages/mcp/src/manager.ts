@@ -40,6 +40,8 @@ export interface McpServerConfig {
   readonly authenticated?: true;
   /** Built-in chat requires an individual local decision, even without a credential. */
   readonly reviewedNetwork?: true;
+  /** Retain listing evidence for review without granting either call route. */
+  readonly discoveryOnly?: true;
   /**
    * Open the live connection (production: a stdio/network adapter; tests: a fake).
    *
@@ -142,7 +144,7 @@ async function readToolListing(
   signal?: AbortSignalLike,
 ) {
   const before =
-    server.captureDiscovery === true || exactDiscovery(server)
+    server.captureDiscovery === true || server.discoveryOnly || exactDiscovery(server)
       ? connection.discoveryIdentity?.()
       : undefined;
   if (connection.hasToolsCapability?.() === false) return { server, tools: [], identity: before };
@@ -204,6 +206,7 @@ export async function startMcpClient(
   const toolIdsByServer = new Map<string, readonly string[]>();
   const skipped: ManagerSkippedTool[] = [];
   const discoveries = new Map<string, McpDiscovery>();
+  const listings = new Set(servers.filter((server) => server.discoveryOnly).map(({ id }) => id));
   const restricted = new Set(servers.filter(exactDiscovery).map(({ id }) => id));
   const reviewed = new Set(servers.filter((server) => server.reviewedNetwork).map(({ id }) => id));
   const verified = new Map<string, ReadonlyMap<ToolDef, DiscoveredTool>>();
@@ -339,7 +342,10 @@ export async function startMcpClient(
     const { server, tools, identity } = result.value;
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
     const discovery = completeDiscovery(server.id, tools, identity, shaped);
-    if ((server.captureDiscovery === true || exactDiscovery(server)) && discovery !== undefined)
+    if (
+      (server.captureDiscovery === true || server.discoveryOnly || exactDiscovery(server)) &&
+      discovery !== undefined
+    )
       discoveries.set(server.id, discovery);
     const connection = connections.get(server.id);
     let admitted = shaped.defs;
@@ -374,6 +380,7 @@ export async function startMcpClient(
       if (accepts) verified.set(server.id, shaped.admitted);
       else admitted = [];
     }
+    if (listings.has(server.id)) admitted = [];
     toolDefs.push(...admitted);
     toolIdsByServer.set(
       server.id,
@@ -407,13 +414,13 @@ export async function startMcpClient(
      * platform-free signal to the SDK's `AbortSignal` at the fence.
      */
     call(input, signal, options) {
-      return restricted.has(input.server)
+      return listings.has(input.server) || restricted.has(input.server)
         ? Promise.reject(new McpNoConnectionError(input.server))
         : call(input, signal, options);
     },
     callDiscovered(definition, input, signal, options, review) {
       const { server, tool } = input;
-      if (!!review !== reviewed.has(server))
+      if (listings.has(server) || !!review !== reviewed.has(server))
         return Promise.reject(new McpNoConnectionError(server));
       if (!restricted.has(server)) return call(input, signal, options);
       const snapshot = readDiscovery(server);
@@ -430,10 +437,20 @@ export async function startMcpClient(
         if (signal?.aborted || expected !== canonicalJson(input.args))
           throw new McpNoConnectionError(server);
         const { current, admit } = review;
+        const assertLive = () => {
+          if (signal?.aborted || snapshot !== readDiscovery(server))
+            throw new McpNoConnectionError(server);
+        };
         current();
+        assertLive();
         let sent = false;
         return call({ server, tool, args }, signal, {
-          ...options,
+          // Keep the trusted parent's own receiver and getter semantics when
+          // McpWorkScope transfers the request before SDK entry.
+          retainWork<T>(factory: () => Promise<T>): Promise<T> {
+            const retain = options?.retainWork?.bind(options);
+            return retain ? retain(factory) : factory();
+          },
           checkRequest(name, actual, continuation) {
             if (
               signal?.aborted ||
@@ -444,8 +461,10 @@ export async function startMcpClient(
             )
               throw new McpNoConnectionError(server);
             current();
+            assertLive();
             if (!continuation) {
               admit();
+              assertLive();
               sent = true;
             }
           },
@@ -498,7 +517,7 @@ export async function startMcpClient(
       const attempted = attemptedRefresh.get(serverId);
       if (
         server === undefined ||
-        (server.captureDiscovery !== true && !exactDiscovery(server)) ||
+        (server.captureDiscovery !== true && !server.discoveryOnly && !exactDiscovery(server)) ||
         connection === undefined ||
         revision === undefined ||
         closing !== undefined ||

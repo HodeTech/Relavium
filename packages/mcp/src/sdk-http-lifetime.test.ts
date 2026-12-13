@@ -150,8 +150,24 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         await expect(
           call({ ...def }, input('copy'), undefined, undefined, review('copy')),
         ).rejects.toThrow();
-        const first = call(def, input('first'), undefined, undefined, review('first'));
+        class Parent {
+          entered = 0;
+          constructor(readonly deny: boolean) {}
+          retainWork<T>(factory: () => Promise<T>) {
+            this.entered++;
+            if (this.deny) throw new Error('declined work');
+            return factory();
+          }
+        }
+        const denied = new Parent(true);
+        await expect(
+          call(def, input('not admitted'), undefined, denied, review('denied')),
+        ).rejects.toThrow('declined work');
+        expect(denied.entered).toBe(1);
+        const owner = new Parent(false);
+        const first = call(def, input('first'), undefined, owner, review('first'));
         await waiting.promise;
+        expect(owner.entered).toBe(1);
         await expect(
           call(def, input('second'), undefined, undefined, review('second')),
         ).resolves.toBeDefined();
