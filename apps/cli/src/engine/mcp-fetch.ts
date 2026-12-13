@@ -165,6 +165,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
         assertActive(signal);
         if (admission) {
           admission.assertCurrent();
+          assertActive(signal);
           const target = new URL(url);
           const endpoint = new URL(admission.endpoint);
           const continuation =
@@ -178,7 +179,11 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
         }
         let responseCheck: McpResponseCredentialCheck | undefined;
         const deps: EgressDeps = {
-          resolveHost: (hostname) => native.resolveHost(hostname),
+          resolveHost(hostname) {
+            // The native resolver cannot be interrupted once started.
+            assertActive(signal);
+            return native.resolveHost(hostname);
+          },
           openConnection(request, requestSignal, work) {
             const checkDispatch = () => {
               assertActive(requestSignal);

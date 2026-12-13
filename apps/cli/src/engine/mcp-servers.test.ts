@@ -60,6 +60,72 @@ const PASS_CONSENT = (): Promise<ReadonlyMap<string, ResolvedStdioSpawn>> =>
 
 describe('resolveServerConfigs', () => {
   it.each(['http', 'sse'] as const)(
+    'does not resolve %s when the session check cancels setup before DNS',
+    async (transport) => {
+      const endpoint = 'https://lookup.example/mcp';
+      const registration = { name: 'lookup', transport, url: endpoint };
+      const ref = resolveMcpServerRef({ ref: 'lookup' }, [registration]);
+      if (!ref.id) throw new Error('missing server');
+      const stop = new AbortController();
+      const operations: string[] = [];
+      let checks = 0;
+      const [config] = resolveServerConfigs(
+        [ref],
+        '/unused',
+        undefined,
+        {
+          makeFetch: (options) =>
+            createMcpFetch({
+              ...options,
+              deps: {
+                resolveHost() {
+                  operations.push('resolve');
+                  return Promise.resolve(['93.184.216.34']);
+                },
+                openConnection() {
+                  operations.push('connect');
+                  return Promise.reject(new Error('offline'));
+                },
+              },
+            }),
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          home: '/unused',
+          server: ref.id,
+          registrationName: registration.name,
+          endpoint,
+          transport,
+          allowLocal: false,
+          purpose: 'session',
+          assertCurrent() {
+            if (++checks === 2) stop.abort();
+          },
+        },
+      );
+      if (!config) throw new Error('no config');
+      const work: Promise<unknown>[] = [];
+      const opening = config.open(stop.signal, {
+        retainWork(factory) {
+          const raw = factory();
+          work.push(raw);
+          return raw;
+        },
+      });
+      await expect(opening).rejects.toMatchObject({
+        name: 'McpAbortedError',
+        phase: 'connect',
+      });
+      expect(work.length).toBeGreaterThan(0);
+      await Promise.all(work);
+      expect(stop.signal.aborted).toBe(true);
+      expect(operations).toEqual([]);
+    },
+  );
+  it.each(['http', 'sse'] as const)(
     'cancels %s setup inside the final admission check before native entry',
     async (transport) => {
       const endpoint = 'https://lookup.example/mcp';
