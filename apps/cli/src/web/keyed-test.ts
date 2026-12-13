@@ -28,6 +28,12 @@ const attempt = permissionSubject(
       // outside the bounded set that can still settle individually.
       unresolved: z.boolean().optional(),
       previous: z.array(z.string().uuid()).max(maxOpen).optional(),
+      // Each completion appends one revision. Keep the latest late receipt
+      // alongside the current operation, linked to its own preparation.
+      late: z
+        .object({ id: z.string().uuid(), sent: z.boolean(), state: z.enum(searchOutcomes) })
+        .strict()
+        .optional(),
       outcome: z.discriminatedUnion('phase', [
         z.object({ phase: z.literal('prepared') }).strict(),
         z
@@ -43,7 +49,7 @@ const uncertain = 'Previous test may have used credits. Check the account before
 
 /** A fresh confirmation can supersede a prepared attempt. It cannot
  * dispatch it again. The old row survives in the append-only journal. */
-export function searchTestStatus(home: string, binding?: KeyedSearchBinding) {
+export function searchTestStatus(home: string, binding?: Pick<KeyedSearchBinding, 'version'>) {
   const row = readPermission(home, attempt);
   const prior = row.value;
   const same = !!prior && prior.binding === binding?.version;
@@ -62,12 +68,23 @@ export function searchTestStatus(home: string, binding?: KeyedSearchBinding) {
         ? searchSummary(last)
         : uncertain
       : undefined;
+  const late = prior?.late;
+  const summary =
+    [
+      latest,
+      late
+        ? late.sent
+          ? 'Earlier test · Search sent. May use credits.'
+          : 'Earlier test · Search not sent.'
+        : undefined,
+      earlier ? 'Earlier test still unconfirmed. Check account credits.' : undefined,
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
   return {
     version: row.version,
     checked: same ? (prior?.checked ?? undefined) : undefined,
-    summary: earlier
-      ? [latest, 'Earlier test still unconfirmed. Check account credits.'].filter(Boolean).join(' ')
-      : latest,
+    summary,
     pending,
     outstanding: [
       ...(prior?.previous ?? []),
@@ -83,6 +100,7 @@ export function prepareSearchTest(
   binding: KeyedSearchBinding,
   expected: string,
   assertCurrent: () => void,
+  work?: import('@relavium/db').EgressWorkOptions,
 ) {
   const query = prepareKeyedQuery({ query: ACCOUNT_TEST_PHRASE, maxResults: 1 });
   if (!query || !binding.current()) return permissionConflict();
@@ -133,6 +151,7 @@ export function prepareSearchTest(
       binding,
       query,
       signal,
+      work,
       current,
       admit: current,
       identify: () => 'test',
@@ -153,6 +172,7 @@ export function prepareSearchTest(
           {
             ...head,
             previous: head.previous.filter((id) => id !== prepared.id),
+            late: { id: prepared.id, sent: reply.sent, state: reply.state },
             unresolved: head.unresolved === true || unknown,
           },
           verify,

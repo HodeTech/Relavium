@@ -112,6 +112,7 @@ export function readKeyedSetup(
   choice: ReturnType<typeof projectSearch> | undefined,
   scopeLines: string[],
   assertProject: () => void,
+  work?: import('@relavium/db').EgressWorkOptions,
 ): KeyedSetup | undefined {
   const profile = access?.profiles.keyed ?? {
     egress: undefined,
@@ -122,7 +123,7 @@ export function readKeyedSetup(
   const actions: Action[] = [];
   try {
     const account = searchAccount(home, profile);
-    if (!access?.profiles.keyed && account.state === 'empty') return undefined;
+
     const eligible = () => {
       try {
         return !!profile.egress && profile.current() && access?.tty.isTTY === true;
@@ -189,7 +190,11 @@ export function readKeyedSetup(
       ? keyedBinding(home, profile, staged ? 'existing' : 'setup')
       : undefined;
     const previous = staged && !!source;
-    const test = searchTestStatus(home, source);
+    const test = searchTestStatus(
+      home,
+      account.savedVersion ? { version: account.savedVersion } : undefined,
+    );
+    if (!access?.profiles.keyed && account.state === 'empty' && !test.pending) return undefined;
     const checked =
       test.checked !== undefined
         ? 'Checked · ' + new Date(test.checked).toISOString()
@@ -253,7 +258,9 @@ export function readKeyedSetup(
     const status = previous
       ? 'Previous key active · Finish or discard change'
       : !eligible()
-        ? 'Unavailable · Local key management only'
+        ? test.pending
+          ? 'Test may have used credits · Check status'
+          : 'Unavailable · Local key management only'
         : !source
           ? state
           : !recipients
@@ -283,7 +290,7 @@ export function readKeyedSetup(
           ...(test.summary ? [test.summary] : []),
         ],
         run: (_origin, signal) =>
-          prepareSearchTest(home, profile, source, test.version, assertOpen)(signal),
+          prepareSearchTest(home, profile, source, test.version, assertOpen, work)(signal),
       });
       if (choice && recipients && !selected) {
         const edit = prepareSearchChoice(context, choice.version, { source, recipients });

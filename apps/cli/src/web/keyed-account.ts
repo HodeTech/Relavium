@@ -179,6 +179,8 @@ export function searchAccount(home: string, profile: KeyedProfile) {
   return Object.freeze({
     state,
     affected: affected.count,
+    // Observation only. No dispatch capability or keychain read.
+    savedVersion: usable(observed.value) ? version(observed.value) : undefined,
     version: mcpDigest([observed.version, affected.proof]),
     allowed: Object.freeze(allowed),
     change(action: AccountChange, assertCurrent: () => void, input?: string) {

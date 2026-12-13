@@ -185,7 +185,15 @@ export function readGuidedSetup(
           off.publish(assertProject);
         },
       };
-  const keyed = readKeyedSetup(context, access, prompts, choice, scopeLines, assertProject);
+  const keyed = readKeyedSetup(
+    context,
+    access,
+    prompts,
+    choice,
+    scopeLines,
+    assertProject,
+    owner.work,
+  );
   const base = {
     ...(keyed ? { keyed } : {}),
     project,

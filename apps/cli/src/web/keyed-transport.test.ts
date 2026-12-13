@@ -230,6 +230,96 @@ describe.skipIf(process.platform === 'win32')(
       searchAccount(home, profile).change('save', accept, 'new-example');
       expect(searchTestStatus(home, active()).checked).toBeUndefined();
     });
+    async function settings(work?: import('@relavium/db').EgressWorkOptions, offline = false) {
+      const { readGuidedSetup } = await import('./guided-setup.js');
+      return readGuidedSetup(
+        { home, cwd: home },
+        { assertAdmitting: accept, ...(work ? { work } : {}) },
+        offline
+          ? undefined
+          : {
+              tty: { isTTY: true },
+              profiles: { keyed: profile, current: () => true, enabled: () => false },
+              recipients: () => undefined,
+            },
+      ).keyed;
+    }
+    it('keeps a dated observation and unresolved charge visible without a profile or key', async () => {
+      egress.openConnection.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+      await test()(new AbortController().signal);
+      const local = await settings(undefined, true);
+      expect(local?.lines.join(' ')).toContain('Checked');
+      expect(local?.lines.join(' ')).not.toContain('not checked');
+      expect(local?.actions.map((a) => a.id)).toEqual(['remove']);
+      egress.openConnection.mockRejectedValueOnce(new Error('sent with no response'));
+      await test()(new AbortController().signal);
+      searchAccount(home, profile).change('remove', accept);
+      const after = await settings(undefined, true);
+      expect(after?.lines.join(' ')).toContain('may have used credits');
+      expect(after?.actions).toEqual([]);
+      expect(egress.openConnection).toHaveBeenCalledTimes(2);
+    });
+    it.each(['lookup', 'close'])(
+      'retains account-test %s until the raw work finishes',
+      async (phase) => {
+        const { EgressWorkScope } = await import('../engine/egress-work.js');
+        const scope = new EgressWorkScope();
+        let release: () => void = () => {};
+        const tail = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const account = await settings(scope);
+        const action = account?.actions.find((item) => item.id === 'test');
+        if (!action) throw new Error('No account test.');
+        const stop = new AbortController();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+        if (phase === 'lookup')
+          egress.resolveHost.mockImplementationOnce(async () => {
+            await tail;
+            return ['93.184.216.34'];
+          });
+        else
+          egress.openConnection.mockImplementationOnce((_hop, _signal, work) => {
+            void work?.retainWork?.(() => tail);
+            return Promise.resolve(reply(200, '{"results":[]}'));
+          });
+        try {
+          const run = action.run('home', stop.signal);
+          await vi.advanceTimersByTimeAsync(15001);
+          const summary = await run;
+          if (phase === 'lookup') expect(summary).toContain('Search not sent');
+          else expect(summary).toContain('no matches');
+          scope.seal();
+          expect(scope.isComplete).toBe(false);
+        } finally {
+          release();
+          scope.seal();
+          await scope.done;
+        }
+        expect(scope.isComplete).toBe(true);
+        expect(egress.openConnection).toHaveBeenCalledTimes(phase === 'close' ? 1 : 0);
+      },
+    );
+    it('records a superseded test stopped before send separately from a newer paid attempt', async () => {
+      const signal = new AbortController().signal;
+      let lookup: (hosts: readonly string[]) => void = () => {};
+      egress.resolveHost.mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            lookup = done;
+          }),
+      );
+      egress.openConnection.mockResolvedValueOnce(reply(402, ''));
+      const first = test()(signal);
+      await vi.waitFor(() => expect(egress.resolveHost).toHaveBeenCalledOnce());
+      await test()(signal);
+      lookup(['93.184.216.34']);
+      expect(await first).toBeUndefined();
+      const status = searchTestStatus(home, active());
+      expect(status.summary).toContain('credits unavailable');
+      expect(status.summary).toContain('Earlier test · Search not sent');
+      expect(egress.openConnection).toHaveBeenCalledOnce();
+    });
     it('can settle an older attempt during DNS without disarming the current test', async () => {
       const signal = new AbortController().signal;
       let respond: (value: HopResponse) => void = () => {
@@ -290,6 +380,7 @@ describe.skipIf(process.platform === 'win32')(
       expect(searchTestStatus(home, active()).summary).toContain('credits unavailable');
       expect(mock).toHaveBeenCalledTimes(2);
       expect(searchTestStatus(home, active()).pending).toBe(false);
+      expect(searchTestStatus(home, active()).summary).toContain('Earlier test · Search sent');
       expect(searchTestStatus(home, active()).checked).toBeUndefined();
     });
   },
