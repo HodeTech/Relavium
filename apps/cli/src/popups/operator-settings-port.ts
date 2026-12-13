@@ -24,6 +24,9 @@ import type { McpAttachmentScope } from '../mcp/attachment-target.js';
 import type { PopupOrigin } from './frame-model.js';
 import type { GlobalOptions } from '../process/options.js';
 import {
+  ConfigRevisionChangedError,
+  prepareChatHttpDomains,
+  withMcpOperatorClaim,
   prepareOperatorSetting,
   preparePreferenceRestore,
   type PreparedOperatorSetting,
@@ -39,7 +42,21 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
   changed(): void;
 }
 
+export interface WebPermissionsPort {
+  readonly explicit: boolean;
+  ready(): Promise<void>;
+  refresh(): { readonly saved: readonly string[]; readonly effective: readonly string[] };
+  prepare(
+    action: 'add' | 'remove',
+    domains: readonly string[],
+  ): {
+    readonly rewrite: boolean;
+    publish(): 'confirmed' | 'unconfirmed';
+  };
+}
+
 export interface OperatorSettingsPort {
+  readonly web?: WebPermissionsPort;
   readonly cwd: string;
   readonly target: string;
   readonly home: string;
@@ -129,6 +146,50 @@ export function createOperatorSettingsPort(
     load: () => runtime.read(cwd),
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
+    web: {
+      explicit,
+      async ready() {
+        const { preparePermissionState } =
+          await import('../engine/tool-host/fs-native-metadata.js');
+        await preparePermissionState();
+      },
+      refresh() {
+        assertAdmitting();
+        const { loaded, http } = runtime.refreshHttp(cwd);
+        return {
+          saved: loaded.globalConfig?.chat_http?.allowed_domains ?? [],
+          effective: http.domains(),
+        };
+      },
+      prepare(action, domains) {
+        assertAdmitting();
+        const selected = [...domains];
+        const observed = runtime.refreshHttp(cwd);
+        const edit = prepareChatHttpDomains(action, selected, writeOptions());
+        return {
+          rewrite: edit.rewriteNeeded,
+          publish() {
+            const check = () => {
+              assertAdmitting();
+              if (!observed.current()) throw new ConfigRevisionChangedError(runtime.configPath);
+            };
+            check();
+            return withMcpOperatorClaim(
+              runtime.homeDir,
+              (verify) => {
+                const result = edit.publish(() => {
+                  check();
+                  verify();
+                });
+                if (action === 'remove') runtime.withdrawHttp(selected);
+                return result.durability;
+              },
+              true,
+            );
+          },
+        };
+      },
+    },
     assertAdmitting,
     mcp: async (signal, page) => {
       const [{ readMcpManagementView }, { preparePermissionState }] = await Promise.all([

@@ -23,6 +23,7 @@ import {
   CHAT_LIMIT_KEYS,
   isChatLimitInBounds,
   mcpServerNamespace,
+  normalizeChatHttpDomain,
   type ChatMode,
   type GlobalConfig,
   type LlmProviderId,
@@ -460,6 +461,48 @@ export interface OperatorSettingWriteOptions {
   readonly home?: string;
   readonly configPath?: string;
   readonly observer?: ConfigReadObserver;
+}
+
+/** One reviewed set, under the same revision and publication checks as Settings. */
+export function prepareChatHttpDomains(
+  action: 'add' | 'remove',
+  input: readonly string[],
+  options: OperatorSettingWriteOptions,
+): PreparedConfigWrite {
+  const domains = new Set<string>();
+  if (input.length === 0 || input.length > 128)
+    throw new CliError('invalid_invocation', 'Choose between 1 and 128 domains.');
+  for (const value of input) {
+    const host = normalizeChatHttpDomain(value);
+    if (host === null || domains.has(host))
+      throw new CliError('invalid_invocation', 'Choose distinct exact DNS names.');
+    domains.add(host);
+  }
+  return prepareWrite(
+    (existing) => {
+      const next = new Set(existing.chat_http?.allowed_domains);
+      for (const domain of domains) {
+        if (action === 'add') {
+          if (next.has(domain))
+            throw new CliError('invalid_invocation', 'Already allowed. Review the saved domains.');
+          next.add(domain);
+        } else if (!next.delete(domain))
+          throw new ConfigRevisionChangedError(
+            options.configPath ?? globalConfigPath(options.home ?? homedir()),
+          );
+      }
+      if (next.size > 128)
+        throw new CliError(
+          'invalid_invocation',
+          'The global limit is 128 domains. Remove one before adding another.',
+        );
+      return { ...existing, chat_http: { allowed_domains: [...next] } };
+    },
+    options.home ?? homedir(),
+    options.configPath,
+    options.observer,
+    (existing, candidate) => validateSettingContext(options, existing, candidate, []),
+  );
 }
 
 export interface PreparedOperatorSetting extends PreparedConfigWrite {

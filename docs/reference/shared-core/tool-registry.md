@@ -614,7 +614,7 @@ tool to the catalog never widens what a given node may call. An MCP or media too
 
 ## Proposed Wave 3 HTTP authority and secret provenance
 
-**HTTP authority — G30 row 13a on development, 2026-12-13.**
+**HTTP authority — G30 rows 13a through 13c on development, 2026-12-13.**
 [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
 defines the [staged chat integration](../../roadmap/phases/mvp-7/implementation-log.md).
 The target and callback contract is implemented. Activation remains separate.

@@ -1034,6 +1034,28 @@ A "stop" is an **answer**, not an abort: the turn ends the same way whichever ke
 
 Three things a "continue" does not do. It does not reset `max_tool_corrections`, and a checkpoint can fall on a round the model got wrong (an unknown tool, invalid arguments, a repeat of a declined call): a continue then spends at most one more correction round, and the correction budget still ends a failing streak. It does not buy money: a configured cost cap still governs every provider call, so a turn that continues into the cap ends with `budget_exceeded`, not a checkpoint stop. And it does not apply where nobody can answer, where an enabled hard cap holds the round the model asked for rather than running it.
 
+### Global HTTP allowance
+
+Open `/permissions` and press `w` in Home or either chat. On a terminal
+`relavium permissions` opens the same Home popup. Web access reads the
+selected global file locally. The Web tools remain disabled in production
+during [qualification](../../roadmap/phases/mvp-7/qualification.md).
+
+- Press `a` for one exact public DNS name or `l` to take only the host
+  from an HTTPS link. Entry is masked. The review shows the full ASCII
+  domain. Check that exact name before saving. Subdomains are separate.
+  The allowance covers all HTTPS ports across projects using this file.
+- Read the full review, then press Enter and Ctrl+Y. Esc goes back.
+  Saving rewrites existing TOML and loses comments and ordering.
+  If another editor changed the file, review the latest contents again.
+  Edit a linked config manually or replace the link with a regular file.
+- **In scope** means inside this invocation's global ceiling. Each tool
+  still needs its own grant. **Next launch** means the new name cannot
+  be used here. Copy any unsent draft before restarting.
+- Select a domain and press `d` to review removal. Press `r` to refresh.
+  A removal takes effect even if a replacement session fails. Other
+  processes see it at refresh or rebuild. An admitted request can finish.
+
 ### Authored HTTP review
 
 **Development status, 2026-12-13.** The [G30 implementation](../../roadmap/phases/mvp-7/implementation-log.md)
@@ -1045,7 +1067,7 @@ An authored `http_request` requires an explicit tool declaration, the
 and compatible model recipients. Check the live ceiling on each offer and
 again after approval and effect preparation. This profile requires an
 official endpoint for every model in the plan. Auto and Plan omit the tool.
-Changing a global entry takes effect on a rebuild. Additions require a new
+Changing a global entry takes effect on refresh or rebuild. Additions require a new
 invocation. A failed global read suspends HTTP until a successful refresh.
 
 In Ask and Accept Edits, read the method, effective HTTPS URL and port,

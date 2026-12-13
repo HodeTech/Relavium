@@ -738,6 +738,11 @@ The accessibility reading is [accessibility.md](accessibility.md).
 
 ### `/permissions`: kinds, tools and decisions
 
+The [Web access child](chat-session.md#global-http-allowance) manages
+the operator's HTTP allowance separately from command approvals. Press
+`w` for Web access and `m` for MCP permissions. The command rows and
+the shell's `list` and `revoke` operations retain their own scope.
+
 The popup ([the section above](#in-the-chat-permissions-a-popup)) keeps *This project · remembered* and the exact-argv session rows.
 In chat it also shows kind and tool grants. Press `[r]` on the list to open the read-only recent-decisions report. Scroll through
 the 20 latest decisions with the report's navigation keys, and press `Esc` to return to the grants.

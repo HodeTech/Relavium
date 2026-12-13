@@ -663,10 +663,10 @@ deletes it for compatibility.
 
 ## Proposed Wave 3 chat policy and preferences
 
-**G30 rows 13a and 13b on development — 2026-12-13.** [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
+**G30 rows 13a through 13c on development — 2026-12-13.** [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
 defines the invocation rules below. The global field is parsed and validated.
-Standalone chat validates the pinned file and shares one live policy
-on fresh start, resume, clear and model changes. One-shot agent runs
+Home and standalone chat each validate the pinned file and share one live
+policy across fresh start, resume, clear and model changes. One-shot agent runs
 verify the file and receive no Web authority. The controlled transport
 checks do not enable production HTTP. The remaining integration is tracked
 in the [MVP-7 record](../../roadmap/phases/mvp-7/implementation-log.md).
@@ -727,6 +727,15 @@ Use latest-only build generations for host and selected model publication; stale
 completion disposes its host and cannot restore policy/selection. This contract
 works with Home's existing build-first lifecycle rather than pretending it stops
 its old host before build.
+
+Opening [Web access](../cli/chat-session.md#global-http-allowance) explicitly
+refreshes the same authority. The domain editor uses the selected operator
+file and the preference writer's target, schema and revision checks. Serialize
+the final edit under the operator claim shared with MCP. A confirmed removal
+narrows this invocation immediately, including when the directory sync cannot
+be confirmed. Reread after a conflict. A missing file after a previously
+successful read suspends access, so restoring the file needs a fresh review.
+Never save a pasted URL, request or project choice in this table.
 
 This permits only built-in `http_request` to exact allowed hostnames at existing
 HTTPS ports; it does not enable the tool grant, a missing confirmer, search, MCP,

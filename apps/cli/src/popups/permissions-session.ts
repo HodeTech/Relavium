@@ -16,9 +16,9 @@
  * session approval's exact argv, the verify kind, a tool's id), reads the lists again, goes back to them and announces the result on the HOST's
  * channel (`SettingsPort.announce`), which outlives the popup. Nothing is written into the transcript or a Home notice.
  *
- * **Narrowing only.** A withdrawal removes a session approval, the verify kind or a tool approval; it can make the chat ask more, never less.
+ * **Session approvals.** A withdrawal removes a session approval, the verify kind or a tool approval; it can make the chat ask more, never less.
  * It writes nothing to disk: the cache is in memory. A port that threw says its code only on the host channel. The bare Home has no session,
- * so its popup is a read-only report with no row to withdraw.
+ * so its local command report has no row to withdraw. Web and MCP editors are separate child steps.
  */
 
 import type {
@@ -42,6 +42,7 @@ import {
   withdrawnAnnouncement,
   withdrawRefusedText,
 } from './permissions-popup.js';
+import { openWebAccess } from './web-access-session.js';
 import { openMcpManagement } from './mcp-management-session.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { faultCode, startPopupWork } from './popup-work.js';
@@ -64,7 +65,11 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
   let armed: PermissionEntry | undefined;
   /** The bare Home has no chat: a `project` port draws the Home's read-only report (the repository's allowlist), which has no row and no key. */
   const forHome = permissions.port.surface === 'project';
-  const mcp = port.operator?.mcp === undefined ? [] : [{ key: 'm', verb: 'MCP permissions' }];
+  const web = port.operator?.web;
+  const network = [
+    ...(web === undefined ? [] : [{ key: 'w', verb: 'Web access' }]),
+    ...(port.operator?.mcp === undefined ? [] : [{ key: 'm', verb: 'MCP permissions' }]),
+  ];
 
   /** The lists read now, or `undefined` when the port threw (a defect: nothing it could not read is shown). */
   const read = (): PermissionsSnapshot | undefined => {
@@ -84,7 +89,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
         result === undefined
           ? PERMISSIONS_UNREADABLE_CONTENT
           : PERMISSIONS_UNREADABLE_AGAIN_CONTENT,
-        mcp,
+        network,
       );
       return;
     }
@@ -101,14 +106,18 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
             permissions.confinement?.peek(),
             permissions.autoAccepted?.(),
           ),
-      [...(forHome ? [] : permissionsControls(snapshot)), ...mcp],
+      [...(forHome ? [] : permissionsControls(snapshot)), ...network],
     );
   };
 
   const handlers: PopupHandlers = {
     control: (context, key, row) => {
       if (context.stepIndex() !== PERMISSIONS_STEP.list) return;
-      if (key === 'm' && mcp.length > 0) {
+      if (key === 'w' && web !== undefined) {
+        openWebAccess(context, origin, web, port.workOwner);
+        return;
+      }
+      if (key === 'm' && port.operator?.mcp !== undefined) {
         openMcpManagement(request, context);
         return;
       }
