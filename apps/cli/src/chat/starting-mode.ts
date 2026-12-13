@@ -67,6 +67,8 @@ export interface StartingModeRuntime {
   /** The current and initial lookup starts can discover different repository layers. */
   configWriteDirectories(cwd: string): readonly string[];
   read(cwd: string): LoadedConfig;
+  refreshHttp(cwd: string): ChatBuild;
+  withdrawHttp(domains: readonly string[]): void;
   forBuild(cwd: string): ChatBuild & {
     readonly startingMode: ChatModeSelection;
     readonly preference: StartingModePreference;
@@ -135,6 +137,17 @@ export function createStartingModeRuntime(
       home: initial.homeDir,
       configPath: initial.globalConfigPath,
     });
+  const refreshHttp = (cwd: string): ChatBuild => {
+    try {
+      const build = http.begin(cwd);
+      authority.observe(startingModePreference(build.loaded));
+      authority.acceptance.observe(build.loaded.globalConfig?.preferences?.auto_risks_accepted);
+      return build;
+    } catch (error) {
+      authority.revoke();
+      throw error;
+    }
+  };
   const writeDirectories = (cwd: string): readonly string[] =>
     initial.cwd === undefined || initial.cwd === cwd ? [cwd] : [cwd, initial.cwd];
   const select = (loaded: LoadedConfig) => {
@@ -160,14 +173,13 @@ export function createStartingModeRuntime(
     configPath: initial.globalConfigPath,
     configWriteDirectories: writeDirectories,
     read,
+    refreshHttp,
+    withdrawHttp: (domains: readonly string[]) => http.withdraw(domains),
     resolve: (cwd: string) => select(read(cwd)),
     forBuild(cwd: string) {
       try {
-        const build = http.begin(cwd);
-        const loaded = build.loaded;
-        authority.observe(startingModePreference(loaded));
-        authority.acceptance.observe(loaded.globalConfig?.preferences?.auto_risks_accepted);
-        const selected = select(loaded);
+        const build = refreshHttp(cwd);
+        const selected = select(build.loaded);
         return Object.freeze({
           ...build,
           ...selected,

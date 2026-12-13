@@ -318,7 +318,7 @@ function knownGlobalField(path: ZodIssue['path']): boolean {
 }
 
 // Never retain the original path or cause.
-function chatConfigFailure(error: ConfigError): ConfigError {
+function chatConfigFailure(error: ConfigError, canonical: boolean): ConfigError {
   let reason: string | undefined;
   if (error instanceof ConfigFileCondition) {
     reason = `file ${error.reason}`;
@@ -329,6 +329,14 @@ function chatConfigFailure(error: ConfigError): ConfigError {
     reason ??= 'check the setting names and values';
   } else {
     const position = tomlPosition(error.cause);
+    // RUNCORE-3 identifies the standard file by a fixed label, even if the
+    // operator selected it explicitly. Never substitute an authored path.
+    if (position && canonical)
+      return new ConfigError(
+        '',
+        `${join(globalConfigDir('~'), 'config.toml')}: is not valid TOML${position}. Chat HTTP access is suspended.`,
+        { pathFree: true },
+      );
     if (position) reason = `invalid TOML${position}`;
   }
   return reason === undefined
@@ -340,7 +348,12 @@ function chatConfigFailure(error: ConfigError): ConfigError {
       );
 }
 
-function readChatGlobal(file: string, heal: boolean, observer: ChatGlobalObserver | 'initial') {
+function readChatGlobal(
+  file: string,
+  heal: boolean,
+  observer: ChatGlobalObserver | 'initial',
+  canonical: boolean,
+) {
   try {
     const revision = readConfigRevision(file, heal);
     let global: GlobalConfig | undefined;
@@ -365,7 +378,7 @@ function readChatGlobal(file: string, heal: boolean, observer: ChatGlobalObserve
   } catch (error) {
     if (observer !== 'initial') observer.suspend();
     if (error instanceof OperatorConfigError) throw error;
-    if (error instanceof ConfigError) throw chatConfigFailure(error);
+    if (error instanceof ConfigError) throw chatConfigFailure(error, canonical);
     if (errnoCode(error) !== undefined) throw unreadableChatPolicy();
     throw error;
   }
@@ -376,7 +389,8 @@ function resolveLayers(
   chat?: ChatGlobalObserver | 'initial',
 ): LoadedConfig {
   const home = resolveHomeDir(options);
-  const globalFile = resolve(options.configPath ?? join(globalConfigDir(home), 'config.toml'));
+  const standard = resolve(globalConfigDir(home), 'config.toml');
+  const globalFile = resolve(options.configPath ?? standard);
   // #33's `0600` self-heal applies to the CANONICAL global config and nothing else (#W15-13). It used to run
   // on every layer, including `workspace.toml` / `project.toml` — which `config-spec.md` describes as
   // committed and shared, so merely READING a project's config rewrote a file's mode in the user's repo and
@@ -388,7 +402,7 @@ function resolveLayers(
       ? loadConfigFile<GlobalConfig>(globalFile, GlobalConfigSchema, {
           selfHealMode: options.configPath === undefined,
         })
-      : readChatGlobal(globalFile, options.configPath === undefined, chat);
+      : readChatGlobal(globalFile, options.configPath === undefined, chat, globalFile === standard);
 
   const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home);
 

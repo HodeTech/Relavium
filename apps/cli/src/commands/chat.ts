@@ -1236,7 +1236,10 @@ async function chatCommandBody(
         deps.global.cwd,
       );
       loadedConfig = readProjectModelDefault(
-        applyStandaloneDefault(startingModes.read(deps.global.cwd), setup.ephemeralDefault),
+        applyStandaloneDefault(
+          startingModes.forBuild(deps.global.cwd).loaded,
+          setup.ephemeralDefault,
+        ),
       );
       config = loadedConfig.config;
     }
@@ -1881,7 +1884,7 @@ async function chatResumeCommandBody(
         );
         assertResumeAdmitting();
         // Resume keeps the saved agent/model. Only current runtime settings are reloaded.
-        loadedConfig = startingModes.read(originalCwd);
+        loadedConfig = startingModes.forBuild(originalCwd).loaded;
         ({ config, projectConfigDir } = loadedConfig);
         fsPolicy = admitChatFsPolicy(grants, originalCwd, loadedConfig.config.chat.extraRoots);
         // Interactive resume retains its existing missing-key host: setup can

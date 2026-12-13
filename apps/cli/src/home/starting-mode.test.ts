@@ -24,7 +24,7 @@ import {
 } from '../chat/session-host.js';
 import { assertStartingModeDispatch } from '../chat/starting-mode.js';
 import * as osKeychain from '../secrets/os-keychain.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
 import { CliError } from '../process/errors.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { acknowledgeWrite } from '../process/io.js';
@@ -57,6 +57,8 @@ interface BuildRecord {
 /** Real Home, controller, builders, SQLite, notice store and Ink on owned handle-free streams. */
 async function fixture(
   options: {
+    readonly web?: { readonly url: string; readonly sends: unknown[]; readonly offered: boolean[] };
+    readonly domains?: readonly string[];
     readonly mode?: ChatMode;
     readonly hintShown?: boolean;
     readonly inline?: boolean;
@@ -82,6 +84,11 @@ async function fixture(
       `[preferences]\nauto_risks_accepted=1\ndefault_mode="${mode}"\n${hintShown ? 'default_mode_hint_shown=true\n' : ''}`,
     );
   writeMode(options.mode ?? 'ask', options.hintShown ?? true);
+  const writeDomains = (...domains: string[]) => {
+    writeMode('ask');
+    appendFileSync(configPath, '\n[chat_http]\nallowed_domains=' + JSON.stringify(domains));
+  };
+  if (options.domains !== undefined) writeDomains(...options.domains);
   const hintRecorded = () =>
     /default_mode_hint_shown\s*=\s*true/.test(readFileSync(configPath, 'utf8'));
   const client = createClient(':memory:');
@@ -179,6 +186,7 @@ async function fixture(
     const spy = vi.spyOn(built.session, 'setTurnPolicy');
     return { built, policy: () => spy.mock.calls.at(-1)?.[0] };
   };
+  const web = options.web;
   const deps: HomeDeps = {
     ...(ownership === undefined ? {} : { invocation: ownership.invocation }),
     homeDir: home,
@@ -209,9 +217,38 @@ async function fixture(
       noAltScreen: options.inline ?? false,
     },
     keychain: { get: () => null, set: () => undefined, delete: () => false },
-    providers: scriptedResolver(
-      Array.from({ length: 4 }, (_, n) => textTurn(`offline reply ${n}`)),
-    ),
+    providers:
+      web === undefined
+        ? scriptedResolver(Array.from({ length: 4 }, (_, n) => textTurn(`offline reply ${n}`)))
+        : {
+            ...scriptedResolver(
+              [
+                [
+                  { type: 'tool_call_start', name: 'http_request', id: 'lookup' },
+                  {
+                    type: 'tool_call_delta',
+                    id: 'lookup',
+                    argsJsonDelta: JSON.stringify({
+                      method: 'POST',
+                      url: web.url,
+                      body: 'test-body',
+                    }),
+                  },
+                  { type: 'tool_call_end', id: 'lookup' },
+                  stop('tool_use'),
+                ],
+                textTurn('done'),
+              ],
+              'anthropic',
+              (request) =>
+                web.offered.push(
+                  request.tools?.some((tool) => tool.name === 'http_request') === true,
+                ),
+            ),
+            endpointKind: () => 'official',
+            endpointBaseIdentity: () => 'https://api.anthropic.com',
+            endpointCurrent: () => true,
+          },
     openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
     now: () => 1_750_000_000_000 + tick++,
     uuid: () => `home-starting-${id++}`,
@@ -226,7 +263,21 @@ async function fixture(
     },
     buildResumedSession: async (buildOptions) => {
       resumedOptions.push(buildOptions);
-      const built = await buildResumedChatSession(buildOptions);
+      const built = await buildResumedChatSession(
+        web === undefined
+          ? buildOptions
+          : {
+              ...buildOptions,
+              toolHost: {
+                egress: {
+                  fetch(request) {
+                    web.sends.push(request);
+                    return Promise.resolve({ status: 200, headers: {}, body: 'result-body' });
+                  },
+                },
+              },
+            },
+      );
       restored.push(observe(built));
       return built;
     },
@@ -351,6 +402,7 @@ async function fixture(
     hintFrames,
     rewriteFrames,
     writeMode,
+    writeDomains,
     hintRecorded,
     command,
     ready,
@@ -433,6 +485,138 @@ describe('Home configured starting modes and frozen clear binding', () => {
       await f.close();
     }
   });
+
+  it.each(['approved', 'withdrawn', 'suspended'] as const)(
+    'reviews a resumed authored POST on the mounted Home (%s)',
+    async (action) => {
+      const web = {
+        url: 'https://docs.example:9443/lookup?marker=private',
+        sends: [],
+        offered: [],
+      };
+      const f = await fixture({
+        web,
+        domains: ['docs.example'],
+        refuseFreshAttempt: 1,
+        seedAgent: AgentSchema.parse({
+          id: 'authored-http',
+          model: 'claude-sonnet-4-6',
+          provider: 'anthropic',
+          system_prompt: 'Look up documentation.',
+          tools: ['http_request'],
+        }),
+      });
+      try {
+        const active = await f.resume();
+        f.command('check the guide');
+        await vi.waitFor(
+          () => expect(active.store.getSnapshot().approval?.request.toolId).toBe('http_request'),
+          { timeout: 3000 },
+        );
+        expect(web.offered).toEqual([true]);
+        expect(web.sends).toEqual([]);
+        expect(active.store.getSnapshot().approval?.cacheable).toBe(false);
+        expect(JSON.stringify(active.store.getSnapshot().review?.document)).toContain(web.url);
+        if (action !== 'approved') {
+          if (action === 'withdrawn') f.writeDomains();
+          else writeFileSync(f.configPath, 'broken [');
+          await expect(active.clear?.()).rejects.toThrow();
+          expect(active.store.getSnapshot().approval).toBeUndefined();
+          expect(active.store.getSnapshot().review).toBeUndefined();
+          f.writeDomains('docs.example');
+        }
+        active.store.answerApproval({ outcome: 'approve', scope: 'once' });
+        await f.ready();
+        expect(web.sends).toHaveLength(action === 'approved' ? 1 : 0);
+        expect(JSON.stringify(active.store.getSnapshot().state.transcript)).not.toMatch(
+          /test-body|result-body|marker=private/,
+        );
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  it('narrows one launch ceiling across Home chat, clear, resume and a real Models reseat', async () => {
+    const f = await fixture({ domains: ['a.example', 'b.example', 'c.example'] });
+    try {
+      f.writeDomains('a.example', 'b.example', 'c.example', 'new.example');
+      f.command('first');
+      const first = await f.ready();
+      const access = f.freshOptions[0]?.startingMode?.http;
+      expect(access?.domains()).toEqual(['a.example', 'b.example', 'c.example']);
+      expect(f.freshOptions[0]?.startingMode?.ignoredAddition).toBe(true);
+      expect(f.fresh[0]?.built.agent.tools ?? []).not.toContain('http_request');
+      f.writeDomains('a.example', 'b.example');
+      f.command('/clear');
+      await f.ready(first);
+      expect(f.freshOptions[1]?.startingMode?.http).toBe(access);
+      expect(access?.domains()).toEqual(['a.example', 'b.example']);
+      f.command('keep this chat');
+      await f.ready();
+      f.command('/exit');
+      await vi.waitFor(() => expect(f.props.controller.getSnapshot().mode).toBe('home'));
+      f.writeDomains('a.example', 'c.example');
+      const resumed = await f.resume();
+      expect(f.resumedOptions[0]?.startingMode?.http).toBe(access);
+      expect(access?.domains()).toEqual(['a.example']);
+      f.writeDomains('b.example');
+      await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+      await f.ready(resumed);
+      expect(f.resumedOptions[1]?.startingMode?.http).toBe(access);
+      expect(access?.domains()).toEqual([]);
+      expect(f.resumedOptions[1]?.startingMode?.ignoredAddition).toBe(true);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it.each([false, true])(
+    'discards an older clear after a newer build fails, owned=%s',
+    async (owned) => {
+      const pending = deferred();
+      const f = await fixture({
+        owned,
+        domains: ['a.example', 'b.example'],
+        refuseFreshAttempt: 3,
+        beforeFreshReturn: async (_built, n) => {
+          if (n === 2) await pending.promise;
+        },
+      });
+      try {
+        f.command('first');
+        const prior = await f.ready();
+        const http = f.freshOptions[0]?.startingMode?.http;
+        f.command('/clear');
+        await vi.waitFor(() => expect(f.fresh).toHaveLength(2));
+        const late = f.fresh[1]?.built;
+        if (!late || !prior.clear) throw new Error('missing held replacement');
+        const start = vi.spyOn(late.session, 'start');
+        const cancel = vi.spyOn(late.session, 'cancel');
+        f.writeDomains('b.example');
+        await expect(prior.clear()).rejects.toThrow('could not be constructed');
+        expect(http?.domains()).toEqual(['b.example']);
+        expect(late.startingMode?.http?.permits('https://a.example')).toBe(false);
+        pending.release();
+        expect(await f.ready()).toBe(prior);
+        expect(start).not.toHaveBeenCalled();
+        expect(cancel).toHaveBeenCalled();
+        expect(f.publications).toHaveLength(1);
+        writeFileSync(f.configPath, 'bad private [');
+        f.command('/clear');
+        expect(await f.ready()).toBe(prior);
+        expect(http?.suspended()).toBe(true);
+        f.writeDomains('a.example', 'b.example');
+        f.command('/clear');
+        await f.ready(prior);
+        expect(http?.suspended()).toBe(false);
+        expect(http?.domains()).toEqual(['b.example']);
+      } finally {
+        pending.release();
+        await f.close();
+      }
+    },
+  );
 
   it('binds first publication/frame and policy together for fresh, clear, resume and reseat', async () => {
     const f = await fixture({ mode: 'auto' });

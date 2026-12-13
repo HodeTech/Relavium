@@ -110,7 +110,8 @@ import {
   makeCatalogIdResolver,
   type SessionPersister,
 } from '../chat/persister.js';
-import { loadResolvedConfig } from '../config/load.js';
+import { loadChatConfig } from '../config/load.js';
+import { IGNORED_DOMAINS } from '../chat/chat-http.js';
 import {
   McpRegistrationCollisionError,
   requiresVerifiedChatPricing,
@@ -432,9 +433,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const grants = admitFsInvocation(deps.global);
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? randomUUID;
-  let initialConfig: ReturnType<typeof loadResolvedConfig>;
+  let initialConfig: ReturnType<typeof loadChatConfig>;
   try {
-    initialConfig = loadResolvedConfig({
+    initialConfig = loadChatConfig({
       cwd: deps.global.cwd,
       configPath: deps.global.configPath,
       ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
@@ -1102,7 +1103,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // behind the model + effort readers, so a bare-Home picker open does up to two cheap reads (currentDefault +
     // currentEffort), never per-keystroke. A strict reload failure revokes startup auto and is shown by its owner.
     const effectiveLocalChat = (
-      loaded: ReturnType<typeof loadResolvedConfig>,
+      loaded: ReturnType<typeof loadChatConfig>,
       selection: InvocationModelDefault | undefined,
     ) => {
       if (selection !== undefined) {
@@ -1118,7 +1119,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       return applyProjectModelDefault(applyInvocationDefault(loaded, invocationDefault), opened.db)
         .config.chat;
     };
-    const readEffectiveChat = (): ReturnType<typeof loadResolvedConfig>['config']['chat'] =>
+    const readEffectiveChat = (): ReturnType<typeof loadChatConfig>['config']['chat'] =>
       effectiveLocalChat(startingModes.read(deps.global.cwd), nextModel);
     selectedChat = readEffectiveChat;
     const readEffectiveDefault = (): string | undefined => readEffectiveChat().defaultModel;
@@ -1254,11 +1255,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // ports, and the bounded teardown. Used by startChat (fresh) and reseatChat (the ADR-0059 model switch), so the
     // in-Home chat wiring has ONE home. `open` opens a FRESH session (`session.start()`); a RESUMED session already
     // landed at idle, so it stays `false` and seeds the persister past its last durable sequence.
+    const superseded = () =>
+      new CliError('invalid_invocation', 'A newer chat selection superseded this one.');
     const wireHomeChatSession = async (
       built: BuiltChatSession,
       store: ChatStoreController,
       opts: {
         readonly open: boolean;
+        readonly current: () => boolean;
+        readonly usedNext?: InvocationModelDefault | undefined;
         readonly initialSequenceNumber?: number;
         readonly writerResume?: SessionWriterResume;
         readonly retainWriterForReseat?: () => () => void;
@@ -1273,6 +1278,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       try {
         built.workOwner?.assertAdmitting();
         ownership?.surface.work.assertAdmitting();
+        if (!opts.current()) throw superseded();
+        if (built.startingMode?.ignoredAddition === true) store.notice(IGNORED_DOMAINS);
         const delegationPort = opts.delegationPort ?? createDelegationPort();
         // Surface any config-level MCP tools the build skipped through the chat's ⚠ warnings channel (NOT stderr,
         // which would corrupt the live TUI) — parity with `relavium chat`'s surfaceMcpSkipped. It holds for the whole session (the tool stays
@@ -1514,6 +1521,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const startPersistence = (): void => {
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
+          if (!opts.current()) throw superseded();
           persistence.start();
           bindAnnouncer();
         };
@@ -1601,6 +1609,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           loadSessionActivitySafe(opened.db, built.sessionId),
         );
         const chat: HomeChatSession = {
+          buildCurrent: opts.current,
           clear: () => startChat(built),
           resumeAfterFailedClear,
           store,
@@ -1644,6 +1653,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 },
               }),
           onActivated: (isActive: () => boolean) => {
+            if (isActive() && opts.usedNext !== undefined && nextModel === opts.usedNext)
+              nextModel = undefined;
             if (isActive() && persister?.hasSavedTurns === true)
               lastSavedSessionId = built.sessionId;
             const activate = async () => {
@@ -1791,6 +1802,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ): Promise<HomeChatSession> =>
       constructChat(async (host) => {
         const cwd = bound?.context.workingDir ?? deps.global.cwd;
+        const start = startingModes.forBuild(cwd);
         // An agent of the project (`c` on its detail, ADR-0140 §3): its file is read ONCE, through the catalog's hardened single-file read, and
         // before anything is built; the definition that read produced is what is bound, and the file is never read again. A file that
         // vanished, is refused by that read (a link out of the project, a FIFO), no longer parses, or is no longer the definition the
@@ -1807,7 +1819,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   deferChatKeyProbe(id, model, providers) ||
                   providerModelAvailable(providers, id, model),
               });
-        const start = startingModes.resolve(cwd);
         // `altScreenActive` is assigned when the render mode resolves, BEFORE the first submit that calls this. The
         // full-screen viewport can hold a whole answer; the inline `<Static>` path keeps its trailing tail (ADR-0068
         // Decision (c)). Read lazily, like the hatch ports, so the mode is the LIVE one.
@@ -1947,9 +1958,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ownership?.surface.work.assertAdmitting();
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
-        const wired = await wireHomeChatSession(built, store, { open: true, delegationPort });
-        if (usedNext !== undefined && nextModel === usedNext) nextModel = undefined;
-        return wired;
+        return wireHomeChatSession(built, store, {
+          open: true,
+          delegationPort,
+          current: start.current,
+          usedNext,
+        });
       });
 
     // Reseat the in-Home chat onto a NEW model (ADR-0059) — the counterpart of the standalone `chat` reseat. Reload
@@ -2000,12 +2014,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
+        let start = startingModes.forBuild(deps.global.cwd);
         if (target?.connectionCurrent?.() === false)
           throw new CliError(
             'invalid_invocation',
             'The selected connection changed. Review the account in /models.',
           );
-        let start = startingModes.resolve(deps.global.cwd);
         const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
         if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
           throw new CliError(
@@ -2035,7 +2049,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 },
         };
         if (record.context.workingDir !== deps.global.cwd)
-          start = startingModes.resolve(record.context.workingDir);
+          start = startingModes.forBuild(record.context.workingDir);
         const resolvePrice = readUserPricingOverlay(opened.db);
         // The store's SEED comes from the build (it needs `built.resumeState`), so it cannot exist before the build —
         // yet a governor/effort callback could fire DURING it. Every notice sink here goes through this one indirection:
@@ -2151,6 +2165,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         try {
           host?.work.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
+          if (!start.current()) throw superseded();
           if (restoreSignal?.aborted) {
             throw resumeCancelled;
           }
@@ -2188,6 +2203,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           transferred = true;
           return await wireHomeChatSession(built, store, {
             open: false,
+            current: start.current,
             initialSequenceNumber: built.nextSequenceNumber,
             writerResume: {
               spend: built.resumeState,
@@ -2262,6 +2278,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       sessionId: string,
     ): Promise<HomeChatSession | { readonly notice: string } | undefined> => {
       assertHomeAdmitting();
+      const requested = startingModes.forBuild(deps.global.cwd);
       const loaded = loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
       // What a resume that cannot start says, in one notification (54 columns): the popup closes on it (ADR-0148 §6).
       if (loaded === undefined || loaded.session.agentSnapshot === undefined)
@@ -2289,6 +2306,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The retry question's sentence belongs to it, not to the wait that follows.
         flow.note('');
         restoring.busy(RESUME_RESTORING);
+        if (!requested.current()) throw superseded();
         const built = await restoreChat(sessionId, undefined, transcript, true, loaded, signal);
         if (signal.aborted) {
           await built.teardown();

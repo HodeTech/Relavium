@@ -254,6 +254,31 @@ describe('standalone chat credential setup integration', () => {
     expect(machine.keyFor('openai')).toBe(first);
   });
 
+  it('keeps a failed post-setup reload free of private field names and paths', async () => {
+    const f = fixture();
+    const providers = createProviderResolver({}, undefined, {
+      standardEnvPolicy: createStandardEnvKeyPolicy(),
+    });
+    const prepareInteractiveSetup = () => {
+      writeFileSync(selected, '[instructions]\nprivate_name="private value"');
+      return Promise.resolve({ status: 'cancelled' as const, changed: false });
+    };
+    await expect(
+      chatCommand(
+        { agent: undefined },
+        {
+          ...f.deps,
+          resolveKeys: () => ({ providers, prepareInteractiveSetup }),
+        },
+      ),
+    ).rejects.toMatchObject({
+      filePath: '',
+      message:
+        'Invalid selected global config — check the setting names and values. Chat HTTP access is suspended.',
+    });
+    expect(f.close).toHaveBeenCalledOnce();
+  });
+
   it('closes its early shared DB after setup cancellation refuses fresh host construction', async () => {
     const f = fixture();
     const keyless = createProviderResolver({}, undefined, {

@@ -15,7 +15,7 @@ export interface ChatBuild {
   readonly loaded: LoadedConfig;
   readonly http: ChatHttpAccess;
   readonly ignoredAddition: boolean;
-  current(): boolean;
+  readonly current: () => boolean;
 }
 
 const NONE: readonly string[] = Object.freeze([]);
@@ -52,6 +52,12 @@ export class ChatHttpInvocation {
     },
     permits: (url: string) => !this.#suspended && chatHttpPermits(this.#accepted, url),
   });
+
+  /** A successful write is itself an observed removal, even if the next read fails. */
+  withdraw(domains: readonly string[]): void {
+    this.#accepted = Object.freeze(this.#accepted.filter((host) => !domains.includes(host)));
+    this.#refreshPending();
+  }
 
   begin(cwd: string): ChatBuild {
     const generation = {};
