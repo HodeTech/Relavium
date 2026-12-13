@@ -560,6 +560,27 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
+    it('fences a destination approved before attachment on an explicit disable after a manual edit', async () => {
+      await withFixture((f) => {
+        f.approve();
+        const file = join(f.context.home, '.relavium', 'config.toml');
+        const original = readFileSync(file, 'utf8');
+        writeFileSync(
+          file,
+          original.replace('[[mcp_servers]]', '[[mcp_servers]]\ndisabled = true'),
+        );
+        expect(readMcpRegistrations(f.context)[0]?.registration.disabled).toBe(true);
+        prepareMcpRegistration(f.context, { action: 'disable', name }).publish();
+        writeFileSync(file, original);
+        const restored = readMcpNetworkTarget(f.context, name);
+        if (!restored) throw new Error('Missing restored test target.');
+        expect(inspectMcpNetworkCredential(f.context.home, restored).destinationApproved).toBe(
+          false,
+        );
+        expect(f.keychain).not.toHaveBeenCalled();
+      });
+    });
+
     it('preserves active custody on failed rotation and fences a stale connection after commit or disable', async () => {
       await withFixture(async (f) => {
         f.approve();

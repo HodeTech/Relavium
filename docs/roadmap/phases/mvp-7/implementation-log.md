@@ -1489,3 +1489,19 @@ All four regression cases reproduced the earlier behavior. The focused
 pass covered 155 tests across 11 suites.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,558 passed and 83 skipped.
+
+### Twelfth management review at `93378cb67`
+
+- The independent policy sitting passed 715 offline checks and identified
+  an earlier gap in the same disable path. An operator can approve a
+  destination before attaching a tool. Always advance the registration
+  generation on explicit disable, even before the first attachment.
+  The new fixture reproduced the old approval surviving a manual restore
+  without any keychain call. It now requires fresh approval.
+- The terminal reviewer ran 87 tests and measured two clipped notices.
+  Shorten both. The 80 × 24 popup frame renderer showed the complete
+  recovery and success notices with the Escape action in both layouts.
+
+The three focused suites passed 79 tests.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,559 passed and 83 skipped.

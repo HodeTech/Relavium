@@ -904,7 +904,7 @@ export function prepareMcpRegistration(
   // An explicit disable also fences a manual disable. Restoring the
   // previous file must not bring the old generation back.
   const changed =
-    (change.action === 'disable' && affected.length > 0) ||
+    change.action === 'disable' ||
     stringifyToml({ mcp_servers: previous === undefined ? [] : [previous] }) !==
       stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
   const withdrawsAuto =

@@ -55,7 +55,7 @@ export function openMcpAutoEditor(
   };
   const changed = (context: PopupContext) => {
     if (context.signal.aborted) return;
-    context.close('MCP access changed or is unavailable. Review the current attachment.');
+    context.close('Check MCP access. Review the attachment again.');
     refresh();
   };
   const opened = parent.openChild(
@@ -138,7 +138,7 @@ export function openMcpAutoEditor(
           changed(context);
           return;
         }
-        context.close('Auto selection saved. Global Auto acceptance is still required.');
+        context.close('Saved. Global Auto acceptance is still required.');
         refresh();
       },
     },

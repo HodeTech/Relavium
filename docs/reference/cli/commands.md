@@ -2379,7 +2379,9 @@ to `disable` or `remove`. Enable and disable never change authored project files
 Registration previews include dependent attachment revisions. A change
 withdraws saved network Auto permissions for that operator registration
 even if the TOML entry was manually removed or changed to another transport.
-Request a fresh preview if either the config or its attachments changed.
+An explicit disable invalidates prior destination approval even before the
+first attachment, including when the file already says disabled. Request a
+fresh preview if either the config or its attachments changed.
 A late save failure after restriction reports `mcp_authority_restricted`
 with the attachment disposition. `autoWithdrawn: true` records completed
 Auto withdrawal even when the registration itself could not be saved.
