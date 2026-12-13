@@ -10,7 +10,12 @@ import { loadChatConfig } from '../config/load.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import * as local from '../mcp/anchored-permission.js';
 import * as servers from '../engine/mcp-servers.js';
-import { mcpLiveToolProofs, inspectMcpAttachment } from '../mcp/attachment-authority.js';
+import { prepareNetworkAttachmentTarget } from '../mcp/attachment-target.js';
+import {
+  approveMcpAttachment,
+  mcpLiveToolProofs,
+  inspectMcpAttachment,
+} from '../mcp/attachment-authority.js';
 import { networkAutoPermission } from '../mcp/network-permission.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
@@ -134,6 +139,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     ).toBe(true);
     key('w');
     await until('Domains');
+    for (const renderer of ['alt', 'inline'] as const) expect(screen(renderer)).toContain('[s]');
     key('s');
     await until('Project');
     return { ...rig, key, enter, escape, choose, step, screen, until, confirm };
@@ -404,6 +410,94 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       if (i === 2) next.stop?.publish();
     }
     expect(auto().state).toBe('off');
+  });
+  it('refuses the stale check when another editor removes the connection', async () => {
+    read().save?.().publish();
+    const ui = await open();
+    try {
+      ui.enter();
+      await ui.until('Check available tools');
+      registration
+        .prepareMcpRegistrationReview(context, {
+          action: 'remove',
+          selection: { namespace: name, source: 'operator' },
+        })
+        .publish();
+      ui.confirm();
+      await ui.until('Needs review');
+      expect(ui.screen('inline')).not.toContain('Connection saved');
+      expect(ui.rows().highlighted).toBe('retry');
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      ui.host.dispose();
+    }
+  });
+  it('does not shadow the existing project choice with an operator attachment', async () => {
+    read().save?.().publish();
+    const signal = new AbortController().signal;
+    const check = await read().checkTools?.();
+    if (!check) throw new Error('no review');
+    await (await check.discover(signal)).publish(signal);
+    read().auto?.().publish();
+    const [row] = readMcpRegistrations(context);
+    if (!row) throw new Error('missing registration');
+    const target = prepareNetworkAttachmentTarget(
+      context,
+      row,
+      'operator',
+      policy.profiles,
+      'tools',
+    );
+    if (!target) throw new Error('no general target');
+    approveMcpAttachment(target, live, ['mcp_exa-search_other'], undefined, accept);
+    expect(read().selected).toBe(true);
+    expect(read().allowed).toBe(true);
+    read().stop?.publish();
+    expect(auto().state).toBe('off');
+  });
+  it.each(['https://mcp.exa.ai:443/mcp', 'https://MCP.exa.ai/mcp'])(
+    'avoids a duplicate attachment at %s',
+    (target) => {
+      registration
+        .prepareMcpRegistrationReview(context, {
+          action: 'add',
+          name: 'team',
+          transport: 'http',
+          target,
+        })
+        .publish();
+      const [row] = readMcpRegistrations(context);
+      if (!row) throw new Error('missing row');
+      const general = prepareNetworkAttachmentTarget(
+        context,
+        row,
+        'project',
+        policy.profiles,
+        'tools',
+      );
+      if (!general) throw new Error('no target');
+      approveMcpAttachment(general, live, ['mcp_team_web_search_exa'], undefined, accept);
+      expect(read().reason).toContain('/mcp');
+      const conflict = read();
+      expect(conflict).not.toHaveProperty('save');
+      expect(conflict).not.toHaveProperty('checkTools');
+    },
+  );
+  it('explains an early confirmation and leaves the connection unsaved', async () => {
+    const ui = await open();
+    try {
+      ui.enter();
+      await ui.until('Save connection');
+      for (let i = 0; i < 28; i++) ui.key('', DOWN);
+      ui.enter();
+      ui.host.shown(ui.host.getSnapshot());
+      ui.press('y', { ctrl: true });
+      await ui.until('Project');
+      expect(ui.notifications.getSnapshot().current?.text).toContain('Not confirmed');
+      expect(readMcpRegistrations(context)).toEqual([]);
+    } finally {
+      ui.host.dispose();
+    }
   });
   it('rejects a changed project choice before the second listing', async () => {
     const first = read();

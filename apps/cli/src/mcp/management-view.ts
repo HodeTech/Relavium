@@ -1,3 +1,4 @@
+import { currentWebRecipients } from '../web/recipient-plan.js';
 import { projectSearch, selectedSearchCurrent } from '../web/project-search.js';
 import { resolveHomeDir } from '../config/load.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
@@ -70,7 +71,7 @@ function autoView(
     return status('review_required');
   try {
     const plan = access?.recipients();
-    if (!plan?.labels.length || !plan.current() || saved.value.recipients !== plan.proof)
+    if (!currentWebRecipients(plan) || saved.value.recipients !== plan.proof)
       return status('review_required');
     if (target) {
       const choice = projectSearch(target.context);

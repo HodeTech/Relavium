@@ -110,6 +110,7 @@ export function openSearchSession(
   let use: UseSearchReview | undefined;
   let checked = false;
   let attached = false;
+  let stillSaved: (() => boolean) | undefined;
   let work: AbortController | undefined;
   let pending:
     | { step: number; question: string; run: (signal: AbortSignal) => Promise<void> }
@@ -134,6 +135,7 @@ export function openSearchSession(
     ctx.goToStep(step);
     const failed = (cause: unknown) => {
       if (signal.aborted) return;
+      const retryCheck = recheck && stillSaved?.() === true;
       ctx.setContent(
         RETRY,
         {
@@ -143,9 +145,11 @@ export function openSearchSession(
               ? mcpRestrictionNotice(cause)
               : attached
                 ? 'Attachment saved · Reload to check Search selection.'
-                : failure,
+                : recheck && !retryCheck
+                  ? 'Connection or access changed. Reload settings.'
+                  : failure,
           rows: [
-            recheck
+            retryCheck
               ? { id: 'recheck', label: 'Check again', detail: 'Review before connecting' }
               : { id: 'retry', label: 'Reload Search settings' },
             { id: 'leave', label: 'Close' },
@@ -243,6 +247,7 @@ export function openSearchSession(
       show(ctx, next);
       return;
     }
+    stillSaved = discovery.current;
     review(ctx, CHECK, discovery.lines, 'Connect to Exa and check tools now?', async (signal) => {
       const result = await discovery.discover(signal);
       signal.throwIfAborted();
@@ -466,6 +471,9 @@ export function openSearchSession(
           WORK,
           edit.step === CHECK,
         );
+      },
+      chordRefused(ctx) {
+        ctx.notify('Not confirmed. Review and try again.');
       },
       stepChanged(ctx, _from, to) {
         pending = undefined;

@@ -1,5 +1,6 @@
 import { buildServerToolDefs, type McpDiscovery } from '@relavium/mcp';
 import { resolveHomeDir } from '../config/load.js';
+import { reviewedRecipients } from '../web/recipient-plan.js';
 import type { WebRecipients } from '../web/project-search.js';
 import { permissionConflict } from './anchored-permission.js';
 import { inspectMcpAttachment, mcpLiveToolProofs } from './attachment-authority.js';
@@ -113,8 +114,8 @@ export function prepareMcpAutoReview(
     access.profiles,
     decision.payload.networkPurpose,
   );
-  const recipients = access.recipients();
-  if (!target || !recipients?.labels.length) return permissionConflict();
+  const recipients = reviewedRecipients(() => access.recipients());
+  if (!target || !recipients) return permissionConflict();
   const prepared = prepareNetworkAuto(target, selected.revision, recipients, access.tty);
   if (!prepared.offered.length) return permissionConflict();
   const names = new Map(

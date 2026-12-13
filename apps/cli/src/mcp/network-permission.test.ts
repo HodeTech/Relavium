@@ -199,6 +199,7 @@ describe.skipIf(process.platform === 'win32')(
         { profiles, recipients: unavailable },
         { profiles, recipients: () => ({ ...plan, current: unavailable }) },
         { profiles, recipients: () => ({ ...plan, labels: [] }) },
+        { profiles, recipients: () => ({ ...plan, labels: [' '] }) },
         { profiles: { ...profiles, current: unavailable }, recipients: () => plan },
         { profiles: { ...profiles, enabled: unavailable }, recipients: () => plan },
       ]) {
@@ -212,6 +213,29 @@ describe.skipIf(process.platform === 'win32')(
       }
       withdrawNetworkAuto(context, selected.name, 'project', auto, accept);
       expect(permittedNetworkTools(selected, version)).toEqual([lookup, publish]);
+    });
+    it('binds MCP Auto grants to the reviewed model labels and a fresh reader', () => {
+      const { version } = grant();
+      const plan = { ...recipients, labels: ['Provider'] };
+      let current: typeof plan | undefined;
+      const review = () =>
+        prepareMcpAutoReview(
+          context,
+          { namespace: 'team', source: 'operator', scope: 'project', revision: version },
+          { profiles, tty: { isTTY: true }, recipients: () => current },
+        );
+      current = { ...plan, labels: [' '] };
+      expect(review).toThrow();
+      for (const next of [
+        undefined,
+        { ...plan, labels: ['Other'] },
+        { ...plan, current: () => false },
+      ]) {
+        current = plan;
+        const edit = review().review([lookup]);
+        current = next;
+        expect(() => edit.publish(accept)).toThrow();
+      }
     });
     it('invalidates stale consent, retired tools, disabled registrations and changed policy', () => {
       const { selected, version, read, prepare } = grant();

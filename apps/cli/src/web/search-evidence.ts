@@ -29,14 +29,14 @@ function excerpt(value: string, limit: number) {
     while (token > 0 && !/\s/u.test(value.charAt(token - 1))) token--;
     let end = at;
     while (end < value.length && !/\s/u.test(value.charAt(end))) end++;
-    if (/(?:https?:|www\.|:\/\/)/iu.test(value.slice(token, end))) at = token;
+    if (/(?:https?:|www\.|\/\/|\]\()/iu.test(value.slice(token, end))) at = token;
   }
   return value.slice(0, at).trimEnd() + ellipsis;
 }
 
 function unsafe(text: string) {
   return (
-    /[\p{Cs}\p{Cf}]/u.test(text) ||
+    /[\p{Cs}\p{Cf}]/u.test(text.replace(/[\u200c\u200d]/gu, '')) ||
     !!secretShapedRanges(text).length ||
     !!untrustedSecretMaskRanges(text).length
   );
@@ -182,6 +182,7 @@ export function keyedEvidence(
   if (!results.length) return { state: 'empty', evidence: hits([], 0, false) } as const;
   const targets = new Set<string>();
   const rows: SearchHit[] = [];
+  const titles: string[] = [];
   const excerpts: string[] = [];
   let cut = false;
   for (const entry of results) {
@@ -193,21 +194,23 @@ export function keyedEvidence(
     const passage = sanitizeUntrusted(candidate.data.highlights?.join(' ') ?? '').trim();
     if (unsafe(title) || unsafe(passage)) continue;
     const label = excerpt(title, 256);
-    const row = { id: identifier(rows.length), url, title: label, snippet: passage ? '' : null };
+    const row = { id: identifier(rows.length), url, title: '', snippet: passage ? '' : null };
     if (size(hits([...rows, row], results.length, false)) > maximum) break;
     targets.add(url);
     rows.push(row);
+    titles.push(label);
     excerpts.push(passage);
     if (label !== title) cut = true;
   }
   if (!rows.length) return { state: 'unusable' } as const;
   const omitted = results.length - rows.length;
   const remaining = maximum - size(hits(rows, omitted, false));
-  const snippets = distribute(excerpts, remaining);
+  const parts = distribute([...titles, ...excerpts], remaining);
   const bounded = rows.map((row, i) => {
-    const snippet = snippets[i] ?? '';
-    if (snippet !== excerpts[i]) cut = true;
-    return { ...row, snippet: row.snippet === null ? null : snippet };
+    const title = parts[i] ?? '';
+    const snippet = parts[i + rows.length] ?? '';
+    if (title !== titles[i] || snippet !== excerpts[i]) cut = true;
+    return { ...row, title, snippet: row.snippet === null ? null : snippet };
   });
   return { state: 'results', evidence: hits(bounded, omitted, cut || omitted !== 0) } as const;
 }

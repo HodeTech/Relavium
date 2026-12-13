@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { currentWebRecipients } from './recipient-plan.js';
 import { resolveHomeDir } from '../config/load.js';
 import { withMcpOperatorClaim } from '../config/write.js';
 import {
@@ -160,7 +161,7 @@ export function prepareSearchChoice(
     if (!next) return null;
     const { source, recipients } = next;
     const binding = searchBindingProof(context, source);
-    if (!binding || !recipients.current() || !recipients.labels.length) return permissionConflict();
+    if (!binding || !currentWebRecipients(recipients)) return permissionConflict();
     return selection.parse({
       route: source.route,
       binding,
@@ -214,7 +215,7 @@ export function selectedSearchCurrent(
       (selected.value.route === 'exa-api' ||
         (source.route === 'exa-mcp' && source.target.subject === selected.value.subject)) &&
       selected.value.recipients === recipients.proof &&
-      recipients.current() &&
+      currentWebRecipients(recipients) &&
       selected.value.binding === searchBindingProof(context, source)
     );
   } catch {

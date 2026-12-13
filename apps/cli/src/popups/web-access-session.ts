@@ -69,6 +69,12 @@ export function openWebAccess(
   manage?: (selection: McpRegistrationSelection) => void,
   initialRow?: string,
 ): PopupOpenResult {
+  const listHint = port.search
+    ? keyHint([
+        { keys: 'r', verb: 'refresh' },
+        { keys: 's', verb: 'search' },
+      ])
+    : refreshHint;
   const actions = port.search ? [...controls, { key: 's', verb: 'search' }] : controls;
   const search = (context: PopupContext) => {
     if (!port.search) return;
@@ -109,7 +115,7 @@ export function openWebAccess(
         {
           kind: 'list',
           lead:
-            source + ' · Chat HTTP off · ' + refreshHint + (restart ? ' · ' + IGNORED_DOMAINS : ''),
+            source + ' · Chat HTTP off · ' + listHint + (restart ? ' · ' + IGNORED_DOMAINS : ''),
           initialRow: focus ?? saved[0],
           rows: [
             ...(port.search

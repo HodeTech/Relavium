@@ -245,6 +245,20 @@ function spawnProof(
 export const GUIDED_SEARCH_ENDPOINT = 'https://mcp.exa.ai/mcp';
 export const GUIDED_SEARCH_TOOL = 'web_search_exa';
 
+/** Compare service identities for collisions only. A grant still requires
+ * the literal reviewed URL and an unauthenticated HTTP registration. */
+export function sameGuidedService(entry: LocalMcpRegistration): boolean {
+  const { registration } = entry;
+  if (!registration.url || registration.transport === 'stdio') return false;
+  try {
+    const url = new URL(registration.url);
+    if (url.hostname.endsWith('.')) url.hostname = url.hostname.slice(0, -1);
+    return url.href === GUIDED_SEARCH_ENDPOINT;
+  } catch {
+    return false;
+  }
+}
+
 /** Supplied by the host only for independently qualified profiles.
  * No config, environment or registration value can supply this port. */
 export interface NetworkMcpProfiles {
@@ -433,9 +447,20 @@ function networkTarget(
 export function currentMcpAttachmentTarget(target: AttachmentTarget): boolean {
   try {
     const { context, name, scope, entry } = target;
-    const current = readMcpRegistrations(context).find(
-      ({ registration }) => registration.name === name,
-    );
+    const entries = readMcpRegistrations(context);
+    if (
+      'network' in target &&
+      target.network.purpose === 'guided-search' &&
+      entries.some(
+        (row) =>
+          row.registration.name !== name &&
+          !row.registration.disabled &&
+          row.registration.auth === undefined &&
+          sameGuidedService(row),
+      )
+    )
+      return false;
+    const current = entries.find(({ registration }) => registration.name === name);
     if (current === undefined || current.source !== entry.source) return false;
     if ('network' in target) {
       const next = prepareNetworkAttachmentTarget(

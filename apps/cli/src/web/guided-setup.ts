@@ -1,3 +1,4 @@
+import { reviewedRecipients } from './recipient-plan.js';
 import { resolveHomeDir } from '../config/load.js';
 import { verifiedProjectScope } from '../config/project-model-default.js';
 import { permissionConflict } from '../mcp/anchored-permission.js';
@@ -9,6 +10,7 @@ import {
   mcpAttachmentProjectIdentity,
   prepareNetworkAttachmentTarget,
   registrationSnapshot,
+  sameGuidedService,
 } from '../mcp/attachment-target.js';
 import {
   networkAttachment,
@@ -38,29 +40,38 @@ type Owner = Parameters<typeof prepareMcpAttachmentReview>[3];
 function connection(context: McpRegistrationContext) {
   const registrations = readMcpRegistrations(context);
   const matches = registrations.filter(
-    ({ registration: r }) => r.url === GUIDED_SEARCH_ENDPOINT && r.auth === undefined,
+    (row) => row.registration.auth === undefined && sameGuidedService(row),
   );
-  const [entry] = matches;
+  const entry =
+    matches.find(
+      (row) =>
+        row.source === 'operator' &&
+        row.registration.url === GUIDED_SEARCH_ENDPOINT &&
+        !row.registration.disabled,
+    ) ?? matches[0];
   const name = entry?.registration.name ?? NAME;
   const namespace = mcpRegistrationSelectionNamespace(name);
   const selection = { source: 'operator', namespace };
   const operator = inspectMcpAttachment(context, name, 'operator');
   const project = inspectMcpAttachment(context, name, 'project');
+  const guided =
+    project?.state === 'approved' && project.payload.networkPurpose === 'guided-search';
   const blocked =
-    matches.length > 1 ||
+    matches.some((row) => row !== entry && !row.registration.disabled) ||
     namespace.startsWith('legacy/') ||
     (entry
       ? entry.source !== 'operator' ||
+        entry.registration.url !== GUIDED_SEARCH_ENDPOINT ||
         entry.registration.disabled ||
         entry.registration.transport !== 'http' ||
         entry.registration.allow_local_endpoint
       : registrations.some(
           (row) => mcpRegistrationSelectionNamespace(row.registration.name) === namespace,
         )) ||
-    operator?.state === 'approved' ||
+    (!guided && operator?.state === 'approved') ||
     (project?.state === 'approved' &&
       (!entry || project.payload.networkPurpose !== 'guided-search'));
-  return { name, selection, entry, blocked: !!blocked };
+  return { name, selection, entry, guided, blocked: !!blocked };
 }
 
 export function readGuidedSetup(
@@ -130,10 +141,10 @@ function guided(
   scopeLines: string[],
   assertProject: () => void,
 ) {
-  const { name, entry, selection, blocked } = connection(context);
+  const { name, entry, selection, guided, blocked } = connection(context);
   const saved = entry?.source === 'operator' && !selection.namespace.startsWith('legacy/');
   const registration = entry && registrationSnapshot(context, entry);
-  const auto = saved && !blocked ? networkAutoPermission(context, name, 'project') : undefined;
+  const auto = saved && guided ? networkAutoPermission(context, name, 'project') : undefined;
   const check = () => {
     assertProject();
     const next = connection(context);
@@ -158,7 +169,15 @@ function guided(
               'Existing requests may finish. Interactive approvals stay separate.',
             ],
             publish() {
-              withdrawNetworkAuto(context, name, 'project', auto.version, check);
+              withdrawNetworkAuto(context, name, 'project', auto.version, () => {
+                assertProject();
+                const current = inspectMcpAttachment(context, name, 'project');
+                if (
+                  current?.state !== 'approved' ||
+                  current.payload.networkPurpose !== 'guided-search'
+                )
+                  return permissionConflict();
+              });
             },
           }
         : undefined,
@@ -174,16 +193,9 @@ function guided(
       !access
     )
       return { ...local, reason: unavailable };
-    const recipients = access.recipients();
-    if (
-      !recipients?.labels.length ||
-      recipients.labels.some((label) => !label.trim()) ||
-      !/^[0-9a-f]{64}$/u.test(recipients.proof) ||
-      !recipients.current()
-    )
+    const recipients = reviewedRecipients(() => access.recipients());
+    if (!recipients)
       return { ...local, reason: 'Choose a supported model and review its recipients first.' };
-    const labels = JSON.stringify(recipients.labels);
-    const proof = recipients.proof;
     const schema = profile.guidedSchema;
 
     const target =
@@ -208,14 +220,10 @@ function guided(
     const savedState = { ...local, selected, allowed };
     const assertCurrent = () => {
       check();
-      const fresh = access.recipients();
       if (
         !profile.current() ||
         !profile.enabled('http', false, false) ||
         !recipients.current() ||
-        !fresh?.current() ||
-        fresh.proof !== proof ||
-        JSON.stringify(fresh.labels) !== labels ||
         profile.guidedSchema !== schema
       )
         return permissionConflict();
@@ -321,6 +329,14 @@ function guided(
           'guided-search',
         );
         return {
+          current: () => {
+            try {
+              assertCurrent();
+              return true;
+            } catch {
+              return false;
+            }
+          },
           lines: [
             ...scopeLines,
             ...privacy,
@@ -369,6 +385,7 @@ export interface UseSearchReview {
   publish(signal: AbortSignal, onAttached?: () => void): Promise<string> | string;
 }
 export interface DiscoveryReview {
+  readonly current: () => boolean;
   readonly lines: readonly string[];
   discover(signal: AbortSignal): Promise<UseSearchReview>;
 }

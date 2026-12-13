@@ -229,6 +229,33 @@ describe('bounded search evidence', () => {
     if (keyed.state !== 'results') throw new Error('expected result');
     expect(keyed.evidence.results[0]?.snippet?.split(/\s/u)[0]).toBe(url);
   });
+  it('spends space on complete destinations before even short titles', () => {
+    const results = [0, 1].map((i) => ({
+      url: 'https://docs.example/' + i + '/'.repeat(3800),
+      title: 'a'.repeat(256),
+      highlights: ['abcde'],
+    }));
+    const out = keyedEvidence({ results }, 2, id);
+    if (out.state !== 'results') throw new Error('no hits');
+    expect(out.evidence.results.map((hit) => hit.url)).toEqual(results.map((hit) => hit.url));
+    expect(out.evidence.omitted).toBe(0);
+    expect(out.evidence.truncated).toBe(true);
+    expect(size(out.evidence)).toBeLessThanOrEqual(8192);
+  });
+  it('keeps joiners and avoids cutting network-path references', () => {
+    const prefix = '👩‍💻 ' + 'x '.repeat(3994);
+    const text = prefix + '[guide](//docs.example/' + 'a/'.repeat(100) + ')';
+    const out = keyedEvidence(
+      { results: [{ url: 'https://docs.example/', highlights: [text] }] },
+      1,
+      id,
+    );
+    if (out.state !== 'results') throw new Error('no hits');
+    for (const value of [guidedEvidence(text)?.text, out.evidence.results[0]?.snippet]) {
+      expect(value).toContain('👩‍💻');
+      expect(value).not.toContain('//docs.example');
+    }
+  });
   it('distinguishes empty, filtered, malformed and complete provider results', () => {
     expect(keyedEvidence({ results: [] }, 5, id).state).toBe('empty');
     expect(keyedEvidence({ results: [{}] }, 5, id).state).toBe('unusable');
