@@ -98,6 +98,13 @@ export function openMcpManagement(
   let withdrawal:
     | { item: Item; attachment: Item['attachments'][number]; autoVersion?: string }
     | undefined;
+  const toolAuto = (att: Item['attachments'][number], id: string) => {
+    const { auto } = att;
+    if (!auto) return 'needs review';
+    if (auto.state === 'off' || (auto.ids.length > 0 && !auto.ids.includes(id))) return 'off';
+    if (!att.activeToolIds?.includes(id) || auto.state === 'review_required') return 'needs review';
+    return auto.state === 'paused' ? 'paused · Search inactive' : 'allowed';
+  };
   const summary = (item: Item) =>
     item.unattended === 'approved'
       ? 'Auto allowed'
@@ -668,22 +675,7 @@ export function openMcpManagement(
                             : 'Network tools') +
                           ' · ' +
                           att.state.replaceAll('_', ' '),
-                        ...att.toolIds.map(
-                          (id) =>
-                            id +
-                            ' · Auto ' +
-                            (att.auto?.state === 'off'
-                              ? 'off'
-                              : !att.activeToolIds?.includes(id) ||
-                                  att.auto?.state === 'review_required' ||
-                                  !att.auto
-                                ? 'needs review'
-                                : att.auto.state === 'paused'
-                                  ? 'paused · Search inactive'
-                                  : att.auto.ids.includes(id)
-                                    ? 'allowed'
-                                    : 'off'),
-                        ),
+                        ...att.toolIds.map((id) => id + ' · Auto ' + toolAuto(att, id)),
                         'Attachment alone does not establish readiness in this chat.',
                       ]
                     : [],

@@ -1375,3 +1375,22 @@ errors. The new tests first reproduced both on the reviewed implementation.
 The two focused suites passed 45 tests, then the additional popup case passed.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,541 passed and 83 skipped.
+
+### Seventh management review at `b1de55ee0`
+
+The separate policy sitting passed 235 offline tests across ten suites.
+The rigor reviewer reproduced two medium preview inconsistencies.
+
+- Previous and proposed Search previews now compare the exact guided
+  binding, tool, registration and retirement evidence. The same subject
+  can receive a new decision, even for general tools. It cannot supply
+  approval for the old selection. Confirmation compares the reviewed
+  state again if the tool retired during review.
+- A previous Auto subset can need review without changing the status
+  of tools outside it. Show those as off. If the membership itself is
+  unreadable, keep the unknown decision visible for review.
+
+The retirement and real popup tests reproduced the errors before the
+correction. Both focused suites then passed all 47 tests.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,542 passed and 83 skipped.

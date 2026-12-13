@@ -10,12 +10,17 @@ import {
   replacePermission,
 } from '../mcp/anchored-permission.js';
 import {
+  GUIDED_SEARCH_TOOL,
   mcpAttachmentProjectIdentity,
+  mcpAttachmentSubject,
+  registrationSnapshot,
   type NetworkAttachmentTarget,
 } from '../mcp/attachment-target.js';
 import { mcpDigest } from '../mcp/authority-store.js';
 import { networkAutoForSubject, permittedNetworkTools } from '../mcp/network-permission.js';
-import type { McpRegistrationContext } from '../mcp/registrations.js';
+import { inspectMcpAttachment } from '../mcp/attachment-authority.js';
+import { mcpToolRetirements } from '../mcp/tool-retirement.js';
+import { readMcpRegistrations, type McpRegistrationContext } from '../mcp/registrations.js';
 
 export const EXA_SEARCH_ENDPOINT = 'https://api.exa.ai/search';
 const shared = { binding: permissionDigest, recipients: permissionDigest };
@@ -84,24 +89,61 @@ export function searchBindingProof(
     return undefined;
   const [tool] = permittedNetworkTools(target, attachment);
   if (!tool) return undefined;
-  return mcpDigest(['exa-mcp-v1', target.subject, attachment, tool, target.proof]);
+  return guidedBinding(target.subject, attachment, tool, target.proof);
 }
 
-function autoRevision(
-  home: string,
-  choice: ProjectSearch | null | undefined,
-  source?: SearchBinding,
+function guidedBinding(subject: string, attachment: string, tool: string, proof: string) {
+  return mcpDigest(['exa-mcp-v1', subject, attachment, tool, proof]);
+}
+
+// A subject survives reattachment. Test the original decision even when
+// switching away, where the review has no live target for the old choice.
+function savedGuidedAutoMatches(
+  context: McpRegistrationContext,
+  choice: Extract<ProjectSearch, { route: 'exa-mcp' }>,
+  saved: NonNullable<ReturnType<typeof networkAutoForSubject>['value']>,
 ) {
+  if (saved.recipients !== choice.recipients || saved.ids.length !== 1) return false;
+  const identity = mcpAttachmentProjectIdentity(context);
+  if (!identity) return false;
+  const entry = readMcpRegistrations(context).find(
+    ({ source, registration }) =>
+      source === 'operator' &&
+      mcpAttachmentSubject(context, registration.name, 'project', identity) === choice.subject,
+  );
+  if (!entry) return false;
+  const row = inspectMcpAttachment(context, entry.registration.name, 'project', identity);
+  if (
+    row?.state !== 'approved' ||
+    !row.current ||
+    row.token !== saved.attachment ||
+    row.payload.networkPurpose !== 'guided-search' ||
+    row.payload.tools.length !== 1 ||
+    registrationSnapshot(context, entry) !== row.payload.registrationRevision
+  )
+    return false;
+  const [tool] = row.payload.tools;
+  return (
+    tool?.name === GUIDED_SEARCH_TOOL &&
+    tool.id === saved.ids[0] &&
+    choice.binding === guidedBinding(choice.subject, row.token, tool.id, row.payload.proof) &&
+    !mcpToolRetirements(context, row).read().includes(tool.id)
+  );
+}
+
+function autoRevision(context: McpRegistrationContext, choice: ProjectSearch | null | undefined) {
   if (choice?.route !== 'exa-mcp') return undefined;
-  const row = networkAutoForSubject(home, choice.subject);
-  const mismatch =
-    row.value &&
-    (row.value.recipients !== choice.recipients ||
-      (source?.route === 'exa-mcp' && source.attachment !== row.value.attachment));
-  return Object.freeze({
-    version: row.version,
-    state: mismatch ? ('review_required' as const) : row.state,
-  });
+  const row = networkAutoForSubject(resolveHomeDir(context), choice.subject);
+  let state = row.state;
+  if (row.value) {
+    try {
+      if (!savedGuidedAutoMatches(context, choice, row.value)) state = 'review_required';
+    } catch {
+      // A missing registration or retirement proof must not prevent turning Search off.
+      state = 'review_required';
+    }
+  }
+  return Object.freeze({ version: mcpDigest([row.version, state]), state });
 }
 
 /** The two routes occupy one slot. A review references an existing attachment
@@ -127,8 +169,8 @@ export function prepareSearchChoice(
     });
   };
   const proposed = choice();
-  const auto = autoRevision(home, proposed, next?.source);
-  const priorAuto = autoRevision(home, previous.value);
+  const auto = autoRevision(context, proposed);
+  const priorAuto = autoRevision(context, previous.value);
   return Object.freeze({
     route: proposed?.route,
     previous: previous.value?.route,
@@ -144,8 +186,8 @@ export function prepareSearchChoice(
             fresh.identity !== identity ||
             fresh.home !== home ||
             JSON.stringify(choice()) !== JSON.stringify(proposed) ||
-            autoRevision(home, proposed)?.version !== auto?.version ||
-            autoRevision(home, previous.value)?.version !== priorAuto?.version
+            autoRevision(context, proposed)?.version !== auto?.version ||
+            autoRevision(context, previous.value)?.version !== priorAuto?.version
           )
             return permissionConflict();
           return replacePermission(home, subject, expected, proposed, verify);

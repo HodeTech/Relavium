@@ -418,7 +418,13 @@ describe.skipIf(process.platform === 'win32')(
       async (action) => {
         const selected = target();
         const approve = () => {
-          const revision = approveMcpAttachment(selected, discovery, [lookup], undefined, accept);
+          const revision = approveMcpAttachment(
+            selected,
+            discovery,
+            [lookup, publish],
+            undefined,
+            accept,
+          );
           prepareNetworkAuto(selected, revision, recipients, { isTTY: true })
             .review([lookup])
             .publish(accept);
@@ -503,6 +509,8 @@ describe.skipIf(process.platform === 'win32')(
           expect(rig.rows().all.join(' ')).not.toContain('tools for Auto');
           key();
           expect(report()).not.toContain('Auto allowed');
+          expect(report()).toMatch(/mcp_team_publish . Auto off/u);
+          expect(report()).toMatch(/mcp_team_lookup . Auto needs review/u);
           expect(report()).toContain('needs review');
           key({ escape: true });
           for (
@@ -1030,6 +1038,52 @@ describe.skipIf(process.platform === 'win32')(
       expect(active(again)).toBe(false);
       expect(projectSearch(context).state).toBe('review_required');
       expect(() => projectSearch({ ...context, configPath: 'other' })).toThrow();
+    });
+    it('does not attribute a later Auto approval to a replaced or retired Search tool', () => {
+      prepareMcpRegistration(context, {
+        action: 'edit',
+        registration: { ...registration, url: GUIDED_SEARCH_ENDPOINT },
+      }).publish();
+      const plan = { ...recipients, labels: ['Approved model'] };
+      const guided = target('project', 'guided-search');
+      const attach = (expected?: string) => {
+        const attachment = approveMcpAttachment(guided, discovery, [search], expected, accept);
+        prepareNetworkAuto(guided, attachment, plan, { isTTY: true })
+          .review([search])
+          .publish(accept);
+        return { route: 'exa-mcp', target: guided, attachment } as const;
+      };
+      const first = attach();
+      const active = prepareSearchChoice(context, projectSearch(context).version, {
+        source: first,
+        recipients: plan,
+      }).publish(accept);
+      const stop = () => prepareSearchChoice(context, active, null);
+      const pending = stop();
+      expect(pending.previousAuto).toBe('approved');
+      mcpToolRetirements(context, { subject: guided.subject, token: first.attachment }).record(
+        [search],
+        accept,
+      );
+      expect(stop().previousAuto).toBe('review_required');
+      expect(() => pending.publish(accept)).toThrow();
+      const replacement = attach(first.attachment);
+      expect(stop().previousAuto).toBe('review_required');
+      const renew = prepareSearchChoice(context, active, { source: replacement, recipients: plan });
+      expect(renew).toMatchObject({ previousAuto: 'review_required', nextAuto: 'approved' });
+      const detached = withdrawMcpAttachment(
+        context,
+        'team',
+        'project',
+        replacement.attachment,
+        accept,
+      );
+      const general = target();
+      const revision = approveMcpAttachment(general, discovery, [lookup], detached, accept);
+      prepareNetworkAuto(general, revision, plan, { isTTY: true }).review([lookup]).publish(accept);
+      expect(stop().previousAuto).toBe('review_required');
+      stop().publish(accept);
+      expect(networkAutoPermission(context, 'team', 'project').value?.ids).toEqual([lookup]);
     });
     it('pins the guided profile to one project tool and the entire reviewed schema', async () => {
       expect(() => target('project', 'guided-search')).toThrow('no target');
