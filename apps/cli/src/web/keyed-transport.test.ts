@@ -274,6 +274,32 @@ describe.skipIf(process.platform === 'win32')(
         expect(lines?.join(' ')).toContain(new Date(checked).toISOString());
       }
     });
+    it('shows prior checks and continuing charges during local repair of a staged replacement', async () => {
+      egress.openConnection.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+      await test()(new AbortController().signal);
+      const checked = searchTestStatus(home, active()).checked;
+      if (checked === undefined) throw new Error('missing check');
+      const stage = vi.spyOn(keys, 'set').mockImplementationOnce(() => {
+        throw new Error('incomplete');
+      });
+      expect(() =>
+        searchAccount(home, profile).change('save', accept, 'replacement-fixture'),
+      ).toThrow();
+      stage.mockRestore();
+      expect(searchAccount(home, profile).state).toBe('staged');
+      for (const view of [
+        await settings(undefined, true),
+        await settings(undefined, false, () => false),
+      ]) {
+        expect(view?.status).toContain('Local key management only');
+        expect(view?.actions.map((action) => action.id)).toEqual(['discard', 'remove']);
+        expect(view?.lines.join(' ')).toContain(
+          'Previous key · Checked · ' + new Date(checked).toISOString(),
+        );
+        expect(view?.lines.join(' ')).toContain('can still use credits on the previous key');
+      }
+      expect(egress.openConnection).toHaveBeenCalledOnce();
+    });
     it('does not lend an earlier verification to a replacement while setup loads', async () => {
       egress.openConnection.mockResolvedValueOnce(reply(200, '{"results":[]}'));
       await test()(new AbortController().signal);

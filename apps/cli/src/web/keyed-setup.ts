@@ -206,7 +206,7 @@ export function readKeyedSetup(
         lines: ['Reopen Search to review the current key.'],
         actions: [],
       };
-    const previous = staged && !!source;
+    const previous = staged && account.savedVersion !== undefined;
     const test = searchTestStatus(
       home,
       account.savedVersion ? { version: account.savedVersion } : undefined,
@@ -240,7 +240,10 @@ export function readKeyedSetup(
       ...observation,
       ...(previous
         ? [
-            'Projects with existing approvals can still use credits on the previous key. Finish or discard the change before testing or selecting a key.',
+            'Projects with existing approvals can still use credits on the previous key.' +
+              (qualified
+                ? ' Finish or discard the change before testing or selecting a key.'
+                : ' Discard the change here or finish it on an eligible host.'),
           ]
         : []),
       ...(test.summary ? [test.summary] : []),
@@ -276,29 +279,30 @@ export function readKeyedSetup(
           : saved
             ? 'Saved · inactive'
             : 'Uses credits';
-    const status = previous
-      ? 'Previous key active · Finish or discard change'
-      : !eligible()
-        ? test.pending
-          ? 'Test may have used credits · Check status'
-          : 'Unavailable · Local key management only'
-        : !source
-          ? state
-          : !recipients
-            ? 'Check /models · Review recipients'
-            : !selected
-              ? state
-              : readiness === 'plan'
-                ? 'Plan · Switch to Ask to search'
-                : readiness === 'auto-blocked'
-                  ? 'Off in Auto · Check /mode and keychain access'
-                  : readiness === 'ready'
-                    ? chat?.mode === 'auto'
-                      ? 'Ready in Auto · Uses credits'
-                      : 'Search ready · Uses credits'
-                    : readiness
-                      ? 'Selected · Check tools and model'
-                      : 'Selected · Check at chat start';
+    const status =
+      previous && qualified
+        ? 'Previous key active · Finish or discard change'
+        : !eligible()
+          ? test.pending
+            ? 'Test may have used credits · Check status'
+            : 'Unavailable · Local key management only'
+          : !source
+            ? state
+            : !recipients
+              ? 'Check /models · Review recipients'
+              : !selected
+                ? state
+                : readiness === 'plan'
+                  ? 'Plan · Switch to Ask to search'
+                  : readiness === 'auto-blocked'
+                    ? 'Off in Auto · Check /mode and keychain access'
+                    : readiness === 'ready'
+                      ? chat?.mode === 'auto'
+                        ? 'Ready in Auto · Uses credits'
+                        : 'Search ready · Uses credits'
+                      : readiness
+                        ? 'Selected · Check tools and model'
+                        : 'Selected · Check at chat start';
     if (source && !staged) {
       actions.unshift({
         id: 'test',
