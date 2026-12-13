@@ -2316,3 +2316,32 @@ regression on that revision. Both confirmed the date, warning,
 local-only status and two repair actions with no additional send.
 This closes the two cumulative reviews of the controlled path.
 Live service, OS and normal-entry qualification remain separate.
+
+## Unit 4 implementation plan
+
+Two independent readings of [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md)
+preceded code. The policy reviewer identified a cross-terminal lifetime
+gap. Bind a launch to the generations it observed even after another
+terminal removes a host and approves its replacement. Reconcile initial
+and refreshed removals separately from suspension. The product review
+required useful extracted text for a read, independent attempts, and
+a distinction between parser choice and qualification. Both reviewers
+confirmed the revised decision.
+
+Keep the comparison journey together for review. Implement these
+boundaries within that increment.
+
+- Limit HTML work to an inert, lazy CLI parser with bounded retained
+  structure. Measure the annotated corpus, malformed structure,
+  cancellation and excerpt cuts. Check the actual package closure.
+  The registry dates for the candidate, parse5 and entities are
+  2026-11-07, 2026-11-07 and 2026-10-29 respectively. All clear the
+  [cooling window](../../../standards/architectural-principles.md#9a-dependency-bump-cooling-window).
+- Bind the narrowed GET to project, invocation, recipients, interactive
+  mode and the reviewed URL through native admission. Update Auto
+  acceptance. Repeat the removal and re-addition with an old and a new
+  invocation. Preserve authored HTTP and workflow controls.
+- Use the same live observations for source inspection and the optional
+  structured-hit picker. Test identity, expiry, charge and refusal text,
+  both terminal layouts, the page limit and direct comparison. Verify
+  that attempts cannot upgrade evidence or grant permission.
