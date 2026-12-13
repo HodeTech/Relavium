@@ -6,6 +6,7 @@ import {
   type McpServerRegistration,
 } from '@relavium/shared';
 
+import { mcpRestrictionNotice } from './mcp-restriction.js';
 import { ConfigError } from '../config/errors.js';
 import {
   ConfigRevisionChangedError,
@@ -593,11 +594,7 @@ export function openMcpRegistrationEditor(
           refresh(change.namespace);
         } catch (error) {
           if (error instanceof McpRegistrationRestrictedError) {
-            context.close(
-              error.autoWithdrawn
-                ? 'Save failed. Auto off. Tools ' + error.attachmentDisposition + '. See /mcp.'
-                : 'Save failed. MCP access ' + error.attachmentDisposition + '. Review /mcp.',
-            );
+            context.close(mcpRestrictionNotice(error));
             refresh(change.namespace);
             return;
           }

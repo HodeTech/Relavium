@@ -1,4 +1,6 @@
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import { McpRegistrationRestrictedError } from '../config/write.js';
+import { mcpRestrictionNotice } from './mcp-restriction.js';
 import { keyHint } from '../render/tui/legend.js';
 import type { GuidedSetup, UseSearchReview } from '../web/guided-setup.js';
 import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
@@ -107,6 +109,7 @@ export function openSearchSession(
   let state: GuidedSetup | undefined;
   let use: UseSearchReview | undefined;
   let checked = false;
+  let attached = false;
   let work: AbortController | undefined;
   let pending:
     | { step: number; question: string; run: (signal: AbortSignal) => Promise<void> }
@@ -125,21 +128,27 @@ export function openSearchSession(
     work = active;
     const { signal } = active;
     pending = undefined;
+    attached = false;
     ctx.discardNotices();
     ctx.setContent(step, { kind: 'loading', what }, [], false);
     ctx.goToStep(step);
-    const failed = () => {
+    const failed = (cause: unknown) => {
       if (signal.aborted) return;
       ctx.setContent(
         RETRY,
         {
           kind: 'list',
-          lead: failure,
+          lead:
+            cause instanceof McpRegistrationRestrictedError
+              ? mcpRestrictionNotice(cause)
+              : attached
+                ? 'Attachment saved · Reload to check Search selection.'
+                : failure,
           rows: [
             recheck
               ? { id: 'recheck', label: 'Check again', detail: 'Review before connecting' }
               : { id: 'retry', label: 'Reload Search settings' },
-            { id: 'leave', label: 'Continue without changes' },
+            { id: 'leave', label: 'Close' },
           ],
         },
         [],
@@ -154,8 +163,8 @@ export function openSearchSession(
         if (signal.aborted) return;
         try {
           await operation(signal);
-        } catch {
-          failed();
+        } catch (cause) {
+          failed(cause);
         }
       },
       failed,
@@ -324,9 +333,9 @@ export function openSearchSession(
         { name: 'Details', back: ROUTES, content: report([]) },
         confirm('Save connection', 'save'),
         confirm('Check available tools', 'check'),
-        { name: 'Use in this project', back: ROUTES, content: report([]) },
+        { name: 'Use in this project', back: ROUTES, closeGivesWay: true, content: report([]) },
         confirm('Review Search', 'use', TOOL),
-        { name: 'Use in Auto', back: ROUTES, content: report([]) },
+        { name: 'Use in Auto', back: ROUTES, closeGivesWay: true, content: report([]) },
         confirm('Allow in Auto', 'allow', AUTO),
         confirm('Stop Auto', 'stop'),
         confirm('Turn off search', 'turn off'),
@@ -405,7 +414,9 @@ export function openSearchSession(
               proposal.lines,
               'Use Exa MCP for Search in this project?',
               async (signal) => {
-                const version = await proposal.publish(signal);
+                const version = await proposal.publish(signal, () => {
+                  if (!signal.aborted) attached = true;
+                });
                 const next = await read(signal);
                 signal.throwIfAborted();
                 show(ctx, next);
@@ -453,7 +464,7 @@ export function openSearchSession(
               : 'Selection unconfirmed. Check saved access.'
             : 'Change unconfirmed. Reload Search settings.',
           WORK,
-          network,
+          edit.step === CHECK,
         );
       },
       stepChanged(ctx, _from, to) {

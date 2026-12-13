@@ -10,7 +10,7 @@ function size(value: unknown) {
 function bytes(value: string) {
   return size(value) - 2;
 }
-const ellipsis = '…';
+const ellipsis = ' …';
 
 /** Work on scalar boundaries and account for JSON escapes. Never emit a
  * truncated URL token, even in prose with no recognizable result layout. */
@@ -48,7 +48,8 @@ export function searchDestination(value: string) {
     value.length > 4096 ||
     Buffer.byteLength(value) > 4096 ||
     /[\s\p{C}\\]/u.test(value) ||
-    !extractChatHttpAuthority(value)
+    !extractChatHttpAuthority(value) ||
+    /\/(?:\.|%2e){1,2}(?:\/|$)/iu.test(value.split(/[?#]/u, 1)[0] ?? '')
   )
     return undefined;
   try {
@@ -61,7 +62,7 @@ export function searchDestination(value: string) {
       /[?&#](?:token|key|password|secret|access_token|auth|api[_-]?key|signature|session)=/iu.test(
         decoded,
       ) ||
-      (url.href !== value && url.href !== value + '/') ||
+      Buffer.byteLength(url.href) > 4096 ||
       url.username ||
       url.password
     )

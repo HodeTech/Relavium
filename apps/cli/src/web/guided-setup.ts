@@ -133,28 +133,7 @@ function guided(
   const { name, entry, selection, blocked } = connection(context);
   const saved = entry?.source === 'operator' && !selection.namespace.startsWith('legacy/');
   const registration = entry && registrationSnapshot(context, entry);
-  const recipients = access?.recipients();
-  const profile = access?.profiles;
-  const target =
-    entry && profile && !blocked
-      ? prepareNetworkAttachmentTarget(context, entry, 'project', profile, 'guided-search')
-      : undefined;
-  const attachment = target && networkAttachment(target);
-  const source: GuidedSearchBinding | undefined =
-    target && attachment && permittedNetworkTools(target, attachment.token).length
-      ? { route: 'exa-mcp', target, attachment: attachment.token }
-      : undefined;
-  const selected =
-    !!source && !!recipients && selectedSearchCurrent(context, version, source, recipients);
   const auto = saved && !blocked ? networkAutoPermission(context, name, 'project') : undefined;
-  const allowed =
-    !!source &&
-    !!recipients &&
-    !!auto &&
-    permittedNetworkTools(source.target, source.attachment, {
-      version: auto.version,
-      recipients: recipients.proof,
-    }).length === 1;
   const check = () => {
     assertProject();
     const next = connection(context);
@@ -166,10 +145,9 @@ function guided(
     )
       return permissionConflict();
   };
-  const savedState = {
-    selected,
+  const local = {
+    selected: false,
     saved,
-    allowed,
     manage: saved ? selection : undefined,
     stop:
       auto && auto.state !== 'off'
@@ -185,161 +163,201 @@ function guided(
           }
         : undefined,
   };
-  if (
-    !profile?.guidedSchema ||
-    !profile.current() ||
-    !profile.enabled('http', false, false) ||
-    !access
-  )
-    return { ...savedState, reason: unavailable };
-  if (blocked || (entry && !target)) return { ...savedState, reason: conflict };
-  if (!recipients?.labels.length || !recipients.current())
-    return { ...savedState, reason: 'Choose a supported model and review its recipients first.' };
-  const assertCurrent = () => {
-    check();
+  try {
+    if (blocked) return { ...local, reason: conflict };
+    const profile = access?.profiles;
     if (
+      !profile?.guidedSchema ||
+      !/^[0-9a-f]{64}$/u.test(profile.guidedSchema) ||
       !profile.current() ||
       !profile.enabled('http', false, false) ||
-      !recipients.current() ||
-      access.recipients()?.proof !== recipients.proof
+      !access
     )
-      return permissionConflict();
-  };
-  const privacy = [
-    'Search without an account · Exa MCP · ' + GUIDED_SEARCH_TOOL,
-    'Use public information only. Exa receives the exact phrase as query and objective.',
-    'Results go to ' + recipients.labels.map(exactMcpReviewValue).join(', ') + '.',
-    'Model processing can cost money. Chat history may retain facts and links.',
-  ];
-  if (!entry) {
-    return {
-      ...savedState,
-      save() {
-        assertCurrent();
-        const review = prepareMcpRegistrationReview(context, {
-          action: 'add',
-          name,
-          transport: 'http',
-          target: GUIDED_SEARCH_ENDPOINT,
-        });
-        return {
-          lines: [
-            ...scopeLines,
-            ...privacy,
-            ...review.lines,
-            'Save to the global operator config. No account, connection, search or tool grant.',
-          ],
-          publish: () => review.publish(assertCurrent).durability,
-        };
-      },
+      return { ...local, reason: unavailable };
+    const recipients = access.recipients();
+    if (
+      !recipients?.labels.length ||
+      recipients.labels.some((label) => !label.trim()) ||
+      !/^[0-9a-f]{64}$/u.test(recipients.proof) ||
+      !recipients.current()
+    )
+      return { ...local, reason: 'Choose a supported model and review its recipients first.' };
+    const labels = JSON.stringify(recipients.labels);
+    const proof = recipients.proof;
+    const schema = profile.guidedSchema;
+
+    const target =
+      entry && profile && !blocked
+        ? prepareNetworkAttachmentTarget(context, entry, 'project', profile, 'guided-search')
+        : undefined;
+    const attachment = target && networkAttachment(target);
+    const source: GuidedSearchBinding | undefined =
+      target && attachment && permittedNetworkTools(target, attachment.token).length
+        ? { route: 'exa-mcp', target, attachment: attachment.token }
+        : undefined;
+    const selected = !!source && selectedSearchCurrent(context, version, source, recipients);
+    if (entry && !target) return { ...local, reason: conflict };
+    const allowed =
+      !!source &&
+      selected &&
+      !!auto &&
+      permittedNetworkTools(source.target, source.attachment, {
+        version: auto.version,
+        recipients: recipients.proof,
+      }).length === 1;
+    const savedState = { ...local, selected, allowed };
+    const assertCurrent = () => {
+      check();
+      const fresh = access.recipients();
+      if (
+        !profile.current() ||
+        !profile.enabled('http', false, false) ||
+        !recipients.current() ||
+        !fresh?.current() ||
+        fresh.proof !== proof ||
+        JSON.stringify(fresh.labels) !== labels ||
+        profile.guidedSchema !== schema
+      )
+        return permissionConflict();
     };
-  }
-  if (selected && source) {
-    if (allowed) return savedState;
-    if (access.tty.isTTY !== true)
-      return { ...savedState, reason: 'Use an interactive terminal to allow Auto.' };
-    return {
-      ...savedState,
-      auto() {
-        assertCurrent();
-        const prepare = prepareMcpAutoReview(
-          context,
-          { ...selection, scope: 'project', revision: source.attachment },
-          { ...access, recipients: () => recipients },
-        );
-        const decision = prepare.review(prepare.offered);
-        return {
-          lines: [
-            ...prepare.lines,
-            'Allow only ' + GUIDED_SEARCH_TOOL + ' in Auto. Use public information only.',
-            ...decision.selected.map(prepare.describe),
-          ],
-          publish() {
-            decision.publish(() => {
-              assertCurrent();
-              if (!selectedSearchCurrent(context, version, source, recipients))
-                return permissionConflict();
-            });
-          },
-        };
-      },
-    };
-  }
-  const lines = [
-    ...scopeLines,
-    ...privacy,
-    'Replace the previous Search selection for all modes. Its independent settings remain saved.',
-    'Ask and Accept Edits review every call. Plan cannot search.',
-  ];
-  if (source) {
-    return {
-      ...savedState,
-      reuse() {
-        assertCurrent();
-        const edit = prepareSearchChoice(context, version, { source, recipients });
-        return {
-          lines: [
-            ...lines,
-            'Reuse ' + exactMcpReviewValue(name) + ' · ' + GUIDED_SEARCH_ENDPOINT,
-            'No server key. Limited free access. Five results requested.',
-            'Eligible chats may connect on startup or refresh. No connection during this change.',
-            edit.nextAuto === 'approved'
-              ? 'Resume the existing Auto approval, including queued turns, if global risks are accepted.'
-              : 'Auto stays off until approved separately.',
-          ],
-          publish: () => edit.publish(assertCurrent),
-        };
-      },
-    };
-  }
-  if (!target) return permissionConflict();
-  return {
-    ...savedState,
-    async checkTools() {
-      assertCurrent();
-      const review = await prepareMcpAttachmentReview(
-        context,
-        selection,
-        'project',
-        { ...owner, assertAdmitting: assertCurrent },
-        profile,
-        'guided-search',
-      );
+    const privacy = [
+      'Search without an account · Exa MCP · ' + GUIDED_SEARCH_TOOL,
+      'Use public information only. Exa receives the exact phrase as query and objective.',
+      'Results go to ' + recipients.labels.map(exactMcpReviewValue).join(', ') + '.',
+      'Model processing can cost money. Chat history and terminal scrollback may retain facts and links.',
+    ];
+    if (!entry) {
       return {
-        lines: [
-          ...scopeLines,
-          ...privacy,
-          ...review.destinationLines,
-          'Check the available tools once with Exa. No search phrase is sent. This grants no tool access.',
-        ],
-        async discover(signal: AbortSignal) {
-          const [tool] = await review.discover(signal);
-          if (!tool) return permissionConflict();
+        ...savedState,
+        save() {
+          assertCurrent();
+          const review = prepareMcpRegistrationReview(context, {
+            action: 'add',
+            name,
+            transport: 'http',
+            target: GUIDED_SEARCH_ENDPOINT,
+          });
           return {
             lines: [
-              ...lines,
-              ...review.destinationLines,
-              ...review.replacementLines,
-              'Limited free access. Five results requested. Eligible chats may connect at startup or refresh.',
-              'Auto requires a separate decision.',
-              'Only ' + GUIDED_SEARCH_TOOL + ' · ' + tool,
-              'Check tools again now. No search sent. Other server tools remain excluded.',
+              ...scopeLines,
+              ...privacy,
+              ...review.lines,
+              'Save to the global operator config. No account, connection, search or tool grant.',
             ],
-            async publish(signal: AbortSignal) {
-              const token = await review.publish([tool], signal);
-              signal.throwIfAborted();
-              assertCurrent();
-              const next: GuidedSearchBinding = { route: 'exa-mcp', target, attachment: token };
-              const edit = prepareSearchChoice(context, version, { source: next, recipients });
-              // Never inherit an approval made between the two local publications.
-              if (edit.nextAuto === 'approved') return permissionConflict();
-              return edit.publish(assertCurrent);
+            publish: () => review.publish(assertCurrent).durability,
+          };
+        },
+      };
+    }
+    if (selected && source) {
+      if (allowed) return savedState;
+      if (access.tty.isTTY !== true)
+        return { ...savedState, reason: 'Use an interactive terminal to allow Auto.' };
+      return {
+        ...savedState,
+        auto() {
+          assertCurrent();
+          const prepare = prepareMcpAutoReview(
+            context,
+            { ...selection, scope: 'project', revision: source.attachment },
+            { ...access, recipients: () => recipients },
+          );
+          const decision = prepare.review(prepare.offered);
+          return {
+            lines: [
+              ...prepare.lines,
+              'Allow only ' + GUIDED_SEARCH_TOOL + ' in Auto. Use public information only.',
+              ...decision.selected.map(prepare.describe),
+            ],
+            publish() {
+              decision.publish(() => {
+                assertCurrent();
+                if (!selectedSearchCurrent(context, version, source, recipients))
+                  return permissionConflict();
+              });
             },
           };
         },
       };
-    },
-  };
+    }
+    const lines = [
+      ...scopeLines,
+      ...privacy,
+      'Replace the previous Search selection for all modes. Its independent settings remain saved.',
+      'Ask and Accept Edits review every call. Plan cannot search.',
+    ];
+    if (source) {
+      return {
+        ...savedState,
+        reuse() {
+          assertCurrent();
+          const edit = prepareSearchChoice(context, version, { source, recipients });
+          return {
+            lines: [
+              ...lines,
+              'Reuse ' + exactMcpReviewValue(name) + ' · ' + GUIDED_SEARCH_ENDPOINT,
+              'No server key. Limited free access. Five results requested.',
+              'Eligible chats may connect on startup or refresh. No connection during this change.',
+              edit.nextAuto === 'approved'
+                ? 'Resume the existing Auto approval, including queued turns, if global risks are accepted.'
+                : 'Auto stays off until approved separately.',
+            ],
+            publish: () => edit.publish(assertCurrent),
+          };
+        },
+      };
+    }
+    if (!target) return permissionConflict();
+    return {
+      ...savedState,
+      async checkTools() {
+        assertCurrent();
+        const review = await prepareMcpAttachmentReview(
+          context,
+          selection,
+          'project',
+          { ...owner, assertAdmitting: assertCurrent },
+          profile,
+          'guided-search',
+        );
+        return {
+          lines: [
+            ...scopeLines,
+            ...privacy,
+            ...review.destinationLines,
+            'Check the available tools once with Exa. No search phrase is sent. This grants no tool access.',
+          ],
+          async discover(signal: AbortSignal) {
+            const [tool] = await review.discover(signal);
+            if (!tool) return permissionConflict();
+            return {
+              lines: [
+                ...lines,
+                ...review.destinationLines,
+                ...review.replacementLines,
+                'Limited free access. Five results requested. Eligible chats may connect at startup or refresh.',
+                'Auto requires a separate decision.',
+                'Only ' + GUIDED_SEARCH_TOOL + ' · ' + tool,
+                'Check tools again now. No search sent. Other server tools remain excluded.',
+              ],
+              async publish(signal: AbortSignal, onAttached?: () => void) {
+                const token = await review.publish([tool], signal, onAttached);
+                signal.throwIfAborted();
+                assertCurrent();
+                const next: GuidedSearchBinding = { route: 'exa-mcp', target, attachment: token };
+                const edit = prepareSearchChoice(context, version, { source: next, recipients });
+                // Never inherit an approval made between the two local publications.
+                if (edit.nextAuto === 'approved') return permissionConflict();
+                return edit.publish(assertCurrent);
+              },
+            };
+          },
+        };
+      },
+    };
+  } catch {
+    return { ...local, reason: 'Check the connection and model recipients before using Search.' };
+  }
 }
 
 interface Review<Result> {
@@ -348,7 +366,7 @@ interface Review<Result> {
 }
 export interface UseSearchReview {
   readonly lines: readonly string[];
-  publish(signal: AbortSignal): Promise<string> | string;
+  publish(signal: AbortSignal, onAttached?: () => void): Promise<string> | string;
 }
 export interface DiscoveryReview {
   readonly lines: readonly string[];

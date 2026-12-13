@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { McpRegistrationRestrictedError } from '../config/write.js';
+import * as registration from '../mcp/registration-review.js';
 import { loadChatConfig } from '../config/load.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import * as local from '../mcp/anchored-permission.js';
@@ -153,6 +155,8 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         expect(readMcpRegistrations(context)).toHaveLength(1);
         ui.confirm();
         await ui.until('Use in this project');
+        for (const renderer of ['alt', 'inline'] as const)
+          expect(ui.screen(renderer)).toContain('Space');
         expect(connect).toHaveBeenCalledTimes(1);
         expect(ui.rows().all[0]).toContain('[ ]');
         ui.choose('review');
@@ -309,6 +313,96 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     if (!approval || !current.offReview) throw new Error('missing decisions');
     current.offReview.publish();
     expect(() => approval.publish()).toThrow();
+    expect(auto().state).toBe('off');
+  });
+  it.each([false, true])(
+    'discloses completed restrictions after a late registration failure with Auto %s',
+    async (auto) => {
+      const prepare = registration.prepareMcpRegistrationReview;
+      vi.spyOn(registration, 'prepareMcpRegistrationReview').mockImplementationOnce((...args) => ({
+        ...prepare(...args),
+        publish() {
+          throw new McpRegistrationRestrictedError(
+            context.home,
+            'suspended',
+            new Error('private'),
+            auto,
+          );
+        },
+      }));
+      const ui = await open();
+      try {
+        ui.enter();
+        await ui.until('Save connection');
+        expect(JSON.stringify(ui.step().state.content)).toContain('scrollback');
+        ui.confirm();
+        await ui.until('Needs review');
+        for (const renderer of ['alt', 'inline'] as const) {
+          const screen = ui.screen(renderer);
+          expect(screen).toContain('suspended');
+          expect(screen).toContain('/mcp');
+          if (auto) expect(screen).toContain('Auto off');
+          expect(screen).not.toContain('private');
+        }
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
+  it('offers a local reload rather than discovery after attachment commits', async () => {
+    read().save?.().publish();
+    const ui = await open();
+    try {
+      ui.enter();
+      await ui.until('Check available tools');
+      ui.confirm();
+      await ui.until('Use in this project');
+      ui.enter();
+      ui.choose('review');
+      vi.spyOn(local, 'replacePermission').mockImplementationOnce(() => {
+        throw new Error('interrupted');
+      });
+      ui.confirm();
+      await ui.until('Needs review');
+      expect(ui.rows().highlighted).toBe('retry');
+      expect(ui.screen('inline')).toContain('Attachment saved');
+      ui.enter();
+      await ui.until('Project');
+      expect(ui.screen('alt')).toContain('Saved · inactive');
+      expect(connect).toHaveBeenCalledTimes(2);
+    } finally {
+      ui.host.dispose();
+    }
+  });
+  it('keeps stop and management local when a recipient or profile is unavailable', async () => {
+    read().save?.().publish();
+    const signal = new AbortController().signal;
+    const review = await read().checkTools?.();
+    if (!review) throw new Error('no check');
+    await (await review.discover(signal)).publish(signal);
+    const original = policy.recipients();
+    const stale = read().auto?.();
+    if (!stale) throw new Error('no auto');
+    const recipients = vi.spyOn(policy, 'recipients');
+    recipients.mockReturnValueOnce({ ...original, labels: [] });
+    expect(() => stale.publish()).toThrow();
+    expect(auto().state).toBe('off');
+    read().auto?.().publish();
+    expect(auto().state).toBe('approved');
+    const unavailable = (): never => {
+      throw new Error('unavailable');
+    };
+    recipients.mockImplementationOnce(unavailable).mockReturnValueOnce({ ...original, labels: [] });
+    for (let i = 0; i < 3; i++) {
+      if (i === 2) vi.spyOn(policy.profiles, 'current').mockImplementationOnce(unavailable);
+      const next = read();
+      expect(next.selected).toBe(false);
+      expect(next.allowed).toBeFalsy();
+      expect(next.manage).toBeDefined();
+      expect(next.stop).toBeDefined();
+      if (i === 2) next.stop?.publish();
+    }
     expect(auto().state).toBe('off');
   });
   it('rejects a changed project choice before the second listing', async () => {

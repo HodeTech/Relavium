@@ -200,6 +200,35 @@ describe('bounded search evidence', () => {
     'https://me@docs.example/',
     'https://docs.example/%ZZ',
   ])('drops an unusable destination %#', (url) => expect(searchDestination(url)).toBeUndefined());
+  it.each([
+    'https://docs.example#guide',
+    'https://docs.example?q=Atlas',
+    'https://docs.example:443/guide',
+    'https://Docs.example/guide',
+    'https://docs.example/İstanbul',
+  ])('keeps a fitting destination after URL serialization %s', (url) => {
+    expect(searchDestination(url)).toBe(new URL(url).href);
+    const text =
+      'Title: One\nURL: https://docs.example/a\nText: ' +
+      long +
+      '\nTitle: Two\nURL: ' +
+      url +
+      '\nText: İkinci';
+    expect(guidedEvidence(text)?.text).toContain('URL: ' + url + '\nText: İkinci');
+    expect(keyedEvidence({ results: [{ url }] }, 1, id).state).toBe('results');
+  });
+  it('checks the normalized size without allowing a changed path', () => {
+    expect(searchDestination('https://docs.example/' + 'ş'.repeat(800))).toBeUndefined();
+    expect(searchDestination('https://docs.example/%2e./file')).toBeUndefined();
+  });
+  it('separates the omission mark from an adjacent complete link', () => {
+    const url = 'https://docs.example/guide';
+    const text = url + ' https://docs.example/' + 'abc/'.repeat(3000);
+    expect(guidedEvidence(text)?.text.split(/\s/u)[0]).toBe(url);
+    const keyed = keyedEvidence({ results: [{ url, highlights: [text] }] }, 1, id);
+    if (keyed.state !== 'results') throw new Error('expected result');
+    expect(keyed.evidence.results[0]?.snippet?.split(/\s/u)[0]).toBe(url);
+  });
   it('distinguishes empty, filtered, malformed and complete provider results', () => {
     expect(keyedEvidence({ results: [] }, 5, id).state).toBe('empty');
     expect(keyedEvidence({ results: [{}] }, 5, id).state).toBe('unusable');
