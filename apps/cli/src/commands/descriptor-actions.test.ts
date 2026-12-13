@@ -110,9 +110,9 @@ const cases: readonly Case[] = [
   },
   {
     id: 'chat',
-    argv: ['chat', '-p', 'task', '--mode', 'auto', '--accept-auto-risks', '2'],
+    argv: ['chat', '-p', 'task', '--mode', 'auto', '--accept-auto-risks', '3'],
     positionals: [],
-    options: { print: 'task', mode: 'auto', acceptAutoRisks: '2' },
+    options: { print: 'task', mode: 'auto', acceptAutoRisks: '3' },
   },
   { id: 'chat-resume', argv: ['chat-resume', 's1'], positionals: ['s1'], options: {} },
   {
@@ -1023,9 +1023,9 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
 
   it.each([
     ['list', '--mode', 'auto'],
-    ['list', '--accept-auto-risks', '2'],
+    ['list', '--accept-auto-risks', '3'],
     ['export', 'x', '--mode', 'auto'],
-    ['resume', 'x', '--accept-auto-risks', '2'],
+    ['resume', 'x', '--accept-auto-risks', '3'],
     ['list', '--model', 'm'],
   ])(
     'refuses a chat start option beside the chat subcommand (chat %s %s) before the subcommand runs',

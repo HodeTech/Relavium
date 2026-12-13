@@ -70,7 +70,7 @@ describe('standalone starting mode construction', () => {
       join(home, '.relavium', 'config.toml'),
       // The operator has accepted `auto`'s risks (ADR-0174 §3), so a configured `auto` is one the tests below can observe; the acceptance itself is
       // covered by starting-mode-acceptance.test.ts.
-      `[preferences]\nauto_risks_accepted = 2\ndefault_mode = "${mode}"\n`,
+      `[preferences]\nauto_risks_accepted = 3\ndefault_mode = "${mode}"\n`,
     );
   }
   function writeProject(mode: string): void {

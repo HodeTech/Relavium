@@ -1,6 +1,6 @@
 /**
  * What a person accepts before `auto` acts on its own ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
- * §3; the canonical home of the words is [command-permissions.md](../../../../docs/reference/cli/command-permissions.md#the-acceptance), version 2).
+ * §3; the canonical home of the words is [command-permissions.md](../../../../docs/reference/cli/command-permissions.md#the-acceptance), version 3).
  *
  * The risks come first, because they are what is accepted. The text is CLOSED: no repository file, tool, model or flag supplies a word of it, and a
  * test pins its hash beside {@link AUTO_RISKS_VERSION}: a change that widens what `auto` does without asking needs a new version, so everyone is asked
@@ -22,7 +22,7 @@ export interface AutoRisksText {
   readonly closing: string;
 }
 
-/** Version 2 of the text. */
+/** Version 3 of the text. */
 export const AUTO_RISKS_TEXT: AutoRisksText = Object.freeze({
   title: 'Before you use auto',
   intro:
@@ -33,7 +33,7 @@ export const AUTO_RISKS_TEXT: AutoRisksText = Object.freeze({
     "Commands run this project's own code: scripts, tests, builds, install scripts and git hooks.",
     "A command can read your files, send them over the network, install packages, push commits, delete or overwrite files here and rewrite local git history. Undo covers only the agent's own file edits, and only while undo is on.",
     'Local MCP tools and servers declared by an authored agent can run without asking. Later chats can read notes that the agent saves.',
-    'In interactive chat, enabled Web access can send search phrases and page addresses without asking, including on queued turns. Search can use paid credits beyond your model budget.',
+    'In interactive chat, enabled Web access can send search phrases and page addresses without asking, including on queued turns. With your search key, up to three searches per turn can spend account credits beyond your model budget.',
     'For the built-in agent, network MCP tools also need separate Auto approval. They can send arguments and change remote data. Results can reach the selected models and their fallbacks. Review access in /permissions.',
     'The checks below read the command as typed and know a fixed list of programs and actions. A command run through a shell, a script or a package script, or one not on the list, is not stopped. On Windows file commands usually run through a shell, so these checks rarely apply there.',
     'Nothing limits time or spend unless you set a limit.',

@@ -13,8 +13,9 @@ describe('createAutoAcceptance', () => {
   it('starts from what the first strict load saw: the current version, or more, is accepted; none, zero or a malformed value is not', () => {
     for (const [initial, accepted] of [
       [1, false],
-      [3, true],
-      [2, true],
+      [AUTO_RISKS_VERSION + 1, true],
+      [AUTO_RISKS_VERSION, true],
+      [2, false],
       [undefined, false],
       [0, false],
       [-1, false],
