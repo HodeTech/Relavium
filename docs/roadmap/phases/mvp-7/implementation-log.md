@@ -835,3 +835,27 @@ without network activity.
 The rerun passed all 28 workspace checks and seven builds. CLI passed
 33,455 tests with 83 skipped. Formatting, links, anchors, strip-only
 syntax and diff checks passed for the changed files.
+
+### Sixth Home review and documentation correction
+
+At `637798dbe` the lifecycle reviewer ran 48 checks in seven suites and
+the independent policy reviewer ran 103 in five. The terminal review
+covered 144 scenarios, 2,736 frame projections and 6,228 checks.
+All three passed the runtime behavior. The surface reviewer identified
+a misleading promise of project command withdrawal in the Home guide
+and command reference. The second correction had described an older
+version of the permissions popup.
+
+Direct the reader to the shell for legacy cleanup. Distinguish the
+read-only allowlist in Home from session approvals in chat. Retain the
+historical card record in the command policy and point current keyboard
+instructions to the post-Unit 9 policy.
+
+With an isolated home and the offline guard, the built CLI showed the
+read-only allowlist and both Web and MCP controls, with no remembered
+command action. Both renderers at 80 × 24 and 100 × 30 completed a Web
+refresh and exited 0. Piped usage and JSON errors went to stderr with
+exit 2 and empty stdout. Group help went to stdout with exit 0.
+
+All 28 workspace checks and seven builds passed. CLI ran 33,455 passing
+tests and skipped 83. Relative link, anchor and diff checks passed.
