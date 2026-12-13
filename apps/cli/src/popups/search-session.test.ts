@@ -244,6 +244,47 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
+  it.each(['standalone-chat', 'home-chat', 'home'] as const)(
+    'restores the Search row after details and connection management from %s',
+    async (surface) => {
+      read().save?.().publish();
+      const ui = await open(surface);
+      try {
+        ui.choose('manage');
+        await ui.until('MCP permissions');
+        ui.escape();
+        await ui.until('Project');
+        expect(ui.rows().highlighted).toBe('manage');
+        ui.enter();
+        await ui.until('MCP permissions');
+        ui.choose('manage');
+        await ui.until('MCP servers');
+        ui.escape();
+        await ui.until('MCP permissions');
+        ui.escape();
+        await ui.until('Project');
+        expect(ui.rows().highlighted).toBe('manage');
+        ui.choose('details');
+        await ui.until('Details');
+        ui.escape();
+        await ui.until('Project');
+        expect(ui.rows().highlighted).toBe('details');
+        ui.choose('manage');
+        await ui.until('MCP permissions');
+        writeFileSync(join(context.home, '.relavium', 'config.toml'), '');
+        ui.escape();
+        await ui.until('Project');
+        expect(ui.rows().highlighted).toBe('guide');
+        expect(ui.screen('alt')).not.toContain('Manage connection');
+        ui.escape();
+        await ui.until('Domains');
+        expect(ui.rows().highlighted).toBe('search');
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
   it('keeps production closed, still offers domain management and returns to the right row', async () => {
     const ui = await open('home', false);
     try {

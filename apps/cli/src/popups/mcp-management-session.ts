@@ -65,6 +65,7 @@ export function openMcpManagement(
   parent?: PopupContext,
   reopenAt?: McpRegistrationSelection,
   restore?: (selection?: McpRegistrationSelection) => void,
+  returnToSearch?: (parent: PopupContext) => void,
 ): PopupOpenResult {
   const { host, origin, port } = request;
   const read = port.operator?.mcp;
@@ -949,8 +950,9 @@ export function openMcpManagement(
         );
       },
       closed(reason) {
-        if (!parent && reason === 'escape')
-          restore?.(items.find((item) => idFor(item) === selected) ?? reopenAt);
+        if (reason !== 'escape') return;
+        if (parent) returnToSearch?.(parent);
+        else restore?.(items.find((item) => idFor(item) === selected) ?? reopenAt);
       },
       stepChanged: (context, from, to) => {
         if (from === CREDENTIAL_PATH) credentialPath = undefined;

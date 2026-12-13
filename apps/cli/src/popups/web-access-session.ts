@@ -66,7 +66,11 @@ export function openWebAccess(
   origin: PopupOrigin,
   port: WebPermissionsPort,
   owner?: PopupWorkOwner,
-  manage?: (selection: McpRegistrationSelection) => void,
+  manage?: (
+    permissions: PopupContext,
+    selection: McpRegistrationSelection,
+    back: (parent: PopupContext) => void,
+  ) => void,
   initialRow?: string,
 ): PopupOpenResult {
   const listHint = port.search
@@ -78,16 +82,26 @@ export function openWebAccess(
   const searchAction = port.search ? [{ key: 's', verb: 'search' }] : [];
   const actions = [...controls, ...searchAction];
   const search = (context: PopupContext) => {
-    if (!port.search) return;
+    const read = port.search;
+    if (!read) return;
     context.close();
-    openSearchSession(
-      parent,
-      origin,
-      port.search,
-      owner,
-      (focus) => openWebAccess(parent, origin, port, owner, manage, focus),
-      manage,
-    );
+    // The full MCP editor replaces Permissions. Use its restored parent on
+    // return and rebuild Search from fresh local state in the same child slot.
+    const showSearch = (permissions: PopupContext, initial?: string) => {
+      openSearchSession(
+        permissions,
+        origin,
+        read,
+        owner,
+        (focus) => openWebAccess(permissions, origin, port, owner, manage, focus),
+        manage
+          ? (selection) =>
+              manage(permissions, selection, (restored) => showSearch(restored, 'manage'))
+          : undefined,
+        initial,
+      );
+    };
+    showSearch(parent);
   };
   let pending:
     | { action: 'add' | 'remove'; domain: string; edit: ReturnType<WebPermissionsPort['prepare']> }

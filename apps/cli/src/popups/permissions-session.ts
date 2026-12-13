@@ -128,11 +128,21 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
   const handlers: PopupHandlers = {
     control: (context, key, row) => {
       if (context.stepIndex() !== PERMISSIONS_STEP.list) return;
-      const launch = (permissions: PopupContext, selection?: McpRegistrationSelection) => {
-        openMcpManagement(request, permissions, selection, (current) => {
-          const reopened = openPermissionsPopup(request);
-          if (reopened.opened) launch(reopened.context, current);
-        });
+      const launch = (
+        permissions: PopupContext,
+        selection?: McpRegistrationSelection,
+        returnToSearch?: (parent: PopupContext) => void,
+      ) => {
+        openMcpManagement(
+          request,
+          permissions,
+          selection,
+          (current) => {
+            const reopened = openPermissionsPopup(request);
+            if (reopened.opened) launch(reopened.context, current, returnToSearch);
+          },
+          returnToSearch,
+        );
       };
       if (key === 'w' && web !== undefined) {
         openWebAccess(
@@ -140,7 +150,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
           origin,
           web,
           port.workOwner,
-          port.operator?.mcp ? (selection) => launch(context, selection) : undefined,
+          port.operator?.mcp ? launch : undefined,
         );
         return;
       }

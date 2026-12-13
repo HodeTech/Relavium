@@ -117,7 +117,10 @@ export function openSearchSession(
   owner: PopupWorkOwner | undefined,
   back: (focus: string) => void,
   manage?: (selection: McpRegistrationSelection) => void,
+  initialRow?: string,
 ) {
+  let focus = initialRow;
+  let sourceRow: string | undefined;
   let state: GuidedSetup | undefined;
   let use: UseSearchReview | undefined;
   let checked = false;
@@ -203,7 +206,17 @@ export function openSearchSession(
     state = next;
     use = undefined;
     checked = false;
-    ctx.setContent(ROUTES, routes(next, origin, !!manage), [], 'open');
+    const list = routes(next, origin, !!manage);
+    const restore = focus;
+    focus = undefined;
+    ctx.setContent(
+      ROUTES,
+      list.kind === 'list' && restore && list.rows.some((row) => row.id === restore)
+        ? { ...list, initialRow: restore }
+        : list,
+      [],
+      'open',
+    );
     ctx.goToStep(ROUTES);
   };
   const load = (ctx: PopupContext) =>
@@ -418,6 +431,7 @@ export function openSearchSession(
         const current = state;
         if (!current) return;
         if (step === ROUTES && row) {
+          sourceRow = row.id;
           if (row.id === 'link') {
             ctx.close();
             back('link');
@@ -520,7 +534,8 @@ export function openSearchSession(
       chordRefused(ctx) {
         ctx.notify('Not confirmed. Review and try again.');
       },
-      stepChanged(ctx, _from, to) {
+      stepChanged(ctx, from, to) {
+        if (from === INFO && to === ROUTES) focus = sourceRow;
         pending = undefined;
         work?.abort();
         if (to === ROUTES) load(ctx);
