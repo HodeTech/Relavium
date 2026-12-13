@@ -160,6 +160,55 @@ describe('Web access in /permissions', () => {
     return { ...ui, sources, egress, choose, confirm, pages: web.pages };
   };
   describe.skipIf(process.platform === 'win32')('project page selection', () => {
+    it('starts a new port entry after cancelling a review on a different host', async () => {
+      writeFileSync(file, original.replace('["old.example"]', '["old.example","two.example"]'));
+      const ui = await controlled('home-chat');
+      try {
+        ui.key('p');
+        ui.key('8');
+        ui.enter();
+        expect(ui.step()).toBe(6);
+        ui.key('', ESC);
+        ui.key('', { downArrow: true });
+        expect(ui.rows().highlighted).toBe('two.example:443');
+        ui.key('p');
+        for (const digit of '443') ui.key(digit);
+        ui.enter();
+        expect(JSON.stringify(ui.content())).toContain('two.example:443');
+      } finally {
+        ui.host.dispose();
+      }
+    });
+    it('explains a refused batch write without losing the selection', async () => {
+      const linkTarget = join(home, 'actual.toml');
+      writeFileSync(linkTarget, original, { mode: 0o600 });
+      rmSync(file);
+      symlinkSync(linkTarget, file);
+      const ui = await controlled('standalone-chat');
+      try {
+        ui.sources.search(
+          'api',
+          'Results',
+          [
+            {
+              id: ui.sources.identifier(),
+              url: 'https://new.example/',
+              title: 'Guide',
+              snippet: null,
+            },
+          ],
+          false,
+        );
+        ui.choose('recent');
+        ui.key(' ');
+        ui.enter();
+        expect(ui.host.getSnapshot().notice).toContain('link target');
+        expect(JSON.stringify(ui.content())).toContain('Selected');
+        expect(saved()).toBe(original);
+      } finally {
+        ui.host.dispose();
+      }
+    });
     it.each(['home', 'home-chat', 'standalone-chat'] as const)(
       'selects a port and stops only that origin in %s',
       async (surface) => {
@@ -221,6 +270,7 @@ describe('Web access in /permissions', () => {
           ui.enter();
           expect(ui.step()).toBe(8);
           expect(JSON.stringify(ui.content())).toContain('two.example');
+          expect(JSON.stringify(ui.content())).toContain('[chat_http]');
           expect(saved()).toBe(original);
           ui.confirm();
           expect(saved()).toContain('one.example');

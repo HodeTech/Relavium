@@ -63,6 +63,20 @@ async function decode(
   return { text: text.slice(0, 24 * 1024), title: '', cut: text.length > 24 * 1024 };
 }
 
+// Check both the page label and the visible lead. A successful HTTP
+// status alone does not make a sign-in wall or an error document useful.
+function unavailable(value: string) {
+  const lead = value.trimStart().replace(/^#{1,6}\s+/u, '');
+  return (
+    /^(?:40[0134]|50[0-4]|access denied|(?:sign|log) in to continue|page not found|(?:please )?enable javascript|javascript (?:is )?required)\b/iu.test(
+      lead,
+    ) ||
+    /^(?:not found|(?:sign|log) in|forbidden|unauthorized|bad gateway|internal server error|service unavailable)(?:[.! ]*(?:$|\n)|\s+[|–—-])/iu.test(
+      lead,
+    )
+  );
+}
+
 /** Cut only between lines or complete sentences. Never end an excerpt
  * mid-value, in a URL or between a quantity and the following unit. */
 export async function extractPage(
@@ -85,14 +99,8 @@ export async function extractPage(
   if (!data) return undefined;
   const original = data.text.replace(/\r\n?/gu, '\n');
   const text = sanitizeUntrusted(original).trimEnd();
-  if (
-    !text.trim() ||
-    /^(?:40[134]|50[0-4]|access denied|sign in to continue|page not found|enable javascript)\b/iu.test(
-      text.trimStart(),
-    )
-  )
-    return undefined;
   const title = sanitizeUntrustedInline(data.title).trim();
+  if (!text.trim() || unavailable(text) || unavailable(title)) return undefined;
   const base: PageEvidence = {
     id,
     url,
@@ -127,6 +135,11 @@ export async function extractPage(
     }
     used += next;
     parts.push(line);
+  }
+  if (data.cut || parts.length < lines.length) {
+    // A line boundary can be inside a quantity. Drop dangling values
+    // when the next line cannot fit, including at the byte boundary.
+    while (parts.length && /(?:^|\p{N})\s*$/u.test(parts.at(-1) ?? '')) parts.pop();
   }
   const passage = parts.join('\n').trimEnd();
   if (!passage.trim()) return undefined;

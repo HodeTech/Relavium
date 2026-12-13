@@ -110,14 +110,14 @@ import {
   makeCatalogIdResolver,
   type SessionPersister,
 } from '../chat/persister.js';
-import { loadChatConfig } from '../config/load.js';
+import type { loadChatConfig } from '../config/load.js';
 import {
   McpRegistrationCollisionError,
   requiresVerifiedChatPricing,
   chatDriverPreferenceFields,
 } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
-import { IGNORED_DOMAINS, pendingPageLaunch } from '../chat/chat-http.js';
+import { IGNORED_DOMAINS, loadInitialChatConfig, pendingPageLaunch } from '../chat/chat-http.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -436,11 +436,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const uuid = deps.uuid ?? randomUUID;
   let initialConfig: ReturnType<typeof loadChatConfig>;
   try {
-    initialConfig = loadChatConfig({
+    const startingConfig = loadInitialChatConfig({
       cwd: deps.global.cwd,
       configPath: deps.global.configPath,
       ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
     });
+    initialConfig = startingConfig instanceof Promise ? await startingConfig : startingConfig;
   } catch (cause) {
     if (!(cause instanceof McpRegistrationCollisionError) || deps.global.configPath !== undefined)
       throw cause;

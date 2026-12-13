@@ -3,6 +3,7 @@ import type { EgressWorkOptions, HistoryArchiveStore } from '@relavium/db';
 
 import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
+import { ConfigError } from '../config/errors.js';
 import type { LoadedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
@@ -50,6 +51,14 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
 import { pageSettings, retirePageHosts, type PageSettings } from '../web/page-permissions.js';
 import { globalConfigPath } from '../config/write.js';
 
+function checkPageRefresh(http: import('../chat/chat-http.js').ChatHttpAccess) {
+  if (http.pages?.pending())
+    throw new ConfigError(
+      '',
+      'Could not update page permissions. Keep removed domains off and refresh again.',
+      { pathFree: true },
+    );
+}
 export class PagesRetiredError extends Error {}
 
 export interface WebPermissionsPort {
@@ -194,6 +203,7 @@ export function createOperatorSettingsPort(
             pages: () => {
               assertAdmitting();
               const { loaded, http } = runtime.refreshHttp(cwd);
+              checkPageRefresh(http);
               return pageSettings(
                 { home: runtime.homeDir, cwd },
                 http,
@@ -231,6 +241,7 @@ export function createOperatorSettingsPort(
       refresh(onIgnored) {
         assertAdmitting();
         const { loaded, http } = runtime.refreshHttp(cwd, onIgnored);
+        checkPageRefresh(http);
         return {
           saved: loaded.globalConfig?.chat_http?.allowed_domains ?? [],
           effective: http.domains(),
@@ -239,6 +250,7 @@ export function createOperatorSettingsPort(
       prepare(action, domains) {
         assertAdmitting();
         const observed = runtime.refreshHttp(cwd);
+        checkPageRefresh(observed.http);
         const edit = prepareChatHttpDomains(action, domains, writeOptions());
         return {
           rewrite: edit.rewriteNeeded,

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { it, describe, expect, beforeEach, afterEach } from 'vitest';
 import { loadChatConfig } from '../config/load.js';
-import { globalConfigPath } from '../config/write.js';
+import { loadInitialChatConfig } from '../chat/chat-http.js';
+import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
 import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { pageLaunch, effectivePages } from './page-permissions.js';
@@ -29,7 +30,7 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
     save([host, 'other.example']);
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
-  async function start(dir = cwd) {
+  async function start(dir = cwd, installed?: boolean) {
     const initial = loadChatConfig({ home, cwd: dir });
     const runtime = createStartingModeRuntime(
       initial,
@@ -46,6 +47,17 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
       undefined,
       {
         network: {
+          ...(installed === undefined
+            ? {}
+            : {
+                networkTool: () => installed,
+                chat: () => ({
+                  mode: 'ask',
+                  toolModel: true,
+                  inRegistry: installed,
+                  autoAccepted: false,
+                }),
+              }),
           profiles: {
             current,
             enabled: () => false,
@@ -112,6 +124,41 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
       expect((await start()).permits()).toBe(true);
     },
   );
+  it('retries a blocked removal before permitting a re-added domain', async () => {
+    const a = await start(),
+      b = await start();
+    a.allow();
+    save([]);
+    withMcpOperatorClaim(home, () => {
+      expect(() => b.web.refresh()).toThrow(/page permissions/u);
+      expect(b.permits()).toBe(false);
+      save([host]);
+      expect(() => b.web.refresh()).toThrow(/page permissions/u);
+    });
+    expect(b.web.refresh().effective).toEqual([]);
+    expect(a.permits()).toBe(false);
+    expect((await start()).permits()).toBe(false);
+  });
+  it('retires a verified global removal even if project loading fails', async () => {
+    const a = await start();
+    a.allow();
+    const folder = join(cwd, '.relavium');
+    mkdirSync(folder);
+    const project = join(folder, 'project.toml');
+    writeFileSync(project, '[invalid');
+    save([]);
+    await expect(async () => loadInitialChatConfig({ home, cwd })).rejects.toThrow();
+    rmSync(folder, { recursive: true });
+    save([host]);
+    expect(a.permits()).toBe(false);
+    expect((await start()).permits()).toBe(false);
+  });
+  it('requires a tool refresh when registration is paused', async () => {
+    const a = await start(cwd, false);
+    a.allow();
+    expect(a.pages().destinations[0]?.status).toBe('Refresh tools');
+    expect((await start(cwd, true)).pages().destinations[0]?.status).toBe('Selected · This chat');
+  });
   it('suspends on read failure without treating it as permanent removal', async () => {
     const a = await start(),
       b = await start();

@@ -89,8 +89,12 @@ class Passage {
     if (!this.#text || this.cut || this.#text.endsWith('\n')) return;
     this.append('\n', true);
   }
+  gap() {
+    if (this.#text && !/[ \n]$/u.test(this.#text)) this.append(' ', true);
+  }
   cell() {
-    if (this.#text && !this.#text.endsWith('\n')) this.append(' | ', true);
+    this.gap();
+    this.append('| ', true);
   }
   text() {
     return this.#text.trimEnd();
@@ -99,6 +103,7 @@ class Passage {
 
 interface Frame {
   readonly name: string;
+  readonly row?: { cells: number } | undefined;
   readonly hidden: boolean;
   readonly head: boolean;
   readonly title: boolean;
@@ -145,36 +150,56 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
           (key === 'style' && /(?:display\s*:\s*none|visibility\s*:\s*hidden)/iu.test(value)),
       );
     const head = name === 'head' || !!parent?.head;
+    const row = name === 'tr' ? { cells: 0 } : parent?.row;
+    const cell = name === 'td' || name === 'th';
+    // A flat row cannot faithfully express a grid with spans or a nested table.
+    if (
+      !parent?.hidden &&
+      !head &&
+      ((parent?.row && (name === 'table' || name === 'tr')) ||
+        (cell &&
+          (!row ||
+            attrs.some((a) => (a.name === 'rowspan' || a.name === 'colspan') && a.value !== '1'))))
+    )
+      return reject();
     const content =
       !!parent?.content ||
-      name === 'main' ||
-      name === 'article' ||
-      attrs.some((a) => a.name === 'role' && a.value === 'main');
-    if (content && !head) preferred = true;
+      (!row &&
+        (name === 'main' ||
+          name === 'article' ||
+          attrs.some((a) => a.name === 'role' && a.value === 'main')));
+    if (content && !head && !hidden) preferred = true;
     if (!empty.has(name))
       stack.push({
         name,
         hidden,
         head,
         content,
+        row,
         title: name === 'title',
         pre: name === 'pre' || !!parent?.pre,
       });
-    if (!hidden && !head) {
-      if (block.has(name)) target().line();
-      else if (name === 'td' || name === 'th') target().cell();
+    if (cell && row && !parent?.hidden && !head) {
+      if (row.cells++ > 0) target().cell();
+    } else if (!hidden && !head && block.has(name)) {
+      if (parent?.row) target().gap();
+      else target().line();
     }
   });
   parser.on('endTag', ({ tagName: name }) => {
     const i = stack.findLastIndex((frame) => frame.name === name);
     if (i < 0) return;
-    if (block.has(name) && !stack[i]?.hidden) target().line();
+    if (block.has(name) && !stack[i]?.hidden) {
+      if (stack[i]?.row && name !== 'tr') target().gap();
+      else target().line();
+    }
     stack.length = i;
   });
   parser.on('text', ({ text }) => {
     const frame = stack.at(-1);
     if (frame?.hidden) return;
     if (frame?.title) title.append(text);
+    else if (frame?.row && !frame.head) target().append(text.replaceAll('|', '\\|'));
     else if (!frame?.head) target().append(text, frame?.pre);
   });
   parser.resume();

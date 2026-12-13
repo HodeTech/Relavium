@@ -55,6 +55,27 @@ describe('host observations', () => {
     book.page('late', 'Late', read, read);
     expect(book.details('late')).toEqual([]);
   });
+  it('expires all hits of the same call together', () => {
+    const book = liveSources();
+    book.begin();
+    book.search(
+      'pair',
+      'Results',
+      ['One', 'Two'].map((title) => ({
+        id: book.identifier(),
+        url,
+        title,
+        snippet: null,
+      })),
+      false,
+    );
+    for (let i = 0; i < 30; i++) book.guided(String(i), 'Received', 'text', false);
+    expect(book.details('pair').filter((f) => f.name === 'Search hit')).toHaveLength(2);
+    book.guided('another', 'Received', 'text', false);
+    expect(book.details('pair')).toEqual([]);
+    expect(book.hosts()).toEqual([]);
+    expect(book.details('0').length).toBeGreaterThan(0);
+  });
   it('evicts the oldest complete evidence by count and byte budget', () => {
     const book = liveSources();
     book.begin();

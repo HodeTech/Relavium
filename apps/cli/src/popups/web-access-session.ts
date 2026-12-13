@@ -19,6 +19,7 @@ import { openSearchSession } from './search-session.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
+const olderVersion = 'For older versions, remove the [chat_http] table first.';
 const LIST = 0;
 const DOMAIN = 1;
 const LINK = 2;
@@ -83,7 +84,7 @@ export function openWebAccess(
       ])
     : refreshHint;
   const searchAction = port.search ? [{ key: 's', verb: 'search' }] : [];
-  const pages = port.pages ? pageControls(port) : undefined;
+  const pages = port.pages ? pageControls(port, repair, olderVersion) : undefined;
   const actions = [...controls, ...searchAction, ...(pages ? [{ key: 'p', verb: 'pages' }] : [])];
   const search = (context: PopupContext) => {
     const read = port.search;
@@ -253,7 +254,7 @@ export function openWebAccess(
                 'Starts next launch. Copy unsent drafts before restart.',
                 'Per-call review covers paths, queries, headers and bodies.',
                 'Authored HTTP is off in Auto. Page access stays separate.',
-                'For older versions, remove the [chat_http] table first.',
+                olderVersion,
               ]
             : [
                 'Blocks new requests here now. Other sessions must refresh. Already sent requests may finish.',

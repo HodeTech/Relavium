@@ -62,6 +62,7 @@ export function searchDestination(value: string) {
       /[?&#](?:token|key|password|secret|access_token|auth|api[_-]?key|signature|session)=/iu.test(
         decoded,
       ) ||
+      (!url.search && url.href.split('#', 1)[0]?.endsWith('?')) ||
       Buffer.byteLength(url.href) > 4096 ||
       url.username ||
       url.password

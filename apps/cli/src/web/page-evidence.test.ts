@@ -202,10 +202,56 @@ describe('static page corpus v1', () => {
       excerpt: false,
     });
   });
+  it('retains empty or hidden cells and their column positions', async () => {
+    const table =
+      '<main><table><tr><th>Short (ms)</th><th>Long (s)</th><th>Flag</th></tr>' +
+      '<tr><td></td><td><p>30</p></td><td> on</td></tr>' +
+      '<tr><td>8</td><td hidden>20</td><td>off</td></tr></table></main>';
+    expect((await extract(table))?.text).toBe('Short (ms) | Long (s) | Flag\n| 30 | on\n8 | | off');
+    expect(await extract(table.replace('<td>', '<td rowspan="2">'))).toBeUndefined();
+  });
+  it('keeps the visible body when a hidden template contains the only article', async () => {
+    expect(
+      (
+        await extract(
+          '<body><p>Retention is 24 hours.</p><template><article>Draft</article></template></body>',
+        )
+      )?.text,
+    ).toBe('Retention is 24 hours.');
+  });
+  it('rejects error pages, including an error in the title or Markdown heading', async () => {
+    for (const title of ['404 Page not found', 'Access denied', 'Sign in', 'JavaScript required']) {
+      expect(
+        await extract('<title>' + title + '</title><main>Return home.</main>'),
+      ).toBeUndefined();
+      expect(await extract('# ' + title + '\nReturn home.', 'text/markdown')).toBeUndefined();
+    }
+    expect(await extract('<main><h1>Not found</h1><p>Return home.</p></main>')).toBeUndefined();
+    expect(
+      await extract('# Sign in with a hardware key\nInstructions.', 'text/markdown'),
+    ).toBeDefined();
+    expect(
+      await extract('<title>Handling 404 errors</title><main>Return status 404.</main>'),
+    ).toBeDefined();
+  });
+  it('omits a partial quantity at both the line and byte limit', async () => {
+    for (const lead of ['intro\n'.repeat(399), 'ç'.repeat(7700) + '\n']) {
+      const result = await extract(
+        lead + 'Timeout: 30\nseconds. ' + 'x'.repeat(4096),
+        'text/plain',
+      );
+      expect(result).toMatchObject({ excerpt: true, text: lead.trimEnd() });
+    }
+    expect((await extract('Timeout: 30\nseconds.', 'text/plain'))?.text).toBe(
+      'Timeout: 30\nseconds.',
+    );
+  });
   it('only admits the narrow request and preserves the ordered encoded query', () => {
     const url = target + '&build=%2F&v=1+2';
     expect(pageRequest({ url: url + '#anchor' })).toEqual({ url });
     for (const invalid of [
+      { url: 'https://docs.example/guide?' },
+      { url: 'https://docs.example/guide?#section' },
       { url, body: '' },
       { url, method: 'GET' },
       { url, headers: {} },

@@ -53,7 +53,11 @@ const tag = (site: Site) =>
   site.approved ? 'Stop using here' : site.selected ? 'Review access' : 'Use here';
 
 /** Shares the Domains child. Neither opening nor selecting a row grants access. */
-export function pageControls(port: WebPermissionsPort) {
+export function pageControls(
+  port: WebPermissionsPort,
+  repair: (error: unknown) => string,
+  olderVersion: string,
+) {
   let state: PageSettings | undefined;
   let site: Site | undefined;
   let pending: (() => void) | undefined;
@@ -182,7 +186,9 @@ export function pageControls(port: WebPermissionsPort) {
                 'Chat history and terminal scrollback can retain facts and links.',
                 'No credentials, redirects or subresources. Removing the global domain retires this selection.',
                 target.active
-                  ? 'Available from the next eligible turn.'
+                  ? view.refreshTools
+                    ? 'Refresh tools before the next eligible turn.'
+                    : 'Available from the next eligible turn.'
                   : 'Available next launch. Copy unsent drafts before restarting. Resume a saved chat and send your request again.',
               ]),
         ]),
@@ -214,14 +220,15 @@ export function pageControls(port: WebPermissionsPort) {
           ...names,
           'All HTTPS ports, no subdomains. Authored HTTP asks each time and stays off in Auto.',
           'Starts next launch. Project page access stays off until selected separately. Copy unsent drafts before restarting.',
+          olderVersion,
           ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
         ]),
         [],
         'confirm',
       );
       ctx.goToStep(BATCH);
-    } catch {
-      ctx.notify('Check the saved list and 128-domain limit. Adjust your selection.');
+    } catch (error) {
+      ctx.notify(repair(error));
     }
   };
   const current = (row?: PopupListRow) =>
@@ -235,7 +242,13 @@ export function pageControls(port: WebPermissionsPort) {
         else if (target && key === 'd' && target.selected) review(ctx, target, true);
         else if (target && key === 'p' && target.port === 443) {
           site = target;
-          ctx.setContent(PORT, report([target.name, 'Enter an HTTPS port from 1 to 65535.']));
+          ctx.setContent(
+            PORT,
+            report([target.name, 'Enter an HTTPS port from 1 to 65535.']),
+            undefined,
+            undefined,
+            { value: '' },
+          );
           ctx.goToStep(PORT);
         }
       } else if (ctx.stepIndex() === RECENT) {
@@ -289,10 +302,10 @@ export function pageControls(port: WebPermissionsPort) {
             ? 'Domains saved for next launch. Choose page access separately.'
             : 'Project page access updated.',
         );
-      } catch {
+      } catch (error) {
         if (adding) recent(ctx);
         else pages(ctx);
-        ctx.notify(stale);
+        ctx.notify(adding ? repair(error) : stale);
       }
     },
     changed(ctx: PopupContext, from: number, to: number) {

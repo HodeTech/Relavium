@@ -236,13 +236,8 @@ import {
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
-import { IGNORED_DOMAINS, pendingPageLaunch } from '../chat/chat-http.js';
-import {
-  loadChatConfig,
-  loadResolvedConfig,
-  resolveHomeDir,
-  type LoadedConfig,
-} from '../config/load.js';
+import { IGNORED_DOMAINS, loadInitialChatConfig, pendingPageLaunch } from '../chat/chat-http.js';
+import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import {
   chatDriverPreferenceFields,
   requiresVerifiedChatPricing,
@@ -1135,11 +1130,12 @@ async function chatCommandBody(
 
   // Config (2.B): a malformed layer is exit 2; the project dir powers bare-id --agent discovery, homeDir
   // locates ~/.relavium/history.db (2.H/ADR-0050).
+  const startingConfig = loadInitialChatConfig({
+    cwd: deps.global.cwd,
+    configPath: deps.global.configPath,
+  });
   let loadedConfig = readProjectModelDefault(
-    loadChatConfig({
-      cwd: deps.global.cwd,
-      configPath: deps.global.configPath,
-    }),
+    startingConfig instanceof Promise ? await startingConfig : startingConfig,
   );
   const { projectConfigDir, homeDir } = loadedConfig;
   const candidates = entryModelCandidates(args, homeDir, deps.invocation);
@@ -1685,11 +1681,12 @@ async function chatResumeCommandBody(
 
   const grants = admitFsInvocation(deps.global);
   const homeDir = resolveHomeDir({});
-  const initial = loadChatConfig({
+  const startingConfig = loadInitialChatConfig({
     cwd: homeDir,
     home: homeDir,
     configPath: deps.global.configPath,
   });
+  const initial = startingConfig instanceof Promise ? await startingConfig : startingConfig;
   const pages = pendingPageLaunch(
     initial,
     chatIsInteractive(deps.io, deps.global) &&

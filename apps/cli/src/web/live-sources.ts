@@ -43,7 +43,14 @@ export function liveSources() {
     bytes += length;
     while (bytes > 128 * 1024 || entries.length > 32) {
       const first = entries.shift();
-      if (first) bytes -= size(first);
+      if (!first) break;
+      bytes -= size(first);
+      // Hits are appended together. Retire a complete search so that
+      // /details never presents a partial result as the whole call.
+      while (entries[0]?.call === first.call) {
+        const sibling = entries.shift();
+        if (sibling) bytes -= size(sibling);
+      }
     }
   };
   const identifier = () => prefix + '.' + String(++next);

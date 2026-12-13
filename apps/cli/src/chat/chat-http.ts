@@ -1,14 +1,52 @@
 import { chatHttpPermits } from '@relavium/shared';
-import { loadChatConfig, unreadableChatPolicy, type LoadedConfig } from '../config/load.js';
+import { resolve } from 'node:path';
+import { globalConfigDir } from '../config/paths.js';
+import {
+  loadChatConfig,
+  resolveHomeDir,
+  unreadableChatPolicy,
+  type LoadConfigOptions,
+  type LoadedConfig,
+} from '../config/load.js';
 
 export const IGNORED_DOMAINS = 'Added HTTP domains need a restart to take effect.';
 
 import type { PageLaunch } from '../web/page-permissions.js';
 import { mcpAuthorityExists } from '../mcp/authority-store.js';
 
+/** A valid operator layer can retire a generation even when a repository
+ * layer subsequently fails. Await that retirement before reporting the
+ * original error. Keep successful config reads synchronous. */
+export function loadInitialChatConfig(options: LoadConfigOptions): LoadedConfig | Promise<never> {
+  const homeDir = resolveHomeDir(options);
+  const standard = resolve(globalConfigDir(homeDir), 'config.toml');
+  if (resolve(options.configPath ?? standard) !== standard) return loadChatConfig(options);
+  let observed: Pick<LoadedConfig, 'globalConfigPath' | 'globalConfig' | 'homeDir'> | undefined;
+  try {
+    return loadChatConfig(options, {
+      accept(globalConfig) {
+        observed = { homeDir, globalConfigPath: standard, globalConfig };
+      },
+      suspend() {
+        observed = undefined;
+      },
+    });
+  } catch (error) {
+    const pending = observed && pendingPageLaunch(observed, false);
+    if (pending)
+      return pending.then(() => {
+        throw error;
+      });
+    throw error;
+  }
+}
+
 /** No added asynchronous boundary before loading Home or taking ownership
  * of one-shot stdin on a fresh installation. */
-export function pendingPageLaunch(initial: LoadedConfig, enabled: boolean) {
+export function pendingPageLaunch(
+  initial: Pick<LoadedConfig, 'globalConfigPath' | 'globalConfig' | 'homeDir'>,
+  enabled: boolean,
+) {
   try {
     if (!enabled && !mcpAuthorityExists(initial.homeDir)) return undefined;
   } catch {

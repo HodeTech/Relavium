@@ -66,24 +66,29 @@ export function retirePageHosts(home: string, names: readonly string[], verify: 
 
 export interface PageLaunch {
   readonly refresh: (saved: readonly string[]) => void;
+  readonly pending: () => boolean;
   readonly pinned: (name: string, generation: string) => boolean;
 }
 
 /** Reconcile only the standard operator source. Never adopt newer generations
  * in an existing process. Suspension of the config reader is separate. */
 export async function pageLaunch(
-  initial: LoadedConfig,
+  initial: Pick<LoadedConfig, 'globalConfigPath' | 'globalConfig' | 'homeDir'>,
   enabled: boolean,
 ): Promise<PageLaunch | undefined> {
   const home = initial.homeDir;
   if (initial.globalConfigPath !== globalConfigPath(home)) return undefined;
   let first: Record<string, string> | undefined;
-  let broken = false;
+  // While publication is blocked, remember only generations that survived
+  // every observation. A re-add cannot undo an earlier removal on retry.
+  let pending: Set<string> | undefined;
   const refresh = (saved: readonly string[]) => {
-    if (broken) return;
+    const accepted = new Set(saved.map(key));
+    const retained = new Set([...accepted].filter((digest) => !pending || pending.has(digest)));
     try {
       if ((!enabled || !saved.length) && !mcpAuthorityExists(home)) {
         first ??= {};
+        pending = undefined;
         return;
       }
       withMcpOperatorClaim(
@@ -91,9 +96,8 @@ export async function pageLaunch(
         (verify) => {
           const { hosts, version } = index(home);
           const next: Record<string, string> = {};
-          const accepted = new Set(saved.map(key));
           for (const [digest, generation] of Object.entries(hosts))
-            if (accepted.has(digest)) next[digest] = generation;
+            if (retained.has(digest)) next[digest] = generation;
           if (enabled) for (const digest of accepted) next[digest] ??= randomUUID();
           if (JSON.stringify(hosts) !== JSON.stringify(next))
             replacePermission(home, generations, version, next, verify);
@@ -101,20 +105,18 @@ export async function pageLaunch(
         },
         true,
       );
+      pending = undefined;
     } catch {
-      broken = true;
+      pending = retained;
+      first ??= {};
     }
   };
-  try {
-    if (!enabled && !mcpAuthorityExists(home)) return undefined;
-    await preparePermissionState();
-    refresh(initial.globalConfig?.chat_http?.allowed_domains ?? []);
-  } catch {
-    broken = true;
-  }
+  await preparePermissionState();
+  refresh(initial.globalConfig?.chat_http?.allowed_domains ?? []);
   return {
     refresh,
-    pinned: (name, generation) => enabled && !broken && first?.[key(name)] === generation,
+    pending: () => !!pending,
+    pinned: (name, generation) => enabled && !pending && first?.[key(name)] === generation,
   };
 }
 
@@ -168,6 +170,7 @@ export function pageSettings(
     currentWebRecipients(recipients);
   const available = eligible();
   const chat = access?.chat?.('http_request');
+  const refreshTools = !!chat && !access?.networkTool?.('http_request');
   const destinations = saved.flatMap((name) => {
     const identity = key(name);
     const generation = hosts[identity];
@@ -188,9 +191,11 @@ export function pageSettings(
               ? 'Check /models'
               : mode?.mode === 'auto' && !mode.autoAccepted
                 ? 'Check /mode'
-                : mode
-                  ? 'Selected · This chat'
-                  : 'Selected · Check at chat start'
+                : refreshTools || (mode && !mode.inRegistry)
+                  ? 'Refresh tools'
+                  : mode
+                    ? 'Selected · This chat'
+                    : 'Selected · Check at chat start'
         : entry
           ? 'Needs review'
           : permission.state === 'review_required'
@@ -203,6 +208,7 @@ export function pageSettings(
     destinations,
     project: scope.location,
     canSelect: available,
+    refreshTools,
     labels: recipients?.labels ?? [],
     prepare(name: string, port: number, remove: boolean) {
       const host = key(name);
