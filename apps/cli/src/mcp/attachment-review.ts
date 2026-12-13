@@ -87,6 +87,7 @@ export async function prepareMcpAttachmentReview(
   const replacement = prepareMcpReplacement(target);
   const test = await prepareMcpConnectionReview(context, selection, {
     ...owner,
+    attachmentListing: true,
     assertAdmitting() {
       owner.assertAdmitting();
       if ('network' in target && !currentMcpAttachmentTarget(target))

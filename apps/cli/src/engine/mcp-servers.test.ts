@@ -57,6 +57,56 @@ const PASS_CONSENT = (): Promise<ReadonlyMap<string, ResolvedStdioSpawn>> =>
   Promise.resolve(new Map());
 
 describe('resolveServerConfigs', () => {
+  it('binds a single reviewed network server without admitting an inline or changed registration', async () => {
+    const endpoint = 'https://lookup.example/mcp';
+    const registration = { name: 'lookup', transport: 'http' as const, url: endpoint };
+    const ref = resolveMcpServerRef({ ref: 'lookup' }, [registration]);
+    if (!ref.id) throw new Error('missing server');
+    const admission = {
+      server: ref.id,
+      registrationName: registration.name,
+      transport: registration.transport,
+      endpoint,
+      home: '/unused',
+      purpose: 'session' as const,
+      allowLocal: false,
+      assertCurrent: () => {},
+    };
+    const configs: McpServerConfig[] = [];
+    const client = await connectAgentMcp([{ ref: 'lookup' }], {
+      cwd: '/unused',
+      registrations: [registration],
+      networkAdmission: admission,
+      startMcpClient: (servers) => {
+        configs.push(...servers);
+        return Promise.resolve(fakeClient());
+      },
+    });
+    expect(configs).toMatchObject([{ id: ref.id, reviewedNetwork: true }]);
+    await client?.close();
+    const build = (refs: Parameters<typeof resolveServerConfigs>[0]) =>
+      resolveServerConfigs(
+        refs,
+        '/unused',
+        undefined,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        admission,
+      );
+    for (const refs of [
+      [ref, ref],
+      [stdioRef()],
+      [{ id: ref.id, transport: 'http' as const, url: endpoint }],
+      [{ ...ref, transport: 'sse' as const }],
+      [{ ...ref, url: endpoint + '/changed' }],
+      [{ ...ref, allow_local_endpoint: true }],
+      [{ ...ref, id: 'other' }],
+    ])
+      expect(() => build(refs)).toThrow(CliError);
+  });
   it('maps a stdio ref to a config carrying its id + allowlist (open is a deferred spawn closure)', () => {
     const configs = resolveServerConfigs(
       [stdioRef({ tools_allowlist: ['read', 'write'] })],

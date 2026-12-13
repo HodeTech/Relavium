@@ -35,6 +35,7 @@ export async function prepareMcpConnectionReview(
     readonly assertAdmitting: () => void;
     readonly work?: EgressWorkOptions;
     readonly native?: NativeProcessController;
+    readonly attachmentListing?: true;
   },
 ) {
   owner.assertAdmitting();
@@ -127,6 +128,21 @@ export async function prepareMcpConnectionReview(
       const key = await mcpDiscoveryKey(context, entry).catch(() => undefined);
       const options: Omit<ConnectAgentMcpOptions, 'registrations'> = {
         cwd: context.cwd,
+        ...(owner.attachmentListing && registration.transport !== 'stdio' && registration.url
+          ? {
+              networkAdmission: {
+                home,
+                server: mcpServerNamespace(registration.name),
+                registrationName: registration.name,
+                transport: registration.transport,
+                allowLocal: registration.allow_local_endpoint === true,
+                ...(status ? { bindingVersion: status.bindingVersion } : {}),
+                endpoint: new URL(registration.url).href,
+                purpose: 'listing' as const,
+                assertCurrent: assertAdmitting,
+              },
+            }
+          : {}),
         connectSignal: signal,
         assertAdmitting,
         ...(owner.work === undefined ? {} : { work: owner.work }),

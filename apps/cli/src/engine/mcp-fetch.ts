@@ -17,6 +17,7 @@ import {
   McpProtectedResponseError,
   type McpResponseCredentialCheck,
 } from '../mcp/protected-response.js';
+import { withMcpOperatorClaim } from '../config/write.js';
 import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
 import { nativeHttpDiagnosticsEnabled } from './native-http-diagnostics.js';
 
@@ -46,7 +47,7 @@ import { nativeHttpDiagnosticsEnabled } from './native-http-diagnostics.js';
 /** The `fetch` shape the MCP transports take — structurally the SDK's `FetchLike`, in our own terms. */
 export interface McpFetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
-  readonly assertDispatch?: () => void;
+  readonly assertDispatch?: (continuation?: boolean) => void;
 }
 
 export type McpFetch = (
@@ -91,7 +92,26 @@ function usesEventFraming(
   return sse;
 }
 
+/** Local checks for one previously reviewed server. No credential, request
+ * payload or surface configuration is part of the native-entry guard. */
+export interface McpNetworkAdmission {
+  readonly server: string;
+  readonly home: string;
+  readonly endpoint: string;
+  readonly purpose: 'listing' | 'session';
+  readonly assertCurrent: () => void;
+}
+
+export function enterMcpNetwork<T>(authority: McpNetworkAdmission, start: () => T): T {
+  return withMcpOperatorClaim(authority.home, (verify) => {
+    authority.assertCurrent();
+    verify();
+    return start();
+  });
+}
+
 export interface McpFetchConfig {
+  readonly admission?: McpNetworkAdmission;
   /** SDK transport consuming the response. */
   readonly transport?: McpHttpTransport;
   /** The authored local endpoint this server may reach, when it opted in. Absent ⇒ remote rules apply. */
@@ -113,7 +133,7 @@ export interface McpFetchConfig {
  */
 export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
   const native = config.deps ?? nodeEgressDeps;
-  const { bearer, localEndpoint } = config;
+  const { bearer, localEndpoint, admission } = config;
   if (bearer !== undefined && localEndpoint !== undefined)
     throw new SafeEgressError('insecure_url', 'MCP Bearer authentication requires public HTTPS.');
   const maxMessageBytes = config.maxMessageBytes ?? INGRESS_BOUNDS.transportMessageBytes;
@@ -137,19 +157,48 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
         const headers = headersToRecord(init?.headers);
         const body = await scope.retainWork(() => bodyToString(init?.body));
         assertActive(signal);
+        if (admission) {
+          admission.assertCurrent();
+          const target = new URL(url);
+          const endpoint = new URL(admission.endpoint);
+          const continuation =
+            config.transport === 'sse' && method === 'POST' && target.origin === endpoint.origin;
+          if (
+            (!continuation && target.href !== endpoint.href) ||
+            target.hash ||
+            (admission.purpose === 'listing' && options?.assertDispatch)
+          )
+            throw new SafeEgressError('network', 'MCP request outside the reviewed connection.');
+        }
         let responseCheck: McpResponseCredentialCheck | undefined;
-        const deps: EgressDeps =
-          bearer === undefined
-            ? native
-            : {
-                resolveHost: native.resolveHost,
-                openConnection: (request, requestSignal, work) =>
-                  bearer.start(request, requestSignal, (admitted, check) => {
-                    options?.assertDispatch?.();
-                    responseCheck = check;
-                    return native.openConnection(admitted, requestSignal, work);
-                  }),
-              };
+        const deps: EgressDeps = {
+          resolveHost: native.resolveHost,
+          openConnection(request, requestSignal, work) {
+            const checkDispatch = () => {
+              assertActive(requestSignal);
+              options?.assertDispatch?.(request.method === 'GET');
+              assertActive(requestSignal);
+            };
+            // Bearer custody already owns the operator claim through send.
+            if (bearer)
+              return bearer.start(
+                request,
+                requestSignal,
+                (admitted, check) => {
+                  admission?.assertCurrent();
+                  checkDispatch();
+                  responseCheck = check;
+                  return native.openConnection(admitted, requestSignal, work);
+                },
+                admission?.assertCurrent,
+              );
+            const start = () => {
+              checkDispatch();
+              return native.openConnection(request, requestSignal, work);
+            };
+            return admission ? enterMcpNetwork(admission, start) : start();
+          },
+        };
         const hop = await scope.retainWork(() =>
           connectValidated(
             url,

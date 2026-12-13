@@ -726,6 +726,7 @@ export interface McpBearerHopAuthorization {
     request: HopRequest,
     signal: AbortSignal,
     send: (request: HopRequest, containsCredential: McpResponseCredentialCheck) => Promise<T>,
+    assertCurrent?: () => void,
   ): Promise<T>;
 }
 
@@ -742,7 +743,7 @@ export function mcpNetworkAuthorization(
   let dispatchedCredential: string | undefined;
   return {
     bindingVersion: credentialVersion,
-    start(request, signal, send) {
+    start(request, signal, send, assertCurrent) {
       signal.throwIfAborted();
       const url = new URL(request.url);
       if (request.scheme !== 'https' || url.origin !== new URL(target.endpoint).origin)
@@ -780,6 +781,8 @@ export function mcpNetworkAuthorization(
                 )
                   throw refused();
                 assertTarget(context, target);
+                assertCurrent?.();
+                signal.throwIfAborted();
                 const keys = custodyKeychain(identity, factory);
                 if (keys.get(activeAccount(target)) !== credential.payload.currentId)
                   throw refused();

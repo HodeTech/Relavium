@@ -142,6 +142,101 @@ async function makeFixture(home: string) {
 describe.skipIf(process.platform === 'win32')(
   'MCP network custody and the validated HTTPS dial',
   () => {
+    it.each([true, false])(
+      'rechecks network authority after DNS and before key or native admission with Bearer %s',
+      async (authenticated) => {
+        await withFixture(async (f) => {
+          f.approve();
+          const { bindingVersion } = f.provision(first);
+          const bearer = mcpNetworkAuthorization(f.context, f.target, bindingVersion, f.keychain);
+          f.get.mockClear();
+          let current = true;
+          let withdraw = true;
+          const admission = {
+            home: f.context.home,
+            server: name,
+            endpoint,
+            purpose: 'session' as const,
+            assertCurrent() {
+              if (!current) throw new Error('withdrawn');
+            },
+          };
+          const resolveHost = vi.fn(async () => {
+            await Promise.resolve();
+            if (withdraw) current = false;
+            return ['93.184.216.34'];
+          });
+          const deps = { resolveHost, openConnection: f.openConnection };
+          const fetch = createMcpFetch({ admission, deps, ...(authenticated ? { bearer } : {}) });
+          const check = vi.fn();
+          await expect(
+            fetch(endpoint, { method: 'POST' }, { assertDispatch: check }),
+          ).rejects.toThrow();
+          expect(f.get).not.toHaveBeenCalled();
+          expect(check).not.toHaveBeenCalled();
+          expect(f.openConnection).not.toHaveBeenCalled();
+          await expect(fetch(endpoint)).rejects.toThrow();
+          expect(resolveHost).toHaveBeenCalledTimes(1);
+          current = true;
+          withdraw = false;
+          await expect(fetch(endpoint + '/other')).rejects.toThrow();
+          expect(resolveHost).toHaveBeenCalledTimes(1);
+          await expect(
+            fetch(endpoint, { method: 'POST' }, { assertDispatch: check }),
+          ).resolves.toHaveProperty('status', 204);
+          expect(check).toHaveBeenCalledWith(false);
+          expect(f.openConnection).toHaveBeenCalledTimes(1);
+          check.mockImplementationOnce(() => {
+            throw new Error('call revoked');
+          });
+          await expect(
+            fetch(endpoint, { method: 'POST' }, { assertDispatch: check }),
+          ).rejects.toThrow();
+          expect(f.openConnection).toHaveBeenCalledTimes(1);
+        });
+      },
+    );
+    it.each(['http', 'sse'] as const)(
+      'fences %s infrastructure traffic and limits attachment checks to listings',
+      async (transport) => {
+        await withFixture(async (f) => {
+          const open = vi.fn<EgressDeps['openConnection']>(() =>
+            Promise.resolve(nativeResponse(204, 'text/plain', [])),
+          );
+          const current = vi.fn();
+          const deps = {
+            resolveHost: () => Promise.resolve(['93.184.216.34']),
+            openConnection: open,
+          };
+          const fetch = createMcpFetch({
+            transport,
+            deps,
+            admission: {
+              home: f.context.home,
+              server: name,
+              endpoint,
+              purpose: 'listing',
+              assertCurrent: current,
+            },
+          });
+          await expect(fetch(endpoint)).resolves.toHaveProperty('status', 204);
+          expect(current).toHaveBeenCalledTimes(2);
+          const send = { method: 'POST' };
+          const path = 'https://tools.example/messages?session=1';
+          if (transport === 'sse')
+            await expect(fetch(path, send)).resolves.toHaveProperty('status', 204);
+          else await expect(fetch(path, send)).rejects.toThrow();
+          await expect(fetch('https://different.example/messages', send)).rejects.toThrow();
+          await expect(fetch(endpoint, send, { assertDispatch: () => {} })).rejects.toThrow();
+          current.mockImplementation(() => {
+            throw new Error('cancelled');
+          });
+          await expect(fetch(endpoint)).rejects.toThrow();
+          expect(open).toHaveBeenCalledTimes(transport === 'sse' ? 2 : 1);
+          expect(f.get).not.toHaveBeenCalled();
+        });
+      },
+    );
     it('keeps reference, approval and provision separate and sends one header to the admitted endpoint', async () => {
       await withFixture(async (f) => {
         expect(f.status()).toMatchObject({ destinationApproved: false, ready: false, revision: 0 });
