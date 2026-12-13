@@ -390,6 +390,65 @@ describe('startMcpClient', () => {
     expect(closed).toBe(true); // the already-opened 'ok' connection was torn down
   });
 
+  it.each(['schema', 'installation', 'opaque'])(
+    'joins failed startup cleanup on %s assembly errors',
+    async (failure) => {
+      const closed: string[] = [];
+      const retained: Promise<unknown>[] = [];
+      let tree: unknown = 'leaf';
+      for (let i = 0; i < 65; i++) tree = { child: tree };
+      const fixture = (name: string): McpConnection => ({
+        ...fakeConnection([
+          {
+            name: 'lookup',
+            inputSchema:
+              name === 'bad' && failure === 'schema'
+                ? { type: 'object', examples: [tree] }
+                : { type: 'object' },
+          },
+        ]),
+        discoveryIdentity: () => ({
+          protocolVersion: '2025-11-25',
+          peerVersion: 'fixture',
+          toolListRevision: 0,
+        }),
+        installNetworkToolAdmission() {
+          if (name === 'bad' && failure === 'opaque')
+            throw Object.defineProperty(new Error('opaque'), 'name', {
+              get() {
+                throw new Error('unexpected reflection');
+              },
+            });
+          if (name === 'bad' && failure === 'installation')
+            throw new Error('private assembly error');
+          return true;
+        },
+        async close() {
+          await Promise.resolve();
+          closed.push(name);
+        },
+      });
+      const start = startMcpClient(
+        ['one', 'bad', 'two'].map((id) => ({
+          id,
+          reviewedNetwork: true as const,
+          open: () => Promise.resolve(fixture(id)),
+        })),
+        undefined,
+        {
+          retainWork(factory) {
+            const child = factory();
+            retained.push(child);
+            return child;
+          },
+        },
+      );
+      await expect(start).rejects.toMatchObject({ name: 'McpConnectError', serverId: 'bad' });
+      expect(closed.sort()).toEqual(['bad', 'one', 'two']);
+      expect(retained).toHaveLength(1);
+      await Promise.all(retained);
+    },
+  );
   it('fails loud if tools/list fails at discovery, tearing down an already-listed connection', async () => {
     let okClosed = false;
     await expect(

@@ -166,11 +166,24 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         expect(denied.entered).toBe(1);
         const owner = new Parent(false);
         const first = call(def, input('first'), undefined, owner, review('first'));
+        void first.catch(() => {});
         await waiting.promise;
         expect(owner.entered).toBe(1);
+        class Review {
+          checks = 0;
+          current() {
+            this.checks++;
+          }
+          admit() {
+            expect(this.checks).toBe(2);
+            admitted.push('second');
+          }
+        }
+        const second = new Review();
         await expect(
-          call(def, input('second'), undefined, undefined, review('second')),
+          call(def, input('second'), undefined, undefined, second),
         ).resolves.toBeDefined();
+        expect(second.checks).toBe(3);
         allowed = false;
         release.resolve();
         await expect(first).rejects.toThrow();

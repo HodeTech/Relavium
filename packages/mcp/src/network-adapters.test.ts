@@ -298,7 +298,10 @@ describe('openWebSocketConnection (global WebSocket guard)', () => {
     const open = () =>
       openWebSocketConnection('ws', {
         url: 'ws://localhost/mcp',
-        guardNative,
+        guardNative<T>(enter: () => T) {
+          expect(this.url).toBe('ws://localhost/mcp');
+          return guardNative(enter);
+        },
         connectTimeoutMs: 1000,
       });
     await expect(open()).rejects.toThrow();

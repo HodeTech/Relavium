@@ -67,7 +67,7 @@ export async function openWebSocketConnection(
   const work = new McpWorkScope(options);
   try {
     const transport = new WebSocketClientTransport(endpoint);
-    const guard = spec.guardNative;
+    const guard = spec.guardNative?.bind(spec);
     let connecting = signal;
     // Host admission can synchronously cancel the handshake. Later requests
     // have their own signals and must not inherit the old connect lifetime.

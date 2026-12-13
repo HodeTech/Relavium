@@ -322,24 +322,22 @@ export async function startMcpClient(
       }
     }),
   ).finally(() => startup.seal());
-  const failure = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-  if (failure !== undefined) {
-    // Fail-loud: tear down everything opened, then surface the (already typed + secret-free) first failure.
-    startupFailure = { cause: failure.reason };
+  // Discovery has not finished startup until every definition, proof and
+  // native hook is installed. Keep the existing cleanup owner open until then.
+  const failStartup = async (cause: unknown): Promise<never> => {
+    startupFailure = { cause };
     failedStartup = true;
     try {
       await Promise.race([close(), observerFailure]);
     } finally {
       failedCleanup.seal();
     }
-    throw failure.reason;
-  }
-  failedCleanup.seal();
-  // Assemble the tool defs in DECLARATION order (not connect-completion order) so the cross-server namespacing +
-  // collision resolution (shared `seenToolIds`, first-wins) stays deterministic regardless of who connected first.
-  for (const result of settled) {
-    if (result.status !== 'fulfilled') continue; // unreachable — a rejection already threw above
-    const { server, tools, identity } = result.value;
+    throw cause;
+  };
+  const failure = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failure) return failStartup(failure.reason);
+
+  const assemble = ({ server, tools, identity }: Awaited<ReturnType<typeof readToolListing>>) => {
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
     const discovery = completeDiscovery(server.id, tools, identity, shaped);
     if (
@@ -389,7 +387,20 @@ export async function startMcpClient(
     for (const s of shaped.skipped) {
       skipped.push({ server: server.id, name: s.name, reason: s.reason });
     }
+  };
+  // Declaration order keeps cross-server namespacing deterministic.
+  for (const result of settled) {
+    if (result.status !== 'fulfilled') continue;
+    try {
+      assemble(result.value);
+    } catch (cause) {
+      // The hook can throw an opaque value. Classify our own error without
+      // reading a property that could throw again before teardown starts.
+      const fault = new Error('MCP tool assembly failed.', { cause });
+      return failStartup(new McpConnectError(result.value.server.id, { cause: fault }));
+    }
   }
+  failedCleanup.seal();
 
   const call = (input: McpCallInput, signal?: AbortSignalLike, options?: McpNetworkCallOptions) => {
     if (closing !== undefined) return Promise.reject(new McpNoConnectionError(input.server));
@@ -437,7 +448,8 @@ export async function startMcpClient(
         const expected = canonicalJson(args);
         if (signal?.aborted || expected !== canonicalJson(input.args))
           throw new McpNoConnectionError(server);
-        const { current, admit } = review;
+        const current = review.current.bind(review);
+        const admit = review.admit.bind(review);
         const assertLive = () => {
           if (settled || signal?.aborted || snapshot !== readDiscovery(server))
             throw new McpNoConnectionError(server);
