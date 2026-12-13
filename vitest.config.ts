@@ -75,7 +75,15 @@ export default defineConfig({
     include: ['**/*.test.ts', '**/*.test.tsx'],
     // `defaultExclude` is SPREAD, not replaced — setting `exclude` overrides Vitest's own list, and dropping
     // `**/node_modules/**` from it would be a far bigger collection bug than the one being fixed.
-    exclude: [...defaultExclude, ...REPO_LOCAL_CHECKOUTS],
+    // Vitest scans from either the repository or the CLI package root.
+    // A local native build can leave tens of thousands of objects in
+    // target/debug/deps. Never walk Cargo output to find TypeScript tests.
+    exclude: [
+      ...defaultExclude,
+      ...REPO_LOCAL_CHECKOUTS,
+      'apps/cli/native/fs-metadata/target/**',
+      'native/fs-metadata/target/**',
+    ],
     passWithNoTests: true,
     coverage: {
       provider: 'v8',
