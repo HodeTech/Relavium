@@ -53,7 +53,7 @@ function confirm(name: string, verb: string, back = ROUTES): PopupStep {
 }
 
 export interface SearchChatActions {
-  readonly refresh: () => void;
+  readonly refresh?: () => void;
   readonly ask?: () => boolean;
 }
 const modelHint = 'Check /models · Review model and tool support';
@@ -108,7 +108,7 @@ function routes(
           ? origin === 'home'
             ? 'Selected for this project · Check at chat start'
             : (activeStatus(state) ??
-              (actions
+              (actions?.refresh
                 ? 'Selected · Refresh tools to reconnect'
                 : 'Selected · Check tools in a new chat'))
           : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
@@ -155,7 +155,7 @@ function routes(
       ...(readiness === 'plan' && actions?.ask
         ? [{ id: 'ask', label: 'Switch to Ask', detail: 'This chat · Review each call' }]
         : []),
-      ...(actions && readiness !== 'plan' && readiness !== 'model'
+      ...(actions?.refresh && readiness !== 'plan' && readiness !== 'model'
         ? [
             {
               id: 'refresh-tools',
@@ -585,7 +585,7 @@ export function openSearchSession(
             back('link');
             return;
           }
-          if (row.id === 'refresh-tools' && refreshTools) {
+          if (row.id === 'refresh-tools' && refreshTools?.refresh) {
             parent.close();
             refreshTools.refresh();
             return;

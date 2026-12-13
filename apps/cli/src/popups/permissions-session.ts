@@ -183,12 +183,10 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
           port.workOwner,
           operator?.mcp ? launch : undefined,
           undefined,
-          refreshTools
-            ? {
-                refresh: refreshTools,
-                ...(member?.scope === 'chat' ? { ask: () => member.apply('ask') } : {}),
-              }
-            : undefined,
+          {
+            ...(refreshTools ? { refresh: refreshTools } : {}),
+            ...(member?.scope === 'chat' ? { ask: () => member.apply('ask') } : {}),
+          },
           (message) => {
             const opened = openPermissionsPopup(request);
             if (!opened.opened) {

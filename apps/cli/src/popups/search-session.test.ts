@@ -34,7 +34,7 @@ import { createOperatorSettingsPort } from './operator-settings-port.js';
 import { fakeModels } from './models.test-support.js';
 import { currentStep } from './popup-reducer.js';
 import type { SettingsSurface } from './settings-port.js';
-import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
+import { DOWN, ENTER, ESC, fakeModeMember, settingsRig } from './settings.test-support.js';
 
 const name = 'exa-search';
 const live: McpDiscovery = {
@@ -99,10 +99,12 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     auto?: { configured: boolean },
     textOnly = false,
     keyed?: {
+      authored?: ReturnType<typeof fakeModeMember>;
       channel: ReturnType<typeof createNativePromptChannel>;
       profile: import('../web/keyed-account.js').KeyedProfile;
     },
   ) => {
+    const authored = keyed?.authored;
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
     const runtime = createStartingModeRuntime(loadChatConfig(context), true);
     const models = fakeModels({ scope: surface === 'home' ? 'home' : 'chat' });
@@ -116,7 +118,21 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         ? {
             ...(keyed ? { mcpPrompts: keyed.channel.flow } : {}),
             network: keyed
-              ? { ...policy, profiles: { ...policy.profiles, keyed: keyed.profile } }
+              ? {
+                  ...policy,
+                  ...(authored
+                    ? {
+                        keyedOnly: true,
+                        chat: () => ({
+                          mode: authored.mode(),
+                          inRegistry: true,
+                          toolModel: true,
+                          autoAccepted: false,
+                        }),
+                      }
+                    : {}),
+                  profiles: { ...policy.profiles, keyed: keyed.profile },
+                }
               : textOnly
                 ? {
                     ...policy,
@@ -192,8 +208,9 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
           operator: {
             ...operator,
             ...(web ? { web } : {}),
-            activeMode: () => (auto ? 'auto' : 'ask'),
+            activeMode: () => authored?.mode() ?? (auto ? 'auto' : 'ask'),
           },
+          ...(authored ? { mode: authored.member } : {}),
           models: models.member,
           permissions: {
             port: {
@@ -958,8 +975,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     read().auto?.().publish();
     expect(networkAutoPermission(context, registrationName, 'project').state).toBe('approved');
   };
-  it('distinguishes stopping a saved MCP Auto grant from stopping active keyed Search', async () => {
-    await setupAuto();
+  const selectKeyed = async () => {
     const { keyedBinding, searchAccount } = await import('../web/keyed-account.js');
     const keys = new Map<string, string>();
     const profile = {
@@ -981,6 +997,35 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       source,
       recipients: policy.recipients(),
     }).publish(accept);
+    return profile;
+  };
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'offers Ask independently of MCP refresh in authored Plan chats on %s',
+    async (surface) => {
+      const authored = fakeModeMember({ current: 'plan' });
+      const profile = await selectKeyed();
+      const ui = await open(surface, true, undefined, false, {
+        channel: createNativePromptChannel(),
+        profile,
+        authored,
+      });
+      try {
+        expect(JSON.stringify(ui.step().state.content)).toContain('Switch to Ask');
+        ui.choose('ask');
+        await ui.until('Project');
+        expect(authored.applied).toEqual(['ask']);
+        const ready = JSON.stringify(ui.step().state.content);
+        expect(ready).toContain('Search ready');
+        expect(ready).not.toContain('refresh-tools');
+        expect(profile.egress.openConnection).not.toHaveBeenCalled();
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
+  it('distinguishes stopping a saved MCP Auto grant from stopping active keyed Search', async () => {
+    await setupAuto();
+    const profile = await selectKeyed();
     const ui = await open('home-chat', true, undefined, false, {
       channel: createNativePromptChannel(),
       profile,

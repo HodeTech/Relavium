@@ -245,10 +245,35 @@ describe.skipIf(process.platform === 'win32')(
           : {
               tty: { isTTY: true },
               profiles: { keyed, current, enabled: () => false },
-              recipients: () => undefined,
+              recipients: () => ({
+                labels: ['Primary'],
+                proof: 'd'.repeat(64),
+                current: () => true,
+              }),
             },
       ).keyed;
     }
+    it('retains a successful check on the active key while retired key cleanup is pending', async () => {
+      const erase = vi.spyOn(keys, 'delete').mockImplementationOnce(() => {
+        throw new Error('cleanup pending');
+      });
+      expect(() =>
+        searchAccount(home, profile).change('save', accept, 'synthetic-replacement'),
+      ).toThrow();
+      erase.mockRestore();
+      egress.openConnection.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+      await test()(new AbortController().signal);
+      const checked = searchTestStatus(home, active()).checked;
+      if (checked === undefined) throw new Error('missing check');
+      const view = await settings();
+      for (const lines of [
+        view?.lines,
+        ...['test', 'use'].map((id) => view?.actions.find((action) => action.id === id)?.lines),
+      ]) {
+        expect(lines?.join(' ')).toContain('cleanup pending');
+        expect(lines?.join(' ')).toContain(new Date(checked).toISOString());
+      }
+    });
     it('does not lend an earlier verification to a replacement while setup loads', async () => {
       egress.openConnection.mockResolvedValueOnce(reply(200, '{"results":[]}'));
       await test()(new AbortController().signal);

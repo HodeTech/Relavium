@@ -216,24 +216,28 @@ export function readKeyedSetup(
       test.checked !== undefined
         ? 'Checked · ' + new Date(test.checked).toISOString()
         : 'Key saved · not checked';
-    const state =
-      account.state === 'ready' && account.allowed.includes('cleanup')
-        ? 'Key saved · cleanup pending'
-        : account.state === 'empty'
-          ? 'No key saved'
-          : account.state === 'ready'
-            ? checked
-            : account.state === 'lost'
-              ? 'Key missing or changed · remove to reset'
-              : account.state === 'removing'
-                ? 'Removal incomplete · retry removal'
-                : account.state === 'repair'
-                  ? 'Review local key storage'
-                  : 'Key change incomplete';
+    const cleanup = account.state === 'ready' && account.allowed.includes('cleanup');
+    const state = cleanup
+      ? 'Key saved · cleanup pending'
+      : account.state === 'empty'
+        ? 'No key saved'
+        : account.state === 'ready'
+          ? checked
+          : account.state === 'lost'
+            ? 'Key missing or changed · remove to reset'
+            : account.state === 'removing'
+              ? 'Removal incomplete · retry removal'
+              : account.state === 'repair'
+                ? 'Review local key storage'
+                : 'Key change incomplete';
+    const observation = [
+      state,
+      ...(cleanup ? ['Active key · ' + checked] : previous ? ['Previous key · ' + checked] : []),
+    ];
     const lines = [
       ...scopeLines,
       ...searchAccountTerms,
-      state,
+      ...observation,
       ...(previous
         ? [
             'Projects with existing approvals can still use credits on the previous key. Finish or discard the change before testing or selecting a key.',
@@ -303,7 +307,7 @@ export function readKeyedSetup(
           ...searchAccountTerms,
           'Send once · “' + ACCOUNT_TEST_PHRASE + '” · one result. No model receives it.',
           'This test may use search credits. No project access granted.',
-          state,
+          ...observation,
           ...(test.summary ? [test.summary] : []),
         ],
         run: (_origin, signal) =>
@@ -318,7 +322,7 @@ export function readKeyedSetup(
           lines: [
             ...scopeLines,
             ...searchAccountTerms,
-            state,
+            ...observation,
             'Results go to ' +
               recipients.labels.map(exactMcpReviewValue).join(', ') +
               '. Processing can cost money. Chat history and terminal scrollback may retain facts and links.',
