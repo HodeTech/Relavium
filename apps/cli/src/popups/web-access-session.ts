@@ -71,7 +71,7 @@ export function openWebAccess(
   let domains: readonly string[] = [];
   let effective: readonly string[] = [];
   const source = port.explicit ? 'Selected global file (--config)' : 'Global config';
-  const list = (context: PopupContext, focus?: string): void => {
+  const list = (context: PopupContext, focus?: string): boolean => {
     pending = undefined;
     domains = [];
     effective = [];
@@ -126,12 +126,15 @@ export function openWebAccess(
         [refresh],
         false,
       );
+      context.goToStep(LIST);
+      return false;
     }
     context.goToStep(LIST);
+    return true;
   };
   const fail = (context: PopupContext, error: unknown): void => {
-    list(context);
-    context.notify(repair(error));
+    // The failed read already names the layer to repair.
+    if (list(context)) context.notify(repair(error));
   };
   const review = (context: PopupContext, action: 'add' | 'remove', domain: string): void => {
     try {
@@ -185,6 +188,7 @@ export function openWebAccess(
       id: 'web-access',
       title: 'Web access',
       origin,
+      rail: 'path',
       steps: [
         {
           name: 'Domains',

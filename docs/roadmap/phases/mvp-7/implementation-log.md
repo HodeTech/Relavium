@@ -1119,3 +1119,23 @@ All 134 checks across seven selected suites passed afterwards.
 All 28 workspace checks and seven builds passed. CLI reported 33,489
 passing tests with 83 skipped. Formatting, strip-only syntax, link,
 anchor and diff checks passed.
+
+### Sixteenth Home review and corrections
+
+At `53140e703` the independent policy sitting passed 884 checks in
+15 suites. The lifecycle reviewer passed 139 in six suites and the
+interface reviewer passed 103 in four. The latter found conflicting
+recovery instructions and an inaccurate step count in the Web editor.
+
+Breaking just the project file while editing produced both a specific
+project repair and a second direction to change the global file. Keep
+the specific diagnosis when refresh fails. On removal, the popup
+included steps for adding a domain and pasting a link. Show only the
+steps on the current path back to the domain list.
+
+Both repair tests and all three path tests failed before correction.
+The 17 editor, popup and permissions suites passed 486 tests afterwards.
+
+All 28 workspace checks and seven builds passed. CLI reported 33,494
+passing tests with 83 skipped. Formatting, strip-only syntax, link,
+anchor and diff checks passed.

@@ -26,7 +26,7 @@ import {
 import { createOperatorSettingsPort, type WebPermissionsPort } from './operator-settings-port.js';
 import { popupBody, popupFrameLines } from './frame-model.js';
 import { popupGeometry } from './geometry.js';
-import { currentStep } from './popup-reducer.js';
+import { currentStep, railOf } from './popup-reducer.js';
 import type { SettingsSurface } from './settings-port.js';
 import { ENTER, ESC, settingsRig } from './settings.test-support.js';
 
@@ -388,6 +388,45 @@ describe('Web access in /permissions', () => {
       ).toHaveLength(2);
     },
   );
+
+  it.each(['add', 'remove'])(
+    'uses one recovery instruction if project settings fail during %s',
+    async (action) => {
+      const f = await open();
+      if (action === 'add') {
+        f.key('a');
+        f.paste('another.example');
+      }
+      mkdirSync(join(cwd, '.relavium'));
+      writeFileSync(join(cwd, '.relavium', 'project.toml'), 'bad [');
+      if (action === 'add') f.enter();
+      else f.key('d');
+      expect(JSON.stringify(f.content())).toContain('Check project and workspace settings.');
+      expect(f.host.getSnapshot().notice).toBeUndefined();
+      expect(f.notifications.getSnapshot().queued).toBe(0);
+      expect(saved()).toBe(original);
+    },
+  );
+
+  it.each(['d', 'a', 'l'])('shows only the current Web access path via %s', async (key) => {
+    const f = await open();
+    const path = () => {
+      const frame = f.host.getSnapshot().frame;
+      if (!frame) throw new Error('Missing Web access');
+      return railOf(frame).names;
+    };
+    expect(path()).toEqual(['Domains']);
+    f.key(key);
+    if (key !== 'd') {
+      expect(path()).toEqual(['Domains', key === 'a' ? 'Add domain' : 'From link']);
+      f.paste(key === 'a' ? 'another.example' : 'https://another.example/docs');
+      f.enter();
+    }
+    expect(path()).toEqual(['Domains', 'Review']);
+    f.key('', ESC);
+    expect(path()).toEqual(['Domains']);
+    expect(saved()).toBe(original);
+  });
 
   it('distinguishes suspension from project refusal after a valid global read', async () => {
     const f = await open();
