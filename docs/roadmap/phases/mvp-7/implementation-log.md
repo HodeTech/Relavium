@@ -1523,3 +1523,16 @@ an open preview and a shell token. The focused pass covered 159 tests
 across 11 suites.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,562 passed and 83 skipped.
+
+### Fourteenth management review at `86d6b5823`
+
+The independent policy sitting passed 571 offline checks across 21 suites
+with no findings. The rigor reviewer ran 200 checks and reproduced the
+late restriction notice losing both the outcome and the next action
+at 80 columns. The two new renderer tests failed before the copy change.
+All 16 editor tests then passed. Exercise the actual popup confirmation
+with a simulated publication fault, both dispositions, with and without
+Auto withdrawal. Both 80 × 24 layouts show the complete outcome and the
+`/mcp` recovery action. Shorten the unconfirmed sync notice too.
+All 28 validation tasks and seven builds passed. The CLI reported
+33,564 passed and 83 skipped.

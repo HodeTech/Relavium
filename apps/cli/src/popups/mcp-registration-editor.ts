@@ -588,17 +588,15 @@ export function openMcpRegistrationEditor(
           context.close(
             result.durability === 'confirmed'
               ? 'MCP registration saved.'
-              : 'MCP registration saved. Filesystem durability could not be confirmed.',
+              : 'MCP registration saved. Disk sync unconfirmed.',
           );
           refresh(change.namespace);
         } catch (error) {
           if (error instanceof McpRegistrationRestrictedError) {
             context.close(
               error.autoWithdrawn
-                ? 'Save failed. Auto withdrawn. Tools ' + error.attachmentDisposition + '.'
-                : 'Registration save failed after MCP authority was ' +
-                    error.attachmentDisposition +
-                    '. Review current authority.',
+                ? 'Save failed. Auto off. Tools ' + error.attachmentDisposition + '. See /mcp.'
+                : 'Save failed. MCP access ' + error.attachmentDisposition + '. Review /mcp.',
             );
             refresh(change.namespace);
             return;

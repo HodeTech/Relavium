@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
-import { prepareMcpRegistration } from '../config/write.js';
+import { McpRegistrationRestrictedError, prepareMcpRegistration } from '../config/write.js';
+import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { readMcpManagementView } from '../mcp/management-view.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
@@ -37,6 +38,7 @@ function openEditor(
   home: string,
   options: {
     readonly cwd?: string;
+    readonly mcpPrepare?: OperatorSettingsPort['mcpPrepare'];
     readonly mcpRead?: OperatorSettingsPort['mcp'];
     readonly mcpTest?: OperatorSettingsPort['mcpTest'];
     readonly workOwner?: PopupWorkOwner;
@@ -47,6 +49,7 @@ function openEditor(
   const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), true);
   const operator = {
     ...createOperatorSettingsPort(runtime, cwd, { configPath: undefined }, () => undefined),
+    ...(options.mcpPrepare ? { mcpPrepare: options.mcpPrepare } : {}),
     ...(options.mcpRead === undefined ? {} : { mcp: options.mcpRead }),
     mcpTest,
   };
@@ -149,6 +152,65 @@ async function editExisting(
 }
 
 describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
+  it.each(['withdrawn', 'suspended'] as const)(
+    'fits the %s outcome and recovery after a failed save in both renderers',
+    async (disposition) => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'mcp-partial-'));
+      try {
+        const registration = {
+          name: 'team',
+          transport: 'http',
+          url: 'https://docs.example/mcp',
+        } as const;
+        prepareMcpRegistration({ cwd: home, home }, { action: 'add', registration }).publish();
+        for (const auto of [false, true]) {
+          const editor = openEditor(home, {
+            mcpPrepare: () =>
+              Promise.resolve({
+                namespace: 'team',
+                lines: ['Review change'],
+                publish() {
+                  throw new McpRegistrationRestrictedError(
+                    home,
+                    disposition,
+                    new Error('fixture'),
+                    auto,
+                  );
+                },
+              }),
+          });
+          try {
+            await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/operator/team'));
+            editor.enter();
+            const action = disposition === 'withdrawn' ? 'remove' : 'disable';
+            for (let n = 0; editor.rows().highlighted !== action && n < 20; n++) editor.down();
+            expect(editor.rows().highlighted).toBe(action);
+            editor.enter();
+            await vi.waitFor(() => expect(editor.body().join(' ')).toContain('Review change'));
+            editor.enter();
+            editor.approve();
+            const { frame, notice } = editor.host.getSnapshot();
+            expect(notice).toContain(disposition);
+            if (auto) expect(notice).toContain('Auto');
+            for (const renderer of ['alt', 'inline'] as const) {
+              const drawn = popupBoxOf(
+                frame,
+                { renderer, color: false, size: { cols: 80, rows: 24 } },
+                notice,
+              ).rows.join(' ');
+              expect(drawn).toContain(notice);
+              expect(drawn).toContain('/mcp');
+            }
+          } finally {
+            editor.host.dispose();
+          }
+        }
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
   it('lets an open popup remove the operator entry after a project collision', async () => {
     await preparePermissionState();
     const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-collision-popup-'));
