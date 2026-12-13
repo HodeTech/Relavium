@@ -663,9 +663,10 @@ deletes it for compatibility.
 
 ## Proposed Wave 3 chat policy and preferences
 
-**Approved design, unshipped — 2026-10-16.** [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
-was approved by the maintainer. These additions do not change current schema until
-implementation landing.
+**G30 row 13a on development — 2026-12-13.** [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
+defines the invocation rules below. The global field is parsed and validated.
+Row 13a supplies no runtime grant. The remaining chat integration is tracked
+in the [MVP-7 record](../../roadmap/phases/mvp-7/implementation-log.md).
 
 - Global-only `[chat_http].allowed_domains: string[]`, optional, absent/empty deny-all.
   At most 128 entries, each at most 253 characters after an optional terminal
@@ -673,7 +674,7 @@ implementation landing.
   ends and internal hyphens, at least two labels. Check ASCII **before** any case
   folding; then normalize case/root-dot and deduplicate. Reject numeric final
   labels/WHATWG IPv4 forms (including 127.1 and 0x7f.1), not only dotted quads. IDNs require explicit punycode. Reject URLs, ports, paths, credentials,
-  wildcards, suffix grants, IP literals, single-label names, and names equal to or ending in .localhost or .local. Existing
+  wildcards, suffix grants, IP literals, single-label names, and names equal to or ending in `.localhost`, `.local` or `.internal`. Existing
   shared URL/authority extraction supplies request hostname normalization; one pure
   DNS validator/comparator rejects alternate IP interpretation and agrees with
   actual connection authority. Do not introduce another ad-hoc URL parser. Workflow

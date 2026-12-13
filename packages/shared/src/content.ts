@@ -1563,7 +1563,43 @@ function normalizeScheme(raw: string): EgressAuthority['scheme'] | null {
   return schemes.find((candidate) => candidate === lower) ?? null;
 }
 
+/** The stricter chat ceiling is applied to the raw host before the generic parser folds it. */
+export function normalizeChatHttpDomain(value: string): string | null {
+  if (value.length > 254 || /[^A-Za-z0-9.-]/u.test(value)) return null;
+  const host = (value.endsWith('.') ? value.slice(0, -1) : value).toLowerCase();
+  if (host.length > 253) return null;
+  const labels = host.split('.');
+  const last = labels.at(-1);
+  // WHATWG treats a final run of digits or a hexadecimal number (including bare 0x)
+  // as an IPv4 candidate. Never grant such a spelling as a DNS name.
+  if (
+    labels.length < 2 ||
+    last === undefined ||
+    /^(?:[0-9]+|0x[0-9a-f]*|local|localhost|internal)$/u.test(last)
+  )
+    return null;
+  return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+    ? host
+    : null;
+}
+
+export function extractChatHttpAuthority(url: string): EgressAuthority | null {
+  return parseEgressAuthority(url, true);
+}
+
+/** Exact DNS membership. The independent HTTPS origin check may additionally constrain the port. */
+export function chatHttpPermits(domains: readonly string[], url: string): boolean {
+  const parsed = extractChatHttpAuthority(url);
+  return (
+    parsed !== null && domains.some((domain) => normalizeChatHttpDomain(domain) === parsed.host)
+  );
+}
+
 export function extractEgressAuthority(url: string): EgressAuthority | null {
+  return parseEgressAuthority(url, false);
+}
+
+function parseEgressAuthority(url: string, chatHttp: boolean): EgressAuthority | null {
   const match = EGRESS_AUTHORITY_PATTERN.exec(url);
   if (match === null) {
     return null;
@@ -1586,6 +1622,7 @@ export function extractEgressAuthority(url: string): EgressAuthority | null {
   let host: string;
   let portPart: string;
   if (authority.startsWith('[')) {
+    if (chatHttp) return null;
     const end = authority.indexOf(']');
     if (end === -1) {
       return null; // unmatched IPv6 bracket — malformed authority, fail closed
@@ -1611,6 +1648,11 @@ export function extractEgressAuthority(url: string): EgressAuthority | null {
     if (!/^\d+$/.test(portPart)) return null;
     port = Number.parseInt(portPart, 10);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  }
+  if (chatHttp) {
+    if (scheme !== 'https' || hasCredentials || authority.endsWith(':')) return null;
+    const domain = normalizeChatHttpDomain(host);
+    return domain === null ? null : { scheme, host: domain, port, hasCredentials };
   }
   return { scheme, host: stripTrailingDots(host.toLowerCase()), port, hasCredentials };
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeChatHttpDomain } from './content.js';
 import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 
 import { McpConnectTimeoutSchema, ProviderSchema } from './agent.js';
@@ -259,9 +260,30 @@ const OperatorUndoSchema = z
 export const DEFAULT_COMPACT_THRESHOLD = 0.8;
 const CompactThresholdSchema = z.number().gt(0).lte(1);
 
+// Validate the original count before canonical duplicates disappear (ADR-0112).
+const ChatHttpDomainsSchema = z
+  .array(z.string())
+  .max(128)
+  .transform((values, ctx) => {
+    const names = new Set<string>();
+    for (const value of values) {
+      const name = normalizeChatHttpDomain(value);
+      if (name === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Expected an exact public DNS hostname.',
+        });
+        return z.NEVER;
+      }
+      names.add(name);
+    }
+    return [...names];
+  });
+
 export const GlobalConfigSchema = z
   .object({
     update_channel: UpdateChannelSchema.optional(),
+    chat_http: z.object({ allowed_domains: ChatHttpDomainsSchema.optional() }).strict().optional(),
     instructions: OperatorInstructionsSchema.optional(),
     notes: OperatorNotesSchema.optional(),
     skills: OperatorSkillsSchema.optional(),
