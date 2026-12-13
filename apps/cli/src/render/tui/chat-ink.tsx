@@ -2534,6 +2534,20 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       ? undefined
       : (target: ReseatTarget): void => {
           if (!acceptsInput()) return;
+          if (target.refreshTools !== undefined) {
+            const snap = props.store.getSnapshot();
+            if (
+              snap.state.status === 'running' ||
+              isQueueReleasing(snap.queue) ||
+              shellBusyRef.current ||
+              submitBusyRef.current ||
+              editorRef.current.text !== '' ||
+              attachmentsRef.current.length
+            ) {
+              notifications?.notify('Draft kept. Refresh tools when idle with an empty prompt.');
+              return;
+            }
+          }
           props.onReseat?.(target);
           props.onExit(); // the reseat set the stop state; end the loop so runReplLoop swaps in the new-model session
         };

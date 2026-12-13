@@ -29,6 +29,7 @@ import * as setup from '../web/guided-setup.js';
 import { readGuidedSetup } from '../web/guided-setup.js';
 import { projectSearch, prepareSearchChoice } from '../web/project-search.js';
 import { createOperatorSettingsPort } from './operator-settings-port.js';
+import { fakeModels } from './models.test-support.js';
 import { currentStep } from './popup-reducer.js';
 import type { SettingsSurface } from './settings-port.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
@@ -93,6 +94,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
   const open = async (surface: SettingsSurface = 'home', qualified = true) => {
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
     const runtime = createStartingModeRuntime(loadChatConfig(context), true);
+    const models = fakeModels({ scope: surface === 'home' ? 'home' : 'chat' });
     const operator = createOperatorSettingsPort(
       runtime,
       context.cwd,
@@ -144,7 +146,8 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     expect(
       rig.open(
         {
-          operator,
+          operator: { ...operator, activeMode: () => 'ask' },
+          models: models.member,
           permissions: {
             port: {
               surface: surface === 'home' ? 'project' : 'chat',
@@ -164,7 +167,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     for (const renderer of ['alt', 'inline'] as const) expect(screen(renderer)).toContain('[s]');
     key('s');
     await until('Project');
-    return { ...rig, key, enter, escape, choose, step, screen, until, confirm };
+    return { ...rig, models, key, enter, escape, choose, step, screen, until, confirm };
   };
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
     'reviews each boundary independently from %s',
@@ -217,6 +220,24 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('Allow in Auto');
         ui.confirm();
         await ui.until('Project');
+        const status = (mode: 'plan' | 'auto' | 'ask', inRegistry: boolean, autoAccepted = true) =>
+          readGuidedSetup(
+            context,
+            { assertAdmitting: accept },
+            {
+              ...policy,
+              chat: (id) => ({
+                mode,
+                toolModel: true,
+                inRegistry: inRegistry && id === 'mcp_exa-search_web_search_exa',
+                autoAccepted,
+              }),
+            },
+          ).readiness;
+        expect(status('plan', true)).toBe('plan');
+        expect(status('ask', false)).toBe('refresh');
+        expect(status('auto', true, false)).toBe('auto-blocked');
+        expect(status('auto', true)).toBe('ready');
         expect(auto().value?.ids).toEqual(['mcp_exa-search_web_search_exa']);
         ui.choose('off');
         await ui.until('Turn off search');
@@ -279,6 +300,28 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         ui.escape();
         await ui.until('Domains');
         expect(ui.rows().highlighted).toBe('search');
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'refreshes only on demand in %s, keeping the model and mode',
+    async (surface) => {
+      const ui = await open(surface);
+      try {
+        expect(ui.models.switched).toHaveLength(0);
+        ui.choose('refresh-tools');
+        expect(ui.host.getSnapshot().frame).toBeUndefined();
+        expect(ui.models.switched).toEqual([
+          {
+            modelId: ui.models.member.current(),
+            provider: 'anthropic',
+            refreshTools: 'ask',
+            reasoningEffort: 'medium',
+          },
+        ]);
         expect(connect).not.toHaveBeenCalled();
       } finally {
         ui.host.dispose();

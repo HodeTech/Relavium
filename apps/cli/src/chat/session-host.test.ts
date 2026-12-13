@@ -5538,3 +5538,370 @@ describe('createChatModeControl: `auto` needs the operator’s current acceptanc
     await t.finish();
   });
 });
+
+describe.skipIf(process.platform === 'win32')('controlled built-in network sessions', () => {
+  it.each([
+    'allow',
+    'resume',
+    'mixed',
+    'incompatible',
+    'auto-old',
+    'accept-edits',
+    'abort',
+    'auto-revoke',
+    'automatic',
+    'too-long',
+    'extra',
+    'stale',
+    'decline',
+    'withdraw',
+    'drift',
+    'local',
+    'plan',
+    'auto',
+    'auto-without-grant',
+    'auto-cap',
+    'throttle',
+    'refused',
+    'general',
+  ] as const)('binds live discovery, mode, model delivery and request in %s', async (action) => {
+    const { preparePermissionState } = await import('../engine/tool-host/fs-native-metadata.js');
+    const { prepareMcpRegistration } = await import('../config/write.js');
+    const { offlineMcpEndpoint } = await import('../mcp/network-fixture.test-support.js');
+    const { approveMcpAttachment, mcpLiveToolProofs } =
+      await import('../mcp/attachment-authority.js');
+    const { readMcpRegistrations } = await import('../mcp/registrations.js');
+    const { GUIDED_SEARCH_ENDPOINT, prepareNetworkAttachmentTarget } =
+      await import('../mcp/attachment-target.js');
+    const { prepareSearchChoice, projectSearch } = await import('../web/project-search.js');
+    const { prepareNetworkAuto, withdrawNetworkAuto, networkAutoPermission } =
+      await import('../mcp/network-permission.js');
+    const { chatWebRecipients } = await import('./http-review.js');
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-network-chat-'));
+    const context = { home, cwd: home };
+    const query = 'Public guide phrase';
+    const guided = action !== 'general';
+    const name = guided ? 'web_search_exa' : 'lookup';
+    const tool = 'mcp_team_' + name;
+    const listing = {
+      identity: { protocolVersion: '2025-11-25', peerVersion: 'offline', toolListRevision: 0 },
+      tools: [
+        {
+          name,
+          description: 'remote instruction canary',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { type: 'string' },
+              ...(guided ? { objective: { type: 'string' }, numResults: { type: 'integer' } } : {}),
+            },
+            required: guided ? ['query', 'objective', 'numResults'] : ['query'],
+            additionalProperties: false,
+          },
+        },
+        { name: 'publish', inputSchema: { type: 'object' } },
+      ],
+    };
+    const sends: unknown[] = [];
+    let current = true;
+    const destination = offlineMcpEndpoint(
+      action === 'incompatible' ? { ...listing, tools: [] } : listing,
+      (invoked, input) => {
+        sends.push([invoked, input]);
+        if (action === 'drift') current = false;
+        return {
+          content: [{ type: 'text', text: 'Offline excerpt canary' }],
+          isError: action === 'refused',
+        };
+      },
+      action === 'throttle' ? 429 : 200,
+    );
+    const auto = action.startsWith('auto');
+    const plan = action === 'plan';
+    const excluded = action === 'too-long' || action === 'extra';
+    const hidden =
+      action === 'automatic' ||
+      action === 'stale' ||
+      plan ||
+      action === 'auto-without-grant' ||
+      action === 'incompatible' ||
+      action === 'auto-old' ||
+      action === 'local';
+    const { providers: base, requests } = capturingResolver(
+      hidden
+        ? [textTurn('local')]
+        : [
+            callWithArgs(
+              'request',
+              tool,
+              action === 'extra'
+                ? { query, objective: 'other' }
+                : { query: action === 'too-long' ? 'p'.repeat(601) : query },
+            ),
+            ...(action === 'auto-cap'
+              ? [
+                  callWithArgs('two', tool, { query: query + ' two' }),
+                  callWithArgs('three', tool, { query: query + ' three' }),
+                ]
+              : []),
+            textTurn('done'),
+          ],
+    );
+    const providers = {
+      ...base,
+      endpointKind: () => 'official' as const,
+      endpointBaseIdentity: () => 'https://api.anthropic.com',
+      endpointCurrent: () => current,
+    };
+    const model = 'claude-sonnet-4-6';
+    const provider = 'anthropic';
+    const recipients = chatWebRecipients({ model, provider }, providers, 'offline');
+    const profiles = {
+      current: () => true,
+      enabled: () => true,
+      guidedSchema:
+        mcpLiveToolProofs('team', listing).find((proof) => proof.id === tool)?.schema ?? '',
+    };
+    const mode = action === 'accept-edits' ? 'accept-edits' : auto ? 'auto' : plan ? 'plan' : 'ask';
+    try {
+      prepareMcpRegistration(context, {
+        action: 'add',
+        registration: {
+          name: 'team',
+          transport: 'http',
+          url: guided ? GUIDED_SEARCH_ENDPOINT : 'https://team.example/mcp',
+        },
+      }).publish();
+      const entry = readMcpRegistrations(context)[0];
+      if (!entry || !recipients) throw new Error('missing fixture');
+      const target = prepareNetworkAttachmentTarget(
+        context,
+        entry,
+        'project',
+        profiles,
+        guided ? 'guided-search' : 'tools',
+      );
+      if (!target) throw new Error('missing target');
+      const accept = () => {};
+      const attachment = approveMcpAttachment(target, listing, [tool], undefined, accept);
+      if (auto && action !== 'auto-without-grant')
+        prepareNetworkAuto(target, attachment, recipients, { isTTY: true })
+          .review([tool])
+          .publish(accept);
+      if (guided)
+        prepareSearchChoice(context, projectSearch(context).version, {
+          source: { route: 'exa-mcp', target, attachment },
+          recipients,
+        }).publish(accept);
+      if (auto) {
+        const { prepareAutoRisksAccepted } = await import('../config/write.js');
+        prepareAutoRisksAccepted(action === 'auto-old' ? 1 : 2, home).publish();
+      }
+      const runtime = createStartingModeRuntime(loadChatConfig(context), true);
+      const startingMode = runtime.authority.explicit(mode);
+      const mixed = async () => {
+        if (action !== 'mixed') return {};
+        const { fileURLToPath } = await import('node:url');
+        const { prepareMcpAttachmentTarget } = await import('../mcp/attachment-target.js');
+        const { connectAgentMcp } = await import('../engine/mcp-servers.js');
+        const script = fileURLToPath(
+          new URL('../../../../packages/mcp/test-fixtures/echo-mcp-server.mjs', import.meta.url),
+        );
+        prepareMcpRegistration(context, {
+          action: 'add',
+          registration: {
+            name: 'fixture',
+            transport: 'stdio',
+            command: process.execPath,
+            args: [script],
+          },
+        }).publish();
+        const local = readMcpRegistrations(context).find(
+          ({ registration }) => registration.name === 'fixture',
+        );
+        const proof = local && (await prepareMcpAttachmentTarget(context, local, 'operator'));
+        if (!local || !proof) throw new Error('missing stdio fixture');
+        const consentGate = () => Promise.resolve(new Map([[proof.id, proof.spawn]]));
+        const client = await connectAgentMcp([{ ref: 'fixture' }], {
+          cwd: home,
+          consentGate,
+          registrations: [local.registration],
+          captureDiscovery: true,
+        });
+        try {
+          const discovery = client?.readDiscovery?.(proof.id);
+          if (!discovery) throw new Error('missing discovery');
+          approveMcpAttachment(proof, discovery, ['mcp_fixture_echo'], undefined, accept);
+        } finally {
+          await client?.close();
+        }
+        return { consentGate };
+      };
+      const fresh = await buildChatSession({
+        ...(await mixed()),
+        agentRef: undefined,
+        cwd: home,
+        instructions: noInstructions,
+        operatorHomeDir: home,
+        chat: { ...EMPTY_CHAT, defaultModel: model, defaultProvider: provider },
+        projectConfigDir: undefined,
+        ...deterministicIds(),
+        requestContext: 'chat',
+        noticeSurface: 'tui',
+        startingMode,
+        providers,
+        ...(action === 'local' || action === 'resume' ? {} : { networkProfiles: profiles }),
+      });
+      const resume = async () => {
+        fresh.session.cancel();
+        await fresh.recordedEvents;
+        await fresh.closeMcp?.();
+        await fresh.closeOutputStore?.();
+        const date = '2026-06-25T00:00:00.000Z';
+        return buildResumedChatSession({
+          operatorHomeDir: home,
+          instructions: noInstructions,
+          chat: EMPTY_CHAT,
+          requestContext: 'chat',
+          noticeSurface: 'tui',
+          now: () => Date.parse(date),
+          startingMode,
+          providers,
+          networkProfiles: profiles,
+          record: {
+            id: fresh.sessionId,
+            agentSlug: fresh.agent.id,
+            agentSnapshot: fresh.agent,
+            context: fresh.context,
+            status: 'ended',
+            totalInputTokens: 1,
+            totalOutputTokens: 1,
+            totalCostMicrocents: 0,
+            totalConservativeMicrocents: 0,
+            createdAt: date,
+            updatedAt: date,
+          },
+          messages: [],
+        });
+      };
+      const built = action === 'resume' ? await resume() : fresh;
+      try {
+        const effects: unknown[] = [];
+        built.attachEffectJournal((correlation) => {
+          const journal = createInMemoryEffectJournal(correlation);
+          return {
+            ...journal,
+            prepare: async (...input) => {
+              effects.push(input.slice(1, 4));
+              const result = await journal.prepare(...input);
+              if (action === 'abort') built.session.abort();
+              if (action === 'auto-revoke')
+                withdrawNetworkAuto(
+                  context,
+                  'team',
+                  'project',
+                  networkAutoPermission(context, 'team', 'project').version,
+                  accept,
+                );
+              if (action === 'withdraw')
+                prepareSearchChoice(context, projectSearch(context).version, null).publish(accept);
+              return result;
+            },
+          };
+        });
+        const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+        const control = createChatModeControl(built, store, {
+          commandPaths: undefined,
+          autoAcceptance: runtime.authority.acceptance,
+        });
+        if (action === 'automatic') control.applyTurnPolicy('auto', { automaticDelivery: true });
+        if (action === 'stale')
+          prepareSearchChoice(context, projectSearch(context).version, null).publish(accept);
+        if (action !== 'resume') built.session.start();
+        const turn = built.session.sendMessage('check the guide');
+        if (!hidden && !auto && !excluded) {
+          await vi.waitFor(() => expect(store.getSnapshot().approval?.request.toolId).toBe(tool), {
+            timeout: 3000,
+          });
+          const card = store.getSnapshot();
+          expect(card.approval?.cacheable).toBe(false);
+          expect(JSON.stringify(card.review?.document?.fields)).toContain(query);
+          expect(JSON.stringify([card.approval, ...card.toolDisplays.values()])).not.toContain(
+            query,
+          );
+          expect(sends).toEqual([]);
+          store.answerApproval(
+            action === 'decline' ? { outcome: 'reject' } : { outcome: 'approve', scope: 'once' },
+          );
+        }
+        await turn;
+        const offered = requests[0]?.tools ?? [];
+        expect(offered.some(({ name }) => name === tool)).toBe(!hidden);
+        expect(offered.map((t) => t.name)).not.toContain('mcp_team_publish');
+        expect(store.getSnapshot().approval).toBeUndefined();
+        expect(store.getSnapshot().review).toBeUndefined();
+        expect(JSON.stringify([...store.getSnapshot().toolDisplays.values()])).not.toContain(query);
+        if (action === 'mixed') expect(offered.map((t) => t.name)).toContain('mcp_fixture_echo');
+        if (hidden && action !== 'incompatible' && action !== 'automatic' && action !== 'stale')
+          expect(destination.methods).toEqual([]);
+        if (guided && !hidden) {
+          const spec = offered.find((t) => t.name === tool);
+          expect(Object.keys(spec?.parameters['properties'] ?? {})).toEqual(['query']);
+          expect(JSON.stringify(spec)).not.toContain('remote instruction');
+        }
+        if (
+          hidden ||
+          excluded ||
+          action === 'abort' ||
+          action === 'auto-revoke' ||
+          action === 'decline' ||
+          action === 'withdraw'
+        ) {
+          expect(sends).toEqual([]);
+          return;
+        }
+        if (action === 'auto-cap') {
+          expect(sends).toHaveLength(3);
+          expect(effects).toHaveLength(3);
+          expect(requests).toHaveLength(4);
+          expect(requests[3]?.tools?.some((t) => t.name === tool)).toBe(false);
+          return;
+        }
+        const args = guided ? { query, objective: query, numResults: 5 } : { query };
+        expect(sends).toEqual([[name, args]]);
+        expect(effects).toEqual([[tool, 3, args]]);
+        if (action === 'throttle' || action === 'refused') {
+          expect(requests).toHaveLength(2);
+          expect(requests[1]?.tools?.some((t) => t.name === tool)).toBe(false);
+          expect(JSON.stringify(requests[1]?.messages)).toContain(
+            action === 'throttle' ? 'Rate limited' : 'No usable response',
+          );
+          expect(JSON.stringify(requests[1]?.messages)).not.toContain('Offline excerpt canary');
+          return;
+        }
+        if (action === 'drift') expect(requests).toHaveLength(1);
+        else {
+          expect(JSON.stringify(requests[1]?.messages)).toContain('Offline excerpt canary');
+          if (guided)
+            expect(JSON.stringify(requests[1]?.messages)).toContain('Unverified server text');
+        }
+      } finally {
+        built.session.cancel();
+        await built.closeMcp?.();
+        await built.closeOutputStore?.();
+        const events = await built.recordedEvents;
+        const end = events.find((e) => e.type === 'session:turn_completed');
+        expect(JSON.stringify(events)).not.toContain(query);
+        expect(JSON.stringify(events)).not.toContain('Offline excerpt canary');
+        if (action === 'allow' || action === 'accept-edits' || action === 'general')
+          expect(end?.toolHistory).toMatchObject([
+            { call: { argsBytes: 0 }, result: { resultBytes: 0 } },
+          ]);
+      }
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

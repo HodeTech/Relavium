@@ -117,7 +117,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${mode}"\n`,
+      `[preferences]\nauto_risks_accepted = 2\ndefault_mode = "${mode}"\n`,
     );
   }
   function deps(drive: ChatDriver, interactive = true, turns = 0): ChatCommandDeps {

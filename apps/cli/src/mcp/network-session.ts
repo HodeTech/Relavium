@@ -1,0 +1,267 @@
+import type {
+  SessionTurnPolicy,
+  ToolApprovalContext,
+  ToolDef,
+  ToolDispatchContext,
+  ToolPreview,
+} from '@relavium/core';
+import { ToolDeniedByUserError, ToolUnavailableError } from '@relavium/core';
+import type { McpClient } from '@relavium/mcp';
+import type { ChatMode } from '@relavium/shared';
+import { networkSelection, type ChatModeSelection } from '../chat/starting-mode.js';
+import type { WebRecipients } from '../web/project-search.js';
+import { currentWebRecipients } from '../web/recipient-plan.js';
+import { createWebTurns } from '../web/web-turn.js';
+import type { NetworkMcpProfiles, NetworkAttachmentTarget } from './attachment-target.js';
+import { prepareGuidedQuery } from '../web/search-request.js';
+import { networkDisclosure, readGuidedReply } from './network-disclosure.js';
+
+type Review = NonNullable<ToolDispatchContext['reviewNetwork']>;
+type CallState = ReturnType<ReturnType<typeof createWebTurns>['begin']>;
+
+export interface NetworkTool {
+  readonly target: NetworkAttachmentTarget;
+  readonly name: string;
+  readonly original: ToolDef;
+  readonly live: McpClient;
+  readonly available: () => boolean;
+}
+
+function refuse(id: string): never {
+  throw new ToolDeniedByUserError(
+    id,
+    'user_rejected',
+    'Network access changed or this request cannot be reviewed. Check permissions and refresh tools.',
+    { denialClass: 'mode', fatal: true },
+  );
+}
+
+/** One session, never carried across a reseat. Only the host-selected
+ * interactive policy may own the approval or the native send. */
+export function createNetworkSession(
+  profiles: NetworkMcpProfiles,
+  recipients: WebRecipients,
+  initial: ChatModeSelection,
+) {
+  const tools = new Map<string, NetworkTool>();
+  const pending = new WeakMap<
+    Review,
+    {
+      readonly tool: NetworkTool;
+      readonly dispatch: (args: unknown, ctx: ToolDispatchContext) => Promise<unknown>;
+    }
+  >();
+  const turns = createWebTurns();
+  let turn: CallState | undefined;
+  let stopSearch: CallState | undefined;
+  let observer: ((status: number) => void) | undefined;
+  const searchAvailable = () =>
+    !turn || (stopSearch !== turn && turn.status('search') === 'available');
+  let selection: ChatModeSelection | undefined = initial;
+  let policy: SessionTurnPolicy | undefined;
+  const mode = (): ChatMode | undefined => {
+    try {
+      const current = selection;
+      if (
+        !current ||
+        current.authority !== initial.authority ||
+        !current.authority.interactive ||
+        current.mode === 'plan' ||
+        !profiles.current() ||
+        !currentWebRecipients(recipients)
+      )
+        return undefined;
+      current.authority.assertDispatch(current, 'mcp');
+      if (current.mode === 'auto' && !current.authority.acceptance.reread()) return undefined;
+      return current.mode;
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    profiles,
+    recipients,
+    mode,
+    includes: (id: string) => tools.has(id),
+    policyChanged(next: SessionTurnPolicy | undefined) {
+      if (next === policy && next) return;
+      turns.invalidate();
+      turn = undefined;
+      policy = next;
+      selection = networkSelection(next?.confirm);
+    },
+    begin(active: SessionTurnPolicy | undefined) {
+      turn = active && active === policy && active.confirm ? turns.begin() : undefined;
+    },
+    searchAvailable,
+    captureStatus: () => observer,
+    register(tool: NetworkTool): ToolDef {
+      const { original, target } = tool;
+      const { id } = original;
+      const guided = target.network.purpose === 'guided-search';
+      if (tools.has(id)) return refuse(id);
+      tools.set(id, tool);
+      return {
+        ...original,
+        ...(guided
+          ? {
+              description:
+                'Search for public sources using a single public phrase. Exa MCP returns unverified server text. Do not send secrets or project details. A suggestion is not a page read.',
+              llmVisibleParams: {
+                type: 'object',
+                properties: { query: { type: 'string' } },
+                required: ['query'],
+                additionalProperties: false,
+              },
+              parseArgs(raw: unknown) {
+                const request = prepareGuidedQuery(raw, (value) => original.parseArgs(value));
+                if (!request) throw new Error('Invalid public search phrase.');
+                return request;
+              },
+            }
+          : {}),
+        dispatch(args, _host, ctx) {
+          const proof = ctx.reviewNetwork && pending.get(ctx.reviewNetwork);
+          if (!proof || proof.tool !== tool) return refuse(id);
+          return proof.dispatch(args, ctx);
+        },
+      };
+    },
+    pending(id: string, approval: ToolApprovalContext | undefined) {
+      const tool = tools.get(id);
+      if (!tool) return undefined;
+      const { target, name, original, live } = tool;
+      const guided = target.network.purpose === 'guided-search';
+      const active = turn;
+      const captured = policy;
+      const confirm = approval?.confirm;
+      const snapshot = live.readDiscovery?.(target.id);
+      let reservation: ReturnType<CallState['reserve']>;
+      let input: unknown;
+      let serialized: string | undefined;
+      let approved = false;
+      let started = false;
+      let sent = false;
+      let closed = false;
+      let summary: string | undefined;
+      let status: number | undefined;
+      const onStatus = (code: number) => {
+        if (!closed && sent && status === undefined) status = code;
+      };
+      const current = () => {
+        if (
+          closed ||
+          !confirm ||
+          captured?.confirm !== confirm ||
+          !active ||
+          turn !== active ||
+          policy !== captured ||
+          !snapshot ||
+          live.readDiscovery?.(target.id) !== snapshot ||
+          !tool.available() ||
+          (serialized !== undefined && JSON.stringify(input) !== serialized)
+        )
+          return refuse(id);
+      };
+      const reviewNetwork: Review = (args): ToolPreview => {
+        current();
+        if (serialized !== undefined) return refuse(id);
+        if (guided) {
+          if (!searchAvailable()) return refuse(id);
+          reservation = active?.reserve('search');
+          if (!reservation) return refuse(id);
+        }
+        input = args;
+        serialized = JSON.stringify(args);
+        if (!serialized) return refuse(id);
+        return networkDisclosure(id, target, name, args, recipients);
+      };
+      pending.set(reviewNetwork, {
+        tool,
+        async dispatch(args, ctx) {
+          const invoke = live.capability.callDiscovered?.bind(live.capability);
+          if (!approved || !invoke || started || args !== input) return refuse(id);
+          current();
+          started = true;
+          const deadline = guided ? new AbortController() : undefined;
+          const cancel = () => deadline?.abort();
+          const timer = deadline ? setTimeout(cancel, 15000) : undefined;
+          let result: unknown;
+          try {
+            if (deadline) {
+              observer = onStatus;
+              ctx.signal?.addEventListener('abort', cancel);
+              if (ctx.signal?.aborted) cancel();
+            }
+            result = await invoke(
+              original,
+              { server: target.id, tool: name, args },
+              deadline?.signal ?? ctx.signal,
+              ctx.hostCallOptions,
+              {
+                current,
+                admit() {
+                  if (sent || (guided && !reservation?.admit())) return refuse(id);
+                  sent = true;
+                },
+              },
+            );
+          } catch (error) {
+            if (sent && guided && status === 429 && !ctx.signal?.aborted) {
+              stopSearch = active;
+              summary = 'Search rate limited. Try again later.';
+              return {
+                source: 'Exa MCP · web_search_exa',
+                kind: 'Rate limited',
+                notice: 'Stop searching. Do not retry or use another service.',
+              };
+            }
+            if (sent) throw error;
+            // Without the one-shot admission no send can have started.
+            closed = true;
+            throw new ToolUnavailableError(id, 'mcp');
+          } finally {
+            if (deadline) {
+              clearTimeout(timer);
+              if (observer === onStatus) observer = undefined;
+              ctx.signal?.removeEventListener('abort', cancel);
+            }
+          }
+          if (!sent) return refuse(id);
+          if (!guided) {
+            summary = 'MCP server replied.';
+            return result;
+          }
+          const evidence = readGuidedReply(result, ctx.signal);
+          if (evidence.kind === 'No usable response') {
+            stopSearch = active;
+            summary = 'Search sent. No usable response. Check the service before trying again.';
+          } else
+            summary =
+              'Exa MCP · Unverified server text' +
+              (evidence.truncated ? ' · shortened' : '') +
+              (reservation?.exhausted() ? ' · Search limit reached' : '');
+          return evidence;
+        },
+      });
+      return {
+        context: {
+          reviewNetwork,
+          networkReceipt: () =>
+            summary ?? (sent ? 'Sent · Outcome unknown. Check before trying again.' : 'Not sent.'),
+        },
+        admit() {
+          if (!serialized || approved) return refuse(id);
+          current();
+          approved = true;
+        },
+        close() {
+          closed = true;
+          pending.delete(reviewNetwork);
+          reservation?.release();
+        },
+      };
+    },
+  };
+}
+export type NetworkSession = ReturnType<typeof createNetworkSession>;

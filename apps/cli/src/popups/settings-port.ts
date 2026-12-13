@@ -131,6 +131,7 @@ export type ModeSettingsPort = ChatModeMember | HomeModeMember;
  * shape of a reseat's target, so a chat's switch hands it on as it is.
  */
 export interface ModelChoice {
+  readonly refreshTools?: import('../chat/starting-mode.js').RefreshMode;
   readonly modelId: string;
   readonly provider: ProviderId;
   readonly reapplyConnection?: true;

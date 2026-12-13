@@ -1,0 +1,81 @@
+import { ToolDeniedByUserError, secretShapedRanges, type ToolPreview } from '@relavium/core';
+import type { AbortSignalLike } from '@relavium/shared';
+import { z } from 'zod';
+import type { NetworkAttachmentTarget } from './attachment-target.js';
+import { untrustedSecretMaskRanges } from '../render/sanitize.js';
+import type { WebRecipients } from '../web/project-search.js';
+import { guidedEvidence } from '../web/search-evidence.js';
+
+export function networkDisclosure(
+  id: string,
+  target: NetworkAttachmentTarget,
+  name: string,
+  args: unknown,
+  recipients: WebRecipients,
+): ToolPreview {
+  const { network, entry } = target;
+  const guided = network.purpose === 'guided-search';
+  const action = guided
+    ? 'Search without an account - Exa MCP'
+    : 'Network MCP - May change remote data';
+  const fields = [
+    { name: 'Server', value: target.name },
+    { name: 'Tool', value: name },
+    { name: 'Send', value: network.endpoint },
+    { name: 'Transport', value: entry.registration.transport },
+    { name: 'Access', value: network.bindingVersion ? 'Saved credential (Bearer)' : 'No key' },
+    { name: 'Arguments', value: JSON.stringify(args) },
+    ...(guided
+      ? [
+          {
+            name: 'Terms',
+            value: 'Exa receives the phrase twice. Five results requested. Limited free access.',
+          },
+        ]
+      : []),
+    { name: 'Models', value: recipients.labels.join(', ') },
+  ];
+  const text = [action, ...fields.map(({ name, value }) => name + ' ' + value)].join(' ');
+  if (
+    text.length > 4096 ||
+    Buffer.byteLength(text) > 12 * 1024 ||
+    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(text) ||
+    secretShapedRanges(text).length ||
+    untrustedSecretMaskRanges(text).length
+  )
+    throw new ToolDeniedByUserError(
+      id,
+      'user_rejected',
+      'Cannot safely display this network request. Remove secrets or shorten it.',
+      { fatal: true },
+    );
+  return Object.freeze({
+    kind: 'operation',
+    target: action,
+    fields: Object.freeze(fields.map((field) => Object.freeze(field))),
+  });
+}
+
+const reply = z.object({
+  content: z
+    .array(z.object({ type: z.literal('text'), text: z.string() }).strict())
+    .min(1)
+    .max(256),
+  isError: z.literal(false),
+});
+
+export function readGuidedReply(result: unknown, signal?: AbortSignalLike) {
+  if (signal?.aborted) throw new DOMException('Search cancelled', 'AbortError');
+  const wire = reply.safeParse(result);
+  const evidence = wire.success
+    ? guidedEvidence(wire.data.content.map((part) => part.text).join('\n'))
+    : undefined;
+  return (
+    evidence ?? {
+      source: 'Exa MCP · web_search_exa',
+      kind: 'No usable response' as const,
+      notice:
+        'The service refused the request or returned unusable data. Access may be limited. Do not retry or use another service.',
+    }
+  );
+}

@@ -46,7 +46,35 @@ function confirm(name: string, verb: string, back = ROUTES): PopupStep {
   };
 }
 
-function routes(state: GuidedSetup, origin: PopupOrigin, manage: boolean): PopupContent {
+export interface SearchChatActions {
+  readonly refresh: () => void;
+  readonly ask?: () => boolean;
+}
+function activeStatus(state: GuidedSetup) {
+  switch (state.readiness) {
+    case 'plan':
+      return 'Plan · Switch to Ask to search';
+    case 'model':
+      return 'Selected · Choose a model with tools';
+    case 'ready':
+      return state.activeMode === 'auto'
+        ? 'Ready in Auto · Exa · No account'
+        : 'Search ready · Exa · No account';
+    case 'auto-blocked':
+      return state.allowed ? 'Auto needs risk acceptance · Open /mode' : 'Attached · Off in Auto';
+    case 'review':
+      return 'Search needs review';
+    default:
+      return undefined;
+  }
+}
+
+function routes(
+  state: GuidedSetup,
+  origin: PopupOrigin,
+  manage: boolean,
+  actions?: SearchChatActions,
+): PopupContent {
   const guided = state.selected
     ? 'Selected'
     : state.route === 'exa-mcp'
@@ -61,7 +89,10 @@ function routes(state: GuidedSetup, origin: PopupOrigin, manage: boolean): Popup
   const status = state.selected
     ? origin === 'home'
       ? 'Selected for this project · Check at chat start'
-      : 'Selected · Check tools in a new chat'
+      : (activeStatus(state) ??
+        (actions
+          ? 'Selected · Refresh tools to reconnect'
+          : 'Selected · Check tools in a new chat'))
     : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
   return {
     kind: 'list',
@@ -101,6 +132,15 @@ function routes(state: GuidedSetup, origin: PopupOrigin, manage: boolean): Popup
         ? [{ id: 'check-auto', label: 'Cannot read Auto permissions', detail: 'Check access' }]
         : []),
       ...(state.offReview ? [{ id: 'off', label: 'Turn off search', detail: 'This project' }] : []),
+      ...(state.readiness === 'plan' && actions?.ask
+        ? [{ id: 'ask', label: 'Switch to Ask', detail: 'This chat · Review each call' }]
+        : []),
+      ...(actions &&
+      state.readiness !== 'plan' &&
+      state.readiness !== 'model' &&
+      state.readiness !== 'auto-blocked'
+        ? [{ id: 'refresh-tools', label: 'Refresh tools', detail: 'Reconnect approved servers' }]
+        : []),
       ...(manage && state.manage
         ? [{ id: 'manage', label: 'Manage connection', detail: 'Saved · Exa MCP' }]
         : []),
@@ -118,6 +158,7 @@ export function openSearchSession(
   back: (focus: string) => void,
   manage?: (selection: McpRegistrationSelection) => void,
   initialRow?: string,
+  refreshTools?: SearchChatActions,
 ) {
   let focus = initialRow;
   let sourceRow: string | undefined;
@@ -206,7 +247,7 @@ export function openSearchSession(
     state = next;
     use = undefined;
     checked = false;
-    const list = routes(next, origin, !!manage);
+    const list = routes(next, origin, !!manage, refreshTools);
     const restore = focus;
     focus = undefined;
     ctx.setContent(
@@ -435,6 +476,16 @@ export function openSearchSession(
           if (row.id === 'link') {
             ctx.close();
             back('link');
+            return;
+          }
+          if (row.id === 'refresh-tools' && refreshTools) {
+            parent.close();
+            refreshTools.refresh();
+            return;
+          }
+          if (row.id === 'ask' && refreshTools?.ask) {
+            if (refreshTools.ask()) load(ctx);
+            else ctx.notify('Mode unchanged. Try /mode when idle.');
             return;
           }
           if (row.id === 'manage' && current.manage && manage) {

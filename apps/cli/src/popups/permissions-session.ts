@@ -145,12 +145,40 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
         );
       };
       if (key === 'w' && web !== undefined) {
+        const { models, operator } = port;
+        const switchModel = models?.switchModel;
+        const activeMode = operator?.activeMode;
+        const refreshTools =
+          web.runtimeTools && models?.scope === 'chat' && switchModel && activeMode
+            ? () => {
+                const modelId = models.current();
+                const provider = models.currentProvider();
+                const effort = models.currentEffort();
+                if (!modelId || !provider)
+                  return port.announce('No active model. Open a new chat to refresh tools.');
+                const mode = activeMode();
+                switchModel({
+                  modelId,
+                  provider,
+                  refreshTools: mode === 'auto' && web.configuredAuto ? 'configured-auto' : mode,
+                  ...(effort ? { reasoningEffort: effort } : {}),
+                });
+              }
+            : undefined;
+        const member = port.mode;
         openWebAccess(
           context,
           origin,
           web,
           port.workOwner,
-          port.operator?.mcp ? launch : undefined,
+          operator?.mcp ? launch : undefined,
+          undefined,
+          refreshTools
+            ? {
+                refresh: refreshTools,
+                ...(member?.scope === 'chat' ? { ask: () => member.apply('ask') } : {}),
+              }
+            : undefined,
         );
         return;
       }

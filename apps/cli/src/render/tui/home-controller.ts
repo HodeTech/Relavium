@@ -2684,6 +2684,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // with the carried transcript + cost/turns — is swapped in, its transcript opening with the modelSwitchNotice.
   const reseatChat = (old: HomeChatSession, target: ReseatTarget): void => {
     if (!isCurrentChat(old) || buildInFlight !== undefined || tearingDown === old) return;
+    if (
+      target.refreshTools !== undefined &&
+      (state.input.text ||
+        state.attachments.length ||
+        state.shellBusy ||
+        state.submitBusy ||
+        old.store.getSnapshot().state.status === 'running' ||
+        isQueueReleasing(old.store.getSnapshot().queue))
+    ) {
+      (deps.announce ?? old.settings?.announce)?.(
+        'Draft kept. Refresh tools when idle with an empty prompt.',
+      );
+      return;
+    }
     const reseat = deps.reseatChat;
     if (reseat === undefined) return; // the chat's `/models` member is built only when a builder IS wired (defensive)
     old.store.updateQueue(pauseQueue);
@@ -2804,13 +2818,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           finishSwap(switching);
           cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
           next.store.notice(
-            withGlyphForm(deps.plainGlyphs === true, () =>
-              modelSwitchNotice(
-                old.store.getSnapshot().state.model ?? '(unknown)',
-                target.modelId,
-                target.reapplyConnection,
-              ),
-            ),
+            target.refreshTools !== undefined
+              ? 'Tools refreshed. Your conversation is still here.'
+              : withGlyphForm(deps.plainGlyphs === true, () =>
+                  modelSwitchNotice(
+                    old.store.getSnapshot().state.model ?? '(unknown)',
+                    target.modelId,
+                    target.reapplyConnection,
+                  ),
+                ),
             'modelSwitch', // the sentence leads with the host's own `⇄`
           );
           if (carried > 0)

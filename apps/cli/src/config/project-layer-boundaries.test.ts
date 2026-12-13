@@ -1,3 +1,4 @@
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,7 +38,7 @@ describe('automatic project configuration target boundaries', () => {
     (name) => {
       writeFileSync(
         join(globalDir, 'config.toml'),
-        '[preferences]\nauto_risks_accepted=1\ndefault_mode="auto"\n',
+        `[preferences]\nauto_risks_accepted=${AUTO_RISKS_VERSION}\ndefault_mode="auto"\n`,
       );
       const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), true);
       const { loaded, startingMode } = runtime.resolve(cwd);

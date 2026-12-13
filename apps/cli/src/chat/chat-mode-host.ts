@@ -295,6 +295,6 @@ export function applyChatMode(
     ...(options?.ignoreStandingGrants === true ? { ignoreStandingGrants: true } : {}),
   });
   if (selection !== undefined && policy.confirm !== undefined)
-    bindStartingModePolicy(policy.confirm, selection);
+    bindStartingModePolicy(policy.confirm, selection, options?.automaticDelivery);
   env.session.setTurnPolicy({ ...policy, hostLabel: mode, canAnswer: interactive });
 }

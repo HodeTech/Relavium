@@ -30,6 +30,7 @@ function response(status: number, result?: unknown): HopResponse {
 export function offlineMcpEndpoint(
   discovery: McpDiscovery,
   invoke?: (name: string, args: unknown) => unknown,
+  callStatus = 200,
 ) {
   const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['93.184.216.34']);
   const methods: string[] = [];
@@ -49,8 +50,10 @@ export function offlineMcpEndpoint(
       case 'tools/list':
         return reply({ tools: discovery.tools });
       case 'tools/call':
-        if (message.params?.name && invoke)
-          return reply(await invoke(message.params.name, message.params.arguments));
+        if (message.params?.name && invoke) {
+          const result = await invoke(message.params.name, message.params.arguments);
+          return callStatus === 200 ? reply(result) : response(callStatus, { error: 'fixture' });
+        }
         throw new Error('Unexpected tool invocation');
       default:
         throw new Error('Unexpected request');

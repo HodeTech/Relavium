@@ -250,6 +250,7 @@ import {
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import {
   createStartingModeRuntime,
+  refreshToolMode,
   startingModeConfigObserver,
   type StartingModeRuntime,
 } from '../chat/starting-mode.js';
@@ -394,6 +395,7 @@ export interface ChatCommandArgs extends InstructionFlags {
  * chosen `ModelCatalogEntry`, so the provider is authoritative (never re-inferred from the id).
  */
 export interface ReseatTarget {
+  readonly refreshTools?: import('../chat/starting-mode.js').RefreshMode;
   readonly modelId: string;
   readonly provider: ProviderId;
   readonly reapplyConnection?: true;
@@ -4641,6 +4643,23 @@ export function createChatLineHandler(
                     () => built.workOwner?.assertAdmitting(),
                     modeControl.beforeTurn,
                     {
+                      ...(built.networkReview
+                        ? {
+                            configuredAuto:
+                              built.startingMode?.mode === 'auto' &&
+                              built.startingMode.origin === 'configured',
+                            network: {
+                              ...built.networkReview,
+                              chat: (id: string) => ({
+                                mode: store.getSnapshot().mode,
+                                toolModel: built.boundToolSupport !== false,
+                                inRegistry: built.wiredTools.includes(id),
+                                autoAccepted:
+                                  built.startingMode?.authority.acceptance.reread() === true,
+                              }),
+                            },
+                          }
+                        : {}),
                       ...(deps.notesFlow === undefined ? {} : { mcpPrompts: deps.notesFlow }),
                       ...(built.workOwner === undefined
                         ? {}
@@ -5236,7 +5255,7 @@ async function buildReseatWiring(
   // effort sub-step (ADR-0066) rides `target.reasoningEffort` onto the swapped agent (or drops any prior tier).
   // With no target, recover the exact stored plan, including fallback destinations.
   const record: AgentSessionRecord =
-    target === undefined
+    target === undefined || target.refreshTools !== undefined
       ? loaded.session
       : {
           ...loaded.session,
@@ -5263,7 +5282,7 @@ async function buildReseatWiring(
     : undefined;
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
-      ...(target === undefined ? {} : { reseated: true }),
+      ...(target === undefined || target.refreshTools !== undefined ? {} : { reseated: true }),
       requestContext: 'chat',
       notesConfig: start.loaded.config.notes,
       undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
@@ -5281,7 +5300,7 @@ async function buildReseatWiring(
       ...(deps.global.json
         ? {}
         : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
-      startingMode: start.startingMode,
+      startingMode: refreshToolMode(start.startingMode, target?.refreshTools),
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
       operatorHomeDir: deps.homeDir,
@@ -5332,6 +5351,8 @@ async function buildReseatWiring(
   let seeded: { store: ChatStoreController; persister: SessionPersister };
   try {
     checkConnection();
+    if (target?.refreshTools !== undefined && target.reasoningEffort !== undefined)
+      resumed.session.setReasoningEffort(target.reasoningEffort);
     seeded = seedResumedWiring(
       resumed,
       deps.opened,
@@ -5389,9 +5410,11 @@ async function buildReseatWiring(
   const modelSwitchIntro =
     target === undefined
       ? 'Model switch failed. Your saved conversation is open again.'
-      : withGlyphForm(!deps.global.color, () =>
-          modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
-        );
+      : target.refreshTools !== undefined
+        ? 'Tools refreshed. Your conversation is still here.'
+        : withGlyphForm(!deps.global.color, () =>
+            modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
+          );
   return {
     startingModes: deps.startingModes,
     authoringServices: { providers: deps.providers, mcpSecretResolver: deps.mcpSecretResolver },

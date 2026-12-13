@@ -99,6 +99,9 @@ export interface McpNetworkAdmission {
   readonly home: string;
   readonly endpoint: string;
   readonly purpose: 'listing' | 'session';
+  /** The sole active guided lookup can observe its POST status. Capture
+   * the receiver before the hop so a late reply cannot mark a new turn. */
+  readonly captureStatus?: () => ((status: number) => void) | undefined;
   readonly assertCurrent: () => void;
 }
 
@@ -210,6 +213,8 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
             return admission ? enterMcpNetwork(admission, start) : start();
           },
         };
+        const status =
+          method === 'POST' && options?.assertDispatch ? admission?.captureStatus?.() : undefined;
         const hop = await scope.retainWork(() =>
           connectValidated(
             url,
@@ -244,6 +249,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
             'MCP response credential protection was unavailable.',
           );
         }
+        status?.(hop.status);
         return toResponse(
           hop,
           maxMessageBytes,

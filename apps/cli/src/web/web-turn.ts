@@ -35,6 +35,7 @@ export function createWebTurns() {
               attempts[kind]++;
               return true;
             },
+            exhausted: () => attempts[kind] >= limits[kind],
             release() {
               if (active === token) active = undefined;
             },

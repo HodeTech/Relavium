@@ -214,6 +214,24 @@ export interface ChatModeSelection {
   readonly acceptanceNotice?: string | undefined;
 }
 
+/** A tool refresh keeps the current chat mode. A newly configured default
+ * cannot turn a Plan or Ask chat into an unattended one during a rebuild. */
+export type RefreshMode = ChatMode | 'configured-auto';
+export function refreshToolMode(start: ChatModeSelection, mode?: RefreshMode): ChatModeSelection {
+  if (mode === undefined || start.mode === mode) return start;
+  const { authority } = start;
+  if (mode === 'configured-auto' && start.mode === 'auto') return start;
+  const next =
+    mode === 'configured-auto' || (mode === 'auto' && !authority.acceptance.reread())
+      ? 'ask'
+      : mode;
+  return Object.freeze({
+    ...authority.explicit(next),
+    ...(start.http ? { http: start.http } : {}),
+    ...(start.ignoredAddition ? { ignoredAddition: true } : {}),
+  });
+}
+
 /** The notice of a configured `auto` start that was not honoured: never accepted, or accepted for an older text (ADR-0174 §3). */
 export const STARTED_IN_ASK_NEVER = "Started in ask mode: accept auto's risks in /mode to use it.";
 export const STARTED_IN_ASK_CHANGED =
@@ -344,14 +362,23 @@ export class StartingModeAuthority {
 // Core snapshots this exact hook per turn. Later UI mode changes create another hook,
 // so they cannot reauthorize an earlier configured-auto turn at final dispatch.
 const selections = new WeakMap<ConfirmActionHook, ChatModeSelection>();
+const automatic = new WeakSet<ConfirmActionHook>();
+
+/** Only the exact interactive mode hook can own a new network call. */
+export function networkSelection(hook: ConfirmActionHook | undefined) {
+  if (!hook || automatic.has(hook)) return undefined;
+  return selections.get(hook);
+}
 
 export function bindStartingModePolicy(
   hook: ConfirmActionHook,
   selection: ChatModeSelection,
+  automaticDelivery = false,
 ): void {
   if (selections.has(hook))
     throw new CliError('invalid_invocation', 'Chat mode policy was already bound.');
   selections.set(hook, selection);
+  if (automaticDelivery && selection.mode === 'auto') automatic.add(hook);
 }
 
 export function assertStartingModeDispatch(

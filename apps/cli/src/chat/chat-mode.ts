@@ -1080,6 +1080,12 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       };
     const lost = builtMode === 'auto' && !deps.autoAccepted();
     if (lost) deps.onAutoLost?.();
+    if (live?.privateReview && builtMode === 'auto' && (lost || deps.automaticDelivery === true))
+      return {
+        outcome: 'reject',
+        denialClass: 'mode',
+        reason: 'Network approval is no longer current.',
+      };
     const mode: ChatMode = lost ? 'ask' : builtMode;
     const argv = commandArgv(request);
     let trace: DecisionTrace = {
@@ -1103,6 +1109,12 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       trace.settleReviewer?.(false);
       delete trace.settleReviewer;
       deps.onAutoLost?.();
+      if (live?.privateReview)
+        return {
+          outcome: 'reject',
+          denialClass: 'mode',
+          reason: 'Network approval is no longer current.',
+        };
       trace = {
         ...trace,
         scope: 'once',

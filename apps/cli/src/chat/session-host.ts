@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
-import { authoredHttp } from './http-review.js';
+import { authoredHttp, chatWebRecipients } from './http-review.js';
+import type { NetworkMcpProfiles } from '../mcp/attachment-target.js';
 
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { combineMcpConnectSignals } from './mcp-connect-signal.js';
@@ -203,6 +204,8 @@ export interface BuildChatSessionOptions {
   readonly onRequestContextSent?: (notice: string) => undefined;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
+  /** Supplied only by a host with qualified network profiles. */
+  readonly networkProfiles?: NetworkMcpProfiles;
   /**
    * The `ask_user` question card ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)). Present
    * only on a surface with a person at it: it reaches `SessionDeps.askUser` AND the `wiredToolIds` delegate list from this ONE
@@ -555,6 +558,7 @@ export interface BuiltChatSession {
    * diagnostic the command surfaces to the user (stderr). Empty when no MCP server is declared.
    */
   readonly mcpSkipped: readonly ManagerSkippedTool[];
+  readonly networkReview?: import('../mcp/network-review.js').NetworkReviewAccess;
   readonly mcpAttachmentObservations?: AttachedMcpClient['attachmentObservations'] | undefined;
 }
 
@@ -627,7 +631,7 @@ function buildSessionRuntime(
     readonly openingFromDisk?: boolean;
   },
   sessionId: string,
-  mcp: McpClient | undefined,
+  mcp: (McpClient & Partial<Pick<AttachedMcpClient, 'networkSession'>>) | undefined,
   context: SessionContext,
   memoryless: boolean,
   outputStore?: SessionOutputStore,
@@ -758,6 +762,7 @@ function buildSessionRuntime(
       ? undefined
       : (providers.inspectModelEffort?.(context.modelDeployment) ?? []);
   const reviewedTiers = boundEffortTiers === undefined ? undefined : new Set(boundEffortTiers);
+  const network = mcp?.networkSession;
   const tools = mcp === undefined ? BUILTIN_TOOLS : [...BUILTIN_TOOLS, ...mcp.toolDefs];
   // 2.5.E (ADR-0057): the shared factory wires the FULL-CAPABILITY chat host (fs read+WRITE, process, egress,
   // os) jailed to the session's fs-scope tier. Safety rests on the mode's per-tool APPROVAL floor, not on
@@ -918,7 +923,10 @@ function buildSessionRuntime(
       let completed:
         | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
         | undefined;
-      const pending = call.name === 'http_request' ? http?.pending(ctx.approval) : undefined;
+      const pending =
+        call.name === 'http_request'
+          ? http?.pending(ctx.approval)
+          : network?.pending(call.name, ctx.approval);
       const outcome = await innerRegistry
         .dispatch(call, {
           ...ctx,
@@ -932,9 +940,9 @@ function buildSessionRuntime(
                 },
               }),
           beforeDispatch: (toolId, target) => {
-            if (toolId === 'http_request') {
+            if (toolId === 'http_request' || network?.includes(toolId)) {
               if (pending === undefined)
-                throw new ToolExecutionError(toolId, 'HTTP is unavailable for this chat.');
+                throw new ToolExecutionError(toolId, 'Network tool unavailable for this chat.');
               pending.admit(target);
             }
             ctx.beforeDispatch?.(toolId, target);
@@ -1553,6 +1561,9 @@ function buildSessionRuntime(
   const beginUsage = moneyPort.beginUsageInvocation;
   const deps: SessionDeps = {
     ...liveMcpAdvertisement(mcp, http),
+    ...(network
+      ? { networkTools: network, networkRecipientsCurrent: network.recipients.current }
+      : {}),
     ...(http === undefined ? {} : { networkRecipientsCurrent: http.recipientsCurrent }),
     ...(notes === undefined ? {} : { notes }),
     ...(skills === undefined
@@ -2489,7 +2500,14 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   const boundToolSupport = reviewedToolSupport(agent, providers);
   const attachedMcp =
     opts.disableMcp !== true && builtInChat && boundToolSupport !== false
-      ? await managedChatMcp(opts, mcpOptions)
+      ? await managedChatMcp(
+          opts,
+          mcpOptions,
+          agent,
+          providers,
+          sessionId,
+          opts.oneShot === true || unavailable !== undefined,
+        )
       : undefined;
   const mcp =
     opts.disableMcp === true
@@ -2636,6 +2654,19 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       tools: deps.tools,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
+      ...(builtInChat &&
+      opts.networkProfiles &&
+      !opts.disableMcp &&
+      !opts.toolHost &&
+      opts.requestContext === 'chat'
+        ? {
+            networkReview: {
+              profiles: opts.networkProfiles,
+              tty: process.stdin,
+              recipients: () => chatWebRecipients(agent, providers, sessionId),
+            },
+          }
+        : {}),
       ...(builtInChat
         ? { mcpAttachmentObservations: attachedMcp?.attachmentObservations ?? (() => []) }
         : {}),
@@ -2691,9 +2722,19 @@ function liveMcpAdvertisement(
 async function managedChatMcp(
   opts: Pick<
     BuildChatSessionOptions,
-    'toolHost' | 'operatorHomeDir' | 'operatorConfigPath' | 'noticeSurface'
+    | 'toolHost'
+    | 'operatorHomeDir'
+    | 'operatorConfigPath'
+    | 'noticeSurface'
+    | 'networkProfiles'
+    | 'startingMode'
+    | 'requestContext'
   >,
   options: ConnectAgentMcpOptions,
+  agent: AgentDefinition,
+  providers: ProviderResolver,
+  owner: string,
+  localOnly: boolean,
 ): Promise<AttachedMcpClient | undefined> {
   const { operatorHomeDir: home } = opts;
   if (
@@ -2704,7 +2745,26 @@ async function managedChatMcp(
   )
     return undefined;
   const { connectAttachedMcp } = await import('../mcp/attached-client.js');
-  return connectAttachedMcp({ home, cwd: options.cwd }, options);
+  const context = { home, cwd: options.cwd };
+  const { networkProfiles, startingMode } = opts;
+  if (
+    !localOnly &&
+    opts.requestContext === 'chat' &&
+    networkProfiles &&
+    startingMode?.authority.interactive &&
+    startingMode.mode !== 'plan'
+  ) {
+    const plan = chatWebRecipients(agent, providers, owner);
+    if (plan?.current()) {
+      const { createNetworkSession } = await import('../mcp/network-session.js');
+      return connectAttachedMcp(
+        context,
+        options,
+        createNetworkSession(networkProfiles, plan, startingMode),
+      );
+    }
+  }
+  return connectAttachedMcp(context, options);
 }
 
 /** Report uncertain output cleanup without exposing native errors or replacing the build failure. */
@@ -2923,6 +2983,7 @@ export interface BuiltResumedChatSession extends BuiltChatSession {
 
 export interface BuildResumedChatSessionOptions extends Pick<
   BuildChatSessionOptions,
+  | 'networkProfiles'
   | 'startingMode'
   | 'requestContext'
   | 'instructions'
@@ -3218,7 +3279,7 @@ export async function buildResumedChatSession(
   const builtInChat = record.context.builtInChat === true && isBuiltInChatAgent(agent);
   const attachedMcp =
     unavailable === undefined && boundToolSupport !== false && builtInChat
-      ? await managedChatMcp(opts, mcpOptions)
+      ? await managedChatMcp(opts, mcpOptions, agent, providers, record.id, false)
       : undefined;
   const mcp =
     unavailable === undefined
@@ -3377,6 +3438,15 @@ export async function buildResumedChatSession(
       emitSessionEvent: emit,
       resumeState,
       nextSequenceNumber,
+      ...(builtInChat && opts.networkProfiles && !opts.toolHost && opts.requestContext === 'chat'
+        ? {
+            networkReview: {
+              profiles: opts.networkProfiles,
+              tty: process.stdin,
+              recipients: () => chatWebRecipients(agent, providers, record.id),
+            },
+          }
+        : {}),
       ...(missingKeyProvider === undefined ? {} : { missingKeyProvider }),
       ...(connectionNotice === undefined ? {} : { connectionNotice }),
       mcpSkipped: mcp?.skipped ?? [],

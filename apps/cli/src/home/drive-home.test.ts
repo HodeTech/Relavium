@@ -2200,7 +2200,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const configPath = join(testHomeDir, 'config.toml');
     writeFileSync(
       configPath,
-      '[preferences]\ndefault_model = "claude-haiku-5-5"\ndefault_provider = "anthropic"\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+      '[preferences]\ndefault_model = "claude-haiku-5-5"\ndefault_provider = "anthropic"\nauto_risks_accepted = 2\ndefault_mode = "auto"\n',
       { mode: 0o600 },
     );
     const requests: LlmRequest[] = [];

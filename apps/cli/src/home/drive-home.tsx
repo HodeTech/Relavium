@@ -118,7 +118,11 @@ import {
 } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import { IGNORED_DOMAINS } from '../chat/chat-http.js';
-import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
+import {
+  createStartingModeRuntime,
+  refreshToolMode,
+  startingModeConfigObserver,
+} from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
 import { admitFsInvocation, admitChatFsPolicy } from '../engine/tool-host/fs-admission.js';
@@ -285,6 +289,7 @@ import { defaultSubscribeSignals } from '../process/signals.js';
  *   block is bracketed literal text (no embedded newline submits early); the controller strips the markers.
  */
 export interface HomeDeps {
+  readonly networkReview?: import('../mcp/network-review.js').NetworkReviewAccess;
   /** Open the `/permissions` popup as the run's whole job (a bare `relavium permissions` on a terminal, ADR-0137 §3,
    *  ADR-0140 §1): the Home ends with success when the popup is closed. Absent ⇒ the ordinary Home. */
   readonly openPermissions?: boolean;
@@ -1889,6 +1894,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onRequestContextSent: (notice) => {
               store.notice(notice);
             },
+            ...(deps.networkReview ? { networkProfiles: deps.networkReview.profiles } : {}),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             delegation: delegationPort.delegates,
@@ -2059,7 +2065,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           );
         }
         const newAgent =
-          target === undefined
+          target === undefined || target.refreshTools !== undefined
             ? loaded.session.agentSnapshot
             : swapAgentModel(
                 loaded.session.agentSnapshot,
@@ -2071,7 +2077,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           ...loaded.session,
           agentSnapshot: newAgent,
           context:
-            target === undefined
+            target === undefined || target.refreshTools !== undefined
               ? loaded.session.context
               : {
                   ...loaded.session.context,
@@ -2101,7 +2107,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           noteToStore(budgetWarningText(warning));
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
-            reseated: target !== undefined,
+            reseated: target !== undefined && target.refreshTools === undefined,
             requestContext: 'chat',
             notesConfig: start.loaded.config.notes,
             undoConfig: start.loaded.config.undo,
@@ -2117,7 +2123,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(retainedProjectConfinement === undefined ? {} : { retainedProjectConfinement }),
             onRequestContextFault: noteToStore,
             onRequestContextSent: noteToStore,
-            startingMode: start.startingMode,
+            ...(deps.networkReview ? { networkProfiles: deps.networkReview.profiles } : {}),
+            startingMode: refreshToolMode(start.startingMode, target?.refreshTools),
             ...askUserOption(askPort, true),
             delegation: delegationPort.delegates,
             operatorHomeDir: homeDir,
@@ -2197,6 +2204,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           host?.work.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
           if (!start.current()) throw superseded();
+          if (target?.refreshTools !== undefined && target.reasoningEffort !== undefined)
+            built.session.setReasoningEffort(target.reasoningEffort);
           if (restoreSignal?.aborted) {
             throw resumeCancelled;
           }
@@ -2883,6 +2892,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ...(ownership === undefined ? {} : { work: ownership.surface.work.work }),
               ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
               mcpPrompts: promptFlow,
+              ...(deps.networkReview ? { network: deps.networkReview } : {}),
             },
           ),
           assertMaintenanceAdmitting: () => {

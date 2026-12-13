@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { WebRecipients } from '../web/project-search.js';
 import {
   ToolDeniedByUserError,
   secretShapedRanges,
@@ -133,15 +135,14 @@ export function httpDisclosure(
   });
 }
 
-/** Only identity-backed model destinations can receive a reviewed HTTP result.
+/** Only identity-backed model destinations can receive a reviewed network result.
  * Revalidate all fallback positions even for a continuation with no tools. */
-export function authoredHttp(
-  access: ChatHttpAccess | undefined,
-  agent: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>,
+export function chatWebRecipients(
+  agent: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>,
   providers: ProviderResolver,
   owner: string,
-) {
-  if (access === undefined || !agent.tools?.includes('http_request')) return undefined;
+): WebRecipients | undefined {
+  const identities: unknown[] = [];
   const entries = modelPlanEntries(agent, DEFAULT_PRIMARY_MAX_ATTEMPTS);
   const labels: string[] = [];
   const checks: Array<() => boolean> = [];
@@ -185,6 +186,7 @@ export function authoredHttp(
         endpoint,
     );
     const protocol = adapter.officialProtocol;
+    identities.push([i, provider, model, endpoint, protocol, attempt]);
     checks.push(() => {
       if (
         providers.endpointKind?.(provider) !== 'official' ||
@@ -207,6 +209,25 @@ export function authoredHttp(
       return false;
     }
   };
+  return Object.freeze({
+    current,
+    labels: Object.freeze(labels),
+    proof: createHash('sha256')
+      .update(JSON.stringify(['web-recipients-v1', identities]))
+      .digest('hex'),
+  });
+}
+
+export function authoredHttp(
+  access: ChatHttpAccess | undefined,
+  agent: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>,
+  providers: ProviderResolver,
+  owner: string,
+) {
+  if (access === undefined || !agent.tools?.includes('http_request')) return undefined;
+  const plan = chatWebRecipients(agent, providers, owner);
+  if (!plan) return undefined;
+  const { current, labels } = plan;
   const recipients = labels.join(', ');
   const assertAllowed = (target: PolicyTarget) => {
     if (target.url === undefined || !access.permits(target.url) || !current()) refuse(revoked);
@@ -245,7 +266,7 @@ export function authoredHttp(
           ...(original === undefined ? {} : { approval: { ...approval, confirm } }),
           reviewNetwork: (args: unknown, target: PolicyTarget) => {
             assertAllowed(target);
-            const preview = httpDisclosure(args, target, recipients, entries.length);
+            const preview = httpDisclosure(args, target, recipients, labels.length);
             const url = target.url;
             unsubscribe = access.observe(() => {
               if (url === undefined || !access.permits(url) || !current()) stop();

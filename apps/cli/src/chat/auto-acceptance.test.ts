@@ -12,7 +12,8 @@ import { AUTO_NEVER_ACCEPTED, createAutoAcceptance, versionOf } from './auto-acc
 describe('createAutoAcceptance', () => {
   it('starts from what the first strict load saw: the current version, or more, is accepted; none, zero or a malformed value is not', () => {
     for (const [initial, accepted] of [
-      [1, true],
+      [1, false],
+      [3, true],
       [2, true],
       [undefined, false],
       [0, false],
@@ -31,7 +32,7 @@ describe('createAutoAcceptance', () => {
   it('`accepted()` does no I/O: only `reread()` asks the file', () => {
     let reads = 0;
     const acceptance = createAutoAcceptance({
-      initial: 1,
+      initial: AUTO_RISKS_VERSION,
       read: () => {
         reads += 1;
         return 1;
@@ -44,20 +45,20 @@ describe('createAutoAcceptance', () => {
   });
 
   it('`reread()` follows the file: a withdrawal elsewhere narrows the live value, an acceptance elsewhere widens it', () => {
-    let stored: unknown = 1;
-    const acceptance = createAutoAcceptance({ initial: 1, read: () => stored });
+    let stored: unknown = AUTO_RISKS_VERSION;
+    const acceptance = createAutoAcceptance({ initial: AUTO_RISKS_VERSION, read: () => stored });
     stored = undefined;
     expect(acceptance.reread()).toBe(false);
     expect(acceptance.accepted()).toBe(false);
     expect(acceptance.stored()).toBeUndefined();
-    stored = 1;
+    stored = AUTO_RISKS_VERSION;
     expect(acceptance.reread()).toBe(true);
-    expect(acceptance.stored()).toBe(1);
+    expect(acceptance.stored()).toBe(AUTO_RISKS_VERSION);
   });
 
   it('a read that throws is NOT accepted (fail closed), whatever was accepted before', () => {
     const acceptance = createAutoAcceptance({
-      initial: 1,
+      initial: AUTO_RISKS_VERSION,
       read: () => {
         throw new Error('the file is unreadable');
       },
@@ -72,11 +73,11 @@ describe('createAutoAcceptance', () => {
     expect(acceptance.accepted()).toBe(false);
     acceptance.recordAccepted();
     expect(acceptance.accepted()).toBe(true);
-    expect(acceptance.stored()).toBe(1);
+    expect(acceptance.stored()).toBe(AUTO_RISKS_VERSION);
     acceptance.recordWithdrawn();
     expect(acceptance.accepted()).toBe(false);
     expect(acceptance.stored()).toBeUndefined();
-    acceptance.observe(1);
+    acceptance.observe(AUTO_RISKS_VERSION);
     expect(acceptance.accepted()).toBe(true);
     acceptance.observe(undefined);
     expect(acceptance.accepted()).toBe(false);
@@ -85,7 +86,7 @@ describe('createAutoAcceptance', () => {
   it('a read that failed once is not blamed again: a later read that finds the key absent says the record is gone, not that it could not be read', () => {
     let stored: unknown = new Error('the file is unreadable');
     const acceptance = createAutoAcceptance({
-      initial: 1,
+      initial: AUTO_RISKS_VERSION,
       read: () => {
         if (stored instanceof Error) throw stored;
         return stored;
@@ -99,7 +100,7 @@ describe('createAutoAcceptance', () => {
   });
 
   it('accepting here never lowers a newer build’s record this process has seen, and with none stored records the current version', () => {
-    // A newer build wrote version 3; this one knows version 1.
+    // A newer build wrote version 3; this one knows version 2.
     let stored: unknown = 3;
     const newer = createAutoAcceptance({ initial: undefined, read: () => stored });
     expect(newer.reread()).toBe(true);

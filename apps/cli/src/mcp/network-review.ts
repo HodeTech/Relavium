@@ -25,6 +25,13 @@ import type { McpRegistrationContext } from './registrations.js';
 
 export interface NetworkReviewAccess {
   readonly profiles: NetworkMcpProfiles;
+  /** A local, display-only view of the active chat. The bare Home has no registry. */
+  readonly chat?: (
+    id: string,
+  ) => Pick<
+    import('../web/web-turn.js').SearchFacts,
+    'mode' | 'toolModel' | 'inRegistry' | 'autoAccepted'
+  >;
   readonly recipients: () => WebRecipients | undefined;
   readonly tty: { readonly isTTY?: boolean };
 }

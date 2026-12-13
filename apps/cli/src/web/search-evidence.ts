@@ -125,11 +125,38 @@ function serverText(text: string, truncated: boolean) {
   } as const;
 }
 
+/** A passage cannot use more than the whole display budget. Keep lookahead
+ * for screening and discard only at a word boundary. No incomplete URL or
+ * token at this cut may reach the final excerpt. */
+function candidateText(input: string, limit = maximum + 1024): string {
+  if (input.length <= limit) return input;
+  let cut = limit;
+  while (cut > 0 && !/\s/u.test(input.charAt(cut))) cut--;
+  if (cut) return input.slice(0, cut) + ellipsis;
+  // Languages that do not depend on word spacing still deserve a usable
+  // excerpt. Stop at a complete ideograph without splitting links.
+  const prefix = input.slice(0, limit);
+  if (/(?:https?:|www\.|\/\/|\]\()/iu.test(prefix)) return '';
+  const boundary = prefix.search(
+    /[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}][^\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{0,16}$/u,
+  );
+  return boundary > 0 ? prefix.slice(0, boundary) + ellipsis : '';
+}
+
+function candidateServerText(input: string) {
+  if (input.length <= maximum + 1024) return input;
+  const entries = blocks(input);
+  if (!entries?.length) return candidateText(input);
+  return entries.map(({ header, text }) => header + candidateText(text.join('\n'))).join('\n');
+}
+
 export function guidedEvidence(input: string) {
-  if (Buffer.byteLength(input) > 1024 * 1024 || unsafe(input)) return undefined;
-  const safe = sanitizeUntrusted(input).trim();
+  if (Buffer.byteLength(input) > 1024 * 1024) return undefined;
+  const candidate = candidateServerText(input);
+  if (unsafe(candidate)) return undefined;
+  const safe = sanitizeUntrusted(candidate).trim();
   if (!safe) return undefined;
-  const complete = serverText(safe, false);
+  const complete = serverText(safe, candidate !== input);
   if (size(complete) <= maximum) return complete;
   const entries = blocks(safe);
   if (entries?.length) {
@@ -190,8 +217,13 @@ export function keyedEvidence(
     if (!candidate.success) continue;
     const url = searchDestination(candidate.data.url);
     if (!url || targets.has(url)) continue;
-    const title = sanitizeUntrusted(candidate.data.title ?? '').trim();
-    const passage = sanitizeUntrusted(candidate.data.highlights?.join(' ') ?? '').trim();
+    const rawTitle = candidate.data.title ?? '';
+    const rawPassage = candidate.data.highlights?.join(' ') ?? '';
+    const titleText = candidateText(rawTitle, 1024);
+    const passageText = candidateText(rawPassage);
+    if (titleText !== rawTitle || passageText !== rawPassage) cut = true;
+    const title = sanitizeUntrusted(titleText).trim();
+    const passage = sanitizeUntrusted(passageText).trim();
     if (unsafe(title) || unsafe(passage)) continue;
     const label = excerpt(title, 256);
     const row = { id: identifier(rows.length), url, title: '', snippet: passage ? '' : null };

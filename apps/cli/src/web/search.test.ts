@@ -272,6 +272,36 @@ describe('bounded search evidence', () => {
     expect(result.evidence.results).toEqual([{ url, id: 'K7.1', title: '', snippet: null }]);
     expect(result.evidence.omitted).toBe(2);
   });
+  it('screens bounded complete candidates even near one MiB without losing later suggestions', () => {
+    const passage = 'migration guidance '.repeat(52000);
+    const url = 'https://docs.example/';
+    const server = guidedEvidence(
+      'Title: First\nURL: ' +
+        url +
+        'one\nText: ' +
+        passage +
+        '\nTitle: Last\nURL: ' +
+        url +
+        'two\nText: useful ending',
+    );
+    expect(server?.truncated).toBe(true);
+    expect(server?.text).toContain(url + 'two\nText: useful ending');
+    expect(size(server)).toBeLessThanOrEqual(8192);
+    const raw = 'HTTPS://docs.example/' + 'path/'.repeat(4200);
+    expect(guidedEvidence('summary ' + raw)?.text).toBe('summary …');
+    const keyed = keyedEvidence({ results: [{ url, highlights: ['summary ' + raw] }] }, 1, id);
+    if (keyed.state !== 'results') throw new Error('missing hit');
+    expect(keyed.evidence.truncated).toBe(true);
+    expect(keyed.evidence.results[0]?.snippet).toBe('summary …');
+  });
+  it('preserves bounded text without spaces and never slices through a URL', () => {
+    const phrase = '公開情報の検索'.repeat(2500);
+    const value = guidedEvidence(phrase);
+    expect(value?.truncated).toBe(true);
+    expect(value?.text).toContain('公開情報');
+    expect(size(value)).toBeLessThanOrEqual(8192);
+    expect(guidedEvidence('https://docs.example/' + phrase)).toBeUndefined();
+  });
   it('keeps whole destinations ahead of excerpts in provider order', () => {
     const results = Array.from({ length: 10 }, (_, i) => ({
       title: 'Guide ' + i,

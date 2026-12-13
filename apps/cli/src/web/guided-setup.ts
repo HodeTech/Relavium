@@ -1,3 +1,4 @@
+import { searchReadiness } from './web-turn.js';
 import { reviewedRecipients } from './recipient-plan.js';
 import { resolveHomeDir } from '../config/load.js';
 import { verifiedProjectScope } from '../config/project-model-default.js';
@@ -267,7 +268,24 @@ function guided(
         version: auto.version,
         recipients: recipients.proof,
       }).length === 1;
+    const id = attachment?.payload.tools[0]?.id;
+    const chat = selected && id ? access.chat?.(id) : undefined;
+    const readiness =
+      chat && id
+        ? searchReadiness({
+            ...chat,
+            choice: { route: 'exa-mcp', id, approvedInAuto: allowed },
+            authored: false,
+            granted: true,
+            qualified: true,
+            recipientsCurrent: true,
+            automaticDelivery: false,
+            interactive: true,
+            allowance: 'available',
+          })
+        : undefined;
     const savedState = {
+      ...(readiness && chat ? { readiness: readiness.state, activeMode: chat.mode } : {}),
       ...local,
       selected,
       allowed,
@@ -454,6 +472,8 @@ export interface DiscoveryReview {
   discover(signal: AbortSignal): Promise<UseSearchReview>;
 }
 export interface GuidedSetup {
+  readonly readiness?: ReturnType<typeof searchReadiness>['state'];
+  readonly activeMode?: import('@relavium/shared').ChatMode;
   readonly project: string;
   readonly version: string | undefined;
   readonly route: 'exa-api' | 'exa-mcp' | undefined;

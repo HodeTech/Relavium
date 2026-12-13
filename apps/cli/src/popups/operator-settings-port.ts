@@ -48,6 +48,8 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
 }
 
 export interface WebPermissionsPort {
+  readonly runtimeTools?: boolean;
+  readonly configuredAuto?: boolean;
   search?(this: void, signal: AbortSignal): Promise<import('../web/guided-setup.js').GuidedSetup>;
   readonly explicit: boolean;
   ready(): Promise<void>;
@@ -147,6 +149,7 @@ export function createOperatorSettingsPort(
     readonly nativeProcesses?: NativeProcessController;
     readonly mcpPrompts?: NativePromptFlow;
     readonly network?: NetworkReviewAccess;
+    readonly configuredAuto?: boolean;
   },
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
@@ -169,6 +172,9 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {
+      ...(catalogOptions?.network && !explicit
+        ? { runtimeTools: true, configuredAuto: catalogOptions.configuredAuto === true }
+        : {}),
       explicit,
       suspended: () => runtime.httpSuspended(),
       ...(!explicit
