@@ -291,6 +291,7 @@ export interface AgentTurnParams {
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   /** Required before handing off a Web call or its result, including rejected calls. */
   readonly networkRecipientsCurrent?: () => boolean;
+  readonly networkTool?: (id: string) => boolean;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /** The ordered fallback plan (primary + fallbacks), providers already resolved to instances. */
   readonly planEntries: readonly FallbackPlanEntry[];
@@ -1107,7 +1108,7 @@ function throwMappedChainError(
         (part) =>
           part.type === 'tool_call' &&
           (isPrivateContextTool(part.name) ||
-            (params.networkRecipientsCurrent !== undefined && isChatWebTool(part.name))),
+            (params.networkRecipientsCurrent !== undefined && isChatWebTool(params, part.name))),
       ),
     );
   let message = error.message;
@@ -1408,7 +1409,7 @@ function networkHandoffFailure(
     // its pairing, including a refusal. A later response may reuse the ID.
     if (role === 'assistant') pending.clear();
     for (const part of content) {
-      if (part.type === 'tool_call' && isChatWebTool(part.name)) {
+      if (part.type === 'tool_call' && isChatWebTool(params, part.name)) {
         hasWebCall = true;
         pending.add(part.id);
       }
@@ -1422,11 +1423,12 @@ function networkHandoffFailure(
     : 'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.';
 }
 
-function isChatWebTool(name: string): boolean {
-  return name === 'http_request' || name === 'web_search';
+function isChatWebTool(params: AgentTurnParams, name: string): boolean {
+  return name === 'http_request' || name === 'web_search' || params.networkTool?.(name) === true;
 }
 
 function sessionToolHistoryEntry(
+  params: AgentTurnParams,
   id: string,
   resolvedName: string,
   call: ToolCallPart,
@@ -1435,7 +1437,7 @@ function sessionToolHistoryEntry(
   outcome: SessionToolHistoryEntry['result']['outcome'] = result.isError === true ? 'error' : 'ok',
   ask?: SessionAskRecord,
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(resolvedName);
+  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(params, resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -1520,7 +1522,7 @@ function toolFailureMessage(
     // refusal can continue after review.
     if (
       params.networkRecipientsCurrent &&
-      isChatWebTool(toolId) &&
+      isChatWebTool(params, toolId) &&
       !(
         err instanceof ToolDeniedByUserError &&
         err.reason === 'user_rejected' &&
@@ -1562,7 +1564,7 @@ function toolFailureMessage(
       : { code: 'internal' as const, retryable: false };
   throw new AgentTurnError(
     code,
-    params.networkRecipientsCurrent !== undefined && isChatWebTool(toolId)
+    params.networkRecipientsCurrent !== undefined && isChatWebTool(params, toolId)
       ? code === 'effect_needs_attention'
         ? 'The network request may have taken effect. Check the target before repeating it.'
         : code === 'tool_denied'
@@ -1851,6 +1853,7 @@ async function dispatchToolCalls(
           try {
             history.push(
               unfinishedToolHistoryEntry(
+                params,
                 id,
                 name,
                 call,
@@ -1874,6 +1877,7 @@ async function dispatchToolCalls(
         const recordedPart = part;
         recordDispatchedCallOrThrow(history, () =>
           sessionToolHistoryEntry(
+            params,
             id,
             name,
             call,
@@ -1909,6 +1913,7 @@ async function dispatchToolCalls(
         ? undefined
         : recordDispatchedCall(history, () =>
             sessionToolHistoryEntry(
+              params,
               id,
               outcome.events.call.toolId,
               call,
@@ -1998,12 +2003,13 @@ function recordDispatchedCallOrThrow(
  * is no bounded model-facing result; the pair contract is unchanged.
  */
 function unfinishedToolHistoryEntry(
+  params: AgentTurnParams,
   id: string,
   resolvedName: string,
   call: ToolCallPart,
   outcome: SessionToolHistoryEntry['result']['outcome'],
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(resolvedName);
+  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(params, resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',

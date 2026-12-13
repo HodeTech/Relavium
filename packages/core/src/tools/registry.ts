@@ -214,7 +214,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
         });
         return result;
       } catch (error) {
-        const summary = returnedRefusalSummary(error);
+        const summary = ctx.reviewNetwork ? ctx.networkReceipt?.() : returnedRefusalSummary(error);
         observe(ctx, {
           phase: 'completed',
           callId,
@@ -562,7 +562,10 @@ async function dispatch(
   const tier = journaledTier(def, args);
   const outputMapping = snapshotMapping(def, ctx);
   // Stable projection is admitted once, before any lookup or preparation, and reused at atomic prepare.
-  const projection = tier === undefined ? undefined : journalProjection(def, effective, ctx);
+  // A reviewed MCP tool can expose a narrower phrase to the model. Its
+  // effect identity must cover the full validated object handed to the SDK.
+  const identity = network && def.source === 'mcp' && isRecord(args) ? args : effective;
+  const projection = tier === undefined ? undefined : journalProjection(def, identity, ctx);
   const prepare = def.source === 'builtin' && def.policy.fsWrite === true ? def.prepare : undefined;
   let effectDispatched = false;
   // The tool's own code has been handed the call (set once, just before it runs). A denial thrown before this point decided
@@ -650,6 +653,7 @@ async function dispatch(
           preparedCommand = await def.prepareCommand(args, host, ctx);
           throwIfAborted(ctx, def.id);
         }
+        if (network && def.source === 'mcp') publish({ kind: 'operation', fields: [] });
         const privateReview = network?.(args, target);
         if (
           privateReview !== undefined &&
@@ -824,7 +828,8 @@ async function dispatch(
           ctx.readScope
         )
           host.fs?.acknowledgeReadResult?.(ctx.readScope, output);
-        if (network !== undefined) bounded = { ...bounded, summary: 'Network request completed.' };
+        if (network !== undefined)
+          bounded = { ...bounded, summary: ctx.networkReceipt?.() ?? 'Network request completed.' };
         if (tier !== undefined) {
           if (network === undefined)
             await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
