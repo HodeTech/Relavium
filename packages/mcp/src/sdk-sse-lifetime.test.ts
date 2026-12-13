@@ -114,11 +114,22 @@ describe('actual installed legacy SSE session lifetime', () => {
       reply(textResult);
       return Promise.resolve(new Response(null, { status: 202 }));
     });
-    const connection = await openSseConnection('sse', {
-      url: 'https://legacy.example/events',
-      fetch: fixture.fetch,
-    });
+    const setup = new AbortController();
+    let streamSignal: AbortSignal | undefined;
+    const connection = await openSseConnection(
+      'sse',
+      {
+        url: 'https://legacy.example/events',
+        fetch(url, init, options) {
+          if (init?.method !== 'POST') streamSignal = options?.signal;
+          return fixture.fetch(url, init, options);
+        },
+      },
+      setup.signal,
+    );
     try {
+      setup.abort();
+      expect(streamSignal?.aborted).toBe(false);
       expect(
         connection.installNetworkToolAdmission?.((name, args, check) => {
           if (!check) throw new Error('no approval');

@@ -222,11 +222,18 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       void options.retainWork(() => native.promise);
       return Promise.resolve(jsonReply(requestId(message), textResult));
     });
-    const connection = await openHttpConnection('http', {
-      url: 'https://offline.example/mcp',
-      fetch: fixture.fetch,
-    });
+    const setup = new AbortController();
+    const connection = await openHttpConnection(
+      'http',
+      {
+        url: 'https://offline.example/mcp',
+        fetch: fixture.fetch,
+      },
+      setup.signal,
+    );
     try {
+      setup.abort();
+      expect(fixture.sent[0]?.options?.signal?.aborted).toBe(false);
       expect((await connection.callTool('echo', {}, undefined, host.options)).content).toEqual(
         textResult.content,
       );

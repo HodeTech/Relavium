@@ -8,7 +8,7 @@ import { MCP_DEADLINES } from './deadlines.js';
 import { McpConnectError } from './errors.js';
 import { connectSdkTransport } from './sdk-stdio.js';
 import { SdkTransportOwner, type SdkLaneLifetime } from './sdk-work.js';
-import { McpLifetimeError, McpWorkScope } from './work-scope.js';
+import { McpWorkScope } from './work-scope.js';
 
 /**
  * The **Streamable HTTP** (`http`) transport adapter — one of the SDK-fenced files
@@ -85,10 +85,7 @@ export async function openHttpConnection(
     });
     const base = new StreamableHTTPClientTransport(endpoint, {
       reconnectionOptions: retries(() => owner?.retired === true),
-      fetch: (url, init) => {
-        if (owner.retired) throw new McpLifetimeError('retired');
-        return work.retainWork(() => spec.fetch(url, init, { retainWork: work.retainWork }));
-      },
+      fetch: (url, init) => owner.baseFetch(spec.fetch.bind(spec), url, init),
     });
     const owner: SdkTransportOwner = new SdkTransportOwner(
       base,

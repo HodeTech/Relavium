@@ -439,6 +439,7 @@ export async function connectSdkTransport(
   const window = openWindow(bound.timeoutMs);
   const bridged = toAbortSignal(bound.signal);
   const client = new OwnedSdkClient(clientInfo(), owner);
+  owner.handshakeSignal = bridged.signal;
   try {
     await raceDeadline(
       serverId,
@@ -471,6 +472,7 @@ export async function connectSdkTransport(
     if (err instanceof McpDeadlineError || err instanceof McpAbortedError) throw err;
     throw new McpConnectError(serverId, { cause: err });
   } finally {
+    owner.handshakeSignal = undefined;
     bridged.dispose();
   }
   return new SdkConnection(

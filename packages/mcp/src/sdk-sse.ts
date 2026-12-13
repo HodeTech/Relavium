@@ -46,7 +46,7 @@ export async function openSseConnection(
   const work = new McpWorkScope(options);
   try {
     const transport = new SSEClientTransport(endpoint, {
-      fetch: (url, init) => owner.legacyFetch(spec.fetch, url, init),
+      fetch: (url, init) => owner.legacyFetch(spec.fetch.bind(spec), url, init),
     });
     const owner: SdkTransportOwner = new SdkTransportOwner(transport, work);
     return connectSdkTransport(

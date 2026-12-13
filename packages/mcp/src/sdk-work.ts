@@ -543,11 +543,22 @@ export class SdkTransportOwner {
     return this.#sendLaneControl(state, state.work, message, options);
   }
 
+  // Only handshake infrastructure shares the temporary connect signal. The
+  // bridge is detached after initialization, even for a continuing GET stream.
+  handshakeSignal: AbortSignal | undefined;
+  baseFetch(fetcher: McpFetch, url: string | URL, init?: RequestInit): Promise<Response> {
+    this.#assertOpen();
+    const signal = this.handshakeSignal;
+    return this.work.retainWork(() =>
+      fetcher(url, init, { retainWork: this.work.retainWork, ...(signal ? { signal } : {}) }),
+    );
+  }
+
   /** Bind legacy SDK POSTs by trusted SDK envelope IDs, never by nested tool arguments. */
   legacyFetch(fetcher: McpFetch, url: string | URL, init?: RequestInit): Promise<Response> {
     this.#assertOpen();
     if (init?.method?.toUpperCase() !== 'POST') {
-      return this.work.retainWork(() => fetcher(url, init, { retainWork: this.work.retainWork }));
+      return this.baseFetch(fetcher, url, init);
     }
     if (typeof init.body !== 'string') throw new McpLifetimeError('unreadable');
     let message: JSONRPCMessage;
@@ -563,7 +574,9 @@ export class SdkTransportOwner {
     return send.work.retainWork(() =>
       fetcher(url, init, {
         retainWork: send.work.retainWork,
-        signal: send.signal,
+        signal: this.handshakeSignal
+          ? AbortSignal.any([send.signal, this.handshakeSignal])
+          : send.signal,
         ...(assertDispatch === undefined ? {} : { assertDispatch }),
       }),
     );
