@@ -43,14 +43,19 @@ function project(ctx: Project) {
   if (!identity) return permissionConflict();
   return permissionSubject('destination', ['page-project', identity], z.array(choice).max(128));
 }
-function index(home: string) {
+function index(home: string, reconcile = false) {
   const state = readPermission(home, generations);
-  if (state.state === 'review_required') return permissionConflict();
-  const recorded = state.value ?? {};
+  // A readable mismatch can result from interruption between publishing
+  // the marker and committing the journal. Only a claimed reconciliation
+  // can replace it. Never adopt any of its former generation identifiers.
+  const reset = state.state === 'review_required';
+  if (reset && !reconcile) return permissionConflict();
+  const recorded = reset ? {} : (state.value ?? {});
   return {
     version: state.version,
+    reset,
     recorded,
-    hosts: state.value ? retiredPages(home, recorded) : recorded,
+    hosts: !reset && state.value ? retiredPages(home, recorded) : recorded,
   };
 }
 
@@ -101,12 +106,12 @@ export async function pageLaunch(
       withMcpOperatorClaim(
         home,
         (verify) => {
-          const { hosts, version, recorded } = index(home);
+          const { hosts, version, recorded, reset } = index(home, true);
           const next: Record<string, string> = {};
           for (const [digest, generation] of Object.entries(hosts))
             if (retained.has(digest)) next[digest] = generation;
           if (enabled) for (const digest of accepted) next[digest] ??= randomUUID();
-          if (JSON.stringify(recorded) !== JSON.stringify(next))
+          if (reset || JSON.stringify(recorded) !== JSON.stringify(next))
             replacePermission(home, generations, version, next, verify);
           first ??= next;
         },
@@ -174,6 +179,16 @@ export function effectivePages(ctx: Project, http: ChatHttpAccess, recipients: W
       return !!target && http.permits(url) && origins.has(target.host + ':' + String(target.port));
     },
   };
+}
+
+/** A host without a page profile can still withdraw this project’s
+ * previously verified choices. This read never seeds a new journal. */
+export function hasPageChoices(ctx: Project) {
+  try {
+    return mcpAuthorityExists(ctx.home) && readProject(ctx).choices.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 // Optional provider and registry checks can fail while the local project

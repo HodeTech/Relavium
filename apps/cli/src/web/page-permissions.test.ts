@@ -230,6 +230,57 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
       expect((await start()).permits()).toBe(false);
     },
   );
+  it('repairs only a readable mismatched index and requires new project review', async () => {
+    const a = await start(),
+      b = await start();
+    a.allow();
+    const anchor = await import('../mcp/attachment-anchor.js');
+    const publish = anchor.publishMcpAttachmentAnchor;
+    const interrupted = vi
+      .spyOn(anchor, 'publishMcpAttachmentAnchor')
+      .mockImplementationOnce((...args) => {
+        publish(...args);
+        throw new Error('Interrupted before append');
+      });
+    try {
+      save([host]);
+      expect(() => b.web.refresh()).toThrow(/page permissions/u);
+      expect(interrupted).toHaveBeenCalledOnce();
+    } finally {
+      interrupted.mockRestore();
+    }
+    expect(b.web.refresh().saved).toEqual([host]);
+    expect(b.permits()).toBe(false);
+    expect(a.permits()).toBe(false);
+    const c = await start();
+    expect(c.permits()).toBe(false);
+    c.allow();
+    expect(c.permits()).toBe(true);
+    expect(a.permits()).toBe(false);
+  });
+  it('keeps verified choices available for withdrawal when the profile is absent', async () => {
+    const a = await start();
+    a.allow();
+    const initial = loadChatConfig({ home, cwd });
+    const runtime = createStartingModeRuntime(
+      initial,
+      true,
+      undefined,
+      await pageLaunch(initial, false),
+    );
+    const settings = createOperatorSettingsPort(
+      runtime,
+      cwd,
+      { configPath: undefined },
+      () => {},
+    ).web?.pages?.();
+    expect(settings?.canSelect).toBe(false);
+    if (!settings) throw new Error('Missing withdrawal');
+    expect(() => settings.prepare(host, 8443, false)).toThrow();
+    settings.prepare(host, 443, true)();
+    expect(a.permits()).toBe(false);
+    expect(runtime.refreshHttp(cwd).http.domains()).toContain(host);
+  });
   it('requires a tool refresh when registration is paused', async () => {
     const a = await start(cwd, false);
     a.allow();

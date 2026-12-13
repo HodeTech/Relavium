@@ -48,7 +48,12 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
   changed(): void;
 }
 
-import { pageSettings, retirePageHosts, type PageSettings } from '../web/page-permissions.js';
+import {
+  hasPageChoices,
+  pageSettings,
+  retirePageHosts,
+  type PageSettings,
+} from '../web/page-permissions.js';
 import { globalConfigPath } from '../config/write.js';
 
 function checkPageRefresh(http: import('../chat/chat-http.js').ChatHttpAccess) {
@@ -200,9 +205,11 @@ export function createOperatorSettingsPort(
               : {}),
           }
         : {}),
-      ...(!explicit && mcpAccess?.profiles.pages
+      ...(!explicit && (mcpAccess?.profiles.pages || hasPageChoices({ home: runtime.homeDir, cwd }))
         ? {
-            recent: () => mcpAccess.sources?.hosts() ?? [],
+            ...(mcpAccess?.profiles.pages
+              ? { recent: () => mcpAccess.sources?.hosts() ?? [] }
+              : {}),
             pages: () => {
               assertAdmitting();
               const { loaded, http } = runtime.refreshHttp(cwd);

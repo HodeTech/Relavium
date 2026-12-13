@@ -112,7 +112,9 @@ export function pageControls(
           initialRow: focus ?? rows[0]?.id,
           rows: [
             ...rows,
-            { id: 'recent', label: 'Add from recent results', enterVerb: 'open' },
+            ...(port.recent
+              ? [{ id: 'recent', label: 'Add from recent results', enterVerb: 'open' }]
+              : []),
             { id: 'domain', label: 'Enter a hostname', enterVerb: 'add' },
             { id: 'link', label: 'Paste an HTTPS link', enterVerb: 'add' },
           ],

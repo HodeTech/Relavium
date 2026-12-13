@@ -237,6 +237,25 @@ describe('static page corpus v1', () => {
       await extract('{"title":"Handling 404","example":{"status":404}}', 'application/json'),
     ).toBeDefined();
   });
+  it.each([0, 80])(
+    'keeps complete numeric table rows at the line or byte limit (padding %i)',
+    async (padding) => {
+      const header = '<tr><th>Operation</th><th>Timeout (ms)</th></tr>';
+      const label = 'op' + 'x'.repeat(padding);
+      const rows = Array.from(
+        { length: 400 },
+        (_, i) => '<tr><td>' + label + String(i + 1) + '</td><td>30</td></tr>',
+      );
+      const evidence = await extract('<main><table>' + header + rows.join('') + '</table></main>');
+      expect(evidence?.excerpt).toBe(true);
+      const lines = evidence?.text.split('\n') ?? [];
+      expect(lines[0]).toBe('Operation | Timeout (ms)');
+      expect(lines[1]).toBe(label + '1 | 30');
+      expect(lines.at(-1)).toBe(label + String(lines.length - 1) + ' | 30');
+      if (padding === 0) expect(lines).toHaveLength(400);
+      else expect(lines.length).toBeLessThan(400);
+    },
+  );
   it('retains empty or hidden cells and their column positions', async () => {
     const table =
       '<main><table><tr><th>Short (ms)</th><th>Long (s)</th><th>Flag</th></tr>' +

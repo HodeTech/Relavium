@@ -17,6 +17,7 @@ const maxBytes = 16 * 1024;
 const maxLines = 400;
 export type PageType = 'text/plain' | 'text/markdown' | 'application/json' | 'text/html';
 interface Passage {
+  readonly rows?: ReadonlySet<number>;
   readonly text: string;
   readonly title: string;
   readonly cut: boolean;
@@ -169,7 +170,14 @@ export async function extractPage(
   if (data.cut || parts.length < lines.length) {
     // A line boundary can be inside a quantity. Drop dangling values
     // when the next line cannot fit, including at the byte boundary.
-    while (parts.length && unfinishedValue(parts.at(-1) ?? '', type, lines[parts.length]))
+    // Only use parser line numbers when the text projection preserved
+    // line boundaries. A complete row may derive its unit from a header.
+    const rows = text === original.trimEnd() ? data.rows : undefined;
+    while (
+      parts.length &&
+      !rows?.has(parts.length) &&
+      unfinishedValue(parts.at(-1) ?? '', type, lines[parts.length])
+    )
       parts.pop();
   }
   const passage = parts.join('\n').trimEnd();

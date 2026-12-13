@@ -73,6 +73,8 @@ const block = new Set([
  * main element displaces the entire body. Preserve whitespace in pre. */
 class Passage {
   #text = '';
+  #line = 1;
+  readonly rows = new Set<number>();
   cut = false;
   append(value: string, verbatim = false) {
     if (this.cut) return;
@@ -83,10 +85,13 @@ class Passage {
       if (!this.#text || /[ \n]$/u.test(this.#text)) part = part.trimStart();
     }
     if (part.length > remaining) this.cut = true;
-    this.#text += part.slice(0, remaining);
+    const retained = part.slice(0, remaining);
+    if (retained.includes('\n')) this.#line += retained.split('\n').length - 1;
+    this.#text += retained;
   }
-  line() {
+  line(completeRow = false) {
     if (!this.#text || this.cut || this.#text.endsWith('\n')) return;
+    if (completeRow) this.rows.add(this.#line);
     this.append('\n', true);
   }
   gap() {
@@ -201,7 +206,7 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
     if (i < 0) return;
     if (block.has(name) && !stack[i]?.hidden) {
       if (stack[i]?.row && name !== 'tr') target().gap();
-      else target().line();
+      else target().line(name === 'tr');
     }
     stack.length = i;
   });
@@ -231,5 +236,10 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
   }
   const passage = preferred ? main : body;
   if (invalid) return undefined;
-  return { text: passage.text(), title: title.cut ? '' : title.text(), cut: passage.cut };
+  return {
+    text: passage.text(),
+    rows: passage.rows,
+    title: title.cut ? '' : title.text(),
+    cut: passage.cut,
+  };
 }
