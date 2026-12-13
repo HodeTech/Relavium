@@ -116,6 +116,7 @@ export async function prepareMcpConnectionReview(
       const assertAdmitting = () => {
         signal.throwIfAborted();
         owner.assertAdmitting();
+        signal.throwIfAborted();
       };
       assertAdmitting();
       const current = findMcpSelection(context, selection);

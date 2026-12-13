@@ -15,7 +15,7 @@ import type { Agent, McpServerRef, McpServerRegistration } from '@relavium/share
 import { describe, expect, it } from 'vitest';
 
 import { CliError, isCliError } from '../process/errors.js';
-import type { McpFetch, McpFetchConfig } from './mcp-fetch.js';
+import { createMcpFetch, type McpFetch, type McpFetchConfig } from './mcp-fetch.js';
 import { captureIo } from '../test-support.js';
 import type { ResolvedStdioSpawn } from './mcp-consent.js';
 import {
@@ -59,6 +59,78 @@ const PASS_CONSENT = (): Promise<ReadonlyMap<string, ResolvedStdioSpawn>> =>
   Promise.resolve(new Map());
 
 describe('resolveServerConfigs', () => {
+  it.each(['http', 'sse'] as const)(
+    'cancels %s setup inside the final admission check before native entry',
+    async (transport) => {
+      const endpoint = 'https://lookup.example/mcp';
+      const registration = {
+        name: 'lookup',
+        transport,
+        url: endpoint,
+        auth: { mode: 'bearer' as const, secret: 'fixture' },
+      };
+      const ref = resolveMcpServerRef({ ref: 'lookup' }, [registration]);
+      if (!ref.id) throw new Error('missing server');
+      const stop = new AbortController();
+      let checkingSend = false;
+      let attempts = 0;
+      let starts = 0;
+      const [config] = resolveServerConfigs(
+        [ref],
+        '/unused',
+        undefined,
+        {
+          makeFetch: (options) =>
+            createMcpFetch({
+              ...options,
+              deps: {
+                resolveHost: () => Promise.resolve(['93.184.216.34']),
+                openConnection: () => {
+                  starts++;
+                  return Promise.reject(new Error('offline'));
+                },
+              },
+            }),
+        },
+        undefined,
+        undefined,
+        () => ({
+          bindingVersion: 'offline',
+          start(request, signal, send, precheck) {
+            precheck?.();
+            signal.throwIfAborted();
+            checkingSend = true;
+            return send(request, () => false);
+          },
+        }),
+        undefined,
+        {
+          home: '/unused',
+          server: ref.id,
+          registrationName: registration.name,
+          endpoint,
+          transport,
+          allowLocal: false,
+          purpose: 'listing',
+          bindingVersion: 'offline',
+          assertCurrent() {
+            stop.signal.throwIfAborted();
+            if (checkingSend) {
+              attempts++;
+              stop.abort();
+            }
+          },
+        },
+      );
+      if (!config) throw new Error('no config');
+      await expect(config.open(stop.signal)).rejects.toMatchObject({
+        name: 'McpAbortedError',
+        phase: 'connect',
+      });
+      expect(attempts).toBe(1);
+      expect(starts).toBe(0);
+    },
+  );
   it('keeps attachment listing usable without granting either form of invocation', async () => {
     const endpoint = 'https://lookup.example/mcp';
     const registration = { name: 'lookup', transport: 'http' as const, url: endpoint };
