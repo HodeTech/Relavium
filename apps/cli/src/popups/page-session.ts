@@ -49,8 +49,7 @@ export const pageSteps: readonly PopupStep[] = [
 
 type Site = PageSettings['destinations'][number];
 const origin = (site: Site) => site.name + ':' + String(site.port);
-const tag = (site: Site) =>
-  site.approved ? 'Stop using here' : site.selected ? 'Review access' : 'Use here';
+const tag = (site: Site) => (site.selected ? 'Review access' : 'Use here');
 
 /** Shares the Domains child. Neither opening nor selecting a row grants access. */
 export function pageControls(
@@ -62,6 +61,7 @@ export function pageControls(
   let site: Site | undefined;
   let pending: (() => void) | undefined;
   const selected = new Set<string>();
+  const stopOnEnter = (item: Site) => item.approved || (item.selected && !state?.canSelect);
   const stale = 'Access changed. Refresh and review again.';
   const pages = (ctx: PopupContext, focus?: string) => {
     pending = undefined;
@@ -77,17 +77,25 @@ export function pageControls(
         effect:
           origin(item) +
           ' · ' +
-          (item.approved || state?.canSelect
-            ? tag(item)
-            : state?.profileAvailable
-              ? 'Check /models'
-              : 'Unavailable'),
+          (stopOnEnter(item)
+            ? 'Stop using here'
+            : state?.canSelect
+              ? tag(item)
+              : state?.profileAvailable
+                ? 'Check /models'
+                : 'Unavailable'),
         controls: [
           refresh,
           ...(item.port === 443 && state?.canSelect ? [{ key: 'p', verb: 'other port' }] : []),
           ...(item.selected ? [{ key: 'd', verb: 'stop here' }] : []),
         ],
-        enterVerb: item.approved ? 'stop' : item.selected ? 'review' : 'use here',
+        enterVerb: stopOnEnter(item)
+          ? 'stop'
+          : !state?.canSelect
+            ? 'check'
+            : item.selected
+              ? 'review'
+              : 'use here',
       }));
       if (focus) ctx.setContent(PAGES, { kind: 'loading', what: 'Reading permissions' });
       ctx.setContent(
@@ -280,14 +288,14 @@ export function pageControls(
       if (step === PAGES) {
         if (row?.id === 'recent') return recent(ctx);
         const target = current(row);
-        if (target) review(ctx, target, target.approved);
+        if (target) review(ctx, target, stopOnEnter(target));
       } else if (step === PORT && site) {
         if (!entry || !/^[1-9][0-9]{0,4}$/u.test(entry) || Number(entry) > 65535)
           return ctx.notify('Enter a port between 1 and 65535.');
         const target = state?.destinations.find(
           (item) => item.name === site?.name && item.port === Number(entry),
         );
-        if (target) return review(ctx, target, target.approved);
+        if (target) return review(ctx, target, stopOnEnter(target));
         review(ctx, { ...site, port: Number(entry), approved: false, selected: false }, false);
       } else if (step === RECENT) batch(ctx);
       else if ((step === CONFIRM || step === BATCH) && pending) {

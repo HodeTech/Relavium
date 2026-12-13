@@ -1074,7 +1074,12 @@ export function createChatStore(
       toolDisplays = new Map(toolDisplays).set(
         event.callId,
         // A read-only turn refuses a governed call, so no card ever shows its preview: do not project it.
-        updateToolDisplay(toolDisplays.get(event.callId), event, mode !== 'plan'),
+        updateToolDisplay(
+          toolDisplays.get(event.callId),
+          event,
+          mode !== 'plan',
+          event.phase === 'completed' && sources?.observed(event.callId) === true,
+        ),
       );
       retainToolDisplays();
       flush();
@@ -2157,6 +2162,7 @@ function updateToolDisplay(
   previous: ToolDisplay | undefined,
   event: ToolLiveEvent,
   withDocument: boolean,
+  hadSources: boolean,
 ): ToolDisplay {
   let next: ToolDisplay = previous ?? {
     callId: event.callId,
@@ -2189,6 +2195,7 @@ function updateToolDisplay(
     return {
       ...next,
       outcome: event.outcome,
+      ...(hadSources ? { hadSources: true as const } : {}),
       ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
@@ -2202,7 +2209,7 @@ function detailsDocument(
   const expired =
     (selected.toolId === 'web_search' ||
       selected.toolId === 'http_request' ||
-      selected.summary?.startsWith('Exa MCP')) &&
+      selected.hadSources === true) &&
     selected.outcome !== 'running';
   const evidence = retained.length
     ? retained

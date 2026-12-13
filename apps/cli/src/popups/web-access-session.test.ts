@@ -128,8 +128,11 @@ describe('Web access in /permissions', () => {
       undefined,
       await pageLaunch(initial, true),
     );
-    let active = true;
-    const current = () => active;
+    let fault = '';
+    const current = () => {
+      if (fault === 'profile') throw new Error('Unavailable');
+      return fault !== 'offline';
+    };
     const egress = offlineWebEgress();
     const web = createOperatorSettingsPort(
       runtime,
@@ -142,7 +145,10 @@ describe('Web access in /permissions', () => {
           profiles: { current, enabled: () => false, pages: { current, egress } },
           sources,
           tty: { isTTY: true },
-          recipients: () => ({ proof: 'a'.repeat(64), labels: ['Primary'], current }),
+          recipients: () => {
+            if (fault === 'recipients') throw new Error('Unavailable');
+            return { proof: 'a'.repeat(64), labels: ['Primary'], current };
+          },
         },
       },
     ).web;
@@ -173,29 +179,33 @@ describe('Web access in /permissions', () => {
       choose,
       confirm,
       pages: web.pages,
-      withdraw: () => {
-        active = false;
+      withdraw: (reason: string) => {
+        fault = reason;
       },
     };
   };
   describe.skipIf(process.platform === 'win32')('project page selection', () => {
-    it('keeps withdrawal available after the page profile goes offline', async () => {
-      const ui = await controlled('standalone-chat');
-      try {
-        ui.enter();
-        ui.confirm();
-        ui.withdraw();
-        ui.key('r');
-        expect(JSON.stringify(ui.content())).toContain('Page reads unavailable');
-        expect(JSON.stringify(ui.content())).not.toContain('/models');
-        ui.key('d');
-        expect(JSON.stringify(ui.content())).toContain('Stop using here');
-        ui.confirm();
-        expect(ui.pages().destinations.some((d) => d.selected)).toBe(false);
-      } finally {
-        ui.host.dispose();
-      }
-    });
+    it.each(['offline', 'recipients', 'profile'])(
+      'keeps withdrawal available after a %s failure',
+      async (reason) => {
+        const ui = await controlled('standalone-chat');
+        try {
+          ui.enter();
+          ui.confirm();
+          ui.withdraw(reason);
+          ui.key('r');
+          expect(JSON.stringify(ui.content())).toContain('Page reads unavailable');
+          expect(JSON.stringify(ui.content())).not.toContain('/models');
+          if (reason === 'recipients') ui.enter();
+          else ui.key('d');
+          expect(JSON.stringify(ui.content())).toContain('Stop using here');
+          ui.confirm();
+          expect(ui.pages().destinations.some((d) => d.selected)).toBe(false);
+        } finally {
+          ui.host.dispose();
+        }
+      },
+    );
     it('explains the project limit on a new port', async () => {
       const ui = await controlled('home', true);
       try {

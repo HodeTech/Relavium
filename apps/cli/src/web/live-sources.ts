@@ -129,6 +129,9 @@ export function liveSources() {
         }
       return [...names];
     },
+    observed(call: string) {
+      return entries.some((item) => item.call === call);
+    },
     details(call: string) {
       const own = entries.filter((entry) => entry.call === call);
       const group = own[0]?.turn;

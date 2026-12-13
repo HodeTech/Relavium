@@ -88,7 +88,15 @@ function unavailable(value: string) {
   );
 }
 
-function unfinishedValue(line: string) {
+function unfinishedValue(line: string, type: PageType, following: string | undefined) {
+  // A Markdown newline is often just a soft wrap. Do not try to
+  // interpret every possible annotation following a numeric value.
+  // Retain numeric lines before an independent block or list item.
+  if (type === 'text/markdown' && /\p{N}/u.test(line)) {
+    const boundary =
+      following !== undefined && /^\s*(?:$|#{1,6}\s|(?:[-+*]|\d{1,9}[.)])\s|\||>)/u.test(following);
+    return !boundary && !/[.!?。！？]\s*$/u.test(line);
+  }
   // A unit may follow on a separate line even with markup or a footnote.
   const end = line.replace(/\[(?:sup|sub) [^\]\n]*\]/gu, '').replace(/\]\([^()\n]*\)/gu, ']');
   return !end.trim() || /\p{N}[\p{P}\p{S}\s]*$/u.test(end);
@@ -161,7 +169,8 @@ export async function extractPage(
   if (data.cut || parts.length < lines.length) {
     // A line boundary can be inside a quantity. Drop dangling values
     // when the next line cannot fit, including at the byte boundary.
-    while (parts.length && unfinishedValue(parts.at(-1) ?? '')) parts.pop();
+    while (parts.length && unfinishedValue(parts.at(-1) ?? '', type, lines[parts.length]))
+      parts.pop();
   }
   const passage = parts.join('\n').trimEnd();
   if (!passage.trim() || (type === 'text/html' && !passage.replaceAll('|', '').trim()))

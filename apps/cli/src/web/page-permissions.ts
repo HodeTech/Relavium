@@ -176,6 +176,34 @@ export function effectivePages(ctx: Project, http: ChatHttpAccess, recipients: W
   };
 }
 
+// Optional provider and registry checks can fail while the local project
+// is readable. Withdrawal must continue to work with only local proof.
+function pageEligibility(access: NetworkReviewAccess | undefined) {
+  try {
+    const recipients = reviewedRecipients(() => access?.recipients());
+    const profileCurrent = () =>
+      !!access?.tty.isTTY &&
+      !access.keyedOnly &&
+      access.profiles.current() &&
+      !!access.profiles.pages?.current();
+    const profileAvailable = profileCurrent();
+    const eligible = () => profileCurrent() && currentWebRecipients(recipients);
+    const available = eligible();
+    const chat = access?.chat?.('http_request');
+    const refreshTools = !!chat && !access?.networkTool?.('http_request');
+    return { recipients, profileAvailable, eligible, available, chat, refreshTools };
+  } catch {
+    return {
+      recipients: undefined,
+      profileAvailable: false,
+      eligible: () => false,
+      available: false,
+      chat: undefined,
+      refreshTools: false,
+    };
+  }
+}
+
 export function pageSettings(
   ctx: Project,
   http: ChatHttpAccess,
@@ -187,17 +215,8 @@ export function pageSettings(
   const scope = verifiedProjectScope(ctx.cwd, home);
   if (!scope) return permissionConflict();
   const { hosts, choices, subject, permission, version } = readProject(ctx);
-  const recipients = reviewedRecipients(() => access?.recipients());
-  const profileCurrent = () =>
-    !!access?.tty.isTTY &&
-    !access.keyedOnly &&
-    access.profiles.current() &&
-    !!access.profiles.pages?.current();
-  const profileAvailable = profileCurrent();
-  const eligible = () => profileCurrent() && currentWebRecipients(recipients);
-  const available = eligible();
-  const chat = access?.chat?.('http_request');
-  const refreshTools = !!chat && !access?.networkTool?.('http_request');
+  const { recipients, profileAvailable, eligible, available, chat, refreshTools } =
+    pageEligibility(access);
   const destinations = saved.flatMap((name) => {
     const identity = key(name);
     const generation = hosts[identity];

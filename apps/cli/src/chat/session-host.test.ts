@@ -6148,6 +6148,18 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
               name: 'Outcome',
               value: 'Search rate limited. Try again later.',
             });
+          for (let i = 0; i < 32; i++)
+            built.networkReview?.sources?.guided(
+              'subsequent-' + String(i),
+              'Received',
+              'Offline',
+              false,
+            );
+          store.openDetails(display.callId);
+          expect(JSON.stringify(store.getSnapshot().review?.document?.fields)).toContain(
+            'Live details expired',
+          );
+          expect(sends).toHaveLength(1);
         }
         if (action === 'too-large' || action === 'sse-large' || action === 'sse-throttle') {
           expect(requests).toHaveLength(1);

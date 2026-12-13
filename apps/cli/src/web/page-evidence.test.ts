@@ -277,15 +277,27 @@ describe('static page corpus v1', () => {
       await extract('<title>500 Internal Server Error</title><main>Retry.</main>'),
     ).toBeUndefined();
   });
+  it('retains complete items in a long numbered Markdown list', async () => {
+    const rows = Array.from(
+      { length: 401 },
+      (_, i) => String(i + 1) + '. See release ' + String(i + 1),
+    );
+    expect(await extract(rows.join('\n'), 'text/markdown')).toMatchObject({
+      text: rows.slice(0, 400).join('\n'),
+      excerpt: true,
+    });
+  });
   it('withholds annotated quantities when the unit would be outside the excerpt', async () => {
     for (const lead of ['intro\n'.repeat(399), 'ç'.repeat(7700) + '\n']) {
       const tail = 'seconds. ' + 'x'.repeat(4096);
-      const markdown = await extract(lead + 'Timeout: **30**\n' + tail, 'text/markdown');
+      for (const value of ['**30**', '[30][limit]', '30[^note]', '30<sup>1</sup>']) {
+        const markdown = await extract(lead + 'Timeout: ' + value + '\n' + tail, 'text/markdown');
+        expect(markdown).toMatchObject({ excerpt: true, text: lead.trimEnd() });
+      }
       const html = await extract(
         '<main><pre>' + lead + '</pre>Timeout: 30<sup>1</sup><br>' + tail + '</main>',
       );
-      for (const result of [markdown, html])
-        expect(result).toMatchObject({ excerpt: true, text: lead.trimEnd() });
+      expect(html).toMatchObject({ excerpt: true, text: lead.trimEnd() });
     }
   });
   it('omits a partial quantity at both the line and byte limit', async () => {
