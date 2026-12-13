@@ -23,6 +23,8 @@ import {
 } from '../render/tui/surface-matrix/chat-host.js';
 import { KEYS } from '../render/tui/surface-matrix/home-host.js';
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
+import { operatorSettingsPortFor } from '../render/tui/surface-matrix/settings-fixture.js';
+import { fakeModels } from './models.test-support.js';
 import { PERMISSIONS_STEP } from './permissions-popup.js';
 import type { SettingsPort } from './settings-port.js';
 
@@ -151,6 +153,55 @@ async function arm(m: ChatMount): Promise<void> {
   await m.settle();
 }
 
+describe.each(RENDERERS)('standalone tool refresh in %s', (renderer) => {
+  it.each([false, true])(
+    'exits only after the handler accepts the refresh (accepted %s)',
+    async (accepted) => {
+      const onExit = vi.fn();
+      let stop = false;
+      const onReseat = vi.fn(() => {
+        stop = accepted;
+      });
+      const m = mountStandaloneChat(variantOf(renderer), {
+        settings: {
+          ...permissionsSettings().port,
+          models: fakeModels({ scope: 'chat' }).member,
+          operator: {
+            ...operatorSettingsPortFor(),
+            activeMode: () => 'ask',
+            web: {
+              runtimeTools: true,
+              explicit: false,
+              ready: () => Promise.resolve(),
+              suspended: () => false,
+              refresh: () => ({ saved: [], effective: [] }),
+              prepare: () => {
+                throw new Error('unexpected write');
+              },
+            },
+          },
+        },
+        standalone: { onExit, onReseat, shouldStop: () => stop },
+      });
+      try {
+        await m.settle();
+        await openList(m);
+        m.key('t');
+        await vi.waitFor(() =>
+          expect(onReseat).toHaveBeenCalledWith(expect.objectContaining({ refreshTools: 'ask' })),
+        );
+        await m.settle();
+        expect(onExit).toHaveBeenCalledTimes(accepted ? 1 : 0);
+        if (!accepted) {
+          await m.typeLine('still here');
+          await vi.waitFor(() => expect(m.submitted).toContain('still here'));
+        }
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+});
 describe.each(HOSTS)('/permissions in the %s host', (host) => {
   describe.each(RENDERERS)('%s', (renderer) => {
     const variant = variantOf(renderer);

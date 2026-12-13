@@ -2549,7 +2549,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             }
           }
           props.onReseat?.(target);
-          props.onExit(); // the reseat set the stop state; end the loop so runReplLoop swaps in the new-model session
+          // A refused refresh leaves the current writer and paused queue mounted.
+          if (target.refreshTools === undefined || props.shouldStop()) props.onExit();
         };
   const settingsPort = bindModelSwitch(props.settings, reseatHere);
 
