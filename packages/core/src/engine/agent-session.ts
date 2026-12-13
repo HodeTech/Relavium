@@ -479,9 +479,9 @@ export interface SessionDeps {
   readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;
-  /** Capture host-managed tool visibility before constructing a provider request. */
   /** Revalidate the reviewed recipient set, including tool-less follow-ups. */
   readonly networkRecipientsCurrent?: () => boolean;
+  /** Capture host-managed tool visibility before constructing a provider request. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /**
