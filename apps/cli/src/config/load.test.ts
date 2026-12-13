@@ -298,6 +298,20 @@ describe('loadResolvedConfig', () => {
     expect(globalConfig?.chat_http?.allowed_domains).toEqual(['docs.example']);
     expect(config).not.toHaveProperty('chat_http');
   });
+  it.each(['project.toml', 'workspace.toml'])(
+    'explains how to remove even an empty HTTP table from %s',
+    (file) => {
+      const dir = join(project, '.relavium');
+      mkdirSync(dir);
+      const path = join(dir, file);
+      writeFileSync(path, '[chat_http]\n');
+      expect(() => loadResolvedConfig({ cwd: project, home })).toThrow(
+        'Remove the entire [chat_http] table',
+      );
+      writeFileSync(path, '');
+      expect(loadResolvedConfig({ cwd: project, home }).globalConfig).toBeUndefined();
+    },
+  );
   it.each(['config.toml', 'project.toml', 'workspace.toml'])(
     'keeps HTTP diagnostics fixed and path free for %s',
     (file) => {
