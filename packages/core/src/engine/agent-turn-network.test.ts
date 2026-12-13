@@ -1,12 +1,13 @@
 import { expect, it } from 'vitest';
 import { createAnthropicAdapter } from '@relavium/llm/adapters';
 import { unwiredEffectJournal } from '@relavium/shared';
+import { ToolDeniedByUserError } from '../tools/errors.js';
 import { markUntrusted } from '../tools/untrusted.js';
 import { runAgentTurn, DEFAULT_AGENT_TURN_LIMITS, NETWORK_RESULT_WITHHELD } from './agent-turn.js';
 
 const model = 'claude-sonnet-4-6';
 /** The native streaming adapter and its final binding check run against an in-memory response. */
-function modelStream() {
+function modelStream(name = 'http_request', id = 'a') {
   const events = [
     {
       type: 'message_start',
@@ -23,14 +24,18 @@ function modelStream() {
     {
       type: 'content_block_start',
       index: 0,
-      content_block: { type: 'tool_use', id: 'a', name: 'http_request', input: {} },
+      content_block: { type: 'tool_use', id, name, input: {} },
     },
     {
       type: 'content_block_delta',
       index: 0,
       delta: {
         type: 'input_json_delta',
-        partial_json: JSON.stringify({ url: 'https://docs.example/', method: 'POST' }),
+        partial_json: JSON.stringify(
+          name === 'read_file'
+            ? { path: 'fixture.txt' }
+            : { url: 'https://docs.example/', method: 'POST' },
+        ),
       },
     },
     { type: 'content_block_stop', index: 0 },
@@ -49,88 +54,108 @@ function modelStream() {
   );
 }
 
-it.each(['before lookup', 'during final binding check', 'after dispatch'] as const)(
-  'reports actual Web result delivery when a recipient changes %s',
-  async (stage) => {
-    let current = true;
-    let sends = 0;
-    let writes = 0;
-    let checks = 0;
-    let lookups = 0;
-    const adapter = createAnthropicAdapter({
-      fetch: () => {
-        sends++;
-        if (sends === 1) return Promise.resolve(modelStream());
-        current = false;
+it.each([
+  'before lookup',
+  'during final binding check',
+  'after dispatch',
+  'after denial and reused ID',
+  'after denial and new ID',
+  'after write and reused ID',
+] as const)('reports actual Web result delivery when a recipient changes %s', async (stage) => {
+  const declined = stage === 'after denial and reused ID' || stage === 'after denial and new ID';
+  const readNext = declined || stage === 'after write and reused ID';
+  let current = true;
+  let sends = 0;
+  let writes = 0;
+  let checks = 0;
+  let lookups = 0;
+  const adapter = createAnthropicAdapter({
+    fetch: () => {
+      sends++;
+      if (sends === 1) return Promise.resolve(modelStream());
+      if (sends === 2 && readNext)
         return Promise.resolve(
-          new Response(
-            JSON.stringify({ error: { type: 'authentication_error', message: 'fixture' } }),
-            { status: 401, headers: { 'content-type': 'application/json' } },
-          ),
+          modelStream('read_file', stage === 'after denial and new ID' ? 'b' : 'a'),
         );
+      current = false;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { type: 'authentication_error', message: 'fixture' } }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    },
+  });
+  const provider = {
+    ...adapter,
+    credentialCurrent: () => {
+      checks++;
+      if (checks === 2 && stage === 'during final binding check') current = false;
+      return current;
+    },
+  };
+  const turn = runAgentTurn({
+    nodeId: 'network',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'offline' }] }],
+    planEntries: [{ provider, model, maxAttempts: 1 }],
+    chainCapabilities: {
+      keyFor: () => {
+        lookups++;
+        return 'offline-synthetic-key';
       },
-    });
-    const provider = {
-      ...adapter,
-      credentialCurrent: () => {
-        checks++;
-        if (checks === 2 && stage === 'during final binding check') current = false;
-        return current;
-      },
-    };
-    const turn = runAgentTurn({
-      nodeId: 'network',
-      messages: [{ role: 'user', content: [{ type: 'text', text: 'offline' }] }],
-      planEntries: [{ provider, model, maxAttempts: 1 }],
-      chainCapabilities: {
-        keyFor: () => {
-          lookups++;
-          return 'offline-synthetic-key';
-        },
-        sleep: () => Promise.resolve(),
-      },
-      signal: new AbortController().signal,
-      emit: () => {},
-      registry: {
-        has: () => true,
-        list: () => ['http_request'],
-        dispatch: (call) => {
+      sleep: () => Promise.resolve(),
+    },
+    signal: new AbortController().signal,
+    emit: () => {},
+    registry: {
+      has: () => true,
+      list: () => ['http_request', 'read_file'],
+      dispatch: (call) => {
+        if (call.name === 'read_file') current = false;
+        else {
           expect(call.name).toBe('http_request');
+          if (declined) throw new ToolDeniedByUserError(call.name, 'user_rejected', 'declined');
           writes++;
           if (stage === 'before lookup') current = false;
-          return Promise.resolve({
-            output: 'ok',
-            mediaAttachments: markUntrusted([]),
-            toolResult: markUntrusted({ type: 'tool_result', toolCallId: call.id, result: 'ok' }),
-            truncated: false,
-            events: {
-              call: { toolId: call.name, toolInput: {} },
-              result: { toolId: call.name, success: true, outputSummary: 'OK' },
-            },
-          });
-        },
+        }
+        return Promise.resolve({
+          output: 'ok',
+          mediaAttachments: markUntrusted([]),
+          toolResult: markUntrusted({ type: 'tool_result', toolCallId: call.id, result: 'ok' }),
+          truncated: false,
+          events: {
+            call: { toolId: call.name, toolInput: {} },
+            result: { toolId: call.name, success: true, outputSummary: 'OK' },
+          },
+        });
       },
-      dispatchContext: {
-        nodeId: 'network',
-        grantedToolIds: new Set(['http_request']),
-        config: {},
-        toolPolicy: {},
-        fsScope: 'sandboxed',
-        gateApproved: false,
-        effects: unwiredEffectJournal(),
-        effectSlot: 0,
-      },
-      limits: DEFAULT_AGENT_TURN_LIMITS,
-      networkRecipientsCurrent: () => current,
-    });
-    await expect(turn).rejects.toMatchObject(
-      stage === 'after dispatch'
+    },
+    dispatchContext: {
+      nodeId: 'network',
+      grantedToolIds: new Set(['http_request', 'read_file']),
+      config: {},
+      toolPolicy: {},
+      fsScope: 'sandboxed',
+      gateApproved: false,
+      effects: unwiredEffectJournal(),
+      effectSlot: 0,
+    },
+    limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+    networkRecipientsCurrent: () => current,
+  });
+  await expect(turn).rejects.toMatchObject(
+    declined
+      ? {
+          code: 'tool_denied',
+          message:
+            'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.',
+        }
+      : stage === 'after dispatch'
         ? { code: 'provider_auth' }
         : { code: 'validation', message: NETWORK_RESULT_WITHHELD },
-    );
-    expect(writes).toBe(1);
-    expect(lookups).toBe(stage === 'before lookup' ? 1 : 2);
-    expect(checks).toBe(lookups);
-    expect(sends).toBe(stage === 'after dispatch' ? 2 : 1);
-  },
-);
+  );
+  expect(writes).toBe(declined ? 0 : 1);
+  expect(lookups).toBe(stage === 'before lookup' ? 1 : 2);
+  expect(checks).toBe(lookups);
+  expect(sends).toBe(stage === 'after dispatch' || readNext ? 2 : 1);
+});

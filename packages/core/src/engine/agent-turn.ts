@@ -1394,16 +1394,23 @@ function handoffError(message: string): AgentTurnError {
 /** Only a request carrying a call or its result needs the live model plan. */
 function networkHandoffFailure(params: AgentTurnParams, request: LlmRequest): string | undefined {
   if (!params.networkRecipientsCurrent) return undefined;
-  const calls = new Set<string>();
+  const pending = new Set<string>();
+  let hasWebCall = false;
   let completed = false;
-  for (const { content } of request.messages) {
+  for (const { role, content } of request.messages) {
+    // Provider call IDs are local to one response. Every result consumes
+    // its pairing, including a refusal. A later response may reuse the ID.
+    if (role === 'assistant') pending.clear();
     for (const part of content) {
-      if (part.type === 'tool_call' && isChatWebTool(part.name)) calls.add(part.id);
-      if (part.type === 'tool_result' && calls.has(part.toolCallId) && !part.isError)
+      if (part.type === 'tool_call' && isChatWebTool(part.name)) {
+        hasWebCall = true;
+        pending.add(part.id);
+      }
+      if (part.type === 'tool_result' && pending.delete(part.toolCallId) && !part.isError)
         completed = true;
     }
   }
-  if (calls.size === 0 || params.networkRecipientsCurrent()) return undefined;
+  if (!hasWebCall || params.networkRecipientsCurrent()) return undefined;
   return completed
     ? NETWORK_RESULT_WITHHELD
     : 'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.';
