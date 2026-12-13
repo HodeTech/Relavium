@@ -222,6 +222,15 @@ describe('outcome before retry (ADR-0211)', () => {
       llmError: { code: 'binding_changed' },
     });
     expect(records).toMatchObject([{ providerInvoked: false }]);
+    const error = records[0]?.error;
+    expect(error && FallbackChain.isLocalBindingRefusal(error)).toBe(true);
+    const upstream = makeLlmError({
+      provider: 'openai',
+      kind: 'bad_request',
+      code: 'binding_changed',
+      message: 'refused',
+    });
+    expect(FallbackChain.isLocalBindingRefusal(upstream)).toBe(false);
     expect(a.fetch).not.toHaveBeenCalled();
   });
 });

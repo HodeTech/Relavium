@@ -643,6 +643,12 @@ export class FallbackChain {
   }
 
   static readonly #localToolRefusal = Symbol();
+  static readonly #localBindingRefusal = Symbol();
+
+  /** Only a local refusal establishes that the reviewed account changed before dispatch. */
+  static isLocalBindingRefusal(error: LlmError): boolean {
+    return error.cause === FallbackChain.#localBindingRefusal;
+  }
 
   /** Upstream error codes alone cannot establish a pre-send refusal. */
   static isLocalToolRefusal(error: LlmError): boolean {
@@ -2097,6 +2103,7 @@ export class FallbackChain {
         provider: provider.id,
         kind: 'bad_request',
         code: 'binding_changed',
+        cause: FallbackChain.#localBindingRefusal,
         message: 'The provider connection changed. Review the selected model before sending again.',
       }),
     );
