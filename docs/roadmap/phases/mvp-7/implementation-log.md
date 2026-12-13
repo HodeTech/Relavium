@@ -1536,3 +1536,30 @@ Auto withdrawal. Both 80 × 24 layouts show the complete outcome and the
 `/mcp` recovery action. Shorten the unconfirmed sync notice too.
 All 28 validation tasks and seven builds passed. The CLI reported
 33,564 passed and 83 skipped.
+
+### Management acceptance at `f3246a979`
+
+Two fresh cumulative rounds passed on the same tree with separate
+policy sittings. No findings remained for this increment.
+
+| Round | Independent rigor and UX | Separate policy review |
+|---|---|---|
+| 15 | 413 tests in 14 suites and the built CLI in a fresh home | 846 tests in 22 suites |
+| 16 | 466 tests in 18 suites and the built CLI in a fresh home | 313 tests in 14 suites |
+
+These are overlapping independent checks. The CLI exercised registration
+through removal, stale retry, the missing Auto decision and refusal of
+network attachment with no production profile. Both renderers, retirement,
+project precedence, the single Search choice, restoration and withdrawal
+were covered offline. No live service, physical terminal or production
+activation is qualified by these results.
+
+## Guided Search setup and request preparation
+
+Build the [single guided path](experience.md#search-setup) in the same
+popup slot on all three surfaces. Reuse the reviewed registration, live
+discovery, attachment and Auto operations. Verify route switches and
+interruption at every durable boundary. Share query validation, turn
+reservations and the bounded evidence projection for controlled calls.
+Integrate session and transport admission separately before the first
+model-initiated lookup. Keep each unqualified profile closed.
