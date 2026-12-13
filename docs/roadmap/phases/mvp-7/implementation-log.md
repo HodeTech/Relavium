@@ -2134,3 +2134,29 @@ passed 33,734 checks with 83 skips. Rounds twelve and thirteen close
 the controlled session increment. Full command entry, including standalone
 profile injection, the installed package and platform qualification
 remain part of unit 6. No production profile has been activated.
+
+## Unit 3b plan and decision review
+
+[ADR-0218](../../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md)
+records how a key replacement affects projects and how to test an account
+before a session exists. The first independent review identified a stale
+count when another project joins while one leaves, loss of custody,
+interruption before and after native admission, and late replies. Bind
+the review to the project revisions and distinguish a temporary lock
+from a retired generation. A test never grants chat permission. The
+second reviewer requested explicit checks of the active keychain marker
+at every admission and preservation of the prior dated verification
+after cancellation. The reviewer confirmed both corrections on reread.
+
+- Use the operator journal for project impact and recoverable setup.
+  Keep all key material and the private verification data in an isolated
+  OS service. Exercise rotation, removal and interruption on a temporary
+  operator home with a synthetic store.
+- Test and chat share a typed, bounded POST. Keep the intentional account
+  test separate from chat effects. Verify the request, charge warning,
+  credentials, refusals, bounded evidence and delivery with controlled
+  services. Never start a paid request for qualification by default.
+- Expose the same setup and status through both hosts, protect drafts
+  and require deliberate selection for this project. Exercise granted
+  authored agents and the built-in agent, including Auto and a missing
+  model connection. Keep the production profile closed pending evidence.
