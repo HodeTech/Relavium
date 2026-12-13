@@ -471,6 +471,51 @@ describe('ToolRegistry — run_command allowlist', () => {
 /* --- http_request egress policy --- */
 
 describe('ToolRegistry — http_request egress policy', () => {
+  it('owns the admitted target through approval and dispatch even when its producer reuses storage', async () => {
+    const http = BUILTIN_TOOLS.find((tool) => tool.id === 'http_request');
+    if (http === undefined) throw new Error('Missing built-in HTTP fixture');
+    const url = 'https://api.example.com:9443/docs?a=1';
+    const original = { url, headers: { Accept: 'text/plain' }, body: 'initial', method: 'POST' };
+    const target = { url, argv: ['initial'], extra: 'not a policy field' };
+    const policyTarget = vi.fn(() => target);
+    const sent: EgressRequest[] = [];
+    const host = stubHost({
+      egress: {
+        fetch: (request) => {
+          sent.push(request);
+          return Promise.resolve({ status: 200, headers: {}, body: 'ok' });
+        },
+      },
+    });
+    const reg = createToolRegistry({ tools: [{ ...http, policyTarget }], host });
+    const beforeDispatch = vi.fn();
+    await reg.dispatch(
+      call('http_request', original),
+      ctx({
+        toolPolicy: { allowedDomains: ['api.example.com'] },
+        approval: {
+          confirm: async () => {
+            await Promise.resolve();
+            target.url = 'https://changed.example';
+            target.argv[0] = 'changed';
+            original.headers.Accept = 'changed';
+            original.body = 'changed';
+            original.url = target.url;
+            return { outcome: 'approve' };
+          },
+        },
+        beforeDispatch,
+      }),
+    );
+    expect(policyTarget).toHaveBeenCalledTimes(1);
+    expect(beforeDispatch).toHaveBeenCalledExactlyOnceWith('http_request', {
+      url,
+      argv: ['initial'],
+    });
+    expect(sent).toEqual([
+      { url, method: 'POST', headers: { Accept: 'text/plain' }, body: 'initial' },
+    ]);
+  });
   const http = (url: string, policy: ToolPolicy): Promise<unknown> =>
     registry().dispatch(call('http_request', { url }), ctx({ toolPolicy: policy }));
 

@@ -927,7 +927,7 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
    * prepared claim is discarded, while settlement of effects already started remains available.
    * Replayed results do not dispatch and do not invoke this hook. Must not perform asynchronous work.
    */
-  readonly beforeDispatch?: (toolId: ToolId) => void;
+  readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void;
   readonly signal?: AbortSignalLike;
 }
 

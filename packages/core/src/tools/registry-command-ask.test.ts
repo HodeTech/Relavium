@@ -5,6 +5,7 @@ import { BUILTIN_TOOLS, BUILTIN_TOOL_IDS } from './builtins.js';
 import { ToolDeniedByUserError, ToolPolicyError, ToolPreparationError } from './errors.js';
 import { createToolRegistry } from './registry.js';
 import type {
+  PolicyTarget,
   ToolApprovalDecision,
   ToolApprovalRequest,
   ToolCallPart,
@@ -127,6 +128,7 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
   it.each(['escalation', 'toolchain'] as const)(
     'rechecks trusted host admission after %s release approval',
     async (kind) => {
+      const checks: PolicyTarget[] = [];
       let admitted = true;
       let reran = false;
       const revoked = new ToolDeniedByUserError(
@@ -192,11 +194,18 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
       await expect(
         registry.dispatch(call('cat', ['fixture']), {
           ...initial,
-          beforeDispatch: () => {
+          beforeDispatch: (toolId, target) => {
+            expect(toolId).toBe('run_command');
+            checks.push(target);
             if (!admitted) throw revoked;
           },
         }),
       ).rejects.toBe(revoked);
+      expect(checks).toHaveLength(2);
+      expect(checks[0]).toBe(checks[1]);
+      expect(Object.isFrozen(checks[0])).toBe(true);
+      expect(Object.isFrozen(checks[0]?.argv)).toBe(true);
+      expect(checks[0]?.argv).toEqual(['cat', 'fixture']);
       expect(admitted).toBe(false);
       expect(reran).toBe(false);
       if (kind === 'toolchain') {

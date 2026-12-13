@@ -227,7 +227,7 @@ describe('real registry identifier consumers (#259)', () => {
     const outcome = await h.registry.dispatch(call('probe', args), h.context);
     expect(h.parseArgs).toHaveBeenCalledExactlyOnceWith(args);
     expect(h.policyTarget).toHaveBeenCalledExactlyOnceWith(args);
-    expect(h.beforeDispatch).toHaveBeenCalledExactlyOnceWith('probe');
+    expect(h.beforeDispatch).toHaveBeenCalledExactlyOnceWith('probe', { path: 'public-probe.txt' });
     expect(h.readFile).toHaveBeenCalledExactlyOnceWith('public-probe.txt', {});
     expect(h.dispatch).toHaveBeenCalledOnce();
     expect(outcome.output).toEqual({

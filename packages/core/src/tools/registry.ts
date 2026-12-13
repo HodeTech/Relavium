@@ -496,7 +496,15 @@ function admitArgs(
   } catch (cause) {
     throw toArgsInvalid(def.id, cause);
   }
-  const target = def.policyTarget?.(args) ?? {};
+  // Keep only the fields understood by policy. Read each once and own the sole
+  // nested array before approval, replay inspection or effect preparation can yield.
+  const { command, argv, url, path } = def.policyTarget?.(args) ?? {};
+  const target: PolicyTarget = Object.freeze({
+    ...(command === undefined ? {} : { command }),
+    ...(argv === undefined ? {} : { argv: Object.freeze([...argv]) }),
+    ...(url === undefined ? {} : { url }),
+    ...(path === undefined ? {} : { path }),
+  });
   enforcePolicy(def, target, ctx);
   return { effective, args, target };
 }
@@ -667,7 +675,7 @@ async function dispatch(
             ...commandDisposition,
             beforeRelease: () => {
               throwIfAborted(ctx, def.id);
-              ctx.beforeDispatch?.(def.id);
+              ctx.beforeDispatch?.(def.id, target);
             },
           };
         if (
@@ -692,7 +700,7 @@ async function dispatch(
       }
       if (replayed === NOT_REPLAYED) {
         try {
-          ctx.beforeDispatch?.(def.id);
+          ctx.beforeDispatch?.(def.id, target);
           if (def.source === 'mcp' || def.policy.os === true || def.policy.egress !== undefined)
             ctx.noteExposure?.();
         } catch (cause) {

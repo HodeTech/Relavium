@@ -116,7 +116,9 @@ describe('the effect journal brackets a dispatch (ADR-0080 §7)', () => {
             return verdict;
           },
         },
-        beforeDispatch: (toolId) => {
+        beforeDispatch: (toolId, target) => {
+          expect(Object.isFrozen(target)).toBe(true);
+          expect(target).toEqual({ url: POST.args.url });
           expect(toolId).toBe('http_request');
           if (failed) throw refusal;
         },

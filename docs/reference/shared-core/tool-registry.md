@@ -611,9 +611,10 @@ tool to the catalog never widens what a given node may call. An MCP or media too
 
 ## Proposed Wave 3 HTTP authority and secret provenance
 
-**HTTP authority: approved design, unshipped — 2026-10-16.**
+**HTTP authority — G30 row 13a on development, 2026-12-13.**
 [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
-was approved by the maintainer; its HTTP implementation remains staged in the Wave 3 plan.
+defines the [staged chat integration](../../roadmap/phases/mvp-7/implementation-log.md).
+The target and callback contract is implemented. Activation remains separate.
 The separate [secret argument provenance](#secret-argument-provenance) section describes the
 current boundary under ADR-0113. This combined heading remains for existing inbound links.
 
@@ -625,17 +626,17 @@ connection, redirect/time/size floors still apply. Chat's global policy is defin
 only in [config-spec.md](../contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences);
 workflow policy and independent command/MCP/provider egress are not expanded here.
 
-Chat HTTP authority uses one invocation-owned live narrowing view. Extend the
-existing beforeDispatch callback additively to receive tool ID and the existing
-PolicyTarget. Immediately after admitArgs, copy/freeze its known command/url/path
-fields once, before any await, and use that same target for approval/policy and
-post-prepare dispatch. The CLI session-host wrapper checks HTTP against current
-non-suspended authority at this post-approval/post-effect-prepare cut, then invokes
+The synchronous `beforeDispatch(toolId, target)` receives the same owned
+`PolicyTarget` used in policy and approval, including on command release.
+During argument admission the registry copies and freezes the known fields
+and a separate copy of the argument vector before any await. One-argument
+callbacks remain compatible. The CLI wrapper forwards both arguments.
+
+For G30 activation the CLI must check HTTP against current
+non-suspended authority after approval and effect preparation, then invoke
 the existing journal callback. Refusal discards any prepared effect under the
-existing protocol. A static host allowlist remains an earlier ceiling, never a
-replacement for this current check. Do not decorate shared fetch/search/MCP or
-invent a policyTarget function in model arguments. Existing callbacks ignoring
-new parameters remain compatible; migrate every invocation/forwarding site.
+existing protocol. A static host allowlist remains an earlier ceiling. The
+check applies only to chat HTTP, independently of search and MCP.
 
 Live authority changes only at explicit rebuild/refresh, not file watching. Old
 and pending hosts share it, so failed replacement cannot restore a grant. A

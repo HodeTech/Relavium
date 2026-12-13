@@ -917,8 +917,8 @@ function buildSessionRuntime(
                 else ctx.onToolLiveEvent?.(event);
               },
             }),
-        beforeDispatch: (toolId) => {
-          ctx.beforeDispatch?.(toolId);
+        beforeDispatch: (toolId, target) => {
+          ctx.beforeDispatch?.(toolId, target);
           assertDurableDispatch(toolId);
           activateUndo();
           if (opts.startingMode !== undefined)
