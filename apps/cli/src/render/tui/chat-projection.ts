@@ -495,11 +495,13 @@ function toolCallRows(
     const count = entry.calls.length + (entry.omitted ?? 0);
     const searches = new Set<string>();
     let unsent = 0;
+    let unsentRequests = 0;
     let sent = 0;
     let excerpts = 0;
     if (!group.expanded) {
       for (const call of entry.calls) {
         if (call.pageExcerpt) excerpts++;
+        if (call.networkNotSent) unsentRequests++;
         const state = call.keyedSearch;
         if (state === 'not-sent') unsent++;
         else if (state) {
@@ -517,6 +519,11 @@ function toolCallRows(
           ]
         : []),
       unsent ? (unsent === 1 ? 'Search not sent' : String(unsent) + ' searches not sent') : '',
+      unsentRequests
+        ? unsentRequests === 1
+          ? 'Request not sent'
+          : String(unsentRequests) + ' requests not sent'
+        : '',
       excerpts ? String(excerpts) + (excerpts === 1 ? ' page excerpt' : ' page excerpts') : '',
       failed > 0 ? `${failed} failed` : '',
       denied > 0 ? `${denied} denied` : '',

@@ -27,6 +27,33 @@ function page(id: string, target = url, text = '30 seconds.'): PageEvidence {
   };
 }
 describe('host observations', () => {
+  it.each([1, 2])(
+    'keeps the unsent count visible beside a completed read in a collapsed group (count=%i)',
+    (unsent) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      const read = { callId: 'read', toolId: 'read_file' };
+      store.applyToolLiveEvent({ ...read, phase: 'started' });
+      store.applyToolLiveEvent({ ...read, phase: 'completed', outcome: 'success' });
+      for (let i = 0; i < unsent; i++) {
+        const call = { callId: String(i), toolId: 'http_request' };
+        store.applyToolLiveEvent({ ...call, phase: 'started' });
+        store.applyToolLiveEvent({
+          ...call,
+          phase: 'completed',
+          outcome: 'failure',
+          networkNotSent: true,
+        });
+      }
+      const { state, toolDisplays } = store.getSnapshot();
+      const group = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS)[0];
+      if (group?.role !== 'tools' || !group.group) throw new Error('Missing mixed group');
+      const header = transcriptRows([group], chatGrid(140), false, toolDisplays)
+        .map((line) => line.text)
+        .join(' ');
+      expect(header).toContain(unsent === 1 ? 'Request not sent' : '2 requests not sent');
+      expect(header).not.toMatch(/search|credits|unresolved/iu);
+    },
+  );
   it('separates an unsent cancellation from a missing reply and a denied search in a group', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const book = liveSources();
