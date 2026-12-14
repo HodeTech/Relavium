@@ -369,6 +369,8 @@ export type ToolLiveEvent =
       readonly callId: string;
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      /** The reviewed host observed no send for this call, even if cancelled before dispatch. */
+      readonly networkNotSent?: true;
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
     };
@@ -932,8 +934,12 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void;
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
-  /** Content-free host receipt. Never take display strings from the server. */
-  readonly networkReceipt?: () => { readonly summary: string; readonly failed: boolean };
+  /** Content-free host receipt. Only explicit sent=false rules out a send. Display only, never journal authority. */
+  readonly networkReceipt?: () => {
+    readonly summary: string;
+    readonly failed: boolean;
+    readonly sent?: boolean;
+  };
   readonly signal?: AbortSignalLike;
 }
 

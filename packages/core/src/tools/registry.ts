@@ -160,8 +160,12 @@ function observe(ctx: ToolDispatchContext, event: ToolLiveEvent): void {
   }
 }
 
-function failedLiveOutcome(error: unknown): 'unknown' | 'denied' | 'failure' {
-  if (error instanceof ToolCancelledError) return 'unknown';
+function failedLiveOutcome(
+  error: unknown,
+  networkNotSent: boolean,
+): 'unknown' | 'denied' | 'failure' {
+  if (error instanceof ToolCancelledError || error instanceof ToolNetworkOutcomeUnknownError)
+    return networkNotSent ? 'failure' : 'unknown';
   if (error instanceof ToolDispatchError && error.runErrorCode === 'tool_denied') return 'denied';
   return 'failure';
 }
@@ -214,14 +218,16 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
         });
         return result;
       } catch (error) {
-        const summary = ctx.reviewNetwork
-          ? ctx.networkReceipt?.().summary
-          : returnedRefusalSummary(error);
+        const receipt = ctx.reviewNetwork ? ctx.networkReceipt?.() : undefined;
+        const summary = ctx.reviewNetwork ? receipt?.summary : returnedRefusalSummary(error);
+        // This observation affects the live view only. Dispatch and effect settlement have already finished.
+        const networkNotSent = receipt?.sent === false;
         observe(ctx, {
           phase: 'completed',
           callId,
           toolId: toolCall.name,
-          outcome: failedLiveOutcome(error),
+          outcome: failedLiveOutcome(error, networkNotSent),
+          ...(networkNotSent ? { networkNotSent: true as const } : {}),
           ...(summary === undefined ? {} : { summary }),
         });
         throw error;

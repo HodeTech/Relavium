@@ -393,9 +393,13 @@ describe('the effect journal brackets a dispatch (ADR-0080 §7)', () => {
         tools: TOOLS,
         host: hostWith(wired ? () => Promise.reject(new Error('transport failed')) : undefined),
       });
+      const outcomes: string[] = [];
       await expect(
         registry.dispatch(POST, {
           ...ctxWith(journal),
+          onToolLiveEvent(event) {
+            if (event.phase === 'completed') outcomes.push(event.outcome);
+          },
           reviewNetwork: () => ({ kind: 'operation', target: POST.args.url, fields: [] }),
           approval: { confirm: () => Promise.resolve({ outcome: 'approve' }) },
         }),
@@ -404,6 +408,7 @@ describe('the effect journal brackets a dispatch (ADR-0080 §7)', () => {
         retryable: false,
       });
       expect(journal.order).toEqual(['prepare', wired ? 'settle:ambiguous' : 'discard']);
+      expect(outcomes).toEqual([wired ? 'unknown' : 'failure']);
     },
   );
   it('genuine post-dispatch uncertainty STILL settles ambiguous and still blocks', async () => {
