@@ -88,6 +88,10 @@ function distribute(values: readonly string[], budget: number) {
   return values.map((value, index) => excerpt(value, offers[index] ?? 0));
 }
 
+function withoutIndent(text: string) {
+  return text.replace(/^\p{White_Space}+/u, '');
+}
+
 function blocks(value: string) {
   const lines = value.split('\n', 8193);
   if (lines.length > 8192) return undefined;
@@ -128,7 +132,12 @@ function blocks(value: string) {
       current.text.push(line);
     }
   }
-  return entries;
+  // Keep a single separator in the reserved header. A long indent on
+  // the same line or the next must not consume the passage's share.
+  return entries.map(({ header, text }) => ({
+    header: header + ' ',
+    text: withoutIndent(text.join('\n')),
+  }));
 }
 
 function serverText(text: string, truncated: boolean) {
@@ -143,28 +152,29 @@ function serverText(text: string, truncated: boolean) {
 /** A passage cannot use more than the whole display budget. Keep lookahead
  * for screening and discard only at a word boundary. No incomplete URL or
  * token at this cut may reach the final excerpt. */
-function candidateText(input: string, limit = maximum + 1024): string {
+function candidateText(raw: string, limit = maximum + 1024): string {
+  if (raw.length <= limit) return raw;
+  const input = withoutIndent(raw);
   if (input.length <= limit) return input;
   let cut = limit;
   while (cut > 0 && !/\s/u.test(input.charAt(cut))) cut--;
-  // Indentation alone is not a passage boundary. Keep looking for a
-  // complete ideograph when the first line has no spaces between words.
-  if (cut && /\S/u.test(input.slice(0, cut))) return input.slice(0, cut) + ellipsis;
-  // Languages that do not depend on word spacing still deserve a usable
-  // excerpt. Stop at a complete ideograph without splitting links.
-  const prefix = input.slice(0, limit);
-  if (/(?:https?:|www\.|\/\/|\]\()/iu.test(prefix)) return '';
-  const boundary = prefix.search(
-    /[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}][^\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{0,16}$/u,
-  );
-  return boundary > 0 ? prefix.slice(0, boundary) + ellipsis : '';
+  // A line break or list marker before a long passage is a poor cut.
+  // Prefer a later complete ideograph when it cannot split a link.
+  const token = input.slice(cut, limit);
+  if (!/(?:https?:|www\.|\/\/|\]\()/iu.test(token)) {
+    const boundary = token.search(
+      /[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}][^\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{0,16}$/u,
+    );
+    if (boundary > 0) cut += boundary;
+  }
+  return cut > 0 ? input.slice(0, cut) + ellipsis : '';
 }
 
 function candidateServerText(input: string) {
   if (input.length <= maximum + 1024) return input;
   const entries = blocks(input);
   if (!entries?.length) return candidateText(input);
-  return entries.map(({ header, text }) => header + candidateText(text.join('\n'))).join('\n');
+  return entries.map(({ header, text }) => header + candidateText(text)).join('\n');
 }
 
 export function guidedEvidence(input: string) {
@@ -181,7 +191,7 @@ export function guidedEvidence(input: string) {
     const budget = maximum - size(serverText(skeleton, true));
     if (budget >= entries.length * bytes(ellipsis)) {
       const texts = distribute(
-        entries.map((row) => row.text.join('\n')),
+        entries.map((row) => row.text),
         budget,
       );
       return serverText(entries.map((row, i) => row.header + (texts[i] ?? '')).join('\n'), true);

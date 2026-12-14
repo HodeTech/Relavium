@@ -217,6 +217,29 @@ describe('bounded search evidence', () => {
       expect(size(result)).toBeLessThanOrEqual(8192);
     },
   );
+  it.each(['Text:' + ' '.repeat(1700), 'Highlights:\n' + ' '.repeat(1700), 'Highlights:\n- '])(
+    'reserves room for the actual passages after leading whitespace or a bullet (%#)',
+    (prefix) => {
+      const text = Array.from(
+        { length: 5 },
+        (_, i) =>
+          'Title: Guide\nURL: https://docs.example/' +
+          i +
+          '\n' +
+          prefix +
+          '公開情報の検索'.repeat(2500),
+      ).join('\n');
+      const result = guidedEvidence(text);
+      expect(result?.kind).toBe('Unverified server text');
+      expect(result?.truncated).toBe(true);
+      expect(size(result)).toBeLessThanOrEqual(8192);
+      for (let i = 0; i < 5; i++) {
+        const block = result?.text.split('Title: Guide')[i + 1];
+        expect(block).toContain('https://docs.example/' + i);
+        expect(block).toContain('公開情報の検索');
+      }
+    },
+  );
   it('preserves later destinations with published dates, authors and highlights', () => {
     const text = Array.from(
       { length: 5 },
@@ -382,6 +405,31 @@ describe('bounded search evidence', () => {
     expect(value?.text).toContain('公開情報');
     expect(size(value)).toBeLessThanOrEqual(8192);
     expect(guidedEvidence('https://docs.example/' + phrase)).toBeUndefined();
+  });
+  it.each(['[Guide](https://docs.example/a)\n- ', ' '.repeat(10000)])(
+    'keeps a long passage after a complete link or indentation on both routes (%#)',
+    (start) => {
+      const url = 'https://docs.example/source';
+      const phrase = '公開情報の検索'.repeat(2500);
+      const input = start + phrase;
+      const server = guidedEvidence('Title: Guide\nURL: ' + url + '\nHighlights:\n' + input);
+      const keyed = keyedEvidence({ results: [{ url, highlights: [input] }] }, 1, id);
+      if (keyed.state !== 'results') throw new Error('missing hit');
+      for (const excerpt of [server?.text, keyed.evidence.results[0]?.snippet]) {
+        expect(excerpt).toContain('公開情報の検索');
+        if (start.trim()) expect(excerpt).toContain(start.trim());
+      }
+      expect(size(server)).toBeLessThanOrEqual(8192);
+      expect(size(keyed.evidence)).toBeLessThanOrEqual(8192);
+    },
+  );
+  it('omits a partial link even when its path contains ideographs', () => {
+    const url = 'https://docs.example/source';
+    const input = 'See https://docs.example/' + '公開情報の検索'.repeat(2500);
+    expect(guidedEvidence(input)?.text).toBe('See …');
+    const keyed = keyedEvidence({ results: [{ url, highlights: [input] }] }, 1, id);
+    if (keyed.state !== 'results') throw new Error('missing hit');
+    expect(keyed.evidence.results[0]?.snippet).toBe('See …');
   });
   it('keeps whole destinations ahead of excerpts in provider order', () => {
     const results = Array.from({ length: 10 }, (_, i) => ({
