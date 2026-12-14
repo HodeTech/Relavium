@@ -130,7 +130,7 @@ the exact inspected request, including its destination and data.
 | Registered network MCP, including an existing guided attachment | Once | Once | Hidden | Run without a card for the exact subset approved for Auto during setup |
 | Existing stdio, authored MCP and ambient OS grants | Preserve current policy | Preserve current policy | Preserve current restrictions | Run granted tools without a card. Preserve independent setup and spawn consent |
 
-- Interactive Auto requires version 5. A local check can require a
+- Interactive Auto requires version 6. A local check can require a
   private card for a specific request. Unavailable tools and stale
   calls stay blocked. A reviewer or project file grants no authority.
 - Keep separate Auto approval for registered network tools. Show model
@@ -145,11 +145,13 @@ the exact inspected request, including its destination and data.
 ### Activation sequence
 
 The [standard build](mvp-7/qualification.md#try-the-standard-build)
-uses [Auto version 5](../../../packages/shared/src/auto-mode.ts). An older
-acceptance starts in Ask. The version covers routine built-in public
-research while preserving project choices, account selection and the
-separate network MCP grants. Raise the version again before any further
-expansion of unattended capability and update all entry points together.
+uses [Auto version 6](../../../packages/shared/src/auto-mode.ts). An older
+acceptance starts in Ask. [Web limits](../../reference/cli/settings.md#web-limits)
+are opt-in. This includes personal Exa accounts selected before
+[ADR-0226](../../decisions/0226-make-web-turn-limits-optional.md).
+Preserve project choices, account selection and separate network MCP
+grants. Raise the version again before any further expansion of unattended
+capability and update all entry points together.
 
 [Production qualification](mvp-7/results.md#activation-and-handover)
 remains separate for G30, search, page reads and each network MCP

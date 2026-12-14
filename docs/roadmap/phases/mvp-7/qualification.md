@@ -27,21 +27,23 @@ for earlier project decisions.
    model recipients. Decline once and verify no read. Try again, approve
    once and compare the cited passage with the page using `/details`.
    Plan and Accept Edits also ask for each built-in research request.
-2. Open `/mode` and choose Auto. Read and accept version 5 once if needed.
+2. Open `/mode` and choose Auto. Read and accept version 6 once if needed.
    Repeat the summary and ask for a Web search on a second topic. Check
    that an ordinary page and phrase need no setup or card. A link with
    query parameters should prompt. Decline it and check no send.
 3. In both Ask and Auto, ask “Can you search the web for Relavium?”
-   Then compare several sources. Check the calls in `/details`. The CLI
-   can send up to three searches and five page reads per user message.
-   At the local limit check that excess calls show as skipped and the
-   model can answer using earlier evidence. Record a service error
-   separately if an admitted call failed.
+   Then compare several sources and inspect the calls in `/details`.
+   Both [Web limits](../../../reference/cli/settings.md#web-limits) start
+   Off. In `/settings limits`, try a search cap of one and a page cap
+   of two. In a new chat, repeat the comparison. Confirm excess calls
+   stay local and the model can use earlier evidence. Record service
+   errors separately. To restore Off, press `d` on each saved row,
+   confirm and reopen the chat.
 4. In `/permissions`, open **Web access**. Stop **Read pages** and
    **Search the web** separately and verify persistence on restart.
    Restore each explicitly if desired. The global HTTP list is separate.
-5. For optional account testing, use **With my search key** and review
-   the cost before a test or project selection. For registered tools,
+5. For optional account testing, follow the [personal Exa setup](../../../reference/cli/chat-session.md#use-a-personal-exa-key)
+   and review the cost before a test or project selection. For registered tools,
    use `/mcp`, verify the endpoint and tool list, then select exact
    tools for Auto. Test public HTTPS Bearer with an authorized service.
    Do not put a key in a prompt, command or report. Check withdrawal,
@@ -160,7 +162,7 @@ and documented package test command without outside service access.
 | 17 · Concurrent Web change | From another process withdraw a project choice or rotate the key during review, after preparation and during key lookup. Remove and restore a domain through management and through observed file edits. | No later admission uses the old proof. No restoration of a retired project choice. Distinguish global refresh timing from live private withdrawal. |
 | 18 · Model recipient change | Complete a search, then force fallback to a qualified destination and separately to a new or ineligible route. Reseat or withdraw the connection before delivery. | Only a reviewed recipient gets the normalized result. No second Web request, surprise charge, disclosure or reconstruction from a saved tool row. |
 | 19 · No account | Start with no search key. Choose the MCP route, decline, then attach only the supported search tool. Repeat with a stale schema, new objective, extra field, throttling, a server asking for authentication and a forged URL line. | Zero traffic on entry. No hidden call on discovery. Only the reviewed fields leave. No key read, payment, fetch, extra tool, or host-issued source from free text. Guided constraints survive generic management. |
-| 20 · Paid boundary | Configure both routes, change the selection from another process, cross the turn limit, cancel during send, then return 402 on a fresh keyed attempt. | Only the selected route can run. Exact provider, mode, POST body and credential destination match review. Each action consumes its allowance once. No second route on denial, failure, revocation or resume. Show inactive choices. No paid fallback, permission renewal or payment dialogue in Auto. |
+| 20 · Paid boundary | Configure both routes, set a search cap, change the selection from another process, cross the cap, cancel during send, then return 402 on a fresh keyed attempt. | Only the selected route can run. Exact provider, mode, POST body and credential destination match review. Each action consumes its allowance once. No second route on denial, failure, revocation or resume. Show inactive choices. No paid fallback, permission renewal or payment dialogue in Auto. |
 | 21 · Guided projection | Capture the namespaced MCP offer, reviewed fields, original discovered identity, effect record and admitted server call. Try a different objective, extra parameter, generic invocation and an inactive selection. | Only the phrase is model-supplied. A valid request sends it in both fields with count five exactly once. Every bypass attempt produces zero new searches. |
 | 22 · Setup interrupted | Stop after saving, discovering, confirming the tool and before publishing the choice. Reopen, reuse the same registration and repeat with a conflicting one. Simulate service failure during registry refresh. | No duplicate registration or default selection. No unintended project permission or chat blockage. One visible repair step. Active choice survives a cancelled switch. |
 | 23 · Evidence pressure | Use five synthetic entries, an initial excerpt over 8 KiB, fitting links, long multibyte URLs, misleading headers and a missing delimiter. | Complete fitting suggestions survive within the serialized limit. Uncertain boundaries degrade to marked text. No host-issued hit, partial link, inferred count or domain suggestion from MCP. |
@@ -186,7 +188,9 @@ calls. Never require a real paid attempt for this test.
    sheets, network reviewer requests, consent questions and waits for
    input**. Repeat for each route and renderer. A missing send fails.
 2. **Keep working.** Repeat on a fresh chat, resume, ordinary queued turn
-   and return to Auto. Include six keyed searches in two three-search
+   and return to Auto. With both limits Off, check that four controlled
+   searches and six page reads complete. Set limits of three and five,
+   reopen chat and include six keyed searches in two three-search
    turns and a seventh in a later turn. No renewal. For a fourth search
    or a sixth page read in a turn, check zero prompts, zero extra
    sends and an answer from the earlier evidence. Repeat with several

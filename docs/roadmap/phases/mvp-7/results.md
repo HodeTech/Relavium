@@ -19,7 +19,7 @@ remaining production evidence, independent of development availability.
 |---|---|---|
 | Operator HTTP policy and editor | [13a](implementation-log.md#g30-row-13a), [13b](implementation-log.md#standalone-chat-and-the-private-review-13b), [13c](implementation-log.md#home-and-global-permissions-13c) | G30 implemented with controlled dispatch. The global list alone grants no tool. Production authored HTTP still needs a qualified host. |
 | Guided Exa MCP | Installed SDK, synthetic listing, exact namespaced identity, one phrase, bounded server text, refusal and withdrawal | Controlled only. A separate live listing passed local mapping. Integrated schema, retention, ranking, rights and availability checks remain open. [No backup pair qualified](../../../analysis/account-free-search-2026-12-14.md). |
-| Personal Exa key | Separate account generation, masked management, durable account test, tier 3 chat calls and per-turn cap | Controlled only. No paid trial or native unattended credential qualification. No automatic fallback. |
+| Personal Exa key | Separate account generation, masked management, durable account test, tier 3 chat calls and optional per-turn cap | Controlled only. No paid trial or native unattended credential qualification. No automatic fallback. |
 | Built-in GET | Public pages on demand, selected project origins, live retirement, static extraction and source details | Controlled tests and a maintainer report of a completed page read in Ask. Installed dependency, platform and quality checks remain open for production. |
 | Built-in network MCP | Registration, selection, independent Auto subset, SDK admission, cancellation and revocation | MVP-A21 network implementation is controlled. Return V6 and V7 to [MVP-9](../mvp-9.md#acceptance-and-evidence) with real transport, installed cross-process and platform qualification open. Existing local stdio remains independent. |
 
@@ -29,9 +29,22 @@ resolves the D90 policy review. D49 grants no command exemption.
 and [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md)
 govern the account and page profiles as amended by
 [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md).
-Auto version 5 covers routine public research on the interactive
+Auto version 6 covers routine public research on the interactive
 development build. An earlier acceptance cannot enable it. Production
 catalog trust, publication and MVP-10 remain separate decisions.
+
+## Optional Web limits
+
+[ADR-0226](../../../decisions/0226-make-web-turn-limits-optional.md)
+replaces the original fixed limits. The [controlled journeys](../../../../apps/cli/src/chat/web-journey.test.tsx)
+sent four searches and six page reads in one turn on each of the
+three routes with no saved limits. A mixed batch with caps of one
+and two sent exactly one search and two page reads, skipped the
+other two calls and finished the answer. Two waiting messages shared
+the same follow-up allowance. On resume a changed cap of one admitted
+the seventh paid search and skipped the eighth. These results used
+synthetic accounts. See [Settings](../../../reference/cli/settings.md#web-limits)
+and [personal Exa setup](../../../reference/cli/chat-session.md#use-a-personal-exa-key).
 
 ## Standard build validation
 
@@ -43,9 +56,10 @@ whether the extra call was in the same model response.
 
 [ADR-0225](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
 keeps the answer possible in both cases. In the [controlled chat tests](../../../../apps/cli/src/chat/web-journey.test.tsx),
-five calls in one model response sent three searches, asked three times
-in Ask and zero times in Auto, and sent the admitted evidence to the
-model. The two excess calls stayed local. Each received a fixed error
+we set the search cap to three. The model requested five searches
+in one response. Three went out, with three prompts in Ask and none
+in Auto. The model received all three results. The two excess calls
+stayed local. Each received a fixed error
 and empty arguments in the next model request. The scripted answer
 completed. An extra search or page read in a later response also left
 the answer available. A stopped service or revoked route retained
@@ -302,6 +316,10 @@ interactive service states separately.
 
 ### Downgrade
 
+These observations predate optional Web limits. For an installation
+with saved limits, follow the [current downgrade steps](../../../reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences)
+for the target version.
+
 In a disposable home the built candidate listed sessions offline
 with `[chat_http]`. The baseline rejected that file with exit 2 and
 `config_error`. Back up the settings and remove the table. Both
@@ -454,7 +472,10 @@ For the limit correction review 6595c4919..development with ADR-0225.
 Check batched and later overages, call pairing, recipient changes,
 service failures, withdrawal, live labels and the correction budget.
 Check public reads, anonymous discovery only after admission, previously
-restricted choices, the real account boundary and the Auto v5 disclosure.
+restricted choices and the real account boundary.
+For optional Web limits review 3488883b9..development with ADR-0226.
+Check Auto v6, earlier paid accounts, queue grouping, new and resumed
+chats, limit removal, operator-only storage and both settings readouts.
 Compare the model offer, once-only cards and paid versus free labels.
 Keep the intervening website work separate from network qualification.
 Trace one request through shared, core, db, mcp and apps/cli from

@@ -3,7 +3,7 @@
 - **Period**: 2026-12-13 to 2026-12-15
 - **Evidence**: [Integrated results, profile status and remaining qualification](results.md)
 - **Scope**: [Phase plan](../mvp-7.md) and [qualification protocol](qualification.md)
-- **Decisions**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), [ADR-0218](../../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md), [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md), [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md) and [ADR-0225](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
+- **Decisions**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), [ADR-0218](../../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md), [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md), [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md), [ADR-0225](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md) and [ADR-0226](../../../decisions/0226-make-web-turn-limits-optional.md)
 
 ## Independent search assessment · 2026-12-14
 
@@ -3240,3 +3240,41 @@ both render modes, the mode controls, Home startup and the scripted
 chat journeys. Use the [standard build check](qualification.md#try-the-standard-build)
 for live follow-up. The [production gates](results.md#what-remains-to-qualify)
 remain open.
+
+## Optional Web limits
+
+**2026-12-15.** [ADR-0226](../../../decisions/0226-make-web-turn-limits-optional.md)
+at `a62820bd3` follows the maintainer's request after the limit fix.
+A separate review checked the decision against paid search, Auto
+acceptance and operator preferences. Before implementation, the
+new tests failed on both the Off default and a one-search cap.
+
+- `11f7e3bfe` added independent operator [Web limits](../../../reference/cli/settings.md#web-limits)
+  and Auto version 6. Existing account and project choices survive.
+  An earlier Auto acceptance cannot authorize unattended research
+  with the new defaults.
+- Three reviewers checked runtime behavior, product experience and
+  policy. `1ba84373b` clarified when saved changes take effect, updated
+  the [downgrade procedure](../../../reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences)
+  and covered two messages sent together, a lower search cap on
+  resume and the credit warning when restoring preferences.
+- Three new reviewers examined the combined changes. The separate
+  review of consent, billing, privacy and storage found no blocking
+  issue. `a44f67d4e` clarified when Search setup and tool refresh
+  are available and how to verify [personal Exa selection](../../../reference/cli/chat-session.md#use-a-personal-exa-key).
+
+The [controlled results](results.md#optional-web-limits) cover all three
+routes. The CLI selection passed 1,637 tests across 60 files with one
+skip. Four Home files passed 137 tests. Shared passed 2,001 tests with
+one skip. Workspace lint and type checking passed 20 tasks. The regular
+build passed seven. Bundle closure, both compiled smoke checks, tracked
+source formatting, isolation, import fences and engine dependencies
+passed. One acceptance-tools run observed a change of Git HEAD and
+index during the coordinator check. All 1,219 tests passed on a stable
+checkout at `11f7e3bfe` and again at `1ba84373b`.
+
+In isolated 80×24 and 110×30 terminals the compiled Home opened both
+rows at Off. Cancelling wrote neither setting. A separate run confirmed
+the file reformat prompt, saved two searches and seven page reads,
+then removed the two settings independently. No live paid account,
+provider traffic or production qualification was part of this change.

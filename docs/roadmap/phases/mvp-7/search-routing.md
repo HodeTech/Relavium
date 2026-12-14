@@ -6,6 +6,8 @@
 > reads and account-free search are available on demand. Earlier project
 > restrictions and registered connections retain their scope. See the
 > [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
+> The fixed allowance in this historical proposal has since become
+> [optional](../../../reference/cli/settings.md#web-limits).
 
 > Design review · 2026-12-13 · No activation · [Phase plan](../mvp-7.md)
 

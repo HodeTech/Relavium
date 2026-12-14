@@ -26,6 +26,9 @@ implemented network profiles for maintainer testing. Use the
 [normal build](phases/mvp-7/qualification.md#try-the-standard-build).
 [ADR-0225](../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
 keeps the evidence available for the answer at a local Web limit.
+[ADR-0226](../decisions/0226-make-web-turn-limits-optional.md)
+makes both limits optional in [Settings](../reference/cli/settings.md#web-limits).
+Review Auto version 6 before unattended use of existing search accounts.
 The [results](phases/mvp-7/results.md) and
 [implementation log](phases/mvp-7/implementation-log.md) separate
 controlled tests from outstanding platform, service and release checks.
