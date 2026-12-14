@@ -99,7 +99,6 @@ export function readGuidedSetup(
   const choice = readChoice();
   const capable = !!(
     access?.profiles.publicWeb &&
-    !access.keyedOnly &&
     access.profiles.guidedSchema &&
     access.profiles.enabled('http', false, false)
   );
@@ -116,7 +115,9 @@ export function readGuidedSetup(
       : route === 'exa-mcp'
         ? 'Exa MCP · limited free access'
         : anonymous
-          ? 'Exa MCP · On demand'
+          ? access?.keyedOnly
+            ? 'Exa MCP · Built-in chat only'
+            : 'Exa MCP · On demand'
           : choice?.state === 'off' || stored === 'disabled'
             ? 'Off'
             : 'Needs review';

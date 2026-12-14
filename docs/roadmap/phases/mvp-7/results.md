@@ -1,6 +1,6 @@
 # MVP-7 integrated results
 
-**2026-12-14 · development · controlled implementation.** The
+**2026-12-15 · development · standard build validation.** The
 [phase plan](../mvp-7.md), [qualification protocol](qualification.md)
 and [implementation history](implementation-log.md) separate the decision,
 the code and the evidence. The comparison starts at the pre-Web integration
@@ -27,10 +27,11 @@ remaining production evidence, independent of development availability.
 resolves the D90 policy review. D49 grants no command exemption.
 [ADR-0218](../../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md)
 and [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md)
-govern the account and page profiles. Version 4 of Auto acceptance
-cannot enable a closed profile. Keep setup traffic, model offers and
-native sends closed for unqualified capabilities. D59, production catalog
-trust, publication and MVP-10 remain independent decisions.
+govern the account and page profiles as amended by
+[ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md).
+Auto version 5 covers routine public research on the interactive
+development build. An earlier acceptance cannot enable it. Production
+catalog trust, publication and MVP-10 remain separate decisions.
 
 ## Combined Auto exercise
 
@@ -429,9 +430,10 @@ the phase plan, results and implementation log. Set aside the MVP-12
 planning portions of 915823aab. Keep its search assessment in scope.
 Check the Home import boundary, installed table, SDK receive limit,
 two-process tests and tools/web-qualification against the protocol.
-For the private macOS trial, review 9d12f5ccd..022bafe9b and the
-subsequent trial notes. Check the two bundle inventories, staging
-refusal, disposable project, model selection and rollback guidance.
+For the current activation review 8e9fcbbcb..development with ADR-0224.
+Check public reads, anonymous discovery only after admission, previously
+restricted choices, the real account boundary and the Auto v5 disclosure.
+Compare the model offer, once-only cards and paid versus free labels.
 Keep the intervening website work separate from network qualification.
 Trace one request through shared, core, db, mcp and apps/cli from
 setup to disclosure, send, evidence, withdrawal and resume. Check

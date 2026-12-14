@@ -736,6 +736,8 @@ computed, **never from model text** (S9); when several apply the **first row of 
 | `auto_command_unknown` | `auto asks about commands it was not told to trust` | C2 in `auto`, last (where confinement is unavailable the row above shows instead) |
 | `mode_accept_edits` | `accept-edits applies file edits only` | a non-`fs_write` action in `accept-edits` |
 | `mode_ask` | `ask mode asks before every action` | `ask` |
+| `plan_web` | `plan asks before each Web request` | Built-in interactive research in Plan |
+| `auto_web` | `auto flagged this Web request for review` | Built-in research requiring one-time review in Auto |
 
 The set is bounded by the card's row budget (a sheet is at most 12 rows at 80×24 and the command card's argument rows give way first); with the `Kind:` row a C1 card is ten rows for a three-element command.
 The ordinary C1 card on a platform without confinement says `first verify command this session`. A verified pre-launch workspace refusal can use the separate once-only offer.
@@ -982,12 +984,15 @@ states it). The protection that does not depend on a model is to leave the revie
 Auto can disclose data or change remote state through granted MCP and OS
 tools without a card. The existing registration, spawn and attachment
 controls still apply. [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
-records the D90 review for MVP-7. New Web and network MCP profiles
-stay closed pending qualification. Interactive Auto requires current
-risk acceptance and project Web permission for the exact route or page
-origin. Network MCP also requires separate unattended approval for the
-selected tools, including account-free search. Authored HTTP stays out
-of Auto. One-shot acceptance cannot grant these additions.
+records the D90 review for MVP-7. [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables [interactive Web actions](#interactive-network-actions) in the
+standard development build with Auto acceptance version 5. Routine
+built-in public reads and anonymous searches can send data without a
+card. The host asks about flagged requests. Project restrictions and
+Off choices persist. A selected paid account can spend credits.
+Registered tools, including an earlier guided search attachment, still
+require a separate Auto grant. Authored HTTP remains unavailable in
+Auto. One-shot acceptance cannot grant interactive Web access.
 
 ### What `auto` can still get wrong
 

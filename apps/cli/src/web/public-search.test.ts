@@ -32,6 +32,28 @@ it.each([
   },
 );
 
+it('keeps a known service status when teardown crosses the request deadline', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(servers, 'connectAgentMcp').mockImplementation((_refs, options) =>
+    Promise.resolve({
+      capability: { call: () => Promise.reject(new Error('unexpected invocation')) },
+      toolDefs: [],
+      skipped: [],
+      toolIdsByServer: new Map(),
+      childPids: [],
+      readDiscovery: () => {
+        vi.advanceTimersByTime(14900);
+        options.networkAdmission?.captureGuidedReply?.()?.onStatus(429, false);
+        throw new Error('rate limited');
+      },
+      close: () => {
+        vi.advanceTimersByTime(200);
+        return Promise.resolve();
+      },
+    }),
+  );
+  await expect(search()).resolves.toEqual({ failure: 'Rate limited' });
+});
 it('bounds discovery by the same deadline as the call', async () => {
   vi.useFakeTimers();
   vi.spyOn(servers, 'connectAgentMcp').mockImplementation(

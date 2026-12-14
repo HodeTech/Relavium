@@ -226,6 +226,10 @@ function basicWhy(
 ): ApprovalWhy {
   if (deps.isProtectedTarget?.(request) === true) return 'protected_path';
   if (live?.preview.kind === 'saved-result') return 'saved_result';
+  if (live?.privateReview && reviewedWeb(request.toolId)) {
+    if (trace.mode === 'plan') return 'plan_web';
+    if (trace.mode === 'auto' && needsWebReview(live.privateReview)) return 'auto_web';
+  }
   return modeWhy(trace.mode);
 }
 

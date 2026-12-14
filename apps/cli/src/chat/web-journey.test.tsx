@@ -704,7 +704,14 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
           textTurn(answer),
         ],
         'fresh',
-        (request, cacheable, _signal, live) => {
+        (request, cacheable, _signal, live, _facts, card) => {
+          expect(card?.why).toBe(
+            mode === 'plan'
+              ? 'plan_web'
+              : mode === 'accept-edits'
+                ? 'mode_accept_edits'
+                : 'mode_ask',
+          );
           expect(cacheable).toBe(false);
           expect(live?.privateReview).toBeDefined();
           expect(f.mcp.methods).toEqual([]);
@@ -738,7 +745,8 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
       true,
       [call('private', tool, args), textTurn(answer)],
       'fresh',
-      (_request, cacheable, _signal, live) => {
+      (_request, cacheable, _signal, live, _facts, card) => {
+        expect(card?.why).toBe('auto_web');
         expect(cacheable).toBe(false);
         cards.push(live?.privateReview);
         return Promise.resolve({ outcome: 'reject' } as const);

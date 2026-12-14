@@ -53,6 +53,9 @@ export async function sendPublicSearch(
     current();
     if (ctx.signal?.aborted || deadline.signal.aborted) throw new Error('Search cancelled.');
   };
+  const failed = () => ({
+    failure: ctx.signal?.aborted ? 'Cancelled' : timedOut ? 'Timed out' : failure,
+  });
   try {
     check();
     const live = await connectAgentMcp([{ ref: name }], {
@@ -114,7 +117,12 @@ export async function sendPublicSearch(
       );
       checkLive();
       return { evidence: readGuidedReply(reply, deadline.signal) };
+    } catch {
+      // Capture the primary result before asynchronous cleanup can change
+      // the caller signal or cross the deadline.
+      return failed();
     } finally {
+      clearTimeout(timer);
       try {
         await live.close(onCloseError);
       } catch (cause) {
@@ -122,9 +130,7 @@ export async function sendPublicSearch(
       }
     }
   } catch {
-    return {
-      failure: ctx.signal?.aborted ? 'Cancelled' : timedOut ? 'Timed out' : failure,
-    };
+    return failed();
   } finally {
     clearTimeout(timer);
     ctx.signal?.removeEventListener('abort', cancel);

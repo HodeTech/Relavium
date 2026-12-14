@@ -20,6 +20,8 @@ export const APPROVAL_WHY = {
   kind_paused_by_edit: 'a file edit paused your verify grant',
   mode_accept_edits: 'accept-edits applies file edits only',
   mode_ask: 'ask mode asks before every action',
+  plan_web: 'plan asks before each Web request',
+  auto_web: 'auto flagged this Web request for review',
 } as const;
 
 export type ApprovalWhy = keyof typeof APPROVAL_WHY;

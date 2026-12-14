@@ -246,6 +246,24 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     await until('Project');
     return { ...rig, models, key, enter, escape, choose, step, screen, until, confirm };
   };
+  it('preserves the project choice and withdrawal in keyed-only chats', () => {
+    const readProject = () =>
+      readGuidedSetup(
+        context,
+        { assertAdmitting: accept },
+        { ...policy, keyedOnly: true, profiles: { ...policy.profiles, publicWeb: true } },
+      );
+    for (const fresh of [true, false]) {
+      if (!fresh)
+        prepareSearchChoice(context, projectSearch(context).version, 'exa-public').publish(accept);
+      const state = readProject();
+      expect(state.previous).toContain('Built-in chat only');
+      expect(state.publicSearch).toBeUndefined();
+      state.offReview?.publish();
+      expect(projectSearch(context).value?.route).toBe('disabled');
+    }
+    expect(connect).not.toHaveBeenCalled();
+  });
   it('distinguishes the enabled preference from missing model support', async () => {
     const ui = await open('home-chat', true, undefined, true, undefined, false, true);
     try {

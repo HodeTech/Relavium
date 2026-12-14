@@ -229,7 +229,7 @@ export function createOperatorSettingsPort(
             pages: () => {
               assertAdmitting();
               const { loaded, http } = runtime.refreshHttp(cwd);
-              checkPageRefresh(http);
+              if (!mcpAccess?.profiles.publicWeb) checkPageRefresh(http);
               return pageSettings(
                 { home: runtime.homeDir, cwd },
                 http,

@@ -204,10 +204,18 @@ function observePages(home: string, enabled: boolean) {
   };
 }
 
-function readProject(ctx: Project) {
+function readProject(ctx: Project, pending = false) {
   const subject = project(ctx);
   const permission = readPermission(ctx.home, subject);
-  const { hosts, version } = index(ctx.home);
+  // A pending global retirement blocks list operations. It cannot
+  // prevent a separately verified project from turning public reads off.
+  const {
+    hosts,
+    version,
+  }: Pick<ReturnType<typeof index>, 'hosts' | 'version'> = pending
+    ? { hosts: {}, version: '' }
+    : index(ctx.home);
+  if (pending && Array.isArray(permission.value)) return permissionConflict();
   const choices = (Array.isArray(permission.value) ? permission.value : []).filter(
     (item) => hosts[item.host] === item.generation,
   );
@@ -308,7 +316,8 @@ export function pageSettings(
   const { home } = ctx;
   const scope = verifiedProjectScope(ctx.cwd, home);
   if (!scope) return permissionConflict();
-  const { hosts, choices, subject, permission, version } = readProject(ctx);
+  const pending = http.pages?.pending() === true;
+  const { hosts, choices, subject, permission, version } = readProject(ctx, pending);
   const { recipients, profileAvailable, eligible, available, chat, refreshTools } =
     pageEligibility(access);
   const mode = pageScope(permission);
@@ -329,7 +338,7 @@ export function pageSettings(
               assertOpen();
               if (
                 project(ctx).subject !== subject.subject ||
-                (enable && (!eligible() || mode === 'review'))
+                (enable && (pending || !eligible() || mode === 'review'))
               )
                 return permissionConflict();
             };
@@ -405,6 +414,7 @@ export function pageSettings(
       const host = key(name);
       const generation = hosts[host];
       if (
+        pending ||
         !generation ||
         !saved.includes(name) ||
         normalizeChatHttpDomain(name) !== name ||

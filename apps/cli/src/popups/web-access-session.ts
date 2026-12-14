@@ -185,14 +185,17 @@ export function openWebAccess(
         {
           kind: 'list',
           lead:
-            source +
-            (port.publicWeb
-              ? ' · Domains for authored HTTP · '
-              : showPages
-                ? ' · Page access per project · '
-                : ' · Authored HTTP domains · ') +
-            listHint +
-            (restart ? ' · ' + IGNORED_DOMAINS : ''),
+            (port.publicWeb && showPages
+              ? source +
+                ' · ' +
+                keyHint([
+                  ...(port.search ? [{ keys: 's', verb: 'search' }] : []),
+                  { keys: 'p', verb: 'pages' },
+                  { keys: 'r', verb: 'refresh' },
+                ])
+              : source +
+                (showPages ? ' · Page access per project · ' : ' · Authored HTTP domains · ') +
+                listHint) + (restart ? ' · ' + IGNORED_DOMAINS : ''),
           initialRow: focus === 'link' && showPages ? 'pages' : (focus ?? saved[0]),
           rows: [
             ...(port.search
@@ -243,6 +246,12 @@ export function openWebAccess(
       );
     } catch (error) {
       const suspended = port.suspended();
+      showPages = !!(
+        port.publicWeb &&
+        pages &&
+        error instanceof ConfigError &&
+        error.filePath === ''
+      );
       const detail =
         error instanceof ConfigError && error.filePath === ''
           ? error.message
@@ -254,10 +263,11 @@ export function openWebAccess(
         report([
           suspended ? 'Web access suspended.' : 'Could not refresh Web access.',
           detail,
+          ...(showPages ? [keyHint([{ keys: 'p', verb: 'page controls' }])] : []),
           ...(!suspended && restart ? [IGNORED_DOMAINS] : []),
           listHint,
         ]),
-        [refresh, ...searchAction],
+        [refresh, ...searchAction, ...(showPages ? [{ key: 'p', verb: 'pages' }] : [])],
         false,
       );
       context.goToStep(LIST);

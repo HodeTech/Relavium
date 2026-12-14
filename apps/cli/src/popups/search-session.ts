@@ -134,7 +134,7 @@ function routes(
       {
         id: 'key',
         label: 'With my search key',
-        detail: 'Exa API · Uses credits',
+        detail: state.keyed?.tag === 'Uses credits' ? 'Exa API' : 'Exa API · Uses credits',
         tag: state.keyed?.tag ?? (state.route === 'exa-api' ? 'Saved · inactive' : 'Unavailable'),
       },
       { id: 'link', label: 'Read a known URL', detail: 'Page access' },

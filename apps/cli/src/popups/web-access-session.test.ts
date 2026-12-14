@@ -126,13 +126,14 @@ describe('Web access in /permissions', () => {
     const sources = liveSources();
     sources.begin();
     const initial = loadChatConfig({ home, cwd });
+    let fault = '';
+    const launch = await pageLaunch(initial, true);
     const runtime = createStartingModeRuntime(
       initial,
       true,
       undefined,
-      await pageLaunch(initial, true),
+      launch && { ...launch, pending: () => fault === 'pending' || launch.pending() },
     );
-    let fault = '';
     const current = () => {
       if (fault === 'profile') throw new Error('Unavailable');
       return fault !== 'offline';
@@ -211,6 +212,23 @@ describe('Web access in /permissions', () => {
     };
   };
   describe.skipIf(process.platform === 'win32')('project page selection', () => {
+    it('keeps project withdrawal available during pending domain retirement', async () => {
+      const ui = await controlled('home-chat', 'public');
+      try {
+        ui.withdraw('pending');
+        ui.key('', ESC);
+        expect(ui.step()).toBe(0);
+        expect(ui.content()?.kind).toBe('report');
+        ui.key('p');
+        expect(ui.step()).toBe(4);
+        ui.choose('public-pages');
+        ui.confirm();
+        expect(ui.pages().publicPages?.mode).toBe('disabled');
+        expect(() => ui.pages().publicPages?.change(true)).toThrow();
+      } finally {
+        ui.host.dispose();
+      }
+    });
     it('stops public pages durably and can enable again without editing domains', async () => {
       const ui = await controlled('home-chat', 'public');
       try {
