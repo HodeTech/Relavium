@@ -19,7 +19,7 @@ merged the MVP-9 provider, model, catalog and local MCP implementation into
 `main` as `7d0c44f0e`. The [merge checkpoint](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 records the final checks and what remains disabled.
 
-**[MVP-7](phases/mvp-7.md#delivery-order) on `development` · standard build validation.**
+**[MVP-7](phases/mvp-7.md#delivery-order) implementation complete on `development` · qualification open.**
 [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md)
 enables interactive built-in Web research at request time and the
 implemented network profiles for maintainer testing. Use the
@@ -29,9 +29,11 @@ keeps the evidence available for the answer at a local Web limit.
 [ADR-0226](../decisions/0226-make-web-turn-limits-optional.md)
 makes both limits optional in [Settings](../reference/cli/settings.md#web-limits).
 Review Auto version 6 before unattended use of existing search accounts.
-The [results](phases/mvp-7/results.md) and
-[implementation log](phases/mvp-7/implementation-log.md) separate
-controlled tests from outstanding platform, service and release checks.
+The [live adapter checks](phases/mvp-7/results.md#live-adapter-checks)
+found fewer expected destinations than required in both languages.
+The [implementation log](phases/mvp-7/implementation-log.md) and
+[remaining checks](phases/mvp-7/results.md#what-remains-to-qualify)
+track the fixes and outstanding production evidence.
 In parallel, continue the [MVP-9 qualification work](phases/mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect).
 **Planned for M3.5 · [MVP-12](phases/mvp-12.md).** After Web and the MVP-9 handover,
 make the CLI easier to read, inspect and recover. [Baseline collection](phases/mvp-12/verification.md)
@@ -666,7 +668,7 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    `/export` hint, 2.6.D's `{{ctx.*}}` and `agent run --input`, and starter content (MVP-A19). The generated
    workflow is offered for an operator-confirmed run. See the [MVP and orchestration boundary](phases/phase-2.6-conversational-authoring.md#chat-orchestration-and-the-cli-mvp-boundary)
    for chat delegation, task-specific models and model-initiated background runs.
-7. **MVP-7 — Web. Controlled paths implemented, qualification open.** The [delivery plan](phases/mvp-7.md) covers G30 (rows 13a–13c,
+7. **MVP-7 — Web. Implemented on `development`, qualification open.** The [delivery plan](phases/mvp-7.md) covers G30 (rows 13a–13c,
    with 13c recut while Step 12b is paused), 2.6.M search activation and page reading
    through `http_request`. [ADR-0215](../decisions/0215-offer-account-free-search-through-one-selected-route.md)
    selects account-free Exa MCP first and a separate, optional Exa API key.
@@ -674,7 +676,7 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    requires no approval cards for enabled search, page reads or MCP tools in Auto.
    The phase includes [MVP-A21 network MCP attachment and use](phases/mvp-7/network-mcp.md)
    for the built-in chat agent. See [profile status](phases/mvp-7/results.md#activation-and-handover)
-   before enabling any path.
+   before approving production use.
 8. **MVP-8 — The Home as hub.** *(**Complete on `main`: [PR #102](https://github.com/HodeTech/Relavium/pull/102), merged 2026-11-24 as `c17e9763`; the [merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-102-merge-checkpoint-2026-11-24) has the evidence.** Pre-flight 2026-11-22; [ADR-0139](../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) and [ADR-0140](../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) Accepted on 2026-11-22; five steps in the [plan](phases/phase-2.6-conversational-authoring.md#mvp-8-pre-flight-review-and-plan-2026-11-22).)* Phase 2.6 ADR row 6; 2.6.H's history data layer as far as G needs it (one additive migration, pins, the durable tool trace); 2.6.K's
    shared resume core; 2.6.G's `/agents` and its detail, the actionable strip's content (within MVP-3's row budget) with an idle refresh,
    `/workflows` (defined, active, history, run detail, node detail) and the bound-agent view (`/agent`); Home `/help`; `logs --follow/--failed`; the `/import` and `models pricing` forms.

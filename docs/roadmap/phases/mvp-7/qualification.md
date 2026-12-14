@@ -6,7 +6,9 @@
 enables maintainer validation in the ordinary development build. The
 checks below govern publication. Keep evidence for the reviewed revision,
 platform and transport. Separate controlled services, live calls, real
-credential stores and terminal observations.
+credential stores and terminal observations. See the [live adapter checks](results.md#live-adapter-checks)
+for the observed shortfalls and [remaining work](results.md#what-remains-to-qualify)
+for the publication gates.
 
 ## Try the standard build
 
@@ -451,8 +453,8 @@ Publish no implementation or product pass from this plan.
   with a reproduction and recheck.
 - [ ] Publish integration, usability, source-quality, performance and rollback
   results with failures, skipped cases and platform limitations visible.
-  [Controlled results](results.md) cover part of this gate. Participant
-  and live quality results remain open.
+  [Local and live results](results.md) cover part of this gate. Retrieval
+  missed the proposed thresholds. Participant and answer trials remain open.
   Record keyed and account-free results separately. Only a reviewed,
   passing profile can be activated. A missing approval,
   unsupported transport or unverified service cannot be counted as passed.

@@ -1,12 +1,15 @@
 # MVP-7 — Web search, page reading and network MCP in chat
 
-> **2026-12-15 · Standard development build enabled.** [Try it](mvp-7/qualification.md#try-the-standard-build) · [Production evidence](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
+> **2026-12-15 · Implementation complete on `development`. Production qualification open.** [Try it](mvp-7/qualification.md#try-the-standard-build) · [Production evidence](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
 
 [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
 amends the earlier setup journeys. Built-in interactive chat offers public
 page reads and account-free search on demand. Existing withdrawals,
 restricted lists, selected accounts and registered tool choices retain
-their scope. This validation decision supplies no release evidence.
+their scope. The [live adapter checks](mvp-7/results.md#live-adapter-checks)
+found a display problem in the account-free route and a retrieval
+shortfall in the personal account route. See the [remaining gates](mvp-7/results.md#what-remains-to-qualify)
+before production use.
 
 A developer asks, “Does the current migration guide still recommend this option?”
 In Ask they see the **query** before it leaves. In every mode they can

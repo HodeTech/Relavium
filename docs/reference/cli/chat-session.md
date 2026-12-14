@@ -1,6 +1,6 @@
 # `relavium chat` — Agent Session REPL
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-15
 
 - **Status**: Reference — the whole chat family is live: the interactive REPL + `--agent`, `/exit`/`/cancel`, exit code 4, durable persistence (**2.M**); `chat-resume` (**2.N**); `chat-list` (**2.O**); `chat-export` + the in-REPL `/export` (**2.P**); `chat --json` + `agent run` (+ `--fixture`) (**2.Q**); the chat modes + fail-closed per-tool approval (**2.5.E**); and the mid-chat **`/models` reseat** + per-message `modelId` attribution + the `/effort` control (**2.5.G**) — this page is the reseat's behaviour home
 - **Surface**: CLI (`relavium chat`)
@@ -1164,9 +1164,10 @@ project searches. A service error never selects another route.
 
 ### Authored HTTP review
 
-**Development status, 2026-12-13.** The [G30 implementation](../../roadmap/phases/mvp-7/implementation-log.md)
-exercises the interactive path with an injected transport. The production
-transport remains unavailable pending integrated qualification.
+**Development status, 2026-12-15.** [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables the interactive authored transport for maintainer testing in the
+standard build. See [profile qualification](../../roadmap/phases/mvp-7/results.md#activation-and-handover)
+for production status.
 
 An authored `http_request` requires an explicit tool declaration, the
 [global ceiling](../contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences)

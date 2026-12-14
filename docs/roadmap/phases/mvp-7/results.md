@@ -1,6 +1,6 @@
 # MVP-7 integrated results
 
-**2026-12-15 · development · standard build validation.** The
+**2026-12-15 · implementation complete on `development` · production qualification open.** The
 [phase plan](../mvp-7.md), [qualification protocol](qualification.md)
 and [implementation history](implementation-log.md) separate the decision,
 the code and the evidence. The comparison starts at the pre-Web integration
@@ -18,9 +18,9 @@ remaining production evidence, independent of development availability.
 | Profile | Evidence available | Disposition |
 |---|---|---|
 | Operator HTTP policy and editor | [13a](implementation-log.md#g30-row-13a), [13b](implementation-log.md#standalone-chat-and-the-private-review-13b), [13c](implementation-log.md#home-and-global-permissions-13c) | G30 implemented with controlled dispatch. The global list alone grants no tool. Production authored HTTP still needs a qualified host. |
-| Guided Exa MCP | Installed SDK, synthetic listing, exact namespaced identity, one phrase, bounded server text, refusal and withdrawal | Controlled only. A separate live listing passed local mapping. Integrated schema, retention, ranking, rights and availability checks remain open. [No backup pair qualified](../../../analysis/account-free-search-2026-12-14.md). |
-| Personal Exa key | Separate account generation, masked management, durable account test, tier 3 chat calls and optional per-turn cap | Controlled only. No paid trial or native unattended credential qualification. No automatic fallback. |
-| Built-in GET | Public pages on demand, selected project origins, live retirement, static extraction and source details | Controlled tests and a maintainer report of a completed page read in Ask. Installed dependency, platform and quality checks remain open for production. |
+| Guided Exa MCP | Installed SDK, synthetic listing, exact namespaced identity, one phrase, bounded server text, refusal and withdrawal | [Live adapter check](#live-adapter-checks) returned usable text for 60 of 70 calls. Human scoring, retention, availability and service rights remain open. [No backup pair qualified](../../../analysis/account-free-search-2026-12-14.md). |
+| Personal Exa key | Separate account generation, masked management, durable account test, tier 3 chat calls and optional per-turn cap | [Live adapter check](#live-adapter-checks) returned five hits on each of 70 calls. Retrieval missed target. Independent billing and native unattended use remain open. No automatic fallback. |
+| Built-in GET | Public pages on demand, selected project origins, live retirement, static extraction and source details | Two [live adapter reads](#live-adapter-checks) and a maintainer report of a completed page read in Ask. Installed dependency, platform and quality checks remain open for production. |
 | Built-in network MCP | Registration, selection, independent Auto subset, SDK admission, cancellation and revocation | MVP-A21 network implementation is controlled. Return V6 and V7 to [MVP-9](../mvp-9.md#acceptance-and-evidence) with real transport, installed cross-process and platform qualification open. Existing local stdio remains independent. |
 
 [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
@@ -32,6 +32,85 @@ govern the account and page profiles as amended by
 Auto version 6 covers routine public research on the interactive
 development build. An earlier acceptance cannot enable it. Production
 catalog trust, publication and MVP-10 remain separate decisions.
+
+## Live adapter checks
+
+**2026-12-15 · macOS arm64 · Node 22.23.1 · `89de3172f`.** The
+[fixed cases](../../../../tools/web-qualification/README.md) had identifier
+`web-2026-12-14-02d50469d73c98e3ef8ec7b20138419e00faab904ff3dabe8f93fb7185403ffc`.
+See the [qualification criteria](qualification.md#search-quality-and-cost)
+for interpretation. **Retrieval is below target.**
+
+The harness invoked the two installed search adapters directly with
+the same public prompts. Each route received 30 English and 30 Turkish
+lookups plus ten controls. The first route alternated. Each case
+requested five suggestions once per route. The personal account came
+from the local OS credential store with the maintainer's permission.
+The keyed search type stayed at `auto`. No retry, route substitution
+or automatic page visit occurred. Counts below refer to admitted
+searches. MCP setup and discovery can use additional network requests.
+
+| Route | Admitted | Usable replies | Shortened replies | Total projected bytes | Median / p95 / max ms |
+|---|---:|---:|---:|---:|---:|
+| Exa API | 70 | 70 | 64 | 552,817 | 1,043 / 1,812 / 2,458 |
+| Exa MCP | 70 | 60 | 57 | 488,005 | 1,255 / 1,637 / 1,735 |
+
+Time spans adapter entry to return, including failures, setup and
+cleanup within the call. Bytes measure the serialized local observation
+including unusable outcomes. No wire size or model token count follows.
+At [Exa's published rate](https://exa.ai/pricing) of $7 per 1,000
+Auto calls with five results, 70 calls have a list value of $0.49.
+Actual credits and the account balance were not observed.
+
+For the API, compare the expected URLs with the projected destinations.
+Ignore fragments, trailing slashes and the .NET view selector for this
+diagnostic. A URL match still needs version and passage review.
+The last three columns count matches within the first five, out of ten
+for each category.
+
+| Language | First three / 30 | First five / 30 | API identifiers | Versions | Concepts |
+|---|---:|---:|---:|---:|---:|
+| English | 21 | 22 | 9 | 5 | 8 |
+| Turkish | 15 | 19 | 10 | 5 | 4 |
+
+Both languages missed the first-five minimum of 24. Turkish also
+missed the first-three minimum of 18. Prioritize release-specific
+sources and Turkish concepts in the next independent evaluation.
+Keep the original questions and thresholds fixed.
+
+- English misses were `api-4`, `version-6` through `version-10`,
+  `concept-6` and `concept-7`.
+- Turkish misses were `version-3`, `version-6`, `version-7`,
+  `version-9`, `version-10`, `concept-2` through `concept-4`
+  and `concept-6` through `concept-8`.
+
+The MCP response is one unverified observation. Only ten of the 60
+lookups retained five visible URL labels. A target appeared in a
+URL line for 17 English and 14 Turkish lookups. These labels provide
+no verified hit count or ranking. Ten responses yielded **No usable
+response**. They were English and Turkish `api-9` and `version-4`,
+English `version-10`, `concept-8` and `control-1`, and Turkish
+`concept-3`, `concept-5` and `control-4`. The outcome does not
+distinguish provider refusal from unusable content.
+
+This observation exposed a [layout change](search.md#preserve-useful-evidence-within-the-budget).
+An early long passage could consume the excerpt before later links.
+After the initial layout correction, four public format probes retained five
+labels each within 8,192 bytes. Another probe returned no usable response.
+The [subsequent whitespace and link checks](#final-review-corrections)
+used offline fixtures. The original measurements remain unchanged.
+
+Separately, direct page reads of `https://react.dev/` and
+`https://relavium.ai/` each made one request. They returned 7,477 and
+2,716 bytes of extracted text in 574 and 423 ms respectively, both
+without an excerpt marker. This checks the page adapter only.
+
+The exercise used no live model and produced no independently graded
+answers. It cannot score control abstention, passage quality, recipient
+changes or a person's understanding of the approval. No provider output,
+credentials or private inputs accompany this record. Confirm applicable
+[service terms](https://exa.ai/terms) and [team retention settings](https://exa.ai/docs/admin/security/zero-data-retention)
+for each deployment before production use.
 
 ## Optional Web limits
 
@@ -153,9 +232,10 @@ Each row records the evidence available and the limits of that evidence.
   negative cases. Retrieval rankings and generated claims are separate.
   The [independent set and forms](../../../../tools/web-qualification/README.md)
   now cover 30 Turkish and 30 English lookups and ten uncertain targets.
-  Before service trials, secure
-  profile rights, retention terms, spend limits and qualified model routes.
-  Run and score each service separately. No live score or cost is claimed.
+  The [live adapter exercise](#live-adapter-checks) leaves retrieval
+  below target. Complete the service rights, retention, independent
+  billing and model checks. Score each route separately after addressing
+  the observed misses. The corrected MCP excerpt needs a fresh evaluation.
 - Complete the six [answer tasks](qualification.md#answer-and-extraction-quality)
   with two independent reviewers and the [operator trials](qualification.md#human-trials)
   with at least five people. Include first use, inline and assistive
@@ -165,9 +245,10 @@ Each row records the evidence available and the limits of that evidence.
   builds. Verify the full [Auto interruption protocol](qualification.md#auto-interruption-test).
   The controlled four-call exercise covers its central task.
 - Complete the [performance matrix](qualification.md#performance-and-resource-proof),
-  including installed startup, source inspection at both sizes,
-  slow services and an Auto versus Ask comparison. The local panel
-  checks below cover first and repeated visits and server filtering.
+  including installed startup, real-terminal source inspection,
+  slow services and an Auto versus Ask comparison. Local checks cover
+  [source inspection](#source-inspection-and-chat-lifetime), first and
+  repeated panel visits and server filtering.
 
 ## Performance and recovery
 
@@ -314,6 +395,40 @@ keys. An exploratory attempt to filter that list with digits timed out.
 This sample covers local lists only. Check the installed package and
 interactive service states separately.
 
+### Source inspection and chat lifetime
+
+**2026-12-15 · `322541c09` · macOS arm64 · Node 22.23.1.** Mount the
+[Ink chat hosts](../../../../apps/cli/src/render/tui/surface-matrix/chat-host.tsx)
+in monochrome. Fill the live list with 32 synthetic reads in one
+turn, each with a 1,280-character path segment and 1,740 characters
+of page text. Measure from the store's details action to the first
+rendered **Sources for this turn** heading. Close each detail view.
+Resize the same mount for the second size. Exclude two warmups per
+cell and keep the next 30 samples. Numbers are median / p95 / worst
+in milliseconds, using nearest ranks.
+
+| Host and renderer | 80×24 | 100×30 |
+|---|---:|---:|
+| Home inline | 9.47 / 16.05 / 16.32 | 7.67 / 10.29 / 10.70 |
+| Home alternate | 15.45 / 19.56 / 19.84 | 11.34 / 15.26 / 18.14 |
+| Standalone inline | 14.02 / 22.75 / 24.46 | 11.91 / 24.71 / 48.62 |
+| Standalone alternate | 12.97 / 21.16 / 23.98 | 11.97 / 26.62 / 33.27 |
+
+All local p95 readings stayed under 100 ms. The test terminal uses
+Ink's 1,000 fps harness setting. Keyboard dispatch, terminal delivery
+and operator time are outside this measurement.
+
+In a separate 80×24 run, keep Home mounted for 100 fresh sessions
+per renderer. In each, complete a synthetic read, inspect the source,
+close details, clear the source book and exit chat. The same root
+released its static node after each return. With forced collection
+every 20 cycles only the current test references to one store and
+one source book remained live. There was one resize listener throughout.
+Sampled heap from cycle 20 to 100 rose from 195.97 to 197.52 MiB inline
+and from 198.14 to 199.61 MiB in the alternate screen. The emulator
+retains printed rows. This observation covers local UI lifetime.
+Installed idle RSS and cancelled live clients still need separate checks.
+
 ### Downgrade
 
 These observations predate optional Web limits. For an installation
@@ -454,9 +569,66 @@ report contained no JavaScript stack. One sample before a failure
 showed a Home model-switch case. In isolated copies, 48 selected
 repetitions and six parallel copies of all 29 Home HTTP tests passed.
 An eight-file diagnostic exceeded its harness deadline. The repeated
-group passed 861 with one skip. These checks narrow the observation
-to intermittent worker failures. No root cause or permanent fix has
-been established. Keep the resource issue open for CI review.
+group passed 861 with one skip. At that point the cause was unresolved.
+The [follow-up](#development-verification) reproduced and corrected
+one path. Continue to track independent worker failures in CI.
+
+## Development verification
+
+**2026-12-15 · `322541c09` source · macOS arm64 · pnpm 9.12.3.**
+The [review record](implementation-log.md#development-verification-and-reliability)
+covers the reproduced rendering and excerpt problems. These runs used
+the ordinary validation build. A source run does not qualify an
+installed release.
+
+| Node | Checks and outcomes |
+|---|---|
+| 22.13.0 | Frozen offline install with strict peers, typecheck, build, bootstrap and bundle closure passed. The runtime slice passed 2,948 with five skips. The additional Home, inline header, Web journey and search files passed 151. |
+| 22.23.1 | Workspace lint and typecheck passed 20 tasks including dependencies, test passed 14 and build and format passed eight. The test stage passed 47,318 with 96 skips. CLI accounted for 34,088 passes and 83 skips. |
+| 22.23.1 | Isolation, DB sync, tooling types and lint, import fences, engine allowlists and bundle closure passed. The latter counted 254 outputs, 1,071 inputs and 18 declared externals. Compiled bootstrap, CLI, media, capture and budget checks passed separately, as did all 1,219 acceptance-tool and 21 reviewer tests. |
+| 24.23.0 | Frozen offline install with strict peers, typecheck and build passed. MCP passed 282, targeted CLI passed 945 with one skip and the scorer passed 15. Bootstrap, bundle closure and CLI smoke passed. pnpm reported `DEP0169`. |
+
+`pnpm coverage:enforced` passed 13,230 with 13 skips. Core line and
+branch coverage was 95.45% and 92.68%, LLM 95.96% and 91.32%,
+MCP 96.67% and 91.62%. The first full coverage run timed out in one
+Home model picker test. All 16 tests in that file passed separately.
+On a fresh copy, `pnpm coverage --maxWorkers=7` passed 47,319 with
+96 skips at the same percentages. This includes a README capture that
+the workspace suite does not collect. The timeout setting stayed unchanged.
+
+After the review correction at `ab76b0c63`, `pnpm ci:workspaces`
+passed 47,320 tests with 96 skips, including 34,090 CLI passes and
+83 skips. Build, format, bundle closure, compiled bootstrap and CLI
+smoke passed. The wire controls passed on isolated copies. The two
+touched files passed 66 tests on all three Node versions. Both 22.13.0
+and 24.23.0 repeated the CLI build, bootstrap and bundle check.
+
+**The local package gate remains incomplete.** `pnpm run ci` reached
+`smoke:cli-package`. Both that stage and the independent map check
+returned `INCOMPLETE` on the single-target inventory. Keep the
+[eight native artifacts](../../../../tools/native-fs/README.md),
+installed tarball, platform execution and hosted control results tied
+to the matching GitHub run. The local checks above cannot replace them.
+
+### Final review corrections
+
+At `df273f6e2`, workspace lint, typecheck and tests passed with 47,326 tests and
+96 skips. The CLI contributed 34,096 passes and 83 skips. Build,
+format, bundle closure and the compiled bootstrap and CLI checks
+passed. Both touched test files passed all 72 cases on 22.13.0,
+22.23.1 and 24.23.0. The older and newer runtimes also passed fresh
+CLI builds, bootstrap and bundle closure. Full local coverage passed
+47,327 tests with 96 skips, including the extra README capture.
+Line and branch coverage was 95.45% and 92.68% for core, 95.96%
+and 91.32% for LLM, and 96.67% and 91.61% for MCP.
+
+An offline exercise combined five result blocks with Japanese, Korean,
+Turkish, German and Greek passages. Vary long indentation, labels,
+optional metadata, passage length and an earlier completed link.
+All 320 guided and 180 keyed cases retained the five destinations and
+text from each passage. The largest serialized observations measured
+8,192 and 8,191 bytes respectively. These synthetic checks measure
+local formatting only.
 
 ## Review handoff
 
@@ -477,6 +649,8 @@ For optional Web limits review 3488883b9..development with ADR-0226.
 Check Auto v6, earlier paid accounts, queue grouping, new and resumed
 chats, limit removal, operator-only storage and both settings readouts.
 Compare the model offer, once-only cards and paid versus free labels.
+Check the final MCP highlights layout, the fallback for ambiguous
+headers and the lifetime of inline scrollback on return to Home.
 Keep the intervening website work separate from network qualification.
 Trace one request through shared, core, db, mcp and apps/cli from
 setup to disclosure, send, evidence, withdrawal and resume. Check

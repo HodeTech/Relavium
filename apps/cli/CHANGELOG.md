@@ -88,6 +88,11 @@ MVP-6 conversational authoring is built on `development`; see its
 
 ### Fixed
 
+- Account-free search keeps later links visible when a long first
+  result includes a publication date, author and highlights. Treat all
+  of these as unverified server text.
+- Returning from an inline chat to Home releases the old scrollback
+  layout before the next frame.
 - Failed-tool feedback and copy-request feedback report their actual result.
 - Extra arguments on non-variadic commands refuse without reflecting values;
   a one-shot agent on TTY stdin explains how to provide its prompt.

@@ -7,7 +7,7 @@
 > restrictions and registered connections retain their scope. See the
 > [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
 
-> Selected in [ADR-0215](../../../decisions/0215-offer-account-free-search-through-one-selected-route.md) · [Results and remaining gates](results.md) · 2026-12-14
+> Selected in [ADR-0215](../../../decisions/0215-offer-account-free-search-through-one-selected-route.md) · [Results and remaining gates](results.md) · 2026-12-15
 
 Build the first vertical slice with a keyboard, a fresh test home, a
 scripted chat model and a controlled MCP server. A person can choose
@@ -125,9 +125,16 @@ final escaped representation. Keep work linear in the bounded input.
 - For MCP text, recognize the reviewed display layout only as a formatting
   hint. Reserve space for the provenance and truncation notice first.
   Keep up to five complete, short title and HTTPS URL lines in order.
+  After the URL, allow an optional `Published` line and then an optional
+  `Author` line, followed by `Text` or `Highlights`. Treat those labels
+  as unverified text. The [live check](results.md#live-adapter-checks)
+  illustrates the effect of a long first passage.
   Distribute remaining space across their excerpts before allowing one
   long passage to take the balance. Preserve the original associations
-  and show omissions. Never cut a link or split a Unicode scalar.
+  and show omissions. Reserve a single separator after the label before
+  dividing the excerpt budget. Never cut a link or split a Unicode scalar.
+  A complete link earlier in the passage does not prevent a later cut
+  between ideographs.
 - If boundaries are ambiguous, nested, missing or out of budget, show a
   bounded text excerpt with **Unverified server text**. Suppress partial
   links. A forged header can resemble a real entry. The entire response

@@ -3278,3 +3278,54 @@ rows at Off. Cancelling wrote neither setting. A separate run confirmed
 the file reformat prompt, saved two searches and seven page reads,
 then removed the two settings independently. No live paid account,
 provider traffic or production qualification was part of this change.
+
+## Development verification and reliability
+
+**2026-12-15 · `322541c09`.** The [live adapter observations](results.md#live-adapter-checks)
+exposed long first excerpts in guided search. Preserve the optional
+publication and author lines with each link, and share the remaining
+budget across passages. Reject ambiguous boundaries for that layout.
+The response stayed unverified. That revision preserved the keyed
+route, approval flow and 8,192-byte limit.
+
+A separate local reproduction of a Home worker failure sampled Ink
+rendering a detached layout after a model switch. Ink 7.1 clears the
+static reference on direct removal. Removing the containing box could
+leave the old layout attached to the root. Render Home's inline
+scrollback beside that box, with the same transcript generation and
+width suspension. Standalone chat owns its own scrollback.
+
+Both the [later-link case](../../../../apps/cli/src/web/search.test.ts)
+and [same-root return](../../../../apps/cli/src/render/tui/chat-header-inline-style.test.tsx)
+failed on the earlier implementation. A repository test run started
+before the source update also failed those two cases. Use the fresh
+run in [development verification](results.md#development-verification).
+Three concurrent copies of the 29 Home HTTP cases then passed under
+the same 1,100 MiB heap setting. See [source inspection and chat lifetime](results.md#source-inspection-and-chat-lifetime)
+for the measured UI follow-up.
+
+Three independent reviewers examined Ink, guided search and the
+privacy and test boundaries. The first round reproduced an indented
+Japanese passage reduced to an ellipsis. Both the `Text` and
+`Highlights` cases failed on `322541c09`. At `ab76b0c63`, a leading
+indent alone no longer counts as a word boundary. The return-to-Home
+test also checks that the terminal still holds the message exactly
+once and that the renderer did not clear scrollback.
+
+Three new reviewers examined the complete change. The second round
+exposed a second way to lose a passage. Long indentation could fill
+its share before any words were visible. A bullet could become the
+last word boundary before a long Japanese passage. A follow-up also
+reproduced the loss with a completed link earlier in the passage
+and with an indented personal account result.
+
+`df273f6e2` reserves a single separator after the MCP body label,
+accounts for indentation before clipping and checks the token being
+cut for a possible link. Completed links earlier in the text
+stay visible. Both routes now exercise long passages, completed
+links and cuts inside linked paths. The [verification record](results.md#development-verification)
+keeps local observations separate from the service measurements.
+Two fresh cumulative reviews of the corrected CLI files, one before
+commit and one after, found no material regression. A separate review
+checked the evidence and qualification boundaries in the eight updated
+documents.
