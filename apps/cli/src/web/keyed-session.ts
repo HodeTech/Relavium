@@ -5,10 +5,18 @@ import {
   type ToolApprovalContext,
   type ToolDispatchContext,
 } from '@relavium/core';
+import { GUIDED_SEARCH_ENDPOINT } from '../mcp/attachment-target.js';
+import { researchDefinition, searchPreview } from './page-identity.js';
+import { sendPublicSearch } from './public-search.js';
 import type { NetworkSession } from '../mcp/network-session.js';
 import { checkedNetworkPreview } from '../mcp/network-disclosure.js';
 import { keyedBinding, type KeyedProfile } from './keyed-account.js';
-import { EXA_SEARCH_ENDPOINT, projectSearch, selectedSearchCurrent } from './project-search.js';
+import {
+  EXA_SEARCH_ENDPOINT,
+  projectSearch,
+  usesPublicSearch,
+  selectedSearchCurrent,
+} from './project-search.js';
 import { prepareKeyedQuery } from './search-request.js';
 import { sendKeyedSearch, searchSummary } from './keyed-transport.js';
 
@@ -30,6 +38,7 @@ export function keyedSession(
   context: { home: string; cwd: string },
   profile: KeyedProfile,
   network: NetworkSession,
+  publicWeb = false,
 ) {
   const { recipients } = network;
   const calls = new WeakMap<
@@ -38,9 +47,23 @@ export function keyedSession(
   >();
   const selection = () => {
     try {
-      const mode = network.mode();
-      if (!mode || (mode === 'auto' && !profile.noninteractive())) return undefined;
+      const mode = publicWeb ? network.webMode() : network.mode();
+      if (!mode) return undefined;
       const choice = projectSearch(context);
+      const { profiles } = network;
+      if (
+        publicWeb &&
+        profiles.publicWeb &&
+        profiles.guidedSchema &&
+        profiles.enabled('http', false, false) &&
+        usesPublicSearch(choice)
+      )
+        return {
+          version: choice.version,
+          mode,
+          binding: { route: 'exa-public' as const, version: profiles.guidedSchema },
+        };
+      if (mode === 'auto' && !profile.noninteractive()) return undefined;
       if (choice.value?.route !== 'exa-api') return undefined;
       const binding = keyedBinding(context.home, profile);
       if (!binding || !selectedSearchCurrent(context, choice.version, binding, recipients))
@@ -63,6 +86,7 @@ export function keyedSession(
     if (!pin) return undefined;
     const now = selection();
     return now?.version === pin.version &&
+      now.binding.route === pin.binding.route &&
       now.binding.version === pin.binding.version &&
       now.mode === pin.mode
       ? pin
@@ -72,18 +96,24 @@ export function keyedSession(
     available: () => network.searchAvailable() && !!current(),
     register(original: ToolDef): ToolDef {
       if (original.source !== 'builtin' || original.id !== id) return refuse();
-      return {
+      const def: ToolDef = {
         ...original,
-        description:
-          'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.',
+        description: publicWeb
+          ? 'Search public sources with Exa. Send only query in the user’s language, up to 600 characters and 75 words. Five results by default. No secrets or private details. A selected personal API account may use credits. Cite sources. Search results do not establish that you read a page.'
+          : 'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.',
         effect: () => 3,
-        preview: () => ({ kind: 'operation', target: 'Exa API', fields: [] }),
+        preview: () => ({
+          kind: 'operation',
+          target: publicWeb ? 'Exa search' : 'Exa API',
+          fields: [],
+        }),
         dispatch(args, _host, ctx) {
           const send = ctx.reviewNetwork && calls.get(ctx.reviewNetwork);
           if (!send) return refuse();
           return send(args, ctx);
         },
       };
+      return publicWeb ? researchDefinition(def) : def;
     },
     pending(approval: ToolApprovalContext | undefined) {
       const turn = network.webTurn();
@@ -111,6 +141,8 @@ export function keyedSession(
       if (!turn || !captured || !network.owns(approval) || !network.searchAvailable())
         return unavailable();
       const { binding } = captured;
+      const anonymous = binding.route === 'exa-public';
+      const endpoint = anonymous ? GUIDED_SEARCH_ENDPOINT : EXA_SEARCH_ENDPOINT;
       let closed = false,
         approved = false,
         sent = false,
@@ -137,21 +169,38 @@ export function keyedSession(
           typeof args !== 'object' ||
           !('query' in args) ||
           !('endpoint' in args) ||
-          args.endpoint !== EXA_SEARCH_ENDPOINT ||
-          !('credentialRef' in args) ||
-          args.credentialRef !== binding.version
+          args.endpoint !== endpoint ||
+          (anonymous
+            ? 'credentialRef' in args
+            : !('credentialRef' in args) || args.credentialRef !== binding.version)
         )
           return refuse();
         const query = prepareKeyedQuery({
           query: args.query,
           ...('maxResults' in args ? { maxResults: args.maxResults } : {}),
         });
-        if (!query) return refuse();
+        if (!query || (anonymous && query.numResults !== 5)) return refuse();
         reservation = turn.reserve('search');
         if (!reservation) return unavailable();
         input = args;
         admitted = query;
-        return checkedNetworkPreview(
+        const risk =
+          publicWeb && (query.query.length > 250 || /@|:\/\/|[A-Za-z0-9_-]{36}/u.test(query.query));
+        const warning = risk
+          ? [{ name: 'Review', value: 'Check this phrase for personal or private data.' }]
+          : [];
+        if (anonymous)
+          return searchPreview(
+            checkedNetworkPreview(id, 'Exa MCP · No account', [
+              { name: 'Send', value: 'POST ' + endpoint + ' · web_search_exa' },
+              { name: 'Query', value: JSON.stringify(query.query) },
+              { name: 'Results', value: 'Same phrase in query and objective. Request 5 results.' },
+              { name: 'Models', value: recipients.labels.join(', ') },
+              ...warning,
+            ]),
+            risk,
+          );
+        const preview = checkedNetworkPreview(
           id,
           (recipients.labels.length > 1 ? recipients.labels.length + ' models - ' : '') +
             'Exa API - May use credits',
@@ -168,13 +217,52 @@ export function keyedSession(
                 'HTTPS port 443. Saved search key. Model budgets do not cap search charges, including queued Auto turns.',
             },
             { name: 'Models', value: recipients.labels.join(', ') },
+            ...warning,
           ],
         );
+        return publicWeb ? searchPreview(preview, risk) : preview;
       };
       calls.set(reviewNetwork, async (args, ctx) => {
         if (!approved || started || input !== args || !admitted) return refuse();
         check();
         started = true;
+        const admit = () => {
+          if (sent || !reservation?.admit()) return refuse();
+          sent = true;
+        };
+        if (anonymous) {
+          const { evidence, failure } = await sendPublicSearch(
+            context,
+            binding.version,
+            admitted.query,
+            ctx,
+            check,
+            admit,
+          );
+          failed = !sent || !evidence || evidence.kind === 'No usable response';
+          summary = failed
+            ? (failure ?? 'No usable response') +
+              (sent ? '. Search sent. Check before trying again.' : '. Search not sent.')
+            : 'Exa MCP · Unverified server text' +
+              (evidence && 'truncated' in evidence && evidence.truncated ? ' · shortened' : '') +
+              (reservation?.exhausted() ? ' · Search limit reached' : '');
+          if (failed) network.stopSearch(turn);
+          if (!sent) throw new ToolUnavailableError(id, 'search');
+          network.sources.guided(
+            ctx.effectAttempt?.toolCallId,
+            summary,
+            evidence && 'text' in evidence ? evidence.text : '',
+            !!evidence && 'truncated' in evidence && evidence.truncated,
+          );
+          if (!evidence && failure !== 'Rate limited') throw new Error('Search outcome unknown.');
+          return (
+            evidence ?? {
+              source: 'Exa MCP · web_search_exa',
+              kind: failure,
+              notice: 'Stop searching. Do not retry or use another service.',
+            }
+          );
+        }
         const reply = await sendKeyedSearch({
           home: context.home,
           profile,
@@ -183,10 +271,7 @@ export function keyedSession(
           signal: ctx.signal,
           work: ctx.hostCallOptions,
           current: check,
-          admit() {
-            if (sent || !reservation?.admit()) return refuse();
-            sent = true;
-          },
+          admit,
           identify: network.sources.identifier,
         });
         summary = searchSummary(reply) + (reservation?.exhausted() ? ' Search limit reached.' : '');
@@ -213,14 +298,20 @@ export function keyedSession(
       });
       return {
         context: {
-          config: { parameters: { endpoint: EXA_SEARCH_ENDPOINT, credentialRef: binding.version } },
+          config: {
+            parameters: anonymous ? { endpoint } : { endpoint, credentialRef: binding.version },
+          },
           reviewNetwork,
           networkReceipt: () => ({
             sent,
             failed,
             summary:
               summary ??
-              (sent ? 'Search sent · Outcome unknown. Check credits.' : 'Search not sent.'),
+              (sent
+                ? anonymous
+                  ? 'Search sent · Outcome unknown.'
+                  : 'Search sent · Outcome unknown. Check credits.'
+                : 'Search not sent.'),
           }),
         },
         admit() {

@@ -7,7 +7,7 @@
  */
 
 /** The version of the text of `auto`'s risks that this build shows and records (ADR-0174 §3). */
-export const AUTO_RISKS_VERSION = 4;
+export const AUTO_RISKS_VERSION = 5;
 
 /**
  * Whether the recorded acceptance covers this build's text: the stored value is AT LEAST the current version, so two installed builds never

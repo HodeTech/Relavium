@@ -1063,25 +1063,36 @@ during [qualification](../../roadmap/phases/mvp-7/qualification.md).
 
 ### Interactive Web access
 
-**Controlled integration on development.** See the
-[qualification record](../../roadmap/phases/mvp-7/results.md) for
-availability. Normal startup supplies no new live network profile.
-In a supported interactive session, use **Web access** in
-`/permissions` to inspect the current project. Saving a key or a
-domain alone never starts a search or retrieves a page.
+[ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables Web research in the standard development build. Use Home or
+interactive `chat` with the built-in agent and a supported model.
+Ask about a public HTTPS address directly. There is no domain entry,
+registration, account or restart step for a new project. Startup never
+contacts a site just to offer these two tools. See the
+[validation record](../../roadmap/phases/mvp-7/results.md).
 
-- **Search** selects a single route. The guided attachment uses one
-  namespaced server tool. The personal key route uses `web_search`.
-  A search sends the phrase, which may contain project details. A
-  result is evidence from the search service. It grants no permission
-  to open a result. A limit or error never switches accounts or services.
-- **Read pages** selects a site and port within the global domain list.
-  The built-in agent can request a public HTTPS page without an account,
-  including when Search is off. A page address can reveal a path and
-  query values. The request drops its fragment and follows no redirects.
-  A site added to the global list needs a new invocation. Removing
-  it retires existing choices across projects. Adding the name back
-  requires a new project decision.
+- **Read pages** offers a bounded HTTPS GET. The site receives the path and
+  query. The request drops the fragment and follows no redirects. A search
+  hit alone never proves the agent read a page. Page reads work with Search off.
+- **Search the web** uses `web_search` with account-free Exa MCP by default.
+  After admission the host checks the live tool and sends the phrase as
+  both query and objective with five results requested. A selected personal
+  API account can spend credits. A previously selected guided attachment
+  keeps its namespaced tool and separate Auto choice. Only one route is
+  active. Errors never switch accounts or services.
+- **/permissions → Web access** can turn either capability off or on
+  for this project. Earlier Off and restricted project lists stay in force.
+  An earlier restricted list still depends on the global domain ceiling.
+  Choosing public reads replaces that list. Adding a global domain is
+  for authored HTTP or a restricted list. It never starts a request.
+- **Auto** requires acceptance of version 5 once. Routine built-in research
+  can proceed without a card. The CLI checks the request locally. For
+  example, a URL with query values or a phrase containing an email address
+  prompts for a one-time decision. Invalid destinations and recognized
+  secrets stop the call. Ask, Accept Edits and Plan show a separate card
+  for each eligible built-in request. Check the destination, exact data,
+  possible charges and the models receiving the result. A command reviewer
+  receives no copy of the Web request.
 - **Network MCP** uses the [separate tool selection](mcp-management.md#network-attachments-in-chat).
   Selecting a search service conveys no general server authority.
   Review [mode behavior](command-permissions.md#interactive-network-actions)
@@ -1158,8 +1169,9 @@ A chat session uses the **same** built-in `ToolRegistry` as a workflow agent ([b
 The `[chat]` block of [config-spec.md](../contracts/config-spec.md)
 sets the base tool surface, filesystem tier and command allowlist.
 Under [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md),
-a qualified host can add approved Web tools to the recognized built-in
-agent at runtime using private project decisions. Resume also requires
+as amended by [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md),
+the interactive host offers Web tools to the recognized built-in
+agent at runtime subject to private project decisions. Resume also requires
 saved provenance. An authored agent must declare `web_search` and can
 use only the selected keyed route for that tool. Saved grants, YAML
 and export stay unchanged.

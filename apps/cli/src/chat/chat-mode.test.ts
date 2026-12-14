@@ -695,7 +695,7 @@ describe('the /mode descriptions', () => {
   });
 
   it('says what each mode does and nothing it does not: no plan is drafted in `plan`, and `auto` asks only at a hard stop', () => {
-    expect(MODE_DESCRIPTION.plan).toMatch(/cannot write, run commands or use the network/u);
+    expect(MODE_DESCRIPTION.plan).toMatch(/No writes or commands. Built-in Web research asks/u);
     expect(MODE_DESCRIPTION.plan).not.toMatch(/draft/iu);
     expect(MODE_DESCRIPTION.auto).toMatch(/It asks only before admin rights/u);
   });

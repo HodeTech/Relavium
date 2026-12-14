@@ -186,7 +186,11 @@ export function openWebAccess(
           kind: 'list',
           lead:
             source +
-            (showPages ? ' · Page access per project · ' : ' · Chat HTTP off · ') +
+            (port.publicWeb
+              ? ' · Domains for authored HTTP · '
+              : showPages
+                ? ' · Page access per project · '
+                : ' · Chat HTTP off · ') +
             listHint +
             (restart ? ' · ' + IGNORED_DOMAINS : ''),
           initialRow: focus === 'link' && showPages ? 'pages' : (focus ?? saved[0]),
@@ -219,7 +223,12 @@ export function openWebAccess(
               tag: active.has(domain) ? 'in scope' : 'next launch',
               ...(domain.length > 41 ? { effect: domain } : {}),
             })),
-            { id: 'add', label: 'Add an exact domain', controls: actions, enterVerb: 'open' },
+            {
+              id: 'add',
+              label: port.publicWeb ? 'Add authored HTTP domain' : 'Add an exact domain',
+              controls: actions,
+              enterVerb: 'open',
+            },
             {
               id: 'link',
               label: 'Use host from HTTPS link',

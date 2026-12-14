@@ -30,11 +30,11 @@ function canonical(value: unknown): string {
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 /** The version the pins below belong to: bump both together with the rule above. */
-const PINNED_VERSION = 4;
+const PINNED_VERSION = 5;
 
 const STOP_TABLES_SHA256 = 'bde69f13a654317dae95a16db831bf68658c000e21d06098d7c51413dd2b34ec';
 const AUTO_UNASKED_ACTIONS_SHA256 =
-  'b173d47c1ad34781419a7c2de78b83f0b28b95cd538c1bf9b5de3c8e991d0881';
+  '109603782fe3b29bc53ea7753a390d710879c23b8e82bbc18ef65691911db144';
 
 describe('the pins of the hard stops and of what auto runs unasked', () => {
   it('belong to the version of the acceptance text', () => {

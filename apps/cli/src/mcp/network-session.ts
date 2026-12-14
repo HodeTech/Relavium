@@ -70,14 +70,14 @@ export function createNetworkSession(
     !turn || (stopSearch !== turn && turn.status('search') === 'available');
   let selection: ChatModeSelection | undefined = initial;
   let policy: SessionTurnPolicy | undefined;
-  const mode = (): ChatMode | undefined => {
+  const mode = (research = false): ChatMode | undefined => {
     try {
       const current = selection;
       if (
         !current ||
         current.authority !== initial.authority ||
         !current.authority.interactive ||
-        current.mode === 'plan' ||
+        (current.mode === 'plan' && !(research && profiles.publicWeb)) ||
         !profiles.current() ||
         !currentWebRecipients(recipients)
       )
@@ -93,7 +93,8 @@ export function createNetworkSession(
     profiles,
     sources,
     recipients,
-    mode,
+    mode: () => mode(),
+    webMode: () => mode(true),
     includes: (id: string) => tools.has(id),
     guidedVersion: (id: string) => {
       const tool = tools.get(id);

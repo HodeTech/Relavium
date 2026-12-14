@@ -94,7 +94,16 @@ function call(id: string, name: string, args: unknown): StreamChunk[] {
   ];
 }
 
-type Access = 'lookup' | 'write' | 'no-pages' | 'no-team-auto' | 'empty' | 'unusable' | 'offline';
+type Access =
+  | 'fresh'
+  | 'changed'
+  | 'lookup'
+  | 'write'
+  | 'no-pages'
+  | 'no-team-auto'
+  | 'empty'
+  | 'unusable'
+  | 'offline';
 
 async function setup(
   home: string,
@@ -104,6 +113,7 @@ async function setup(
   scripts: StreamChunk[][] | undefined,
   access: Access,
 ) {
+  const fresh = access === 'fresh' || access === 'changed';
   const sends: string[] = [];
   const argumentsSent: unknown[] = [];
   let release: () => void = accept;
@@ -165,11 +175,14 @@ async function setup(
   const keys = new Map<string, string>();
   const qualified = composeNetworkProfiles(
     {
+      ...(fresh ? { publicWeb: true } : {}),
       pages: true,
       keyed: 'unattended',
       connections: [{ transport: 'http', local: false, bearer: false }],
       guidedSchema:
-        mcpLiveToolProofs('search', listing).find((row) => row.id === guidedId)?.schema ?? '',
+        access === 'changed'
+          ? '0'.repeat(64)
+          : (mcpLiveToolProofs('search', listing).find((row) => row.id === guidedId)?.schema ?? ''),
     },
     egress,
     current,
@@ -213,9 +226,8 @@ async function setup(
       model +
       '"\ndefault_provider = "anthropic"\nalt_screen = ' +
       String(alt) +
-      '\n[reviewer]\nmode = "on"\n[chat_http]\nallowed_domains = ' +
-      JSON.stringify(domains) +
-      '\n',
+      '\n[reviewer]\nmode = "on"\n' +
+      (fresh ? '' : '[chat_http]\nallowed_domains = ' + JSON.stringify(domains) + '\n'),
     { mode: 0o600 },
   );
   const recipients = chatWebRecipients({ provider: 'anthropic', model }, providers, 'offline');
@@ -226,36 +238,38 @@ async function setup(
       action: 'add',
       registration: { name, url, transport: 'http' },
     }).publish();
-  register('team', 'https://team.example/mcp');
-  if (guided) register('search', GUIDED_SEARCH_ENDPOINT);
-  const attach = (name: string, tool: string, purpose: 'tools' | 'guided-search') => {
-    const row = readMcpRegistrations(context).find((item) => item.registration.name === name);
-    const target =
-      row && prepareNetworkAttachmentTarget(context, row, 'project', profiles, purpose);
-    if (!target) throw new Error('Missing network registration');
-    const attachment = approveMcpAttachment(target, listing, [tool], undefined, accept);
-    if (access !== 'no-team-auto' || name !== 'team')
-      prepareNetworkAuto(target, attachment, recipients, { isTTY: true })
-        .review([tool])
-        .publish(accept);
-    return { attachment, target };
-  };
-  attach('team', access === 'write' ? 'mcp_team_publish' : team, 'tools');
-  if (!guided) searchAccount(home, keyed).change('save', accept, 'example-search-key-synthetic');
-  const source = guided
-    ? { route: 'exa-mcp' as const, ...attach('search', guidedId, 'guided-search') }
-    : keyedBinding(home, keyed);
-  if (!source) throw new Error('Missing route');
-  prepareSearchChoice(context, projectSearch(context).version, { source, recipients }).publish(
-    accept,
-  );
-  const { loaded, pages } = await loadInitialChatConfig(context, true);
-  const runtime = createStartingModeRuntime(loaded, true, undefined, pages);
-  const { http } = runtime.refreshHttp(cwd);
-  if (access !== 'no-pages')
-    for (const name of domains)
-      pageSettings(context, http, domains, networkReview, accept).prepare(name, 443, false)();
-  prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'auto').publish();
+  if (!fresh) {
+    register('team', 'https://team.example/mcp');
+    if (guided) register('search', GUIDED_SEARCH_ENDPOINT);
+    const attach = (name: string, tool: string, purpose: 'tools' | 'guided-search') => {
+      const row = readMcpRegistrations(context).find((item) => item.registration.name === name);
+      const target =
+        row && prepareNetworkAttachmentTarget(context, row, 'project', profiles, purpose);
+      if (!target) throw new Error('Missing network registration');
+      const attachment = approveMcpAttachment(target, listing, [tool], undefined, accept);
+      if (access !== 'no-team-auto' || name !== 'team')
+        prepareNetworkAuto(target, attachment, recipients, { isTTY: true })
+          .review([tool])
+          .publish(accept);
+      return { attachment, target };
+    };
+    attach('team', access === 'write' ? 'mcp_team_publish' : team, 'tools');
+    if (!guided) searchAccount(home, keyed).change('save', accept, 'example-search-key-synthetic');
+    const source = guided
+      ? { route: 'exa-mcp' as const, ...attach('search', guidedId, 'guided-search') }
+      : keyedBinding(home, keyed);
+    if (!source) throw new Error('Missing route');
+    prepareSearchChoice(context, projectSearch(context).version, { source, recipients }).publish(
+      accept,
+    );
+    const { loaded, pages } = await loadInitialChatConfig(context, true);
+    const runtime = createStartingModeRuntime(loaded, true, undefined, pages);
+    const { http } = runtime.refreshHttp(cwd);
+    if (access !== 'no-pages')
+      for (const name of domains)
+        pageSettings(context, http, domains, networkReview, accept).prepare(name, 443, false)();
+  }
+  prepareAutoRisksAccepted(5, home, undefined, undefined, undefined, 'auto').publish();
   return {
     mcp,
     egress,
@@ -306,6 +320,7 @@ async function fixture(
   alt: boolean,
   scripts?: StreamChunk[][],
   access: Access = 'lookup',
+  card?: import('./chat-mode.js').ApprovalPrompt,
 ) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-web-home-')));
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-web-project-')));
@@ -387,6 +402,7 @@ async function fixture(
         prompts();
         throw new Error('Unexpected intervention');
       });
+    if (card) vi.spyOn(store, 'requestApproval').mockImplementation(card);
     store.subscribe(() => {
       const snapshot = store.getSnapshot();
       const sheet =
@@ -399,7 +415,7 @@ async function fixture(
     });
     return store;
   });
-  return { client, f, deps, prompts, sheets, exposure, reviewer, withdrawOnce };
+  return { home, cwd, client, f, deps, prompts, sheets, exposure, reviewer, withdrawOnce };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -596,7 +612,11 @@ async function mounted(
   }
 }
 
-async function research(deps: Fixture['deps'], f: Fixture['f']) {
+async function research(
+  deps: Fixture['deps'],
+  f: Fixture['f'],
+  mode?: import('@relavium/shared').ChatMode,
+) {
   const completed: unknown[] = [];
   const last: unknown[] = [];
   await chatCommand(
@@ -612,6 +632,7 @@ async function research(deps: Fixture['deps'], f: Fixture['f']) {
         try {
           ctx.startSession();
           await ctx.onActivated?.(() => !ctx.shouldStop());
+          if (mode && mode !== 'auto') ctx.onModeChange?.(mode);
           await ctx.processLine(prompt);
           ctx.store.flush();
           last.push(ctx.store.getSnapshot().state.transcript.at(-1));
@@ -652,6 +673,108 @@ async function withdraw(home: string, cwd: string, operation: Withdrawal) {
   if (result.stdout !== 'withdrawn') throw new Error('Withdrawal did not complete');
 }
 
+describe.skipIf(process.platform === 'win32')('public research in a fresh project', () => {
+  it.each(['auto', 'ask', 'accept-edits', 'plan'] as const)(
+    'discovers only after admission and reads new sites in %s',
+    async (mode) => {
+      const url = 'https://react.dev/';
+      const cards: string[] = [];
+      const { deps, f, prompts } = await fixture(
+        false,
+        true,
+        [
+          call('new-site', 'http_request', { url }),
+          call('first-search', 'web_search', { query }),
+          textTurn(answer),
+        ],
+        'fresh',
+        (request, cacheable, _signal, live) => {
+          expect(cacheable).toBe(false);
+          expect(live?.privateReview).toBeDefined();
+          expect(f.mcp.methods).toEqual([]);
+          cards.push(request.toolId);
+          return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+        },
+      );
+      await research(deps, f, mode);
+      expect(f.requests[0]?.tools?.map((t) => t.name)).toEqual(
+        expect.arrayContaining(['http_request', 'web_search']),
+      );
+      expect(cards).toEqual(mode === 'auto' ? [] : ['http_request', 'web_search']);
+      expect(f.sends).toEqual([url, 'web_search_exa']);
+      expect(f.argumentsSent).toEqual([{ query, objective: query, numResults: 5 }]);
+      expect(JSON.stringify(f.requests.at(-1)?.messages)).toContain(first);
+      expect(prompts).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    ['http_request', { url: 'https://react.dev/?q=release' }],
+    ['web_search', { query: 'contact info@example.org' }],
+  ] as const)('shows a private Auto card before %s and honors refusal', async (tool, args) => {
+    const cards: unknown[] = [];
+    const { deps, f } = await fixture(
+      false,
+      true,
+      [call('private', tool, args), textTurn(answer)],
+      'fresh',
+      (_request, cacheable, _signal, live) => {
+        expect(cacheable).toBe(false);
+        cards.push(live?.privateReview);
+        return Promise.resolve({ outcome: 'reject' } as const);
+      },
+    );
+    await research(deps, f);
+    expect(cards).toHaveLength(1);
+    expect(JSON.stringify(cards)).toContain('Review');
+    expect(f.sends).toEqual([]);
+    expect(f.mcp.methods).toEqual([]);
+  });
+  it.each(['page', 'search'])('honors independent %s opt-out on launch', async (target) => {
+    const { home, cwd, deps, f } = await fixture(false, true, [textTurn(answer)], 'fresh');
+    const context = { home, cwd };
+    if (target === 'page') {
+      const { loaded, pages } = await loadInitialChatConfig(context, true);
+      const { http } = createStartingModeRuntime(loaded, true, undefined, pages).refreshHttp(cwd);
+      const toggle = pageSettings(context, http, [], f.networkReview, accept).publicPages;
+      if (!toggle) throw new Error('Missing page control');
+      toggle.change(false)();
+    } else prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
+    await research(deps, f);
+    const names = f.requests[0]?.tools?.map((t) => t.name);
+    expect(names).toContain(target === 'page' ? 'web_search' : 'http_request');
+    expect(names).not.toContain(target === 'page' ? 'http_request' : 'web_search');
+    expect(f.sends).toEqual([]);
+    expect(f.mcp.methods).toEqual([]);
+  });
+  it('rechecks a withdrawal while a card is visible before discovery', async () => {
+    const { home, cwd, deps, f } = await fixture(
+      false,
+      true,
+      [call('late', 'web_search', { query }), textTurn(answer)],
+      'fresh',
+      () => {
+        const context = { home, cwd };
+        prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
+        return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+      },
+    );
+    await research(deps, f, 'ask');
+    expect(projectSearch({ home, cwd }).value?.route).toBe('disabled');
+    expect(f.mcp.methods).toEqual([]);
+    expect(f.sends).toEqual([]);
+  });
+  it('stops before sending a phrase if discovery changed', async () => {
+    const { deps, f } = await fixture(
+      false,
+      true,
+      [call('public', 'web_search', { query }), textTurn(answer)],
+      'changed',
+    );
+    await research(deps, f);
+    expect(f.mcp.methods).toContain('tools/list');
+    expect(f.sends).toEqual([]);
+  });
+});
 describe.skipIf(process.platform === 'win32')('combined research in Auto', () => {
   it.each(
     ['Home', 'Chat'].flatMap((host) =>

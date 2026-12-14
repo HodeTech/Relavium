@@ -7,5 +7,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["tsup.config.ts", "tsup.mvp7.config.ts"]
+  "include": ["tsup.config.ts"]
 }

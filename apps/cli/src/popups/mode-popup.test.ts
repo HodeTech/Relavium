@@ -256,7 +256,6 @@ describe('what is drawn: the grid', () => {
       '',
       '',
       '',
-      '',
       ' ↑/↓ select · Enter keep · Esc close',
       ' ──────────────────────────────────────────────────────────────────',
     ]);
@@ -269,9 +268,8 @@ describe('what is drawn: the grid', () => {
       '   accept-edits  files are edited without asking',
       '   auto          acts on its own; asks only at hard stops',
       '',
-      ' Read-only: nothing is changed; the agent cannot write, run',
-      ' commands or use the network.',
-      '',
+      ' Read-only. No writes or commands. Built-in Web research asks',
+      ' before each request.',
       '',
       '',
       '',
@@ -295,14 +293,13 @@ describe('what is drawn: the grid', () => {
     const heights = new Set(CHAT_MODES.map((mode) => drawn(chat('ask', 'ask'), mode).length));
     expect(heights.size).toBe(1);
     expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, -2)).toEqual([
-      ' Acts on its own. Edits, commands and MCP run unasked. Authored',
-      ' HTTP is off. It asks only before admin rights, secret or',
+      ' Runs edits, commands and approved MCP. Authored HTTP is off. It',
+      ' asks only before admin rights, sensitive Web requests, secret or',
       ' instruction files, remote publishing or force-pushes, changes',
       ' outside the project and discarding uncommitted work.',
       ' Risk: commands run unasked, with your permissions',
       ' Risk: text the agent reads can steer what it runs',
-      ' Risk: network, MCP and OS actions run unasked, even on queued',
-      ' turns',
+      ' Risk: Web, MCP and OS actions can run unasked even on queued turns',
       ' Risk: undo does not cover what commands change',
     ]);
   });
@@ -316,9 +313,8 @@ describe('what is drawn: the grid', () => {
       '   accept-edits  files are edited without asking',
       '   auto          acts on its own; asks only at hard stops',
       '',
-      ' Read-only: nothing is changed; the agent cannot write, run',
-      ' commands or use the network.',
-      '',
+      ' Read-only. No writes or commands. Built-in Web research asks',
+      ' before each request.',
       '',
       '',
       '',

@@ -2348,10 +2348,11 @@ provider errors.
 
 ## Web access in interactive chat
 
-[Web access](chat-session.md#interactive-web-access) belongs to
-`/permissions` in Home and chat. The [profile gates](../../roadmap/phases/mvp-7/results.md)
-apply before setup, tool advertisement and dispatch. There is no new
-shell option for an unattended search, account test or page read.
+Ask the built-in agent to read a public HTTPS URL or search directly.
+[Web access](chat-session.md#interactive-web-access) in `/permissions`
+manages project opt-outs, existing restrictions and the optional paid
+account. Inspect [mode behavior](command-permissions.md#interactive-network-actions)
+before using Auto. No separate shell switch enables unattended Web calls.
 A one-shot Auto invocation cannot use the new chat grants. The MCP
 commands below retain their own registration and testing rules.
 

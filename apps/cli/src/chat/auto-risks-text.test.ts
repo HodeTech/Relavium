@@ -33,19 +33,19 @@ import {
   withdrawQuestion,
 } from './auto-risks-text.js';
 
-/** The SHA-256 of {@link autoRisksCanonicalText}, version 4. Changing a word of the text changes this; see the module header for the rule. */
-const TEXT_V4_SHA256 = 'e8a68caf555f3efb4dd923fd1656fb51b23ad8414ae46a5d33b6cb32c0148aed';
+/** The SHA-256 of {@link autoRisksCanonicalText}, version 5. Changing a word of the text changes this; see the module header for the rule. */
+const TEXT_V5_SHA256 = '266636b299a0963aab541317f3e73235654fe440a5615d38c79c12cc065aaa1e';
 
 const REFERENCE = join(
   dirname(fileURLToPath(import.meta.url)),
   '../../../../docs/reference/cli/command-permissions.md',
 );
 
-/** The reference's fenced text block of version 4, unwrapped into one string per paragraph or bullet. */
+/** The reference's fenced text block of version 5, unwrapped into one string per paragraph or bullet. */
 function referenceItems(): string[] {
   const doc = readFileSync(REFERENCE, 'utf8');
-  const start = doc.indexOf('**The text** (version 4)');
-  expect(start, 'the reference carries the text of version 4').toBeGreaterThan(-1);
+  const start = doc.indexOf('**The text** (version 5)');
+  expect(start, 'the reference carries the text of version 5').toBeGreaterThan(-1);
   const open = doc.indexOf('```text\n', start);
   const close = doc.indexOf('\n```', open + 1);
   const block = doc.slice(open + '```text\n'.length, close).split('\n');
@@ -66,11 +66,11 @@ function referenceItems(): string[] {
   return items;
 }
 
-describe('the text of the acceptance, version 4', () => {
-  it('is version 4, and its hash is pinned beside the version', () => {
-    expect(AUTO_RISKS_VERSION).toBe(4);
+describe('the text of the acceptance, version 5', () => {
+  it('is version 5, and its hash is pinned beside the version', () => {
+    expect(AUTO_RISKS_VERSION).toBe(5);
     expect(createHash('sha256').update(autoRisksCanonicalText()).digest('hex')).toBe(
-      TEXT_V4_SHA256,
+      TEXT_V5_SHA256,
     );
   });
 
@@ -146,16 +146,16 @@ describe('the words around the text', () => {
 
   it('the questions name the version they accept', () => {
     expect(acceptAndUseQuestion()).toBe(
-      "Accept auto's risks (version 4) and use auto in this chat?",
+      "Accept auto's risks (version 5) and use auto in this chat?",
     );
     expect(acceptAndSaveStartupQuestion()).toBe(
-      "Accept auto's risks (version 4) and save auto as your startup default?",
+      "Accept auto's risks (version 5) and save auto as your startup default?",
     );
     expect(acceptAndSaveWriterQuestion()).toBe(
-      "Accept auto's risks (version 4) and save auto as the global startup default?",
+      "Accept auto's risks (version 5) and save auto as the global startup default?",
     );
     expect(acceptedAndSavedSentence()).toBe(
-      "Accepted auto's risks (version 4) and saved auto as your startup default.",
+      "Accepted auto's risks (version 5) and saved auto as your startup default.",
     );
     expect(withdrawQuestion(1)).toContain('(version 1)');
     expect(withdrawQuestion(undefined)).not.toContain('version');

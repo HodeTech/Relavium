@@ -2,11 +2,44 @@
 
 > Acceptance protocol · [Results and remaining gates](results.md) · 2026-12-14 · [delivery units](../mvp-7.md#delivery-order)
 
-The [baseline](baseline.md) covers existing behavior. Every target below
-is prospective. Keep evidence for the reviewed revision, platform and
-transport. A simulated provider, real SDK against a controlled service,
-authorized provider trial and real-terminal observation answer different
-questions. Identify which one each claim uses.
+[ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables maintainer validation in the ordinary development build. The
+checks below govern publication. Keep evidence for the reviewed revision,
+platform and transport. Separate controlled services, live calls, real
+credential stores and terminal observations.
+
+## Try the standard build
+
+From the repository root run the usual build and start Home.
+
+```bash
+pnpm build
+node apps/cli/dist/index.js
+```
+
+For standalone chat run `node apps/cli/dist/index.js chat`. Exit an older
+process before starting the new one. Use an interactive terminal with a
+configured tool-capable model on a supported endpoint, the built-in
+agent and the standard configuration. Check the [Web reference](../../../reference/cli/chat-session.md#interactive-web-access)
+for earlier project decisions.
+
+1. In Ask, ask for a summary of `https://react.dev/`. Inspect the URL and
+   model recipients. Decline once and verify no read. Try again, approve
+   once and compare the cited passage with the page using `/details`.
+   Plan and Accept Edits also ask for each built-in research request.
+2. Open `/mode` and choose Auto. Read and accept version 5 once if needed.
+   Repeat the summary and ask for a Web search on a second topic. Check
+   that an ordinary page and phrase need no setup or card. A link with
+   query parameters should prompt. Decline it and check no send.
+3. In `/permissions`, open **Web access**. Stop **Read pages** and
+   **Search the web** separately and verify persistence on restart.
+   Restore each explicitly if desired. The global HTTP list is separate.
+4. For optional account testing, use **With my search key** and review
+   the cost before a test or project selection. For registered tools,
+   use `/mcp`, verify the endpoint and tool list, then select exact
+   tools for Auto. Test public HTTPS Bearer with an authorized service.
+   Do not put a key in a prompt, command or report. Check withdrawal,
+   locked-store behavior and cleanup with the account owner.
 
 ## From a closed build to an approved profile
 
@@ -21,15 +54,14 @@ and evaluator records outside the repository.
 1. **Establish the package.** Complete the [native artifact set](../../../../tools/native-fs/README.md)
    for the same run. Run the [repository checks](#exit-checklist),
    inspect the installed CLI and close dependency review. Confirm that
-   a clean install offers no unqualified tool and makes no setup request.
+   a clean install offers only the intended tools and makes no Web setup request.
 2. **Agree on scope before service use.** Obtain the service terms,
    retention and usage rights, allowed destinations, model routes,
    account holder’s budget and stop conditions. Check native permission
    storage, supported transport and credential behavior on that target.
    Stop on an unapproved action, unknown charge or exhausted budget.
-3. **Test an isolated candidate.** Keep the distributed build closed.
-   Exercise the proposed scope in a private qualification build.
-   For Apple silicon, follow the [local trial instructions](#private-macos-trial).
+3. **Test the ordinary candidate** with a separate test project and
+   operator account following the [validation steps](#try-the-standard-build).
    Use controlled transports first. Repeat the [matrix](#integration-matrix),
    [Auto protocol](#auto-interruption-test) and [rollback](#rollback-rehearsal)
    through normal entry points. Include a locked credential store, two
@@ -45,17 +77,13 @@ and evaluator records outside the repository.
    failures and exclusions. A synthetic run cannot settle a live gate.
 5. **Review the exact change.** Attach the evidence to a change in the
    [installed table](../../../../apps/cli/src/web/network-targets.ts).
-   Match `process.platform` and `process.arch`. Keep one entry per pair.
-   Qualify the installed CLI on every supported runtime covered by
-   the entry. A Linux entry covers both glibc and musl on that architecture.
-   A native adapter check alone cannot qualify SQLite, the credential
-   store or the rest of the CLI. If evidence covers only part of the
-   scope, leave the entry absent until the remaining runtimes qualify
-   or a reviewed selector can restrict it to the proven subset.
+   Cover each supported OS, architecture and runtime, including glibc and
+   musl on Linux. A native adapter check alone cannot qualify SQLite,
+   credential storage or the rest of the CLI.
    For any expansion of unattended authority, advance the Auto risk
    version from the last accepted scope and update all disclosures and
    entry points together ([ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)).
-   Version 4 is the current baseline. Test withdrawal and refusal of old
+   Version 5 is the current baseline. Test withdrawal and refusal of old
    consent. Require independent product and policy review and explicit
    approval of the qualified scope.
 6. **Verify the release candidate.** Repeat affected checks on the exact
@@ -74,79 +102,9 @@ and evaluator records outside the repository.
 | `connections` | One transport, locality and Bearer combination per row. Follow the [transport rules](network-mcp.md#assemble-connections-and-tool-definitions). No remote WebSocket or local Bearer. Verify the effect on ordinary MCP tools as well as search. |
 | `guidedSchema` | Approved exact schema digest plus a qualified public Streamable HTTPS connection without Bearer. Recheck service identity, selected tool, recipient, limits and consent. A schema change requires fresh evidence. |
 
-The installed table is empty. There is no runtime opt-in to a closed profile.
-Even on a qualified build, operator and project decisions still apply.
-
-### Private macOS trial
-
-Use native arm64 Node on macOS. Install the [prerequisites](../../../runbooks/local-dev-setup.md#prerequisites),
-including the pinned Rust toolchain and native linker, and run `pnpm install`.
-**The trial shares your operator settings, keychain and chat history.**
-Use public test data. Check the recipients, service terms and budget
-before approving a connection. Eligible chats can contact attached servers
-at startup. Model and search charges are separate.
-
-From the repository root in a real terminal, build and enter a disposable
-project. Its [project setting](../../../reference/contracts/config-spec.md#starting-chat-mode--mvp-3)
-starts fresh chats in Ask without changing the global default. If the
-build fails, stop. A previous bundle may still exist.
-
-```sh
-pnpm build:mvp7 &&
-  trial="$PWD/apps/cli/mvp7.local/index.js" &&
-  ordinary="$PWD/apps/cli/dist/index.js" &&
-  node "$trial" --version &&
-  project="$(mktemp -d)" &&
-  cd "$project" &&
-  mkdir .relavium &&
-  printf '%s\n' '[chat]' 'default_mode = "ask"' > .relavium/project.toml &&
-  node "$trial"
-```
-
-Check the `+mvp7.local` suffix. Relaunch with `node "$trial"` from the
-same project in the same shell. Use the standard configuration without
-`--config`, `--json` or CI mode. A build alone grants no permissions.
-
-1. From Home, check `/providers` and choose a tool-capable model on a
-   supported official endpoint in `/models`. Prefer **Next chat only**.
-   Check the next chat's mode on Home. Leave the global startup default
-   in `/mode` alone. Note any other defaults you change.
-2. Open `/permissions`, press **w** for Web access, then **s** for Search.
-   Scroll to the end of each review, press Enter and use the displayed
-   confirmation keys when ready.
-   - **Without an account** uses [Exa MCP](network-mcp.md#search-without-an-account).
-     Review the save and tool check separately. Mark `web_search_exa`,
-     choose **Use in this project** and skip Auto on the first pass.
-     A changed schema stops setup until reviewed.
-   - **With my search key** uses the credit-based API. Choose **Save key**,
-     use the masked prompt and choose **Use in this project**. The optional
-     **Test key** action can spend credits.
-3. With **Ask** and the intended model on Home, enter a public test
-   question. This starts the chat and immediately submits the first turn.
-   If the chat already started in another mode, choose Ask in that chat,
-   then use **Refresh tools** in Search and check for **Search ready**.
-   Changing modes alone may leave the tool disconnected.
-4. For a page, choose **Read pages** in Web access. Save an exact domain,
-   then restart the trial for new domains. Repeat the same `/models`
-   selection after restarting or consuming **Next chat only**. Check the
-   recipients before selecting the HTTPS origin for this project.
-   Manage independent MCP connections in `/mcp`.
-5. When done, stop any Auto grants you added and **Turn off search**.
-   Revoke trial page choices, remove trial-only domains, detach trial
-   tools and remove the registrations and credentials you added. Restore
-   any startup mode or model defaults you changed. Close the trial.
-   Removing the bundle leaves saved choices in place.
-6. Return to the paired ordinary build with `node "$ordinary"` in the same
-   shell. The `relavium` on your PATH may be older. Removing the last domain
-   can leave an empty list under `[chat_http]`. An [older parser](results.md#downgrade)
-   may reject that table. Before a downgrade, follow the
-   [rollback procedure](#rollback-rehearsal) and back up the settings.
-
-The [trial table](../../../../apps/cli/src/web/qualification-targets.ts)
-also enables reviewed authored HTTP. It excludes Bearer connections,
-remote WebSocket and unattended keyed search. The other Auto paths still
-require their normal approvals. Keep the observations separate from
-installed-package qualification.
+The standard build includes these fields for validation. The
+`publicWeb` switch applies only to interactive built-in research. Test
+both a fresh project and a project with withdrawn or restricted choices.
 
 ## Test arrangement
 

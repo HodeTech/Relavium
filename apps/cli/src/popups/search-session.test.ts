@@ -104,6 +104,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       profile: import('../web/keyed-account.js').KeyedProfile;
     },
     pages = false,
+    publicWeb = false,
   ) => {
     const authored = keyed?.authored;
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
@@ -153,7 +154,9 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
                         pages: { current: () => true, egress: offlineWebEgress() },
                       },
                     }
-                  : policy,
+                  : publicWeb
+                    ? { ...policy, profiles: { ...policy.profiles, publicWeb: true } }
+                    : policy,
             configuredAuto: () => auto?.configured === true,
           }
         : undefined,
@@ -242,6 +245,26 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     await until('Project');
     return { ...rig, models, key, enter, escape, choose, step, screen, until, confirm };
   };
+  it('can disable and restore on-demand search with no connection or registration', async () => {
+    const ui = await open('home', true, undefined, false, undefined, false, true);
+    try {
+      expect(ui.screen('inline')).toContain('On demand');
+      ui.choose('off');
+      await ui.until('Turn off search');
+      ui.confirm();
+      await ui.until('Project');
+      expect(projectSearch(context).value?.route).toBe('disabled');
+      ui.choose('guide');
+      await ui.until('Use account-free Search');
+      ui.confirm();
+      await ui.until('Project');
+      expect(projectSearch(context).value?.route).toBe('exa-public');
+      expect(connect).not.toHaveBeenCalled();
+      expect(readMcpRegistrations(context)).toHaveLength(0);
+    } finally {
+      ui.host.dispose();
+    }
+  });
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
     'saves a masked key separately from test and selection in %s',
     async (surface) => {
@@ -572,7 +595,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.host.dispose();
     }
   });
-  it('keeps production closed, still offers domain management and returns to the right row', async () => {
+  it('keeps an unavailable profile closed, still offers domain management and returns to the right row', async () => {
     const ui = await open('home', false);
     try {
       ui.enter();

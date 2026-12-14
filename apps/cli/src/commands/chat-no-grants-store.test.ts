@@ -116,7 +116,7 @@ function plantOperatorHome(kind: 'files' | 'directories', startIn: 'auto' | 'ask
   mkdirSync(operatorDir(), { recursive: true });
   writeFileSync(
     join(operatorDir(), 'config.toml'),
-    `[preferences]\nauto_risks_accepted = 4\ndefault_mode = "${startIn}"\n`,
+    `[preferences]\nauto_risks_accepted = 5\ndefault_mode = "${startIn}"\n`,
   );
   if (kind === 'files') {
     writeFileSync(join(operatorDir(), GRANTS), plantedGrants());

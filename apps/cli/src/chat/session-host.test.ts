@@ -5813,11 +5813,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         }).publish(accept);
       if (auto) {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
-        prepareAutoRisksAccepted(action === 'auto-old' ? 3 : 4, home).publish();
+        prepareAutoRisksAccepted(action === 'auto-old' ? 4 : 5, home).publish();
       }
       if (action === 'auto-explicit') {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
-        prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'auto').publish();
+        prepareAutoRisksAccepted(5, home, undefined, undefined, undefined, 'auto').publish();
       }
       const runtime = createStartingModeRuntime(loadChatConfig(context), true);
       const startingMode =
@@ -6011,7 +6011,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(control.configuredAuto()).toBe(true);
           expect(control.onModeChange('ask')).toBe(true);
           const { prepareAutoRisksAccepted } = await import('../config/write.js');
-          prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'ask').publish();
+          prepareAutoRisksAccepted(5, home, undefined, undefined, undefined, 'ask').publish();
           const current = runtime.forBuild(home).startingMode;
           expect(control.onModeChange('auto')).toBe(true);
           expect(control.configuredAuto()).toBe(false);
@@ -6330,7 +6330,7 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
       writeFileSync(globalConfigPath(home), '[chat_http]\nallowed_domains=["docs.example"]\n', {
         mode: 0o600,
       });
-      if (auto) prepareAutoRisksAccepted(action === 'old' ? 3 : 4, home).publish();
+      if (auto) prepareAutoRisksAccepted(action === 'old' ? 4 : 5, home).publish();
       const initial = loadChatConfig(context);
       const runtime = createStartingModeRuntime(
         initial,
@@ -6621,7 +6621,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
           source,
           recipients,
         }).publish(accept);
-      if (auto) prepareAutoRisksAccepted(action === 'old' ? 3 : 4, home).publish();
+      if (auto) prepareAutoRisksAccepted(action === 'old' ? 4 : 5, home).publish();
       const runtime = createStartingModeRuntime(loadChatConfig(context), true);
       const startingMode = runtime.authority.explicit(
         auto

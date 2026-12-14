@@ -117,7 +117,7 @@ describe('Web access in /permissions', () => {
   };
   const controlled = async (
     surface: SettingsSurface,
-    scenario?: 'limit' | 'unconfirmed',
+    scenario?: 'limit' | 'unconfirmed' | 'public',
     chatSave?: WebPermissionsPort['chatSave'],
   ) => {
     const { pageLaunch } = await import('../web/page-permissions.js');
@@ -147,7 +147,12 @@ describe('Web access in /permissions', () => {
       {
         ...(chatSave ? { chatSave } : {}),
         network: {
-          profiles: { current, enabled: () => false, pages: { current, egress } },
+          profiles: {
+            ...(scenario === 'public' ? { publicWeb: true } : {}),
+            current,
+            enabled: () => false,
+            pages: { current, egress },
+          },
           sources,
           tty: { isTTY: true },
           recipients: () => {
@@ -206,6 +211,21 @@ describe('Web access in /permissions', () => {
     };
   };
   describe.skipIf(process.platform === 'win32')('project page selection', () => {
+    it('stops public pages durably and can enable again without editing domains', async () => {
+      const ui = await controlled('home-chat', 'public');
+      try {
+        for (const expected of ['disabled', 'public']) {
+          ui.choose('public-pages');
+          expect(ui.step()).toBe(6);
+          ui.confirm();
+          expect(ui.pages().publicPages?.mode).toBe(expected);
+          expect(ui.pages().destinations.map((d) => d.name)).toContain('old.example');
+          expect(ui.egress.resolveHost).not.toHaveBeenCalled();
+        }
+      } finally {
+        ui.host.dispose();
+      }
+    });
     it.each(['home-chat', 'standalone-chat'] as const)(
       'returns to the originating page list and preserves current selections in %s',
       async (surface) => {

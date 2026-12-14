@@ -3086,7 +3086,7 @@ ran the checks in the [results](results.md#follow-up-verification).
 
 ### Local validation on macOS arm64
 
-The maintainer requested a [private trial](qualification.md#private-macos-trial)
+The maintainer requested a private trial (superseded by [standard validation](qualification.md#try-the-standard-build))
 on 2026-12-14. The [build](../../../../apps/cli/tsup.mvp7.config.ts)
 selects a separate target at bundle time. The ordinary and trial
 metafiles must each contain the expected table and exclude the other.

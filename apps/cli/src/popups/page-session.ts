@@ -76,6 +76,37 @@ export function pageControls(
     try {
       state = port.pages?.();
       if (!state) throw new Error('Unavailable');
+      const mode = state.publicPages?.mode;
+      const toggle: PopupListRow = {
+        id: 'public-pages',
+        label: mode === 'public' ? 'Turn off page reads' : 'Enable public pages',
+        tag: mode === 'public' ? 'On demand' : mode === 'restricted' ? 'Restricted' : 'Off',
+        enterVerb: 'review',
+        controls: [refresh],
+      };
+      if (mode === 'public' || mode === 'disabled' || mode === 'review') {
+        ctx.setContent(
+          PAGES,
+          {
+            kind: 'list',
+            lead:
+              mode === 'review'
+                ? 'Page access needs review. Stop reads before enabling again.'
+                : mode === 'disabled'
+                  ? 'Off for this project'
+                  : 'Public HTTPS · Auto reads routine pages. Other modes ask each time.',
+            rows: [
+              mode === 'review'
+                ? { ...toggle, label: 'Stop page reads', tag: 'Needs review' }
+                : toggle,
+            ],
+          },
+          [refresh],
+          'review',
+        );
+        ctx.goToStep(PAGES);
+        return;
+      }
       const rows: PopupListRow[] = state.destinations.map((item) => ({
         id: origin(item),
         label: origin(item),
@@ -118,6 +149,7 @@ export function pageControls(
           initialRow: focus ?? rows[0]?.id,
           rows: [
             ...rows,
+            ...(mode === 'restricted' ? [toggle] : []),
             ...(port.recent
               ? [{ id: 'recent', label: 'Add from recent results', enterVerb: 'open' }]
               : []),
@@ -298,6 +330,35 @@ export function pageControls(
     },
     enter(ctx: PopupContext, row?: PopupListRow, entry?: string) {
       const step = ctx.stepIndex();
+      if (step === PAGES && row?.id === 'public-pages' && state?.publicPages) {
+        const enable =
+          state.publicPages.mode === 'disabled' || state.publicPages.mode === 'restricted';
+        try {
+          pending = state.publicPages.change(enable);
+          site = undefined;
+          ctx.setContent(
+            CONFIRM,
+            report([
+              'Project · ' + exactMcpReviewValue(state.project),
+              ...(enable
+                ? [
+                    'Allow public HTTPS GET from new sites, replacing any project list. Sites see each requested path and query.',
+                    'Auto can read ordinary pages without asking. Other modes ask each time.',
+                    'Results go to your chat models · ' + state.labels.join(', '),
+                  ]
+                : ['Stop built-in page reads in every mode for this project.']),
+              'Authored HTTP domains stay unchanged.',
+            ]),
+            [],
+            'confirm',
+          );
+          ctx.goToStep(CONFIRM);
+        } catch {
+          pages(ctx);
+          ctx.notify(enable && !state?.canSelect ? 'Check model support in /models.' : stale);
+        }
+        return;
+      }
       if ((step === PAGES || step === RECENT) && (row?.id === 'domain' || row?.id === 'link')) {
         const focus = row.id;
         manual(ctx, focus, (context) =>

@@ -57,6 +57,7 @@ export interface SearchFacts {
   readonly choice: SearchSelection | 'off' | 'review';
   readonly mode: ChatMode;
   readonly authored: boolean;
+  readonly publicWeb?: boolean;
   readonly granted: boolean;
   readonly qualified: boolean;
   readonly recipientsCurrent: boolean;
@@ -76,7 +77,8 @@ export function searchReadiness(facts: SearchFacts) {
   if (!facts.qualified || !facts.interactive) return { state: 'unavailable' } as const;
   if (!facts.granted || (facts.authored && choice.route === 'exa-mcp'))
     return { state: 'not-granted' } as const;
-  if (mode === 'plan') return { state: 'plan' } as const;
+  if (mode === 'plan' && !(facts.publicWeb && !facts.authored && choice.route === 'exa-api'))
+    return { state: 'plan' } as const;
   if (!facts.toolModel) return { state: 'model' } as const;
   if (!facts.recipientsCurrent) return { state: 'review' } as const;
   if (

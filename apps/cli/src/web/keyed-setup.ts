@@ -261,7 +261,8 @@ export function readKeyedSetup(
       ? searchReadiness({
           ...chat,
           choice: { route: 'exa-api' },
-          authored: false,
+          authored: !!access?.keyedOnly,
+          publicWeb: !!access?.profiles.publicWeb,
           granted: true,
           qualified: true,
           recipientsCurrent: true,

@@ -79,7 +79,10 @@ export function inspectPermission<T>(
   return { revision, version, state: 'approved' as const, value: row.payload.value };
 }
 
-export function readPermission<T>(home: string, subject: Subject<T>): LocalPermission<T> {
+export function readPermission<T>(
+  home: string,
+  subject: Subject<T>,
+): LocalPermission<T> & { readonly revision: number } {
   return (
     withLocalMcpAuthority(home, false, (store) => inspectPermission(home, subject, store)) ??
     inspectPermission(home, subject)

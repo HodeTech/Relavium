@@ -210,7 +210,7 @@ describe('the same host, where the marker must not apply', () => {
 
   it('in ask a command that carries --accept-auto-risks is asked about like any other, and the card shows the flag', async () => {
     const { policy, prompt } = policyFor('ask', { canAsk: true });
-    const argv = ['relavium', 'chat', '-p', 'x', '--mode', 'auto', '--accept-auto-risks', '4'];
+    const argv = ['relavium', 'chat', '-p', 'x', '--mode', 'auto', '--accept-auto-risks', '5'];
     await decide(policy, command(argv));
     expect(prompt).toHaveBeenCalledOnce();
     const asked = prompt.mock.calls[0]?.[0] as ToolApprovalRequest | undefined;

@@ -79,6 +79,7 @@ export interface WebPermissionsPort {
   readonly standardFile?: boolean;
   readonly recent?: () => readonly string[];
   readonly pages?: () => PageSettings;
+  readonly publicWeb?: true;
   readonly pagesVisible?: () => boolean;
   readonly runtimeTools?: boolean;
   readonly configuredAuto?: () => boolean;
@@ -219,6 +220,7 @@ export function createOperatorSettingsPort(
         : {}),
       ...(!explicit
         ? {
+            ...(mcpAccess?.profiles.publicWeb ? { publicWeb: true as const } : {}),
             pagesVisible: () =>
               !!mcpAccess?.profiles.pages || hasPageChoices({ home: runtime.homeDir, cwd }),
             ...(mcpAccess?.profiles.pages

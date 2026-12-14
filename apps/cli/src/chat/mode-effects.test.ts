@@ -39,18 +39,18 @@ import { createStartingModeRuntime } from './starting-mode.js';
 import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 describe('the effects', () => {
-  it('say what the policy does: plan cannot write, run a command or use the network; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto acts on its own and asks only at a hard stop', () => {
+  it('say what the policy does: plan asks before built-in Web reads and refuses commands and writes; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto acts on its own and asks only at a hard stop', () => {
     expect(MODE_EFFECT.ask.full).toBe(
       'Writes, commands, network calls and OS actions ask first. Session approvals and a live verify grant still apply.',
     );
     expect(MODE_EFFECT.plan.full).toBe(
-      'Read-only: nothing is changed; the agent cannot write, run commands or use the network.',
+      'Read-only. No writes or commands. Built-in Web research asks before each request.',
     );
     expect(MODE_EFFECT['accept-edits'].full).toBe(
       'Edits apply without asking. Moves, deletes and new folders ask unless undo covers them. Commands, network and OS ask unless approved here or by live verify. Protected paths refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'Acts on its own. Edits, commands and MCP run unasked. Authored HTTP is off. It asks only before admin rights, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
+      'Runs edits, commands and approved MCP. Authored HTTP is off. It asks only before admin rights, sensitive Web requests, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
     );
   });
 
@@ -186,7 +186,7 @@ describe('the sentences follow the policy: each class of action, through the rea
     for (const word of ['Writes', 'command', 'network call', 'OS action'])
       expect(MODE_EFFECT.ask.full, word).toContain(word);
     // plan: refuses all four, and says what the agent cannot do rather than what it will do.
-    for (const word of ['cannot write', 'run commands', 'use the network'])
+    for (const word of ['No writes or commands', 'Web research asks'])
       expect(MODE_EFFECT.plan.full, word).toContain(word);
     // accept-edits: the file edit is the one class without a card, and the other three still ask.
     expect(MODE_EFFECT['accept-edits'].full).toContain('Edits apply without asking');

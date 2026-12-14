@@ -10,8 +10,10 @@ The single-route rule remains in force.
 
 ## Activation and handover
 
-The [private macOS trial](qualification.md#private-macos-trial) is available for
-operator testing. The following decisions apply to the distributed CLI.
+**2026-12-15** · [Standard build validation](qualification.md#try-the-standard-build)
+supersedes the private trial. All implemented transport profiles ship in
+the ordinary development build for testing. The table describes the
+remaining production evidence, independent of development availability.
 
 | Profile | Evidence available | Disposition |
 |---|---|---|

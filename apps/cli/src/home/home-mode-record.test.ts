@@ -44,7 +44,7 @@ async function fixture(options: FixtureOptions = {}) {
   // The startup hint already shown, so no first-chat hint flow holds the keyboard.
   writeFileSync(
     configPath,
-    '[preferences]\nauto_risks_accepted=4\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n',
+    '[preferences]\nauto_risks_accepted=5\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n',
   );
   const client = createClient(':memory:');
   runMigrations(client.db);

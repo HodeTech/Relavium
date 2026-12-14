@@ -1,13 +1,12 @@
 # MVP-7 — Web search, page reading and network MCP in chat
 
-> **2026-12-14 · Controlled implementation on `development`.** [Integration results and remaining gates](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
+> **2026-12-15 · Standard development build enabled.** [Try it](mvp-7/qualification.md#try-the-standard-build) · [Production evidence](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
 
-Units 0–6 exercise the following design with controlled services.
-Steps 7–9 add [local qualification evidence](mvp-7/results.md#follow-up-verification)
-and an [activation sequence](mvp-7/qualification.md#from-a-closed-build-to-an-approved-profile).
-A [private macOS trial](mvp-7/qualification.md#private-macos-trial) allows
-operator validation. The installed CLI keeps new network profiles disabled.
-The acceptance journeys below describe the intended experience after qualification.
+[ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+amends the earlier setup journeys. Built-in interactive chat offers public
+page reads and account-free search on demand. Existing withdrawals,
+restricted lists, selected accounts and registered tool choices retain
+their scope. This validation decision supplies no release evidence.
 
 A developer asks, “Does the current migration guide still recommend this option?”
 In Ask they see the **query** before it leaves. In every mode they can
@@ -18,17 +17,14 @@ documentation server, they can attach just its lookup tool. They can decline
 the next request, keep working locally and take the permission back.
 
 That journey is the phase's demonstration. Repeat it with a rejected request,
-a stale connection and a second terminal withdrawing access. A clean install
-makes no Web request and offers no new network tools by default. Enabling one
-destination never enables another.
+a stale connection and a second terminal withdrawing access. A clean install makes no Web request on startup. A page read never widens the global HTTP list.
 
 ## Selected search experience
 
 [ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) selects **Search the web**
 as one project choice. Lead with **Without an account** through Exa MCP.
 Use **With my search key** only by explicit selection through the Exa
-Search API. Keep **Read a page** independent. No route activates on install,
-key detection, quota exhaustion or model change.
+Search API. Keep **Read a page** independent. Key detection, quota exhaustion and model changes never select a paid account.
 
 In Ask a person reviews one phrase. The host shows who receives it and what
 can cost money. A server excerpt, a structured search hit and a page read
@@ -41,7 +37,7 @@ both hosts, including cancellation and repair.
 [ADR-0216](../../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md)
 applies the existing Auto behavior to the entire task. With access in
 place, **search, read permitted pages and call selected MCP tools without
-a single approval card**. Show progress and sources in the transcript.
+a single approval card** for routine requests. Sensitive built-in research still asks. Show progress and sources in the transcript.
 A blocked operation reports the gap without waiting for an answer. Continue
 with the evidence available when safe. There is no permission renewal on
 a new chat, a return to Auto or a sixth search across turns.
@@ -108,7 +104,7 @@ Service rights, the HTML dependency and each activation remain separate.
 
 | Review topic | Recommended ruling and reason | Blocks |
 |---|---|---|
-| D90 and the built-in grant | Retain the default-off posture of [ADR-0116](../../decisions/0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md). Permit revocable Web selections for the current project on this machine. Keep the existing operator and project scopes for MCP. Show Auto effects when enabling Web. Retain a separate setup decision for network MCP. Require a new Auto risk version. | First usable Web path, network MCP, risk copy and session compatibility |
+| D90 and the built-in grant | Apply ADR-0224 to public reads and account-free search in built-in chat. Permit revocable Web selections for the current project on this machine. Keep the existing operator and project scopes for MCP. Show Auto effects when enabling Web. Retain a separate setup decision for network MCP. Require a new Auto risk version. | First usable Web path, network MCP, risk copy and session compatibility |
 | Consent and data handling | Add a bounded local inspection view of what will leave. Keep the public preview restricted. Require one decision per eligible call in Ask and Accept Edits and exclude these calls from tool-wide approval reuse. Protect tool events, saved history and output spill. | First positive G30 request, every new approval and result surface |
 | Search activation | Retain the [selected routes](#selected-search-experience). Review the MCP projection and [typed POST and charge handling](mvp-7/web-execution.md#search-dispatch). Verify retention, service terms and quality per profile. | D90 and the respective route evidence. Success on one path cannot qualify the other. |
 | Page reading | Narrow the built-in use of `http_request` to a credential-free GET. Keep the authored HTTP contract separate. Evaluate a streaming HTML parser behind the CLI boundary under the [dependency rule](../../standards/architectural-principles.md#9-build-in-house-minimize-third-party-dependencies). | Built-in page grant and HTML quality gate |
@@ -125,21 +121,18 @@ the exact inspected request, including its destination and data.
 
 | Interactive request | Ask | Accept Edits | Plan | Auto with current risk acceptance |
 |---|---|---|---|---|
-| Built-in `web_search`, including an explicit authored grant | Once | Once | Hidden | Run without a card for the selected keyed route and binding |
-| Built-in page read (narrow GET profile only) | Once | Once | Hidden | Run without a card for the selected, allowed HTTPS origin |
+| Built-in `web_search`, public or selected paid account | Once | Once | Once | Routine phrases run, sensitive phrases ask |
+| Authored `web_search` grant | Once | Once | Hidden | Selected keyed route and binding only |
+| Built-in public page GET | Once | Once | Once | Routine reads run, sensitive links ask |
 | Explicitly authored `http_request`, including GET | Once with full review | Once with full review | Hidden | Hidden |
-| Built-in network MCP, including keyless search | Once | Once | Hidden | Run without a card for the exact subset approved for Auto during setup |
+| Registered network MCP, including an existing guided attachment | Once | Once | Hidden | Run without a card for the exact subset approved for Auto during setup |
 | Existing stdio, authored MCP and ambient OS grants | Preserve current policy | Preserve current policy | Preserve current restrictions | Run granted tools without a card. Preserve independent setup and spawn consent |
 
-- The saved project choice covers Auto for keyed search and page reads.
-  Network MCP requires a separate, revocable TTY choice during setup,
-  including for account-free search. These choices survive closing the
-  chat. Revalidate each time. Show the data sent, possible charges, model
-  recipients and queued use in the appropriate setup and risk text.
-- Omit unavailable actions and refuse stale calls. In Auto never open a
-  sheet, switch to Ask for the call or solicit consent through another
-  tool. A reviewer, queue entry, project file, test result or `ask_user`
-  answer supplies no authority. Resource and account limits still apply.
+- Interactive Auto requires version 5. A local check can require a
+  private card for a specific request. Unavailable tools and stale
+  calls stay blocked. A reviewer or project file grants no authority.
+- Keep separate Auto approval for registered network tools. Show model
+  recipients, possible charges and queued use at the point of decision.
 - Plain, JSON, `agent run`, fixture replay and `chat -p` get no new Web or
   built-in network MCP authority. ADR-0217 records the Web exception to
   [one-shot Auto](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md#5-auto-without-a-person).

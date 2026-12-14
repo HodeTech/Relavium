@@ -6,7 +6,7 @@
  *
  * The wording follows what the policy actually does ([ADR-0130](../../../../docs/decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md),
  * [ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)): in `plan` the agent cannot
- * write, run a command or use the network (nothing here makes it draft a plan); in `accept-edits` a file edit is applied without a card while a
+ * write or run a command (nothing here makes it draft a plan); in `accept-edits` a file edit is applied without a card while a
  * command, the network and an ambient OS action (the clipboard, a notification) still ask, and a protected path is refused; in `auto` (once the
  * person has accepted its risks, [ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)) the agent
  * acts on its own: a file edit, a command, a granted MCP call and other enabled actions run without a card, and it asks only at a hard stop
@@ -47,7 +47,7 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'every action asks first',
   },
   plan: {
-    full: 'Read-only: nothing is changed; the agent cannot write, run commands or use the network.',
+    full: 'Read-only. No writes or commands. Built-in Web research asks before each request.',
     short: 'read-only, nothing is changed',
   },
   'accept-edits': {
@@ -55,7 +55,7 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'files are edited without asking',
   },
   auto: {
-    full: 'Acts on its own. Edits, commands and MCP run unasked. Authored HTTP is off. It asks only before admin rights, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
+    full: 'Runs edits, commands and approved MCP. Authored HTTP is off. It asks only before admin rights, sensitive Web requests, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
     short: 'acts on its own; asks only at hard stops',
   },
 };
@@ -80,7 +80,7 @@ export const MODE_AUTHORITY_RANK: Readonly<Record<ChatMode, number>> = {
 export const AUTO_RISK_ROWS: readonly string[] = Object.freeze([
   'Risk: commands run unasked, with your permissions',
   'Risk: text the agent reads can steer what it runs',
-  'Risk: network, MCP and OS actions run unasked, even on queued turns',
+  'Risk: Web, MCP and OS actions can run unasked even on queued turns',
   'Risk: undo does not cover what commands change',
 ]);
 

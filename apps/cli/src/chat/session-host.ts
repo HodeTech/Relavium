@@ -1,3 +1,4 @@
+import { extractChatHttpAuthority } from '@relavium/shared';
 import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 export { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 import { homedir } from 'node:os';
@@ -607,7 +608,12 @@ async function chatSearchRuntime(
     network ??
     (await import('../mcp/network-session.js')).createNetworkSession(profiles, plan, startingMode);
   const keyed = profiles.keyed
-    ? (await import('../web/keyed-session.js')).keyedSession({ home, cwd }, profiles.keyed, active)
+    ? (await import('../web/keyed-session.js')).keyedSession(
+        { home, cwd },
+        profiles.keyed,
+        active,
+        builtIn && profiles.publicWeb === true,
+      )
     : undefined;
   const pages =
     profiles.pages && builtIn && startingMode.http?.pages
@@ -1011,9 +1017,23 @@ function buildSessionRuntime(
           : call.name === 'web_search'
             ? keyed?.pending(ctx.approval)
             : network?.pending(call.name, ctx.approval);
+      // A host-owned, credential-free page read has one candidate host for
+      // this call only. The registry still enforces HTTPS, strict parsing
+      // and the private approval. Authored HTTP keeps the invocation ceiling.
+      const pageHost =
+        pages &&
+        network?.profiles.publicWeb &&
+        call.name === 'http_request' &&
+        call.args &&
+        typeof call.args === 'object' &&
+        'url' in call.args &&
+        typeof call.args.url === 'string'
+          ? extractChatHttpAuthority(call.args.url)?.host
+          : undefined;
       const outcome = await innerRegistry
         .dispatch(call, {
           ...ctx,
+          ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
           ...pending?.context,
           ...(undo === undefined || ctx.onToolLiveEvent === undefined
             ? {}

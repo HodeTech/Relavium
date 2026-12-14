@@ -26,6 +26,8 @@ import { readMcpRegistrations, type McpRegistrationContext } from '../mcp/regist
 export const EXA_SEARCH_ENDPOINT = 'https://api.exa.ai/search';
 const shared = { binding: permissionDigest, recipients: permissionDigest };
 const selection = z.discriminatedUnion('route', [
+  z.object({ route: z.literal('exa-public') }).strict(),
+  z.object({ route: z.literal('disabled') }).strict(),
   z.object({ ...shared, route: z.literal('exa-mcp'), subject: permissionDigest }).strict(),
   z.object({ ...shared, route: z.literal('exa-api') }).strict(),
 ]);
@@ -51,6 +53,10 @@ function project(context: McpRegistrationContext) {
 export function projectSearch(context: McpRegistrationContext) {
   const { home, subject } = project(context);
   return readPermission(home, subject);
+}
+
+export function usesPublicSearch(choice: ReturnType<typeof projectSearch>) {
+  return choice.value?.route === 'exa-public' || (choice.state === 'off' && choice.revision === 0);
 }
 
 export interface KeyedSearchBinding {
@@ -144,18 +150,23 @@ function autoRevision(context: McpRegistrationContext, choice: ProjectSearch | n
   return Object.freeze({ version: mcpDigest([row.version, state]), state });
 }
 
-/** The two routes occupy one slot. A review references an existing attachment
+/** All search routes occupy one slot. A review references an existing attachment
  * or approved key revision. Changing the slot never grants either of those. */
 export function prepareSearchChoice(
   context: McpRegistrationContext,
   expected: string,
-  next: { readonly source: SearchBinding; readonly recipients: WebRecipients } | null,
+  next:
+    | { readonly source: SearchBinding; readonly recipients: WebRecipients }
+    | null
+    | 'exa-public'
+    | 'disabled',
 ) {
   const { home, subject, identity } = project(context);
   const previous = readPermission(home, subject);
   if (previous.version !== expected) return permissionConflict();
   const choice = () => {
     if (!next) return null;
+    if (typeof next === 'string') return selection.parse({ route: next });
     const { source, recipients } = next;
     const binding = searchBindingProof(context, source);
     if (!binding || !currentWebRecipients(recipients)) return permissionConflict();

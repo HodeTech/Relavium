@@ -45,7 +45,11 @@ type Project = { home: string; cwd: string };
 function project(ctx: Project) {
   const identity = verifiedProjectScope(ctx.cwd, ctx.home)?.key;
   if (!identity) return permissionConflict();
-  return permissionSubject('destination', ['page-project', identity], z.array(choice).max(128));
+  return permissionSubject(
+    'destination',
+    ['page-project', identity],
+    z.union([z.array(choice).max(128), z.literal('public'), z.literal('disabled')]),
+  );
 }
 function index(home: string, reconcile = false) {
   const state = readPermission(home, generations);
@@ -204,12 +208,38 @@ function readProject(ctx: Project) {
   const subject = project(ctx);
   const permission = readPermission(ctx.home, subject);
   const { hosts, version } = index(ctx.home);
-  const choices = (permission.value ?? []).filter((item) => hosts[item.host] === item.generation);
+  const choices = (Array.isArray(permission.value) ? permission.value : []).filter(
+    (item) => hosts[item.host] === item.generation,
+  );
   return { hosts, choices, subject, permission, version };
 }
 
-export function effectivePages(ctx: Project, http: ChatHttpAccess, recipients: WebRecipients) {
-  if (!http.pages || !currentWebRecipients(recipients) || !http.domains().length) return undefined;
+function pageScope(permission: ReturnType<typeof readProject>['permission']) {
+  if (permission.state === 'review_required') return 'review';
+  if (permission.value === 'public' || permission.revision === 0) return 'public';
+  if (permission.value === 'disabled') return 'disabled';
+  return 'restricted';
+}
+
+export function effectivePages(
+  ctx: Project,
+  http: ChatHttpAccess,
+  recipients: WebRecipients,
+  onDemand = false,
+) {
+  if (!http.pages || !currentWebRecipients(recipients) || http.suspended()) return undefined;
+  if (onDemand) {
+    const subject = project(ctx);
+    const permission = readPermission(ctx.home, subject);
+    const mode = pageScope(permission);
+    if (mode === 'public')
+      return {
+        version: permission.version,
+        permits: (url: string) => !!extractChatHttpAuthority(url),
+      };
+    if (mode !== 'restricted') return undefined;
+  }
+  if (!http.domains().length) return undefined;
   const { choices, permission, hosts, subject } = readProject(ctx);
   const origins = new Set<string>();
   for (const name of http.domains()) {
@@ -281,6 +311,42 @@ export function pageSettings(
   const { hosts, choices, subject, permission, version } = readProject(ctx);
   const { recipients, profileAvailable, eligible, available, chat, refreshTools } =
     pageEligibility(access);
+  const mode = pageScope(permission);
+  const publicPages =
+    access?.profiles.publicWeb && profileAvailable
+      ? {
+          mode,
+          change(enable: boolean) {
+            const check = () => {
+              assertOpen();
+              if (
+                project(ctx).subject !== subject.subject ||
+                (enable && (!eligible() || mode === 'review'))
+              )
+                return permissionConflict();
+            };
+            check();
+            return () =>
+              withMcpOperatorClaim(
+                home,
+                (verify) => {
+                  check();
+                  replacePermission(
+                    home,
+                    subject,
+                    permission.version,
+                    enable ? 'public' : 'disabled',
+                    verify,
+                  );
+                  return enable
+                    ? 'Public pages enabled for this project.'
+                    : 'Page reads stopped for this project.';
+                },
+                true,
+              );
+          },
+        }
+      : undefined;
   const destinations = saved.flatMap((name) => {
     const identity = key(name);
     const generation = hosts[identity];
@@ -295,7 +361,7 @@ export function pageSettings(
       const status = approved
         ? !active
           ? 'Available next launch'
-          : mode?.mode === 'plan'
+          : mode?.mode === 'plan' && !access?.profiles.publicWeb
             ? 'Off in Plan'
             : mode && !mode.toolModel
               ? 'Check /models'
@@ -319,6 +385,7 @@ export function pageSettings(
     });
   });
   return {
+    ...(publicPages ? { publicPages } : {}),
     destinations,
     project: scope.location,
     profileAvailable,

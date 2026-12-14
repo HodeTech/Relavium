@@ -19,16 +19,14 @@ merged the MVP-9 provider, model, catalog and local MCP implementation into
 `main` as `7d0c44f0e`. The [merge checkpoint](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 records the final checks and what remains disabled.
 
-**[MVP-7](phases/mvp-7.md#delivery-order) on `development` · controlled implementation.**
-The [integration results](phases/mvp-7/results.md) cover G30, both search
-routes, page reading, network MCP and the handover. The
-[implementation log](phases/mvp-7/implementation-log.md) records the D90
-and D49 ruling and the reviews. New network profiles remain closed in
-production pending service, user, performance and platform evidence.
-The [local follow-up](phases/mvp-7/results.md#follow-up-verification)
-covers withdrawn permissions, rollback, startup, tooling and Node 22.
-Use the [profile checklist](phases/mvp-7/qualification.md#from-a-closed-build-to-an-approved-profile)
-before considering any activation.
+**[MVP-7](phases/mvp-7.md#delivery-order) on `development` · standard build validation.**
+[ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md)
+enables interactive built-in Web research at request time and the
+implemented network profiles for maintainer testing. Use the
+[normal build](phases/mvp-7/qualification.md#try-the-standard-build).
+The [results](phases/mvp-7/results.md) and
+[implementation log](phases/mvp-7/implementation-log.md) separate
+controlled tests from outstanding platform, service and release checks.
 In parallel, continue the [MVP-9 qualification work](phases/mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect).
 **Planned for M3.5 · [MVP-12](phases/mvp-12.md).** After Web and the MVP-9 handover,
 make the CLI easier to read, inspect and recover. [Baseline collection](phases/mvp-12/verification.md)

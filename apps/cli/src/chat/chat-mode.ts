@@ -385,7 +385,14 @@ export function isGovernedTool(def: ToolDef): boolean {
   return def.policy.spawnsProcess === true && def.policyTarget !== undefined;
 }
 
-import { isPageDefinition, isPagePreview } from '../web/page-identity.js';
+import {
+  isPageDefinition,
+  isPagePreview,
+  isSearchPreview,
+  isResearchDefinition,
+  needsWebReview,
+} from '../web/page-identity.js';
+const researchPolicies = new WeakMap<ReadonlySet<string>, Set<string>>();
 const pagePolicies = new WeakSet<ReadonlySet<string>>();
 
 /** The set of governed tool ids across a def list — the advertise-filter's `plan` hide set. */
@@ -394,6 +401,10 @@ export function governedToolIds(defs: readonly ToolDef[]): ReadonlySet<string> {
   for (const def of defs) {
     if (isGovernedTool(def)) out.add(def.id);
     if (isPageDefinition(def)) pagePolicies.add(out);
+    if (isResearchDefinition(def)) {
+      const ids = researchPolicies.get(out) ?? new Set<string>();
+      researchPolicies.set(out, ids.add(def.id));
+    }
   }
   return out;
 }
@@ -531,7 +542,9 @@ function advertiseFor(
   canAsk: boolean,
 ): ((toolId: string) => boolean) | undefined {
   if (mode === 'plan' || !canAsk) {
-    return (toolId) => !governed.has(toolId);
+    return (toolId) =>
+      !governed.has(toolId) ||
+      (canAsk && mode === 'plan' && researchPolicies.get(governed)?.has(toolId) === true);
   }
   return undefined; // No further restriction at this layer.
 }
@@ -1230,6 +1243,21 @@ function modeDecision(
   signal: AbortSignalLike | undefined,
   live: ToolApprovalLiveContext | undefined,
 ): Promise<ToolApprovalDecision> | ToolApprovalDecision {
+  const webReview =
+    request.action === 'egress' &&
+    deps.canAsk !== false &&
+    deps.automaticDelivery !== true &&
+    researchPolicies.get(deps.governed)?.has(request.toolId) &&
+    live?.privateReview &&
+    (request.toolId === 'http_request'
+      ? isPagePreview(live.privateReview)
+      : request.toolId === 'web_search' && isSearchPreview(live.privateReview));
+  if (
+    webReview &&
+    (trace.mode === 'plan' ||
+      (trace.mode === 'auto' && live?.privateReview && needsWebReview(live.privateReview)))
+  )
+    return askPerson(request, deps, trace, signal, live);
   if (trace.mode === 'plan')
     return { outcome: 'reject', denialClass: 'mode', reason: PLAN_REFUSAL };
   if (argv !== undefined) return askAboutCommand(request, argv, deps, trace, signal, live);

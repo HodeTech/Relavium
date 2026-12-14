@@ -313,7 +313,7 @@ describe('an unconfirmed withdrawal through the real `/settings` list', () => {
     mkdirSync(join(home, '.relavium'));
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      '[preferences]\nauto_risks_accepted = 4\n',
+      '[preferences]\nauto_risks_accepted = 5\n',
     );
   });
   afterEach(() => rmSync(home, { force: true, recursive: true }));

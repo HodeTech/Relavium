@@ -56,7 +56,7 @@ describe('a configured `auto` start', () => {
   });
 
   it('with the current acceptance starts in `auto`, with no notice', () => {
-    const f = fixture('[preferences]\nauto_risks_accepted = 4\ndefault_mode = "auto"\n');
+    const f = fixture('[preferences]\nauto_risks_accepted = 5\ndefault_mode = "auto"\n');
     const start = f.runtime.resolve(f.cwd).startingMode;
     expect(start.mode).toBe('auto');
     expect(start.acceptanceNotice).toBeUndefined();
@@ -65,7 +65,7 @@ describe('a configured `auto` start', () => {
   it('a mode that is not `auto` never carries the notice, accepted or not', () => {
     for (const config of [
       '[preferences]\ndefault_mode = "plan"\n',
-      '[preferences]\nauto_risks_accepted = 4\ndefault_mode = "plan"\n',
+      '[preferences]\nauto_risks_accepted = 5\ndefault_mode = "plan"\n',
       '',
     ]) {
       const f = fixture(config);
@@ -122,7 +122,7 @@ describe('the closed writers', () => {
     expect(acceptance.accepted()).toBe(false);
     expect(acceptAutoRisks(f.runtime, f.cwd)).toEqual({ kind: 'saved', durability: 'confirmed' });
     const written = readFileSync(f.configPath, 'utf8');
-    expect(written).toContain('auto_risks_accepted = 4');
+    expect(written).toContain('auto_risks_accepted = 5');
     expect(written).toContain('theme = "kept"');
     expect(acceptance.accepted()).toBe(true);
   });
@@ -144,7 +144,7 @@ describe('the closed writers', () => {
   );
 
   it('`withdrawAutoRisks` removes only the key, narrows the live value at once, and is idempotent', () => {
-    const f = fixture('[preferences]\nauto_risks_accepted = 4\ntheme = "kept"\n');
+    const f = fixture('[preferences]\nauto_risks_accepted = 5\ntheme = "kept"\n');
     const acceptance = f.runtime.authority.acceptance;
     expect(acceptance.accepted()).toBe(true);
     expect(withdrawAutoRisks(f.runtime, f.cwd).kind).toBe('saved');
@@ -171,11 +171,11 @@ describe('a strict load of the operator file', () => {
     // Another process accepted by hand: only the strict load below can tell this one.
     writeFileSync(
       f.configPath,
-      '[preferences]\nauto_risks_accepted = 4\ntheme = "other process"\n',
+      '[preferences]\nauto_risks_accepted = 5\ntheme = "other process"\n',
     );
     f.runtime.read(f.cwd);
     expect(acceptance.accepted()).toBe(true);
-    expect(acceptance.stored()).toBe(4);
+    expect(acceptance.stored()).toBe(5);
 
     writeFileSync(f.configPath, '[preferences]\ntheme = "withdrawn elsewhere"\n');
     f.runtime.read(f.cwd);
@@ -186,17 +186,17 @@ describe('a strict load of the operator file', () => {
 
 describe('re-reading before a turn', () => {
   it('sees a withdrawal made by another writer, and an acceptance made by another writer', () => {
-    const f = fixture('[preferences]\nauto_risks_accepted = 4\n');
+    const f = fixture('[preferences]\nauto_risks_accepted = 5\n');
     const acceptance = f.runtime.authority.acceptance;
     expect(acceptance.reread()).toBe(true);
     writeFileSync(f.configPath, '[preferences]\ntheme = "another process"\n');
     expect(acceptance.reread()).toBe(false);
-    writeFileSync(f.configPath, '[preferences]\nauto_risks_accepted = 4\ntheme = "again"\n');
+    writeFileSync(f.configPath, '[preferences]\nauto_risks_accepted = 5\ntheme = "again"\n');
     expect(acceptance.reread()).toBe(true);
   });
 
   it('a file that cannot be read or parsed is NOT an acceptance (fail closed)', () => {
-    const f = fixture('[preferences]\nauto_risks_accepted = 4\n');
+    const f = fixture('[preferences]\nauto_risks_accepted = 5\n');
     const acceptance = f.runtime.authority.acceptance;
     writeFileSync(f.configPath, '[preferences\nthis is not toml');
     expect(acceptance.reread()).toBe(false);
@@ -206,7 +206,7 @@ describe('re-reading before a turn', () => {
   });
 
   it('a file that stays unreadable is not an acceptance on any look at it, however often the host looks: a failed read is never remembered as a good one', () => {
-    const f = fixture('[preferences]\nauto_risks_accepted = 4\n');
+    const f = fixture('[preferences]\nauto_risks_accepted = 5\n');
     const acceptance = f.runtime.authority.acceptance;
     expect(acceptance.reread(), 'the control: the file is read and accepted once').toBe(true);
     writeFileSync(f.configPath, '[preferences\nnot toml');
@@ -215,7 +215,7 @@ describe('re-reading before a turn', () => {
   });
 
   it('a file rewritten in place to a record of the same size is read again: what tells it apart is more than its length', () => {
-    const f = fixture('[preferences]\nauto_risks_accepted = 4\n');
+    const f = fixture('[preferences]\nauto_risks_accepted = 5\n');
     const acceptance = f.runtime.authority.acceptance;
     expect(acceptance.reread()).toBe(true);
     const before = readFileSync(f.configPath);
@@ -233,7 +233,7 @@ describe('re-reading before a turn', () => {
     mkdirSync(join(f.cwd, '.relavium'));
     writeFileSync(
       join(f.cwd, '.relavium', 'project.toml'),
-      '[preferences]\nauto_risks_accepted = 4\n',
+      '[preferences]\nauto_risks_accepted = 5\n',
     );
     expect(() => f.runtime.read(f.cwd)).toThrow();
     expect(f.runtime.authority.acceptance.accepted()).toBe(false);

@@ -540,7 +540,7 @@ describe('operator Settings', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       globalConfigPath(home),
-      '[preferences]\nauto_risks_accepted = 4\ndefault_mode = "auto"\n',
+      '[preferences]\nauto_risks_accepted = 5\ndefault_mode = "auto"\n',
     );
     const test = rig('limits');
     const select = (label: string) => {

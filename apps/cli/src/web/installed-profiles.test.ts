@@ -6,13 +6,28 @@ const schema = 'c'.repeat(64);
 const http = { transport: 'http', local: false, bearer: false } as const;
 
 describe('installed chat network profiles', () => {
-  it('ships without an approved target, even on an interactive terminal', () => {
+  it('enables all implemented profiles on an ordinary interactive build only', () => {
+    const io = { stdinIsTty: true, stdoutIsTty: true, env: {} };
+    const options = { json: false, configPath: undefined };
+    const profiles = installedNetworkProfiles(io, options).networkProfiles;
+    expect(profiles?.publicWeb).toBe(true);
+    expect(profiles?.guidedSchema).toMatch(/^[a-f0-9]{64}$/u);
+    expect(profiles?.pages?.current()).toBe(true);
+    expect(profiles?.keyed?.noninteractive()).toBe(true);
+    expect(profiles?.authoredHttp).toBeDefined();
+    for (const transport of ['http', 'sse', 'websocket'] as const) {
+      expect(profiles?.enabled(transport, true, false)).toBe(true);
+      expect(profiles?.enabled(transport, true, true)).toBe(false);
+      for (const bearer of [true, false])
+        expect(profiles?.enabled(transport, false, bearer)).toBe(transport !== 'websocket');
+    }
+    expect(installedNetworkProfiles(io, { ...options, json: true })).toEqual({});
+    for (const override of [{ stdinIsTty: false }, { stdoutIsTty: false }, { env: { CI: 'true' } }])
+      expect(installedNetworkProfiles({ ...io, ...override }, options)).toEqual({});
     expect(
-      installedNetworkProfiles(
-        { stdinIsTty: true, stdoutIsTty: true, env: {} },
-        { json: false, configPath: undefined },
-      ),
-    ).toEqual({});
+      installedNetworkProfiles(io, { ...options, configPath: '/custom.toml' }).networkProfiles
+        ?.publicWeb,
+    ).toBeUndefined();
   });
 
   it('cannot infer an enabled path from discovery or from another transport', () => {

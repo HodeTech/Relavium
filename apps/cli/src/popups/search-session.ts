@@ -29,7 +29,8 @@ const ROUTES = 0,
   KEY_INFO = 13,
   KEY_EDIT = 14,
   KEY_TEST = 15,
-  KEY_USE = 16;
+  KEY_USE = 16,
+  PUBLIC = 17;
 const choose = { key: ' ', verb: 'select', firstPressOnly: true } as const;
 
 function report(lines: readonly string[]): PopupContent {
@@ -82,8 +83,11 @@ function routes(
   manage: boolean,
   actions?: SearchChatActions,
 ): PopupContent {
-  const guided =
-    state.readiness === 'model'
+  const guided = state.publicSearch
+    ? state.publicSearch.active
+      ? 'On demand'
+      : 'Use here'
+    : state.readiness === 'model'
       ? state.route === 'exa-mcp'
         ? 'Saved · inactive'
         : 'Unavailable'
@@ -99,8 +103,9 @@ function routes(
                 ? 'Finish setup'
                 : 'Limited free access';
   const readiness = state.route === 'exa-api' ? state.keyed?.readiness : state.readiness;
-  const status =
-    state.route === 'exa-api'
+  const status = state.publicSearch?.active
+    ? 'Exa MCP · No account · Connects when you search'
+    : state.route === 'exa-api'
       ? (state.keyed?.status ?? 'Saved · Keyed search unavailable')
       : state.readiness === 'model'
         ? modelHint
@@ -402,6 +407,29 @@ export function openSearchSession(
         'Unavailable · Keyed search has not been qualified in this build.',
         'Exa API uses account credits. No key is read here.',
       );
+    if (id === 'guide' && current.publicSearch) {
+      const enable = current.publicSearch.enable;
+      const lines = [
+        'Project · ' + current.project,
+        'Exa MCP · No account. The service receives your phrase as query and objective for five results.',
+        'Auto can search without asking. Other modes show a card for each request. Results go to your chat models.',
+        'Use public text only. No fallback to your personal API key.',
+      ];
+      if (!enable) return info(ctx, ...lines);
+      return review(
+        ctx,
+        PUBLIC,
+        [...lines, 'Replaces · ' + current.previous],
+        'Use account-free Search for this project?',
+        async (signal) => {
+          enable();
+          committed = 'Account-free Search enabled for this project.';
+          ctx.notifyHost(committed);
+          const next = await reload(signal);
+          if (!signal.aborted) show(ctx, next);
+        },
+      );
+    }
     if (id === 'details' && current.route === 'exa-api')
       return info(
         ctx,
@@ -511,6 +539,7 @@ export function openSearchSession(
         confirm('Review key change', 'confirm', ACCOUNT),
         confirm('Review test', 'test', ACCOUNT),
         confirm('Use in this project', 'use', ACCOUNT),
+        confirm('Use account-free Search', 'use'),
       ],
     },
     {

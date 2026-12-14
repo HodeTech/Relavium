@@ -30,6 +30,7 @@ export function composeNetworkProfiles(
   return Object.freeze({
     current,
     enabled,
+    ...(qualified.publicWeb ? { publicWeb: true as const } : {}),
     ...(authoredHttp ? { authoredHttp: egress } : {}),
     ...(pages ? { pages: Object.freeze({ current, egress }) } : {}),
     ...(keyed
@@ -48,17 +49,13 @@ export function composeNetworkProfiles(
 }
 
 /** Shared by the two interactive hosts. No work at startup beyond the
- * installed target lookup. A supported build still needs operator grants. */
+ * composing local capabilities. Connections are owned by the session. */
 export function installedNetworkProfiles(
   io: Pick<CliIo, 'stdinIsTty' | 'stdoutIsTty' | 'env'>,
   global: Pick<GlobalOptions, 'json' | 'configPath'>,
 ) {
-  const target = installed.find(
-    ({ platform, arch }) => platform === process.platform && arch === process.arch,
-  );
-  if (!target) return {};
   const networkProfiles = composeNetworkProfiles(
-    target.profiles,
+    installed,
     nodeEgressDeps,
     () =>
       isInteractiveTerminal({

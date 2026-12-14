@@ -31,6 +31,7 @@ import {
 import {
   prepareSearchChoice,
   projectSearch,
+  usesPublicSearch,
   selectedSearchCurrent,
   type GuidedSearchBinding,
 } from './project-search.js';
@@ -96,19 +97,29 @@ export function readGuidedSetup(
     }
   };
   const choice = readChoice();
+  const capable = !!(
+    access?.profiles.publicWeb &&
+    !access.keyedOnly &&
+    access.profiles.guidedSchema &&
+    access.profiles.enabled('http', false, false)
+  );
+  const anonymous = choice && capable && usesPublicSearch(choice);
+  const stored = choice?.value?.route;
+  const route = stored === 'exa-mcp' || stored === 'exa-api' ? stored : undefined;
   const off =
-    choice && choice.state !== 'off'
-      ? prepareSearchChoice(context, choice.version, null)
+    choice && stored !== 'disabled' && (anonymous || choice.state !== 'off')
+      ? prepareSearchChoice(context, choice.version, anonymous ? 'disabled' : null)
       : undefined;
-  const route = choice?.value?.route;
   const previous =
     route === 'exa-api'
       ? 'Exa API · uses account credits'
       : route === 'exa-mcp'
         ? 'Exa MCP · limited free access'
-        : choice?.state === 'off'
-          ? 'Off'
-          : 'Needs review';
+        : anonymous
+          ? 'Exa MCP · On demand'
+          : choice?.state === 'off' || stored === 'disabled'
+            ? 'Off'
+            : 'Needs review';
   const scopeLines = ['Project · ' + project, 'Previous Search selection · ' + previous];
   const assertProject = () => {
     owner.assertAdmitting();
@@ -219,6 +230,24 @@ export function readGuidedSetup(
       reason:
         'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
     };
+  if (capable && stored !== 'exa-mcp' && choice.state !== 'review_required') {
+    const edit = anonymous ? undefined : prepareSearchChoice(context, choice.version, 'exa-public');
+    return {
+      ...base,
+      saved: false,
+      selected: false,
+      publicSearch: {
+        active: !!anonymous,
+        ...(edit
+          ? {
+              enable: () => {
+                edit.publish(assertProject);
+              },
+            }
+          : {}),
+      },
+    };
+  }
   // A broken or unavailable profile must not prevent a restrictive project edit.
   try {
     return {
@@ -503,6 +532,7 @@ export interface DiscoveryReview {
   discover(signal: AbortSignal): Promise<UseSearchReview>;
 }
 export interface GuidedSetup {
+  readonly publicSearch?: { readonly active: boolean; readonly enable?: () => void };
   readonly keyed?: KeyedSetup;
   readonly readiness?: ReturnType<typeof searchReadiness>['state'];
   readonly activeMode?: import('@relavium/shared').ChatMode;
