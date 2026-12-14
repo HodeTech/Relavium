@@ -4,6 +4,9 @@
 - **Date**: 2026-12-14
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [MVP-7](../roadmap/phases/mvp-7.md), [Auto](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), [Settings](0223-separate-configuration-from-effective-access-in-the-cli.md)
 
+> **Amended 2026-12-15 by [ADR-0226](0226-make-web-turn-limits-optional.md).**
+> Auto version 6 covers optional Web limits.
+
 ## Context
 
 The maintainer tried to summarize a public URL on the normal CLI. The

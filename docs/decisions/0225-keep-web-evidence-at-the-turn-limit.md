@@ -4,6 +4,9 @@
 - **Date**: 2026-12-15
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [Denied calls](0117-a-denied-tool-call-returns-to-the-model.md), [Web at use](0224-review-built-in-web-requests-at-use.md)
 
+> **Amended 2026-12-15 by [ADR-0226](0226-make-web-turn-limits-optional.md).**
+> The Web limits are now opt-in. The exhaustion behavior still applies.
+
 ## Context
 
 In both Ask and Auto, the maintainer saw three completed searches

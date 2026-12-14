@@ -269,6 +269,7 @@ flowchart TD
 | 0223 | [Separate configuration from effective access in the CLI](0223-separate-configuration-from-effective-access-in-the-cli.md) | Accepted | 2026-12-14 |
 | 0224 | [Review built-in Web requests at use](0224-review-built-in-web-requests-at-use.md) | Accepted | 2026-12-14 |
 | 0225 | [Keep Web evidence at the turn limit](0225-keep-web-evidence-at-the-turn-limit.md) | Accepted | 2026-12-15 |
+| 0226 | [Make Web turn limits optional](0226-make-web-turn-limits-optional.md) | Accepted | 2026-12-15 |
 
 ## Creating a new ADR
 
