@@ -177,9 +177,8 @@ export async function collectAllTools(
     //
     // It did not, and the gap was the whole point of the bound. The budget lived one layer up in
     // `buildServerToolDefs`, so a server was paged to exhaustion FIRST and bounded afterwards: 100 pages at up
-    // to 4 MiB each is ~400 MiB held on a remote transport before admission began, and `stdio` has no
-    // transport byte bound at all, so there is no ceiling on that side. Bounding what is admitted while
-    // fetching everything is a bound on the wrong thing.
+    // to 4 MiB each is ~400 MiB held on a remote transport before admission began. The SDK's stdio
+    // receive buffer cap applies to pending bytes and cannot limit the sum of parsed pages.
     //
     // Measured on the RAW definitions rather than the shaped ones, deliberately: the shaping is what we are
     // trying not to have to do 50 000 times. The admission budget in `buildServerToolDefs` is unchanged and

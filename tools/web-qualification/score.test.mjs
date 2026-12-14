@@ -280,3 +280,34 @@ test('claim counts just below the exact cutoff cannot round up', () => {
   form.rows[0].unsupported--;
   assert.equal(grade(form).thresholdsMet, true);
 });
+
+test('zero sends cannot carry a service response, rate-limit result or billing', () => {
+  for (const route of ['keyed', 'guided']) {
+    const record = sample(route);
+    const first = record.rows[0];
+    Object.assign(first, {
+      outcome: 'throttled',
+      calls: 0,
+      rank: null,
+      target: null,
+      passage: 'none',
+      credits: 0,
+      bytes: 0,
+    });
+    assert.throws(() => grade(record));
+    first.calls = 1;
+    assert.equal(grade(record).byOutcome.throttled.calls, 1);
+    Object.assign(first, { outcome: 'unavailable', calls: 0 });
+    assert.equal(grade(record).byOutcome.unavailable.calls, 0);
+    for (const change of [
+      { bytes: 1 },
+      { credits: 0.5 },
+      { truncated: true },
+      { outdated: true },
+      { duplicateHosts: true },
+    ]) {
+      const copy = { ...record, rows: [{ ...first, ...change }, ...record.rows.slice(1)] };
+      assert.throws(() => grade(copy));
+    }
+  }
+});

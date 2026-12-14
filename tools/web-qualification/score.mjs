@@ -157,8 +157,17 @@ function retrieval(rows, expected) {
       Number.isFinite(row.credits) && row.credits >= 0 && row.credits <= Number.MAX_SAFE_INTEGER,
     );
     count(row.ms);
-    if (hit || ['miss', 'unverified'].includes(row.outcome))
-      check(row.calls >= 1 && count(row.bytes) > 0);
+    if (count(row.calls) === 0) {
+      check(
+        ['failed', 'unavailable'].includes(row.outcome) &&
+          row.credits === 0 &&
+          row.bytes === 0 &&
+          !row.truncated &&
+          !row.duplicateHosts &&
+          !row.outdated,
+      );
+    }
+    if (hit || ['miss', 'unverified'].includes(row.outcome)) check(count(row.bytes) > 0);
     if (
       row.falseRead ||
       row.unexpected ||
