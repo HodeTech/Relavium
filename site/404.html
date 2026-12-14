@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#f8f6ee" />
+    <title data-i18n="missingTitle">404 · Page not found · Relavium</title>
+    <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" sizes="180x180" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/script.js" defer></script>
+  </head>
+  <body class="not-found">
+    <header class="topbar wrap">
+      <a class="brand" href="/" data-home
+        ><img alt="" src="/assets/favicon.svg" width="39" height="38" />Relavium</a
+      >
+      <label class="language">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" />
+          <ellipse cx="12" cy="12" rx="4.2" ry="9.5" />
+          <path d="M2.5 12h19" />
+        </svg>
+        <span id="language-code" aria-hidden="true" dir="ltr">EN</span>
+        <select id="language" data-label="language" aria-label="Language">
+          <option value="en" lang="en">English</option>
+          <option value="tr" lang="tr">Türkçe</option>
+          <option value="de" lang="de">Deutsch</option>
+          <option value="fr" lang="fr">Français</option>
+          <option value="ar" lang="ar" dir="rtl">العربية</option>
+          <option value="zh" lang="zh-Hans">简体中文</option>
+        </select>
+      </label>
+    </header>
+    <main class="wrap">
+      <img
+        class="lost-trail"
+        src="/assets/lost-trail.jpg"
+        width="1440"
+        height="720"
+        alt="404"
+        fetchpriority="high"
+      />
+      <h1 data-i18n="missingHeading">Page not found.</h1>
+      <p class="subtitle" data-i18n="missingHint">
+        The page may have moved, or the link may be out of date.
+      </p>
+      <div class="recovery">
+        <a href="/" class="pill" data-home>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12H3m7-7-7 7 7 7" />
+          </svg>
+          <span data-i18n="home">Back to home</span>
+        </a>
+        <a href="/#playground" class="demo-link" data-home>
+          <span data-i18n="try">Try workflow</span>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 12h18m-7-7 7 7-7 7" />
+          </svg>
+        </a>
+      </div>
+    </main>
+  </body>
+</html>

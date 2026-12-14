@@ -18,7 +18,7 @@ ROOT = Path("/srv/relavium-website")
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_FILES = 128
 RELEASE = re.compile(r"[0-9a-f]{64}")
-ROOT_FILES = {"index.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml"}
+ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml"}
 ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*\.(?:avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
 CANONICAL = 'rel="canonical" href="https://relavium.ai/"'
 
@@ -95,16 +95,24 @@ def point_to(current, target, scratch):
 
 def check_preview(directory):
     connection = http.client.HTTPConnection("127.0.0.1", 7080, timeout=4)
+
+    def verify(url, status, path):
+        expected = path.read_bytes()
+        connection.request("GET", url)
+        response = connection.getresponse()
+        if response.status != status or response.read(len(expected) + 1) != expected:
+            raise ValueError(f"Caddy preview did not serve {url} with status {status}")
+
     try:
         for path in sorted(directory.rglob("*")):
             if path.is_file():
                 relative = path.relative_to(directory).as_posix()
                 url = "/" if relative == "index.html" else "/" + relative
-                expected = path.read_bytes()
-                connection.request("GET", url)
-                response = connection.getresponse()
-                if response.status != 200 or response.read(len(expected) + 1) != expected:
-                    raise ValueError("Caddy preview failed to serve the release")
+                verify(url, 404 if relative == "404.html" else 200, path)
+        # Retained releases from before the custom page can still be rolled back.
+        missing = directory / "404.html"
+        if missing.is_file():
+            verify("/missing/preview-check", 404, missing)
     finally:
         connection.close()
 

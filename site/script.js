@@ -21,6 +21,10 @@ function element(tag, suffix = '') {
 /** @type {Record<Exclude<Language, 'en'>, Record<string, string>>} */
 const pageText = {
   tr: {
+    missingTitle: '404 · Sayfa bulunamadı · Relavium',
+    missingHeading: 'Sayfa bulunamadı.',
+    missingHint: 'Sayfa taşınmış ya da bağlantı değişmiş olabilir.',
+    home: 'Ana sayfaya dön',
     pageTitle: 'Relavium — Yerel çalışmaya öncelik veren yapay zekâ ajan platformu',
     description:
       'Terminalinizde bir yapay zekâ ajanıyla başlayın. Relavium ile farklı modelleri ve MCP araçlarını bir araya getirip sohbetinizi tekrar kullanabileceğiniz bir YAML iş akışına dönüştürün.',
@@ -108,6 +112,10 @@ const pageText = {
     download: 'İndir',
   },
   de: {
+    missingTitle: '404 · Seite nicht gefunden · Relavium',
+    missingHeading: 'Seite nicht gefunden.',
+    missingHint: 'Vielleicht wurde die Seite verschoben oder der Link ist veraltet.',
+    home: 'Zur Startseite',
     pageTitle: 'Relavium — Plattform für KI-Agenten mit lokaler Ausführung',
     description:
       'Starten Sie mit einem KI-Agenten im Terminal. Kombinieren Sie Modelle, binden Sie MCP-Tools ein und erstellen Sie mit Relavium aus einer Sitzung einen wiederverwendbaren YAML-Workflow.',
@@ -195,6 +203,10 @@ const pageText = {
     download: 'Herunterladen',
   },
   fr: {
+    missingTitle: '404 · Page introuvable · Relavium',
+    missingHeading: 'Page introuvable.',
+    missingHint: 'La page a peut-être été déplacée ou le lien n’est plus à jour.',
+    home: 'Retour à l’accueil',
     pageTitle: 'Relavium — Plateforme d’agents IA privilégiant l’exécution locale',
     description:
       'Lancez un agent IA dans votre terminal. Avec Relavium, combinez des modèles, connectez des outils MCP et transformez une session en workflow YAML réutilisable.',
@@ -280,6 +292,10 @@ const pageText = {
     download: 'Télécharger',
   },
   ar: {
+    missingTitle: '404 · الصفحة غير موجودة · Relavium',
+    missingHeading: 'الصفحة غير موجودة',
+    missingHint: 'ربما تغيّر عنوان الصفحة أو لم يعد الرابط صالحًا.',
+    home: 'العودة إلى الصفحة الرئيسية',
     pageTitle: 'Relavium — منصة لوكلاء الذكاء الاصطناعي تعطي الأولوية للتشغيل المحلي',
     description:
       'ابدأ بوكيل ذكاء اصطناعي في الطرفية. اجمع بين نماذج متعددة واربط أدوات MCP وحوّل جلستك إلى سير عمل قابل لإعادة الاستخدام بصيغة YAML مع Relavium.',
@@ -365,6 +381,10 @@ const pageText = {
     download: 'تنزيل',
   },
   zh: {
+    missingTitle: '404 · 找不到页面 · Relavium',
+    missingHeading: '找不到页面',
+    missingHint: '页面可能已移动，或链接已失效。',
+    home: '返回首页',
     pageTitle: 'Relavium — 本地优先的 AI 智能体平台',
     description:
       '在终端里与 AI 智能体开始对话。用 Relavium 组合不同模型、连接 MCP 工具，把一次会话转成可复用的 YAML 工作流。',
@@ -636,12 +656,14 @@ function bindPage() {
   function apply(code) {
     language = code;
     words = uiText[code];
-    demo = demos[code];
     document.documentElement.lang = code === 'zh' ? 'zh-Hans' : code;
     document.documentElement.dir = code === 'ar' ? 'rtl' : 'ltr';
     picker.value = code;
     badge.textContent = code === 'zh' ? '中文' : code === 'ar' ? 'العربية' : code.toUpperCase();
     for (const render of bindings) render(code);
+    for (const link of document.links) {
+      if (link.hasAttribute('data-home')) link.search = '?lang=' + code;
+    }
     document.dispatchEvent(new Event('languagechange'));
   }
   picker.addEventListener('change', () => {
@@ -670,7 +692,6 @@ function identifier(text) {
 
 let language = initialLanguage();
 let words = uiText[language];
-let demo = demos[language];
 
 function setupNavigation() {
   const menu = element('button', '#menu');
@@ -762,7 +783,7 @@ function setupHandoffs(stops) {
   function resetJobs() {
     stops.forEach((stop, i) => {
       delete stop.dataset.phase;
-      jobs[i].textContent = demo.team[i].idle;
+      jobs[i].textContent = demos[language].team[i].idle;
     });
   }
 
@@ -772,7 +793,7 @@ function setupHandoffs(stops) {
       const phase = time < 0 ? 'waiting' : time < work ? 'working' : 'done';
       if (stop.dataset.phase !== phase) {
         stop.dataset.phase = phase;
-        jobs[i].textContent = demo.team[i][phase === 'waiting' ? 'idle' : phase];
+        jobs[i].textContent = demos[language].team[i][phase === 'waiting' ? 'idle' : phase];
       }
       const leg = paths[i];
       if (!leg) return;
@@ -866,6 +887,7 @@ function setupExample() {
   /** @param {number} step */
   function show(step) {
     index = step;
+    const demo = demos[language];
     const sample = demo.team[index];
     inspect(!!sample);
     stops.forEach((stop, i) => stop.setAttribute('aria-pressed', String(i === index)));
@@ -938,7 +960,7 @@ function setupPlayground() {
   // A language change redraws the current state without restarting the timer
   // or discarding the selected models, decision or run history.
   function render() {
-    const scenario = demo.scenarios[scenarioIndex];
+    const scenario = demos[language].scenarios[scenarioIndex];
     const team = selectedTeam();
     const busy = step >= 0 && step < agents.length;
     const waiting = step === agents.length && decision === undefined;
@@ -1077,8 +1099,10 @@ function setupPlayground() {
 }
 
 bindPage();
-setupNavigation();
-setupCopy();
-setupExample();
-setupPlayground();
+if (!document.body.classList.contains('not-found')) {
+  setupNavigation();
+  setupCopy();
+  setupExample();
+  setupPlayground();
+}
 document.documentElement.classList.add('ready');

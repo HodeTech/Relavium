@@ -1926,3 +1926,76 @@ html:not(.ready) .command {
     flex-wrap: wrap;
   }
 }
+
+/* A missing path can be arbitrarily deep. The illustration and links use the site root. */
+.not-found {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+.not-found .topbar {
+  display: flex;
+  justify-content: space-between;
+  margin-block: 0;
+}
+.not-found main {
+  text-align: center;
+  padding-block: 12px clamp(42px, 11svh, 120px);
+}
+.lost-trail {
+  display: block;
+  width: min(100%, 83svh, 740px);
+  height: auto;
+  margin-inline: auto;
+  filter: brightness(1.02);
+  mix-blend-mode: multiply;
+}
+.not-found h1 {
+  margin: clamp(12px, 2.5svh, 28px) auto 0;
+  font-size: clamp(2.25rem, 5vw, 4.5rem);
+  line-height: 1.12;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.not-found .subtitle {
+  max-width: 42ch;
+  margin: 16px auto 0;
+  text-wrap: balance;
+}
+.not-found .recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 32px;
+  margin-top: clamp(24px, 4svh, 40px);
+}
+[dir='rtl'] .recovery .icon {
+  transform: scaleX(-1);
+}
+:root:lang(ar) .not-found h1 {
+  font-family: 'Noto Sans Arabic', Tahoma, system-ui, sans-serif;
+  font-size: clamp(2rem, 4vw, 3.75rem);
+  letter-spacing: normal;
+  font-weight: 650;
+  line-height: 1.5;
+}
+:root:lang(zh) .not-found h1 {
+  font-family: 'Songti SC', 'Noto Serif CJK SC', 'STSong', 'Noto Sans SC', serif;
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: 1.3;
+}
+:root:lang(zh) .not-found .subtitle {
+  max-width: 22em;
+}
+@media (max-width: 520px) {
+  .not-found .recovery {
+    flex-direction: column;
+  }
+  .not-found .subtitle {
+    max-width: 31ch;
+  }
+}

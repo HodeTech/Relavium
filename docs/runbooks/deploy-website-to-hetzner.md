@@ -5,6 +5,19 @@ on the Helsinki Hetzner server that hosts Catalog. The website has its own servi
 listener and release directory. See the [workflow](../../.github/workflows/website-hetzner.yml)
 and [host configuration](../../infra/hetzner/).
 
+## First release with the custom 404 page
+
+Before publishing the first archive containing `404.html`, update the host copies of
+[website-deploy.py](../../infra/hetzner/website-deploy.py) and
+[website-preview.caddy](../../infra/hetzner/website-preview.caddy) at the locations in
+[Host recovery](#host-recovery). The previous receiver rejects the new file. Leave
+`RELAVIUM_WEBSITE_ROOT` and `RELAVIUM_WEBSITE_PORT` unset on the host. Validate and reload
+Caddy. Both listeners import the same error handler.
+
+After publishing, check that a nested path such as `/missing/example?lang=tr` returns
+HTTP 404 with the custom page, keeps its URL and links back to the homepage. The loopback
+check verifies the response status and body before accepting the release.
+
 ## Publish an update
 
 1. Merge the reviewed website changes from `development` into `main` through a pull request.

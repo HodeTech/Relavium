@@ -1,14 +1,26 @@
 (relavium-website-files) {
-	root * /srv/relavium-website/current
+	root * {$RELAVIUM_WEBSITE_ROOT:/srv/relavium-website/current}
 	header X-Content-Type-Options nosniff
 	header Cache-Control "public, no-cache, must-revalidate"
 	encode zstd gzip
+	# The root is the only directory with a page. A file URL with an
+	# extra slash would resolve the homepage's relative assets incorrectly.
+	@missing {
+		not path /
+		path /404.html */
+	}
+	error @missing 404
 	file_server {
 		disable_canonical_uris
+		hide README.md .DS_Store
+	}
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
 	}
 }
 
-http://127.0.0.1:7080 {
+http://127.0.0.1:{$RELAVIUM_WEBSITE_PORT:7080} {
 	bind 127.0.0.1
 	import relavium-website-files
 }

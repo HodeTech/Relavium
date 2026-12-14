@@ -1,18 +1,21 @@
 # Relavium website
 
-This is a standalone static site for [relavium.ai](https://relavium.ai/). It has no build step, server-side components, API keys or analytics. From the repository root, preview it with
+This is a standalone static site for [relavium.ai](https://relavium.ai/). It has no build step, server-side components, API keys or analytics. From the repository root, preview the site and its error handling with [Caddy](https://caddyserver.com/docs/install).
 
 ```sh
-python3 -m http.server 4207 --bind 127.0.0.1 --directory site
+RELAVIUM_WEBSITE_ROOT="$PWD/site" RELAVIUM_WEBSITE_PORT=4207 \
+  caddy run --adapter caddyfile --config infra/hetzner/website-preview.caddy
 ```
 
-Open [the preview](http://127.0.0.1:4207/). To deploy, serve `index.html`, `styles.css`, `script.js`, `workflow.js`, `hello.relavium.yaml` and the assets referenced by the page, including all four font licenses. Keep their relative paths. HTTPS or localhost enables clipboard access. If access fails, the page selects the command for manual copying.
+Open [the preview](http://127.0.0.1:4207/) and [a missing path](http://127.0.0.1:4207/missing/example?lang=tr). The missing path should keep its address and return HTTP 404 with [404.html](404.html). Use root-relative URLs on that page so nested paths resolve assets and recovery links correctly. A plain `python3 -m http.server` preview can serve both HTML files directly but uses its own error page for missing paths.
+
+The [release procedure](../docs/runbooks/deploy-website-to-hetzner.md) serves `index.html`, `404.html`, `styles.css`, `script.js`, `workflow.js`, `hello.relavium.yaml` and the assets referenced by the pages, including all four font licenses. Keep their relative paths. HTTPS or localhost enables clipboard access. If access fails, the page selects the command for manual copying.
 
 ## Languages
 
 The header picker supports [English](http://127.0.0.1:4207/?lang=en), [Turkish](http://127.0.0.1:4207/?lang=tr), [German](http://127.0.0.1:4207/?lang=de), [French](http://127.0.0.1:4207/?lang=fr), [Arabic](http://127.0.0.1:4207/?lang=ar) and [Simplified Chinese](http://127.0.0.1:4207/?lang=zh). The page checks the `lang` query parameter, the visitor's saved choice and the browser's preferred languages in that order. English is the fallback and the static HTML served without JavaScript. Only an explicit selection updates `localStorage` under `relavium.site.language`.
 
-English page copy and accessibility labels live in [index.html](index.html). Match each `data-i18n` and `data-label` key in [script.js](script.js). Numbered slots such as `{0}` preserve the corresponding child links or code elements. The same script holds dynamic button labels and notices. Edit handoffs, tasks, simulated results and YAML prompts in [workflow.js](workflow.js). Preserve identifiers, tool names, command syntax and the expected output of the keyless example.
+English page copy and accessibility labels live in [index.html](index.html) and [404.html](404.html). Match each `data-i18n` and `data-label` key in [script.js](script.js). Numbered slots such as `{0}` preserve the corresponding child links or code elements. The same script holds dynamic button labels and notices. Edit handoffs, tasks, simulated results and YAML prompts in [workflow.js](workflow.js). Preserve identifiers, tool names, command syntax and the expected output of the keyless example.
 
 When testing, switch languages during a run and at approval. Verify that the selected models and history survive. Check that handoffs travel right to left in Arabic, with identifiers and code still readable left to right. For Chinese, check narrow screens and line breaks around punctuation. If the Chinese copy gains characters, refresh the local fallback font from [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) using FontTools with WOFF2 support. The subset includes the characters used in the HTML and both scripts in the ranges U+3000–303F, U+3400–9FFF and U+FF00–FFEF.
 
