@@ -19,10 +19,12 @@ merged the MVP-9 provider, model, catalog and local MCP implementation into
 `main` as `7d0c44f0e`. The [merge checkpoint](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 records the final checks and what remains disabled.
 
-**In development — [MVP-7](phases/mvp-7.md#delivery-order).**
-The [implementation log](phases/mvp-7/implementation-log.md) tracks the
-D90 and D49 ruling, the shared HTTP foundation and remaining qualification.
-The Web and Auto decisions landed as documentation in PR #106.
+**[MVP-7](phases/mvp-7.md#delivery-order) on `development` · controlled implementation.**
+The [integration results](phases/mvp-7/results.md) cover G30, both search
+routes, page reading, network MCP and the handover. The
+[implementation log](phases/mvp-7/implementation-log.md) records the D90
+and D49 ruling and the reviews. New network profiles remain closed in
+production pending service, user, performance and platform evidence.
 In parallel, continue the [MVP-9 qualification work](phases/mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect).
 **Planned for M3.5 · [MVP-12](phases/mvp-12.md).** After Web and the MVP-9 handover,
 make the CLI easier to read, inspect and recover. [Baseline collection](phases/mvp-12/verification.md)
@@ -657,14 +659,15 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    `/export` hint, 2.6.D's `{{ctx.*}}` and `agent run --input`, and starter content (MVP-A19). The generated
    workflow is offered for an operator-confirmed run. See the [MVP and orchestration boundary](phases/phase-2.6-conversational-authoring.md#chat-orchestration-and-the-cli-mvp-boundary)
    for chat delegation, task-specific models and model-initiated background runs.
-7. **MVP-7 — Web. Next implementation milestone.** The [delivery plan](phases/mvp-7.md) covers G30 (rows 13a–13c,
+7. **MVP-7 — Web. Controlled paths implemented, qualification open.** The [delivery plan](phases/mvp-7.md) covers G30 (rows 13a–13c,
    with 13c recut while Step 12b is paused), 2.6.M search activation and page reading
    through `http_request`. [ADR-0215](../decisions/0215-offer-account-free-search-through-one-selected-route.md)
    selects account-free Exa MCP first and a separate, optional Exa API key.
    [ADR-0216](../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md)
    requires no approval cards for enabled search, page reads or MCP tools in Auto.
    The phase includes [MVP-A21 network MCP attachment and use](phases/mvp-7/network-mcp.md)
-   for the built-in chat agent. PR #106 left network activation to MVP-7.
+   for the built-in chat agent. See [profile status](phases/mvp-7/results.md#activation-and-handover)
+   before enabling any path.
 8. **MVP-8 — The Home as hub.** *(**Complete on `main`: [PR #102](https://github.com/HodeTech/Relavium/pull/102), merged 2026-11-24 as `c17e9763`; the [merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-102-merge-checkpoint-2026-11-24) has the evidence.** Pre-flight 2026-11-22; [ADR-0139](../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) and [ADR-0140](../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) Accepted on 2026-11-22; five steps in the [plan](phases/phase-2.6-conversational-authoring.md#mvp-8-pre-flight-review-and-plan-2026-11-22).)* Phase 2.6 ADR row 6; 2.6.H's history data layer as far as G needs it (one additive migration, pins, the durable tool trace); 2.6.K's
    shared resume core; 2.6.G's `/agents` and its detail, the actionable strip's content (within MVP-3's row budget) with an idle refresh,
    `/workflows` (defined, active, history, run detail, node detail) and the bound-agent view (`/agent`); Home `/help`; `logs --follow/--failed`; the `/import` and `models pricing` forms.
@@ -728,8 +731,8 @@ launch or general follow-up close-out is qualified yet.
 **Remaining order under D106 (2026-12-14) · MVP-7 → MVP-9 qualification and handover → [MVP-12](phases/mvp-12.md) → MVP-10.**
 The [MVP-9 foundation](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 landed ahead of Web. D105 records how enabled tools behave in Auto.
-Activation of built-in network MCP requires the MVP-7 policy and
-qualification evidence before product completion.
+[ADR-0217](../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+settles the MVP-7 policy. Built-in network MCP still requires qualification.
 [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
 permits independent local management and controlled qualification.
 

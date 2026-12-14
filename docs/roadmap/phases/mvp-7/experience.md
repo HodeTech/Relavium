@@ -1,6 +1,6 @@
 # MVP-7 operator journeys and terminal design
 
-> Status: Proposed · 2026-12-13 · [scope and mode decisions](../mvp-7.md#proposed-mode-matrix)
+> Design for controlled implementation · [Results and remaining gates](results.md) · 2026-12-14 · [scope and mode decisions](../mvp-7.md#proposed-mode-matrix)
 
 ## What a person should know at a glance
 

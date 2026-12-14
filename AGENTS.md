@@ -60,9 +60,11 @@ two-tier Node 22 verification (a targeted per-commit slice plus a nightly/on-dem
 model and catalog foundation and local MCP management into `main` on 2026-12-13
 (`7d0c44f0e`). Read the [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 and [review corrections](docs/roadmap/phases/mvp-9/pr-106-corrections.md) before changing these paths.
-Next is [MVP-7 unit 0](docs/roadmap/phases/mvp-7.md#delivery-order). ADR-0215 and
-ADR-0216 document decisions. D90 network activation, MVP-9 production qualification
-and MVP-10 release remain open.
+[MVP-7](docs/roadmap/phases/mvp-7.md) units 0–6 have a controlled implementation
+on `development` under ADR-0215 through ADR-0219. Read the
+[integration results](docs/roadmap/phases/mvp-7/results.md) before changing
+Web or built-in network MCP. D90 policy is settled. Production activation,
+MVP-9 qualification, MVP-12 and the MVP-10 release remain open.
 
 The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
 a separate security sitting. CLAUDE.md carries the full summary.

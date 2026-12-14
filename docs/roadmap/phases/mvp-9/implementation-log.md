@@ -755,3 +755,17 @@ Distinguish recorded fixtures from operator or production evidence.
 Report material discrepancies with their impact, source location and a
 reproducible check. Identify which claims the available evidence supports.
 ```
+
+## MVP-7 return to V6 and V7 · 2026-12-14
+
+The [controlled results](../mvp-7/results.md#activation-and-handover)
+exercise the built-in agent with an explicit network tool set, its
+separate Auto subset and a selected guided route. The [combined task](../mvp-7/results.md#combined-auto-exercise)
+covers Home and standalone chat in both renderers with an installed
+SDK and controlled connections. Registration alone still conveys no
+permission.
+
+V6 retains the operator and real-terminal trial, the installed transport
+matrix and two-process withdrawal. V7 retains service and native platform
+qualification, recovery, catalog and release evidence. Keep the network
+profile closed until its independent gates pass. Local stdio is unchanged.

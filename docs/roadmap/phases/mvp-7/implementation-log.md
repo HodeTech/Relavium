@@ -1,8 +1,9 @@
 # MVP-7 implementation log
 
-- **Date**: 2026-12-13
+- **Period**: 2026-12-13 to 2026-12-14
+- **Evidence**: [Integrated results, profile status and remaining qualification](results.md)
 - **Scope**: [Phase plan](../mvp-7.md) and [qualification protocol](qualification.md)
-- **Decision**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+- **Decisions**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), [ADR-0218](../../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md) and [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md)
 
 ## Independent search assessment · 2026-12-14
 
@@ -2748,3 +2749,198 @@ offline rollback and repository checks. Record the exact controls
 and limitations per profile. Collect new review results against a
 fixed commit. Then reconcile the reference pages, phase register,
 MVP-9 handover, release notes and remaining activation gates.
+
+## Unit 6 integrated exercise
+
+See the [measured results](results.md) for the scenario matrix, local
+trials and activation limits. At `7b32f01c7`, thirteen cases joined the
+actual Home and standalone chat paths to controlled services.
+
+### First integration review
+
+The rigor and policy readings found three medium issues and one low in
+the strength of the evidence. At `7c73599c6` compare both search wire
+formats and approval receipts, drive the queue through mounted hosts
+and check the final transcript on refusal and partial completion.
+The reviewers rechecked the changes.
+
+The bootstrap check also needed to cover the lazy HTML parser.
+`854edca16` aligned the usage control with the changed indentation
+and 622 tests in its native and scale workload, up from 612.
+A clean rerun passed all 23 usage controls and 1,204 tool tests. Retain
+the check that rejects concurrent changes to developer sources.
+
+### Second integration review
+
+A successful keyed search with no matches could look like any other
+success. Its possible cost was missing. Home input also bypassed the
+keyboard path in the fixture. Four checks failed before `1b948ddd4`.
+Drive the mounted Ink input, observe Home and distinguish the keyed
+outcome on each row. Twenty combined cases passed. Both corrections
+were rechecked.
+
+### Third integration review
+
+The details of an unsent search could still imply a charge. Grouped
+calls hid both repeated charges and partial pages. Address the two
+medium findings and one low at `bb099adb8`. Check the public preview,
+count sent and unsent searches independently and include a real
+truncation in the combined task. The 28 combined cases passed.
+The workspace passed 28 tasks and seven builds, with 34,016 CLI
+tests passing and 83 skipped. The findings were rechecked.
+
+### Fourth integration review
+
+Two reviewers identified the same medium finding. Once the 65th call
+evicted an earlier detail, three sent searches in a group could drop to
+two. Reproduce the wrong count, then keep only the closed keyed status
+and the page excerpt flag on the existing live row at `8d3ba99e9`.
+The old targets and source text still expire. Check the group and the
+individual rows. All 13 source tests passed. The original reviewer
+confirmed the correction.
+
+The first run of the 17 affected filesystem and secrets controls passed
+eight. Nine stopped on stale inventory counts or a missing completed
+report. At `da84d9ad0` retain all 14 original Home startup cases and
+run the 27 new HTTP cases in their own suite with the shared fixture.
+Keep the doctor control's 90-second limit. At `70114c205` count the
+complete startup, writer, chat, registry and serializer suites and
+update the independent provenance checks. Preserve the original
+witnesses. The four focused files passed 82 cases. The workspace
+passed 28 tasks and seven builds. The CLI passed 34,017 tests and
+skipped 83.
+
+All 17 affected controls passed on `70114c205`. The doctor control
+passed all 39 cases before and after its mutation. Four cases caught
+the change. Neither the test deadline nor the witness changed.
+
+### Fifth and sixth integration reviews
+
+At `70114c205` fresh rigor and policy reviewers reported no finding
+in the fifth round. The sixth policy sitting confirmed the outcome
+and custody checks. The sixth product review found a medium recovery
+issue and a low coverage gap. A failed connection could be reported as
+a missing host capability, sending the person to start another session.
+Four mounted cases reproduced the advice. Keep the journal's unsent
+classification. For that network failure, direct the person to check
+their connection, details and permissions. Test the same truncated
+second page in both renderers. All 156 projection and journey checks
+passed. The workspace run at `cd3c53e49` passed 28 tasks and seven
+builds, with 34,017 CLI tests passing and 83 skipped. The original
+reviewer confirmed both changes.
+
+### Seventh integration review
+
+At `cd3c53e49` the independent policy and product reviews had no
+blocker, high, medium or regression. One low remained. Cancelling a
+keyed search during address resolution could show both an unsent
+search and an unknown outcome. The before-send case reproduced the
+contradiction. The after-send case already showed an uncertain outcome.
+Keep that distinction on the row and in the details, without modifying
+any journal or engine event. The two cases and the related source and
+account tests passed all 35 selected checks. The original reviewer
+confirmed the correction at `ce40947e7`. The workspace run passed
+28 tasks, seven builds and 34,019 CLI tests with 83 skips.
+
+### Eighth integration review
+
+Two fresh readings found the earlier cancellation fix depended on a
+source observation. Cancellation during journal preparation comes
+before the transport can make that observation. Separately, an
+admitted request with an uncertain effect could be labelled failed.
+Six cases reproduced the two medium findings across the HTTP
+registry, page, keyed and MCP paths.
+
+At `2a330ddef` the registry distinguishes a host-confirmed zero send
+from an uncertain outcome in the live view. At `3040c7dc7` the
+interactive hosts supply that fact independently of source capture.
+Keep denial, failure and uncertainty distinct in the details and
+collapsed group. Preserve every journal and public event decision.
+The CLI consumes the built core. A focused run started during its
+rebuild still read the previous behavior. With the new build all ten
+selected cases passed. The four focused files passed 340 tests with
+one skip.
+
+A CLI worker exhausted its default V8 heap near 4 GiB during the
+workspace run. The test name was unavailable. Seven orphan workers
+were still running during the first retry. A Home export assertion
+failed and one provider test timed out. After stopping the failed retry
+and its detached workers, we repeated the run with the same eight workers and
+unchanged deadlines and heap settings. All 28 workspace tasks and
+seven builds passed. The CLI passed 34,022 tests with 83 skipped.
+Keep the first heap failure as an observation with cause unknown.
+The affected registry control passed again in isolation.
+The original reviewers rechecked both fixes.
+
+### Ninth integration review
+
+The independent policy sitting at `3040c7dc7` was clear. The product
+review identified one medium issue on the original authored HTTP path.
+When a POST was cancelled during effect preparation its claim was
+discarded, yet the user saw an uncertain outcome. No transport receipt
+exists at this point. Two assertions in the registry and authored chat
+suites reproduced the error. Share the private per-call dispatch flag
+with the live observer. Prior to dispatch the registry can establish
+that no call was made. After dispatch require a positive observation
+from the host. An interrupted transport remains uncertain. Preserve
+cancellation of other tools, denial and settlement behavior.
+
+At `cb1ac7964` and `978f0fb22`, the four focused files passed 341 cases with one skip. All twenty lint
+and typecheck tasks passed. The first workspace run with seven
+test workers per package hit the CLI worker heap limit again while
+other workspace tasks were running. After stopping the detached workers
+we repeated the run with eight workers and the other package results
+cached. Timeouts, heap settings and test content stayed unchanged. All 28 tasks and seven
+builds passed, including 6,535 core and 34,022 CLI cases with one
+and 83 skips respectively. The exact cause of the heap failures
+remains unknown. The repository's `ci:workspaces` command already
+runs package test tasks serially. The original reviewer confirmed
+the authored HTTP correction.
+
+### Tenth and eleventh integration reviews
+
+At `978f0fb22` a fresh product review and independent policy sitting
+were clear. The next policy sitting was clear. The eleventh product
+review found a medium recovery issue after a model destination change.
+An error result from a sent request could be presented as a local denial,
+losing the warning against repeating it. Reproduce it in a keyed search
+with no usable results and an MCP error followed by a reused call ID.
+Retain one fact per turn when the network registry returns, independent
+of whether the result is useful. No query, provider ID or service content
+is needed. Keep denials separate and preserve the existing recipient
+check. Both regressions failed before the correction. The three focused
+files passed 307 cases with one skip.
+The original reviewer confirmed the correction in `9d0b56fba` and
+`22ac377fb`. The repository's serial workspace test stage passed
+47,243 cases with 96 skipped. The [repository checks](results.md#repository-checks)
+separate this result from the incomplete package production check.
+
+### Twelfth integration review
+
+The new product and policy reviewers at `22ac377fb` reported no
+blocker, high, medium or regression. The one low concerned a group
+with a completed read and an HTTP request cancelled before dispatch.
+The group showed a failure count and required expansion to confirm
+that nothing was sent. The new single and plural tests reproduced it.
+Display unsent requests separately from the keyed search count.
+All 144 focused checks passed.
+
+At `01e3e181c` the original reviewer confirmed the correction.
+The workspace passed 47,245 cases with 96 skips. Build, format,
+the 1,204 acceptance-tool tests, CLI bootstrap and bundle closure
+passed.
+
+### Thirteenth integration review
+
+The independent product and policy reviewers found no remaining
+runtime issue in the reviewed paths at `01e3e181c`. The product
+reviewer identified the [live tool contract](../../../reference/shared-core/tool-registry.md#interactive-web-projections)
+as a required update for the final documentation pass. The closing
+two rounds had no blocker, high, medium or regression. Both used
+static review of committed code and tests. The author ran the checks
+separately.
+
+This closes the controlled implementation. Read the [profile register](results.md#activation-and-handover)
+and [remaining qualification](results.md#what-remains-to-qualify)
+before any activation decision. The test counts do not authorize
+production network access or release.

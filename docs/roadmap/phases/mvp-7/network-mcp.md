@@ -1,6 +1,6 @@
 # MVP-7 network MCP activation and withdrawal
 
-> Status: Proposed implementation of the gated MVP-A21 portion · 2026-12-13 · [phase plan](../mvp-7.md)
+> Design for controlled implementation · [Results and remaining gates](results.md) · 2026-12-14 · [phase plan](../mvp-7.md)
 
 ```mermaid
 flowchart TD

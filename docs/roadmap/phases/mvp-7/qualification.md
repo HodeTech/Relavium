@@ -1,6 +1,6 @@
 # MVP-7 qualification, rollback and handover
 
-> Status: Proposed acceptance protocol · 2026-12-13 · [delivery units](../mvp-7.md#delivery-order)
+> Acceptance protocol · [Results and remaining gates](results.md) · 2026-12-14 · [delivery units](../mvp-7.md#delivery-order)
 
 The [baseline](baseline.md) covers existing behavior. Every target below
 is prospective. Keep evidence for the reviewed revision, platform and
@@ -314,7 +314,7 @@ Publish no implementation or product pass from this plan.
   for core, LLM and MCP separately from the CI subset. Include the
   [Node 22 tiers](../../../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md),
   installed CLI, real host and relevant platform jobs.
-- [ ] Apply [D64](../../current.md#next-work--the-cli-mvp) per increment.
+- [x] Apply [D64](../../current.md#next-work--the-cli-mvp) per increment.
   For this network work plan two fresh independent cumulative clean rounds
   after material corrections, honoring the stronger ADR-0112 and ADR-0193
   obligations. Include a rigor pass and separate security sittings covering
@@ -323,11 +323,13 @@ Publish no implementation or product pass from this plan.
   with a reproduction and recheck.
 - [ ] Publish integration, usability, source-quality, performance and rollback
   results with failures, skipped cases and platform limitations visible.
+  [Controlled results](results.md) cover part of this gate. Participant
+  and live quality results remain open.
   Record keyed and account-free results separately. Only a reviewed,
   passing profile can be activated. A missing approval,
   unsupported transport or unverified service cannot be counted as passed.
 - [ ] Pass the [Auto interruption test](#auto-interruption-test) on both
   chat hosts. Publish sends and prompts together, including refusals.
-- [ ] Return the integrated network evidence to MVP-9 and identify any
+- [x] Return the [integrated network evidence](results.md#activation-and-handover) to MVP-9 and identify any
   remaining qualification. Keep the D59 release guard, production catalog
   trust and MVP-10 release decision independent.

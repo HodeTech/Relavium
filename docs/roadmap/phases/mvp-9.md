@@ -1181,11 +1181,11 @@ qualification and open restrictions before marking the milestone complete.
 
 ## Decisions and release gates
 
-The [MVP-7 network MCP proposal](mvp-7/network-mcp.md) takes up the remaining
-MVP-A21 attachment, execution and unattended permission work. Include
-[Auto execution without prompts](mvp-7/qualification.md#auto-interruption-test)
-for the approved tools. The [D90 decision](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) requires qualification. The integrated
-evidence returns to V6 and V7 here.
+The [MVP-7 network work](mvp-7/network-mcp.md) covers MVP-A21
+attachment, execution, withdrawal and [Auto execution without prompts](mvp-7/qualification.md#auto-interruption-test).
+The [controlled results](mvp-7/results.md#activation-and-handover)
+return to V6 and V7. The [D90 decision](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+still requires qualification before activation.
 
 The agreed scope is the maintainer's direction. The following technical
 policies govern the staged implementation. The current runtime retains its

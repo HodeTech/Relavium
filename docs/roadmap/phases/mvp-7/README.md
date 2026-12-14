@@ -1,6 +1,6 @@
 # MVP-7 design guide
 
-> Status: Search and Auto experience selected, rollout proposed · 2026-12-13
+> Controlled implementation · [Profile decisions and remaining gates](results.md) · 2026-12-14
 
 See the [implementation log](implementation-log.md) for decisions and evidence.
 Start with the [phase plan](../mvp-7.md) for scope, dependencies, the
@@ -10,6 +10,7 @@ owns live status. This guide covers the CLI side of the
 
 | Page | Use it to |
 |---|---|
+| [Integrated results](results.md) | Check profile availability, measured outcomes, open qualification work and the handover to MVP-9. |
 | [Baseline](baseline.md) | Reproduce the local evidence, compare provider constraints and review alternatives. |
 | [Search study](../../../analysis/web-search-2026-12-13.md) | Compare no-account access, free quotas and measured retrieval of official documents. |
 | [Auto study](../../../analysis/auto-network-approvals-2026-12-13.md) | Trace [ADR-0216](../../../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) from policy evidence to the [interruption test](qualification.md#auto-interruption-test). |

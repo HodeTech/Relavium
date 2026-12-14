@@ -1,6 +1,6 @@
 # MVP-7 search design for implementers
 
-> Selected in [ADR-0215](../../../decisions/0215-offer-account-free-search-through-one-selected-route.md) · 2026-12-13 · Pre-implementation
+> Selected in [ADR-0215](../../../decisions/0215-offer-account-free-search-through-one-selected-route.md) · [Results and remaining gates](results.md) · 2026-12-14
 
 Build the first vertical slice with a keyboard, a fresh test home, a
 scripted chat model and a controlled MCP server. A person can choose

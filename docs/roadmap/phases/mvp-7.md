@@ -1,6 +1,10 @@
 # MVP-7 — Web search, page reading and network MCP in chat
 
-> Status: In development · [Implementation log](mvp-7/implementation-log.md) · Activation requires qualification · 2026-12-13
+> **2026-12-14 · Controlled implementation on `development`.** [Integration results and remaining gates](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
+
+Units 0–6 exercise the following design with controlled services.
+The installed CLI keeps new network profiles disabled. The acceptance
+journeys below describe the intended experience after qualification.
 
 A developer asks, “Does the current migration guide still recommend this option?”
 In Ask they see the **query** before it leaves. In every mode they can
@@ -223,12 +227,13 @@ complete network isolation.
 
 - [ ] The [G30](mvp-7/web-execution.md#g30-and-the-invocation-lifetime),
   search, page and network MCP obligations each pass through normal entry points.
-- [ ] The [mixed Auto task](mvp-7/qualification.md#auto-interruption-test)
+- [x] In the [controlled matrix](mvp-7/results.md#combined-auto-exercise), the [mixed Auto task](mvp-7/qualification.md#auto-interruption-test)
   produces all four expected sends and an answer with zero approval
   prompts. A disabled capability never opens a permissions dialogue.
 - [ ] The operator can explain and change what the next turn may send. A
   deferred, denied, interrupted or unknown outcome stays distinguishable.
 - [ ] Source quality, usability, performance, platform, privacy and independent
   review evidence meet the [exit checklist](mvp-7/qualification.md#exit-checklist).
-- [ ] The maintainer can inspect the network-policy ruling, remaining restrictions
-  and MVP-9 handover separately from any release decision.
+- [x] The maintainer can inspect the [network-policy ruling, remaining
+  restrictions and MVP-9 handover](mvp-7/results.md#activation-and-handover)
+  separately from any release decision.

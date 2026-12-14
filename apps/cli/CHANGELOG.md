@@ -19,9 +19,11 @@ MVP-6 conversational authoring is built on `development`; see its
 
 ### Added
 
-- An authored agent's HTTP tool stays hidden in Auto and Plan. New
-  interactive HTTP approvals are [under development](../../docs/reference/cli/chat-session.md#authored-http-review)
-  and do not yet enable outbound requests in the installed CLI.
+- Home and standalone chat share [authored HTTP review](../../docs/reference/cli/chat-session.md#authored-http-review).
+  Authored HTTP stays hidden in Auto and Plan. The [controlled Web
+  journeys](../../docs/roadmap/phases/mvp-7/results.md) cover search with
+  or without an account, page excerpts, source inspection and selected
+  network MCP tools. The installed CLI keeps these new network paths closed.
 - Global config accepts [`[chat_http].allowed_domains`](../../docs/reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences).
   Only exact DNS names are valid. Project and workspace files cannot set
   this limit. The setting alone enables no tool or connection. Before
