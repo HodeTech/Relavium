@@ -55,7 +55,7 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'files are edited without asking',
   },
   auto: {
-    full: 'Runs edits, commands and approved MCP. Authored HTTP is off. It asks only before admin rights, sensitive Web requests, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
+    full: 'Edits, commands, routine Web and approved MCP run unasked. Authored HTTP is off. It asks only before admin rights, sensitive Web calls, secret or instruction files, publishing, force-pushes, changes outside the project or discarding uncommitted work.',
     short: 'acts on its own; asks only at hard stops',
   },
 };

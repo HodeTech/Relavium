@@ -185,6 +185,8 @@ export function formatTurnSummary(summary: TurnSummary): string {
   ) {
     // Explain only vetted families. A denial's fixed framing does not make its optional user text trusted.
     head = `error: ${summary.errorCode} — ${reason}`;
+  } else if (summary.errorCode === 'tool_failed' && summary.exhaustedWeb) {
+    head = `error: tool_failed — ${webLimitLabel(summary.exhaustedWeb)}. No tool corrections remain.`;
   } else if (summary.errorCode === 'tool_failed') {
     // A tool call ended the turn (a repeated failure spent the correction budget, or a non-recoverable tool
     // error). On the chat surface a file-not-found is usually fed back to the model (ADR-0057 recoverToolFailures)
@@ -269,13 +271,15 @@ export function errorRecoveryHint(
   message?: string,
   context?: Pick<
     TurnSummary,
-    'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap'
+    'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap' | 'exhaustedWeb'
   >,
 ): string | undefined {
   if (scopedRefusalNotice(message) !== undefined)
     return 'Review open receipts with /cost --receipts.';
   if (hasUnconfirmedProviderOutcome(code, message))
     return 'The provider may have processed the request. Check its request history if available before sending again.';
+  if (code === 'tool_failed' && context?.exhaustedWeb)
+    return 'Review completed calls in /details before continuing. Repeating the request could repeat an action.';
   if (context?.toolsRan) {
     const check =
       'Check the target before continuing. Repeating the request could repeat an action.';

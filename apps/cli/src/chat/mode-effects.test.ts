@@ -50,7 +50,7 @@ describe('the effects', () => {
       'Edits apply without asking. Moves, deletes and new folders ask unless undo covers them. Commands, network and OS ask unless approved here or by live verify. Protected paths refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'Runs edits, commands and approved MCP. Authored HTTP is off. It asks only before admin rights, sensitive Web requests, secret or instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
+      'Edits, commands, routine Web and approved MCP run unasked. Authored HTTP is off. It asks only before admin rights, sensitive Web calls, secret or instruction files, publishing, force-pushes, changes outside the project or discarding uncommitted work.',
     );
   });
 

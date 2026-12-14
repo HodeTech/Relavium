@@ -141,7 +141,9 @@ async function setup(
         {
           type: 'text',
           text:
-            tool === 'lookup' ? 'Team policy follows the current guide.' : first + ' and ' + second,
+            tool === 'lookup'
+              ? 'Team policy follows the current guide.'
+              : first + ' and ' + second + ' · Search excerpt ' + String(sends.length),
         },
       ],
     };
@@ -1408,6 +1410,7 @@ describe.skipIf(process.platform === 'win32')('search batches in a fresh project
   it.each(['ask', 'auto'] as const)(
     'answers from the admitted results in %s',
     async (mode) => {
+      const summary = 'All three search excerpts mention the Atlas guides.';
       const phrases = [
         'Atlas',
         'Atlas guide',
@@ -1422,7 +1425,7 @@ describe.skipIf(process.platform === 'win32')('search batches in a fresh project
       const { deps, f, prompts } = await fixture(
         false,
         true,
-        [[...batch, stop('tool_use')], textTurn(answer)],
+        [[...batch, stop('tool_use')], textTurn(summary)],
         'fresh',
         (request) => {
           cards.push(request.toolId);
@@ -1448,7 +1451,7 @@ describe.skipIf(process.platform === 'win32')('search batches in a fresh project
           result: { resultBytes: 0, outcome },
         })),
       });
-      expect(last).toMatchObject({ role: 'assistant', text: answer });
+      expect(last).toMatchObject({ role: 'assistant', text: summary });
       expect(f.requests).toHaveLength(2);
       const final = f.requests[1];
       expect(final?.tools?.map((t) => t.name)).not.toContain('web_search');
@@ -1462,13 +1465,18 @@ describe.skipIf(process.platform === 'win32')('search batches in a fresh project
           args: i < 3 ? { query: phrase } : {},
         })),
       );
-      expect(parts?.filter((p) => p.type === 'tool_result')).toMatchObject(
+      const results = parts?.filter((p) => p.type === 'tool_result');
+      expect(results).toMatchObject(
         phrases.map((_, i) => ({
           toolCallId: 'q' + String(i),
           ...(i < 3 ? {} : { isError: true, result: searchLimit }),
         })),
       );
-      expect(JSON.stringify(parts)).toContain(first);
+      for (const i of [0, 1, 2]) {
+        const evidence = JSON.stringify(results?.[i]?.result);
+        expect(evidence).toContain(first);
+        expect(evidence).toContain('Search excerpt ' + String(i + 1));
+      }
       expect(JSON.stringify([final, completion, f.argumentsSent])).not.toContain('unreviewed');
     },
     20000,

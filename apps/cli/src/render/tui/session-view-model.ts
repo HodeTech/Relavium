@@ -82,6 +82,8 @@ export interface TurnSummary {
    * result text. The projection sanitizes and bounds the names before it shows any.
    */
   readonly failedTools?: readonly { readonly toolId: string; readonly count: number }[];
+  /** The final skipped Web call used up the engine's tool corrections. */
+  readonly exhaustedWeb?: 'search' | 'page';
   /**
    * Set when the turn ended with `turn_limit` right after the person answered its continue checkpoint "stop": the tool
    * rounds it had used. The projection then says the person stopped at a checkpoint instead of "reached a limit"
@@ -849,7 +851,8 @@ function failedToolCounts(
 ): readonly { readonly toolId: string; readonly count: number }[] {
   const counts = new Map<string, number>();
   for (const call of calls) {
-    if (!call.resolved || call.success !== false) continue;
+    if (!call.resolved || call.success !== false || (call.webLimit && call.outcome === 'denied'))
+      continue;
     if (counts.has(call.toolId) || counts.size < 6)
       counts.set(call.toolId, (counts.get(call.toolId) ?? 0) + 1);
   }
@@ -879,10 +882,18 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
       ? base.activeTurnModel
       : undefined;
   const failedTools = failedToolCounts(base.liveToolCalls);
+  const lastCall = base.liveToolCalls.at(-1);
+  const exhaustedWeb =
+    event.error?.code === 'tool_failed' &&
+    /^agent exceeded the \d+-round tool-correction budget$/u.test(event.error.message) &&
+    lastCall?.outcome === 'denied'
+      ? lastCall.webLimit
+      : undefined;
   const summary: TurnSummary = {
     ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
     toolsRan: base.liveToolCalls.length > 0,
     ...(failedTools.length === 0 ? {} : { failedTools }),
+    ...(exhaustedWeb ? { exhaustedWeb } : {}),
     ...(base.approvalWaitMs >= 1000 ? { waitedMs: base.approvalWaitMs } : {}),
     stopReason: event.stopReason,
     tokensUsed: { input: event.tokensUsed.input, output: event.tokensUsed.output },

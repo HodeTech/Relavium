@@ -293,10 +293,10 @@ describe('what is drawn: the grid', () => {
     const heights = new Set(CHAT_MODES.map((mode) => drawn(chat('ask', 'ask'), mode).length));
     expect(heights.size).toBe(1);
     expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, -2)).toEqual([
-      ' Runs edits, commands and approved MCP. Authored HTTP is off. It',
-      ' asks only before admin rights, sensitive Web requests, secret or',
-      ' instruction files, remote publishing or force-pushes, changes',
-      ' outside the project and discarding uncommitted work.',
+      ' Edits, commands, routine Web and approved MCP run unasked.',
+      ' Authored HTTP is off. It asks only before admin rights, sensitive',
+      ' Web calls, secret or instruction files, publishing, force-pushes,',
+      ' changes outside the project or discarding uncommitted work.',
       ' Risk: commands run unasked, with your permissions',
       ' Risk: text the agent reads can steer what it runs',
       ' Risk: Web, MCP and OS actions can run unasked even on queued turns',
