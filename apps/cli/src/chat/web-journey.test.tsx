@@ -1,0 +1,749 @@
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { LlmRequest, StreamChunk } from '@relavium/llm';
+import { createClient, createSessionStore, runMigrations } from '@relavium/db';
+import { render, cleanup } from 'ink-testing-library';
+import { useStdout } from 'ink';
+import type { ReactElement } from 'react';
+import { onTestFinished, vi, it, expect, describe } from 'vitest';
+import { scriptedResolver, textTurn, stop } from './test-support.js';
+import { chatWebRecipients } from './http-review.js';
+import { createStartingModeRuntime } from './starting-mode.js';
+import { loadInitialChatConfig } from './chat-http.js';
+import { offlineMcpEndpoint } from '../mcp/network-fixture.test-support.js';
+import { offlineWebEgress } from '../web/offline-egress.test-support.js';
+import { approveMcpAttachment, mcpLiveToolProofs } from '../mcp/attachment-authority.js';
+import {
+  prepareNetworkAttachmentTarget,
+  GUIDED_SEARCH_ENDPOINT,
+} from '../mcp/attachment-target.js';
+import { readMcpRegistrations } from '../mcp/registrations.js';
+import { prepareNetworkAuto } from '../mcp/network-permission.js';
+import { prepareSearchChoice, projectSearch } from '../web/project-search.js';
+import { keyedBinding, searchAccount } from '../web/keyed-account.js';
+import { pageSettings } from '../web/page-permissions.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import {
+  prepareAutoRisksAccepted,
+  prepareMcpRegistration,
+  globalConfigPath,
+} from '../config/write.js';
+import { driveHome } from '../home/drive-home.js';
+import * as stores from '../render/tui/chat-store.js';
+import * as reviewers from './reviewer-port.js';
+import { ChatNotes } from '../notes/port.js';
+import { releaseQueuedDrafts } from '../render/tui/queue-host.js';
+import { enqueueDraft } from '../render/tui/type-ahead-queue.js';
+import { chatResumeCommand, chatCommand, transcriptBoundFor } from '../commands/chat.js';
+import { captureIo } from '../test-support.js';
+import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
+import { ChatApp } from '../render/tui/chat-ink.js';
+import type { ChatStoreController } from '../render/tui/chat-store.js';
+
+const current = () => true;
+const enabled = () => true;
+const accept = () => {};
+const model = 'claude-sonnet-4-6';
+const query = 'Atlas süre sınırı';
+const answer =
+  'Atlas allows 30 seconds. The older guide gives 15 seconds. Team policy follows the current guide.';
+const domains = ['docs.example', 'archive.example'];
+const first = 'https://docs.example/atlas';
+const second = 'https://archive.example/atlas';
+const team = 'mcp_team_lookup';
+const guidedId = 'mcp_search_web_search_exa';
+const listing = {
+  identity: { protocolVersion: '2025-11-25', peerVersion: 'offline', toolListRevision: 0 },
+  tools: [
+    {
+      name: 'lookup',
+      inputSchema: {
+        type: 'object',
+        properties: { query: { type: 'string' } },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'web_search_exa',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          objective: { type: 'string' },
+          numResults: { type: 'integer' },
+        },
+        required: ['query', 'objective', 'numResults'],
+        additionalProperties: false,
+      },
+    },
+    { name: 'publish', inputSchema: { type: 'object' } },
+  ],
+};
+function call(id: string, name: string, args: unknown): StreamChunk[] {
+  return [
+    { type: 'tool_call_start', id, name },
+    { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify(args) },
+    { type: 'tool_call_end', id },
+    stop('tool_use'),
+  ];
+}
+
+type Access = 'lookup' | 'write' | 'no-pages' | 'no-team-auto';
+
+async function setup(
+  home: string,
+  cwd: string,
+  guided: boolean,
+  alt: boolean,
+  scripts: StreamChunk[][] | undefined,
+  access: Access,
+) {
+  const sends: string[] = [];
+  const mcp = offlineMcpEndpoint(listing, (tool) => {
+    sends.push(tool);
+    return {
+      content: [
+        {
+          type: 'text',
+          text:
+            tool === 'lookup' ? 'Team policy follows the current guide.' : first + ' and ' + second,
+        },
+      ],
+    };
+  });
+  const egress = offlineWebEgress();
+  egress.resolveHost.mockResolvedValue(['93.184.216.34']);
+  egress.openConnection.mockImplementation((hop) => {
+    const search = hop.method === 'POST';
+    sends.push(search ? 'web_search' : hop.url);
+    const body = search
+      ? JSON.stringify({
+          results: [
+            { url: first, title: 'Current guide', highlights: ['Atlas guide'] },
+            { url: second, title: 'Old guide', highlights: ['Atlas guide'] },
+          ],
+        })
+      : '<main><p>Atlas allows ' + (hop.url === first ? '30' : '15') + ' seconds.</p></main>';
+    return Promise.resolve({
+      status: 200,
+      location: undefined,
+      headers: { 'content-type': search ? 'application/json' : 'text/html' },
+      dispose: vi.fn(),
+      body: {
+        async *[Symbol.asyncIterator]() {
+          await Promise.resolve();
+          yield Buffer.from(body);
+        },
+      },
+    });
+  });
+  const keys = new Map<string, string>();
+  const keyed = {
+    current,
+    noninteractive: current,
+    egress,
+    keychain: () => ({
+      get: (id: string) => keys.get(id) ?? null,
+      set: (id: string, value: string) => {
+        keys.set(id, value);
+      },
+      delete: (id: string) => keys.delete(id),
+    }),
+  };
+  const profiles = {
+    current,
+    enabled,
+    keyed,
+    pages: { current, egress },
+    guidedSchema:
+      mcpLiveToolProofs('search', listing).find((row) => row.id === guidedId)?.schema ?? '',
+  };
+  const requests: LlmRequest[] = [];
+  const searchTool = guided ? guidedId : 'web_search';
+  const providers = {
+    ...scriptedResolver(
+      scripts ?? [
+        call('search', searchTool, { query }),
+        call('first', 'http_request', { url: first + '#part' }),
+        call('second', 'http_request', { url: second }),
+        call('team', team, { query }),
+        textTurn(answer),
+      ],
+      'anthropic',
+      (request) => requests.push(request),
+    ),
+    endpointKind: () => 'official' as const,
+    endpointBaseIdentity: () => 'https://api.anthropic.com',
+    endpointCurrent: current,
+  };
+  await preparePermissionState();
+  const context = { home, cwd };
+  mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+  writeFileSync(
+    globalConfigPath(home),
+    '[preferences]\nfirst_run_setup_skipped = true\ndefault_model = "' +
+      model +
+      '"\ndefault_provider = "anthropic"\nalt_screen = ' +
+      String(alt) +
+      '\n[reviewer]\nmode = "on"\n[chat_http]\nallowed_domains = ' +
+      JSON.stringify(domains) +
+      '\n',
+    { mode: 0o600 },
+  );
+  const recipients = chatWebRecipients({ provider: 'anthropic', model }, providers, 'offline');
+  if (!recipients) throw new Error('Missing model binding');
+  const networkReview = { profiles, tty: { isTTY: true }, recipients: () => recipients };
+  const register = (name: string, url: string) =>
+    prepareMcpRegistration(context, {
+      action: 'add',
+      registration: { name, url, transport: 'http' },
+    }).publish();
+  register('team', 'https://team.example/mcp');
+  if (guided) register('search', GUIDED_SEARCH_ENDPOINT);
+  const attach = (name: string, tool: string, purpose: 'tools' | 'guided-search') => {
+    const row = readMcpRegistrations(context).find((item) => item.registration.name === name);
+    const target =
+      row && prepareNetworkAttachmentTarget(context, row, 'project', profiles, purpose);
+    if (!target) throw new Error('Missing network registration');
+    const attachment = approveMcpAttachment(target, listing, [tool], undefined, accept);
+    if (access !== 'no-team-auto' || name !== 'team')
+      prepareNetworkAuto(target, attachment, recipients, { isTTY: true })
+        .review([tool])
+        .publish(accept);
+    return { attachment, target };
+  };
+  attach('team', access === 'write' ? 'mcp_team_publish' : team, 'tools');
+  if (!guided) searchAccount(home, keyed).change('save', accept, 'example-search-key-synthetic');
+  const source = guided
+    ? { route: 'exa-mcp' as const, ...attach('search', guidedId, 'guided-search') }
+    : keyedBinding(home, keyed);
+  if (!source) throw new Error('Missing route');
+  prepareSearchChoice(context, projectSearch(context).version, { source, recipients }).publish(
+    accept,
+  );
+  const { loaded, pages } = await loadInitialChatConfig(context, true);
+  const runtime = createStartingModeRuntime(loaded, true, undefined, pages);
+  const { http } = runtime.refreshHttp(cwd);
+  if (access !== 'no-pages')
+    for (const name of domains)
+      pageSettings(context, http, domains, networkReview, accept).prepare(name, 443, false)();
+  prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'auto').publish();
+  return { mcp, egress, networkReview, providers, requests, sends, searchTool };
+}
+
+// Ink's test capture is writable but omits the capability bit checked by
+// both production renderers. Never bind to the operator's terminal.
+function Capture({ children }: { readonly children: ReactElement }) {
+  const { stdout } = useStdout();
+  Object.defineProperty(stdout, 'writable', { value: true });
+  return children;
+}
+const inert = () => accept;
+const terminal = {
+  writeControl: accept,
+  lifecycle: {
+    onProcessExit: inert,
+    onTerminationSignal: inert,
+    onInterrupt: inert,
+    setRawMode: accept,
+    exit: accept,
+  },
+  jobControlLifecycle: {
+    supported: false,
+    onSuspend: inert,
+    onContinue: inert,
+    suspendSelf: accept,
+  },
+};
+const wait = { timeout: 7500 };
+const prompt = 'Compare the Atlas guides and check the team policy.';
+const runs = ['Home', 'Chat'].flatMap((host) =>
+  [true, false].flatMap((alt) => [true, false].map((guided) => ({ host, alt, guided }))),
+);
+
+async function fixture(
+  guided: boolean,
+  alt: boolean,
+  scripts?: StreamChunk[][],
+  access: Access = 'lookup',
+) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-web-home-')));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-web-project-')));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  const client = createClient(':memory:');
+  onTestFinished(() => {
+    cleanup();
+    client.sqlite.close();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  });
+  runMigrations(client.db);
+  const sessions = createSessionStore(client.db);
+  const f = await setup(home, cwd, guided, alt, scripts, access);
+  const deps = {
+    ...terminal,
+    io: { ...captureIo().io, stdoutIsTty: true, stdinIsTty: true, env: {} },
+    global: {
+      cwd,
+      configPath: undefined,
+      json: false,
+      color: false,
+      verbosity: 'normal' as const,
+    },
+    providers: f.providers,
+    openSessionStore: () => ({ store: sessions, db: client.db, close: accept }),
+  };
+  const prompts = vi.fn();
+  const createReviewer = reviewers.createReviewerPort;
+  const reviewer = vi.spyOn(reviewers, 'createReviewerPort').mockImplementation((...args) => {
+    const port = createReviewer(...args);
+    return {
+      ...port,
+      consult: (...input) => {
+        prompts();
+        return port.consult(...input);
+      },
+      shadow: (...input) => {
+        prompts();
+        return port.shadow(...input);
+      },
+    };
+  });
+  const exposure = vi.fn();
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- The observer passes the active ChatNotes receiver to call below.
+  const begin = ChatNotes.prototype.beginTurn;
+  vi.spyOn(ChatNotes.prototype, 'beginTurn').mockImplementation(function (this: ChatNotes) {
+    const turn = begin.call(this);
+    const notify = turn.noteExposure;
+    if (!notify) return turn;
+    return {
+      ...turn,
+      noteExposure: () => {
+        exposure();
+        notify();
+      },
+    };
+  });
+  const sheets = new Set<unknown>();
+  const create = stores.createChatStore;
+  vi.spyOn(stores, 'createChatStore').mockImplementation((...args) => {
+    const store = create(...args);
+    for (const key of [
+      'requestApproval',
+      'requestCheckpoint',
+      'requestQuestion',
+      'requestInstructionConsent',
+    ] as const)
+      vi.spyOn(store, key).mockImplementation(() => {
+        prompts();
+        throw new Error('Unexpected intervention');
+      });
+    store.subscribe(() => {
+      const snapshot = store.getSnapshot();
+      const sheet =
+        snapshot.approval ??
+        snapshot.checkpoint ??
+        snapshot.question ??
+        snapshot.instructionConsent ??
+        snapshot.review;
+      if (sheet) sheets.add(sheet);
+    });
+    return store;
+  });
+  return { client, f, deps, prompts, sheets, exposure, reviewer };
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+async function research(deps: Fixture['deps'], f: Fixture['f']) {
+  let completed = false;
+  await chatCommand(
+    { agent: undefined },
+    {
+      ...deps,
+      networkProfiles: f.networkReview.profiles,
+      drive: async (ctx) => {
+        const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+        try {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          await ctx.processLine(prompt);
+          completed = true;
+        } finally {
+          off();
+        }
+        return { kind: 'exit' };
+      },
+    },
+  );
+  expect(completed).toBe(true);
+}
+
+describe.skipIf(process.platform === 'win32')('combined research in Auto', () => {
+  it.each(runs)(
+    '$host with alternate screen $alt and guided search $guided',
+    async ({ host, alt, guided }) => {
+      const { client, f, deps, prompts, sheets, exposure, reviewer } = await fixture(guided, alt);
+      let inspected = false;
+      const inspect = async (store: ChatStoreController, screen: ReturnType<typeof render>) => {
+        store.flush();
+        const state = store.getSnapshot();
+        expect(state.mode).toBe('auto');
+        expect(state.state.status).toBe('idle');
+        expect(state.state.transcriptBound).toEqual(transcriptBoundFor(alt));
+        expect(f.sends).toEqual([
+          guided ? 'web_search_exa' : 'web_search',
+          first,
+          second,
+          'lookup',
+        ]);
+        expect(f.requests).toHaveLength(5);
+        expect(exposure).toHaveBeenCalledTimes(4);
+        expect(reviewer).toHaveBeenCalled();
+        const rows = client.sqlite.prepare('select * from run_effects order by rowid').all();
+        expect(rows).toMatchObject(
+          [f.searchTool, team].map((tool_id) => ({
+            tool_id,
+            state: 'committed',
+            result_json: null,
+          })),
+        );
+        const receipts = JSON.stringify(rows);
+        for (const marker of [
+          query,
+          first,
+          second,
+          'example-search-key-synthetic',
+          'Team policy follows',
+        ])
+          expect(receipts).not.toContain(marker);
+        const setupCalls = ['initialize', 'notifications/initialized', 'tools/list'];
+        expect(f.mcp.methods).toEqual(
+          guided
+            ? [...setupCalls, ...setupCalls, 'tools/call', 'tools/call']
+            : [...setupCalls, 'tools/call'],
+        );
+        expect(f.egress.openConnection.mock.calls.map(([hop]) => [hop.method, hop.url])).toEqual([
+          ...(guided ? [] : [['POST', 'https://api.exa.ai/search']]),
+          ['GET', first],
+          ['GET', second],
+        ]);
+        const tools = f.requests[0]?.tools?.map((tool) => tool.name);
+        expect(tools).toEqual(expect.arrayContaining([f.searchTool, 'http_request', team]));
+        expect(tools).not.toContain(guided ? 'web_search' : guidedId);
+        expect(tools).not.toContain('mcp_team_publish');
+        expect(tools).not.toContain('mcp_search_lookup');
+        const evidence = JSON.stringify(f.requests.at(-1)?.messages);
+        expect(evidence).toContain('30 seconds');
+        expect(evidence).toContain('15 seconds');
+        expect(evidence).toContain('Team policy follows');
+        expect(evidence).not.toContain('example-search-key-synthetic');
+        const displays = [...state.toolDisplays.values()];
+        expect(displays.map((row) => [row.toolId, row.outcome])).toEqual(
+          [f.searchTool, 'http_request', 'http_request', team].map((name) => [name, 'success']),
+        );
+        expect(
+          f.mcp.start.mock.calls
+            .filter(([hop]) => hop.body?.includes('"tools/call"'))
+            .map(([hop]) => hop.url),
+        ).toEqual([...(guided ? [GUIDED_SEARCH_ENDPOINT] : []), 'https://team.example/mcp']);
+        expect(prompts).not.toHaveBeenCalled();
+        expect(sheets.size).toBe(0);
+        await vi.waitFor(() => {
+          expect(screen.lastFrame()?.replace(/\s+/gu, ' ')).toContain(answer);
+        }, wait);
+        const read = displays[1];
+        if (!read) throw new Error('Missing read');
+        store.openDetails(read.callId);
+        const fields = JSON.stringify(store.getSnapshot().review?.document?.preview.fields);
+        expect(fields).toContain('30 seconds');
+        expect(fields).toContain(first);
+        await vi.waitFor(() => expect(screen.lastFrame()).toContain('Sources for this turn'), {
+          timeout: 1300,
+        });
+        expect(fields.includes('Same destination')).toBe(!guided);
+        store.closeDetails();
+        inspected = true;
+      };
+      if (host === 'Chat') {
+        await chatCommand(
+          { agent: undefined },
+          {
+            ...deps,
+            networkProfiles: f.networkReview.profiles,
+            drive: async (ctx) => {
+              const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+              ctx.startSession();
+              const screen = render(
+                <Capture>
+                  <ChatApp
+                    store={ctx.store}
+                    alternateScreen={alt}
+                    onExit={accept}
+                    onError={(err) => {
+                      throw err;
+                    }}
+                    onModeChange={accept}
+                    shouldStop={ctx.shouldStop}
+                    onSubmit={async (message) => {
+                      await ctx.processLine(message);
+                    }}
+                  />
+                </Capture>,
+              );
+              try {
+                await ctx.onActivated?.(() => !ctx.shouldStop());
+                await ctx.processLine(prompt);
+                await inspect(ctx.store, screen);
+              } finally {
+                off();
+                screen.unmount();
+              }
+              return { kind: 'exit' };
+            },
+          },
+        );
+      } else {
+        let root: RootAppProps | undefined;
+        let screen: ReturnType<typeof render> | undefined;
+        const done = driveHome({
+          ...deps,
+          networkReview: f.networkReview,
+          getSize: () => ({ cols: 80, rows: 24 }),
+          subscribeResize: inert,
+          subscribeSignals: inert,
+          subscribeProcessExit: inert,
+          exit: accept,
+          render: (props) => {
+            root = props;
+            const view = render(
+              <Capture>
+                <RootApp {...props} />
+              </Capture>,
+            );
+            screen = view;
+            return {
+              unmount: () => view.unmount(),
+              waitUntilRenderFlush: () => Promise.resolve(),
+              waitUntilExit: () => new Promise(() => {}),
+            };
+          },
+        });
+        try {
+          await vi.waitFor(() => expect(root).toBeDefined(), wait);
+          if (!root || !screen) throw new Error('Missing Home');
+          const { controller } = root;
+          for (const ch of prompt) controller.handleKey(ch, {});
+          controller.handleKey('', { return: true });
+          await vi.waitFor(() => {
+            expect(controller.getSnapshot().session).toBeDefined();
+            expect(controller.getSnapshot().submitBusy).toBe(false);
+            expect(controller.getSnapshot().session?.store.getSnapshot().state.turnCount).toBe(1);
+          }, wait);
+          const session = controller.getSnapshot().session;
+          if (!session) throw new Error('Missing chat');
+          await inspect(session.store, screen);
+        } finally {
+          if (root) {
+            const { controller } = root;
+            const leave = () => {
+              controller.handleKey('c', { ctrl: true });
+              controller.handleKey('c', { ctrl: true });
+            };
+            if (controller.getSnapshot().mode !== 'home') {
+              leave();
+              await vi.waitFor(() => expect(controller.getSnapshot().mode).toBe('home'), wait);
+            }
+            leave();
+          }
+          await done;
+        }
+      }
+      expect(inspected).toBe(true);
+    },
+    20000,
+  );
+
+  it('renews turn budgets through the queue and resume without replaying writes', async () => {
+    const searches = (start: number, count: number) =>
+      Array.from({ length: count }, (_, i) => {
+        const id = String(start + i);
+        return call('search-' + id, 'web_search', { query: query + ' ' + id });
+      });
+    const publish = (id: string) => call(id, 'mcp_team_publish', {});
+    const scripts = [
+      ...searches(1, 3),
+      publish('first'),
+      textTurn('First set.'),
+      ...searches(4, 3),
+      publish('second'),
+      textTurn('Second set.'),
+      ...searches(7, 1),
+      textTurn('Resumed.'),
+    ];
+    const { deps, f, prompts, sheets, client } = await fixture(false, false, scripts, 'write');
+    const networkProfiles = f.networkReview.profiles;
+    const batch = ['web_search', 'web_search', 'web_search', 'publish'];
+    let sessionId = '';
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...deps,
+        networkProfiles,
+        drive: async (ctx) => {
+          let queued = false;
+          const off = ctx.handle.subscribe((event) => {
+            ctx.store.apply(event);
+            if (event.type !== 'session:turn_started' || queued) return;
+            queued = true;
+            ctx.store.updateQueue((q) => {
+              const next = enqueueDraft(q, 'Repeat for the second set.', [], true);
+              if (typeof next === 'string') throw new Error(next);
+              return next;
+            });
+          });
+          try {
+            ctx.startSession();
+            sessionId = ctx.handle.sessionId;
+            await ctx.onActivated?.(() => !ctx.shouldStop());
+            ctx.onModeChange?.('ask');
+            expect(ctx.store.getSnapshot().mode).toBe('ask');
+            ctx.onModeChange?.('auto');
+            expect(ctx.store.getSnapshot().mode).toBe('auto');
+            await ctx.processLine('Research the first set and publish.');
+            expect(f.sends).toEqual(batch);
+            await new Promise<void>((resolve, reject) => {
+              const released = releaseQueuedDrafts({
+                store: ctx.store,
+                reader: undefined,
+                manual: false,
+                canRelease: current,
+                canCommit: current,
+                recordHistory: accept,
+                onError: reject,
+                submit: async (...args) => {
+                  await ctx.processLine(...args);
+                  resolve();
+                },
+              });
+              if (!released) reject(new Error('Queued turn refused'));
+            });
+            expect(f.sends).toEqual([...batch, ...batch]);
+          } finally {
+            off();
+          }
+          return { kind: 'exit' };
+        },
+      },
+    );
+    expect(sessionId).not.toBe('');
+    const committed = () =>
+      client.sqlite
+        .prepare("select tool_id from run_effects where state = 'committed' order by rowid")
+        .all();
+    expect(committed()).toEqual(
+      [...batch, ...batch].map((name) => ({
+        tool_id: name === 'publish' ? 'mcp_team_publish' : name,
+      })),
+    );
+    await chatResumeCommand(
+      { sessionId },
+      {
+        ...deps,
+        networkProfiles,
+        drive: async (ctx) => {
+          const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+          try {
+            ctx.startSession();
+            await ctx.onActivated?.(() => !ctx.shouldStop());
+            expect(ctx.handle.sessionId).toBe(sessionId);
+            expect(ctx.store.getSnapshot().mode).toBe('auto');
+            expect(f.sends).toEqual([...batch, ...batch]);
+            await ctx.processLine('Search once more.');
+          } finally {
+            off();
+          }
+          return { kind: 'exit' };
+        },
+      },
+    );
+    expect(f.sends).toEqual([...batch, ...batch, 'web_search']);
+    expect(f.requests).toHaveLength(12);
+    for (const request of f.requests) expect(request.tools?.map((t) => t.name)).not.toContain(team);
+    // Resume sweeps the disclosed committed rows. Only the seventh search remains.
+    expect(committed()).toEqual([{ tool_id: 'web_search' }]);
+    expect(prompts).not.toHaveBeenCalled();
+    expect(sheets.size).toBe(0);
+  }, 20000);
+
+  it.each(['no-pages', 'no-team-auto'] as const)(
+    'keeps partial evidence with %s',
+    async (access) => {
+      const pages = access === 'no-team-auto';
+      const { deps, f, prompts, sheets, exposure } = await fixture(
+        false,
+        false,
+        [
+          call('search', 'web_search', { query }),
+          pages
+            ? call('page', 'http_request', { url: 'https://docs.example:443/atlas' })
+            : call('team', team, { query }),
+          textTurn(
+            pages
+              ? 'The guide says 30 seconds. Team policy remains unverified.'
+              : 'Team policy follows the current guide. The time limit remains unverified.',
+          ),
+        ],
+        access,
+      );
+      await research(deps, f);
+      expect(f.sends).toEqual(['web_search', pages ? first : 'lookup']);
+      expect(f.requests).toHaveLength(3);
+      for (const req of f.requests) {
+        const tools = req.tools?.map((tool) => tool.name);
+        expect(tools).toContain(pages ? 'http_request' : team);
+        expect(tools).not.toContain(pages ? team : 'http_request');
+      }
+      const evidence = JSON.stringify(f.requests.at(-1)?.messages);
+      expect(evidence).toContain(pages ? '30 seconds' : 'Team policy follows');
+      expect(evidence).not.toContain(pages ? 'Team policy follows' : '30 seconds');
+      expect(exposure).toHaveBeenCalledTimes(2);
+      expect(prompts).not.toHaveBeenCalled();
+      expect(sheets.size).toBe(0);
+    },
+    20000,
+  );
+
+  it.each([
+    ['web_search', 3],
+    ['http_request', 5],
+  ] as const)(
+    'stops an extra %s without asking',
+    async (name, limit) => {
+      const scripts = Array.from({ length: limit + 1 }, (_, i) =>
+        call(
+          'try-' + String(i),
+          name,
+          name === 'web_search'
+            ? { query: query + ' ' + String(i) }
+            : { url: first + '?v=' + String(i) },
+        ),
+      );
+      const { deps, f, prompts, sheets } = await fixture(false, false, [
+        ...scripts,
+        textTurn('End.'),
+      ]);
+      await research(deps, f);
+      expect(f.sends).toHaveLength(limit);
+      expect(f.requests[limit - 1]?.tools?.map((t) => t.name)).toContain(name);
+      expect(f.requests[limit]?.tools?.map((t) => t.name)).not.toContain(name);
+      expect(prompts).not.toHaveBeenCalled();
+      expect(sheets.size).toBe(0);
+    },
+    20000,
+  );
+});
