@@ -56,6 +56,7 @@ function modelStream(name = 'http_request', id = 'a') {
 
 it.each([
   'after a network MCP call',
+  'after a remote error and reused ID',
   'before lookup',
   'during final binding check',
   'during final credential check without a metadata change',
@@ -64,9 +65,11 @@ it.each([
   'after denial and new ID',
   'after write and reused ID',
 ] as const)('reports actual Web result delivery when a recipient changes %s', async (stage) => {
-  const web = stage === 'after a network MCP call' ? 'mcp_team_lookup' : 'http_request';
+  const remoteError = stage === 'after a remote error and reused ID';
+  const web =
+    stage === 'after a network MCP call' || remoteError ? 'mcp_team_lookup' : 'http_request';
   const declined = stage === 'after denial and reused ID' || stage === 'after denial and new ID';
-  const readNext = declined || stage === 'after write and reused ID';
+  const readNext = declined || remoteError || stage === 'after write and reused ID';
   let current = true;
   let sends = 0;
   let writes = 0;
@@ -123,14 +126,24 @@ it.each([
           writes++;
           if (stage === 'before lookup' || stage === 'after a network MCP call') current = false;
         }
+        const failed = remoteError && call.name === web;
         return Promise.resolve({
           output: 'ok',
           mediaAttachments: markUntrusted([]),
-          toolResult: markUntrusted({ type: 'tool_result', toolCallId: call.id, result: 'ok' }),
+          toolResult: markUntrusted({
+            type: 'tool_result',
+            toolCallId: call.id,
+            result: 'ok',
+            ...(failed ? { isError: true } : {}),
+          }),
           truncated: false,
           events: {
             call: { toolId: call.name, toolInput: {} },
-            result: { toolId: call.name, success: true, outputSummary: 'OK' },
+            result: {
+              toolId: call.name,
+              success: !failed,
+              outputSummary: failed ? 'Remote error' : 'OK',
+            },
           },
         });
       },

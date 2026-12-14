@@ -1099,7 +1099,7 @@ function throwMappedChainError(
     usage.withheldNetwork ??
     (usage.modelRequestInvoked
       ? undefined
-      : networkHandoffFailure(params, request, FallbackChain.isLocalBindingRefusal(error)));
+      : networkHandoffFailure(params, request, usage, FallbackChain.isLocalBindingRefusal(error)));
   if (withheld !== undefined) throw handoffError(withheld);
   const code = codeForLlmError(error);
   const privateRequest =
@@ -1399,12 +1399,15 @@ function handoffError(message: string): AgentTurnError {
 function networkHandoffFailure(
   params: AgentTurnParams,
   request: LlmRequest,
+  usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
   localBindingRefused = false,
 ): string | undefined {
   if (!params.networkRecipientsCurrent) return undefined;
   const pending = new Set<string>();
   let hasWebCall = false;
-  let completed = false;
+  // The wire's isError also covers remote failures. Only the registry can distinguish
+  // a completed attempt from a local refusal in this turn, including across reused IDs.
+  let completed = usage.completedNetworkRequest === true;
   for (const { role, content } of request.messages) {
     // Provider call IDs are local to one response. Every result consumes
     // its pairing, including a refusal. A later response may reuse the ID.
@@ -1751,6 +1754,7 @@ async function dispatchToolCalls(
   /** Invocations the user already declined this turn (ADR-0117 §3) — a repeat is refused without prompting. */
   denied: Set<string>,
   previouslyStopped: number,
+  usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
 ): Promise<{
   messages: LlmMessage[];
   correctable: boolean;
@@ -1914,6 +1918,8 @@ async function dispatchToolCalls(
       continue;
     }
     succeeded += 1;
+    if (params.networkRecipientsCurrent && isChatWebTool(params, outcome.events.call.toolId))
+      usage.completedNetworkRequest = true;
     const durationMs = measuredDurationMs(dispatchStartedAtMs, readElapsedMs(params));
     // ADR-0119: the call has run, so it is recorded BEFORE any event is emitted. A sink that throws on the events
     // below must not leave an executed call out of a retained turn's history, which would tell the next request that
@@ -2187,6 +2193,7 @@ async function dispatchToolUseTurn(
   slotBase: number,
   history: SessionToolHistoryEntry[],
   denied: Set<string>,
+  usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
 ): Promise<{ budget: CorrectionBudget; slotBase: number }> {
   // Append the assistant turn (incl. reasoning — carried for the same-provider replay, ADR-0039).
   messages.push({ role: 'assistant', content: turnContent });
@@ -2217,6 +2224,7 @@ async function dispatchToolUseTurn(
     history,
     denied,
     budget.stoppedCalls,
+    usage,
   );
   // The budget counts CONSECUTIVE rounds in which nothing ran to a result (ADR-0131). A round where at least
   // one call succeeded made progress, so it resets the count; a long, productive turn is no longer ended by
@@ -2553,6 +2561,8 @@ interface TurnUsageAccumulator {
   attemptFailure?: { readonly error: unknown };
   /** Exact escape from this turn's current pre-attempt budget/money boundary. */
   preAttemptFailure?: { readonly error: unknown };
+  /** Turn-local display fact. Contains no call IDs or network content. */
+  completedNetworkRequest?: true;
   withheldNetwork?: string;
   modelRequestInvoked?: boolean;
   /** Exact failed official provider attempt, independent of earlier engagement in this turn. */
@@ -2984,7 +2994,8 @@ async function driveAgentTurn(
           // asynchronous spend and usage gates. Reset admission per attempt.
           keyFor: (provider: ProviderId) => {
             usage.modelRequestInvoked = false;
-            const withheld = usage.withheldNetwork ?? networkHandoffFailure(params, round.request);
+            const withheld =
+              usage.withheldNetwork ?? networkHandoffFailure(params, round.request, usage);
             if (withheld !== undefined) {
               usage.withheldNetwork = withheld;
               throw handoffError(withheld);
@@ -3012,7 +3023,7 @@ async function driveAgentTurn(
                 );
               }
             }
-            const withheld = networkHandoffFailure(params, request);
+            const withheld = networkHandoffFailure(params, request, usage);
             if (withheld !== undefined) {
               usage.withheldNetwork = withheld;
               throw new LlmProviderError(
@@ -3306,7 +3317,7 @@ async function driveAgentTurn(
       const request = round.request;
       usage.modelRequestInvoked = false;
       // Key resolution can itself refuse a changed binding, before native admission.
-      const withheld = networkHandoffFailure(params, request);
+      const withheld = networkHandoffFailure(params, request, usage);
       if (withheld !== undefined) throw handoffError(withheld);
       const turn = await (toolTurn === 0
         ? streamOneTurn(chain, request, params, () => activeModel, usage)
@@ -3388,6 +3399,7 @@ async function driveAgentTurn(
         slotBase,
         toolHistory,
         deniedInvocations,
+        usage,
       ));
     }
   } catch (error) {
