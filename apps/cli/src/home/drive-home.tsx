@@ -4,6 +4,8 @@ import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
 import type { SavedDraft } from '../authoring/draft.js';
 import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
 import { resolveChatAgent } from '../chat/agent-source.js';
+import { installedNetworkProfiles } from '../web/installed-profiles.js';
+import { chatWebRecipients } from '../chat/http-review.js';
 import { inferProviderFromModel } from '../chat/default-agent.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
@@ -74,23 +76,16 @@ import {
 import { render } from 'ink';
 import { createElement } from 'react';
 
-import {
-  budgetWarningText,
-  createChatLineHandler,
-  transcriptBoundFor,
-  type ReseatTarget,
-} from '../commands/chat.js';
+import type { ReseatTarget } from '../commands/chat.js';
+import { ABORTED_EFFECT_ATTENTION_NOTICE, transcriptBoundFor } from '../chat/terminal-state.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
 import { createConsentPrompter } from '../mcp/consent-prompt.js';
-import {
-  ABORTED_EFFECT_ATTENTION_NOTICE,
-  deferChatKeyProbe,
+import type {
   buildChatSession,
   buildResumedChatSession,
-  swapAgentModel,
-  type BuildChatSessionOptions,
-  type BuiltChatSession,
-  type ChatBudgetWarning,
+  BuildChatSessionOptions,
+  BuiltChatSession,
+  ChatBudgetWarning,
 } from '../chat/session-host.js';
 import { createDelegationPort, type DelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
@@ -422,6 +417,8 @@ export async function driveHome(deps: HomeDeps): Promise<ExitCode> {
 }
 
 async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): Promise<ExitCode> {
+  const profiles =
+    deps.networkReview?.profiles ?? installedNetworkProfiles(deps.io, deps.global).networkProfiles;
   const nativeProcesses = nativeProcessesForInvocation(deps.invocation);
   const notesPopupWork = new EgressWorkScope();
   const notesPopupOwner: PopupWorkOwner = {
@@ -443,7 +440,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         configPath: deps.global.configPath,
         ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
       },
-      !!deps.networkReview?.profiles.pages,
+      !!profiles?.pages,
     );
     ({ loaded: initialConfig, pages } =
       startingConfig instanceof Promise ? await startingConfig : startingConfig);
@@ -1135,6 +1132,37 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const readEffectiveChat = (): ReturnType<typeof loadChatConfig>['config']['chat'] =>
       effectiveLocalChat(startingModes.read(deps.global.cwd), nextModel);
     selectedChat = readEffectiveChat;
+    // Setup on the bare Home has no session yet. Only use an explicit,
+    // locally resolved selection. Never probe keys to guess a recipient.
+    const networkReview =
+      deps.networkReview ??
+      (profiles
+        ? {
+            profiles,
+            tty: process.stdin,
+            recipients: () => {
+              if (!profiles.current()) return undefined;
+              const chat = readEffectiveChat();
+              const { defaultProvider, defaultModel, defaultDeployment } = nextChatSettings(
+                chat,
+                config.chat,
+              );
+              if (!defaultModel) return undefined;
+              const legacy =
+                defaultProvider === undefined
+                  ? legacyDefaultModel(defaultModel, homeDir, providers)
+                  : undefined;
+              const model = legacy?.modelId ?? defaultModel;
+              const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
+              if (!provider) return undefined;
+              return chatWebRecipients(
+                { provider, model },
+                bindSessionModelDeployment(providers, defaultDeployment),
+                'home',
+              );
+            },
+          }
+        : undefined);
     const readEffectiveDefault = (): string | undefined => readEffectiveChat().defaultModel;
     const readEffectiveEffort = (): ReasoningEffort | undefined =>
       readEffectiveChat().reasoningEffort;
@@ -1277,7 +1305,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       if (rendererActive && !homeInputSealed && current?.())
         notifications.notify(IGNORED_DOMAINS, restartAnnouncements);
     };
+    type ChatRuntime = typeof import('./chat-runtime.js');
     const wireHomeChatSession = async (
+      { buildChatSession, createChatLineHandler }: ChatRuntime,
       built: BuiltChatSession,
       store: ChatStoreController,
       opts: {
@@ -1824,7 +1854,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       agentRequest?: HomeAgentRequest,
       clearSignal?: AbortSignal,
     ): Promise<HomeChatSession> =>
-      constructPendingChat(clearSignal, async (host, refresh) => {
+      constructPendingChat(clearSignal, async (host, refresh, runtime) => {
+        const { buildChatSession, budgetWarningText, deferChatKeyProbe } = runtime;
         const cwd = bound?.context.workingDir ?? deps.global.cwd;
         const start = refresh(cwd);
         // An agent of the project (`c` on its detail, ADR-0140 §3): its file is read ONCE, through the catalog's hardened single-file read, and
@@ -1896,7 +1927,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onRequestContextSent: (notice) => {
               store.notice(notice);
             },
-            ...(deps.networkReview ? { networkProfiles: deps.networkReview.profiles } : {}),
+            ...(profiles ? { networkProfiles: profiles } : {}),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             delegation: delegationPort.delegates,
@@ -1984,7 +2015,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ownership?.surface.work.assertAdmitting();
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
-        return wireHomeChatSession(built, store, {
+        return wireHomeChatSession(runtime, built, store, {
           open: true,
           delegationPort,
           current: () => !clearSignal?.aborted && start.current(),
@@ -2005,6 +2036,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           cwd: string,
           mode?: ReseatTarget['refreshTools'],
         ) => ReturnType<typeof startingModes.forBuild>,
+        runtime: ChatRuntime,
       ) => Promise<HomeChatSession>,
     ): Promise<HomeChatSession> => {
       let restart: (() => boolean) | undefined;
@@ -2019,7 +2051,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       let pendingWork: SessionWorkOwner | undefined;
       try {
         const candidate = await constructChat(async (host) => {
-          if (signal === undefined) return factory(host, refresh);
+          const runtime = await import('./chat-runtime.js');
+          host?.work.assertAdmitting();
+          assertHomeAdmitting();
+          if (signal === undefined) return factory(host, refresh, runtime);
           pendingWork = host?.work;
           const cancelPending = (): void => host?.cancel();
           signal.addEventListener('abort', cancelPending, { once: true });
@@ -2028,7 +2063,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               cancelPending();
               throw resumeCancelled;
             }
-            return await factory(host, refresh);
+            return await factory(host, refresh, runtime);
           } finally {
             signal.removeEventListener('abort', cancelPending);
           }
@@ -2059,7 +2094,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainedProjectConfinement?: ProjectConfinementObservation,
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
-      constructPendingChat(restoreSignal, async (host, refresh) => {
+      constructPendingChat(restoreSignal, async (host, refresh, runtime) => {
+        const { buildResumedChatSession, budgetWarningText, swapAgentModel } = runtime;
         let start = refresh(deps.global.cwd, target?.refreshTools);
         if (target?.connectionCurrent?.() === false)
           throw new CliError(
@@ -2132,7 +2168,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(retainedProjectConfinement === undefined ? {} : { retainedProjectConfinement }),
             onRequestContextFault: noteToStore,
             onRequestContextSent: noteToStore,
-            ...(deps.networkReview ? { networkProfiles: deps.networkReview.profiles } : {}),
+            ...(profiles ? { networkProfiles: profiles } : {}),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             delegation: delegationPort.delegates,
@@ -2250,7 +2286,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           for (const note of pendingNotes) store.notice(note);
           pendingNotes.length = 0;
           transferred = true;
-          return await wireHomeChatSession(built, store, {
+          return await wireHomeChatSession(runtime, built, store, {
             open: false,
             // The picker releases its signal on successful close, before adoption.
             // Only the controller's model switch owns a signal across publication.
@@ -2901,7 +2937,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ...(ownership === undefined ? {} : { work: ownership.surface.work.work }),
               ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
               mcpPrompts: promptFlow,
-              ...(deps.networkReview ? { network: deps.networkReview } : {}),
+              ...(networkReview ? { network: networkReview } : {}),
             },
           ),
           assertMaintenanceAdmitting: () => {

@@ -1,4 +1,7 @@
+import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
+export { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 import { homedir } from 'node:os';
+import { createNodeEgressCapability } from '../engine/tool-host/egress.js';
 import { authoredHttp, chatWebRecipients } from './http-review.js';
 import type { NetworkMcpProfiles } from '../mcp/attachment-target.js';
 
@@ -562,10 +565,6 @@ export interface BuiltChatSession {
   readonly mcpAttachmentObservations?: AttachedMcpClient['attachmentObservations'] | undefined;
 }
 
-/** Content-free interruption disclosure, separate from the session's terminal and durable events. */
-export const ABORTED_EFFECT_ATTENTION_NOTICE =
-  'Some actions could not be confirmed after interruption. Check the target before repeating them.';
-
 /** The safe default filesystem tier when `[chat].fs_scope` is unset (mirrors the workflow default). */
 const DEFAULT_FS_SCOPE = 'sandboxed' as const;
 
@@ -646,6 +645,7 @@ type SessionRuntimeOptions = Pick<
   | 'now'
   | 'providers'
   | 'toolHost'
+  | 'networkProfiles'
   | 'operatorHomeDir'
   | 'operatorConfigPath'
   | 'fsPolicy'
@@ -804,13 +804,28 @@ function buildSessionRuntime(
   const providers = opts.providers ?? createProviderResolver();
   // 13b exercises controlled hosts. The production transport remains closed
   // until integrated Home and standalone qualification (ADR-0217).
+  const profiles = opts.networkProfiles;
+  const authored =
+    !opts.toolHost &&
+    opts.operatorHomeDir !== undefined &&
+    (opts.operatorConfigPath === undefined ||
+      opts.operatorConfigPath === globalConfigPath(opts.operatorHomeDir)) &&
+    opts.startingMode?.authority.interactive
+      ? profiles?.authoredHttp
+      : undefined;
   const http =
     opts.requestContext === 'chat' &&
     opts.oneShot !== true &&
     noticeSurface === 'tui' &&
     context.builtInChat !== true &&
-    opts.toolHost !== undefined
-      ? authoredHttp(opts.startingMode?.http, opts.binding, providers, sessionId)
+    (opts.toolHost !== undefined || authored !== undefined)
+      ? authoredHttp(
+          opts.startingMode?.http,
+          opts.binding,
+          providers,
+          sessionId,
+          authored ? profiles?.current : undefined,
+        )
       : undefined;
   const boundEffortTiers =
     context.modelDeployment === undefined
@@ -947,7 +962,11 @@ function buildSessionRuntime(
   const activateUndo = () => {
     releaseUndo ??= undo?.bind(factoryEnv.undoWorkspace);
   };
-  const originalHost: ToolHost = opts.toolHost ?? factoryEnv.host;
+  const originalHost: ToolHost =
+    opts.toolHost ??
+    (http && authored
+      ? { ...factoryEnv.host, egress: createNodeEgressCapability({ deps: authored }) }
+      : factoryEnv.host);
   const fs = originalHost.fs;
   const baseHost: ToolHost =
     outputStore === undefined || fs === undefined

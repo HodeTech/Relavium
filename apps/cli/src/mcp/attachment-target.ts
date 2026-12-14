@@ -264,6 +264,7 @@ export function sameGuidedService(entry: LocalMcpRegistration): boolean {
 /** Supplied by the host only for independently qualified profiles.
  * No config, environment or registration value can supply this port. */
 export interface NetworkMcpProfiles {
+  readonly authoredHttp?: import('@relavium/db').EgressDeps;
   readonly current: () => boolean;
   readonly enabled: (
     transport: 'http' | 'sse' | 'websocket',

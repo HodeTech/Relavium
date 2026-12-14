@@ -9,6 +9,7 @@ import { useStdout } from 'ink';
 import type { ReactElement } from 'react';
 import { onTestFinished, vi, it, expect, describe } from 'vitest';
 import { scriptedResolver, textTurn, stop } from './test-support.js';
+import { composeNetworkProfiles } from '../web/installed-profiles.js';
 import { chatWebRecipients } from './http-review.js';
 import { createStartingModeRuntime } from './starting-mode.js';
 import { loadInitialChatConfig } from './chat-http.js';
@@ -41,7 +42,6 @@ import { ChatApp } from '../render/tui/chat-ink.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
 
 const current = () => true;
-const enabled = () => true;
 const accept = () => {};
 const model = 'claude-sonnet-4-6';
 const query = 'Atlas süre sınırı';
@@ -158,10 +158,20 @@ async function setup(
     });
   });
   const keys = new Map<string, string>();
-  const keyed = {
-    current,
-    noninteractive: current,
+  const qualified = composeNetworkProfiles(
+    {
+      pages: true,
+      keyed: 'unattended',
+      connections: [{ transport: 'http', local: false, bearer: false }],
+      guidedSchema:
+        mcpLiveToolProofs('search', listing).find((row) => row.id === guidedId)?.schema ?? '',
+    },
     egress,
+    current,
+  );
+  if (!qualified?.keyed) throw new Error('Missing test profile');
+  const keyed = {
+    ...qualified.keyed,
     keychain: () => ({
       get: (id: string) => keys.get(id) ?? null,
       set: (id: string, value: string) => {
@@ -170,14 +180,7 @@ async function setup(
       delete: (id: string) => keys.delete(id),
     }),
   };
-  const profiles = {
-    current,
-    enabled,
-    keyed,
-    pages: { current, egress },
-    guidedSchema:
-      mcpLiveToolProofs('search', listing).find((row) => row.id === guidedId)?.schema ?? '',
-  };
+  const profiles = { ...qualified, keyed };
   const requests: LlmRequest[] = [];
   const searchTool = guided ? guidedId : 'web_search';
   const providers = {

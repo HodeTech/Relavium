@@ -5,10 +5,10 @@ import type { NativeProcessController } from '../process/native-process-owner.js
 import type { ProviderResolver } from '../engine/providers.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { noInstructions } from '../instructions/options.js';
-import {
+import type {
   buildChatSession,
-  type BuiltChatSession,
-  type DelegatedUsageWriter,
+  BuiltChatSession,
+  DelegatedUsageWriter,
 } from '../chat/session-host.js';
 import type { AgentDefinition, AskUserDelegate } from '@relavium/core';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';

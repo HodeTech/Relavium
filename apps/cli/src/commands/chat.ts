@@ -1,3 +1,5 @@
+import { transcriptBoundFor } from '../chat/terminal-state.js';
+export { transcriptBoundFor } from '../chat/terminal-state.js';
 import { textPerspectiveTurnOptions } from '../chat/text-perspective-turn.js';
 import {
   createAuthoringPort,
@@ -309,12 +311,7 @@ import {
 } from '../render/hatches.js';
 import { nodeWaitForContinue, nodeWriteOut } from '../render/scrollback.js';
 import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
-import {
-  FULLSCREEN_TRANSCRIPT_BOUND,
-  INLINE_TRANSCRIPT_BOUND,
-  type TranscriptEntry,
-  type TranscriptBound,
-} from '../render/tui/session-view-model.js';
+import { type TranscriptEntry, type TranscriptBound } from '../render/tui/session-view-model.js';
 import { copyToClipboard, type ClipboardWriter } from '../render/clipboard.js';
 import {
   createSuspendPort,
@@ -6375,12 +6372,6 @@ export function chatAltActive(
       configAltScreen,
     }) === 'alt'
   );
-}
-
-/** The transcript bake bound the renderer can afford (ADR-0068 Decision (c)): none in the full-screen viewport, the
- *  historical trailing tail inline. */
-export function transcriptBoundFor(altActive: boolean): TranscriptBound {
-  return altActive ? FULLSCREEN_TRANSCRIPT_BOUND : INLINE_TRANSCRIPT_BOUND;
 }
 
 export async function runReplLoop(

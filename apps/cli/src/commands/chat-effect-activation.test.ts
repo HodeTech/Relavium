@@ -18,7 +18,8 @@ import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import type { GlobalOptions } from '../process/options.js';
 import { processIo } from '../process/io.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
-import { driveInk, selectChatDriver } from '../render/tui/chat-ink.js';
+import { driveInk } from '../render/tui/chat-ink.js';
+import { selectChatDriver } from './chat-driver.js';
 import { captureIo, OwnedTtyInput, OwnedTtyOutput } from '../test-support.js';
 import {
   chatCommand,

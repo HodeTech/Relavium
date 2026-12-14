@@ -223,11 +223,14 @@ export function authoredHttp(
   agent: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>,
   providers: ProviderResolver,
   owner: string,
+  qualified: () => boolean = () => true,
 ) {
-  if (access === undefined || !agent.tools?.includes('http_request')) return undefined;
+  if (!qualified() || access === undefined || !agent.tools?.includes('http_request'))
+    return undefined;
   const plan = chatWebRecipients(agent, providers, owner);
   if (!plan) return undefined;
-  const { current, labels } = plan;
+  const { labels } = plan;
+  const current = () => qualified() && plan.current();
   const recipients = labels.join(', ');
   const assertAllowed = (target: PolicyTarget) => {
     if (target.url === undefined || !access.permits(target.url) || !current()) refuse(revoked);

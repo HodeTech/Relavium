@@ -3687,6 +3687,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
   );
 
   it.each([
+    'profile',
     'approve',
     'withdraw',
     'suspend',
@@ -3776,6 +3777,27 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         },
       );
       const sends: unknown[] = [];
+      const { composeNetworkProfiles } = await import('../web/installed-profiles.js');
+      const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
+      const egress = offlineWebEgress();
+      egress.resolveHost.mockResolvedValue(['93.184.216.34']);
+      egress.openConnection.mockImplementation((hop) => {
+        sends.push(hop);
+        return Promise.resolve({
+          status: 200,
+          location: undefined,
+          headers: { 'content-type': 'text/plain' },
+          dispose: vi.fn(),
+          body: {
+            async *[Symbol.asyncIterator]() {
+              await Promise.resolve();
+              yield Buffer.from('response-canary');
+            },
+          },
+        });
+      });
+      const networkProfiles = composeNetworkProfiles({ authoredHttp: true }, egress, () => true);
+      if (!networkProfiles) throw new Error('Missing controlled HTTP profile');
       const built = await buildChatSession({
         cwd,
         instructions: noInstructions,
@@ -3797,17 +3819,22 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
           },
           endpointCurrent: () => current,
         },
-        toolHost: {
-          egress: {
-            fetch: (request) => {
-              sends.push(request);
-              if (action === 'failure') throw new Error('request-canary');
-              if (action === 'transport-abort') throw new DOMException('Stopped', 'AbortError');
-              if (action === 'sent') current = false;
-              return Promise.resolve({ status: 200, headers: {}, body: 'response-canary' });
-            },
-          },
-        },
+        ...(action === 'profile'
+          ? { operatorHomeDir: cwd, networkProfiles }
+          : {
+              toolHost: {
+                egress: {
+                  fetch: (request) => {
+                    sends.push(request);
+                    if (action === 'failure') throw new Error('request-canary');
+                    if (action === 'transport-abort')
+                      throw new DOMException('Stopped', 'AbortError');
+                    if (action === 'sent') current = false;
+                    return Promise.resolve({ status: 200, headers: {}, body: 'response-canary' });
+                  },
+                },
+              },
+            }),
       });
       let discarded = 0;
       built.attachEffectJournal((correlation) => {
@@ -3881,7 +3908,14 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         );
         await turn;
         expect(sends).toHaveLength(
-          action === 'approve' || action === 'sent' || uncertain || modelFailure || drift ? 1 : 0,
+          action === 'approve' ||
+            action === 'profile' ||
+            action === 'sent' ||
+            uncertain ||
+            modelFailure ||
+            drift
+            ? 1
+            : 0,
         );
         if (action === 'prepared' || action === 'abort') expect(discarded).toBe(1);
         if (action === 'abort' || uncertain) {
@@ -3896,7 +3930,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         if (action === 'sent' || action === 'recipient' || action === 'get-recipient' || uncertain)
           expect(requests).toHaveLength(1);
         expect(store.getSnapshot().review).toBeUndefined();
-        if (action === 'approve' || modelFailure) {
+        if (action === 'approve' || action === 'profile' || modelFailure) {
           expect(sends[0]).toMatchObject({
             method: 'POST',
             url,

@@ -8,6 +8,26 @@ import { MODE_EVIDENCE, emittedInventory } from './inventory.mjs';
 
 const packageDirectory = fileURLToPath(new URL('../../apps/cli/', import.meta.url));
 
+// Inspect the emitted graph. Even a type-only named specifier inside a
+// value import can retain the whole runtime in the Home startup path.
+function checkHomeImports(outputs) {
+  const home = Object.keys(outputs).find(
+    (path) => outputs[path].entryPoint === 'src/home/drive-home.tsx',
+  );
+  if (!home) throw new BundleClosureError('HOME_ENTRY', 'Home needs a lazy entry');
+  const pending = new Set([home]);
+  for (const path of pending) {
+    const { inputs, imports } = outputs[path];
+    for (const input of ['src/chat/session-host.ts', 'src/commands/chat.ts']) {
+      if (inputs[input]?.bytesInOutput > 0)
+        throw new BundleClosureError('HOME_IMPORT', `Home eagerly loads ${input}`);
+    }
+    for (const edge of imports) {
+      if (!edge.external && edge.kind === 'import-statement') pending.add(edge.path);
+    }
+  }
+}
+
 function checkPortableProviderImports(outputs) {
   const entries = ['provider-definition', 'provider-definition-files'].map((command) => {
     const entry = Object.entries(outputs).find(
@@ -49,6 +69,7 @@ try {
     maps: 'none',
   });
   checkPortableProviderImports(metafile.outputs);
+  checkHomeImports(metafile.outputs);
   console.log(
     `✓ CLI finite ESM closure: ${report.outputs.length} output(s), ${report.inputs.length} input(s), ` +
       `${report.dependencies.length} declared external dependencies; engine inlined; map-free; ` +
