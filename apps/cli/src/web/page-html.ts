@@ -24,7 +24,9 @@ const excluded = new Set([
 ]);
 // Replaced content can separate visible tokens even though the reader
 // cannot represent its visual meaning. Never concatenate across it.
+const nonRendering = new Set(['script', 'style', 'template', 'noscript']);
 const replaced = new Set([
+  'input',
   'svg',
   'img',
   'canvas',
@@ -54,6 +56,20 @@ const empty = new Set([
   'wbr',
 ]);
 const block = new Set([
+  'details',
+  'summary',
+  'fieldset',
+  'legend',
+  'menu',
+  'search',
+  'hgroup',
+  'center',
+  'dir',
+  'listing',
+  'xmp',
+  'marquee',
+  'meter',
+  'progress',
   'p',
   'div',
   'header',
@@ -177,8 +193,11 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
       // A linear text projection would change fractions, exponents and
       // readings into a single fabricated value.
       if (name === 'math' || name === 'ruby') return reject();
-      if (replaced.has(name)) target().gap();
     }
+    // aria-hidden can describe a visible separator. Preserve a boundary
+    // around the outer omitted element without copying its content.
+    if (!head && !parent?.hidden && (replaced.has(name) || (hidden && !nonRendering.has(name))))
+      target().gap();
     const row = name === 'tr' ? { cells: 0 } : parent?.row;
     const cell = name === 'td' || name === 'th';
     if (row && !hidden && name === 'pre') return reject();

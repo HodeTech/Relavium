@@ -115,7 +115,7 @@ describe('Web access in /permissions', () => {
     };
     return { ...rig, content, key, enter, save, paste, http, frames, step, rowsWithStatus };
   };
-  const controlled = async (surface: SettingsSurface, limit = false) => {
+  const controlled = async (surface: SettingsSurface, scenario?: 'limit' | 'unconfirmed') => {
     const { pageLaunch } = await import('../web/page-permissions.js');
     const { liveSources } = await import('../web/live-sources.js');
     const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
@@ -156,7 +156,23 @@ describe('Web access in /permissions', () => {
     const readPages = web.pages;
     const ui = await open(
       surface,
-      limit ? { ...web, pages: () => ({ ...readPages(), atLimit: true }) } : web,
+      scenario === 'unconfirmed'
+        ? {
+            ...web,
+            prepare: (action, names) => {
+              const edit = web.prepare(action, names);
+              return {
+                ...edit,
+                publish() {
+                  edit.publish();
+                  return 'unconfirmed' as const;
+                },
+              };
+            },
+          }
+        : scenario === 'limit'
+          ? { ...web, pages: () => ({ ...readPages(), atLimit: true }) }
+          : web,
     );
     const choose = (id: string) => {
       ui.key('', { home: true });
@@ -240,6 +256,33 @@ describe('Web access in /permissions', () => {
         }
       },
     );
+    it('reports only one durability outcome after saving recent results', async () => {
+      const ui = await controlled('home-chat', 'unconfirmed');
+      try {
+        ui.sources.search(
+          'sample',
+          'Results',
+          [
+            {
+              id: ui.sources.identifier(),
+              title: 'Guide',
+              url: 'https://new.example/guide',
+              snippet: null,
+            },
+          ],
+          false,
+        );
+        ui.choose('recent');
+        ui.key(' ');
+        ui.enter();
+        ui.confirm();
+        expect(saved()).toContain('new.example');
+        expect(ui.notifications.getSnapshot().current?.text).toContain('sync unconfirmed');
+        expect(ui.notifications.getSnapshot().queued).toBe(0);
+      } finally {
+        ui.host.dispose();
+      }
+    });
     it.each(['offline', 'recipients', 'profile'])(
       'keeps withdrawal available after a %s failure',
       async (reason) => {
@@ -262,7 +305,7 @@ describe('Web access in /permissions', () => {
       },
     );
     it('explains the project limit on a new port', async () => {
-      const ui = await controlled('home', true);
+      const ui = await controlled('home', 'limit');
       try {
         ui.key('p');
         ui.paste('8443');

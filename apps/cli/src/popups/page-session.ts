@@ -64,7 +64,7 @@ export function pageControls(
 ) {
   let state: PageSettings | undefined;
   let site: Site | undefined;
-  let pending: (() => void) | undefined;
+  let pending: (() => string) | undefined;
   const selected = new Set<string>();
   const stopOnEnter = (item: Site) => item.approved || (item.selected && !state?.canSelect);
   const stale = 'Access changed. Refresh and review again.';
@@ -193,7 +193,11 @@ export function pageControls(
       return ctx.notify('128 origins selected. Stop one before adding more.');
     try {
       site = target;
-      pending = view.prepare(target.name, target.port, remove);
+      const update = view.prepare(target.name, target.port, remove);
+      pending = () => {
+        update();
+        return 'Project page access updated.';
+      };
       ctx.setContent(
         CONFIRM,
         report([
@@ -237,8 +241,9 @@ export function pageControls(
         if (!names.every((name) => available.includes(name))) throw new Error('Expired');
         const result = edit.publish();
         selected.clear();
-        if (result === 'unconfirmed')
-          ctx.notifyHost('Global domains written. Disk sync unconfirmed.');
+        return result === 'unconfirmed'
+          ? 'Global domains written. Disk sync unconfirmed.'
+          : 'New sites saved. Select them here for next launch.';
       };
       ctx.setContent(
         BATCH,
@@ -325,13 +330,9 @@ export function pageControls(
       if (!apply) return;
       const adding = ctx.stepIndex() === BATCH;
       try {
-        apply();
+        const notice = apply();
         pages(ctx, adding || !site ? undefined : origin(site));
-        ctx.notifyHost(
-          adding
-            ? 'New sites saved. Select them here for next launch.'
-            : 'Project page access updated.',
-        );
+        ctx.notifyHost(notice);
       } catch (error) {
         if (adding) recent(ctx);
         else pages(ctx);

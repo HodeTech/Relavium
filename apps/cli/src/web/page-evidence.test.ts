@@ -202,6 +202,18 @@ describe('static page corpus v1', () => {
       excerpt: false,
     });
   });
+  it('preserves native disclosure and section boundaries around numeric text', async () => {
+    expect(
+      (
+        await extract(
+          '<main><details open><summary>Atlas 4</summary>30 seconds.</details>15 by default.</main>',
+        )
+      )?.text,
+    ).toBe('Atlas 4\n30 seconds.\n15 by default.');
+    for (const tag of ['hgroup', 'fieldset', 'legend', 'menu', 'search']) {
+      expect((await extract('<main>1<' + tag + '>2</' + tag + '>3</main>'))?.text).toBe('1\n2\n3');
+    }
+  });
   it('withholds visible formulae and ruby text that need spatial layout', async () => {
     for (const expression of [
       '<math><mfrac><mn>1</mn><mn>2</mn></mfrac></math>',
@@ -217,12 +229,18 @@ describe('static page corpus v1', () => {
       'Wait 30 seconds.',
     );
   });
-  it.each(['<svg/>', '<svg><path/></svg>', '<img alt="or">', '<canvas>0</canvas>'])(
-    'does not fuse numbers across an omitted visual %s',
-    async (visual) => {
-      expect((await extract('<main>Versions 1' + visual + '2</main>'))?.text).toBe('Versions 1 2');
-    },
-  );
+  it.each([
+    '<svg/>',
+    '<svg aria-hidden="true"><path/></svg>',
+    '<span aria-hidden="true">→</span>',
+    '<input type="text">',
+    '<aside>Note</aside>',
+    '<svg><path/></svg>',
+    '<img alt="or">',
+    '<canvas>0</canvas>',
+  ])('does not fuse numbers across an omitted visual %s', async (visual) => {
+    expect((await extract('<main>Versions 1' + visual + '2</main>'))?.text).toBe('Versions 1 2');
+  });
   it('keeps superscripts, footnotes and revisions distinct from values', async () => {
     expect(
       (await extract('<main>Timeout: 30<sup><a href="#fn1">1</a></sup> ms</main>'))?.text,
