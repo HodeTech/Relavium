@@ -79,44 +79,55 @@ Even on a qualified build, operator and project decisions still apply.
 
 ### Private macOS trial
 
-Use native arm64 Node on macOS with the repository dependencies installed.
-From the repository root, run the following commands in a real terminal.
+Use native arm64 Node on macOS. Install the [prerequisites](../../../runbooks/local-dev-setup.md#prerequisites),
+including the pinned Rust toolchain and native linker, and run `pnpm install`.
+**The trial shares your operator settings, keychain and chat history.**
+Use public test data. Check the recipients, service terms and budget
+before approving a connection. Eligible chats can contact attached servers
+at startup. Model and search charges are separate.
+
+From the repository root in a real terminal, build and enter a disposable
+project. If the build fails, stop. A previous bundle may still exist.
 
 ```sh
-pnpm build:mvp7
-node apps/cli/mvp7.local/index.js --version
-node apps/cli/mvp7.local/index.js
+pnpm build:mvp7 &&
+  trial="$PWD/apps/cli/mvp7.local/index.js" &&
+  node "$trial" --version &&
+  project="$(mktemp -d)" &&
+  cd "$project" &&
+  node "$trial"
 ```
 
-Check the `+mvp7.local` suffix. Use that entry point for each launch.
-The normal `relavium` command still uses the ordinary build. To test a
-different project, launch the same file by absolute path from its root.
-Use the standard configuration without `--config`, `--json` or CI mode.
+Check the `+mvp7.local` suffix. Relaunch with `node "$trial"` from the
+same project in the same shell. The normal `relavium` command uses the
+ordinary build. Use the standard configuration without `--config`, `--json`
+or CI mode. A build alone grants no permissions.
 
-**The trial shares your operator settings, keychain and chat history.**
-Use a disposable project and public test data. Start in Ask and check
-the recipients, service terms and budget before approving a connection.
-Eligible chats can contact attached servers at startup. Search and model
-charges are separate. A build alone grants no permissions.
-
-1. From Home, check `/providers` and select a tool-capable model on a
-   supported official endpoint in `/models`. Choose Ask in `/mode`.
+1. From Home, check `/providers` and choose a tool-capable model on a
+   supported official endpoint in `/models`. Prefer **Next chat only**.
+   Note any defaults you change. On bare Home, `/mode` saves the global
+   startup default. A project or workspace override can take precedence.
 2. Open `/permissions`, press **w** for Web access, then **s** for Search.
-   Choose **Without an account** for
-   [Exa MCP](network-mcp.md#search-without-an-account)
-   or **With my search key** for the credit-based API. For MCP, review saving
-   the connection, checking the offered tool and using it in this project
-   separately. Scroll to the end of each review, press Enter and use
-   the displayed confirmation keys when ready. Start a new chat and try
-   one public question. A changed tool schema stops setup until reviewed.
-3. For a page, choose **Read pages** in Web access. Save an exact domain,
+   Scroll to the end of each review, press Enter and use the displayed
+   confirmation keys when ready.
+   - **Without an account** uses [Exa MCP](network-mcp.md#search-without-an-account).
+     Review the save and tool check separately. Mark `web_search_exa`,
+     choose **Use in this project** and skip Auto on the first pass.
+     A changed schema stops setup until reviewed.
+   - **With my search key** uses the credit-based API. Choose **Save key**,
+     use the masked prompt and choose **Use in this project**. The optional
+     **Test key** action can spend credits.
+3. Open a fresh chat. Verify **Ask** in the active chat before the first
+   test question. Use the chat's `/mode` to change only that chat.
+4. For a page, choose **Read pages** in Web access. Save an exact domain,
    restart the trial for new domains and select the HTTPS origin for
    this project. Manage independent MCP connections in `/mcp`.
-4. When done, stop any Auto grants you added and **Turn off search**.
+5. When done, stop any Auto grants you added and **Turn off search**.
    Revoke trial page choices, remove trial-only domains, detach trial
-   tools and remove the registrations and credentials you added. Close the
-   trial and return to the ordinary CLI. Removing the bundle leaves saved
-   choices in place.
+   tools and remove the registrations and credentials you added. Restore
+   any startup mode or model defaults you changed. Close the trial and
+   return to the ordinary CLI. Removing the bundle leaves saved choices
+   in place.
 
 The [trial table](../../../../apps/cli/src/web/qualification-targets.ts)
 also enables reviewed authored HTTP. It excludes Bearer connections,

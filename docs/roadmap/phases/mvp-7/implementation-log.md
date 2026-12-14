@@ -3114,3 +3114,21 @@ On the same runtime, workspace lint, typecheck and tests passed all
 and 96 skips. All seven build tasks, bundle closure, ordinary bootstrap,
 test isolation, import and dependency checks and 1,219 acceptance-tool
 tests passed.
+
+#### Trial reviews
+
+Three independent reviews of `9d12f5ccd..979e4bf8a` identified two
+corrections. Package staging affects the ordinary build even before
+the trial configuration loads. The [launcher](../../../../tools/web-qualification/build.mjs)
+now refuses it before either build. The [regression test](../../../../tools/web-qualification/build.test.mjs)
+covers empty and nonempty values. Both real refusals left existing
+output inventories unchanged. The next successful build produced the
+same two entry digests. Tool lint, ordinary closure and all 1,220
+acceptance-tool tests passed.
+
+The guide starts in a disposable directory, distinguishes the shared
+startup default from the effective mode and includes restoring settings.
+It covers prerequisites and both search paths. Separately, `ba718e366`
+formatted the website example for the repository check. The parsed
+workflow and execution plan were identical and the keyless run completed.
+The full format check passed.
