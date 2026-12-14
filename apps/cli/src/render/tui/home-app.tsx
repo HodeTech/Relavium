@@ -45,6 +45,7 @@ import type { PendingAttachment } from './attachments.js';
 import {
   chatIsBusy,
   ChatView,
+  InlineScrollback,
   chromeGridFor,
   ChromeColumn,
   composerEditor,
@@ -305,7 +306,7 @@ function ChatRegion(
   const boundedRows = viewport === undefined ? props.promptHeight : viewport.rows;
   // A sheet's wait clock ticks in the alternate screen (the viewport is present exactly there) and is static inline (ADR-0147 §2).
   const waitClock = waitClockForm(viewport !== undefined);
-  return (
+  const body = (
     // Alt-screen (Step 4b): bound the chat region to the terminal `rows` so `ChatView`'s flex-grow viewport has a
     // height to fill below any keyboard-owning overlay (palette / search / model-picker / …); inline ⇒ unbounded.
     <Box
@@ -328,9 +329,6 @@ function ChatRegion(
         composerCursor={props.composerCursor}
         surface="home-chat"
         provider={props.provider}
-        // The header is the introduction of a chat's FIRST mount (inline: written once into the scrollback). A reseat or a `/clear` hands the
-        // region a new store under the same root, which bumps the generation: the same chat goes on, and nothing is written again.
-        introduction={transcriptOwner.generation === 0}
         running={chatIsBusy({
           turnRunning: state.status === 'running',
           shellBusy: props.shellBusy,
@@ -426,6 +424,26 @@ function ChatRegion(
         </ChromeColumn>
       )}
     </Box>
+  );
+  if (viewport !== undefined) return body;
+  // Ink 7.1 clears its static node only when React removes that node directly.
+  // Removing a containing Box frees its layout but leaves the root pointing
+  // at it. Keep scrollback beside the chat body so returning to Home releases
+  // it before Ink measures another frame on the same root.
+  return (
+    <>
+      <InlineScrollback
+        key={transcriptOwner.generation}
+        entries={state.transcript}
+        introduction={transcriptOwner.generation === 0}
+        printedAbove={false}
+        displays={toolDisplays}
+        color={color}
+        columns={props.cols}
+        acknowledgement={props.inspectionOverlay ? undefined : props.acknowledgement}
+      />
+      {body}
+    </>
   );
 }
 

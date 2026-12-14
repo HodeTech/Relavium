@@ -821,7 +821,7 @@ function entryBefore(
  * The inline renderer's scrollback: ink `<Static>` prints each item once into the terminal's own history. The header, when asked for, is its
  * FIRST item, so it is written once with the first frame of the chat and never again (Static tracks what it printed by the array's length).
  */
-function InlineScrollback(
+export function InlineScrollback(
   props: Readonly<{
     entries: readonly TranscriptEntry[];
     introduction: boolean;
@@ -832,9 +832,21 @@ function InlineScrollback(
     acknowledgement: TranscriptAcknowledgement | undefined;
   }>,
 ): ReactElement {
+  // Static advances its cursor even when a child paints no rows. Retain its
+  // admitted prefix during width suspension, then deliver pending entries once
+  // geometry is valid. Passing [] would reset Ink's cursor and reprint history.
+  const inlineWidthReady =
+    props.columns === undefined || (Number.isFinite(props.columns) && props.columns >= 1);
+  const admittedInlineCount = useRef(0);
+  useLayoutEffect(() => {
+    if (inlineWidthReady) admittedInlineCount.current = props.entries.length;
+  }, [inlineWidthReady, props.entries]);
+  const inlineTranscript = inlineWidthReady
+    ? props.entries
+    : props.entries.slice(0, admittedInlineCount.current);
   const items: readonly ScrollbackItem[] = props.introduction
-    ? [{ role: 'introduction' }, ...props.entries]
-    : props.entries;
+    ? [{ role: 'introduction' }, ...inlineTranscript]
+    : inlineTranscript;
   const grid = chatGrid(props.columns ?? 80);
   const draws = (entry: TranscriptEntry): boolean =>
     entryDrawsRows(entry, grid, props.color, props.displays);
@@ -1454,19 +1466,6 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     // `grid` is rebuilt every render; its content width is what the rows depend on.
     [fullScreen, grid.content, presentedTranscript, color, props.toolDisplays],
   );
-  // Static advances its cursor even when a child paints no rows. Retain its
-  // admitted prefix during width suspension, then deliver pending entries once
-  // geometry is valid. Passing [] would reset Ink's cursor and reprint history.
-  const inlineWidthReady =
-    props.columns === undefined || (Number.isFinite(props.columns) && props.columns >= 1);
-  const admittedInlineCount = useRef(0);
-  useLayoutEffect(() => {
-    if (viewport === undefined && inlineWidthReady)
-      admittedInlineCount.current = state.transcript.length;
-  }, [viewport, inlineWidthReady, state.transcript]);
-  const inlineTranscript = inlineWidthReady
-    ? state.transcript
-    : state.transcript.slice(0, admittedInlineCount.current);
   // The header's title: the first user line, derived again only when that line changes (a pasted log dump is not scanned on every frame).
   const firstLine = firstUserLine(state.transcript);
   const title = useMemo(() => chatSessionTitle(firstLine), [firstLine]);
@@ -1526,15 +1525,17 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           {@link TranscriptViewport} flex-grows to the leftover height and renders only the visible window (tail-
           following at Step 4b-1), since the alt buffer has no scrollback for `<Static>` to use. */}
       {viewport === undefined || wrappedTranscript === undefined ? (
-        <InlineScrollback
-          entries={inlineTranscript}
-          introduction={props.introduction === true}
-          printedAbove={props.printedAbove === true}
-          displays={props.toolDisplays}
-          color={color}
-          columns={props.columns}
-          acknowledgement={props.acknowledgement}
-        />
+        host === 'standalone-chat' && (
+          <InlineScrollback
+            entries={state.transcript}
+            introduction={props.introduction === true}
+            printedAbove={props.printedAbove === true}
+            displays={props.toolDisplays}
+            color={color}
+            columns={props.columns}
+            acknowledgement={props.acknowledgement}
+          />
+        )
       ) : (
         <TranscriptViewport
           lines={wrappedTranscript}

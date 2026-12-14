@@ -200,6 +200,48 @@ describe('bounded search evidence', () => {
       expect(result?.text).toContain('https://docs.example/' + i + '\nText: excerpt-' + i);
     expect(result).not.toHaveProperty('results');
   });
+  it('preserves later destinations with published dates, authors and highlights', () => {
+    const text = Array.from(
+      { length: 5 },
+      (_, i) =>
+        'Title: Guide ' +
+        i +
+        '\nURL: https://docs.example/' +
+        i +
+        '\nPublished: 2026-12-01\nAuthor: Team\nHighlights:\npassage-' +
+        i +
+        ' ' +
+        (i === 0 ? long : 'end'),
+    ).join('\n\n');
+    const result = guidedEvidence(text);
+    expect(result?.kind).toBe('Unverified server text');
+    expect(result?.truncated).toBe(true);
+    expect(size(result)).toBeLessThanOrEqual(8192);
+    for (let i = 0; i < 5; i++) {
+      expect(result?.text).toContain(
+        'URL: https://docs.example/' + i + '\nPublished: 2026-12-01\nAuthor: Team\nHighlights:',
+      );
+      expect(result?.text).toContain('passage-' + i);
+    }
+  });
+  it.each([
+    'Published: 2020\nPublished: 2024',
+    'Author: Team\nPublished: 2024',
+    'Author: ' + 'a'.repeat(301),
+    'Other: not a field',
+  ])('leaves unknown or ambiguous headers in one excerpt (%#)', (fields) => {
+    const result = guidedEvidence(
+      'Title: Guide\nURL: https://docs.example/a\n' +
+        fields +
+        '\nHighlights:\n' +
+        long +
+        '\nTitle: Last\nURL: https://docs.example/b\nHighlights:\nlast',
+    );
+    expect(result?.kind).toBe('Unverified server text');
+    expect(result?.truncated).toBe(true);
+    expect(result?.text).not.toContain('docs.example/b');
+    expect(size(result)).toBeLessThanOrEqual(8192);
+  });
   it('keeps ambiguous text a single observation with no partial link or inferred count', () => {
     const result = guidedEvidence(
       'Title: A\nURL: https://docs.example/a\nText: A\nURL: https://docs.example/' +

@@ -96,21 +96,35 @@ function blocks(value: string) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? '';
     if (line.startsWith('Title: ')) {
+      const start = i;
       const url = lines[++i];
+      // The public service can put these labels between the link and its
+      // highlights. Keep them with that link, never as verified metadata.
+      for (const label of ['Published:', 'Author:']) {
+        const next = lines[i + 1];
+        if (next === label || next?.startsWith(label + ' ')) {
+          if (next.length > 300) return undefined;
+          i++;
+        }
+      }
       const body = lines[++i];
+      const label = body?.match(/^(Text:|Highlights:)/u)?.[0];
       if (
         entries.length === 5 ||
         line.length > 300 ||
         !line.slice(7).trim() ||
         !url?.startsWith('URL: ') ||
         !searchDestination(url.slice(5)) ||
-        !body?.startsWith('Text:')
+        !body ||
+        !label
       )
         return undefined;
-      current = { header: line + '\n' + url + '\nText: ', text: [body.slice(5).trimStart()] };
+      const header = lines.slice(start, i).join('\n') + '\n' + label;
+      current = { header, text: [body.slice(label.length)] };
       entries.push(current);
     } else {
-      if (!current || /^\s*(?:Title|URL|Text):/iu.test(line)) return undefined;
+      if (!current || /^\s*(?:Title|URL|Text|Highlights|Author|Published):/iu.test(line))
+        return undefined;
       current.text.push(line);
     }
   }
