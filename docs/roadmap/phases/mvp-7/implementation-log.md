@@ -2969,3 +2969,108 @@ Keep the three work groups below separate from a release decision.
 Use fixed commits for each group's independent review rounds. Reproduce
 findings and recheck corrections. Changes to network authority still
 require the [full acceptance bar](qualification.md#exit-checklist).
+
+### Step 7 · Home and closed installation
+
+`cb97d3676` moves chat imports behind session launch and separates
+the terminal and driver helpers used at startup. The bundle check
+walks static imports from Home. Both standalone entries and Home use
+the [same installed table](../../../../apps/cli/src/web/installed-profiles.ts).
+It has no entries. An explicit configuration path is eligible only for
+a separately qualified authored HTTP profile. No setting opts into a
+build profile.
+
+The first product and policy review found a suspension gap during Home
+replacement, custom path scope and an unnecessary credential probe.
+Three new regression cases failed before `1686102b1`. Refresh now
+runs before asynchronous loading, custom paths stay isolated and bare
+Home avoids the legacy live-only credential probe. The focused tests
+and the wider host suite passed (759 tests, one skip). The second pair
+confirmed these corrections and found a packaging test regression.
+The old adapter fixture stopped at `HOME_ENTRY`. In `d70dd692b` it
+now exercises both rejection of eager chat and acceptance of deferred
+chat. All 117 packaging tests passed, as did the 1,204 tool tests.
+
+Two further independent product and policy pairs checked the cumulative
+range `5e3032c82..d70dd692b`. Neither found a blocker, high, medium
+or regression. These were static checks. The author ran the tests and
+[Home measurements](results.md#home-after-deferring-chat).
+
+### Step 8 · Independent processes and trial preparation
+
+A second Node process opens the same temporary operator and
+project as a mounted chat. The parent controls DNS and connection
+responses. The child runs the real writers. Its only actions are
+withdrawing a search selection, a page origin or the project’s Auto
+grant for the team tool. The focused run first stopped in the fixture
+on a TypeScript parameter property. The child now uses the existing
+`--experimental-transform-types` path. Withdrawal during resolution
+returns `tool_unavailable` in the visible transcript. A quota refusal remains
+`tool_denied`. See the [journey](../../../../apps/cli/src/chat/web-journey.test.tsx).
+
+The [trial tool](../../../../tools/web-qualification/README.md) freezes
+the bilingual evaluation inputs and six answer tasks. The test records
+are synthetic. No trial traffic, paid model, participant score or
+authority change follows from passing the tool tests.
+
+#### Dependency maintenance
+
+The dependency refresh followed [the cooling window](../../../standards/architectural-principles.md#9a-dependency-bump-cooling-window).
+The MCP SDK moved from 1.29.0 to 1.32.2 and smol-toml from 1.7.0 to
+1.9.1. No direct dependency, consumer or production override was
+added. SDK types stay inside the MCP package. A temporary workspace constrained resolution to published
+versions, then dropped the constraints before frozen installation.
+All 14 changed versions were published by 2026-11-29. The SDK allows
+both majors of its transitive `@hono/node-server`. Version 2.1.11 was
+published on 2026-11-20 and requires Node 20 or newer. Local checks
+covered 23 installed dependency edges and strict peers. The frozen
+workspace installation reused cached packages. The MCP suite passed
+281 tests. These checks establish version compatibility on this host.
+Keep the production dependency review open.
+
+#### Repeated Home tests
+
+The first-run test could release an uninitialized callback while Home
+was already loading but still importing chat. The latch now exists
+before loading starts and the test observes the build. In export, a
+fixed number of flushes could expire ahead of the report. The test now waits for the
+workflow list, detail and chord frames before advancing. The real
+answer guard and early refusal tests stay in place. Both renderers passed
+the focused export check. The first-run test passed under load.
+
+#### Independent reviews
+
+- The first pair examined `d70dd692b..db3f3a66c`. In `afcbda3b4`,
+  the correction bound the scoring inputs to exact fixtures, distinguished charges by
+  outcome, counted stale results as misses and blocked critical answer errors.
+  The fixture now waits for the writer before cleanup and resolves
+  the temporary root and module preloads in the child.
+- The next pair checked the updated range. `341946d7e` documents
+  and exercises the [SDK receive limit](../../../reference/shared-core/mcp-integration.md#discovery-and-result-ingress-bounds)
+  against a real child. All 282 MCP tests passed. `2240f65de` requires
+  response bytes for completed lookups, compares claim support before
+  rounding and checks the real temporary directory.
+- A third review identified inconsistent accounting for sends.
+  `91d669bf1` rejects service charges and response bytes on an unsent
+  query and allows a sent throttle with no response body. The 15 scoring
+  tests passed.
+- Two more independent product and policy pairs reviewed
+  `d70dd692b..91d669bf1`. Neither reported a blocker, high, medium or
+  regression. The final low concerned recording an outdated result.
+  The [guide](../../../../tools/web-qualification/README.md) and test at
+  `628c1c806` distinguish a stale miss from an incorrect claim of a hit.
+  The scorer is unchanged. All 15 tests passed and the reviewer
+  confirmed the correction.
+
+The reviews were static. The author ran the checks. See the
+[combined evidence](results.md#follow-up-verification) for the two Node
+versions and the remaining platform requirements.
+
+### Step 9 · Rollback and handover
+
+The [rollback exercise](results.md#downgrade) used the older session
+store, both bundled CLIs and separate processes for the permission
+checks. The [activation sequence](qualification.md#from-a-closed-build-to-an-approved-profile)
+identifies what each candidate needs and how to record the decision. No service
+trial or real account participated in this follow-up. No profile has
+sufficient evidence for activation.

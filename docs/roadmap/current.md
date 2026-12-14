@@ -25,6 +25,10 @@ routes, page reading, network MCP and the handover. The
 [implementation log](phases/mvp-7/implementation-log.md) records the D90
 and D49 ruling and the reviews. New network profiles remain closed in
 production pending service, user, performance and platform evidence.
+The [local follow-up](phases/mvp-7/results.md#follow-up-verification)
+covers withdrawn permissions, rollback, startup, tooling and Node 22.
+Use the [profile checklist](phases/mvp-7/qualification.md#from-a-closed-build-to-an-approved-profile)
+before considering any activation.
 In parallel, continue the [MVP-9 qualification work](phases/mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect).
 **Planned for M3.5 · [MVP-12](phases/mvp-12.md).** After Web and the MVP-9 handover,
 make the CLI easier to read, inspect and recover. [Baseline collection](phases/mvp-12/verification.md)

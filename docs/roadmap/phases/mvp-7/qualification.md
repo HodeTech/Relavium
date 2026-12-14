@@ -8,6 +8,67 @@ transport. A simulated provider, real SDK against a controlled service,
 authorized provider trial and real-terminal observation answer different
 questions. Identify which one each claim uses.
 
+## From a closed build to an approved profile
+
+Use the [current register](results.md#activation-and-handover) to choose
+a candidate capability, operating system and architecture. Include
+any other capability the same entry would enable. Record the exact
+source revision, package digest, Node version, native artifacts, terminal,
+model deployment and service version for each run. Keep private service
+and evaluator records outside the repository.
+
+1. **Establish the package.** Complete the [native artifact set](../../../../tools/native-fs/README.md)
+   for the same run. Run the [repository checks](#exit-checklist),
+   inspect the installed CLI and close dependency review. Confirm that
+   a clean install offers no unqualified tool and makes no setup request.
+2. **Agree on scope before service use.** Obtain the service terms,
+   retention and usage rights, allowed destinations, model routes,
+   account holder’s budget and stop conditions. Check native permission
+   storage, supported transport and credential behavior on that target.
+   Stop on an unapproved action, unknown charge or exhausted budget.
+3. **Test an isolated candidate.** Keep the distributed build closed.
+   Exercise the proposed scope in a private qualification build.
+   Use controlled transports first. Repeat the [matrix](#integration-matrix),
+   [Auto protocol](#auto-interruption-test) and [rollback](#rollback-rehearsal)
+   through normal entry points. Include a locked credential store, two
+   terminals sharing one operator home, withdrawal, interruption and
+   a clean reinstall. Record supported refusals separately.
+4. **Measure quality and usability.** For search, run approved [retrieval](#search-quality-and-cost)
+   and [answer](#answer-and-extraction-quality) trials with the
+   [frozen forms](../../../../tools/web-qualification/README.md).
+   For pages, include extraction and grounded answers. For MCP, run the
+   [tool journey](network-mcp.md#one-acceptance-journey).
+   Separate routes, models and platforms. Complete the [timings](#performance-and-resource-proof)
+   and [human observations](#human-trials). Record counts, costs,
+   failures and exclusions. A synthetic run cannot settle a live gate.
+5. **Review the exact change.** Attach the evidence to a change in the
+   [installed table](../../../../apps/cli/src/web/installed-profiles.ts).
+   Match `process.platform` and `process.arch`. Keep one entry per pair.
+   For any expansion of unattended authority, advance the Auto risk
+   version from the last accepted scope and update all disclosures and
+   entry points together ([ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)).
+   Version 4 is the current baseline. Test withdrawal and refusal of old
+   consent. Require independent product and policy review and explicit
+   approval of the qualified scope.
+6. **Verify the release candidate.** Repeat affected checks on the exact
+   package proposed for distribution, including first launch, resume,
+   revocation and unaffected targets. Complete the [exit checklist](#exit-checklist).
+   Record the decision and rollback owner. Keep failed or untested
+   combinations absent. Return the network
+   results to [MVP-9](../mvp-9.md#acceptance-and-evidence). Keep the
+   D59 and MVP-10 publication decisions separate.
+
+| Candidate field | Scope of the evidence |
+|---|---|
+| `authoredHttp` | Reviewed authored requests on both hosts, including an explicit config path. That path excludes built-in Web and network MCP. |
+| `pages` | Project origin selection, controlled GET, evidence and excerpt limits, including unattended operation. |
+| `keyed` | Use `interactive` for a reviewed-only store. Require separately proven noninteractive access for `unattended`. Verify account management, cost and recovery in both cases. |
+| `connections` | One transport, locality and Bearer combination per row. Follow the [transport rules](network-mcp.md#assemble-connections-and-tool-definitions). No remote WebSocket or local Bearer. Verify the effect on ordinary MCP tools as well as search. |
+| `guidedSchema` | Approved exact schema digest plus a qualified public Streamable HTTPS connection without Bearer. Recheck service identity, selected tool, recipient, limits and consent. A schema change requires fresh evidence. |
+
+The installed table is empty. There is no runtime opt-in to a closed profile.
+Even on a qualified build, operator and project decisions still apply.
+
 ## Test arrangement
 
 Use temporary operator homes, two projects, two processes sharing one
@@ -115,6 +176,11 @@ calls. Never require a real paid attempt for this test.
    restrictions. Keep the proposed backup policy out of this baseline.
 
 ## Search quality and cost
+
+The [held-out corpus and local scorer](../../../../tools/web-qualification/README.md)
+implement the trial design below. Use separate guided and keyed forms.
+Retain the case digest with each report. Review all assumptions and
+costs against the observed sends before accepting a numerical result.
 
 The [bilingual pilot](../../../analysis/web-search-2026-12-13.md#public-documentation-lookup-trial)
 is exploratory. Before enabling either selected route, prepare a separate set of 60
@@ -267,6 +333,15 @@ The [PR #106 verification record](../mvp-9/pr-106-corrections.md#verification-an
 distinguishes portable coverage from native storage support. Record a
 supported refusal separately from successful native activation. Unavailable
 hardware stays an open qualification item.
+
+Use one private row per participant and attempt. Keep an anonymous
+participant code, experience group, trial revision, terminal and renderer,
+task and order, outcome, setup and remote wait, first usable result,
+wrong turns, assistance and abandonment. Record whether the participant
+correctly identified the recipient, action, cost, evidence class and
+withdrawal path. Flag inaccessible refusals and unexpected consent
+individually. Publish aggregates and blocking observations without names,
+transcripts or pasted input. Include blocked attempts in the denominator.
 
 ## Rollback rehearsal
 

@@ -16,7 +16,7 @@ The single-route rule remains in force.
 | Guided Exa MCP | Installed SDK, synthetic listing, exact namespaced identity, one phrase, bounded server text, refusal and withdrawal | Controlled only. A separate live listing passed local mapping. Integrated schema, retention, ranking, rights and availability checks remain open. [No backup pair qualified](../../../analysis/account-free-search-2026-12-14.md). |
 | Personal Exa key | Separate account generation, masked management, durable account test, tier 3 chat calls and per-turn cap | Controlled only. No paid trial or native unattended credential qualification. No automatic fallback. |
 | Built-in GET | Selected project origins, live retirement, static extraction and source details | Controlled only. Complete the installed dependency, platform and quality checks before activation. |
-| Built-in network MCP | Registration, selection, independent Auto subset, SDK admission, cancellation and revocation | MVP-A21 network implementation is controlled. Return V6 and V7 to [MVP-9](../mvp-9.md#acceptance-and-evidence) with real transport, cross-process and platform qualification open. Existing local stdio remains independent. |
+| Built-in network MCP | Registration, selection, independent Auto subset, SDK admission, cancellation and revocation | MVP-A21 network implementation is controlled. Return V6 and V7 to [MVP-9](../mvp-9.md#acceptance-and-evidence) with real transport, installed cross-process and platform qualification open. Existing local stdio remains independent. |
 
 [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
 resolves the D90 policy review. D49 grants no command exemption.
@@ -74,6 +74,25 @@ resume picker or establish behavior of a native credential dialog.
 The model's wording is scripted. No answer-quality claim follows from
 matching that text.
 
+### Withdrawal from a second process
+
+On macOS arm64, add ten [mounted journeys](../../../../apps/cli/src/chat/web-journey.test.tsx)
+to the combined exercise. A [second Node process](../../../../apps/cli/src/web/fixtures/withdraw.ts)
+uses the same temporary home, project and native permission state.
+The service and model remain controlled. These cases use the alternate
+screen and skip Windows.
+
+- In eight cases the first model request offers the target tool.
+  Withdraw during resolution of the keyed search, guided search,
+  page read or team call, once per host. Each transcript ends with
+  `tool_unavailable`. No search, GET or MCP tool invocation reaches the
+  fixture. Initialization and listing can precede withdrawal.
+- In two more cases the controlled MCP endpoint receives one lookup.
+  Withdraw the team Auto grant before the host receives its result.
+  Both hosts preserve the committed effect, deliver the result to
+  the model, remove the tool from the next offer and send no repeat.
+  None of the ten cases opens an approval sheet or calls the confirmer.
+
 ## Matrix disposition
 
 Use the case numbers in the [integration matrix](qualification.md#integration-matrix).
@@ -84,7 +103,7 @@ Each row records the evidence available and the limits of that evidence.
 | 01–05 · initial state, G30 and management | The three G30 records above cover configuration, targeted dispatch, replacements, domain editing, conflict and rollback. The PTY comparison below measures startup. Keep the installed, populated and cross-platform permutations open. |
 | 06–08, 19–23 · setup, retrieval, limits and recovery | [Guided setup](implementation-log.md#guided-search-setup-and-request-preparation), [keyed search](implementation-log.md#unit-3b-controlled-implementation) and [page reading](implementation-log.md#unit-4-controlled-implementation) exercise distinct profiles. Complete the service, interruption and live quality protocols separately. |
 | 09–10, 18, 24 · permissions, grants and model delivery | [Session tests](../../../../apps/cli/src/chat/session-host.test.ts), the combined exercise and the earlier reviews cover model visibility, scope, drift, mode changes and refusal. Real deployment and fallback combinations remain profile specific. |
-| 11–13, 17 · transport changes and withdrawal | [Network call admission](implementation-log.md#network-mcp-connection-and-call-admission), [session integration](implementation-log.md#controlled-session-integration-for-units-5a-and-5b) and management checks exercise stale state and changes during work. Two invocations in one process do not certify the complete two-process race matrix. |
+| 11–13, 17 · transport changes and withdrawal | [Network call admission](implementation-log.md#network-mcp-connection-and-call-admission), [session integration](implementation-log.md#controlled-session-integration-for-units-5a-and-5b) and management checks exercise stale state and changes during work. The [second process](#withdrawal-from-a-second-process) covers four withdrawals and one admitted outcome on both hosts. Repeat the remaining barriers and key changes on installed builds. |
 | 14–15 · privacy and interruption | Check controlled evidence, source expiry, key isolation, cancellation and journal settlement. The mixed case checks effect rows and selected approval fields. The entire storage, restore and export matrix remains open on installed builds. |
 | 16 · platform and package | See the checks and downgrade below. A local bundle cannot qualify the release package. |
 
@@ -93,8 +112,9 @@ Each row records the evidence available and the limits of that evidence.
 - The [static page corpus](../../../../apps/cli/src/web/page-evidence.test.ts)
   retained 30 of 30 annotated passages and produced no evidence for ten
   negative cases. Retrieval rankings and generated claims are separate.
-  Before service trials, freeze the [independent set](qualification.md#search-quality-and-cost)
-  of 30 Turkish and 30 English lookups and ten uncertain targets. Secure
+  The [independent set and forms](../../../../tools/web-qualification/README.md)
+  now cover 30 Turkish and 30 English lookups and ten uncertain targets.
+  Before service trials, secure
   profile rights, retention terms, spend limits and qualified model routes.
   Run and score each service separately. No live score or cost is claimed.
 - Complete the six [answer tasks](qualification.md#answer-and-extraction-quality)
@@ -106,8 +126,9 @@ Each row records the evidence available and the limits of that evidence.
   builds. Verify the full [Auto interruption protocol](qualification.md#auto-interruption-test).
   The controlled four-call exercise covers its central task.
 - Complete the [performance matrix](qualification.md#performance-and-resource-proof),
-  including populated homes, filter and key feedback, cold and resized
-  source inspection, slow services and an Auto versus Ask comparison.
+  including installed startup, source inspection at both sizes,
+  slow services and an Auto versus Ask comparison. The local panel
+  checks below cover first and repeated visits and server filtering.
 
 ## Performance and recovery
 
@@ -136,8 +157,7 @@ differences are candidate minus baseline for each pair, then sorted.
 
 All processes exited normally. The guard recorded only the existing
 keychain probes, 12 on an empty home and four with preferences on
-both builds. Startup meets the local 100 ms target. **RSS remains
-open.** The configured p95 rose 12.47 MiB at 250 ms. In another
+both builds. Startup meets the local 100 ms target. **The initial RSS trial missed the target.** The configured p95 rose 12.47 MiB at 250 ms. In another
 30 pairs with a two-second idle period, the difference between p95
 values was 6.81 MiB but the paired p95 still exceeded 10 MiB.
 The median paired change was below 1 MiB in both configured runs.
@@ -155,6 +175,58 @@ and 27.81 / 28.20 / 28.86. All 30 excessive nesting inputs were rejected.
 All other cases returned evidence. The largest observed event loop
 gap across the five trials was 1.85 ms.
 
+### Home after deferring chat
+
+Repeat the [Home startup method](#home-and-local-extraction),
+including the 250 ms sample, after deferring chat. Compare `a7595b0a5` with `cb97d3676` and then
+`1686102b1`. Each cell lists the median / p95 / worst paired difference
+for 30 pairs. The third case adds 300 synthetic HTTP registrations to
+the configured home. The model catalog is empty in these runs.
+
+| Home | First, ms | First, MiB | Repeat, ms | Repeat, MiB |
+|---|---:|---:|---:|---:|
+| Empty | 7.42 / 17.06 / 43.59 | 1.32 / 7.95 / 18.41 | 1.16 / 20.97 / 24.50 | 1.45 / 5.73 / 6.35 |
+| Configured | 1.78 / 28.98 / 32.01 | −2.39 / 6.63 / 11.16 | −3.89 / 33.07 / 46.62 | −0.88 / 8.80 / 9.46 |
+| 300 registrations | 1.97 / 16.47 / 17.56 | 0.38 / 7.95 / 16.91 | −1.34 / 16.57 / 25.56 | −1.44 / 4.36 / 4.52 |
+
+All 360 processes exited normally. Existing intercepted keychain
+probes stayed at 12 for the empty home and four otherwise. No Web
+connection occurred. Both local runs met the paired p95 targets.
+An earlier exploratory build had one baseline and two candidate
+terminations during the timing exercise. Preserve those as failures
+of that pilot. The complete runs used separate builds and samples.
+
+A separate module trace combined loaded output names with esbuild
+input contributions. The configured home dropped from 914 inputs
+and 3,593,184 contributed bytes at `d11261d90` to 873 inputs and
+3,299,026 bytes at `1686102b1`. This trace describes loaded code.
+It cannot attribute individual allocations or establish a portable
+memory guarantee.
+
+### Home with both catalogs
+
+Add 300 staged provider drafts containing 10,000 models and 300
+synthetic HTTP registrations. Use the same comparison with the
+`628c1c806` product code and 30 pairs per run. Keep all observations.
+The first run overlapped parallel test workers. A second run followed
+the test jobs.
+
+| Scenario | Baseline | Candidate | Paired difference |
+|---|---:|---:|---:|
+| Concurrent, ms | 754.22 / 1,412.81 / 1,448.05 | 764.80 / 1,595.44 / 1,751.40 | −1.26 / +608.95 / +744.91 |
+| Concurrent, MiB | 203.16 / 211.41 / 212.03 | 203.94 / 208.45 / 211.58 | −0.36 / +5.42 / +9.07 |
+| After tests, ms | 610.41 / 629.63 / 630.94 | 611.09 / 631.34 / 639.40 | −2.93 / +27.50 / +28.33 |
+| After tests, MiB | 201.69 / 205.61 / 205.70 | 202.23 / 206.64 / 217.75 | +0.80 / +5.36 / +21.14 |
+
+The concurrent trial missed the 100 ms startup target. Both binaries
+took over a second during part of that run. The paired median alone
+would conceal the tail. After the jobs finished, the paired p95
+met both startup and RSS targets. One memory pair exceeded 10 MiB.
+All 120 processes exited normally with four intercepted keychain probes
+each and no connection observed. The local repeat cannot establish a
+portable bound under contention. Keep the concurrent result for the
+installed comparison.
+
 ### Full domain list in the permissions popup
 
 Repeat the [retention exercise](implementation-log.md#repeated-visits-to-web-access)
@@ -171,9 +243,37 @@ Both processes exited normally. Times include the first open in the
 Each sample retained three terminal handles, zero timing measures,
 19.78 MiB external and 0.07 MiB of array buffers. The heap change
 matches the earlier production renderer run. The slow first open
-at 80 by 24 warrants a larger cold sample. These results cover
+at 80 by 24 prompted the larger cold sample below. These results cover
 local row display only. They do not measure first acknowledgment,
 all resource classes or cleanup of a live remote connection.
+
+### Populated permissions and MCP lists
+
+On the post-refresh CLI, use the same offline PTY setup with 128
+domains, 300 HTTP registrations and 300 staged provider drafts
+containing 10,000 models. Alternate
+80 by 24 and 100 by 30 across 30 fresh processes per size and panel.
+In each process open once, return and open again. The timer starts at
+W in Permissions or Enter after typing `/mcp` in Home. Observe loading
+or the destination, then the first server or domain. Measure End to
+the last domain or the filter key `9` to the previously hidden `server029`.
+These are output timings under concurrent test load. Triples are
+median / p95 / worst in milliseconds.
+
+| Panel and size | First acknowledgment | First rows | Warm rows | Warm navigation or filter |
+|---|---:|---:|---:|---:|
+| Domains 80 by 24 | 6.07 / 7.42 / 8.02 | 30.72 / 40.85 / 47.70 | 11.53 / 13.15 / 13.71 | 4.06 / 4.98 / 7.56 |
+| Domains 100 by 30 | 6.64 / 10.16 / 11.32 | 30.77 / 37.53 / 42.36 | 11.88 / 13.46 / 17.11 | 4.84 / 5.81 / 6.48 |
+| MCP 80 by 24 | 45.99 / 81.55 / 96.31 | 113.28 / 172.56 / 177.87 | 44.31 / 59.37 / 60.69 | 4.86 / 7.95 / 16.94 |
+| MCP 100 by 30 | 38.30 / 65.33 / 77.88 | 112.97 / 192.13 / 221.71 | 47.70 / 59.38 / 62.75 | 5.67 / 8.60 / 8.65 |
+
+All 120 processes exited normally. No connection was observed. The
+earlier slow first domain open did not recur. The MCP cold p95 exceeded
+150 ms at both sizes. The first acknowledgment and warm panel targets
+held, including the local server filter. The domain list uses navigation
+keys. An exploratory attempt to filter that list with digits timed out.
+This sample covers local lists only. Check the installed package and
+interactive service states separately.
 
 ### Downgrade
 
@@ -186,6 +286,27 @@ and `invalid_invocation`. The guard recorded no calls. This tests
 the strict parser and the route to resume. Successful continuation
 of a real older installation with its original native store and
 revoked decisions remains a separate platform check.
+
+Repeat with a synthetic session written by the `a7595b0a5` store
+and a 110 by 30 monochrome PTY. Use the post-refresh bundle. Create
+then withdraw a project search choice, a page destination and a team
+tool’s Auto permission using the current writers and synthetic
+identities. Back up the config and remove only `[chat_http]`. List
+and resume on the old and new binaries. Each renders the earlier
+assistant reply and echoes a local draft. Interrupt before submission.
+Both exit with code 4 after Ctrl+C. The old store reads the original two messages,
+title, working directory, token and cost totals, without the draft.
+
+After each resume and again after restoring the candidate settings,
+a separate process observes all three withdrawals and unchanged
+search and Auto withdrawal revisions. The guard intercepted 20
+keychain probes and no network operation. With the mode hint already
+acknowledged, the remaining settings, registration and comments stayed
+byte-identical. A separate trial without that acknowledgment triggered
+the ordinary settings rewrite on first use. Values survived but comments
+and formatting changed. Keep the backup. This exercise covers local
+bundles and synthetic decisions, without a real credential, installer
+or restoration of the authority store itself.
 
 ## Repository checks
 
@@ -217,7 +338,7 @@ and the subsequent passing runs. The affected registry control
 also passed again at `22ac377fb`. The serial package test stage
 finished without exceeding the heap limit.
 
-**Package check incomplete.** The three local `pnpm run ci` attempts reached
+**Package check incomplete.** The first three local `pnpm run ci` attempts reached
 `smoke:cli-package` and stopped at `INCOMPLETE`. The independent
 `check:map-controls` encountered the same requirement. The local
 `development-current` inventory contains only `aarch64-apple-darwin`.
@@ -225,18 +346,74 @@ The [package procedure](../../../../tools/native-fs/README.md) requires all
 eight validated target artifacts. No substitute artifacts were used.
 Bundle closure, format, fence, DB synchronization, tool and engine
 dependency checks passed before that stop. The installed tarball,
-source maps, hosted control shards, native jobs and full Node 22
+source maps, hosted control shards, native jobs and hosted full Node 22
 verification remain outstanding.
 
 **Other boundaries.** The [parser assessment](implementation-log.md#extraction-trial)
 found the same 58 production advisory identifiers in both lockfiles,
 including two critical and 18 high. The added packages were absent
-from those advisories. The existing dependency work remains open.
+from those advisories. This comparison predates the [dependency refresh](implementation-log.md#dependency-maintenance).
+The old count cannot describe the revised lockfile. Production review remains open.
 See the [keyed review record](implementation-log.md#second-keyed-review-at-acf6cf478)
 for a possible external account-test attempt during an intermediate
 test edit. The reviewed transport now requires explicit dependencies.
 The possible attempt involved synthetic material and supplies no
 service evidence.
+
+### Follow-up verification
+
+Local macOS arm64 runs used pnpm 9.12.3. Keep revision and scope
+together. No run below certifies the hosted release package.
+
+| Tree and Node | Observation |
+|---|---|
+| Post-refresh working tree · 22.23.1 | `pnpm run ci` completed 20 lint and typecheck tasks including dependencies, 14 test and dependency tasks and eight build and format tasks. The test stage passed 47,263 with 96 skips, before the added SDK case. Package production and the independent map check again stopped at `INCOMPLETE`. |
+| `afcbda3b4` · 22.13.0 | Four isolated, serial-per-shard runs passed 47,258 tests with 101 skipped. The five extra [terminal cases](../../../../apps/cli/src/render/tui/terminal-widths.test.ts) require the pinned Unicode version. This predates the additional stdio test. |
+| `628c1c806` · 22.13.0 | Fresh typecheck and build passed. `pnpm test:node-floor` passed 2,948 with five skips. The seven stdio and 15 grading tests passed separately. The corrected process fixture also passed the ten withdrawal cases with a relative temporary directory at `2240f65de`. |
+| Post-refresh working tree · 22.23.1 | `pnpm coverage:enforced` passed 13,221 tests with 13 skips. Core line and branch coverage was 95.44% and 92.75%, LLM 95.96% and 91.32%, MCP 96.67% and 91.63%. |
+| `2240f65de` at launch · 22.23.1 | Full local `pnpm coverage --maxWorkers=6` passed 47,265 with 96 skips. This includes one README capture outside workspace packages. Core lines and branches were 95.44% and 92.75%, LLM 95.96% and 91.32%, MCP 96.67% and 91.61%. |
+| Through `628c1c806` · 22.23.1 | All 1,219 acceptance-tool tests passed. Bootstrap, CLI, media packaging, overflow capture, budget replay, reviewer evaluation and wire checks passed separately. |
+
+At `628c1c806` on Node 22.23.1 the workspace lint, typecheck and
+test command passed 28 tasks including cached dependencies. The total
+was 47,264 tests passed with 96 skips, including 34,043 CLI passes
+and 83 skips. All eight build and format tasks passed. The test
+isolation, DB synchronization, tool types and lint, import fences,
+engine dependencies and CLI bundle checks passed. The closure had
+254 outputs, 1,069 inputs and 18 declared external dependencies.
+
+At the same revision, a separate Node 24.23.0 installation passed
+strict peer checks with the frozen lockfile, typecheck, build, 282 MCP
+tests, 667 targeted CLI tests with one skip, 15 scoring tests, compiled
+CLI bootstrap and bundle closure. This covers the local CI runtime
+on the affected paths. pnpm emitted Node’s `DEP0169` warning during
+installation and command dispatch.
+
+The local [native validation](../../../../tools/native-fs/README.md)
+for `aarch64-apple-darwin` passed on Node 24.23.0 with 85 Rust tests
+and 13 Node lifecycle cases. The five declared Rust exclusions were
+four child fixtures and the optional timing exercise. The inventory
+remains `development-current` for a single target.
+
+The five affected local controls passed on isolated copies. They cover
+resume grants, both export notices, startup Auto dispatch and live config
+observation. One export check correctly rejected a concurrent HEAD
+change after its test phases. It passed on the fixed `91d669bf1` tree.
+Earlier control counts above belong to their respective revisions.
+
+**Resource observations.** An overcommitted first Node floor run hit a
+worker heap limit and exceeded a chat projection timing ratio. The repeat used
+one worker per shard. No product threshold changed. A diagnostic preload
+also tripped the leaf export check. The normal invocation passed.
+Several Node 22.23.1 parallel attempts, including a coverage run and a
+workspace test run, lost a worker at the default heap limit. A fatal
+report contained no JavaScript stack. One sample before a failure
+showed a Home model-switch case. In isolated copies, 48 selected
+repetitions and six parallel copies of all 29 Home HTTP tests passed.
+An eight-file diagnostic exceeded its harness deadline. The repeated
+group passed 861 with one skip. These checks narrow the observation
+to intermittent worker failures. No root cause or permanent fix has
+been established. Keep the resource issue open for CI review.
 
 ## Review handoff
 
@@ -245,9 +422,11 @@ Ask relavium-reviewer to review a7595b0a5..development for MVP-7 in Relavium.
 Read AGENTS.md, CLAUDE.md, ADRs 0112, 0174, 0193 and 0215–0219,
 the phase plan, results and implementation log. Set aside the MVP-12
 planning portions of 915823aab. Keep its search assessment in scope.
-Trace one request through shared,
-core, db, mcp and apps/cli, from setup to disclosure, send, evidence,
-withdrawal and resume. Check both render modes and hosts, account costs,
+Check the Home import boundary, installed table, SDK receive limit,
+two-process tests and tools/web-qualification against the protocol.
+Trace one request through shared, core, db, mcp and apps/cli from
+setup to disclosure, send, evidence, withdrawal and resume. Check
+both render modes and hosts, account costs,
 untrusted data handling, denial and expiry. Compare actual activation
 with the evidence. Report reproducible discrepancies with impact and
 source locations. Keep live services and operator credentials out of

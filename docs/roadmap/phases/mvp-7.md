@@ -3,6 +3,8 @@
 > **2026-12-14 · Controlled implementation on `development`.** [Integration results and remaining gates](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
 
 Units 0–6 exercise the following design with controlled services.
+Steps 7–9 add [local qualification evidence](mvp-7/results.md#follow-up-verification)
+and an [activation sequence](mvp-7/qualification.md#from-a-closed-build-to-an-approved-profile).
 The installed CLI keeps new network profiles disabled. The acceptance
 journeys below describe the intended experience after qualification.
 

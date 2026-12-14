@@ -67,6 +67,15 @@ MVP-6 conversational authoring is built on `development`; see its
   indexed paged session discovery, Home `/resume`, actionable Continue,
   `chat resume/list/export`, `chat --continue` and durable-session exit hints.
 
+### Changed
+
+- Home loads the chat interface when a session opens. See the
+  [local measurements](../../docs/roadmap/phases/mvp-7/results.md#home-after-deferring-chat).
+- The updated MCP client closes a local stdio connection if its
+  [unparsed receive buffer](../../docs/reference/shared-core/mcp-integration.md#discovery-and-result-ingress-bounds)
+  exceeds 10 MiB. A large embedded resource can trigger this even when
+  the result contains very little text.
+
 ### Fixed
 
 - Failed-tool feedback and copy-request feedback report their actual result.
