@@ -147,7 +147,9 @@ function candidateText(input: string, limit = maximum + 1024): string {
   if (input.length <= limit) return input;
   let cut = limit;
   while (cut > 0 && !/\s/u.test(input.charAt(cut))) cut--;
-  if (cut) return input.slice(0, cut) + ellipsis;
+  // Indentation alone is not a passage boundary. Keep looking for a
+  // complete ideograph when the first line has no spaces between words.
+  if (cut && /\S/u.test(input.slice(0, cut))) return input.slice(0, cut) + ellipsis;
   // Languages that do not depend on word spacing still deserve a usable
   // excerpt. Stop at a complete ideograph without splitting links.
   const prefix = input.slice(0, limit);

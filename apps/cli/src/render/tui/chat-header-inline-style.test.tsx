@@ -52,11 +52,16 @@ it('releases inline scrollback when chat returns to the same Home root', async (
   try {
     const root = m.root();
     if (!root?.staticNode) throw new Error('Missing chat scrollback');
+    m.store.appendUser('KEPTSCROLLBACK');
+    await m.settle();
+    expect(m.raw()).toContain('KEPTSCROLLBACK');
     ended = true;
     await m.typeLine('/exit');
     expect(await m.until(() => m.text().includes('Start as an agent'))).toBe(true);
     expect(m.root() === root).toBe(true);
     expect(root.staticNode === undefined).toBe(true);
+    expect(m.raw().match(/KEPTSCROLLBACK/gu)).toHaveLength(1);
+    expect(m.stdout.screen.scrollbackClears).toBe(0);
   } finally {
     m.unmount();
   }

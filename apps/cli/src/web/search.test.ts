@@ -200,6 +200,23 @@ describe('bounded search evidence', () => {
       expect(result?.text).toContain('https://docs.example/' + i + '\nText: excerpt-' + i);
     expect(result).not.toHaveProperty('results');
   });
+  it.each(['Text:  ', 'Highlights:\n '])(
+    'retains an indented passage without word spaces and the next link (%#)',
+    (label) => {
+      const result = guidedEvidence(
+        'Title: Guide\nURL: https://docs.example/a\n' +
+          label +
+          '公開情報の検索'.repeat(2500) +
+          '\nTitle: Next\nURL: https://docs.example/b\nText: next',
+      );
+      expect(result?.kind).toBe('Unverified server text');
+      expect(result?.truncated).toBe(true);
+      expect(result?.text).toContain('https://docs.example/a');
+      expect(result?.text).toContain('公開情報の検索');
+      expect(result?.text).toContain('https://docs.example/b\nText: next');
+      expect(size(result)).toBeLessThanOrEqual(8192);
+    },
+  );
   it('preserves later destinations with published dates, authors and highlights', () => {
     const text = Array.from(
       { length: 5 },
