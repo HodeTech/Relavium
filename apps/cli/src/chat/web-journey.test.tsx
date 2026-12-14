@@ -33,8 +33,6 @@ import { driveHome } from '../home/drive-home.js';
 import * as stores from '../render/tui/chat-store.js';
 import * as reviewers from './reviewer-port.js';
 import { ChatNotes } from '../notes/port.js';
-import { releaseQueuedDrafts } from '../render/tui/queue-host.js';
-import { enqueueDraft } from '../render/tui/type-ahead-queue.js';
 import { chatResumeCommand, chatCommand, transcriptBoundFor } from '../commands/chat.js';
 import { captureIo } from '../test-support.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
@@ -101,7 +99,16 @@ async function setup(
   access: Access,
 ) {
   const sends: string[] = [];
-  const mcp = offlineMcpEndpoint(listing, (tool) => {
+  const argumentsSent: unknown[] = [];
+  let release: () => void = accept;
+  const held =
+    access === 'write'
+      ? new Promise<void>((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve();
+  const mcp = offlineMcpEndpoint(listing, (tool, args) => {
+    argumentsSent.push(args);
     sends.push(tool);
     return {
       content: [
@@ -117,6 +124,7 @@ async function setup(
   egress.resolveHost.mockResolvedValue(['93.184.216.34']);
   egress.openConnection.mockImplementation((hop) => {
     const search = hop.method === 'POST';
+    if (search) argumentsSent.push(JSON.parse(hop.body ?? 'null'));
     sends.push(search ? 'web_search' : hop.url);
     const body = search
       ? JSON.stringify({
@@ -133,7 +141,7 @@ async function setup(
       dispose: vi.fn(),
       body: {
         async *[Symbol.asyncIterator]() {
-          await Promise.resolve();
+          await held;
           yield Buffer.from(body);
         },
       },
@@ -230,7 +238,17 @@ async function setup(
     for (const name of domains)
       pageSettings(context, http, domains, networkReview, accept).prepare(name, 443, false)();
   prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'auto').publish();
-  return { mcp, egress, networkReview, providers, requests, sends, searchTool };
+  return {
+    mcp,
+    egress,
+    networkReview,
+    providers,
+    requests,
+    sends,
+    searchTool,
+    argumentsSent,
+    release,
+  };
 }
 
 // Ink's test capture is writable but omits the capability bit checked by
@@ -359,20 +377,189 @@ async function fixture(
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+const paid = (phrase: string) => ({
+  query: phrase,
+  type: 'auto',
+  numResults: 5,
+  contents: { highlights: true },
+});
+const nextPrompt = 'Repeat for the second set.';
+async function mounted(
+  host: string,
+  alt: boolean,
+  deps: Fixture['deps'],
+  f: Fixture['f'],
+  inspect: (
+    store: ChatStoreController,
+    screen: ReturnType<typeof render>,
+    sessionId: string,
+  ) => Promise<void>,
+  queued = false,
+) {
+  const initial = queued ? 'Research the first set and publish.' : prompt;
+  const finish = async (
+    store: ChatStoreController,
+    screen: ReturnType<typeof render>,
+    sessionId: string,
+    type: (line: string) => void,
+    settled = current,
+  ) => {
+    if (queued) {
+      try {
+        await vi.waitFor(() => expect(f.sends).toEqual(['web_search']), wait);
+        type(nextPrompt);
+        await vi.waitFor(
+          () =>
+            expect(store.getSnapshot().queue.items.map((item) => item.text)).toEqual([nextPrompt]),
+          wait,
+        );
+      } finally {
+        f.release();
+      }
+    }
+    await vi.waitFor(() => {
+      const { state, queue } = store.getSnapshot();
+      expect(state.turnCount).toBe(queued ? 2 : 1);
+      expect(state.status).toBe('idle');
+      expect(queue.items).toHaveLength(0);
+      expect(queue.release).toBeUndefined();
+      expect(queue.opening).toBeUndefined();
+      expect(settled()).toBe(true);
+    }, wait);
+    await inspect(store, screen, sessionId);
+  };
+  if (host === 'Chat') {
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...deps,
+        networkProfiles: f.networkReview.profiles,
+        drive: async (ctx) => {
+          const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+          ctx.startSession();
+          if (!ctx.onModeChange) throw new Error('Expected interactive chat mode controls');
+          const screen = render(
+            <Capture>
+              <ChatApp
+                store={ctx.store}
+                alternateScreen={alt}
+                onExit={accept}
+                onError={(err) => {
+                  throw err;
+                }}
+                onModeChange={ctx.onModeChange}
+                shouldStop={ctx.shouldStop}
+                onSubmit={ctx.processLine}
+              />
+            </Capture>,
+          );
+          try {
+            await ctx.onActivated?.(() => !ctx.shouldStop());
+            if (queued) {
+              ctx.onModeChange('ask');
+              expect(ctx.store.getSnapshot().mode).toBe('ask');
+              ctx.onModeChange('auto');
+              expect(ctx.store.getSnapshot().mode).toBe('auto');
+            }
+            const type = (line: string) => {
+              screen.stdin.write(line);
+              screen.stdin.write('\r');
+            };
+            await vi.waitFor(() => expect(screen.lastFrame()).toBeTruthy(), wait);
+            type(initial);
+            await finish(ctx.store, screen, ctx.handle.sessionId, type);
+          } finally {
+            off();
+            screen.unmount();
+          }
+          return { kind: 'exit' };
+        },
+      },
+    );
+  } else {
+    let root: RootAppProps | undefined;
+    let screen: ReturnType<typeof render> | undefined;
+    const done = driveHome({
+      ...deps,
+      networkReview: f.networkReview,
+      getSize: () => ({ cols: 80, rows: 24 }),
+      subscribeResize: inert,
+      subscribeSignals: inert,
+      subscribeProcessExit: inert,
+      exit: accept,
+      render: (props) => {
+        root = props;
+        const view = render(
+          <Capture>
+            <RootApp {...props} />
+          </Capture>,
+        );
+        screen = view;
+        return {
+          unmount: () => view.unmount(),
+          waitUntilRenderFlush: () => Promise.resolve(),
+          waitUntilExit: () => new Promise(() => {}),
+        };
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(root).toBeDefined(), wait);
+      if (!root || !screen) throw new Error('Missing Home');
+      const { controller } = root;
+      const type = (line: string) => {
+        for (const ch of line) controller.handleKey(ch, {});
+        controller.handleKey('', { return: true });
+      };
+      type(initial);
+      await vi.waitFor(() => {
+        expect(controller.getSnapshot().session).toBeDefined();
+      }, wait);
+      const session = controller.getSnapshot().session;
+      if (!session) throw new Error('Missing chat');
+      await finish(
+        session.store,
+        screen,
+        session.sessionId,
+        type,
+        () => !controller.getSnapshot().submitBusy,
+      );
+    } finally {
+      if (root) {
+        const { controller } = root;
+        const leave = () => {
+          controller.handleKey('c', { ctrl: true });
+          controller.handleKey('c', { ctrl: true });
+        };
+        if (controller.getSnapshot().mode !== 'home') {
+          leave();
+          await vi.waitFor(() => expect(controller.getSnapshot().mode).toBe('home'), wait);
+        }
+        leave();
+      }
+      await done;
+    }
+  }
+}
+
 async function research(deps: Fixture['deps'], f: Fixture['f']) {
-  let completed = false;
+  const completed: unknown[] = [];
+  const last: unknown[] = [];
   await chatCommand(
     { agent: undefined },
     {
       ...deps,
       networkProfiles: f.networkReview.profiles,
       drive: async (ctx) => {
-        const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+        const off = ctx.handle.subscribe((event) => {
+          ctx.store.apply(event);
+          if (event.type === 'session:turn_completed') completed.push(event);
+        });
         try {
           ctx.startSession();
           await ctx.onActivated?.(() => !ctx.shouldStop());
           await ctx.processLine(prompt);
-          completed = true;
+          ctx.store.flush();
+          last.push(ctx.store.getSnapshot().state.transcript.at(-1));
         } finally {
           off();
         }
@@ -380,7 +567,8 @@ async function research(deps: Fixture['deps'], f: Fixture['f']) {
       },
     },
   );
-  expect(completed).toBe(true);
+  expect(completed).toHaveLength(1);
+  return { completion: completed[0], last: last[0] };
 }
 
 describe.skipIf(process.platform === 'win32')('combined research in Auto', () => {
@@ -402,6 +590,13 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           'lookup',
         ]);
         expect(f.requests).toHaveLength(5);
+        expect(f.argumentsSent).toEqual([
+          guided ? { query, objective: query, numResults: 5 } : paid(query),
+          { query },
+        ]);
+        const hits = JSON.stringify(f.requests[1]?.messages);
+        expect(hits).toContain(first);
+        expect(hits).toContain(second);
         expect(exposure).toHaveBeenCalledTimes(4);
         expect(reviewer).toHaveBeenCalled();
         const rows = client.sqlite.prepare('select * from run_effects order by rowid').all();
@@ -469,221 +664,125 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         store.closeDetails();
         inspected = true;
       };
-      if (host === 'Chat') {
-        await chatCommand(
-          { agent: undefined },
-          {
-            ...deps,
-            networkProfiles: f.networkReview.profiles,
-            drive: async (ctx) => {
-              const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
-              ctx.startSession();
-              const screen = render(
-                <Capture>
-                  <ChatApp
-                    store={ctx.store}
-                    alternateScreen={alt}
-                    onExit={accept}
-                    onError={(err) => {
-                      throw err;
-                    }}
-                    onModeChange={accept}
-                    shouldStop={ctx.shouldStop}
-                    onSubmit={async (message) => {
-                      await ctx.processLine(message);
-                    }}
-                  />
-                </Capture>,
-              );
-              try {
-                await ctx.onActivated?.(() => !ctx.shouldStop());
-                await ctx.processLine(prompt);
-                await inspect(ctx.store, screen);
-              } finally {
-                off();
-                screen.unmount();
-              }
-              return { kind: 'exit' };
-            },
-          },
-        );
-      } else {
-        let root: RootAppProps | undefined;
-        let screen: ReturnType<typeof render> | undefined;
-        const done = driveHome({
-          ...deps,
-          networkReview: f.networkReview,
-          getSize: () => ({ cols: 80, rows: 24 }),
-          subscribeResize: inert,
-          subscribeSignals: inert,
-          subscribeProcessExit: inert,
-          exit: accept,
-          render: (props) => {
-            root = props;
-            const view = render(
-              <Capture>
-                <RootApp {...props} />
-              </Capture>,
-            );
-            screen = view;
-            return {
-              unmount: () => view.unmount(),
-              waitUntilRenderFlush: () => Promise.resolve(),
-              waitUntilExit: () => new Promise(() => {}),
-            };
-          },
-        });
-        try {
-          await vi.waitFor(() => expect(root).toBeDefined(), wait);
-          if (!root || !screen) throw new Error('Missing Home');
-          const { controller } = root;
-          for (const ch of prompt) controller.handleKey(ch, {});
-          controller.handleKey('', { return: true });
-          await vi.waitFor(() => {
-            expect(controller.getSnapshot().session).toBeDefined();
-            expect(controller.getSnapshot().submitBusy).toBe(false);
-            expect(controller.getSnapshot().session?.store.getSnapshot().state.turnCount).toBe(1);
-          }, wait);
-          const session = controller.getSnapshot().session;
-          if (!session) throw new Error('Missing chat');
-          await inspect(session.store, screen);
-        } finally {
-          if (root) {
-            const { controller } = root;
-            const leave = () => {
-              controller.handleKey('c', { ctrl: true });
-              controller.handleKey('c', { ctrl: true });
-            };
-            if (controller.getSnapshot().mode !== 'home') {
-              leave();
-              await vi.waitFor(() => expect(controller.getSnapshot().mode).toBe('home'), wait);
-            }
-            leave();
-          }
-          await done;
-        }
-      }
+      await mounted(host, alt, deps, f, inspect);
+      const decisions = client.sqlite
+        .prepare(
+          'select action_class,mode,scope,answer,reviewer,latency_ms from approval_decisions order by id',
+        )
+        .all();
+      expect(decisions).toEqual(
+        Array.from({ length: 4 }, () => ({
+          action_class: 'egress',
+          mode: 'auto',
+          scope: 'auto_pass',
+          answer: 'approve',
+          reviewer: null,
+          latency_ms: null,
+        })),
+      );
       expect(inspected).toBe(true);
     },
     20000,
   );
 
-  it('renews turn budgets through the queue and resume without replaying writes', async () => {
-    const searches = (start: number, count: number) =>
-      Array.from({ length: count }, (_, i) => {
-        const id = String(start + i);
-        return call('search-' + id, 'web_search', { query: query + ' ' + id });
-      });
-    const publish = (id: string) => call(id, 'mcp_team_publish', {});
-    const scripts = [
-      ...searches(1, 3),
-      publish('first'),
-      textTurn('First set.'),
-      ...searches(4, 3),
-      publish('second'),
-      textTurn('Second set.'),
-      ...searches(7, 1),
-      textTurn('Resumed.'),
-    ];
-    const { deps, f, prompts, sheets, client } = await fixture(false, false, scripts, 'write');
-    const networkProfiles = f.networkReview.profiles;
-    const batch = ['web_search', 'web_search', 'web_search', 'publish'];
-    let sessionId = '';
-    await chatCommand(
-      { agent: undefined },
-      {
-        ...deps,
-        networkProfiles,
-        drive: async (ctx) => {
-          let queued = false;
-          const off = ctx.handle.subscribe((event) => {
-            ctx.store.apply(event);
-            if (event.type !== 'session:turn_started' || queued) return;
-            queued = true;
-            ctx.store.updateQueue((q) => {
-              const next = enqueueDraft(q, 'Repeat for the second set.', [], true);
-              if (typeof next === 'string') throw new Error(next);
-              return next;
-            });
-          });
-          try {
-            ctx.startSession();
-            sessionId = ctx.handle.sessionId;
-            await ctx.onActivated?.(() => !ctx.shouldStop());
-            ctx.onModeChange?.('ask');
-            expect(ctx.store.getSnapshot().mode).toBe('ask');
-            ctx.onModeChange?.('auto');
-            expect(ctx.store.getSnapshot().mode).toBe('auto');
-            await ctx.processLine('Research the first set and publish.');
-            expect(f.sends).toEqual(batch);
-            await new Promise<void>((resolve, reject) => {
-              const released = releaseQueuedDrafts({
-                store: ctx.store,
-                reader: undefined,
-                manual: false,
-                canRelease: current,
-                canCommit: current,
-                recordHistory: accept,
-                onError: reject,
-                submit: async (...args) => {
-                  await ctx.processLine(...args);
-                  resolve();
-                },
-              });
-              if (!released) reject(new Error('Queued turn refused'));
-            });
-            expect(f.sends).toEqual([...batch, ...batch]);
-          } finally {
-            off();
-          }
-          return { kind: 'exit' };
+  it.each(['Chat', 'Home'])(
+    '%s renews turn budgets through the queue and resume without replaying writes',
+    async (host) => {
+      const searches = (start: number, count: number) =>
+        Array.from({ length: count }, (_, i) => {
+          const id = String(start + i);
+          return call('search-' + id, 'web_search', { query: query + ' ' + id });
+        });
+      const publish = (id: string) => call(id, 'mcp_team_publish', {});
+      const scripts = [
+        ...searches(1, 3),
+        publish('first'),
+        textTurn('First set.'),
+        ...searches(4, 3),
+        publish('second'),
+        textTurn('Second set.'),
+        ...searches(7, 1),
+        textTurn('Resumed.'),
+      ];
+      const { deps, f, prompts, sheets, client } = await fixture(false, false, scripts, 'write');
+      const networkProfiles = f.networkReview.profiles;
+      const batch = ['web_search', 'web_search', 'web_search', 'publish'];
+      let sessionId = '';
+      await mounted(
+        host,
+        false,
+        deps,
+        f,
+        async (_store, screen, id) => {
+          sessionId = id;
+          expect(f.sends).toEqual([...batch, ...batch]);
+          expect(JSON.stringify(f.requests[5]?.messages)).toContain(nextPrompt);
+          await vi.waitFor(() => expect(screen.lastFrame()).toContain('Second set.'), wait);
         },
-      },
-    );
-    expect(sessionId).not.toBe('');
-    const committed = () =>
-      client.sqlite
-        .prepare("select tool_id from run_effects where state = 'committed' order by rowid")
-        .all();
-    expect(committed()).toEqual(
-      [...batch, ...batch].map((name) => ({
-        tool_id: name === 'publish' ? 'mcp_team_publish' : name,
-      })),
-    );
-    await chatResumeCommand(
-      { sessionId },
-      {
-        ...deps,
-        networkProfiles,
-        drive: async (ctx) => {
-          const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
-          try {
-            ctx.startSession();
-            await ctx.onActivated?.(() => !ctx.shouldStop());
-            expect(ctx.handle.sessionId).toBe(sessionId);
-            expect(ctx.store.getSnapshot().mode).toBe('auto');
-            expect(f.sends).toEqual([...batch, ...batch]);
-            await ctx.processLine('Search once more.');
-          } finally {
-            off();
-          }
-          return { kind: 'exit' };
+        true,
+      );
+      expect(sessionId).not.toBe('');
+      const committed = () =>
+        client.sqlite
+          .prepare("select tool_id from run_effects where state = 'committed' order by rowid")
+          .all();
+      expect(committed()).toEqual(
+        [...batch, ...batch].map((name) => ({
+          tool_id: name === 'publish' ? 'mcp_team_publish' : name,
+        })),
+      );
+      await chatResumeCommand(
+        { sessionId },
+        {
+          ...deps,
+          networkProfiles,
+          drive: async (ctx) => {
+            const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+            try {
+              ctx.startSession();
+              await ctx.onActivated?.(() => !ctx.shouldStop());
+              expect(ctx.handle.sessionId).toBe(sessionId);
+              expect(ctx.store.getSnapshot().mode).toBe('auto');
+              expect(f.sends).toEqual([...batch, ...batch]);
+              await ctx.processLine('Search once more.');
+            } finally {
+              off();
+            }
+            return { kind: 'exit' };
+          },
         },
-      },
-    );
-    expect(f.sends).toEqual([...batch, ...batch, 'web_search']);
-    expect(f.requests).toHaveLength(12);
-    for (const request of f.requests) expect(request.tools?.map((t) => t.name)).not.toContain(team);
-    // Resume sweeps the disclosed committed rows. Only the seventh search remains.
-    expect(committed()).toEqual([{ tool_id: 'web_search' }]);
-    expect(prompts).not.toHaveBeenCalled();
-    expect(sheets.size).toBe(0);
-  }, 20000);
+      );
+      expect(f.sends).toEqual([...batch, ...batch, 'web_search']);
+      expect(f.requests).toHaveLength(12);
+      const phrase = (n: number) => paid(query + ' ' + String(n));
+      expect(f.argumentsSent).toEqual([
+        phrase(1),
+        phrase(2),
+        phrase(3),
+        {},
+        phrase(4),
+        phrase(5),
+        phrase(6),
+        {},
+        phrase(7),
+      ]);
+      for (const request of f.requests)
+        expect(request.tools?.map((t) => t.name)).not.toContain(team);
+      // Resume sweeps the disclosed committed rows. Only the seventh search remains.
+      expect(committed()).toEqual([{ tool_id: 'web_search' }]);
+      expect(prompts).not.toHaveBeenCalled();
+      expect(sheets.size).toBe(0);
+    },
+    20000,
+  );
 
   it.each(['no-pages', 'no-team-auto'] as const)(
     'keeps partial evidence with %s',
     async (access) => {
       const pages = access === 'no-team-auto';
+      const partial = pages
+        ? 'The guide says 30 seconds. Team policy remains unverified.'
+        : 'Team policy follows the current guide. The time limit remains unverified.';
       const { deps, f, prompts, sheets, exposure } = await fixture(
         false,
         false,
@@ -692,15 +791,13 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           pages
             ? call('page', 'http_request', { url: 'https://docs.example:443/atlas' })
             : call('team', team, { query }),
-          textTurn(
-            pages
-              ? 'The guide says 30 seconds. Team policy remains unverified.'
-              : 'Team policy follows the current guide. The time limit remains unverified.',
-          ),
+          textTurn(partial),
         ],
         access,
       );
-      await research(deps, f);
+      const { completion, last } = await research(deps, f);
+      expect(completion).toMatchObject({ stopReason: 'stop' });
+      expect(last).toMatchObject({ role: 'assistant', text: partial });
       expect(f.sends).toEqual(['web_search', pages ? first : 'lookup']);
       expect(f.requests).toHaveLength(3);
       for (const req of f.requests) {
@@ -737,7 +834,19 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         ...scripts,
         textTurn('End.'),
       ]);
-      await research(deps, f);
+      const { completion, last } = await research(deps, f);
+      expect(f.requests).toHaveLength(limit + 1);
+      const message =
+        (name === 'web_search' ? 'Search' : 'Page') +
+        ' limit reached for this turn. Ask again in a new message if needed.';
+      expect(completion).toMatchObject({
+        stopReason: 'error',
+        error: { code: 'tool_denied', message },
+      });
+      expect(last).toMatchObject({
+        role: 'assistant',
+        summary: { errorCode: 'tool_denied', errorMessage: message },
+      });
       expect(f.sends).toHaveLength(limit);
       expect(f.requests[limit - 1]?.tools?.map((t) => t.name)).toContain(name);
       expect(f.requests[limit]?.tools?.map((t) => t.name)).not.toContain(name);
