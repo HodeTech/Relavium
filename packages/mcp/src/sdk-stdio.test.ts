@@ -1,6 +1,8 @@
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { INGRESS_BOUNDS } from './ingress-bounds.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { McpAbortedError } from './deadlines.js';
 
 import {
@@ -9,6 +11,38 @@ import {
   openStdioConnection,
   type ToolListPage,
 } from './sdk-stdio.js';
+
+it('the installed stdio client closes on a resource beyond its receive buffer', async () => {
+  expect(STDIO_DEFAULT_MAX_BUFFER_SIZE).toBe(10 * 1024 * 1024);
+  const connection = await openStdioConnection('sample', {
+    command: process.execPath,
+    env: {},
+    args: [
+      fileURLToPath(new URL('../test-fixtures/binary-resource-mcp-server.mjs', import.meta.url)),
+    ],
+  });
+  try {
+    expect(connection.childPid).toBeDefined();
+    expect(connection.discoveryIdentity?.()).toBeDefined();
+    expect(await connection.callTool('sample', { large: false })).toMatchObject({
+      isError: false,
+      content: [
+        { type: 'text', text: 'Attached sample' },
+        { type: 'non_text', kind: 'resource' },
+      ],
+    });
+    await expect(connection.callTool('sample', { large: true })).rejects.toThrow();
+    await vi.waitFor(
+      () => {
+        expect(connection.discoveryIdentity?.()).toBeUndefined();
+        expect(connection.childPid).toBeUndefined();
+      },
+      { timeout: 5000 },
+    );
+  } finally {
+    await connection.close();
+  }
+}, 20000);
 
 describe('collectAllTools (tools/list pagination)', () => {
   it('follows nextCursor across pages and aggregates every tool (not just page 1)', async () => {

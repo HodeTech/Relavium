@@ -599,9 +599,8 @@ class SdkConnection implements McpConnection {
    * still raced so a transport that never answers cannot outlive the window through a path the SDK does not
    * time.
    *
-   * **Nothing is torn down when a request fails**, unlike the connect: the caller may have other work on this
-   * server, and tearing the shared connection down for one failed call is precisely the blunt fallback §1.2
-   * replaces. The only cleanup here is the bridged signal's listener, freed in the `finally` — a bridge is
+   * A request failure alone does not trigger teardown here. Other callers may share the server.
+   * The SDK can independently close the transport, including on stdio receive buffer overflow. The only cleanup here is the bridged signal's listener, freed in the `finally` — a bridge is
    * built per request, and a discovery walk builds one per page.
    */
   async #request<T>(

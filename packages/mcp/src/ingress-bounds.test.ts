@@ -56,7 +56,7 @@ describe('the hostile catalogue that was admitted whole', () => {
     // **Paging STOPS at the aggregate bound** (§5.2: "dropped along with every tool after it, and paging
     // stops"). This line used to assert `toHaveLength(50_000)` — it contracted the exact behaviour the ADR
     // forbids, and made the "bound" a bound on what was admitted after fetching everything: 100 pages at up
-    // to 4 MiB is ~400 MiB held on a remote transport, and `stdio` has no transport byte bound at all.
+    // to 4 MiB is ~400 MiB on a remote transport. The SDK's stdio buffer resets between drained pages.
     expect(page).toBeLessThan(100); // it did not walk the catalogue to the end
     expect(discovered.length).toBeLessThan(50_000);
 
