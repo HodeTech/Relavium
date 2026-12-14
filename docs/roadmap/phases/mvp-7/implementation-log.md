@@ -1,9 +1,9 @@
 # MVP-7 implementation log
 
-- **Period**: 2026-12-13 to 2026-12-14
+- **Period**: 2026-12-13 to 2026-12-15
 - **Evidence**: [Integrated results, profile status and remaining qualification](results.md)
 - **Scope**: [Phase plan](../mvp-7.md) and [qualification protocol](qualification.md)
-- **Decisions**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), [ADR-0218](../../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md) and [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md)
+- **Decisions**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), [ADR-0218](../../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md), [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md), [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md) and [ADR-0225](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
 
 ## Independent search assessment · 2026-12-14
 
@@ -3161,3 +3161,82 @@ the same pass and skip counts. The final trial configuration passed
 its typecheck, build, output checks and isolated terminal setup. The
 ordinary bundle, tool lint and repository format checks passed.
 Live search, account usage and production approval remain open.
+
+## Standard build and on-demand research
+
+**2026-12-15 · development · macOS arm64 · Node 22.23.1.**
+[ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)
+at `100918d60` superseded the separate trial. The regular build at
+`3ca14725d` enabled public research at the point of use, personal search
+accounts and supported public HTTPS Bearer connections. Auto version 5
+requires fresh acceptance. Existing restrictions and withdrawals survive.
+The two reviews led to corrections in `b781a47f5` and `896e75a7b` for
+tool offers, status, cleanup, controls and the reason for review.
+The paid Plan test in `6595c4919` checks the cost disclosure and both
+answers with an offline transport.
+
+### Search stopped after three completed calls
+
+The maintainer's [two reports](results.md#standard-build-validation)
+reproduced the same local refusal in Ask and Auto. The local limit worked as configured.
+The engine ended the turn before the model could finish its answer. [ADR-0225](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
+at `6cf8064f3` separates local exhaustion from a stopped service.
+Four failing chat cases covered excess calls in one batch and a
+later attempt after the offer disappeared.
+
+- `5e535ec7e` preserved earlier results and the provider's pairing
+  data. The skipped call gets empty arguments and a fixed result.
+  Only the host can classify this refusal. The ordinary correction,
+  tool-round and recipient checks still apply.
+- Three independent reviewers examined the runtime, policy and user
+  experience. `2c2890751` carried the skipped call through the live
+  display without a send. The answer and its copy exclude earlier
+  progress text. A service stop retains separate guidance.
+- Three fresh reviewers checked the cumulative change. `34bb0a72c`
+  corrected the advice when no tool corrections remain and verified
+  each search excerpt against its own call ID. It also aligned the
+  Auto description and observed the Home transition directly in a
+  timing-sensitive test. A separate read-only review through that
+  commit found no blocking issue.
+
+The model can still fail to produce an answer. In particular, a
+provider adapter that rejects an unadvertised tool as a protocol
+error can stop a later request before dispatch. The tests cover
+batches of advertised calls and later calls that reach the engine.
+No additional search, paid fallback or wider approval was introduced.
+
+### Verification of the standard build
+
+Workspace lint and type checking passed 20 tasks. The regular build
+passed seven tasks. Bundle closure and the compiled bootstrap and CLI
+smokes passed. The import, engine dependency and test isolation checks
+passed. The two additional view tests changed Vitest's permanent usage
+inventory from 622 to 624. The check caught the mismatch. `7e8bde069`
+updated the count without changing the 71 native children or deadlines.
+All 1,219 acceptance-tool tests passed on repeat. The full
+[usage controls](../../../../tools/usage-coverage-controls/README.md)
+then passed all 23 mechanisms, all 624 permanent cases and the checks
+on 71 native children. Formatting passed for tracked sources and the
+corrected inventory file.
+
+In isolated 80×24 and 110×30 terminals Home showed
+on-demand search and page reads. Viewing the controls did not grant
+a domain or accept Auto. The personal account and third-party service
+tests used fixtures. The maintainer's live report predates this fix.
+
+The six library suites passed 13,230 tests with 13 skips across runs,
+including a repeat of all 227 core files after the first review
+(6,545 passed, one skipped). The combined workspace run lost a CLI
+worker at its heap limit. The CLI was checked in groups, including
+separate Home files. The popup timing cases passed in isolation.
+The Home model-switch group also hit the heap limit in a grouped
+run. All 29 tests in that file passed alone without instrumentation.
+The [intermittent worker issue](results.md#follow-up-verification)
+remains open. These results do not establish a single green workspace run.
+
+After the corrections, the focused run passed 983 tests across 20
+files with one skip. It covered Web, network MCP, session hosting,
+both render modes, the mode controls, Home startup and the scripted
+chat journeys. Use the [standard build check](qualification.md#try-the-standard-build)
+for live follow-up. The [production gates](results.md#what-remains-to-qualify)
+remain open.

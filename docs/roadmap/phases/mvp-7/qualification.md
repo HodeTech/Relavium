@@ -1,6 +1,6 @@
 # MVP-7 qualification, rollback and handover
 
-> Acceptance protocol · [Results and remaining gates](results.md) · 2026-12-14 · [delivery units](../mvp-7.md#delivery-order)
+> Acceptance protocol · [Results and remaining gates](results.md) · 2026-12-15 · [delivery units](../mvp-7.md#delivery-order)
 
 [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)
 enables maintainer validation in the ordinary development build. The
@@ -31,10 +31,16 @@ for earlier project decisions.
    Repeat the summary and ask for a Web search on a second topic. Check
    that an ordinary page and phrase need no setup or card. A link with
    query parameters should prompt. Decline it and check no send.
-3. In `/permissions`, open **Web access**. Stop **Read pages** and
+3. In both Ask and Auto, ask “Can you search the web for Relavium?”
+   Then compare several sources. Check the calls in `/details`. The CLI
+   can send up to three searches and five page reads per user message.
+   At the local limit check that excess calls show as skipped and the
+   model can answer using earlier evidence. Record a service error
+   separately if an admitted call failed.
+4. In `/permissions`, open **Web access**. Stop **Read pages** and
    **Search the web** separately and verify persistence on restart.
    Restore each explicitly if desired. The global HTTP list is separate.
-4. For optional account testing, use **With my search key** and review
+5. For optional account testing, use **With my search key** and review
    the cost before a test or project selection. For registered tools,
    use `/mcp`, verify the endpoint and tool list, then select exact
    tools for Auto. Test public HTTPS Bearer with an authorized service.
@@ -135,7 +141,7 @@ and documented package test command without outside service access.
 
 | Case | Exercise through real boundaries | Evidence required |
 |---|---|---|
-| 01 · Default | Clean Home, both chats, keyless onboarding, no Web selection, empty MCP and offline catalog | No new lookup, connection, test or tool advertisement. Local work and existing provider setup remain available. |
+| 01 · Default | Clean Home, both chats, keyless onboarding, no Web selection, empty MCP and offline catalog | No Web traffic at startup. Eligible built-in chats offer public research on demand. Keyless onboarding and unavailable routes grant no access. Local work and existing provider setup remain available. |
 | 02 · 13a | Strict global parse, project merge and selected file. Exercise case, final dot, duplicates, punycode, private and numeric forms, wildcard, sibling, suffix, port and entry bounds. | Parser, comparator, approved target and contacted authority agree. Invalid config gives a fixed setting-specific exit 2. Project and environment cannot widen. Workflow behavior unchanged. |
 | 03 · 13b | Standalone fresh, resume, clear, reseat and `agent run`. Compare absent file, missing selected link, disappearance, invalid data and recovery. | One pinned selection. An authored chat can reach a reviewed allowed HTTPS request on a non-default port. Deny, no confirmer and unlisted host cause zero sends. No broad approval cache. |
 | 04 · 13c | Home launch, authored-agent picker, resume, clear and overlapping replacements. Remove while approving or after effect preparation, fail newer build, finish older last, then restore. | Old and pending hosts stay narrowed. No stale model publication. Prepared effect discarded before dispatch. Transient suspension recovers. A validated removal needs a new invocation. |
@@ -181,14 +187,18 @@ calls. Never require a real paid attempt for this test.
    input**. Repeat for each route and renderer. A missing send fails.
 2. **Keep working.** Repeat on a fresh chat, resume, ordinary queued turn
    and return to Auto. Include six keyed searches in two three-search
-   turns and a seventh in a later turn. No renewal. A fourth search in
-   one turn and a sixth page read in one turn stop without a prompt.
+   turns and a seventh in a later turn. No renewal. For a fourth search
+   or a sixth page read in a turn, check zero prompts, zero extra
+   sends and an answer from the earlier evidence. Repeat with several
+   calls in one model response.
    Repeat a permitted MCP action with a controlled write effect. Check
    the exact count and ensure new server tools stay absent.
-3. **Prove the negative cases.** Skip the separate MCP choice. Try an
-   unlisted site, another port, unselected tool, changed key, changed
-   model recipient, locked store and stale tool. For each unavailable
-   action require zero sends and zero cards. Include a previously
+3. **Prove the negative cases.** Skip the separate MCP choice. With
+   a restricted page list, try an unlisted site and an unapproved port.
+   With public reads on demand, check that a nonstandard port requests
+   a one-time review. Decline and check zero sends. Try an unselected
+   tool, changed key, changed model recipient, locked store and stale tool.
+   For each unavailable action require zero sends and zero cards. Include a previously
    allowed port 443 and the same explicit port as positive controls.
    Test a 402, 429, expired authentication and unsupported remote
    interaction after dispatch. Preserve each actual attempt with no
@@ -206,8 +216,10 @@ calls. Never require a real paid attempt for this test.
    that a locked or interactive-only credential cannot leave a turn
    waiting for an unlock dialog. Document unsupported unattended paths.
 5. **Control for mode changes.** Ask and Accept Edits show one review
-   for each eligible request, including repeats after approval. Plan sends
-   nothing. A delegated-result delivery under an Auto footer offers none
+   for each eligible request, including repeats after approval. Plan
+   reviews built-in research requests, including the cost of a selected
+   personal key. It excludes authored HTTP and registered MCP tools.
+   A delegated-result delivery under an Auto footer offers none
    of these new tools. Check the next ordinary user turn independently.
    Preserve existing command hard stops, local spawn consent and one-shot
    restrictions. Keep the proposed backup policy out of this baseline.

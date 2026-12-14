@@ -20,7 +20,7 @@ remaining production evidence, independent of development availability.
 | Operator HTTP policy and editor | [13a](implementation-log.md#g30-row-13a), [13b](implementation-log.md#standalone-chat-and-the-private-review-13b), [13c](implementation-log.md#home-and-global-permissions-13c) | G30 implemented with controlled dispatch. The global list alone grants no tool. Production authored HTTP still needs a qualified host. |
 | Guided Exa MCP | Installed SDK, synthetic listing, exact namespaced identity, one phrase, bounded server text, refusal and withdrawal | Controlled only. A separate live listing passed local mapping. Integrated schema, retention, ranking, rights and availability checks remain open. [No backup pair qualified](../../../analysis/account-free-search-2026-12-14.md). |
 | Personal Exa key | Separate account generation, masked management, durable account test, tier 3 chat calls and per-turn cap | Controlled only. No paid trial or native unattended credential qualification. No automatic fallback. |
-| Built-in GET | Selected project origins, live retirement, static extraction and source details | Controlled only. Complete the installed dependency, platform and quality checks before activation. |
+| Built-in GET | Public pages on demand, selected project origins, live retirement, static extraction and source details | Controlled tests and a maintainer report of a completed page read in Ask. Installed dependency, platform and quality checks remain open for production. |
 | Built-in network MCP | Registration, selection, independent Auto subset, SDK admission, cancellation and revocation | MVP-A21 network implementation is controlled. Return V6 and V7 to [MVP-9](../mvp-9.md#acceptance-and-evidence) with real transport, installed cross-process and platform qualification open. Existing local stdio remains independent. |
 
 [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
@@ -32,6 +32,25 @@ govern the account and page profiles as amended by
 Auto version 5 covers routine public research on the interactive
 development build. An earlier acceptance cannot enable it. Production
 catalog trust, publication and MVP-10 remain separate decisions.
+
+## Standard build validation
+
+**2026-12-15.** [Try the regular build](qualification.md#try-the-standard-build).
+The maintainer reported a successful page request in Ask. Separate Ask
+and Auto searches showed three completed calls followed by a fatal
+local limit. The transcripts establish neither result quality nor
+whether the extra call was in the same model response.
+
+[ADR-0225](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
+keeps the answer possible in both cases. In the [controlled chat tests](../../../../apps/cli/src/chat/web-journey.test.tsx),
+five calls in one model response sent three searches, asked three times
+in Ask and zero times in Auto, and sent the admitted evidence to the
+model. The two excess calls stayed local. Each received a fixed error
+and empty arguments in the next model request. The scripted answer
+completed. An extra search or page read in a later response also left
+the answer available. A stopped service or revoked route retained
+its own refusal. See the [review and verification record](implementation-log.md#standard-build-and-on-demand-research).
+Live answer quality and production qualification remain open.
 
 ## Combined Auto exercise
 
@@ -49,7 +68,7 @@ these tests. The fixtures prepare the decisions before the first prompt.
 | 4 queued journeys · both hosts and both modes | Hold the first request during typing. Release the queue automatically. Three keyed searches and one controlled remote write in each of two turns. Resume each through standalone chat for the seventh search. Compare every numbered phrase and both writes. No replay or new approval. Standalone also switches to Ask and back. |
 | 12 search outcomes · both hosts and both modes | Offline resolution yields zero sends. Empty and unusable replies each yield one. No prompt, no second service. Check connection and access guidance without a restart. Inspect unsent details for a neutral cost label. |
 | 2 partial turns · standalone | Withhold either page selection or the team's Auto grant. Retain the other evidence, deliver a successful partial reply and disclose the missing check. Two sends and zero prompts in each run. |
-| 2 limit refusals · standalone | Three searches or five page reads sent. The model no longer sees the exhausted tool. The extra call sends nothing and ends with the specific limit reason. No intervention or model retry. |
+| 2 limit refusals · standalone | Three searches or five page reads sent. The model no longer sees the exhausted tool. The extra call sent nothing and ended the turn at that revision. [Current behavior](#standard-build-validation) preserves the opportunity to answer. |
 
 The full turns compare the exact phrase and options at each route, both
 returned URLs before the first GET, each destination and the final
@@ -431,6 +450,9 @@ planning portions of 915823aab. Keep its search assessment in scope.
 Check the Home import boundary, installed table, SDK receive limit,
 two-process tests and tools/web-qualification against the protocol.
 For the current activation review 8e9fcbbcb..development with ADR-0224.
+For the limit correction review 6595c4919..development with ADR-0225.
+Check batched and later overages, call pairing, recipient changes,
+service failures, withdrawal, live labels and the correction budget.
 Check public reads, anonymous discovery only after admission, previously
 restricted choices, the real account boundary and the Auto v5 disclosure.
 Compare the model offer, once-only cards and paid versus free labels.

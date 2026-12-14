@@ -19,11 +19,16 @@ MVP-6 conversational authoring is built on `development`; see its
 
 ### Added
 
-- Home and standalone chat share [authored HTTP review](../../docs/reference/cli/chat-session.md#authored-http-review).
-  Authored HTTP stays hidden in Auto and Plan. The [controlled Web
-  journeys](../../docs/roadmap/phases/mvp-7/results.md) cover search with
-  or without an account, page excerpts, source inspection and selected
-  network MCP tools. The installed CLI keeps these new network paths closed.
+- In the standard development build, Home and standalone chat can
+  [read public pages and search](../../docs/reference/cli/chat-session.md#interactive-web-access)
+  on demand. Ask, Plan and Accept Edits review each built-in request.
+  Auto can run routine searches and page reads after version 5 acceptance.
+  An explicitly selected personal search key may spend credits.
+  Registered network tools keep their own approval settings. [Authored
+  HTTP](../../docs/reference/cli/chat-session.md#authored-http-review)
+  stays hidden in Auto and Plan.
+- Reaching the local search or page limit leaves the results available
+  for the answer. The CLI shows the limit and skips excess requests.
 - Global config accepts [`[chat_http].allowed_domains`](../../docs/reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences).
   Only exact DNS names are valid. Project and workspace files cannot set
   this limit. The setting alone enables no tool or connection. Before

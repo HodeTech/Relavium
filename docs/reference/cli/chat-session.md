@@ -842,7 +842,7 @@ A classified **failed** turn is not a session terminal, so the REPL remains live
 - `provider_auth` — check the key or **unlock the OS keychain** if it locked mid-session, then resend.
 - **context overflow** — a classified `context_overflow` displays the fixed engine facts (attempted model/window and whether tools ran) with one policy-aware remedy in its summary, without a second static hint. The same remedy serves the legacy keyword heuristic on an unclassified/custom-endpoint `validation` message. Under [`memory`](../contracts/agent-yaml-spec.md#conversational-memory) `none`, it suggests a shorter message or larger model, never `/compact` or `/trim`; `window` permits `/trim` and a smaller `window_size` for a **new** session, never `/compact`; `summary` or omitted memory permits both history commands. If tools ran, it tells the user to check their effects before continuing because resending can repeat them.
 - **OpenAI tools and reasoning** — chat points to `/models` if the connection rejects the combination or the model requires another API for tools. Effort stays unchanged. See the [native API and catalog route](provider-and-model-management.md#model-picker-and-preferences).
-- `tool_failed` (incl. an **unreachable MCP server**) — the summary names the likely cause (a path / an unavailable target); fix it and resend (no blind retry — a side-effecting tool failure is fail-fast by design).
+- `tool_failed` can indicate an unavailable path or MCP server, or exhausted tool corrections. If the last call was skipped at a [Web limit](#interactive-web-access), inspect completed calls in `/details`. Check for previous effects before repeating any action.
 - `tool_denied` — read the reported reason, check the session's permissions or safety requirements and consult the [denial guidance](#denial-guidance-design--adr-0127); `tool_unavailable` — a host/config gap (the capability arm isn't wired for the session): rephrase to avoid the tool, or wire it and start a fresh session.
 - `budget_exceeded` / `turn_limit` / `content_filter` / `internal` — each renders its own actionable one-liner. (`cancelled` settles as `aborted` with no error, and `sandbox_error` / `run_timeout` are WorkflowEngine-only, so none is chat-reachable and none carries a hint.)
 
@@ -1100,11 +1100,14 @@ contacts a site just to offer these two tools. See the
 
 **Search limit reached for this turn** means the chat has sent three
 searches for this message. The separate page limit is five reads.
-The last call shows the limit. An extra request in the same batch
-stays local and needs no approval. The model can use the available
-results and explain what it could not verify. Send another message
-only if you need more research. Changing permissions or switching to
-Auto does not increase these [allowances](command-permissions.md#interactive-network-actions).
+The last admitted call shows the limit. Chat skips any excess requests
+it receives without sending them or asking for approval. The model
+can use the results and explain what it could not verify. Repeated
+attempts with no progress can still exhaust the model's tool corrections.
+In that case, review completed calls in `/details` before continuing.
+Send another message only if you need more research. Changing
+permissions or switching to Auto does not increase these
+[allowances](command-permissions.md#interactive-network-actions).
 
 If a configured tool cannot send, check your connection and
 `/permissions`. The chat stays open. Review any uncertain outcome

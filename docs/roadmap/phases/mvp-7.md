@@ -113,7 +113,9 @@ Service rights, the HTML dependency and each activation remain separate.
 
 <a id="proposed-mode-matrix"></a>
 
-### Mode matrix after qualification
+<a id="mode-matrix-after-qualification"></a>
+
+### Interactive modes in the standard development build
 
 Apply after the agent grant, surface, route, current authority and model tool
 support all agree. A hidden capability also refuses a stale call. “Once” means
@@ -142,19 +144,16 @@ the exact inspected request, including its destination and data.
 
 ### Activation sequence
 
-Raise [`AUTO_RISKS_VERSION`](../../../packages/shared/src/auto-mode.ts)
-before the first expansion of unattended capability. Update the pinned
-disclosure and every entry point together. If capabilities ship separately,
-raise the version again for each subsequent expansion. Show only qualified
-capabilities. An older acceptance cannot silently enable a newer one.
-A version acknowledgement by itself gives no destination permission.
+The [standard build](mvp-7/qualification.md#try-the-standard-build)
+uses [Auto version 5](../../../packages/shared/src/auto-mode.ts). An older
+acceptance starts in Ask. The version covers routine built-in public
+research while preserving project choices, account selection and the
+separate network MCP grants. Raise the version again before any further
+expansion of unattended capability and update all entry points together.
 
-Apply the D90 decision before any new network grant. Keep separate readiness
-checks for G30, search, page reading and each network MCP profile. A
-provider-rights delay should leave the independent MCP and G30 work
-testable. A missing HTML parser decision should leave plain text testable.
-A disabled path must fail at both offer and dispatch. Record any reduced
-scope as outstanding work before claiming phase completion.
+[Production qualification](mvp-7/results.md#activation-and-handover)
+remains separate for G30, search, page reads and each network MCP
+profile. A disabled path must fail at both offer and dispatch.
 
 ## Delivery order
 
@@ -221,6 +220,8 @@ model catalog publication or npm release. A user can still invoke an independent
 authorized command or use an authored server. “Web off” must never imply
 complete network isolation.
 
+- [x] Controlled Ask and Auto turns can use [existing results](mvp-7/results.md#standard-build-validation)
+  even if the model asks for more searches than the turn allows.
 - [ ] The [G30](mvp-7/web-execution.md#g30-and-the-invocation-lifetime),
   search, page and network MCP obligations each pass through normal entry points.
 - [x] In the [controlled matrix](mvp-7/results.md#combined-auto-exercise), the [mixed Auto task](mvp-7/qualification.md#auto-interruption-test)

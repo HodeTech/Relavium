@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-14
+> Last updated: 2026-12-15
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -24,6 +24,8 @@ records the final checks and what remains disabled.
 enables interactive built-in Web research at request time and the
 implemented network profiles for maintainer testing. Use the
 [normal build](phases/mvp-7/qualification.md#try-the-standard-build).
+[ADR-0225](../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
+keeps the evidence available for the answer at a local Web limit.
 The [results](phases/mvp-7/results.md) and
 [implementation log](phases/mvp-7/implementation-log.md) separate
 controlled tests from outstanding platform, service and release checks.
