@@ -5,6 +5,8 @@
 - **Amends**: [ADR-0057](0057-cli-chat-modes-and-per-tool-approval.md) (the meaning of three of the four modes and of the default), [ADR-0116](0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md) (the wording "hidden in ask/plan, per-call diff approval in accept-edits"), and the D62 ruling's grant sentence.
 - **Related**: [ADR-0117](0117-a-denied-tool-call-returns-to-the-model.md), [ADR-0118](0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [ADR-0120](0120-the-toolbelt-grows-and-a-tool-call-shows-what-it-does.md), [ADR-0129](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md)
 
+> Amended 2026-12-14: [ADR-0224](0224-review-built-in-web-requests-at-use.md) changes built-in interactive Web availability and approval at use. Other scopes retain the decisions below.
+
 ## Context
 
 The four modes shipped in 2.5.E have names that do not match what they do.

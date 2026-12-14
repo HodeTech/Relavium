@@ -4,6 +4,8 @@
 - **Date**: 2026-12-13
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [ADR-0006](0006-os-keychain-for-api-keys.md), [ADR-0215](0215-offer-account-free-search-through-one-selected-route.md), [ADR-0217](0217-bind-chat-network-access-to-the-reviewed-request.md).
 
+> Amended 2026-12-14: [ADR-0224](0224-review-built-in-web-requests-at-use.md) authorizes unattended keychain trials in the development build. Publication still requires evidence.
+
 ## Context
 
 A person can save a search key once and decide separately which projects

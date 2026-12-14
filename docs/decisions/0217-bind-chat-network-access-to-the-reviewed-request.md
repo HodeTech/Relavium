@@ -4,6 +4,8 @@
 - **Date**: 2026-12-13
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [ADR-0112](0112-chat-network-grants-and-onboarding-state-are-operator-owned.md), [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), [ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md), [ADR-0215](0215-offer-account-free-search-through-one-selected-route.md), [ADR-0216](0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md).
 
+> Amended 2026-12-14: [ADR-0224](0224-review-built-in-web-requests-at-use.md) changes built-in interactive Web availability and approval at use. Other scopes retain the decisions below.
+
 ## Context
 
 An authored chat can declare HTTP today. The host has a transport but no

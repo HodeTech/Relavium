@@ -4,6 +4,8 @@
 - **Date**: 2026-12-13
 - **Related**: [Dependency standard](../standards/architectural-principles.md#9-build-in-house-minimize-third-party-dependencies), [ADR-0112](0112-chat-network-grants-and-onboarding-state-are-operator-owned.md), [ADR-0216](0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md), [ADR-0217](0217-bind-chat-network-access-to-the-reviewed-request.md).
 
+> Amended 2026-12-14: [ADR-0224](0224-review-built-in-web-requests-at-use.md) changes built-in interactive Web availability and approval at use. Other scopes retain the decisions below.
+
 ## Context
 
 A search result can describe an older guide or omit a unit. Comparing

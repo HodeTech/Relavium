@@ -4,6 +4,8 @@
 - **Date**: 2026-12-13
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [ADR-0037](0037-engine-tool-execution-boundary.md), [ADR-0041](0041-external-action-governance-seam.md), [ADR-0112](0112-chat-network-grants-and-onboarding-state-are-operator-owned.md), [ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md), [MVP-7](../roadmap/phases/mvp-7.md).
 
+> Amended 2026-12-14: [ADR-0224](0224-review-built-in-web-requests-at-use.md) changes built-in interactive Web availability and approval at use. Other scopes retain the decisions below.
+
 ## Context
 
 A developer checking a release note may already know the URL. Someone

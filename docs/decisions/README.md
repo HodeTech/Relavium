@@ -267,6 +267,7 @@ flowchart TD
 | 0221 | [Protect unsent work and keep decisions in context](0221-protect-unsent-work-and-keep-decisions-in-context.md) | Accepted | 2026-12-14 |
 | 0222 | [Inspect delegated work and recover without replay](0222-inspect-delegated-work-and-recover-without-replay.md) | Accepted | 2026-12-14 |
 | 0223 | [Separate configuration from effective access in the CLI](0223-separate-configuration-from-effective-access-in-the-cli.md) | Accepted | 2026-12-14 |
+| 0224 | [Review built-in Web requests at use](0224-review-built-in-web-requests-at-use.md) | Accepted | 2026-12-14 |
 
 ## Creating a new ADR
 
