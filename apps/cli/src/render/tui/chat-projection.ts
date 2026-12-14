@@ -449,7 +449,7 @@ function contentOfLine(line: DisplayLine): string {
 }
 
 /** Closed labels only. Neither a tool summary nor a search result belongs in the transcript header. */
-function searchLabel(state: Exclude<ToolDisplay['keyedSearch'], undefined | 'not-sent'>): string {
+function searchLabel(state: Exclude<ToolCallView['keyedSearch'], undefined | 'not-sent'>): string {
   switch (state) {
     case 'results':
       return 'Results returned';
@@ -494,11 +494,10 @@ function toolCallRows(
     let unsent = 0;
     let sent = 0;
     let excerpts = 0;
-    if (!group.expanded && displays) {
+    if (!group.expanded) {
       for (const call of entry.calls) {
-        const display = displays.get(call.id);
-        if (display?.pageExcerpt) excerpts++;
-        const state = display?.keyedSearch;
+        if (call.pageExcerpt) excerpts++;
+        const state = call.keyedSearch;
         if (state === 'not-sent') unsent++;
         else if (state) {
           sent++;
@@ -1278,16 +1277,7 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // id and its target are not the host's (a model names the id, a path names the target), so a glyph of the speaker marker's set in either is blanked
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
-  const target =
-    display?.toolId === 'web_search' && outcome === 'running' && display.target !== undefined
-      ? ' → Exa API · May use credits'
-      : display?.keyedSearch === 'not-sent'
-        ? ' → Search not sent'
-        : display?.keyedSearch
-          ? ' → Sent · ' + searchLabel(display.keyedSearch) + ' · May use credits'
-          : display?.target === undefined
-            ? ''
-            : ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
+  const target = toolTarget(call, display, outcome === 'running');
   const stats =
     display?.stats === undefined
       ? ''
@@ -1299,6 +1289,20 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
   const reviewed = display?.reviewed === true ? ' · reviewed' : '';
   return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}${undo}${reviewed}`;
+}
+
+function toolTarget(
+  call: ToolCallView,
+  display: ToolDisplay | undefined,
+  running: boolean,
+): string {
+  if (running && display?.toolId === 'web_search' && display.target !== undefined) {
+    return ' → Exa API · May use credits';
+  }
+  if (call.keyedSearch === 'not-sent') return ' → Search not sent';
+  if (call.keyedSearch) return ' → Sent · ' + searchLabel(call.keyedSearch) + ' · May use credits';
+  if (display?.target === undefined) return call.pageExcerpt ? ' → Page excerpt' : '';
+  return ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
 }
 
 function legacyToolOutcome(call: ToolCallView): NonNullable<ToolCallView['outcome']> | 'running' {

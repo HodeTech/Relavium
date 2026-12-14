@@ -6,7 +6,9 @@ import {
 } from '../render/tui/tool-review-projection.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
-import { toolCallText } from '../render/tui/chat-projection.js';
+import { chatGrid } from '../render/tui/chat-grid.js';
+import { groupToolCalls, NO_EXPANDED_GROUPS } from '../render/tui/tool-groups.js';
+import { transcriptRows, toolCallText } from '../render/tui/chat-projection.js';
 import { callListView } from '../render/tui/tool-review-screen.js';
 import { liveSources } from './live-sources.js';
 import type { PageEvidence } from './page-evidence.js';
@@ -25,6 +27,48 @@ function page(id: string, target = url, text = '30 seconds.'): PageEvidence {
   };
 }
 describe('host observations', () => {
+  it('retains only the charge and excerpt facts as a group loses its 64-call details', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const book = liveSources();
+    store.bindSources?.(book);
+    book.begin();
+    function complete(callId: string, toolId: string) {
+      store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+      store.applyToolLiveEvent({ phase: 'completed', callId, toolId, outcome: 'success' });
+    }
+    for (const id of ['one', 'two', 'three']) {
+      book.search(id, 'Private summary', [], false, 'empty');
+      complete(id, 'web_search');
+    }
+    const read = page(book.identifier());
+    book.page('read', 'Private summary', read, read);
+    complete('read', 'http_request');
+    store.notice('Next tasks');
+    book.clear();
+    for (let i = 1; i <= 64; i++) {
+      complete('later-' + String(i), 'read_file');
+      if (i < 60) continue;
+      const { state, toolDisplays } = store.getSnapshot();
+      expect(toolDisplays.size).toBe(64);
+      expect(toolDisplays.has('one')).toBe(i === 60);
+      expect(toolDisplays.has('read')).toBe(i < 64);
+      const group = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS)[0];
+      if (group?.role !== 'tools' || !group.group) throw new Error('Missing original group');
+      expect(group.calls).toHaveLength(4);
+      const header = transcriptRows([group], chatGrid(140), false, toolDisplays)
+        .map((line) => line.text)
+        .join(' ');
+      expect(header).toContain('3 searches sent');
+      expect(header).toContain('1 page excerpt');
+      expect(header).toContain('May use credits');
+      const rows = group.calls.map((call) => toolCallText(call, toolDisplays.get(call.id)));
+      expect(rows.filter((row) => row.includes('May use credits'))).toHaveLength(3);
+      expect(rows[3]).toContain('Page excerpt');
+      const stored = JSON.stringify(group);
+      for (const privateFact of [url, read.id, read.text, 'Private summary'])
+        expect(stored).not.toContain(privateFact);
+    }
+  });
   it('keeps hits, attempts and independent reads distinct and matches only the validated URL', () => {
     const book = liveSources();
     book.begin();

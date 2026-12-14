@@ -36,6 +36,9 @@ export interface ToolCallView {
   /** Actual result outcome; absent only on older view seeds without that fact. */
   readonly success?: boolean;
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
+  /** In-memory outcome facts outlive the 64 detailed previews. No addresses, source IDs or result text. */
+  readonly pageExcerpt?: true;
+  readonly keyedSearch?: import('../../web/live-sources.js').KeyedSearchStatus;
 }
 
 /**
@@ -945,6 +948,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
 export function reduceToolLiveEvent(
   state: SessionViewState,
   event: ToolLiveEvent,
+  observation?: Pick<ToolCallView, 'pageExcerpt' | 'keyedSearch'>,
 ): SessionViewState {
   if (event.phase === 'started') {
     const transcript =
@@ -977,6 +981,8 @@ export function reduceToolLiveEvent(
     resolved: true,
     outcome: event.outcome,
     success: event.outcome === 'success',
+    ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
+    ...(observation?.keyedSearch ? { keyedSearch: observation.keyedSearch } : {}),
   };
   return {
     ...state,

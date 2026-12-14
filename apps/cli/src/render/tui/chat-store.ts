@@ -1110,7 +1110,8 @@ export function createChatStore(
     },
     applyToolLiveEvent: (event) => {
       if (sealed) return;
-      state = reduceToolLiveEvent(state, event);
+      const observation = event.phase === 'completed' ? sources?.display(event.callId) : undefined;
+      state = reduceToolLiveEvent(state, event, observation);
       if (event.phase === 'started') {
         markdown.reset();
         terminal.reset();
@@ -1119,12 +1120,7 @@ export function createChatStore(
       toolDisplays = new Map(toolDisplays).set(
         event.callId,
         // A read-only turn refuses a governed call, so no card ever shows its preview: do not project it.
-        updateToolDisplay(
-          toolDisplays.get(event.callId),
-          event,
-          mode !== 'plan',
-          event.phase === 'completed' ? sources?.display(event.callId) : undefined,
-        ),
+        updateToolDisplay(toolDisplays.get(event.callId), event, mode !== 'plan', observation),
       );
       retainToolDisplays();
       if (
@@ -2224,9 +2220,7 @@ function updateToolDisplay(
   previous: ToolDisplay | undefined,
   event: ToolLiveEvent,
   withDocument: boolean,
-  observation:
-    | Pick<ToolDisplay, 'hadSources' | 'target' | 'keyedSearch' | 'pageExcerpt'>
-    | undefined,
+  observation: Pick<ToolDisplay, 'hadSources' | 'target'> | undefined,
 ): ToolDisplay {
   let next: ToolDisplay = previous ?? {
     callId: event.callId,
@@ -2259,7 +2253,8 @@ function updateToolDisplay(
     return {
       ...next,
       outcome: event.outcome,
-      ...observation,
+      ...(observation?.hadSources ? { hadSources: true as const } : {}),
+      ...(observation?.target ? { target: observation.target } : {}),
       ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
