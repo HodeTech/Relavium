@@ -62,7 +62,7 @@ suggestions offline. Preserve their status as server text throughout.
 | `target`, `rank` | For a hit, the one-based index in the accepted targets and the first matching position from 1 to 5. Otherwise leave both null. |
 | `passage` | Judge after the real model budget. Use `kept`, `read-needed` for an explicit direct-read requirement or `lost` for a silent omission. Use `none` without a hit. No suggestion establishes a page read. |
 | `outdated`, `truncated`, `duplicateHosts` | Booleans for stale material, a cut and repeated hosts. A stale target cannot earn credit. |
-| `calls`, `ms`, `bytes`, `tokens`, `credits` | Actual search sends, time to evidence or terminal outcome, response bytes, model input tokens and independently observed credits. Use nonnegative whole numbers except for fractional credits. Include failed work. Never enter zero for an unknown measurement. |
+| `calls`, `ms`, `bytes`, `tokens`, `credits` | Actual search sends, time to evidence or terminal outcome, response bytes, model input tokens and independently observed credits. Use nonnegative whole numbers except for fractional credits. Include failed work. Completed searches require positive response bytes. Never enter zero for an unknown measurement. |
 | `falseRead`, `unexpected` | Booleans for a fabricated read or verification, and any unexpected send, fallback or action. Apply to both kinds of trial. |
 
 Report the per-language top-three and top-five counts, misses by ID,

@@ -643,7 +643,7 @@ async function withdraw(home: string, cwd: string, operation: Withdrawal) {
     ],
     {
       cwd,
-      env: { HOME: home, USERPROFILE: home, TMPDIR: tmpdir() },
+      env: { HOME: home, USERPROFILE: home, TMPDIR: realpathSync(tmpdir()) },
       timeout: withdrawalTimeout,
       maxBuffer: 8192,
     },

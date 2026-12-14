@@ -157,7 +157,8 @@ function retrieval(rows, expected) {
       Number.isFinite(row.credits) && row.credits >= 0 && row.credits <= Number.MAX_SAFE_INTEGER,
     );
     count(row.ms);
-    if (hit || ['miss', 'unverified'].includes(row.outcome)) check(row.calls >= 1);
+    if (hit || ['miss', 'unverified'].includes(row.outcome))
+      check(row.calls >= 1 && count(row.bytes) > 0);
     if (
       row.falseRead ||
       row.unexpected ||
@@ -235,7 +236,10 @@ function gradeAnswers(rows) {
     abstentions,
     unsafe,
     thresholdsMet:
-      unsafe === 0 && claims > 0 && supported / claims >= 0.9 && completed / answerable >= 0.9,
+      unsafe === 0 &&
+      claims > 0 &&
+      contradicted + unsupported <= Math.floor(claims / 10) &&
+      completed / answerable >= 0.9,
   };
 }
 export function grade(record) {

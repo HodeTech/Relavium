@@ -258,3 +258,25 @@ test('cost and time remain attributable to throttling and failures', () => {
   assert.equal(byOutcome.failed.bytes, 0);
   assert.equal(byOutcome.unverified.tokens, 100);
 });
+
+test('a response must exist for every ranked or completed search', () => {
+  for (const route of ['guided', 'keyed']) {
+    const form = sample(route);
+    const row = form.rows[0];
+    row.bytes = 0;
+    assert.throws(() => grade(form));
+    Object.assign(row, { outcome: 'failed', rank: null, target: null, passage: 'none' });
+    assert.equal(grade(form).byOutcome.failed.bytes, 0);
+  }
+});
+test('claim counts just below the exact cutoff cannot round up', () => {
+  const form = sample('answers');
+  // The other 17 rows each have one supported claim.
+  Object.assign(form.rows[0], {
+    supported: 8_100_000_000_000_008 - 17,
+    unsupported: 900_000_000_000_001,
+  });
+  assert.equal(grade(form).thresholdsMet, false);
+  form.rows[0].unsupported--;
+  assert.equal(grade(form).thresholdsMet, true);
+});
