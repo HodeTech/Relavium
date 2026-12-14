@@ -485,6 +485,7 @@ export interface SessionDeps {
    * invalidate pending work, but cannot broaden this turn's captured policy. */
   readonly networkTools?: {
     readonly includes: (id: string) => boolean;
+    readonly isGuidedSearch?: (id: string) => boolean;
     readonly policyChanged: (policy: SessionTurnPolicy | undefined) => void;
     readonly begin: (policy: SessionTurnPolicy | undefined) => void;
     readonly end: () => void;
@@ -2756,7 +2757,12 @@ export class AgentSession {
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
       ...(this.#deps.networkTools === undefined
         ? {}
-        : { networkTool: this.#deps.networkTools.includes }),
+        : {
+            networkTool: this.#deps.networkTools.includes,
+            ...(this.#deps.networkTools.isGuidedSearch
+              ? { isGuidedSearch: this.#deps.networkTools.isGuidedSearch }
+              : {}),
+          }),
       ...(this.#deps.networkRecipientsCurrent === undefined
         ? {}
         : { networkRecipientsCurrent: this.#deps.networkRecipientsCurrent }),

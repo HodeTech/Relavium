@@ -38,7 +38,11 @@ import {
 } from '../config/write.js';
 import { driveHome } from '../home/drive-home.js';
 import * as stores from '../render/tui/chat-store.js';
-import { toolCallText } from '../render/tui/chat-projection.js';
+import {
+  errorRecoveryHint,
+  lastAssistantAnswer,
+  toolCallText,
+} from '../render/tui/chat-projection.js';
 import * as reviewers from './reviewer-port.js';
 import { ChatNotes } from '../notes/port.js';
 import { chatResumeCommand, chatCommand, transcriptBoundFor } from '../commands/chat.js';
@@ -648,6 +652,7 @@ async function research(
   const completed: unknown[] = [];
   const last: unknown[] = [];
   const toolRows: string[] = [];
+  let copied: string | undefined;
   await chatCommand(
     { agent: undefined },
     {
@@ -666,6 +671,7 @@ async function research(
           ctx.store.flush();
           const snapshot = ctx.store.getSnapshot();
           last.push(snapshot.state.transcript.at(-1));
+          copied = lastAssistantAnswer(snapshot.state.transcript);
           for (const entry of snapshot.state.transcript)
             if (entry.role === 'tools')
               for (const row of entry.calls)
@@ -678,7 +684,7 @@ async function research(
     },
   );
   expect(completed).toHaveLength(1);
-  return { completion: completed[0], last: last[0], toolRows };
+  return { completion: completed[0], last: last[0], toolRows, copied };
 }
 
 type Withdrawal = 'team' | 'page' | 'search';
@@ -1134,6 +1140,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           expect(f.sends).toEqual([...batch, ...batch]);
           expect(JSON.stringify(f.requests[5]?.messages)).toContain(nextPrompt);
           await vi.waitFor(() => expect(screen.lastFrame()).toContain('Second set.'), wait);
+          expect(frameText(screen)).toContain('Search limit reached for this turn');
           if (alt) expect(frameText(screen)).toContain('3 searches sent');
           else expect(frameText(screen).match(/May use credits/gu)).toHaveLength(6);
         },
@@ -1330,6 +1337,12 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     const { completion } = await research(deps, f);
     expect(f.sends).toHaveLength(3);
     expect(f.requests).toHaveLength(1);
+    expect(
+      errorRecoveryHint(
+        'tool_denied',
+        'Search stopped for this turn. Check the previous search before trying again.',
+      ),
+    ).toContain('/details');
     expect(completion).toMatchObject({
       error: {
         code: 'tool_denied',
@@ -1353,11 +1366,14 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
             : { url: first + '?v=' + String(i) },
         ),
       );
+      scripts[limit]?.unshift({ type: 'text_delta', text: 'Checking another source.' });
       const { deps, f, prompts, sheets } = await fixture(false, false, [
         ...scripts,
         textTurn('End.'),
       ]);
-      const { completion, last, toolRows } = await research(deps, f);
+      const { completion, last, toolRows, copied } = await research(deps, f);
+      expect(copied).toBe('End.');
+      expect(toolRows.at(-1)).toContain('skipped');
       expect(completion).toMatchObject({ stopReason: 'stop' });
       expect(last).toMatchObject({ role: 'assistant', text: 'End.' });
       expect(toolRows.filter((row) => row.includes('limit reached for this turn'))).toHaveLength(1);
@@ -1420,6 +1436,8 @@ describe.skipIf(process.platform === 'win32')('search batches in a fresh project
       expect(f.requests[0]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
         '3 searches per user message',
       );
+      expect(toolRows.filter((row) => row.includes('skipped'))).toHaveLength(2);
+      expect(toolRows.join(' ')).not.toContain('credits');
       expect(f.sends).toEqual(Array<string>(3).fill('web_search_exa'));
       expect(cards).toEqual(mode === 'ask' ? Array<string>(3).fill('web_search') : []);
       expect(prompts).not.toHaveBeenCalled();

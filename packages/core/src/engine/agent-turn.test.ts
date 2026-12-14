@@ -330,14 +330,22 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
   it.each([
     'fatal',
     'wrong capability',
+    'search cap on page',
+    'search cap on general MCP',
     'no network plan',
     'workflow',
     'changed recipient',
     'no corrections',
   ] as const)('keeps Web limits within the existing boundaries for %s', async (scenario) => {
+    const name =
+      scenario === 'search cap on page'
+        ? 'http_request'
+        : scenario === 'search cap on general MCP'
+          ? 'mcp_team_lookup'
+          : 'web_search';
     const provider = recordingProvider('anthropic', [
       [
-        { type: 'tool_call_start', id: 'a', name: 'web_search' },
+        { type: 'tool_call_start', id: 'a', name },
         { type: 'tool_call_end', id: 'a' },
         STOP('tool_use'),
       ],
@@ -349,6 +357,7 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
         recoverToolFailures: scenario !== 'workflow',
         ...(scenario === 'no corrections' ? { maxToolCorrections: 0 } : {}),
       },
+      networkTool: () => true,
       ...(scenario === 'no network plan'
         ? {}
         : { networkRecipientsCurrent: () => scenario !== 'changed recipient' }),

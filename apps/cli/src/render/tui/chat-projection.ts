@@ -324,6 +324,10 @@ export function errorRecoveryHint(
       // proceed without it; guide to rephrasing / re-wiring — mirrors the tool_failed no-blind-retry correction.
       return "That tool isn't wired for this session (a host/config gap). The session is still active; rephrase to avoid needing it, or wire the capability and start a fresh session.";
     case 'tool_denied':
+      if (
+        message === 'Search stopped for this turn. Check the previous search before trying again.'
+      )
+        return 'Inspect the last search in /details before trying again. The session is still active.';
       return "The tool was denied. Check the reported reason and the session's permissions or safety requirements. Help: https://github.com/HodeTech/Relavium/blob/main/docs/runbooks/troubleshoot-tool-denials.md. The session is still active.";
     case 'budget_exceeded':
       return 'The turn hit the session cost cap — raise `[chat].max_cost_microcents`, or `/clear` to reset the running total. The session is still active.';
@@ -490,7 +494,8 @@ function toolCallRows(
       (call) =>
         call.outcome === 'failure' || (call.outcome === undefined && call.success === false),
     ).length;
-    const denied = entry.calls.filter((call) => call.outcome === 'denied').length;
+    const skipped = entry.calls.filter((call) => call.outcome === 'denied' && call.webLimit).length;
+    const denied = entry.calls.filter((call) => call.outcome === 'denied').length - skipped;
     const unknown = entry.calls.filter(
       (call) =>
         call.outcome === 'unknown' ||
@@ -533,6 +538,7 @@ function toolCallRows(
       excerpts ? String(excerpts) + (excerpts === 1 ? ' page excerpt' : ' page excerpts') : '',
       ...limits,
       failed > 0 ? `${failed} failed` : '',
+      skipped > 0 ? `${skipped} skipped at limit` : '',
       denied > 0 ? `${denied} denied` : '',
       unknown > 0 ? `${unknown} unresolved` : '',
       (entry.omitted ?? 0) > 0 ? `${entry.omitted} omitted` : '',
@@ -1294,6 +1300,8 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // id and its target are not the host's (a model names the id, a path names the target), so a glyph of the speaker marker's set in either is blanked
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
+  const name = blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)));
+  if (call.webLimit && outcome === 'denied') return name + ' · skipped at turn limit · not sent';
   const target = toolTarget(call, display, outcome);
   const limit = call.webLimit ? ' · ' + webLimitLabel(call.webLimit) : '';
   const stats =
@@ -1306,7 +1314,7 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
       : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
   // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
   const reviewed = display?.reviewed === true ? ' · reviewed' : '';
-  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${limit}${stats}${undo}${reviewed}`;
+  return `${name} ${marks[outcome]}${target}${limit}${stats}${undo}${reviewed}`;
 }
 
 function toolTarget(

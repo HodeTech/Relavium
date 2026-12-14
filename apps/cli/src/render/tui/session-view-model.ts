@@ -982,12 +982,13 @@ export function reduceToolLiveEvent(
   const keyedSearch =
     observation?.keyedSearch ??
     (event.networkNotSent && call.toolId === 'web_search' ? 'not-sent' : undefined);
+  const webLimit = event.networkLimit ?? observation?.webLimit;
   const completed = {
     ...call,
     resolved: true,
     outcome: event.outcome,
     success: event.outcome === 'success',
-    ...(observation?.webLimit ? { webLimit: observation.webLimit } : {}),
+    ...(webLimit ? { webLimit } : {}),
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
     ...(keyedSearch ? { keyedSearch } : {}),
     ...(event.networkNotSent && !keyedSearch && event.outcome === 'failure'

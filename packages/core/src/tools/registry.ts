@@ -238,6 +238,15 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           toolId: toolCall.name,
           outcome: failedLiveOutcome(error, networkNotSent),
           ...(networkNotSent ? { networkNotSent: true as const } : {}),
+          ...(networkNotSent &&
+          error instanceof ToolDeniedByUserError &&
+          error.recoverable &&
+          (error.networkStop === 'search_limit' || error.networkStop === 'page_limit')
+            ? {
+                networkLimit:
+                  error.networkStop === 'page_limit' ? ('page' as const) : ('search' as const),
+              }
+            : {}),
           ...(summary === undefined ? {} : { summary }),
         });
         throw error;

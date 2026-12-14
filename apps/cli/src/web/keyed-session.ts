@@ -137,23 +137,12 @@ export function keyedSession(
       const turn = network.webTurn();
       const captured = current();
       if (!turn || !captured || !network.owns(approval)) return refuse();
-      const unavailable = () => {
-        const limit = !network.searchStopped() && turn.status('search') === 'limit';
-        if (limit || network.searchStopped()) {
-          throw new ToolDeniedByUserError(
-            id,
-            'user_rejected',
-            limit ? 'Search limit reached for this turn.' : 'Search stopped for this turn.',
-            {
-              denialClass: 'mode',
-              fatal: !limit,
-              networkStop: limit ? 'search_limit' : 'search_stopped',
-            },
-          );
-        }
-        return refuse();
-      };
-      if (!network.searchAvailable()) return unavailable();
+      if (network.searchStopped())
+        throw new ToolDeniedByUserError(id, 'user_rejected', 'Search stopped for this turn.', {
+          denialClass: 'mode',
+          fatal: true,
+          networkStop: 'search_stopped',
+        });
       const { binding } = captured;
       const anonymous = binding.route === 'exa-public';
       const endpoint = anonymous ? GUIDED_SEARCH_ENDPOINT : EXA_SEARCH_ENDPOINT;
@@ -195,7 +184,14 @@ export function keyedSession(
         });
         if (!query || (anonymous && query.numResults !== 5)) return refuse();
         reservation = turn.reserve('search');
-        if (!reservation) return unavailable();
+        if (!reservation) {
+          if (turn.status('search') !== 'limit') return refuse();
+          summary = 'Search limit reached for this turn. Search not sent.';
+          throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
+            denialClass: 'mode',
+            networkStop: 'search_limit',
+          });
+        }
         input = args;
         admitted = query;
         const risk =
@@ -290,14 +286,15 @@ export function keyedSession(
           admit,
           identify: network.sources.identifier,
         });
-        summary = searchSummary(reply) + (reservation?.exhausted() ? ' Search limit reached.' : '');
+        const limitReached = !!reply.evidence && reservation?.exhausted();
+        summary = searchSummary(reply) + (limitReached ? ' Search limit reached.' : '');
         network.sources.search(
           ctx.effectAttempt?.toolCallId,
           summary,
           reply.evidence?.results ?? [],
           reply.evidence?.truncated ?? false,
           reply.sent ? reply.state : 'not-sent',
-          !!reply.evidence && reservation?.exhausted(),
+          limitReached,
         );
         if (!reply.sent) throw new ToolUnavailableError(id, 'search');
         if (!reply.evidence) {

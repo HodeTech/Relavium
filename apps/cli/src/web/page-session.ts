@@ -117,8 +117,6 @@ export function pageSession(
       const active = network.webTurn();
       const captured = current();
       if (!active || !captured || !network.owns(approval)) return refuse();
-      const status = active.status('page');
-      if (status !== 'available') return refuse(status === 'limit');
       let slot: ReturnType<Turn['reserve']>;
       let input: unknown;
       let request: ReturnType<typeof pageRequest>;
@@ -176,7 +174,11 @@ export function pageSession(
         if (!request || target.url !== request.url) return refuse();
         check();
         slot = active.reserve('page');
-        if (!slot) return refuse(active.status('page') === 'limit');
+        if (!slot) {
+          if (active.status('page') !== 'limit') return refuse();
+          summary = 'Page limit reached for this turn. Page not requested.';
+          return refuse(true);
+        }
         const { labels } = network.recipients;
         const destination = extractChatHttpAuthority(request.url);
         if (!destination) return refuse();

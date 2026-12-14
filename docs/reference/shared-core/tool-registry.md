@@ -872,6 +872,7 @@ type ToolLiveEvent =
   | { readonly phase: 'completed'; readonly callId: string; readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
       readonly networkNotSent?: true;
+      readonly networkLimit?: 'search' | 'page'; // Display only, confirmed unsent at the local limit.
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'] };
 type ToolLiveObserver = (event: ToolLiveEvent) => void;

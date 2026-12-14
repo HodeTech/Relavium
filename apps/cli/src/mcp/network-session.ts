@@ -96,6 +96,7 @@ export function createNetworkSession(
     mode: () => mode(),
     webMode: () => mode(true),
     includes: (id: string) => tools.has(id),
+    isGuidedSearch: (id: string) => tools.get(id)?.target.network.purpose === 'guided-search',
     guidedVersion: (id: string) => {
       const tool = tools.get(id);
       return tool?.target.network.purpose === 'guided-search' ? tool.selection : undefined;
@@ -234,7 +235,7 @@ export function createNetworkSession(
           if (active && (active.status('search') === 'limit' || stopSearch === active)) {
             const limit = stopSearch !== active;
             summary = limit
-              ? 'Search limit reached for this turn.'
+              ? 'Search limit reached for this turn. Search not sent.'
               : 'Search stopped for this turn.';
             throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
               denialClass: 'mode',

@@ -371,6 +371,8 @@ export type ToolLiveEvent =
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
       /** The registry or host confirmed that this reviewed request was not sent. */
       readonly networkNotSent?: true;
+      /** Display only. Local exhaustion stopped the request before review. */
+      readonly networkLimit?: 'search' | 'page';
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
     };

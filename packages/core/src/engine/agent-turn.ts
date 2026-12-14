@@ -298,6 +298,7 @@ export interface AgentTurnParams {
   /** Required before handing off a Web call or its result, including rejected calls. */
   readonly networkRecipientsCurrent?: () => boolean;
   readonly networkTool?: (id: string) => boolean;
+  readonly isGuidedSearch?: (id: string) => boolean;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /** The ordered fallback plan (primary + fallbacks), providers already resolved to instances. */
   readonly planEntries: readonly FallbackPlanEntry[];
@@ -1493,7 +1494,10 @@ function webLimitFeedback(
   if (err.networkStop === 'page_limit' && toolId === 'http_request') return PAGE_LIMIT_TEXT;
   if (
     err.networkStop === 'search_limit' &&
-    (toolId === 'web_search' || params.networkTool?.(toolId))
+    (toolId === 'web_search' ||
+      (toolId !== 'http_request' &&
+        params.networkTool?.(toolId) &&
+        params.isGuidedSearch?.(toolId)))
   )
     return SEARCH_LIMIT_TEXT;
   return undefined;
