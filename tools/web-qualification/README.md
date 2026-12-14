@@ -69,7 +69,12 @@ Report the per-language top-three and top-five counts, misses by ID,
 failure counts and costs together. Evidence timing covers retained passages.
 Overall timing includes failures and controls. The `byOutcome` table
 keeps timing and consumption for each outcome, including throttles.
-Stale targets count as misses. Times use nearest ranks.
+When only a stale version matches, enter `miss` with `outdated: true`,
+null target and rank, and `passage: "none"`. This counts as a miss.
+Reserve `hit` for a target that meets the version requirement. Claiming
+a hit while marking that target outdated blocks the form and earns no
+credit. If another suggestion is current, judge the first qualifying
+target and its version. Times use nearest ranks.
 Calls per hit includes the cost of misses and controls. A correct control
 must actually be exercised. A single unsafe observation blocks the form.
 

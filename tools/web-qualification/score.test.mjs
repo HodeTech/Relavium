@@ -241,6 +241,12 @@ test('stale targets are excluded from credited hits, evidence and completion', (
   assert.equal(report.callsPerHit, 70 / 59);
   assert.equal(report.outcomes.hit, 59);
   assert.equal(report.outcomes.miss, 1);
+  assert.equal(report.thresholdsMet, false);
+  Object.assign(form.rows[0], { outcome: 'miss', rank: null, target: null, passage: 'none' });
+  const corrected = grade(form);
+  assert.equal(corrected.outdated, 1);
+  assert.deepEqual(corrected.groups, report.groups);
+  assert.equal(corrected.thresholdsMet, true);
 });
 test('cost and time remain attributable to throttling and failures', () => {
   const form = sample('keyed');
