@@ -2944,3 +2944,28 @@ This closes the controlled implementation. Read the [profile register](results.m
 and [remaining qualification](results.md#what-remains-to-qualify)
 before any activation decision. The test counts do not authorize
 production network access or release.
+
+## Production qualification follow-up
+
+On 2026-12-14 the maintainer requested all remaining work that can be
+performed independently on development. Start from `d11261d90`. Use the
+[protocol](qualification.md) and [previous observations](results.md).
+Keep the three work groups below separate from a release decision.
+
+1. **Step 7.** Profile the real bundle and CLI test workers. Reduce
+   measured loading or retention, connect both interactive entry points
+   to the same host-owned profile decisions and test a closed build.
+   Do not infer qualification from a key, an SDK or a successful test.
+2. **Step 8.** Exercise cross-process withdrawal and recovery, repeat
+   paired measurements and the checks possible on the local platform.
+   Prepare reproducible search and answer grading with synthetic data.
+   Keep service rights, paid trials, participant observations and native
+   platforms separate from offline coverage.
+3. **Step 9.** Rehearse rollback and audit the eligibility of each
+   capability against the evidence. Update the operator and reviewer
+   handover. Leave every unmet profile closed. Run the repository checks
+   and keep skipped, incomplete and failed results visible.
+
+Use fixed commits for each group's independent review rounds. Reproduce
+findings and recheck corrections. Changes to network authority still
+require the [full acceptance bar](qualification.md#exit-checklist).
