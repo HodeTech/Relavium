@@ -70,8 +70,9 @@ shared 100,000-case scale files run separately from repeated small mutation coho
 crash, lock, receipt and scale tests remain part of ordinary package CI.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 612 cases and 71 joined native children, including Wave 2's two DB readiness
-controls. MVP-9 adds two `commands/chat` cases for an account change during
+cohort pins 622 cases and 71 joined native children, including Wave 2's two DB readiness
+controls. MVP-7 adds ten `commands/chat` cases for refresh, queue and resume
+behavior without adding native children. MVP-9 adds two `commands/chat` cases for an account change during
 teardown and construction of a replacement chat, with no additional native children. The cohort includes six CLI chat cases for live export notices, refusals
 and transcript rendering, two `logs` cases for its header's one-line floor and
 one for its skipped-row note (PR #97 review), and one `chat/repl-info` case for the `/models` notice's
