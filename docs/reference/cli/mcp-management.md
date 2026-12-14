@@ -82,6 +82,27 @@ opening, use the [shell repair commands](commands.md#mvp-9-mcp-commands).
 For an explicitly selected alternate config, edit its conflicting declarations
 in that file.
 
+## Network attachments in chat
+
+The [controlled Web integration](../../roadmap/phases/mvp-7/results.md)
+exercises network attachments for the built-in chat agent. The shipping
+entry point leaves that profile closed. Existing registration management,
+local stdio and independently authored servers retain their own rules.
+
+For an eligible registration, review the destination, scope and live
+tool list. Approve only the tools needed. The attachment is distinct
+from an operator registration, a successful connection check and the
+separate **Auto** subset. That subset can include tools that change
+remote data. A new tool or a changed input schema needs fresh review.
+An explicit project withdrawal prevents fallback to wider operator
+access. A saved local approval cannot authorize a transport change.
+
+[Guided Search](chat-session.md#interactive-web-access) uses a dedicated
+attachment and project choice. It exposes a single phrase input and
+uses the reviewed server tool. A server excerpt is not a page read.
+Detach the attachment or revoke only its Auto permission from
+`/permissions`. Neither action deletes a separately stored credential.
+
 ## Acceptance through the normal entry points
 
 - In the Home, add and test stdio and HTTPS fixtures, select and attach one

@@ -221,7 +221,9 @@ termination of remote work.
 At actual agent execution, the runner supplies transient `hostCallOptions` from its local
 receipt-lifetime registration. The prepared dispatch context cannot supply this authority; actual dispatch explicitly
 clears any runtime field when execution supplied no retainer.
-`http_request` and `web_search` forward it as the separate third `fetch` parameter; it never
+The ordinary `http_request` and `web_search` implementations forward
+it as the separate third `fetch` parameter. The controlled chat profiles
+also pass the work owner to their bounded transports. It never
 enters `EgressRequest`, tool arguments, provider request data or a durable event. The hook
 owns raw work and does not authorize a new effect, money operation or fresh I/O after a
 refusal. Standalone hosts may omit it.
@@ -332,6 +334,11 @@ interface ToolDispatchContext {
   readonly limits?: ToolResultLimits;      // the result-bounding ceilings; absent ⇒ DEFAULT_TOOL_RESULT_LIMITS
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void; // synchronous admission immediately before dispatch
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview; // trusted local inspection only
+  readonly networkReceipt?: () => {
+    readonly summary: string;
+    readonly failed: boolean;
+    readonly sent?: boolean;
+  };
   readonly signal?: AbortSignalLike;
 }
 ```
@@ -484,6 +491,34 @@ Built-in effective-argument bounds are canonical in
 [built-in tools](built-in-tools.md#tool-input-bounds). Validation precedes policy targets, confirmation,
 effect preparation and host dispatch. Registry IDs and field-only refusal lists use shared UTF-16
 code-unit ordering, independent of ambient locale.
+
+### Interactive Web projections
+
+[ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+requires a recognized definition and a current recipient plan. Build
+the runtime offer independently from the saved grants. Recheck the same
+request through approval, effect preparation, credential resolution
+and native admission. The host owns the complete private review.
+A public tool preview or a remembered approval cannot stand in for it.
+
+The [chat projections](built-in-tools.md#interactive-web-tools) use
+bounded evidence and untrusted-data marking. They bypass the generic
+full-result spill. Keep arguments, response bodies and source text
+out of structural events. Recheck recipients on the next model handoff
+even when no tools remain on offer. When the model destination
+changes, a remote error still counts as a completed request for the
+warning against repetition. A local denial cannot supply that fact.
+
+For the in-process live view, the registry knows when a reviewed
+request was cancelled before dispatch. After entering the tool, only
+a trusted host can confirm that no request was sent. The receipt
+returned by `networkReceipt` may include `sent`. Only an explicit
+`false` confirms non-dispatch after entry. The completion variant of
+`ToolLiveEvent` can then carry `networkNotSent: true`. A confirmed
+unsent cancellation appears as an unsuccessful call. A denial remains
+a denial. An admitted request with an uncertain effect stays unknown.
+This display status leaves the journal and streamed event schema unchanged.
+Resuming a chat does not reconstruct these live labels.
 
 ## Result bounding and spill-to-file
 
@@ -824,7 +859,10 @@ type ToolLiveEvent =
   | { readonly phase: 'preview'; readonly callId: string; readonly toolId: string;
       readonly preview: ToolPreview }
   | { readonly phase: 'completed'; readonly callId: string; readonly toolId: string;
-      readonly outcome: 'success' | 'failure' | 'denied' | 'unknown'; readonly summary?: string };
+      readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly networkNotSent?: true;
+      readonly summary?: string;
+      readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'] };
 type ToolLiveObserver = (event: ToolLiveEvent) => void;
 ```
 
@@ -853,8 +891,10 @@ clips the diff.
 The synchronous `onToolLiveEvent` observer receives `started` and `completed`
 for every registry dispatch attempt, including validation failure, denial,
 read-only calls and auto/always writes. `preview` is optional declared display
-state; completion has only its outcome and optional bounded summary, not raw
-arguments or result bodies. Session call ids are engine-owned; a registry may
+state. Completion carries the outcome and may include a bounded summary,
+the [confirmed absence of a network send](#interactive-web-projections)
+or an undo limitation. Omit raw arguments and result bodies.
+The engine owns session call IDs. A registry may
 issue private ids for other in-process callers. Provider/model ids never become
 this authority. Consumers correlate by these ids, not tool names or durable
 event order: the current turn emits sanitized durable tool-call/result events

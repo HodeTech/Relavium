@@ -581,7 +581,7 @@ dispatch admission boundary. Give operators an explicit refresh or
 reattach path for stale selections.
 
 Until a profile qualifies under [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), network attachments to the built-in chat agent stay inactive in
-every mode. Management can show a gated preview, and cannot commit a network attachment for the built-in chat agent. After the gate closes, a
+every mode. Management can show a gated preview, and cannot commit a network attachment for the built-in chat agent. On a qualified profile, a
 separate interactive TTY decision supplies unattended permission. In
 interactive `auto` without that decision, omit the tools from new requests.
 If a stale invocation still names the tool, return a fixed unavailable
@@ -589,6 +589,15 @@ outcome before dispatch. In Ask and Accept Edits require once-only review of eve
 new built-in network call, with no reusable grant. Plan and
 one-shot policy retain their existing limits. The global Auto risk
 acceptance and reviewer supply no server-specific authority.
+
+The [controlled implementation](../../roadmap/phases/mvp-7/results.md)
+exercises network discovery through the installed SDK. Compare the
+live tool identity, schema and selected set at connection and admission.
+Keep discovery separate from authorization to call a tool. A guided
+search exposes one query and sends that phrase as both query and
+objective with a requested count of five. Preserve the namespaced
+identity for [tool selection](../cli/mcp-management.md#network-attachments-in-chat)
+and journal the real call. A changed tool list cannot grant new rights.
 
 Record each local stdio attachment decision with an independent marker
 bound to its subject, revision, state and exact approval payload. The host

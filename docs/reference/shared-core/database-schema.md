@@ -2131,6 +2131,28 @@ platforms. Refuse authority on an unqualified storage profile. Follow the
 [existing SQLite custody durability controls](provider-and-model-resolution.md#approval-and-credential-lifecycle).
 The store is separate from history and portable configuration.
 
+### Web authority and account tests
+
+[ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md),
+[ADR-0218](../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md)
+and [ADR-0219](../../decisions/0219-read-static-pages-as-bounded-live-evidence.md) use the same revisioned
+journal and independent markers. Store the selected project route and
+recipient binding, the search account generation, per-host generations
+and project origins under distinct subjects. Bind unattended network
+tools to the approved attachment and current model recipients. A missing
+marker or a stale version cannot authorize a send.
+
+A confirmed account test receives its own attempt identity. Prepare
+before admission, settle only that attempt and retain unresolved work
+on restart. Keep request text, responses, key material and model identity
+out of the record. Never replay after interruption. The keychain holds
+the [credential](../desktop/keychain-and-secrets.md#entry-naming).
+Changing a key compares the reviewed affected set under the operator
+claim. A count alone cannot authorize a replacement. The separate
+[effect journal](effect-journal.md#3-what-is-journaled) covers calls in chat.
+
+### Logical records
+
 | Logical table | Key and field responsibilities |
 |---|---|
 | Store identity | Singleton schema version and local physical store identity. Recompute against the verified real owner directory and database identity before use. A copied/restored file or mismatched scope cannot authorize dispatch or keychain cleanup. |

@@ -546,6 +546,17 @@ anthropic · claude-haiku-5-5 · ask mode   ~/acme-web
 
 A **session title** is derived from the first user message (~40 chars, truncated by code point so an emoji never splits) so the *Sessions* list is readable; an LLM-summarised title is a later phase.
 
+## Web access on Home
+
+Open `/permissions` to review the global HTTP domain list and current
+invocation. Pasting a URL for host extraction performs no request.
+Save eligible names locally. Relaunch for additions to become available.
+A [qualified interactive profile](chat-session.md#interactive-web-access)
+adds project Search, **Read pages** and network tool choices. Both Home
+and its chat use the same private operator records. A choice in another
+project gives this project no Web access. On an ordinary launch the
+[unqualified profiles](../../roadmap/phases/mvp-7/results.md) stay closed.
+
 ## The mode machine (Home ↔ chat in one ink tree)
 
 The Home and the chat render as **one ink tree with conditional rendering** — a single `useInput` owner — never two mounted apps, so the raw-mode owner never conflicts. The session state machine lives in a plain external store (`home-controller.ts`, unit-tested without ink); the ink component is a thin view that subscribes to it and forwards every key.

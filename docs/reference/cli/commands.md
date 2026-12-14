@@ -2346,6 +2346,15 @@ a human diagnostic. Existing process signal, infrastructure, run and session
 exit families still apply. Records omit keys, environment values and raw
 provider errors.
 
+## Web access in interactive chat
+
+[Web access](chat-session.md#interactive-web-access) belongs to
+`/permissions` in Home and chat. The [profile gates](../../roadmap/phases/mvp-7/results.md)
+apply before setup, tool advertisement and dispatch. There is no new
+shell option for an unattended search, account test or page read.
+A one-shot Auto invocation cannot use the new chat grants. The MCP
+commands below retain their own registration and testing rules.
+
 ## MVP-9 MCP commands
 
 The commands use the same host operations as [Home and chat management](mcp-management.md).

@@ -690,6 +690,7 @@ Keep the same meaning in `/mode`, the compact state description and the `/permis
 | A write to an **instruction path** ([below](#the-instruction-path-write-floor)) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | A delivered saved-result `fs_write` | refuse | card | card | **card (changed)** | card |
 | Authored `http_request` after [qualification](chat-session.md#authored-http-review) | refuse | card, Once only | card, Once only | refuse | refuse |
+| [Built-in page GET](#interactive-network-actions) on a qualified interactive profile | refuse | card, Once only | card, Once only | runs within selected project origins and the domain list | same |
 | `web_search` while unqualified | refuse | refuse | refuse | refuse | refuse |
 | [Keyed project search](../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md) on a qualified interactive profile | refuse | card, Once only | card, Once only | runs within the project selection and account limits | same |
 | `mcp_call` with independent authority | refuse | card | card | runs (D90) | runs (D90) |
@@ -1194,12 +1195,36 @@ leave with Remember, OD-U9-38), and `escalation`, `auto_no_confinement` and `aut
 `accept-edits` and `saved_result` for `ask` and `accept-edits`. The rank is the order of the checks in the policy's reason function, where `instruction_file` already
 ranks above `protected_path` for a command; the stops join after both, and `reviewer_abstained` ranks above the stops.
 
+### Interactive network actions
+
+The [interactive Web controls](chat-session.md#interactive-web-access)
+apply only to a qualified profile and compatible model recipients.
+The current Auto risk text is version 4. Older versions give no
+unattended permission. Auto applies to ordinary queued messages too.
+In Auto the parent omits these tools while delivering a worker result.
+Ask and Accept Edits retain per-request review. No reviewer response
+or saved command approval substitutes for a missing permission.
+
+| Action after setup | Ask and Accept Edits | Auto | Plan |
+|---|---|---|---|
+| Authored HTTP, including GET | Review once per request | Unavailable | Unavailable |
+| Built-in page GET | Review once per request | Only within selected origins | Unavailable |
+| Personal search key | Review once per request | Only on the selected account | Unavailable |
+| Built-in network MCP, including guided search | Review once per request | Only the separately approved Auto tools | Unavailable |
+
+In every eligible mode, one turn permits up to three searches through
+the selected route and five built-in page requests. Sent failures count.
+A provider can charge for a request even if the reply never arrives. A model budget does not cover
+those charges. Turning access off stops future admission. Inspect an
+uncertain outcome before repeating the action. The next ordinary turn
+receives its own budget. A new turn cannot restore a withdrawn choice.
+
 ### The acceptance
 
 | Rule | Value |
 |------|-------|
 | The record | `[preferences].auto_risks_accepted`, an integer: the version of the text below that the operator accepted. Global config only, like every `[preferences]` key; a project or workspace file that names it fails the strict parse ([config-spec.md](../contracts/config-spec.md)), by the operator-only diagnostic that `load.ts` already has for other keys. Written only by a closed setter through the global config writer, with its rewrite disclosure. No flag, environment variable, repository file, tool or model writes or implies it (the one-shot `--accept-auto-risks` flag acknowledges the text for one run and writes nothing). **Residual:** a `--config` file the operator points at, even one inside the workspace, is read as the operator's global configuration and can carry the key, as it can already carry `default_mode` |
-| The version | `AUTO_RISKS_VERSION = 3`, a shared constant. Tests pin the hash of the text below, the hash of [the hard-stop tables](#the-hard-stops), **and** the closed list of what runs without a card (the governed tool ids and actions of [the `auto` column](#the-auto-column-after-unit-9)), beside the version. A change that **widens** what `auto` does without asking (a stop removed or narrowed, a tool or action added to the list that runs without a card, a text change that promises less) needs a new version, so everyone is asked again. A change that only **narrows** (a stop added or widened) updates the pins under the same version, recorded with the change |
+| The version | `AUTO_RISKS_VERSION = 4`, a shared constant. Tests pin the hash of the text below, the hash of [the hard-stop tables](#the-hard-stops), **and** the closed list of what runs without a card (the governed tool ids and actions of [the `auto` column](#the-auto-column-after-unit-9)), beside the version. A change that **widens** what `auto` does without asking (a stop removed or narrowed, a tool or action added to the list that runs without a card, a text change that promises less) needs a new version, so everyone is asked again. A change that only **narrows** (a stop added or widened) updates the pins under the same version, recorded with the change |
 | Accepted | the stored value is **at least** the current version (two installed builds then never overwrite each other's record). Absent, malformed or lower: not accepted |
 | In a chat: `Enter` on `auto`, a typed `/mode auto` | the `/mode` list shows `Enter review risks` on the `auto` row until it is accepted (`Enter use in this chat` after). `Enter` opens `Risks` as a **child step** of the popup (the host's `openChild`, so the one-step `/mode` list keeps no rail): three frames, the same pattern as the undo plan. (1) `Risks`, the text below as a scrolling report, legend `↑/↓ scroll · PgUp/PgDn page · Enter continue · Esc back`; `Enter` before the end shows `Read the whole text first.`. (2) A short confirmation line that fits the page: `Accept auto's risks (version 4) and use auto in this chat?` and, when the config file exists, `Saving rewrites ~/.relavium/config.toml: its comments and ordering are not kept.`, legend `[Ctrl+Y] accept and use auto · Esc back`; the chord is armed by the host after the line is shown, and its 10 s window starts there, not on the long page. (3) The notification below. `Ctrl+Y` writes the record, then applies `auto` to this chat. With the current version accepted frames 1 and 2 are skipped and `auto` applies at once. `Esc` at (2) returns to (1); `Esc` at (1) returns to the list |
 | The startup default: `[s]` on `auto` in a chat, `Enter` on `auto` on the Home (the Home has no `[s]`: its `Enter` is the way to the write) | `Risks` (frame 1 above, legend `Enter continue`), then **one** confirmation card in place of frame 2 and of the existing startup confirmation: `Accept auto's risks (version 4) and save auto as your startup default?`, the file and rewrite lines the confirmation already carries, and one `Ctrl+Y`; it does not repeat the risk sentence, and `Risks` carries no chord. `Done` reads `Accepted auto's risks (version 4) and saved auto as your startup default. Withdraw in /settings.` `Esc` at the card returns to `Risks` and writes nothing, the acceptance included; the chat's own mode does not change. With the current version accepted `Risks` is skipped. The `Risks` step runs in the popup host and the card in the native framed flow; the same chord guard (settle, quiet gap, lockout, 10 s window) applies to the card |

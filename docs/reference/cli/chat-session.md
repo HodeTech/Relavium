@@ -1061,6 +1061,54 @@ during [qualification](../../roadmap/phases/mvp-7/qualification.md).
   A removal takes effect even if a replacement session fails. Other
   processes see it at refresh or rebuild. An admitted request can finish.
 
+### Interactive Web access
+
+**Controlled integration on development.** See the
+[qualification record](../../roadmap/phases/mvp-7/results.md) for
+availability. Normal startup supplies no new live network profile.
+In a supported interactive session, use **Web access** in
+`/permissions` to inspect the current project. Saving a key or a
+domain alone never starts a search or retrieves a page.
+
+- **Search** selects a single route. The guided attachment uses one
+  namespaced server tool. The personal key route uses `web_search`.
+  A search sends the phrase, which may contain project details. A
+  result is evidence from the search service. It grants no permission
+  to open a result. A limit or error never switches accounts or services.
+- **Read pages** selects a site and port within the global domain list.
+  The built-in agent can request a public HTTPS page without an account,
+  including when Search is off. A page address can reveal a path and
+  query values. The request drops its fragment and follows no redirects.
+  A site added to the global list needs a new invocation. Removing
+  it retires existing choices across projects. Adding the name back
+  requires a new project decision.
+- **Network MCP** uses the [separate tool selection](mcp-management.md#network-attachments-in-chat).
+  Selecting a search service conveys no general server authority.
+  Review [mode behavior](command-permissions.md#interactive-network-actions)
+  before choosing Auto.
+
+If a configured tool cannot send, check your connection and
+`/permissions`. The chat stays open. Review any uncertain outcome
+before repeating the request.
+
+Open `/details` on a completed call. **Sources for this turn** distinguishes
+a hit or server excerpt, an attempted page, a read and a truncated
+excerpt. A number such as `#2` identifies the suffix of the live source
+identifier. Inspect the complete address and passage before relying on
+the answer. **Same destination** relates exact structured destinations
+only. It makes no claim about agreement, redirects or the contents of a
+link in server prose.
+
+The live source list retains up to 32 observations and 128 KiB of
+serialized entries, separately from the call detail budget.
+Eviction retires a call's evidence together. When the 64 most recent
+call details roll over, the chat row can still show whether a keyed
+search was sent, how it ended and whether a page was an excerpt.
+Those fields contain no query, address or result text. Closing the session
+clears the list. Restoring a conversation does not fetch the pages again or
+rebuild these details. An answer or a user's message may still quote text
+or an address in saved history.
+
 ### Authored HTTP review
 
 **Development status, 2026-12-13.** The [G30 implementation](../../roadmap/phases/mvp-7/implementation-log.md)
@@ -1105,7 +1153,16 @@ A completed write can persist even when the model could not answer.
 
 ## Tool availability
 
-A chat session uses the **same** built-in `ToolRegistry` as a workflow agent ([built-in-tools.md](../shared-core/built-in-tools.md)): the same tools, the same filesystem **scope tiers**, and the same mandatory guardrails (`run_command` runs only a command the `allowedCommands` allowlist admits where no one can answer — empty/absent ⇒ disabled there — and in an interactive chat a command outside it is a card the person answers (or, in `plan`, a refusal), [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md); `git_commit` behind approval). Per [ADR-0029](../../decisions/0029-tool-policy-hardening.md), a session may only **narrow** the agent's `tools:`, never escalate; a `secret`-typed value is never interpolated into a prompt or tool text; and `http_request` / MCP egress is subject to the same SSRF policy as a workflow. The tool surface, FS tier, and command allowlist for chat all resolve from the `[chat]` block of [config-spec.md](../contracts/config-spec.md), which points back to those canonical homes.
+A chat session uses the **same** built-in `ToolRegistry` as a workflow agent ([built-in-tools.md](../shared-core/built-in-tools.md)): the same tools, the same filesystem **scope tiers**, and the same mandatory guardrails (`run_command` runs only a command the `allowedCommands` allowlist admits where no one can answer — empty/absent ⇒ disabled there — and in an interactive chat a command outside it is a card the person answers (or, in `plan`, a refusal), [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md); `git_commit` behind approval). Under [ADR-0029](../../decisions/0029-tool-policy-hardening.md), session policy can only narrow the runtime grants. A `secret`-typed value never enters a prompt or tool text. The same SSRF policy applies to `http_request` and MCP in chat and workflows.
+
+The `[chat]` block of [config-spec.md](../contracts/config-spec.md)
+sets the base tool surface, filesystem tier and command allowlist.
+Under [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md),
+a qualified host can add approved Web tools to the recognized built-in
+agent at runtime using private project decisions. Resume also requires
+saved provenance. An authored agent must declare `web_search` and can
+use only the selected keyed route for that tool. Saved grants, YAML
+and export stay unchanged.
 
 ## `--json` session-event stream
 

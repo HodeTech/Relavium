@@ -438,7 +438,7 @@ changes no permission; and know that the question and the answer are kept with t
 | `list_directory` | List directory contents, optional recursive + glob filter. | `{ entries: [{ name, type, sizeBytes, lastModified }] }`; `type` is `file`, `directory` or `symlink` (a link is reported from its own directory entry; its target is never resolved or followed; any other kind of entry, a FIFO, a socket or a device, is reported as `file`, because the type has no fourth value) | Respects FS scope. |
 | `run_command` | Spawn an OS process with **`shell: false`** (no shell interpretation) and return its byte-bounded captured output. | `{ exitCode, stdout, stderr, durationMs }` | **Exact-match allowlist required** in a workflow — see below; a headless chat surface refuses every governed call, and in an interactive chat a command outside it needs a person's approval ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1). |
 | `http_request` | Outbound **HTTPS** (GET/POST/PUT/DELETE), custom headers, JSON body, streaming response. | response body / stream | **HTTPS-only**, exact-FQDN `allowedDomains` allowlist (empty/absent ⇒ disabled), private/loopback/link-local/metadata ranges blocked (SSRF) — see below. |
-| `web_search` | Web search via a trusted, configuration-pinned endpoint. Chat activation is pending [MVP-7](../../roadmap/phases/mvp-7/web-execution.md#search-dispatch). | `{ results: [{ title, url, snippet }] }` | Host-side key resolution only. [Account-free search](../../roadmap/phases/mvp-7/network-mcp.md#search-without-an-account) is planned as a separate MCP tool. |
+| `web_search` | Web search via a trusted, configuration-pinned endpoint. [Interactive profiles](#interactive-web-tools) require qualification. | `{ results: [{ title, url, snippet }] }` | Host-side key resolution only. [Account-free search](../../roadmap/phases/mvp-7/network-mcp.md#search-without-an-account) uses a separate MCP tool in controlled chat. |
 | `git_status` | Run `git status` / `git log` / `git diff` in the workspace (read-only). | the raw `git` process result | The model picks only the subcommand; any extra flags are **author-pinned via config**, not model-supplied (a model-controlled `--no-index`/`-p --all` would read arbitrary files / dump history). |
 | `git_commit` | Create a commit with a message, optionally restricted to given pathspecs (does **not** `git add`/stage). | commit result | **Requires `gateApproved`** at the registry boundary. Both production agent-context producers currently supply `false`, including workflows; chat confirmation cannot provide it. Review changes and commit manually. Pathspecs are `--`-separated so they cannot become Git options. |
 | `read_clipboard` | Read current clipboard text. | `string` | Powers "process what I just copied" triggers. |
@@ -481,12 +481,34 @@ changes no permission; and know that the question and the answer are kept with t
 
 > **Command timeout and failed start.** Interactive chat and one-shot runs return the bounded output and an explanation to the model. The timeout line reads `[host: the command did not finish within <N> s and was stopped]`. A failed start reads `[host: the command could not be started]`. The host does not retry, and records an ambiguous dispatch when it cannot prove the effects. The third consecutive timeout counts against the correction budget. Chat and print use `[preferences].command_timeout_seconds` from the [operator configuration](../contracts/config-spec.md). A workflow node keeps its own retry policy. See the [command recovery rules](../cli/command-permissions.md#what-no-longer-ends-a-turn).
 >
-> **Return shapes.** The *Returns* column is the **logical** shape. Until a provider-specific normalizer lands, `http_request` / `web_search` / `mcp_call` / `git_status` dispatch the **raw host response** (`EgressResponse` / the MCP tool result / the `git` `ProcessResult`); a downstream `transform` node shapes it. The file tools (`read_file` / `write_file` / `list_directory`) and `run_command` already return the documented shape.
+> **Return shapes.** The *Returns* column is the **logical** shape. Outside the interactive projections below, `http_request` / `web_search` / `mcp_call` / `git_status` dispatch the **raw host response** (`EgressResponse` / the MCP tool result / the `git` `ProcessResult`); a downstream `transform` node shapes it. The file tools (`read_file` / `write_file` / `list_directory`) and `run_command` already return the documented shape.
 
 For prepared `write_file`, `bytesWritten` is the UTF-8 byte size of the supplied
 `content` payload. With append, it counts only the appended fragment and excludes
 the retained prefix. For `edit_file`, it is the UTF-8 byte size of the complete
 published file. Neither value counts filesystem write syscalls.
+
+## Interactive Web tools
+
+[Chat](../cli/chat-session.md#interactive-web-access) specializes the
+original definitions only on an eligible, reviewed interactive profile.
+Production activation remains [gated](../../roadmap/phases/mvp-7/results.md).
+The workflow schemas and config-only fields do not change.
+
+- **Personal key** uses `web_search` for one reviewed POST to the fixed
+  Exa API. The model supplies a phrase and optional result limit of 1
+  to 10, default 5. The host fixes automatic search and highlights,
+  resolves the key and [journals the attempt](effect-journal.md#3-what-is-journaled).
+  Keep empty results distinct from a response with no usable hits.
+- **Account-free** uses the [selected MCP tool](mcp-integration.md#mvp-9-credential-discovery-and-authority-contract).
+  Keep the server's excerpt distinct from a page read. Neither route
+  can trigger another service or open a link on its own.
+- **Built-in page read** accepts only a URL for a credential-free HTTPS
+  GET. Check the selected project origin and the global ceiling. Strip
+  the fragment. No body, supplied headers, redirects or active content.
+  Bound the body to 1 MiB. Return at most 16 KiB of structured page
+  evidence and 400 lines. Mark excerpts. The authored HTTP grant keeps
+  its separate [once-only review](../cli/chat-session.md#authored-http-review).
 
 ## Tool input/output mapping
 

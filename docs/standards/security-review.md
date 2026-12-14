@@ -1255,6 +1255,8 @@ HTTP from Auto. For new Web and built-in network MCP actions require
 current interactive scope. In Auto also require current risk acceptance. Check the
 actual recipient set, stale offers, refusal without prompting and absence
 of reusable approvals. A reviewer cannot supply network permission.
+Consult the [MVP-7 profile register](../roadmap/phases/mvp-7/results.md#activation-and-handover)
+for the controlled review boundary and outstanding qualification.
 
 **MVP-9 network activation gate.**
 [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)

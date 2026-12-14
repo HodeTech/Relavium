@@ -125,7 +125,12 @@ Three rules make this precise:
 
 1. **It is a predicate over the resolved call, not a policy class.** `governedAction` is a *security*
    classification and is deliberately wider — a read-only egress and a clipboard read are governed but mutate
-   nothing. Journaling those would put two durable writes on every web search and halt a run on a crashed GET.
+   nothing. Ordinary GETs, including workflow searches, remain outside this journal.
+   A [keyed chat search](../cli/chat-session.md#interactive-web-access) can spend account
+   credits and uses tier 3 even if the response is empty. A guided search is a
+   discovered MCP call and keeps its tier 3 treatment. Session rows retain no
+   replayable result. An explicit [account test](database-schema.md#mcp-authority-store--mvp-9)
+   belongs to the management journal and has no session turn.
 2. **The tool declares its effect tier.** `http_request` is journaled for a non-GET method, not for a GET.
    Every built-in `write_file` call is tier 3: new-file creation, overwrite, append, empty content and
    byte-identical replacement all require a durable row. `edit_file` is also always tier 3. Final byte

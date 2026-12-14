@@ -216,6 +216,23 @@ scrollback and screen-reader support apply; plain output (no TTY or `CI=true`), 
 7. A test that a reviewer pass draws `· reviewed` as text in the inline renderer with colour off, and that no state of the reviewer exists only as a colour or a glyph.
 8. A test that draws the two reviewer notices, the `/permissions` reviewer section, the `/mode` risk rows and the `/doctor` reviewer row with colour off in the inline renderer, and finds the risk in words (`can be wrong`, `Risk:`) in each, with no state carried by colour alone (the plain and `--json` drivers have no reviewer and show none of it).
 
+## Web review and live outcomes
+
+In the [controlled interactive profile](chat-session.md#interactive-web-access),
+the full review keeps the destination in view. Follow the first unread
+range and inspect wrapped spaces before allowing a request. A premature
+approval key cannot confirm the next screen. See
+[authored HTTP review](chat-session.md#authored-http-review) for the
+key guard. A masked paste is never an instruction to send the test.
+
+Both renderers describe whether a personal-key search was sent and
+distinguish empty results from unusable ones. Guided search shows
+unverified server text or `No usable response`. The paid route warns
+of possible credits even in a collapsed group. Inspect a call with `/details`. Live evidence expires and a
+restored conversation cannot open the old source. The
+[local checks](../../roadmap/phases/mvp-7/results.md) leave real
+assistive technology and participant trials open.
+
 ## See also
 
 - [home.md](home.md) · [chat-session.md](chat-session.md) — the two interactive surfaces.
