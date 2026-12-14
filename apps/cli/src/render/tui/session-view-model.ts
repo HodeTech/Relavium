@@ -38,6 +38,7 @@ export interface ToolCallView {
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
   /** In-memory outcome facts outlive the 64 detailed previews. No addresses, source IDs or result text. */
   readonly pageExcerpt?: true;
+  readonly networkNotSent?: true;
   readonly keyedSearch?: import('../../web/live-sources.js').KeyedSearchStatus;
 }
 
@@ -987,6 +988,9 @@ export function reduceToolLiveEvent(
     success: event.outcome === 'success',
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
     ...(keyedSearch ? { keyedSearch } : {}),
+    ...(event.networkNotSent && !keyedSearch && event.outcome === 'failure'
+      ? { networkNotSent: true as const }
+      : {}),
   };
   return {
     ...state,

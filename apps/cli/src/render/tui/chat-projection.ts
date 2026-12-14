@@ -1302,6 +1302,7 @@ function toolTarget(
   if (outcome === 'running' && display?.toolId === 'web_search' && display.target !== undefined) {
     return ' → Exa API · May use credits';
   }
+  if (call.networkNotSent) return ' → Request not sent';
   if (call.keyedSearch === 'not-sent') return ' → Search not sent';
   if (call.keyedSearch) {
     if (outcome === 'unknown') return ' → Sent · May use credits';

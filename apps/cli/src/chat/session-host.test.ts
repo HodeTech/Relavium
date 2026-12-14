@@ -3884,6 +3884,15 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
           action === 'approve' || action === 'sent' || uncertain || modelFailure || drift ? 1 : 0,
         );
         if (action === 'prepared' || action === 'abort') expect(discarded).toBe(1);
+        if (action === 'abort' || uncertain) {
+          const { state, toolDisplays } = store.getSnapshot();
+          const row = wrapTranscript(state.transcript, 140, false, toolDisplays)
+            .map((line) => line.text)
+            .join(' ');
+          expect(row.includes('Request not sent')).toBe(!uncertain);
+          expect(/outcome unknown/iu.test(row)).toBe(uncertain);
+          expect([...toolDisplays.values()][0]?.outcome).toBe(uncertain ? 'unknown' : 'failure');
+        }
         if (action === 'sent' || action === 'recipient' || action === 'get-recipient' || uncertain)
           expect(requests).toHaveLength(1);
         expect(store.getSnapshot().review).toBeUndefined();
