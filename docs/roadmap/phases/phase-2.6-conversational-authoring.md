@@ -9,6 +9,7 @@
 > **MVP-11 (2026-11-24)**, the CLI's one surface language (popups, sheets, the palette order, the speaker marker, the Home and the first run), is
 > planned in its own file, [mvp-11.md](mvp-11.md). It builds the CLI-internal tables that 2.6.L's theme and locale catalogue will
 > consume and takes none of 2.6.L's scope.
+> **[MVP-12](mvp-12.md) · 2026-12-14.** D106 adds the bounded CLI display, worker inspection and recovery slices of 2.6.L/N/O alongside the existing MVP workstreams. Full localization, general themes and the wider child-session lifecycle remain open.
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
 > PR #69, 2026-07-08), so this phase is unblocked.
@@ -891,6 +892,8 @@ the security review is the gate.
 
 ### 2.6.L — `/settings`, the theme system, and localization
 
+**Scope update · 2026-12-14.** [MVP-12](mvp-12.md) takes shared CLI roles, two opt-in [colour profiles](mvp-12/palette.md), reduced motion and the [settings inventory](mvp-12/management.md). Reuse that implementation here. Leave the broader theme and localization work in this workstream. The planning decision does not qualify a renderer.
+
 > **D102 (2026-12-02).** The [Unit 10 popup](mvp-5/unit-10-settings.md) owns the single `/settings` entry point under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). This workstream extends that popup for its later preferences.
 
 The personalization arm: a settings surface over an extended config-write contract, a real theme system,
@@ -1551,6 +1554,7 @@ workstream named in its row and follows that workstream's ADR and security gates
 on 2026-11-08, when MVP-2 was re-planned around the Home
 ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md),
 [MVP-2 plan](#mvp-2-plan--home-first-2026-11-08)).
+MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14. The [evidence protocol](mvp-12/verification.md) covers all five.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|
@@ -1584,6 +1588,11 @@ on 2026-11-08, when MVP-2 was re-planned around the Home
 | MVP-A28 | 2.6.E | **A native in-TUI prompt host.** Select, confirm, text and masked fields inside the ink tree, abortable, with [ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §7's overlay keys. It can also run on its own before a standalone host mounts. A secret never enters React state, input history, the transcript, the copy hatches or error text. The first-run setup moves onto it from clack-before-mount; its flow logic is unchanged. |
 | MVP-A29 | 2.6.E | **In-TUI discoverability and remedies.** Every command MVP-2 adds is in the Home palette with a description and an argument hint; a remedy shown inside the TUI names the in-TUI action, while plain, `--json` and shell output keep the subcommand ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §6, §9). |
 | MVP-A30 | 2.6.E | **The way back on exit.** When the process exits after a session with at least one turn, it prints that session's resume line. |
+| MVP-A31 | 2.6.E/L | [Terminal system](mvp-12/visual-system.md) and [chat](mvp-12/transcript.md). Retain unsent work, read status and action keys with or without colour and recover safely from resizing. |
+| MVP-A32 | 2.6.M/N/O | [Activity](mvp-12/delegation.md) and [recovery](mvp-12/recovery.md). Inspect a descendant, prove delivery, correct a pre-effect folder failure and reuse only a reviewed result. |
+| MVP-A33 | 2.6.E/G/J/K | [Discovery](mvp-12/entry-and-discovery.md) and [decisions](mvp-12/reviews-and-questions.md). Run the local sample, read earlier context and complete an eligible parked input. |
+| MVP-A34 | 2.6.I/L/Q | [Access](mvp-12/access.md), [MCP](mvp-12/mcp.md) and [management](mvp-12/management.md). Configure from Settings, inspect access, browse checked tools offline and verify withdrawal. |
+| MVP-A35 | 2.6.G/H | [Human output](mvp-12/scripting.md). Read the outcome and next action on a plain terminal. Preserve machine output and the paused compatibility boundaries. |
 
 **Done:** MVP-A1, MVP-A2, MVP-A3, MVP-A4 and MVP-A7 shipped with MVP-1, accepted 2026-11-06 and on `main` since
 PR #97 (merged 2026-11-07); the acceptance record is [current.md](../current.md#next-work--the-cli-mvp) item 1.

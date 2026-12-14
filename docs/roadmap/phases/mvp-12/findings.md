@@ -1,0 +1,97 @@
+# MVP-12 · Finding register
+
+> Planning inventory · 2026-12-14 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
+
+This register connects a reported observation to a work item and an observable outcome. **Assigned** means covered by a plan. Only a reviewed implementation with an evidence row can mark a finding resolved. Preserve the original source key when attaching a regression, correction of premise or explicit deferral. A single regression can cover multiple sources.
+
+## Input inventory
+
+The 29 input files remain in their existing local locations. The plan contains the actionable conclusions without requiring access to private material. Numbers following U or S identify source documents, while hyphenated codes identify findings.
+
+| Set | Documents and purpose | Use |
+|---|---|---|
+| U · `ui-ux-review-2026-12-14` | README, 01 scope, 02 information architecture, 03 visual design, 04 interaction, 05 language, 06 accessibility, 07 design system, 08 scripting, 09 journeys, 10 priorities, 11 evidence | 12 files. The eight inventories contain 133 distinct codes. U10 is a synthesis. U01 and U11 set reproduction limits for unit 0. |
+| S · `special-UI-UX` | README, 01 method, 02 first use, 03 chat, 04 decisions, 05 discovery, 06 management, 07 language and accessibility, 08 visual critique, 09 continuity, 10 priorities, 11 evidence, 12 remembered consent | 13 files. Tie the 36 numbered recommendations to S02–09 and S12. Treat the writing incident as a separate observation. |
+| F · `chat-typography-review-2026-12-13` | Markdown findings and HTML comparisons | Two views of 18 items. Use the examples as design hypotheses. Verify actual terminal cells. |
+| E · `2026-12-14-delegation-experiment` and W · `2026-12-14-modeldelegation-wiring` | Experiment and source walkthrough | Two reports. Separate a measured outcome, a model's interpretation and the current code path. |
+| Operator notes | Worker launches, failed report, Activity, server tools, access, search continuity and soft colours | Six journeys and a visual preference. The search request includes an explicit stop when two suitable independent backup services cannot be verified. |
+
+## U02–09 by outcome
+
+Each U10 cluster retains its source number. Additional codes omitted from its summary are assigned below. Repeated references are intentional. Inventory totals are IA 14, V 17, U 13, T 30, A 15, DS 10, SH 21 and J 13.
+
+| U10 | Inventory keys | Work and observable result |
+|---|---|---|
+| C01 · urgent | V-01, DS-01, T-01, T-25 | [1b](visual-system.md) and [6.1](reviews-and-questions.md). Test the six reviewed layouts plus every additional system question. Keys stay readable, distinguishable and truthful before and after unlock. |
+| C02 · urgent | U-03, U-08, J-05, J-06, IA-12, T-06, T-29 | [2a](transcript.md) and [5.2](entry-and-discovery.md). A first idle interrupt retains all work. Guard loss even with a paused queue. Check hints against the next real action. |
+| C03 · urgent | J-01, IA-05, U-07 | [6.3](reviews-and-questions.md), [1d](visual-system.md) and [5](entry-and-discovery.md). Answer an eligible parked input in Home. Revisiting launch fields preserves safe edits, never secrets. |
+| C04 · urgent | U-04, U-09 | [6.2](reviews-and-questions.md). Scroll previous messages under the pending decision. Show both stop keys. No input leak from wheel or key repeat. |
+| C05 | V-02, A-11, J-11 | [2d](transcript.md) and [4B](recovery.md). Success may fold. Failure, refusal and uncertainty stay visible with their own explanation. |
+| C06 | V-05, V-06, A-13 | [2b](transcript.md). Read a long draft and a pasted user turn without a solid accent or bold block. |
+| C07 | V-03, A-06, V-11 | [1b](visual-system.md), [palette](palette.md) and [2b](transcript.md). Quotes, targets, code, reasoning and navigation remain legible even when the emulator ignores dim. |
+| C08 | V-04, V-07, DS-08 | [1c](visual-system.md) and [2c](transcript.md). Keep prompt and status edges aligned through 82–87 columns. Bound wide decisions and wide inspections independently. |
+| C09 | U-01, U-02, U-11, A-03, A-12 | [1d](visual-system.md). Correct a middle grapheme, unsupported space and pasted line break safely. Verify caret, masking, error repair and Option input. |
+| C10 | U-05, U-06, U-12 | [6.1](reviews-and-questions.md). Explain the wait, review the actual scope and guard the second step of a chat grant. |
+| C11 | IA-01, IA-02, IA-03, IA-06, IA-08, IA-09, IA-10, IA-14, J-04, U-13, T-09, T-13 | [5.2–3](entry-and-discovery.md). Find a run from Help, fill an example, distinguish list actions from static facts and discover authoring and reviewed export from empty and populated states. |
+| C12 | IA-04, IA-07, IA-08, IA-09, T-08 | [5.3](entry-and-discovery.md), [7.1](access.md) and [10.2](management.md). Exercise `!`, `@`, settings and lists on both hosts. State where an action is available. |
+| C13 | IA-11, J-02, J-08, J-12, T-03, T-04, T-05, T-14, T-20 | [5.1](entry-and-discovery.md), [2e](transcript.md) and [10.3](management.md). Distinguish a found key, usable connection, lasting skip, model change and an urgent item. |
+| C14 | J-03, J-07, T-02, T-19, T-20, T-28, SH-09, SH-17 | [5](entry-and-discovery.md), [9.2](scripting.md) and [10.3](management.md). Follow each remedy from its actual host. Include parked work in another directory and a budget error. |
+| C15 | T-01, T-07, T-15, T-16, T-17, T-18, T-21, T-22, T-23, T-24, T-25, T-26 | [10.1](management.md), [5.3](entry-and-discovery.md) and [6.1](reviews-and-questions.md). Match runtime, help and reference for cancel, clear, context, undo, connections and consent. Preserve valid command spellings. |
+| C16 | SH-01, SH-02, SH-03, SH-04, SH-05, SH-06, SH-07, SH-08, SH-09, SH-10, SH-11, SH-12, SH-13, SH-14, SH-15, SH-16, SH-17, SH-18, SH-19, SH-20, SH-21, T-10, T-11, T-12, T-28 | [9.1–3](scripting.md). Compare run endings, pauses, logs, status, tables, price and absence, help, quiet, stderr, network disclosure, revocation and prompts. Preserve the named Wave 3 dependencies for parser and stream changes. |
+| C17 | V-07, V-08, V-09, V-10, V-12, V-13, V-14, V-15, V-16, V-17, A-07, U-10 | [1b–e](visual-system.md), [2c](transcript.md) and [5.2](entry-and-discovery.md). Check strong roles, boundaries, attention, notices, atomic hints, distinct selection and restrained identity at the minimum and on large screens. |
+| C18 | A-01, A-02, A-04, A-05, A-08, A-09, A-10, A-14, A-15, J-09, J-10 | [1](visual-system.md), [2](transcript.md) and [5](entry-and-discovery.md). Run inline without timer redraw, identify arriving questions, preserve headings, use ASCII, recover on resize, find the reader route and verify copy claims. |
+| C19 | DS-02, DS-03, DS-04, DS-05, DS-06, DS-07, DS-09, DS-10 | [1](visual-system.md), [10](management.md) and [11](verification.md). Share formatting, geometry, motion and colour decisions in the CLI. Ratchet down direct styling and snapshot drift. |
+| C20 | IA-13, DS-10, J-13, V-15, SH-21, T-27, T-30 | [0 and 11](verification.md). Reconcile registered routes, deliberate exceptions, setup states, measured frames, copy density and vocabulary with their actual owners. |
+
+## S10 recommendation ledger
+
+Numbers within a row retain the original priority and ordinal. These priorities coexist with U10's four urgent risks. Deliver urgent user protection before visual polish.
+
+| Source | Assignment and resolution test |
+|---|---|
+| P0-1 | [2e](transcript.md) describes what was submitted to the terminal and which portion. A terminal write cannot prove clipboard success. |
+| P0-2, P0-3, P0-4 | [1a–c](visual-system.md) bounds inline rendering, agrees on mouse and screen eligibility with unknown terminals and tests the actual painted bytes under conflicting flags. |
+| P0-5, P0-6 | [5.1](entry-and-discovery.md) runs a real local sample and handles an unreadable first store or thrown setup without a dead screen. |
+| P1-1, P1-2 | [5.2](entry-and-discovery.md) and [1c](visual-system.md) align the landing hint and expose Tab and the valid exit action. |
+| P1-3, P1-4, P1-5 | [2b–d](transcript.md) uses notice text in monochrome, inspectable success groups and growing live text. Ordinary typing never opens the group. |
+| P1-6 | [1c](visual-system.md) allows 132 cells only for evidence inspection. Check 120×40 and 200×50. |
+| P1-7, P1-8 | [5.3](entry-and-discovery.md) groups Help, names arguments and guards destructive selection including clear. |
+| P1-9, P1-13 | [6.4–5](reviews-and-questions.md) names the true Enter action and lets the user locate consent, scope and withdrawal. |
+| P1-10, P1-11 | [8](mcp.md) and [10](management.md) align vocabulary, identify the actual failure and provide an applicable recovery path. Refresh remains deliberate. |
+| P1-12 | [5.1](entry-and-discovery.md) surfaces the inline reader route during setup and in Help. |
+| P2-1, P2-2 | [2c](transcript.md) prioritizes the status facts. [1c](visual-system.md) chooses 84 cells for prose to align with the 100-column grid and 96 for structured content. |
+| P2-3, P2-4, P2-5 | [5](entry-and-discovery.md) uses real counts, one deliberate move into chat, and shared owners for resume and export with distinct entry points. |
+| P2-6, P2-7 | [10](management.md) maps ten existing section IDs, including catalog. Keep copy extractable and cell-aware. Translation remains in 2.6.L. |
+| P2-8, P2-9 | [1](visual-system.md) and [2](transcript.md) cover motion, readable notice lifetime, terminal recovery, X10 and paste. |
+| P2-10 | [6.5](reviews-and-questions.md) explains count, storage, layer and unreadable evidence, including global guidance. |
+| P3-1, P3-2, P3-3 | [1b](visual-system.md) and [2b–d](transcript.md) reserve dim for decoration, time real calls and expose link destinations in context. No extra links command. |
+| P3-4, P3-5 | [6](reviews-and-questions.md) and [7](access.md) use one Back and one permissions legend. Preserve duration when width is tight. |
+| P3-6, P3-7 | [1b](visual-system.md) and [5.2](entry-and-discovery.md) keep a quiet CLI accent and plain wordmark. Brand work on other products stays with those surfaces. |
+
+## Typography and the two delegation reports
+
+| Input | Implementation decision |
+|---|---|
+| F1, F2, F3, F4, F5, F6 | [2b](transcript.md) and [1b](visual-system.md). Normal draft, first-row emphasis, readable text, heading levels, named outcomes and no conflicting intensity resets. |
+| F7, F8, F9 | [1c](visual-system.md) and [2c](transcript.md). One lower edge, fit each key with its action, separate prose and data widths. |
+| F10, F11, F12, F13, F14 | [2b](transcript.md). Quote, unhighlighted code and reasoning bodies stay readable. Preserve the existing raw Markdown policy when colour is off. |
+| F15, F16, F17, F18 | [2](transcript.md), [1e](visual-system.md) and [palette](palette.md). Distinguish running from waiting, order status facts, document terminal controls and preview the soft profiles. |
+| E 0–3.3, 3.5–7 | [3A–D](delegation.md). Reproduce depth and verify claims at source. Record delivery fidelity, correctness, abstention, latency and cost separately. No blanket extra verification call. |
+| E 3.4, 8 | [3D and 3F](delegation.md). Make root versus recursive scope explicit and correct the package inventory against the build. |
+| W 0–4, 6, 8.1–2, 8.4–7 | [3C and 3F](delegation.md). Reconcile system guidance, prose examples, catalog and actual grants. Explain missing tools, role text, project context and remaining depth. Keep persistent definition creation out. |
+| W 5, 9–11 | [3A–C](delegation.md) and [4C–D](recovery.md). Distinguish startup, status, steering, questions, delivery and actual request inclusion. Test with captured synthetic requests. |
+| W 7, 8.3 | [3E](delegation.md). Offer only explicitly shared workflow identities, preserve the distinct reviewed author, named run and inline execution contracts. |
+
+## Operator decisions and residual work
+
+| Observation | Demonstration and boundary |
+|---|---|
+| Repeated worker starts | [3A](delegation.md). Nine launches leave one summary in interactive history. Navigation reveals the underlying events. Ordinary failures remain visible. |
+| Report in an ignored folder | [4A–D](recovery.md). Reproduce sibling paths with or without a parent, explain the stop, inspect delivery and continue once with reviewed material. The original cause and payload remain unproven. |
+| Nested Activity | [3B](delegation.md). Navigate a grandchild by keyboard, check the actual assignment, model and effort, then reopen after restart. State when details were never saved. |
+| MCP tools after registration | [8](mcp.md). Show admitted identities, their freshness and distinct permissions. Reopening does not launch or contact a server. |
+| Permissions, Web and Settings | [7](access.md). Configure from Settings, inspect effective grants and withdraw from Permissions. Keep direct routes, shared reviews and the return position. |
+| Automatic search continuity | [Study](../../../analysis/account-free-search-2026-12-14.md) and [7B](search-continuity.md). Keep one recipient. Leave the three-recipient test suite and any activation blocked until qualification and a superseding decision. |
+| Pastel colours | [Profiles](palette.md). Choose soft accents for light or dark samples. Test contrast and monochrome separately. The terminal retains control of font and background. |
+
+Keep the existing `/cancel` and `/context` names, explain their effects and route provider management to the capable host. Preserve Runs under Workflows and the existing shell forms. A CLI-only role map suffices until a second renderer demonstrates a shared API need. Reopen these choices only with measured evidence and the applicable decision process. See [management](management.md) and [discovery](entry-and-discovery.md).

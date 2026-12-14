@@ -263,6 +263,10 @@ flowchart TD
 | 0217 | [Bind chat network access to the reviewed request](0217-bind-chat-network-access-to-the-reviewed-request.md) | Accepted | 2026-12-13 |
 | 0218 | [Isolate search credentials and journal account tests](0218-isolate-search-credentials-and-journal-account-tests.md) | Accepted | 2026-12-13 |
 | 0219 | [Read static pages as bounded live evidence](0219-read-static-pages-as-bounded-live-evidence.md) | Accepted | 2026-12-13 |
+| 0220 | [Use shared terminal roles and a readable content grid](0220-use-shared-terminal-roles-and-a-readable-content-grid.md) | Accepted | 2026-12-14 |
+| 0221 | [Protect unsent work and keep decisions in context](0221-protect-unsent-work-and-keep-decisions-in-context.md) | Accepted | 2026-12-14 |
+| 0222 | [Inspect delegated work and recover without replay](0222-inspect-delegated-work-and-recover-without-replay.md) | Accepted | 2026-12-14 |
+| 0223 | [Separate configuration from effective access in the CLI](0223-separate-configuration-from-effective-access-in-the-cli.md) | Accepted | 2026-12-14 |
 
 ## Creating a new ADR
 

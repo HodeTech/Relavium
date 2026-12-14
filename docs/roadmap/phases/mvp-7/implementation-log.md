@@ -4,6 +4,10 @@
 - **Scope**: [Phase plan](../mvp-7.md) and [qualification protocol](qualification.md)
 - **Decision**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
 
+## Independent search assessment · 2026-12-14
+
+The [account-free follow-up](../../../analysis/account-free-search-2026-12-14.md) checked the public Exa and Parallel tool lists against the existing admission code and sampled two public technical lookups through Tavily. These are external observations. No backup pair met the product criteria. The assessment adds no recipient, adapter, permission, live activation or claim of passing ordered integration tests. Preserve ADR-0215. [MVP-12](../mvp-12/search-continuity.md) owns the display and conditional test plan. Keep this finding independent of the ongoing Web implementation.
+
 ## Baseline and document review
 
 The starting development revision `b9cd41a5f` and PR #106 merge

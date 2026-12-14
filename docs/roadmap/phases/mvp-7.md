@@ -44,6 +44,10 @@ Read the [policy comparison and local check](../../analysis/auto-network-approva
 and [interruption test](mvp-7/qualification.md#auto-interruption-test).
 The interaction decision alone permits no network activation.
 
+### Account-free backups remain unqualified
+
+**2026-12-14.** The [follow-up assessment](../../analysis/account-free-search-2026-12-14.md) could not qualify two independent account-free backups. [MVP-12 unit 7B](mvp-12/search-continuity.md) records the current UX, future ordered cases and reopening conditions. Retain ADR-0215 and require separate activation evidence even for Exa.
+
 ### Option under review
 
 The [ordered backup proposal](mvp-7/search-routing.md) explores an
@@ -75,7 +79,7 @@ The later [Auto check](../../analysis/auto-network-approvals-2026-12-13.md#local
 exercises policy at `3df14a3e8` and `53bf76f8e`.
 Provider management and local MCP moved ahead of Web. The
 [product sequence](../current.md#next-work--the-cli-mvp) still requires
-network qualification before MVP-9 completion and MVP-10 release work.
+network qualification before MVP-9 completion. [MVP-12](mvp-12.md) follows that handover and precedes MVP-10 release work.
 [PR #106 merged](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 on 2026-12-13. Start [unit 0](#delivery-order) from `7d0c44f0e` or its
 equivalent `development` tree at `b9cd41a5f`. Recheck later changes against
@@ -169,7 +173,8 @@ flowchart TD
     C --> G
     F --> G
     M --> G
-    G --> H["MVP-9 evidence and MVP-10 handover"]
+    G --> H["MVP-9 evidence and handover"]
+    H --> I["MVP-12 user journeys before MVP-10"]
 ```
 
 The arrows describe technical dependencies. Start 3a and 5a together to

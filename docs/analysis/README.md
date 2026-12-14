@@ -25,6 +25,7 @@ It has two parts:
 | [chat-child-execution-2026-12-04.md](chat-child-execution-2026-12-04.md) | Independent agent and workflow execution from chat, including follow-ups, questions, approval routing, recovery, result delivery, and private retention. Informs the 2.6.N and 2.6.O ADRs. |
 | [web-search-2026-12-13.md](web-search-2026-12-13.md) | No-account search, free allowances, search quality in Turkish and English, and the independent Web and network MCP paths in MVP-7. |
 | [search-provider-routing-2026-12-13.md](search-provider-routing-2026-12-13.md) | Second account-free search pilot, live schema compatibility and trade-offs in selecting a backup. |
+| [account-free-search-2026-12-14.md](account-free-search-2026-12-14.md) | Follow-up on two independent backup recipients, public MCP admission and a bilingual search sample. ADR-0215 retained. |
 | [auto-network-approvals-2026-12-13.md](auto-network-approvals-2026-12-13.md) | Web and MCP approval patterns, an Auto policy check and the limits of prompt counts. |
 | [_archive/README.md](_archive/README.md) | Provenance map: which living docs were seeded by which frozen raw-analysis section. The archive is frozen apart from its explicitly recorded maintainer-directed editorial redaction. |
 
