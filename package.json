@@ -12,6 +12,7 @@
   },
   "scripts": {
     "build": "turbo run build",
+    "build:mvp7": "pnpm --filter relavium... run build && pnpm --filter relavium exec tsup --config tsup.mvp7.config.ts",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck && pnpm typecheck:tools",
     "typecheck:tools": "tsc -p tsconfig.tools.json",

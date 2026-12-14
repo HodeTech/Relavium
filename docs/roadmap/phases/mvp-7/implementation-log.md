@@ -2975,7 +2975,7 @@ require the [full acceptance bar](qualification.md#exit-checklist).
 `cb97d3676` moves chat imports behind session launch and separates
 the terminal and driver helpers used at startup. The bundle check
 walks static imports from Home. Both standalone entries and Home use
-the [same installed table](../../../../apps/cli/src/web/installed-profiles.ts).
+the [same installed table](../../../../apps/cli/src/web/network-targets.ts).
 It has no entries. An explicit configuration path is eligible only for
 a separately qualified authored HTTP profile. No setting opts into a
 build profile.
@@ -3083,3 +3083,34 @@ now require installed evidence for the entire selected scope. Partial
 evidence keeps the entry closed. Neither round identified a blocker,
 high, medium or regression. Both used static inspection. The author
 ran the checks in the [results](results.md#follow-up-verification).
+
+### Local validation on macOS arm64
+
+The maintainer requested a [private trial](qualification.md#private-macos-trial)
+on 2026-12-14. The [build](../../../../apps/cli/tsup.mvp7.config.ts)
+selects a separate target at bundle time. The ordinary and trial
+metafiles must each contain the expected table and exclude the other.
+The [selector](../../../../apps/cli/src/web/installed-profiles.ts) still
+checks the current platform, architecture, terminal and config path.
+The package file list and the empty distributed table are unchanged.
+
+An unauthenticated initialization and tools listing on the public Exa
+endpoint provided the schema for `web_search_exa`. It passed the local
+tool mapping. No search, model request or account test was sent.
+In a 110 × 30 pseudo-terminal with a temporary home, networking blocked
+and the keychain replaced, a configured model reached the connection
+review. Without a model, the trial pointed to `/models`. The ordinary
+bundle kept both search routes unavailable under the same model setting.
+With a fresh temporary home at 150 × 55, the local save wrote only the
+registration and led to a separate tool check review. The page hostname
+and personal key menus opened. The trial build rejected an alternate
+output directory and package staging. Of 1,070 inputs in each bundle,
+only the target module differed. The bootstrap runner passed all 177
+checks on a temporary copy of the trial output with the matching
+version on Node 22.23.1. These checks establish setup behavior only.
+
+On the same runtime, workspace lint, typecheck and tests passed all
+28 tasks with cached dependencies. The suite reported 47,266 passes
+and 96 skips. All seven build tasks, bundle closure, ordinary bootstrap,
+test isolation, import and dependency checks and 1,219 acceptance-tool
+tests passed.

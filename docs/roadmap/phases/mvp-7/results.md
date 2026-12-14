@@ -10,6 +10,9 @@ The single-route rule remains in force.
 
 ## Activation and handover
 
+The [private macOS trial](qualification.md#private-macos-trial) is available for
+operator testing. The following decisions apply to the distributed CLI.
+
 | Profile | Evidence available | Disposition |
 |---|---|---|
 | Operator HTTP policy and editor | [13a](implementation-log.md#g30-row-13a), [13b](implementation-log.md#standalone-chat-and-the-private-review-13b), [13c](implementation-log.md#home-and-global-permissions-13c) | G30 implemented with controlled dispatch. The global list alone grants no tool. Production authored HTTP still needs a qualified host. |

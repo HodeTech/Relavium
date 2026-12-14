@@ -29,6 +29,7 @@ and evaluator records outside the repository.
    Stop on an unapproved action, unknown charge or exhausted budget.
 3. **Test an isolated candidate.** Keep the distributed build closed.
    Exercise the proposed scope in a private qualification build.
+   For Apple silicon, follow the [local trial instructions](#private-macos-trial).
    Use controlled transports first. Repeat the [matrix](#integration-matrix),
    [Auto protocol](#auto-interruption-test) and [rollback](#rollback-rehearsal)
    through normal entry points. Include a locked credential store, two
@@ -43,7 +44,7 @@ and evaluator records outside the repository.
    and [human observations](#human-trials). Record counts, costs,
    failures and exclusions. A synthetic run cannot settle a live gate.
 5. **Review the exact change.** Attach the evidence to a change in the
-   [installed table](../../../../apps/cli/src/web/installed-profiles.ts).
+   [installed table](../../../../apps/cli/src/web/network-targets.ts).
    Match `process.platform` and `process.arch`. Keep one entry per pair.
    Qualify the installed CLI on every supported runtime covered by
    the entry. A Linux entry covers both glibc and musl on that architecture.
@@ -75,6 +76,53 @@ and evaluator records outside the repository.
 
 The installed table is empty. There is no runtime opt-in to a closed profile.
 Even on a qualified build, operator and project decisions still apply.
+
+### Private macOS trial
+
+Use native arm64 Node on macOS with the repository dependencies installed.
+From the repository root, run the following commands in a real terminal.
+
+```sh
+pnpm build:mvp7
+node apps/cli/mvp7.local/index.js --version
+node apps/cli/mvp7.local/index.js
+```
+
+Check the `+mvp7.local` suffix. Use that entry point for each launch.
+The normal `relavium` command still uses the ordinary build. To test a
+different project, launch the same file by absolute path from its root.
+Use the standard configuration without `--config`, `--json` or CI mode.
+
+**The trial shares your operator settings, keychain and chat history.**
+Use a disposable project and public test data. Start in Ask and check
+the recipients, service terms and budget before approving a connection.
+Eligible chats can contact attached servers at startup. Search and model
+charges are separate. A build alone grants no permissions.
+
+1. From Home, check `/providers` and select a tool-capable model on a
+   supported official endpoint in `/models`. Choose Ask in `/mode`.
+2. Open `/permissions`, press **w** for Web access, then **s** for Search.
+   Choose **Without an account** for
+   [Exa MCP](network-mcp.md#search-without-an-account)
+   or **With my search key** for the credit-based API. For MCP, review saving
+   the connection, checking the offered tool and using it in this project
+   separately. Scroll to the end of each review, press Enter and use
+   the displayed confirmation keys when ready. Start a new chat and try
+   one public question. A changed tool schema stops setup until reviewed.
+3. For a page, choose **Read pages** in Web access. Save an exact domain,
+   restart the trial for new domains and select the HTTPS origin for
+   this project. Manage independent MCP connections in `/mcp`.
+4. When done, stop any Auto grants you added and **Turn off search**.
+   Revoke trial page choices, remove trial-only domains, detach trial
+   tools and remove the registrations and credentials you added. Close the
+   trial and return to the ordinary CLI. Removing the bundle leaves saved
+   choices in place.
+
+The [trial table](../../../../apps/cli/src/web/qualification-targets.ts)
+also enables reviewed authored HTTP. It excludes Bearer connections,
+remote WebSocket and unattended keyed search. The other Auto paths still
+require their normal approvals. Keep the observations separate from
+installed-package qualification.
 
 ## Test arrangement
 

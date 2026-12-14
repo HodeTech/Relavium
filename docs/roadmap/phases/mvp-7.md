@@ -5,8 +5,9 @@
 Units 0–6 exercise the following design with controlled services.
 Steps 7–9 add [local qualification evidence](mvp-7/results.md#follow-up-verification)
 and an [activation sequence](mvp-7/qualification.md#from-a-closed-build-to-an-approved-profile).
-The installed CLI keeps new network profiles disabled. The acceptance
-journeys below describe the intended experience after qualification.
+A [private macOS trial](mvp-7/qualification.md#private-macos-trial) allows
+operator validation. The installed CLI keeps new network profiles disabled.
+The acceptance journeys below describe the intended experience after qualification.
 
 A developer asks, “Does the current migration guide still recommend this option?”
 In Ask they see the **query** before it leaves. In every mode they can

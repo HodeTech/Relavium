@@ -3,34 +3,10 @@ import type { NetworkMcpProfiles } from '../mcp/attachment-target.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import { isInteractiveTerminal } from '../process/output-mode.js';
-
-type Connection = {
-  readonly transport: 'http' | 'sse' | 'websocket';
-  readonly local: boolean;
-  readonly bearer: boolean;
-};
-
-/** Each entry requires installed-package and native evidence for this build.
- * A page or MCP entry includes the unattended trials. A keyed route can
- * separately require per-request review on an interactive-only store. */
-interface QualifiedNetwork {
-  readonly authoredHttp?: true;
-  readonly pages?: true;
-  readonly keyed?: 'interactive' | 'unattended';
-  readonly connections?: readonly Connection[];
-  readonly guidedSchema?: string;
-}
-
-// ADR-0217. Only change this list together with the corresponding evidence.
-// Do not populate it from a config file, an environment variable or discovery.
-const installed: readonly {
-  readonly platform: NodeJS.Platform;
-  readonly arch: string;
-  readonly profiles: QualifiedNetwork;
-}[] = [];
+import { installed, type NetworkProfileSet } from './network-targets.js';
 
 export function composeNetworkProfiles(
-  qualified: QualifiedNetwork,
+  qualified: NetworkProfileSet,
   egress: EgressDeps,
   current: () => boolean,
   configPath?: string,
