@@ -22,17 +22,22 @@ MVP-6 conversational authoring is built on `development`; see its
 - In the standard development build, Home and standalone chat can
   [read public pages and search](../../docs/reference/cli/chat-session.md#interactive-web-access)
   on demand. Ask, Plan and Accept Edits review each built-in request.
-  Auto can run routine searches and page reads after version 5 acceptance.
-  An explicitly selected personal search key may spend credits.
+  Auto can run routine searches and page reads after version 6 acceptance.
+  Earlier approvals require a fresh review. A previously selected personal
+  Exa key can spend credits, including on queued turns.
   Registered network tools keep their own approval settings. [Authored
   HTTP](../../docs/reference/cli/chat-session.md#authored-http-review)
   stays hidden in Auto and Plan.
-- Reaching the local search or page limit leaves the results available
-  for the answer. The CLI shows the limit and skips excess requests.
+- Search and page reads have no default per-turn count limits. Set each
+  independently in [`/settings limits`](../../docs/reference/cli/settings.md#web-limits)
+  for the next chat, resume, model switch or tool refresh. At a
+  configured limit the CLI skips excess requests and keeps earlier
+  results available for the answer.
 - Global config accepts [`[chat_http].allowed_domains`](../../docs/reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences).
   Only exact DNS names are valid. Project and workspace files cannot set
   this limit. The setting alone enables no tool or connection. Before
-  returning to an older CLI, back up the file and remove the whole table.
+  returning to an older CLI, back up the file and remove unsupported
+  Web limit preferences and any [unsupported HTTP table](../../docs/reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences).
 - `relavium provider checks` shows local diagnostic history, including
   unresolved requests. Use `--page` and `--json` to inspect older checks.
   Reading history needs no provider access.

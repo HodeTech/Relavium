@@ -47,7 +47,7 @@ when Relavium next starts.
 ## Web limits
 
 Open `/settings limits` on the Home or between messages in a chat.
-**Off** means there is no per-message count limit. Both rows start Off.
+**Off** means there is no per-turn count limit. Both rows start Off.
 
 | Setting | What counts | Suggested value when editing |
 | --- | --- | --- |
@@ -57,12 +57,15 @@ Open `/settings limits` on the Home or between messages in a chat.
 Choose a row, press `Enter`, enter a whole number from 1 to 1,000
 and press `Enter` again. Press `d` on a saved row to turn its limit off.
 Increasing or removing a saved cap requires confirmation with `Ctrl+Y`.
-A suggestion only takes effect when saved. Changes apply to new or
-reopened chats across projects. In an open chat compare the saved row
-with **This chat**. To stop access itself use [Web access](chat-session.md#interactive-web-access).
+A suggestion only takes effect when saved. Settings apply across
+projects. Each chat loads them on start, resume, a model switch or
+**Refresh tools** in `/permissions`. In an open chat compare the saved
+row with **This chat**. To stop access itself use [Web access](chat-session.md#interactive-web-access).
 
-A failed send counts. An unsent request does not. Each queued message
-starts its own counts. The two caps are independent. A model budget
+A request counts once sent, even if it fails. An unsent request does
+not count. Each new turn starts fresh counts. Waiting messages
+[sent together](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs)
+share one turn's limits. The two caps are independent. A model budget
 does not cover [personal Exa charges](chat-session.md#use-a-personal-exa-key).
 Other chat limits, request reviews and service limits still apply.
 

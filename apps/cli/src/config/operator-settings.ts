@@ -229,12 +229,12 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
   webLimit(
     'web_searches_per_turn',
     'Web searches per turn',
-    'Limit Exa searches per message. Off means no cap. A selected key can spend credits outside the model budget.',
+    'Limit Exa searches per turn. Off means no cap. A selected key can spend credits outside the model budget.',
   ),
   webLimit(
     'web_page_reads_per_turn',
     'Web page reads per turn',
-    'Limit built-in page fetches per message. Off means no cap. Manage access in /permissions.',
+    'Limit built-in page fetches per turn. Off means no cap. Manage access in /permissions.',
   ),
   {
     section: 'delegation',

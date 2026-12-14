@@ -10,12 +10,12 @@ export function webGuidance(limits: WebTurnLimits) {
       'Start with one focused query. Refine only if necessary.' +
       (search === undefined
         ? ''
-        : ` At most ${String(search)} ${search === 1 ? 'search' : 'searches'} per user message. At the limit, answer from available results and state any gaps.`),
+        : ` At most ${String(search)} ${search === 1 ? 'search' : 'searches'} per turn. At the limit, answer from available results and state any gaps.`),
     page:
       'Read only relevant pages.' +
       (page === undefined
         ? ''
-        : ` At most ${String(page)} ${page === 1 ? 'page' : 'pages'} per user message. At the limit, use the evidence already available.`),
+        : ` At most ${String(page)} ${page === 1 ? 'page' : 'pages'} per turn. At the limit, use the evidence already available.`),
   };
 }
 

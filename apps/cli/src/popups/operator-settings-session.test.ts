@@ -482,6 +482,7 @@ describe('operator Settings', () => {
       expect(test.rows().all).toContain(label + ' Off');
       const state = test.step().state;
       expect(visibleRows(state)[state.selected]?.effectDetails).toContain('This chat: 8');
+      expect(visibleRows(state)[state.selected]?.effect).toContain('model switch or Refresh tools');
       test.key('', ENTER);
       expect(test.step().state.filter).toBe(String(suggestion));
       test.settle();
@@ -840,12 +841,19 @@ describe('operator Settings', () => {
       const configPath = join(home, 'operator[a]✓.toml');
       const original =
         '# My defaults\n[preferences]\nmouse = false\nmax_turns = 50\n' +
+        'web_searches_per_turn = 2\nweb_page_reads_per_turn = 8\n' +
         '[notes]\ncapture = "off"\n[undo]\nenabled = false\n';
       writeFileSync(configPath, original);
       const test = rig('maintenance', { configPath });
       test.host.bindPageRows(() => 4);
       test.key('', ENTER);
       expect(test.lines()).toContain('Session turns: 50 → Off (Default)');
+      expect(test.lines()).toContain('Web searches per turn: 2 → Off (Default)');
+      expect(test.lines()).toContain('Web page reads per turn: 8 → Off (Default)');
+      expect(test.lines().join(' ')).toContain(
+        'A selected Exa key can spend credits outside your model budget.',
+      );
+      expect(test.stored()?.preferences?.web_searches_per_turn).toBe(2);
       expect(test.lines()).toContain('Operator config');
       expect(test.lines().join('')).toContain('operator<U+005B>a<U+005D><U+2713>.toml');
       expect(test.lines().join(' ')).toContain(
@@ -867,7 +875,9 @@ describe('operator Settings', () => {
       expect(copies).toHaveLength(1);
       expect(readFileSync(join(directory, copies[0] ?? ''), 'utf8')).toBe(original);
       expect(test.stored()?.preferences?.max_turns).toBeUndefined();
-      expect(test.lines()).toContain('Restored 4 editable preferences.');
+      expect(test.stored()?.preferences?.web_searches_per_turn).toBeUndefined();
+      expect(test.stored()?.preferences?.web_page_reads_per_turn).toBeUndefined();
+      expect(test.lines()).toContain('Restored 6 editable preferences.');
       expect(test.lines()).toContain('Original file · recovery copy');
       test.key('', ESC);
       test.key('', ENTER);

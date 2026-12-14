@@ -461,6 +461,7 @@ const paid = (phrase: string) => ({
   contents: { highlights: true },
 });
 const nextPrompt = 'Repeat for the second set.';
+const queuedDetail = 'Use the same search budget for that set.';
 async function mounted(
   host: string,
   alt: boolean,
@@ -486,12 +487,13 @@ async function mounted(
       try {
         await vi.waitFor(() => expect(f.sends).toEqual(['web_search']), wait);
         await vi.waitFor(() => expect(screen.lastFrame()).toContain('May use credits'), wait);
-        type(nextPrompt);
-        await vi.waitFor(
-          () =>
-            expect(store.getSnapshot().queue.items.map((item) => item.text)).toEqual([nextPrompt]),
-          wait,
-        );
+        for (const [index, line] of [nextPrompt, queuedDetail].entries()) {
+          type(line);
+          await vi.waitFor(
+            () => expect(store.getSnapshot().queue.items[index]?.text).toBe(line),
+            wait,
+          );
+        }
       } finally {
         f.release();
       }
@@ -1126,7 +1128,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         ...searches(4, 3),
         publish('second'),
         textTurn('Second set.'),
-        ...searches(7, 1),
+        [...searches(7, 2).flatMap((script) => script.slice(0, -1)), stop('tool_use')],
         textTurn('Resumed.'),
       ];
       const { deps, f, prompts, sheets, client, home, cwd } = await fixture(
@@ -1148,6 +1150,8 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           sessionId = id;
           expect(f.sends).toEqual([...batch, ...batch]);
           expect(JSON.stringify(f.requests[5]?.messages)).toContain(nextPrompt);
+          expect(JSON.stringify(f.requests[5]?.messages)).toContain(queuedDetail);
+          expect(f.requests[8]?.tools?.map((tool) => tool.name)).not.toContain('web_search');
           await vi.waitFor(() => expect(screen.lastFrame()).toContain('Second set.'), wait);
           expect(frameText(screen)).toContain('Search limit reached for this turn');
           if (alt) expect(frameText(screen)).toContain('3 searches sent');
@@ -1165,6 +1169,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           tool_id: name === 'publish' ? 'mcp_team_publish' : name,
         })),
       );
+      prepareOperatorSetting('preferences.web_searches_per_turn', 1, { home, cwd }).publish();
       await chatResumeCommand(
         { sessionId },
         {
@@ -1188,6 +1193,11 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
       );
       expect(f.sends).toEqual([...batch, ...batch, 'web_search']);
       expect(f.requests).toHaveLength(12);
+      expect(f.requests[10]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
+        '1 search per turn',
+      );
+      expect(JSON.stringify(f.requests[11]?.messages)).toContain(searchLimit);
+      expect(JSON.stringify(f.requests[11]?.messages)).not.toContain(query + ' 8');
       const phrase = (n: number) => paid(query + ' ' + String(n));
       expect(f.argumentsSent).toEqual([
         phrase(1),
@@ -1472,11 +1482,9 @@ describe.skipIf(process.platform === 'win32')('operator Web counts', () => {
     expect(f.sends).toEqual(['web_search_exa', first, second]);
     expect(toolRows.filter((row) => row.includes('skipped'))).toHaveLength(2);
     const tools = f.requests[0]?.tools;
-    expect(tools?.find((t) => t.name === 'web_search')?.description).toContain(
-      '1 search per user message',
-    );
+    expect(tools?.find((t) => t.name === 'web_search')?.description).toContain('1 search per turn');
     expect(tools?.find((t) => t.name === 'http_request')?.description).toContain(
-      '2 pages per user message',
+      '2 pages per turn',
     );
     expect(JSON.stringify(f.requests.at(-1)?.messages)).not.toContain('over limit');
   }, 20000);
@@ -1514,7 +1522,7 @@ describe.skipIf(process.platform === 'win32')('search batches in a fresh project
         toolRows.filter((row) => row.includes('Search limit reached for this turn')),
       ).toHaveLength(1);
       expect(f.requests[0]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
-        '3 searches per user message',
+        '3 searches per turn',
       );
       expect(toolRows.filter((row) => row.includes('skipped'))).toHaveLength(2);
       expect(toolRows.join(' ')).not.toContain('credits');

@@ -1098,7 +1098,7 @@ contacts a site just to offer these two tools. See the
   Review [mode behavior](command-permissions.md#interactive-network-actions)
   before choosing Auto.
 
-Search and page reads have **no per-message count limit by default**.
+Search and page reads have **no per-turn count limit by default**.
 Set either independently in [`/settings limits`](settings.md#web-limits).
 **Search limit reached for this turn** or **Page limit reached for
 this turn** means the active chat has used that setting's allowance.

@@ -20,7 +20,8 @@ import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import type { SettingsSurface } from './settings-port.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
-const olderVersion = 'For older versions, remove the [chat_http] table first.';
+const olderVersion =
+  'Before downgrading, back up config and remove unsupported [chat_http] and Web limit settings.';
 const LIST = 0;
 const DOMAIN = 1;
 const LINK = 2;

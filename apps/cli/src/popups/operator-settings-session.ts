@@ -163,6 +163,8 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
 }
 
 function timing(row: OperatorSetting): string {
+  if (row.kind === 'count' && row.webLimit)
+    return 'Applies on chat start, resume, model switch or Refresh tools.';
   if (row.timing === 'restart') return 'Applies the next time Relavium starts.';
   if (row.timing === 'model-list') return 'Applies the next time you list models from the shell.';
   return 'Applies to new or reopened chats.';
