@@ -257,7 +257,6 @@ async function setup(
       pageSettings(context, http, domains, networkReview, accept).prepare(name, 443, false)();
   prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'auto').publish();
   return {
-    context,
     mcp,
     egress,
     networkReview,
@@ -313,13 +312,19 @@ async function fixture(
   vi.stubEnv('HOME', home);
   vi.stubEnv('USERPROFILE', home);
   const client = createClient(':memory:');
-  onTestFinished(() => {
-    cleanup();
-    client.sqlite.close();
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
-    rmSync(cwd, { recursive: true, force: true });
-    rmSync(home, { recursive: true, force: true });
+  let pending: Promise<void> | undefined;
+  const withdrawOnce = (operation: Withdrawal) => (pending ??= withdraw(home, cwd, operation));
+  onTestFinished(async () => {
+    try {
+      await pending;
+    } finally {
+      cleanup();
+      client.sqlite.close();
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
   });
   runMigrations(client.db);
   const sessions = createSessionStore(client.db);
@@ -394,7 +399,7 @@ async function fixture(
     });
     return store;
   });
-  return { client, f, deps, prompts, sheets, exposure, reviewer };
+  return { client, f, deps, prompts, sheets, exposure, reviewer, withdrawOnce };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -415,8 +420,9 @@ async function mounted(
     screen: ReturnType<typeof render>,
     sessionId: string,
   ) => Promise<void>,
-  queued = false,
+  exercise: 'ordinary' | 'queue' | 'withdrawal' = 'ordinary',
 ) {
+  const queued = exercise === 'queue';
   const initial = queued ? 'Research the first set and publish.' : prompt;
   const finish = async (
     store: ChatStoreController,
@@ -439,15 +445,18 @@ async function mounted(
         f.release();
       }
     }
-    await vi.waitFor(() => {
-      const { state, queue } = store.getSnapshot();
-      expect(state.turnCount).toBe(queued ? 2 : 1);
-      expect(state.status).toBe('idle');
-      expect(queue.items).toHaveLength(0);
-      expect(queue.release).toBeUndefined();
-      expect(queue.opening).toBeUndefined();
-      expect(settled()).toBe(true);
-    }, wait);
+    await vi.waitFor(
+      () => {
+        const { state, queue } = store.getSnapshot();
+        expect(state.turnCount).toBe(queued ? 2 : 1);
+        expect(state.status).toBe('idle');
+        expect(queue.items).toHaveLength(0);
+        expect(queue.release).toBeUndefined();
+        expect(queue.opening).toBeUndefined();
+        expect(settled()).toBe(true);
+      },
+      exercise === 'withdrawal' ? { timeout: wait.timeout + withdrawalTimeout } : wait,
+    );
     await inspect(store, screen, sessionId);
   };
   if (host === 'Chat') {
@@ -617,17 +626,16 @@ async function research(deps: Fixture['deps'], f: Fixture['f']) {
   return { completion: completed[0], last: last[0] };
 }
 
-async function withdraw(f: Fixture['f'], operation: 'team' | 'page' | 'search') {
-  const { home, cwd } = f.context;
+type Withdrawal = 'team' | 'page' | 'search';
+const withdrawalTimeout = 10_000;
+async function withdraw(home: string, cwd: string, operation: Withdrawal) {
   const result = await promisify(execFile)(
     process.execPath,
     [
       '--no-warnings',
       '--experimental-transform-types',
       '--import',
-      fileURLToPath(
-        new URL('../engine/fixtures/usage-coverage-crash-register.mjs', import.meta.url),
-      ),
+      new URL('../engine/fixtures/usage-coverage-crash-register.mjs', import.meta.url).href,
       fileURLToPath(new URL('../web/fixtures/withdraw.ts', import.meta.url)),
       home,
       cwd,
@@ -636,7 +644,7 @@ async function withdraw(f: Fixture['f'], operation: 'team' | 'page' | 'search') 
     {
       cwd,
       env: { HOME: home, USERPROFILE: home, TMPDIR: tmpdir() },
-      timeout: 10000,
+      timeout: withdrawalTimeout,
       maxBuffer: 8192,
     },
   );
@@ -661,10 +669,11 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
               ? guidedId
               : team;
       const args = operation === 'page' ? { url: first } : { query };
-      const { f, deps, prompts, sheets } = await fixture(operation === 'guided', true, [
-        call('request', action, args),
-        textTurn(answer),
-      ]);
+      const { f, deps, prompts, sheets, withdrawOnce } = await fixture(
+        operation === 'guided',
+        true,
+        [call('request', action, args), textTurn(answer)],
+      );
       const resolver =
         operation === 'team' || operation === 'guided' ? f.mcp.resolve : f.egress.resolveHost;
       let complete = false;
@@ -675,7 +684,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         if (!attempted && f.requests.length > 0) {
           attempted = true;
           try {
-            await withdraw(f, operation === 'guided' ? 'search' : operation);
+            await withdrawOnce(operation === 'guided' ? 'search' : operation);
             complete = true;
           } catch (error) {
             failure = error;
@@ -684,15 +693,22 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         }
         return ['93.184.216.34'];
       });
-      await mounted(host, true, deps, f, async (store) => {
-        await vi.waitFor(
-          () =>
-            expect(store.getSnapshot().state.transcript.at(-1)).toMatchObject({
-              summary: { errorCode: 'tool_unavailable' },
-            }),
-          wait,
-        );
-      });
+      await mounted(
+        host,
+        true,
+        deps,
+        f,
+        async (store) => {
+          await vi.waitFor(
+            () =>
+              expect(store.getSnapshot().state.transcript.at(-1)).toMatchObject({
+                summary: { errorCode: 'tool_unavailable' },
+              }),
+            wait,
+          );
+        },
+        'withdrawal',
+      );
       expect(f.requests[0]?.tools?.some((t) => t.name === action)).toBe(true);
       expect(failure).toBeUndefined();
       expect(complete).toBe(true);
@@ -703,13 +719,13 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
       expect(sheets.size).toBe(0);
       expect(f.requests).toHaveLength(1);
     },
-    20000,
+    20000 + withdrawalTimeout,
   );
 
   it.each(['Home', 'Chat'])(
     '%s keeps the admitted outcome when a second process withdraws Auto before the reply',
     async (host) => {
-      const { f, deps, client, prompts, sheets } = await fixture(false, true, [
+      const { f, deps, client, prompts, sheets, withdrawOnce } = await fixture(false, true, [
         call('admitted', team, { query }),
         call('again', team, { query }),
         textTurn(answer),
@@ -720,27 +736,34 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
       f.mcp.start.mockImplementation(async (...args) => {
         const reply = await start(...args);
         if (!withdrawn && args[0].body?.includes('"tools/call"')) {
-          await withdraw(f, 'team');
+          await withdrawOnce('team');
           withdrawn = true;
         }
         return reply;
       });
-      await mounted(host, true, deps, f, async (store) => {
-        expect(withdrawn).toBe(true);
-        expect(f.sends).toEqual(['lookup']);
-        expect(f.mcp.methods.filter((method) => method === 'tools/call')).toHaveLength(1);
-        expect(f.requests[0]?.tools?.map((t) => t.name)).toContain(team);
-        expect(f.requests[1]?.tools?.map((t) => t.name)).not.toContain(team);
-        expect(JSON.stringify(f.requests[1]?.messages)).toContain('Team policy follows');
-        expect(
-          client.sqlite.prepare('select tool_id,state from run_effects order by rowid').all(),
-        ).toEqual([{ tool_id: team, state: 'committed' }]);
-        expect(prompts).not.toHaveBeenCalled();
-        expect(sheets.size).toBe(0);
-        await vi.waitFor(() => expect(store.getSnapshot().state.status).toBe('idle'), wait);
-      });
+      await mounted(
+        host,
+        true,
+        deps,
+        f,
+        async (store) => {
+          expect(withdrawn).toBe(true);
+          expect(f.sends).toEqual(['lookup']);
+          expect(f.mcp.methods.filter((method) => method === 'tools/call')).toHaveLength(1);
+          expect(f.requests[0]?.tools?.map((t) => t.name)).toContain(team);
+          expect(f.requests[1]?.tools?.map((t) => t.name)).not.toContain(team);
+          expect(JSON.stringify(f.requests[1]?.messages)).toContain('Team policy follows');
+          expect(
+            client.sqlite.prepare('select tool_id,state from run_effects order by rowid').all(),
+          ).toEqual([{ tool_id: team, state: 'committed' }]);
+          expect(prompts).not.toHaveBeenCalled();
+          expect(sheets.size).toBe(0);
+          await vi.waitFor(() => expect(store.getSnapshot().state.status).toBe('idle'), wait);
+        },
+        'withdrawal',
+      );
     },
-    20000,
+    20000 + withdrawalTimeout,
   );
 
   it.each(runs)(
@@ -899,7 +922,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           if (alt) expect(frameText(screen)).toContain('3 searches sent');
           else expect(frameText(screen).match(/May use credits/gu)).toHaveLength(6);
         },
-        true,
+        'queue',
       );
       expect(sessionId).not.toBe('');
       const committed = () =>

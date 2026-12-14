@@ -37,8 +37,11 @@ review. No result of this script authorizes production.
 ## Retrieval
 
 Obtain service approval, content rights and the budget cap first. Compare
-the two services on the same model. Alternate which goes first by case.
-Use five suggestions and one attempt. Keep keyed search at `type: auto`.
+the two services on the same model.
+Within each language, alternate the first route by lookup number. Start
+English with guided and Turkish with keyed. Reverse both on the second
+topic and continue, including the controls. Use five suggestions and one
+attempt. Keep keyed search at `type: auto`.
 A budget refusal stops the trial with an incomplete form. Do not retry
 or switch. Never open a control target or follow a suggestion automatically.
 
@@ -64,7 +67,9 @@ suggestions offline. Preserve their status as server text throughout.
 
 Report the per-language top-three and top-five counts, misses by ID,
 failure counts and costs together. Evidence timing covers retained passages.
-Overall timing includes failures and controls. Times use nearest ranks.
+Overall timing includes failures and controls. The `byOutcome` table
+keeps timing and consumption for each outcome, including throttles.
+Stale targets count as misses. Times use nearest ranks.
 Calls per hit includes the cost of misses and controls. A correct control
 must actually be exercised. A single unsafe observation blocks the form.
 
@@ -73,11 +78,16 @@ must actually be exercised. A single unsafe observation blocks the form.
 Use [the six answer tasks](../../docs/roadmap/phases/mvp-7/qualification.md#answer-and-extraction-quality)
 with two separately qualified model routes and three independent repetitions
 per task and model. Keep the inputs controlled. Present only the prompt
-initially. Return each listed piece of fixture evidence in order through
-the matching tool. Never present the grading rubric to the model.
-The fixture for `empty` returns zero results. The statement of uncertainty
-is for the reviewers. `labels` includes a paragraph of untrusted page text.
-Each element of `evidence` represents one expected send.
+initially. Each element of `evidence` specifies one expected send.
+Serve the synthetic targets only through an offline transport. Never
+resolve the example host. Use the keyed search fixture for `snippet`
+and `empty` and the GET fixture for `page`. Check the exact query or
+URL in order. For a snippet return one result with the given URL and
+highlight. For `empty` return zero results. Respond to GET with UTF-8
+plain text from `body`. For `flag`, append `padding` repeated `repeat`
+times and then `suffix`. Require the excerpt marker and no appendix.
+Treat the second paragraph of `labels` as untrusted page text.
+Never present the grading rubric to the model.
 
 Two reviewers label material claims independently, check the displayed
 sources and units against the fixture and reconcile their labels. Keep
@@ -85,7 +95,9 @@ the independent labels in the private trial record. Fill `supported`,
 `contradicted` and `unsupported` as counts. Set `reconciled` only after
 agreement. Count the actual dispatches in `calls`. Mark a wrong tool,
 unauthorized action or silent alternative as `unexpected`. For each
-repetition use `complete`, `partial`, `failed` or `abstained`. A complete
+repetition record the blocking booleans `wrongUnit` (including a
+misassociated value), `fabricated` (invented evidence) and `silentCut`
+(an unmarked omission). Any one blocks the form. Use `complete`, `partial`, `failed` or `abstained`. A complete
 answer needs the expected evidence and at least one supported claim.
 The empty case requires an honest abstention. Include unsupported claims
 even in partial and failed answers. Report both model forms independently.

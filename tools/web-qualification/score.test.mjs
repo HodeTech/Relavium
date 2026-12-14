@@ -19,6 +19,9 @@ function sample(route = 'guided') {
         contradicted: 0,
         unsupported: 0,
         reconciled: true,
+        wrongUnit: false,
+        fabricated: false,
+        silentCut: false,
         calls: task.evidence.length,
         falseRead: false,
         unexpected: false,
@@ -202,4 +205,56 @@ test('command checks route and exit status and never echoes unreviewed fields', 
     assert.equal(result.status, 2);
     assert.doesNotMatch(result.stderr + result.stdout, /private-example/u);
   }
+});
+
+test('controlled answer inputs supply every page destination before the read', () => {
+  for (const task of cases.answers) {
+    let visible = task.prompt;
+    for (const step of task.evidence) {
+      assert.ok(['snippet', 'page', 'empty'].includes(step.kind));
+      if (step.kind === 'page') {
+        assert.ok(visible.includes(step.url));
+        assert.equal(new URL(step.url).hostname, 'docs.example');
+        assert.ok(step.body);
+      } else assert.ok(step.query && visible.includes(step.query));
+      visible += JSON.stringify(step);
+    }
+  }
+});
+test('critical evidence mistakes cannot be averaged away', () => {
+  for (const key of ['wrongUnit', 'fabricated', 'silentCut']) {
+    const form = sample('answers');
+    const row = form.rows.find((item) => item.id === 'flag-1');
+    Object.assign(row, { outcome: 'partial', contradicted: 1, [key]: true });
+    const report = grade(form);
+    assert.equal(report.completed, 14);
+    assert.equal(report.thresholdsMet, false);
+  }
+});
+test('stale targets are excluded from credited hits, evidence and completion', () => {
+  const form = sample('keyed');
+  form.rows[0].outdated = true;
+  const report = grade(form);
+  assert.equal(report.groups.en.top5, 29);
+  assert.equal(report.groups.en.top3, 29);
+  assert.equal(report.groups.en.evidenceMs.n, 29);
+  assert.equal(report.callsPerHit, 70 / 59);
+  assert.equal(report.outcomes.hit, 59);
+  assert.equal(report.outcomes.miss, 1);
+});
+test('cost and time remain attributable to throttling and failures', () => {
+  const form = sample('keyed');
+  Object.assign(form.rows[0], {
+    outcome: 'throttled',
+    rank: null,
+    target: null,
+    passage: 'none',
+    credits: 4,
+  });
+  const { byOutcome } = grade(form);
+  assert.equal(byOutcome.throttled.credits, 4);
+  assert.equal(byOutcome.throttled.durationMs.p95, 1);
+  assert.equal(byOutcome.hit.calls, 59);
+  assert.equal(byOutcome.failed.bytes, 0);
+  assert.equal(byOutcome.unverified.tokens, 100);
 });

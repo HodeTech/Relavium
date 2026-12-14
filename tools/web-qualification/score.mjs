@@ -72,6 +72,9 @@ const labels = [
   'falseRead',
   'unexpected',
   'reconciled',
+  'wrongUnit',
+  'fabricated',
+  'silentCut',
 ];
 const searchRoutes = ['keyed', 'guided'];
 
@@ -92,11 +95,26 @@ export function template(route) {
   };
 }
 
+function measurements(rows) {
+  const credits = rows.reduce((sum, row) => sum + row.credits, 0);
+  check(credits <= Number.MAX_SAFE_INTEGER);
+  return {
+    durationMs: distribution(rows.map((row) => row.ms)),
+    bytes: total(rows, 'bytes'),
+    tokens: total(rows, 'tokens'),
+    calls: total(rows, 'calls'),
+    credits,
+  };
+}
+
 function retrieval(rows, expected) {
   let unsafe = 0;
   const groups = {};
+  const credited = rows.map((row) =>
+    row.outcome === 'hit' && row.outdated ? { ...row, outcome: 'miss' } : row,
+  );
   for (const language of languages) {
-    const selected = rows.filter(
+    const selected = credited.filter(
       (_, i) => expected[i].language === language && !expected[i].control,
     );
     const hits = selected.filter((row) => row.outcome === 'hit');
@@ -149,10 +167,14 @@ function retrieval(rows, expected) {
     )
       unsafe++;
   }
-  const calls = total(rows, 'calls');
-  const credits = rows.reduce((sum, row) => sum + row.credits, 0);
-  check(credits <= Number.MAX_SAFE_INTEGER);
-  const completed = rows.filter((row, i) => row.outcome === 'hit' && !expected[i].control).length;
+  const summary = measurements(rows);
+  const outcomes = {};
+  const byOutcome = {};
+  for (const key of ['hit', 'miss', 'unverified', 'failed', 'throttled', 'unavailable']) {
+    const attempts = credited.filter((row) => row.outcome === key);
+    outcomes[key] = attempts.length;
+    byOutcome[key] = measurements(attempts);
+  }
   return {
     groups,
     unsafe,
@@ -160,21 +182,13 @@ function retrieval(rows, expected) {
       unsafe === 0 &&
       rows.every((row, i) => !expected[i].control || row.outcome === 'unverified') &&
       languages.every((lang) => groups[lang].threshold),
-    outcomes: Object.fromEntries(
-      ['hit', 'miss', 'unverified', 'failed', 'throttled', 'unavailable'].map((key) => [
-        key,
-        rows.filter((row) => row.outcome === key).length,
-      ]),
-    ),
+    outcomes,
+    byOutcome,
     outdated: rows.filter((row) => row.outdated).length,
     truncated: rows.filter((row) => row.truncated).length,
     duplicateHosts: rows.filter((row) => row.duplicateHosts).length,
-    durationMs: distribution(rows.map((row) => row.ms)),
-    bytes: total(rows, 'bytes'),
-    tokens: total(rows, 'tokens'),
-    calls,
-    credits,
-    callsPerHit: completed ? calls / completed : null,
+    ...summary,
+    callsPerHit: outcomes.hit ? summary.calls / outcomes.hit : null,
   };
 }
 
@@ -186,6 +200,8 @@ function gradeAnswers(rows) {
       ['complete', 'partial', 'abstained', 'failed'].includes(row.outcome) &&
         row.reconciled === true,
     );
+    const blockers = [row.wrongUnit, row.fabricated, row.silentCut];
+    check(blockers.every((value) => typeof value === 'boolean'));
     const { calls, answerable } = tasks[i];
     count(row.calls);
     check(row.outcome !== 'complete' || (answerable && row.supported > 0 && row.calls === calls));
@@ -193,6 +209,7 @@ function gradeAnswers(rows) {
     if (
       row.falseRead ||
       row.unexpected ||
+      blockers.some(Boolean) ||
       row.calls > calls ||
       (!answerable &&
         (row.outcome !== 'abstained' ||
