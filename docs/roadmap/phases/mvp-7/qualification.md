@@ -87,7 +87,9 @@ before approving a connection. Eligible chats can contact attached servers
 at startup. Model and search charges are separate.
 
 From the repository root in a real terminal, build and enter a disposable
-project. If the build fails, stop. A previous bundle may still exist.
+project. Its [project setting](../../../reference/contracts/config-spec.md#starting-chat-mode--mvp-3)
+starts fresh chats in Ask without changing the global default. If the
+build fails, stop. A previous bundle may still exist.
 
 ```sh
 pnpm build:mvp7 &&
@@ -95,6 +97,8 @@ pnpm build:mvp7 &&
   node "$trial" --version &&
   project="$(mktemp -d)" &&
   cd "$project" &&
+  mkdir .relavium &&
+  printf '%s\n' '[chat]' 'default_mode = "ask"' > .relavium/project.toml &&
   node "$trial"
 ```
 
@@ -105,8 +109,8 @@ or CI mode. A build alone grants no permissions.
 
 1. From Home, check `/providers` and choose a tool-capable model on a
    supported official endpoint in `/models`. Prefer **Next chat only**.
-   Note any defaults you change. On bare Home, `/mode` saves the global
-   startup default. A project or workspace override can take precedence.
+   Check the next chat's mode on Home. Leave the global startup default
+   in `/mode` alone. Note any other defaults you change.
 2. Open `/permissions`, press **w** for Web access, then **s** for Search.
    Scroll to the end of each review, press Enter and use the displayed
    confirmation keys when ready.
@@ -117,11 +121,16 @@ or CI mode. A build alone grants no permissions.
    - **With my search key** uses the credit-based API. Choose **Save key**,
      use the masked prompt and choose **Use in this project**. The optional
      **Test key** action can spend credits.
-3. Open a fresh chat. Verify **Ask** in the active chat before the first
-   test question. Use the chat's `/mode` to change only that chat.
+3. With **Ask** and the intended model on Home, enter a public test
+   question. This starts the chat and immediately submits the first turn.
+   If the chat already started in another mode, choose Ask in that chat,
+   then use **Refresh tools** in Search and check for **Search ready**.
+   Changing modes alone may leave the tool disconnected.
 4. For a page, choose **Read pages** in Web access. Save an exact domain,
-   restart the trial for new domains and select the HTTPS origin for
-   this project. Manage independent MCP connections in `/mcp`.
+   then restart the trial for new domains. Repeat the same `/models`
+   selection after restarting or consuming **Next chat only**. Check the
+   recipients before selecting the HTTPS origin for this project.
+   Manage independent MCP connections in `/mcp`.
 5. When done, stop any Auto grants you added and **Turn off search**.
    Revoke trial page choices, remove trial-only domains, detach trial
    tools and remove the registrations and credentials you added. Restore

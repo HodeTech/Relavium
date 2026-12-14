@@ -3132,3 +3132,18 @@ It covers prerequisites and both search paths. Separately, `ba718e366`
 formatted the website example for the repository check. The parsed
 workflow and execution plan were identical and the keyless run completed.
 The full format check passed.
+
+The second group reviewed `9d12f5ccd..ef55014ca`. Home submits the
+first message immediately and a later mode switch may leave tools
+disconnected. The disposable project now starts in Ask. Under all
+four global defaults the resolver selected the project value and
+preserved the global file. A fresh terminal run with Plan saved globally
+reached the guided connection review with that project setting. The
+instructions repeat the model selection after restart.
+
+The successful build points to the same disposable project instructions.
+A [shared check](../../../../tools/web-qualification/build-guard.mjs)
+rejects linked output directories in the launcher and the trial config.
+Both link directions passed their refusal tests on macOS. The staging
+and alternate output checks passed again. All 1,221 acceptance-tool
+tests passed.

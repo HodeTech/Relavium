@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { trialBuildRefusal } from './build-guard.mjs';
 
 const root = new URL('../../', import.meta.url);
 const { scripts } = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'));
@@ -24,3 +27,23 @@ test('the root trial command refuses staging before invoking even the ordinary b
     assert.equal(result.stderr.trim(), 'The MVP-7 local trial cannot be used for package staging.');
   }
 });
+
+test(
+  'the Mac trial rejects an output link in either direction before cleaning',
+  {
+    skip: process.platform !== 'darwin' || process.arch !== 'arm64',
+  },
+  (t) => {
+    for (const [dir, link] of [
+      ['dist', 'mvp7.local'],
+      ['mvp7.local', 'dist'],
+    ]) {
+      const cli = mkdtempSync(join(tmpdir(), 'relavium-trial-'));
+      t.after(() => rmSync(cli, { recursive: true, force: true }));
+      mkdirSync(join(cli, dir));
+      assert.equal(trialBuildRefusal(cli), undefined);
+      symlinkSync(dir, join(cli, link));
+      assert.match(trialBuildRefusal(cli), /separate directories/);
+    }
+  },
+);

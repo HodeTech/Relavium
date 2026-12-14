@@ -1,16 +1,14 @@
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { trialBuildRefusal } from './build-guard.mjs';
 
 function refuse(message) {
   process.stderr.write(message + '\n');
   process.exit(1);
 }
 
-// Candidate mode changes the ordinary build too. Check before touching
-// dist or the native inventory, even for an empty staging variable.
-if (process.env.RELAVIUM_CLI_CANDIDATE_STAGING !== undefined)
-  refuse('The MVP-7 local trial cannot be used for package staging.');
-if (process.platform !== 'darwin' || process.arch !== 'arm64')
-  refuse('The MVP-7 local trial requires macOS arm64.');
+const reason = trialBuildRefusal(fileURLToPath(new URL('../../apps/cli/', import.meta.url)));
+if (reason) refuse(reason);
 if (process.argv.length !== 2) refuse('The MVP-7 local trial takes no arguments.');
 
 const cwd = new URL('../../', import.meta.url);

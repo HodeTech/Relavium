@@ -1,14 +1,11 @@
-import { chmod, cp, readFile, realpath } from 'node:fs/promises';
+import { chmod, cp, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { defineConfig, type Options } from 'tsup';
+import { trialBuildRefusal } from '../../tools/web-qualification/build-guard.mjs';
 import ordinary from './tsup.config.js';
 
 // Private qualification only. Keep the normal dist, package inputs and
 // migration directory intact. No runtime flag can select this table.
-if (process.platform !== 'darwin' || process.arch !== 'arm64')
-  throw new Error('The MVP-7 local trial requires macOS arm64.');
-if (process.env['RELAVIUM_CLI_CANDIDATE_STAGING'] !== undefined)
-  throw new Error('The MVP-7 local trial cannot be used for package staging.');
 if (Array.isArray(ordinary) || typeof ordinary === 'function')
   throw new Error('Expected the ordinary CLI bundle configuration.');
 
@@ -60,7 +57,7 @@ const local: Options = {
     await cp('dist/native-fs', resolve(outDir, 'native-fs'), { recursive: true });
     await chmod(resolve(outDir, 'index.js'), 0o755);
     console.log(
-      'Start the private trial from the repository root with node apps/cli/mvp7.local/index.js',
+      'Private build ready. Start in a disposable project using docs/roadmap/phases/mvp-7/qualification.md#private-macos-trial',
     );
   },
 };
@@ -69,12 +66,8 @@ export default defineConfig(async (overrides) => {
   // Check before tsup cleans its output. Never redirect a trial into dist.
   if (overrides.outDir !== undefined && overrides.outDir !== outDir)
     throw new Error('The MVP-7 trial requires its own output directory.');
-  const existing = await realpath(outDir).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return undefined;
-    throw error;
-  });
-  if (existing && existing !== resolve(outDir))
-    throw new Error('The MVP-7 output directory must not be a link.');
+  const reason = trialBuildRefusal();
+  if (reason) throw new Error(reason);
   await verifyTable('dist', standard, trial);
   return local;
 });
