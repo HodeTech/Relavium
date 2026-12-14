@@ -6717,6 +6717,15 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
         }
         expect(JSON.stringify(requests)).not.toContain(key);
         expect(JSON.stringify(live)).not.toContain(query);
+        if (action === 'decline') {
+          const [declined] = store.getSnapshot().toolDisplays.values();
+          if (!declined) throw new Error('Missing declined search');
+          store.openDetails(declined.callId);
+          const preview = store.getSnapshot().review?.document?.preview;
+          expect(preview?.target).toBe('Exa API');
+          expect(JSON.stringify(preview)).not.toContain('May use credits');
+          store.closeDetails();
+        }
       } finally {
         built.session.cancel();
         await built.closeMcp?.();

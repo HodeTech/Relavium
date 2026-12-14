@@ -491,17 +491,31 @@ function toolCallRows(
     ).length;
     const count = entry.calls.length + (entry.omitted ?? 0);
     const searches = new Set<string>();
-    let unsent = false;
+    let unsent = 0;
+    let sent = 0;
+    let excerpts = 0;
     if (!group.expanded && displays) {
       for (const call of entry.calls) {
-        const state = displays.get(call.id)?.keyedSearch;
-        if (state === 'not-sent') unsent = true;
-        else if (state) searches.add(searchLabel(state));
+        const display = displays.get(call.id);
+        if (display?.pageExcerpt) excerpts++;
+        const state = display?.keyedSearch;
+        if (state === 'not-sent') unsent++;
+        else if (state) {
+          sent++;
+          searches.add(searchLabel(state));
+        }
       }
     }
     const status = [
-      ...(searches.size ? ['Search sent', ...searches, 'May use credits'] : []),
-      unsent ? 'Search not sent' : '',
+      ...(sent
+        ? [
+            sent === 1 ? 'Search sent' : String(sent) + ' searches sent',
+            ...searches,
+            'May use credits',
+          ]
+        : []),
+      unsent ? (unsent === 1 ? 'Search not sent' : String(unsent) + ' searches not sent') : '',
+      excerpts ? String(excerpts) + (excerpts === 1 ? ' page excerpt' : ' page excerpts') : '',
       failed > 0 ? `${failed} failed` : '',
       denied > 0 ? `${denied} denied` : '',
       unknown > 0 ? `${unknown} unresolved` : '',
@@ -1265,13 +1279,15 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
   const target =
-    display?.keyedSearch === 'not-sent'
-      ? ' → Search not sent'
-      : display?.keyedSearch
-        ? ' → Sent · ' + searchLabel(display.keyedSearch) + ' · May use credits'
-        : display?.target === undefined
-          ? ''
-          : ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
+    display?.toolId === 'web_search' && outcome === 'running' && display.target !== undefined
+      ? ' → Exa API · May use credits'
+      : display?.keyedSearch === 'not-sent'
+        ? ' → Search not sent'
+        : display?.keyedSearch
+          ? ' → Sent · ' + searchLabel(display.keyedSearch) + ' · May use credits'
+          : display?.target === undefined
+            ? ''
+            : ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
   const stats =
     display?.stats === undefined
       ? ''

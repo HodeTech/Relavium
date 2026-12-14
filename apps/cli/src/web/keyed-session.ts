@@ -77,7 +77,7 @@ export function keyedSession(
         description:
           'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.',
         effect: () => 3,
-        preview: () => ({ kind: 'operation', target: 'Exa API · May use credits', fields: [] }),
+        preview: () => ({ kind: 'operation', target: 'Exa API', fields: [] }),
         dispatch(args, _host, ctx) {
           const send = ctx.reviewNetwork && calls.get(ctx.reviewNetwork);
           if (!send) return refuse();

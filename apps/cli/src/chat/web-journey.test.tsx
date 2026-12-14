@@ -1,4 +1,5 @@
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
+import { stripVTControlCharacters } from 'node:util';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
@@ -138,7 +139,11 @@ async function setup(
                     { url: second, title: 'Old guide', highlights: ['Atlas guide'] },
                   ],
         })
-      : '<main><p>Atlas allows ' + (hop.url === first ? '30' : '15') + ' seconds.</p></main>';
+      : '<main><p>Atlas allows ' +
+        (hop.url === first ? '30' : '15') +
+        ' seconds.</p>' +
+        (hop.url === second && alt ? '<p>Appendix</p>'.repeat(425) : '') +
+        '</main>';
     return Promise.resolve({
       status: 200,
       location: undefined,
@@ -281,6 +286,8 @@ const terminal = {
   },
 };
 const wait = { timeout: 7500 };
+const frameText = (screen: ReturnType<typeof render>) =>
+  stripVTControlCharacters(screen.lastFrame() ?? '').replace(/\s+/gu, ' ');
 const prompt = 'Compare the Atlas guides and check the team policy.';
 const runs = ['Home', 'Chat'].flatMap((host) =>
   [true, false].flatMap((alt) => [true, false].map((guided) => ({ host, alt, guided }))),
@@ -669,8 +676,12 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         expect(prompts).not.toHaveBeenCalled();
         expect(sheets.size).toBe(0);
         await vi.waitFor(() => {
-          expect(screen.lastFrame()?.replace(/\s+/gu, ' ')).toContain(answer);
+          expect(frameText(screen)).toContain(answer);
         }, wait);
+        if (alt) {
+          expect(displays[2]?.target).toContain('Page excerpt');
+          expect(frameText(screen)).toContain('1 page excerpt');
+        }
         if (!guided) {
           expect(screen.lastFrame()).toContain('Results returned');
           expect(screen.lastFrame()).toContain('May use credits');
@@ -710,9 +721,9 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     20000,
   );
 
-  it.each(['Chat', 'Home'])(
-    '%s renews turn budgets through the queue and resume without replaying writes',
-    async (host) => {
+  it.each(runs.filter((row) => !row.guided))(
+    '$host with alternate screen $alt renews turn budgets through the queue and resume without replaying writes',
+    async ({ host, alt }) => {
       const searches = (start: number, count: number) =>
         Array.from({ length: count }, (_, i) => {
           const id = String(start + i);
@@ -729,13 +740,13 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         ...searches(7, 1),
         textTurn('Resumed.'),
       ];
-      const { deps, f, prompts, sheets, client } = await fixture(false, false, scripts, 'write');
+      const { deps, f, prompts, sheets, client } = await fixture(false, alt, scripts, 'write');
       const networkProfiles = f.networkReview.profiles;
       const batch = ['web_search', 'web_search', 'web_search', 'publish'];
       let sessionId = '';
       await mounted(
         host,
-        false,
+        alt,
         deps,
         f,
         async (_store, screen, id) => {
@@ -743,6 +754,8 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           expect(f.sends).toEqual([...batch, ...batch]);
           expect(JSON.stringify(f.requests[5]?.messages)).toContain(nextPrompt);
           await vi.waitFor(() => expect(screen.lastFrame()).toContain('Second set.'), wait);
+          if (alt) expect(frameText(screen)).toContain('3 searches sent');
+          else expect(frameText(screen).match(/May use credits/gu)).toHaveLength(6);
         },
         true,
       );
@@ -801,19 +814,23 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     20000,
   );
 
-  it.each([
-    ['Chat', 'offline', 'Search not sent'],
-    ['Home', 'offline', 'Search not sent'],
-    ['Chat', 'empty', 'No matches'],
-    ['Home', 'empty', 'No matches'],
-    ['Chat', 'unusable', 'No readable sources'],
-    ['Home', 'unusable', 'No readable sources'],
-  ] as const)(
-    '%s shows the search outcome for %s evidence',
-    async (host, access, label) => {
+  const attempted = [
+    ['offline', 'Search not sent'],
+    ['empty', 'No matches'],
+    ['unusable', 'No readable sources'],
+  ] as const;
+  it.each(
+    runs
+      .filter((row) => !row.guided)
+      .flatMap(({ host, alt }) =>
+        attempted.map(([access, label]) => ({ host, alt, access, label })),
+      ),
+  )(
+    '$host with alternate screen $alt shows the search outcome for $access evidence',
+    async ({ host, alt, access, label }) => {
       const { deps, f, prompts, sheets } = await fixture(
         false,
-        false,
+        alt,
         [
           call('search', 'web_search', { query }),
           textTurn('I could not verify the current limit.'),
@@ -821,21 +838,35 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         access,
       );
       let inspected = false;
-      await mounted(host, false, deps, f, async (_store, screen) => {
+      await mounted(host, alt, deps, f, async (store, screen) => {
         await vi.waitFor(() => {
-          const frame = screen.lastFrame()?.replace(/\s+/gu, ' ');
+          const frame = frameText(screen);
           expect(frame).toContain(label);
           expect(frame?.includes('May use credits')).toBe(access !== 'offline');
           expect(frame).not.toContain(query);
           expect(frame).not.toContain('example-search-key-synthetic');
         }, wait);
+        expect(sheets.size).toBe(0);
+        if (access === 'offline') {
+          const [search] = store.getSnapshot().toolDisplays.values();
+          if (!search) throw new Error('Missing search');
+          store.openDetails(search.callId);
+          await vi.waitFor(() => expect(frameText(screen)).toContain('Sources for this turn'), {
+            timeout: 1800,
+          });
+          expect(frameText(screen)).toContain('Search not sent');
+          const details = store.getSnapshot().review?.document?.preview;
+          expect(details?.target).toBe('Exa API');
+          expect(JSON.stringify(details)).not.toContain('May use credits');
+          expect(screen.lastFrame()).not.toContain('May use credits');
+          store.closeDetails();
+        }
         inspected = true;
       });
       expect(inspected).toBe(true);
       expect(f.sends).toEqual(access === 'offline' ? [] : ['web_search']);
       expect(f.argumentsSent).toEqual(access === 'offline' ? [] : [paid(query)]);
       expect(prompts).not.toHaveBeenCalled();
-      expect(sheets.size).toBe(0);
     },
     20000,
   );

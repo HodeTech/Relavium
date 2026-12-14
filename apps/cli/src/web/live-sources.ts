@@ -195,6 +195,7 @@ export function liveSources() {
           : '';
       return {
         hadSources: true as const,
+        ...(item.kind === 'Page read' && item.excerpt ? { pageExcerpt: true as const } : {}),
         ...(item.keyedSearch ? { keyedSearch: item.keyedSearch } : {}),
         ...(target ? { target: target + suffix } : {}),
       };
