@@ -180,6 +180,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
           context,
           origin,
           web,
+          port.surface,
           port.workOwner,
           operator?.mcp ? launch : undefined,
           undefined,

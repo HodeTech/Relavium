@@ -52,6 +52,26 @@ describe.skipIf(process.platform === 'win32')('one approved public GET', () => {
     vi.restoreAllMocks();
     rmSync(home, { recursive: true, force: true });
   });
+  it.each(['45', 'Thu, 01 Jan 2026 00:00:45 GMT', 'invalid retry text', '9000000', '45, 20'])(
+    'reports throttling without a retry or raw header (%s)',
+    async (value) => {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 1));
+      egress.openConnection.mockResolvedValueOnce({
+        ...response('text/plain', 'Busy', 429),
+        headers: { 'retry-after': value },
+      });
+      const result = await read();
+      expect(result.sent).toBe(true);
+      expect(result.evidence).toBeUndefined();
+      expect(result.summary).toContain('Rate limited');
+      expect(result.summary).not.toContain(value);
+      expect(result.retryAt).toBe(
+        value === '45' || value.startsWith('Thu') ? '2026-01-01T00:00:45.000Z' : undefined,
+      );
+      expect(egress.openConnection).toHaveBeenCalledOnce();
+      expect(dispose).toHaveBeenCalledOnce();
+    },
+  );
   it('uses the selected port and exact encoded query once without following links', async () => {
     egress.openConnection.mockResolvedValueOnce(
       response('text/html; charset="UTF-8"', '<main>Use 30 seconds.<img src="/asset"></main>'),

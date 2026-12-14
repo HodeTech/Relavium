@@ -197,7 +197,10 @@ export function pageSession(
         failed = !result.evidence;
         summary = result.summary + (slot?.exhausted() ? ' Page limit reached.' : '');
         if (!result.sent) throw new ToolUnavailableError(id, 'page');
-        network.sources.page(ctx.effectAttempt?.toolCallId, summary, attempt, result.evidence);
+        const details = result.retryAt
+          ? summary + ' Site suggests waiting until ' + result.retryAt
+          : summary;
+        network.sources.page(ctx.effectAttempt?.toolCallId, details, attempt, result.evidence);
         return (
           result.evidence ?? {
             kind: 'Page not read',

@@ -75,6 +75,7 @@ export class PagesRetiredError extends Error {
 }
 
 export interface WebPermissionsPort {
+  readonly chatSave?: () => 'saved' | 'empty' | 'failed';
   readonly standardFile?: boolean;
   readonly recent?: () => readonly string[];
   readonly pages?: () => PageSettings;
@@ -179,6 +180,7 @@ export function createOperatorSettingsPort(
     readonly work?: EgressWorkOptions;
     readonly nativeProcesses?: NativeProcessController;
     readonly mcpPrompts?: NativePromptFlow;
+    readonly chatSave?: WebPermissionsPort['chatSave'];
     readonly network?: NetworkReviewAccess;
     readonly configuredAuto?: () => boolean;
   },
@@ -205,6 +207,7 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {
+      ...(catalogOptions?.chatSave ? { chatSave: catalogOptions.chatSave } : {}),
       standardFile,
       ...(mcpAccess && catalogOptions && !explicit
         ? {

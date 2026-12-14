@@ -17,6 +17,7 @@ import { startPopupWork, type PopupWorkOwner } from './popup-work.js';
 import { pageSteps, pageControls } from './page-session.js';
 import { openSearchSession } from './search-session.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import type { SettingsSurface } from './settings-port.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
 const olderVersion = 'For older versions, remove the [chat_http] table first.';
@@ -67,6 +68,7 @@ export function openWebAccess(
   parent: PopupContext,
   origin: PopupOrigin,
   port: WebPermissionsPort,
+  surface: SettingsSurface,
   owner?: PopupWorkOwner,
   manage?: (
     permissions: PopupContext,
@@ -85,8 +87,25 @@ export function openWebAccess(
     : refreshHint;
   const searchAction = port.search ? [{ key: 's', verb: 'search' }] : [];
   let cancelEntry: ((ctx: PopupContext) => void) | undefined;
+  const restart = () => {
+    if (surface === 'home') return ['After relaunch, use /resume to reopen a saved chat.'];
+    const saved = port.chatSave?.();
+    return [
+      saved === 'saved'
+        ? 'Completed chat turns saved.'
+        : saved === 'empty'
+          ? 'No saved turns in this chat.'
+          : saved === 'failed'
+            ? 'Saving failed. Copy anything you need.'
+            : 'Chat save status unknown. Copy anything you need.',
+      surface === 'home-chat'
+        ? 'After relaunch, open /resume in Home.'
+        : 'After restart, open the standalone resume picker for saved chats.',
+      'Send the request again. Page text is not restored.',
+    ];
+  };
   const pages = port.pages
-    ? pageControls(port, repair, olderVersion, (context, kind, back) => {
+    ? pageControls(port, repair, olderVersion, restart, (context, kind, back) => {
         cancelEntry = back;
         context.goToStep(kind === 'domain' ? DOMAIN : LINK);
       })
@@ -105,7 +124,17 @@ export function openWebAccess(
         read,
         owner,
         (focus) =>
-          openWebAccess(permissions, origin, port, owner, manage, focus, refreshTools, restore),
+          openWebAccess(
+            permissions,
+            origin,
+            port,
+            surface,
+            owner,
+            manage,
+            focus,
+            refreshTools,
+            restore,
+          ),
         manage
           ? (selection) =>
               manage(permissions, selection, (restored) => showSearch(restored, 'manage'))
@@ -266,6 +295,7 @@ export function openWebAccess(
           ...(action === 'add'
             ? [
                 'Starts next launch. Copy unsent drafts before restart.',
+                ...(showPages ? restart() : []),
                 'Per-call review covers paths, queries, headers and bodies.',
                 'Authored HTTP is off in Auto. Page access stays separate.',
                 olderVersion,
@@ -433,7 +463,7 @@ export function openWebAccess(
         }
       },
       chordRefused(context) {
-        if ((context.stepIndex() ?? 0) > REVIEW) pages?.pages(context);
+        // Disarming has already restored and refreshed the previous step.
         context.notify('Nothing saved. Start the review again.');
       },
       closed() {

@@ -115,7 +115,11 @@ describe('Web access in /permissions', () => {
     };
     return { ...rig, content, key, enter, save, paste, http, frames, step, rowsWithStatus };
   };
-  const controlled = async (surface: SettingsSurface, scenario?: 'limit' | 'unconfirmed') => {
+  const controlled = async (
+    surface: SettingsSurface,
+    scenario?: 'limit' | 'unconfirmed',
+    chatSave?: WebPermissionsPort['chatSave'],
+  ) => {
     const { pageLaunch } = await import('../web/page-permissions.js');
     const { liveSources } = await import('../web/live-sources.js');
     const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
@@ -141,6 +145,7 @@ describe('Web access in /permissions', () => {
       () => {},
       undefined,
       {
+        ...(chatSave ? { chatSave } : {}),
         network: {
           profiles: { current, enabled: () => false, pages: { current, egress } },
           sources,
@@ -251,6 +256,66 @@ describe('Web access in /permissions', () => {
           expect(ui.step()).toBe(0);
           expect(saved()).toBe(original);
           expect(ui.egress.resolveHost).not.toHaveBeenCalled();
+        } finally {
+          ui.host.dispose();
+        }
+      },
+    );
+    it.each([
+      ['saved', 'Completed chat turns saved.'],
+      ['failed', 'Saving failed.'],
+      ['empty', 'No saved turns in this chat.'],
+    ] as const)('states %s turn persistence ahead of a restart', async (state, message) => {
+      const ui = await controlled('home-chat', undefined, () => state);
+      try {
+        ui.choose('domain');
+        ui.paste('new.example');
+        ui.enter();
+        const review = JSON.stringify(ui.content());
+        expect(review).toContain(message);
+        expect(review).toContain('/resume');
+        expect(saved()).toBe(original);
+      } finally {
+        ui.host.dispose();
+      }
+    });
+    it.each(['early', 'timeout'])(
+      'preserves live selections after %s batch confirmation',
+      async (reason) => {
+        const ui = await controlled('standalone-chat');
+        try {
+          ui.sources.search(
+            'hits',
+            'Results',
+            ['a', 'b'].map((site) => ({
+              id: ui.sources.identifier(),
+              title: 'Guide',
+              url: 'https://' + site + '.example/path',
+              snippet: null,
+            })),
+            false,
+          );
+          ui.choose('recent');
+          ui.key(' ');
+          ui.key('', { downArrow: true });
+          ui.key(' ');
+          ui.enter();
+          for (let i = 0; i < 20; i++) ui.key('', { downArrow: true });
+          ui.enter();
+          ui.host.shown(ui.host.getSnapshot());
+          if (reason === 'early') ui.press('y', { ctrl: true });
+          else ui.clock.advance(10001);
+          expect(ui.step()).toBe(7);
+          expect(ui.rowsWithStatus()).toEqual(
+            expect.arrayContaining(['a.example Selected', 'b.example Selected']),
+          );
+          expect(saved()).toBe(original);
+          ui.save();
+          expect(saved()).toBe(original);
+          ui.choose('review');
+          ui.confirm();
+          expect(saved()).toContain('a.example');
+          expect(saved()).toContain('b.example');
         } finally {
           ui.host.dispose();
         }
@@ -436,6 +501,13 @@ describe('Web access in /permissions', () => {
           expect(saved()).not.toMatch(/private-path|three.example|fake.example/u);
           expect(ui.pages().destinations.every((d) => !d.selected)).toBe(true);
           expect(ui.egress.openConnection).not.toHaveBeenCalled();
+          ui.choose('one.example:443');
+          const review = JSON.stringify(ui.content());
+          expect(review).toContain('Copy unsent drafts');
+          expect(review).toContain(
+            surface === 'home-chat' ? '/resume' : 'standalone resume picker',
+          );
+          expect(review).toContain('Chat save status unknown');
         } finally {
           ui.host.dispose();
         }

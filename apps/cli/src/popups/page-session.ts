@@ -56,6 +56,7 @@ export function pageControls(
   port: WebPermissionsPort,
   repair: (error: unknown) => string,
   olderVersion: string,
+  restart: () => string[],
   manual: (
     context: PopupContext,
     kind: 'domain' | 'link',
@@ -196,7 +197,9 @@ export function pageControls(
       const update = view.prepare(target.name, target.port, remove);
       pending = () => {
         update();
-        return 'Project page access updated.';
+        return !remove && !target.active
+          ? 'Selected for next launch. Copy unsent drafts.'
+          : 'Project page access updated.';
       };
       ctx.setContent(
         CONFIRM,
@@ -220,7 +223,8 @@ export function pageControls(
                   ? view.refreshTools
                     ? 'Refresh tools before the next eligible turn.'
                     : 'Available from the next eligible turn.'
-                  : 'Available next launch. Copy unsent drafts before restarting. Resume a saved chat and send your request again.',
+                  : 'Available next launch. Copy unsent drafts before restarting.',
+                ...(!target.active ? restart() : []),
               ]),
         ]),
         [],
@@ -252,6 +256,7 @@ export function pageControls(
           ...names,
           'All HTTPS ports, no subdomains. Authored HTTP asks each time and stays off in Auto.',
           'Starts next launch. Project page access stays off until selected separately. Copy unsent drafts before restarting.',
+          ...restart(),
           olderVersion,
           ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
         ]),

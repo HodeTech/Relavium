@@ -18,6 +18,7 @@ export interface PageProfile {
 const reasons = {
   redirect: 'Redirect refused. Review a direct URL.',
   unavailable: 'Site unavailable.',
+  limited: 'Rate limited (429). No retry sent.',
   denied: 'Access refused. No sign-in attempted.',
   media: 'Unsupported format. Use static HTML, text, Markdown or JSON.',
   encoding: 'Requires uncompressed UTF-8.',
@@ -34,12 +35,25 @@ export interface PageReply {
   readonly sent: boolean;
   readonly summary: string;
   readonly evidence?: PageEvidence;
+  /** A normalized hint for live inspection only. Never schedule a retry. */
+  readonly retryAt?: string;
+}
+
+function retryHint(value: string | undefined) {
+  if (!value || value.length > 29) return {};
+  const now = Date.now();
+  const delta = /^\d{1,5}$/u.test(value);
+  const when = new Date(delta ? now + Number(value) * 1000 : Date.parse(value));
+  const wait = when.getTime() - now;
+  if (!(wait > 0 && wait <= 86400000) || (!delta && when.toUTCString() !== value)) return {};
+  return { retryAt: when.toISOString() };
 }
 
 function classify(response: HopResponse): { type: PageType } | { reason: Reason } {
   const { status, headers } = response;
   if (status >= 300 && status < 400) return { reason: 'redirect' };
   if (status === 401 || status === 403) return { reason: 'denied' };
+  if (status === 429) return { reason: 'limited' };
   if (status !== 200) return { reason: 'unavailable' };
   if (headers?.['content-disposition'] && !/^inline$/iu.test(headers['content-disposition']))
     return { reason: 'download' };
@@ -150,7 +164,10 @@ export async function readPage(options: PageRead): Promise<PageReply> {
         try {
           inner.throwIfAborted();
           const content = classify(response);
-          if ('reason' in content) return failure(content.reason);
+          if ('reason' in content)
+            return content.reason === 'limited'
+              ? { ...failure(content.reason), ...retryHint(response.headers?.['retry-after']) }
+              : failure(content.reason);
           const bytes = await readBounded(response.body, 1024 * 1024, dispose);
           dispose();
           const evidence = await extractPage(bytes, content.type, url, id, inner);

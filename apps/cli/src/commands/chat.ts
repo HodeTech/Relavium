@@ -4710,6 +4710,12 @@ export function createChatLineHandler(
                     () => built.workOwner?.assertAdmitting(),
                     modeControl.beforeTurn,
                     {
+                      chatSave: () =>
+                        persister.durabilityFailure
+                          ? 'failed'
+                          : persister.hasSavedTurns
+                            ? 'saved'
+                            : 'empty',
                       ...(built.networkReview
                         ? {
                             configuredAuto: modeControl.configuredAuto,
