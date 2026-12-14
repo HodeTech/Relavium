@@ -96,6 +96,7 @@ function call(id: string, name: string, args: unknown): StreamChunk[] {
 
 type Access =
   | 'fresh'
+  | 'selected-key'
   | 'changed'
   | 'lookup'
   | 'write'
@@ -175,7 +176,7 @@ async function setup(
   const keys = new Map<string, string>();
   const qualified = composeNetworkProfiles(
     {
-      ...(fresh ? { publicWeb: true } : {}),
+      ...(fresh || access === 'selected-key' ? { publicWeb: true } : {}),
       pages: true,
       keyed: 'unattended',
       connections: [{ transport: 'http', local: false, bearer: false }],
@@ -688,6 +689,51 @@ async function withdraw(home: string, cwd: string, operation: Withdrawal) {
 
   if (result.stdout !== 'withdrawn') throw new Error('Withdrawal did not complete');
 }
+
+describe.skipIf(process.platform === 'win32')('selected personal search in Plan', () => {
+  it.each(['approve', 'reject'] as const)(
+    'discloses the cost before a one-time %s decision',
+    async (outcome) => {
+      const cards: unknown[] = [];
+      const { deps, f } = await fixture(
+        false,
+        true,
+        [call('billable', 'web_search', { query, maxResults: 3 }), textTurn(answer)],
+        'selected-key',
+        (request, cacheable, _signal, live, _facts, presentation) => {
+          cards.push({
+            id: request.toolId,
+            cacheable,
+            why: presentation?.why,
+            warnsAboutCredits: live?.privateReview?.target?.includes('May use credits'),
+            sends: [...f.sends],
+          });
+          return outcome === 'approve'
+            ? Promise.resolve({ outcome, scope: 'once' } as const)
+            : Promise.resolve({ outcome });
+        },
+      );
+      await research(deps, f, 'plan');
+      expect(cards).toEqual([
+        {
+          id: 'web_search',
+          cacheable: false,
+          why: 'plan_web',
+          warnsAboutCredits: true,
+          sends: [],
+        },
+      ]);
+      const offer = f.requests[0]?.tools?.find((t) => t.name === 'web_search');
+      expect(offer?.description).toContain('account credits');
+      expect(JSON.stringify(offer?.parameters)).toContain('maxResults');
+      expect(f.sends).toEqual(outcome === 'approve' ? ['web_search'] : []);
+      expect(f.argumentsSent).toEqual(
+        outcome === 'approve' ? [{ ...paid(query), numResults: 3 }] : [],
+      );
+      expect(f.mcp.methods).not.toContain('tools/call');
+    },
+  );
+});
 
 describe.skipIf(process.platform === 'win32')('public research in a fresh project', () => {
   it.each(['auto', 'ask', 'accept-edits', 'plan'] as const)(
