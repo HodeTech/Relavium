@@ -1,0 +1,121 @@
+name: Relavium website · development 404 deployment
+
+on:
+  push:
+    tags:
+      - 'website-hetzner-once-9d12f5ccd'
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: Validate and package website
+    if: >-
+      github.event_name == 'push' &&
+      github.event.created == true &&
+      github.run_attempt == 1 &&
+      github.repository == 'HodeTech/Relavium' &&
+      github.ref == 'refs/tags/website-hetzner-once-9d12f5ccd' &&
+      github.actor == 'cemililik' &&
+      github.triggering_actor == 'cemililik'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: 9d12f5ccd4d19bd0ace6a3c0299d05e88cd47a08
+          persist-credentials: false
+      - name: Verify scripts and create release archive
+        run: |
+          node --check site/workflow.js
+          node --check site/script.js
+          test "$(git rev-parse HEAD)" = 9d12f5ccd4d19bd0ace6a3c0299d05e88cd47a08
+          python3 infra/hetzner/website-deploy.py bundle "$RUNNER_TEMP/relavium-website.tar"
+          printf '%s  %s\n' 'a7933905b6fda017f40f340c3d12d5fa7136ff2c0cb81281ebff998898237515' "$RUNNER_TEMP/relavium-website.tar" | sha256sum -c -
+      - name: Keep the reviewed release archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relavium-website
+          path: ${{ runner.temp }}/relavium-website.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Publish relavium.ai
+    needs: bundle
+    if: >-
+      github.event_name == 'push' &&
+      github.event.created == true &&
+      github.run_attempt == 1 &&
+      github.repository == 'HodeTech/Relavium' &&
+      github.ref == 'refs/tags/website-hetzner-once-9d12f5ccd' &&
+      github.actor == 'cemililik' &&
+      github.triggering_actor == 'cemililik'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {}
+    environment:
+      name: website-hetzner-production
+      url: https://relavium.ai/
+    concurrency:
+      group: website-hetzner-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: relavium-website
+          path: ${{ runner.temp }}/website-release
+      - name: Upload and verify on Hetzner
+        env:
+          DEPLOY_KEY: ${{ secrets.WEBSITE_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.WEBSITE_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${DEPLOY_KEY:?Website deploy key is missing}"
+          : "${DEPLOY_KNOWN_HOSTS:?Pinned SSH host key is missing}"
+          identity="$(mktemp -d)"
+          trap 'rm -r -- "$identity"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$identity/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$identity/known_hosts"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          ssh -F /dev/null -i "$identity/key" -p 2223 -T \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$identity/known_hosts" \
+            relavium-web-deploy@2.29.222.99 publish < "$RUNNER_TEMP/website-release/relavium-website.tar"
+
+      - name: Verify the approved files and custom 404 over public HTTPS
+        run: |
+          python3 - "$RUNNER_TEMP/website-release/relavium-website.tar" <<'PYTHON'
+          from concurrent.futures import ThreadPoolExecutor
+          import sys
+          import tarfile
+          from urllib.error import HTTPError
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
+
+          with tarfile.open(sys.argv[1]) as archive:
+              files = {member.name: archive.extractfile(member).read()
+                       for member in archive if member.isfile()}
+
+          def verify(path, content, status):
+              request = Request("https://relavium.ai" + path, headers={"Accept-Encoding": "identity"})
+              try:
+                  response = urlopen(request, timeout=14)
+              except HTTPError as error:
+                  response = error
+              with response:
+                  if response.status != status or response.read(len(content) + 1) != content:
+                      raise SystemExit(f"Public HTTPS mismatch for {path}: {response.status}")
+
+          checks = [
+              ("/" if name == "index.html" else "/" + quote(name), body, 404 if name == "404.html" else 200)
+              for name, body in files.items()
+          ]
+          checks.append(("/missing/deployment-check/unknown", files["404.html"], 404))
+          with ThreadPoolExecutor(max_workers=5) as executor:
+              list(executor.map(lambda check: verify(*check), checks))
+          print(f"Verified {len(files)} public HTTPS files and the custom missing-page response.")
+          PYTHON
