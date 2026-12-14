@@ -444,7 +444,7 @@ export function openSearchSession(
         ctx,
         'This project · ' + current.project,
         ...searchAccountTerms,
-        'Up to 600 characters and 75 words. Five results by default, ten at most. Up to three searches per turn.',
+        'Up to 600 characters and 75 words. Five results by default, ten at most.',
         'Auto can spend credits on queued turns. No automatic fallback.',
         'Results go to approved models. Model processing may cost money. Chat history and terminal scrollback can retain facts and links.',
       );
@@ -454,7 +454,7 @@ export function openSearchSession(
         'This project · ' + current.project,
         'Use public text only. Exa receives the phrase twice via MCP, as query and objective.',
         'Limited free access. No automatic switch to paid search.',
-        'Up to 600 characters and 75 words. Five results requested per MCP search.',
+        'Up to 600 characters and 75 words. Five results requested per MCP search. No per-turn search cap by default. See /settings limits.',
         'Model providers may charge for processing results. Chat history and terminal scrollback can retain facts and links.',
         'A connection check sends no search. Independent MCP tools keep their own permissions.',
       );

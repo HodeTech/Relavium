@@ -103,6 +103,8 @@ export interface ResolvedChatConfig {
   readonly checkpointToolTurns?: ChatConfig['checkpoint_tool_turns'] | undefined;
   /** `[chat].max_tool_corrections` — consecutive no-progress rounds a turn tolerates (ADR-0131/0136). Absent ⇒ 3. */
   readonly maxToolCorrections?: ChatConfig['max_tool_corrections'] | undefined;
+  /** Operator-only Web counters for the life of this driver. */
+  readonly webTurnLimits?: import('@relavium/shared').WebTurnLimits | undefined;
   /** `[chat].max_messages` — the history-trim threshold consumed by `/trim` + the auto-compaction failure
    *  fallback (→ `SessionDeps.maxMessages`; ADR-0062). */
   readonly maxMessages: ChatConfig['max_messages'];
@@ -419,6 +421,7 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig) {
     maxToolTurns: chat.maxToolTurns,
     checkpointToolTurns: chat.checkpointToolTurns,
     maxToolCorrections: chat.maxToolCorrections,
+    webTurnLimits: chat.webTurnLimits,
     autoCompact: chat.autoCompact,
     compactThreshold: chat.compactThreshold,
     commandTimeoutSeconds: chat.commandTimeoutSeconds,
@@ -515,6 +518,10 @@ function resolveChat(
     maxToolTurns: resolveChatLimit('max_tool_turns', p, w, global),
     checkpointToolTurns: resolveChatLimit('checkpoint_tool_turns', p, w, global),
     maxToolCorrections: resolveChatLimit('max_tool_corrections', p, w, global),
+    webTurnLimits: {
+      web_searches_per_turn: global?.preferences?.web_searches_per_turn,
+      web_page_reads_per_turn: global?.preferences?.web_page_reads_per_turn,
+    },
     maxMessages: p?.max_messages ?? w?.max_messages,
     autoCompact: describeCompactionPreference('auto_compact', p, w, global).value,
     compactThreshold: describeCompactionPreference('compact_threshold', p, w, global).value,

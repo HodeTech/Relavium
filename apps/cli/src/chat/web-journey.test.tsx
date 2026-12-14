@@ -33,6 +33,7 @@ import { pageSettings } from '../web/page-permissions.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   prepareAutoRisksAccepted,
+  prepareOperatorSetting,
   prepareMcpRegistration,
   globalConfigPath,
 } from '../config/write.js';
@@ -287,7 +288,7 @@ async function setup(
       for (const name of domains)
         pageSettings(context, http, domains, networkReview, accept).prepare(name, 443, false)();
   }
-  prepareAutoRisksAccepted(5, home, undefined, undefined, undefined, 'auto').publish();
+  prepareAutoRisksAccepted(6, home, undefined, undefined, undefined, 'auto').publish();
   return {
     mcp,
     egress,
@@ -1128,7 +1129,13 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         ...searches(7, 1),
         textTurn('Resumed.'),
       ];
-      const { deps, f, prompts, sheets, client } = await fixture(false, alt, scripts, 'write');
+      const { deps, f, prompts, sheets, client, home, cwd } = await fixture(
+        false,
+        alt,
+        scripts,
+        'write',
+      );
+      prepareOperatorSetting('preferences.web_searches_per_turn', 3, { home, cwd }).publish();
       const networkProfiles = f.networkReview.profiles;
       const batch = ['web_search', 'web_search', 'web_search', 'publish'];
       let sessionId = '';
@@ -1314,6 +1321,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
       [...calls, textTurn('unexpected')],
       'withdraw-at-limit',
     );
+    prepareOperatorSetting('preferences.web_searches_per_turn', 3, { home, cwd }).publish();
     const { completion } = await research(deps, f);
     expect(projectSearch({ home, cwd }).value).toBeFalsy();
     expect(f.sends).toHaveLength(3);
@@ -1330,12 +1338,13 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     const batch = Array.from({ length: 4 }, (_, i) =>
       call('q' + String(i), 'web_search', { query: query + ' ' + String(i) }).slice(0, -1),
     ).flat();
-    const { deps, f } = await fixture(
+    const { deps, f, home, cwd } = await fixture(
       false,
       false,
       [[...batch, stop('tool_use')], textTurn('Unexpected')],
       'third-unusable',
     );
+    prepareOperatorSetting('preferences.web_searches_per_turn', 3, { home, cwd }).publish();
     const { completion } = await research(deps, f);
     expect(f.sends).toHaveLength(3);
     expect(f.requests).toHaveLength(1);
@@ -1369,10 +1378,17 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         ),
       );
       scripts[limit]?.unshift({ type: 'text_delta', text: 'Checking another source.' });
-      const { deps, f, prompts, sheets } = await fixture(false, false, [
+      const { deps, f, prompts, sheets, home, cwd } = await fixture(false, false, [
         ...scripts,
         textTurn('End.'),
       ]);
+      prepareOperatorSetting(
+        name === 'web_search'
+          ? 'preferences.web_searches_per_turn'
+          : 'preferences.web_page_reads_per_turn',
+        limit,
+        { home, cwd },
+      ).publish();
       const { completion, last, toolRows, copied } = await research(deps, f);
       expect(copied).toBe('End.');
       expect(toolRows.at(-1)).toContain('skipped');
@@ -1406,6 +1422,66 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
   );
 });
 
+describe.skipIf(process.platform === 'win32')('operator Web counts', () => {
+  it.each(['fresh', 'selected-key', 'guided'] as const)(
+    'goes beyond both old defaults in %s',
+    async (route) => {
+      const search = route === 'guided' ? guidedId : 'web_search';
+      const searches = Array.from({ length: 4 }, (_, i) =>
+        call('s' + String(i), search, { query: query + ' ' + String(i) }),
+      );
+      const pages = Array.from({ length: 6 }, (_, i) =>
+        call('p' + String(i), 'http_request', { url: i % 2 ? first : second }),
+      );
+      const { deps, f, prompts } = await fixture(
+        route === 'guided',
+        true,
+        [...searches, ...pages, textTurn('Done.')],
+        route === 'guided' ? 'lookup' : route,
+      );
+      const { completion, toolRows } = await research(deps, f);
+      expect(completion).toMatchObject({ stopReason: 'stop' });
+      expect(f.sends.slice(0, 4)).toEqual(
+        Array<string>(4).fill(route === 'selected-key' ? 'web_search' : 'web_search_exa'),
+      );
+      expect(f.sends.slice(4)).toEqual([second, first, second, first, second, first]);
+      expect(toolRows.join(' ')).not.toMatch(/limit reached|skipped/iu);
+      const final = f.requests.at(-1)?.tools;
+      expect(final?.map((t) => t.name)).toEqual(expect.arrayContaining([search, 'http_request']));
+      expect(final?.find((t) => t.name === search)?.description).not.toContain('3 searches');
+      expect(final?.find((t) => t.name === 'http_request')?.description).not.toContain('5 pages');
+      expect(prompts).not.toHaveBeenCalled();
+    },
+    20000,
+  );
+
+  it('enforces only one search and two reads in a mixed batch', async () => {
+    const batch = [
+      ...call('one', 'web_search', { query }).slice(0, -1),
+      ...call('two', 'web_search', { query: 'over limit' }).slice(0, -1),
+      ...[first, second, first].flatMap((url, i) =>
+        call('page' + String(i), 'http_request', { url }).slice(0, -1),
+      ),
+      stop('tool_use'),
+    ];
+    const { deps, f, home, cwd } = await fixture(false, true, [batch, textTurn('Done.')], 'fresh');
+    prepareOperatorSetting('preferences.web_searches_per_turn', 1, { home, cwd }).publish();
+    prepareOperatorSetting('preferences.web_page_reads_per_turn', 2, { home, cwd }).publish();
+    const { completion, toolRows } = await research(deps, f);
+    expect(completion).toMatchObject({ stopReason: 'stop' });
+    expect(f.sends).toEqual(['web_search_exa', first, second]);
+    expect(toolRows.filter((row) => row.includes('skipped'))).toHaveLength(2);
+    const tools = f.requests[0]?.tools;
+    expect(tools?.find((t) => t.name === 'web_search')?.description).toContain(
+      '1 search per user message',
+    );
+    expect(tools?.find((t) => t.name === 'http_request')?.description).toContain(
+      '2 pages per user message',
+    );
+    expect(JSON.stringify(f.requests.at(-1)?.messages)).not.toContain('over limit');
+  }, 20000);
+});
+
 describe.skipIf(process.platform === 'win32')('search batches in a fresh project', () => {
   it.each(['ask', 'auto'] as const)(
     'answers from the admitted results in %s',
@@ -1422,7 +1498,7 @@ describe.skipIf(process.platform === 'win32')('search batches in a fresh project
         call('q' + String(i), 'web_search', { query: phrase }).slice(0, -1),
       );
       const cards: string[] = [];
-      const { deps, f, prompts } = await fixture(
+      const { deps, f, prompts, home, cwd } = await fixture(
         false,
         true,
         [[...batch, stop('tool_use')], textTurn(summary)],
@@ -1432,6 +1508,7 @@ describe.skipIf(process.platform === 'win32')('search batches in a fresh project
           return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
         },
       );
+      prepareOperatorSetting('preferences.web_searches_per_turn', 3, { home, cwd }).publish();
       const { completion, last, toolRows } = await research(deps, f, mode);
       expect(
         toolRows.filter((row) => row.includes('Search limit reached for this turn')),

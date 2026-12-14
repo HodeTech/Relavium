@@ -12,7 +12,7 @@ import {
   nonNegativeInt,
   positiveInt,
 } from './common.js';
-import { COMMAND_TIMEOUT_SECONDS } from './chat-limits.js';
+import { COMMAND_TIMEOUT_SECONDS, WEB_TURN_LIMITS, type WebTurnLimitKey } from './chat-limits.js';
 import { DELEGATION_MAX_DEPTH } from './delegation.js';
 import { ReviewerConfigSchema } from './reviewer.js';
 import { validateDeclaredEnv } from './declared-env.js';
@@ -280,6 +280,11 @@ const ChatHttpDomainsSchema = z
     return [...names];
   });
 
+function webTurnLimit(key: WebTurnLimitKey) {
+  const { min, max } = WEB_TURN_LIMITS[key];
+  return z.number().int().min(min).max(max).optional();
+}
+
 export const GlobalConfigSchema = z
   .object({
     update_channel: UpdateChannelSchema.optional(),
@@ -405,6 +410,8 @@ export const GlobalConfigSchema = z
         show_banner: z.boolean().optional(),
         // The operator's base for the four chat limits (ADR-0136 §1): what a repository's `[chat]` values may not exceed.
         // The three turn-count preferences are editable through the typed writer (ADR-0171).
+        web_searches_per_turn: webTurnLimit('web_searches_per_turn'),
+        web_page_reads_per_turn: webTurnLimit('web_page_reads_per_turn'),
         max_turns: chatLimit('max_turns').optional(),
         max_tool_turns: chatLimit('max_tool_turns').optional(),
         checkpoint_tool_turns: chatLimit('checkpoint_tool_turns').optional(),

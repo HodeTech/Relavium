@@ -1085,7 +1085,7 @@ contacts a site just to offer these two tools. See the
   An earlier restricted list still depends on the global domain ceiling.
   Choosing public reads replaces that list. Adding a global domain is
   for authored HTTP or a restricted list. It never starts a request.
-- **Auto** requires acceptance of version 5 once. Routine built-in research
+- **Auto** requires acceptance of version 6 once. Routine built-in research
   can proceed without a card. The CLI checks the request locally. For
   example, a URL with query values or a phrase containing an email address
   prompts for a one-time decision. Invalid destinations and recognized
@@ -1098,8 +1098,10 @@ contacts a site just to offer these two tools. See the
   Review [mode behavior](command-permissions.md#interactive-network-actions)
   before choosing Auto.
 
-**Search limit reached for this turn** means the chat has sent three
-searches for this message. The separate page limit is five reads.
+Search and page reads have **no per-message count limit by default**.
+Set either independently in [`/settings limits`](settings.md#web-limits).
+**Search limit reached for this turn** or **Page limit reached for
+this turn** means the active chat has used that setting's allowance.
 The last admitted call shows the limit. Chat skips any excess requests
 it receives without sending them or asking for approval. The model
 can use the results and explain what it could not verify. Repeated
@@ -1130,6 +1132,29 @@ Those fields contain no query, address or result text. Closing the session
 clears the list. Restoring a conversation does not fetch the pages again or
 rebuild these details. An answer or a user's message may still quote text
 or an address in saved history.
+
+#### Use a personal Exa key
+
+1. Open `/permissions`, press `w` for **Web access**, then `s` for
+   **Search the web**. Choose **With my search key**.
+2. Choose **Save key**. Read the review, press `Enter` and confirm
+   with `Ctrl+Y`. Paste the Exa API key into the masked **Exa API key**
+   field and press `Enter`. The OS keychain stores the key. Saving
+   makes no search and grants no project access.
+3. **Test key · may use credits** is optional. It sends one test search
+   after confirmation and grants no project access.
+4. Select **Use in this project**. Review the recipients and cost, then
+   press `Enter` and `Ctrl+Y`. Reopen Search to check the selection.
+   If the project cannot offer this action, check the selected model
+   and keychain status in an eligible interactive chat.
+5. Ask for a search in the next eligible turn. In Auto a previously
+   selected key can also spend credits on queued messages without
+   prompting. To bound requests, [set the search limit](settings.md#web-limits)
+   and open a new chat before using the key.
+
+Choose **Without an account** to return to public search. Switching
+routes leaves the saved key in place. **Turn off search** stops future
+project searches. A service error never selects another route.
 
 ### Authored HTTP review
 

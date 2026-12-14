@@ -71,8 +71,30 @@ describe('public search request', () => {
 });
 
 describe('root chat Web allowance', () => {
+  it('has no Web count ceiling by default and never releases a busy slot early', () => {
+    const turn = createWebTurns().begin();
+    for (let i = 0; i < 10; i++)
+      for (const kind of ['search', 'page'] as const) {
+        const reservation = turn.reserve(kind);
+        expect(reservation?.admit()).toBe(true);
+        expect(reservation?.exhausted()).toBe(false);
+        expect(turn.status(kind)).toBe('busy');
+        reservation?.release();
+        expect(turn.status(kind)).toBe('available');
+      }
+  });
+  it('keeps a one-search cap independent of unlimited pages', () => {
+    const turn = createWebTurns({ web_searches_per_turn: 1 }).begin();
+    const search = turn.reserve('search');
+    expect(search?.admit()).toBe(true);
+    expect(search?.exhausted()).toBe(true);
+    search?.release();
+    expect(turn.status('search')).toBe('limit');
+    expect(turn.reserve('search')).toBeUndefined();
+    expect(turn.status('page')).toBe('available');
+  });
   it('counts admitted attempts once, keeps cancellation free, and separates turns', () => {
-    const chat = createWebTurns();
+    const chat = createWebTurns({ web_searches_per_turn: 3, web_page_reads_per_turn: 5 });
     const turn = chat.begin();
     const cancelled = turn.reserve('search');
     expect(turn.reserve('page')).toBeUndefined();

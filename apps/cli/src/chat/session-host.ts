@@ -430,6 +430,7 @@ export interface DelegatedUsageWriter {
 }
 
 export interface BuiltChatSession {
+  readonly webTurnLimits?: ResolvedChatConfig['webTurnLimits'];
   readonly confinement?: SessionConfinement;
   readonly projectConfinementObservation?: ProjectConfinementObservation;
   readonly verifyScripts?: readonly string[];
@@ -579,6 +580,7 @@ async function chatSearchRuntime(
     | 'requestContext'
     | 'startingMode'
     | 'networkProfiles'
+    | 'chat'
     | 'workOwner'
   >,
   agent: AgentDefinition,
@@ -607,7 +609,12 @@ async function chatSearchRuntime(
 
   const active =
     network ??
-    (await import('../mcp/network-session.js')).createNetworkSession(profiles, plan, startingMode);
+    (await import('../mcp/network-session.js')).createNetworkSession(
+      profiles,
+      plan,
+      startingMode,
+      opts.chat.webTurnLimits,
+    );
   const keyed = profiles.keyed
     ? (await import('../web/keyed-session.js')).keyedSession(
         { home, cwd },
@@ -2875,6 +2882,7 @@ async function managedChatMcp(
     | 'operatorConfigPath'
     | 'noticeSurface'
     | 'networkProfiles'
+    | 'chat'
     | 'startingMode'
     | 'requestContext'
   >,
@@ -2908,7 +2916,7 @@ async function managedChatMcp(
       return connectAttachedMcp(
         context,
         options,
-        createNetworkSession(networkProfiles, plan, startingMode),
+        createNetworkSession(networkProfiles, plan, startingMode, opts.chat.webTurnLimits),
       );
     }
   }
@@ -3972,8 +3980,10 @@ function sessionBuildMetadata(
   | 'modelOrigin'
   | 'providerHasKey'
   | 'providerEndpointKind'
+  | 'webTurnLimits'
 > {
   return {
+    webTurnLimits: opts.chat.webTurnLimits,
     modelOrigin: isBuiltInChatAgent(agent) ? modelOriginOf(agent, opts.chat, build) : 'repository',
     providerHasKey: hasKey,
     ...(providerEndpointKind === undefined ? {} : { providerEndpointKind }),

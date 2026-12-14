@@ -12,7 +12,7 @@ import { networkSelection, type ChatModeSelection } from '../chat/starting-mode.
 import type { WebRecipients } from '../web/project-search.js';
 import { currentWebRecipients } from '../web/recipient-plan.js';
 import { liveSources } from '../web/live-sources.js';
-import { createWebTurns, searchGuidance } from '../web/web-turn.js';
+import { createWebTurns, webGuidance } from '../web/web-turn.js';
 import type { NetworkMcpProfiles, NetworkAttachmentTarget } from './attachment-target.js';
 import { prepareGuidedQuery } from '../web/search-request.js';
 import { networkDisclosure, readGuidedReply } from './network-disclosure.js';
@@ -45,6 +45,7 @@ export function createNetworkSession(
   profiles: NetworkMcpProfiles,
   recipients: WebRecipients,
   initial: ChatModeSelection,
+  limits: import('@relavium/shared').WebTurnLimits = {},
 ) {
   const tools = new Map<string, NetworkTool>();
   const reviews = new Map<AbortController, string>();
@@ -61,7 +62,8 @@ export function createNetworkSession(
       readonly dispatch: (args: unknown, ctx: ToolDispatchContext) => Promise<unknown>;
     }
   >();
-  const turns = createWebTurns();
+  const turns = createWebTurns(limits);
+  const guidance = webGuidance(limits);
   const sources = liveSources();
   let turn: CallState | undefined;
   let stopSearch: CallState | undefined;
@@ -91,6 +93,7 @@ export function createNetworkSession(
   };
   return {
     profiles,
+    guidance,
     sources,
     recipients,
     mode: () => mode(),
@@ -148,7 +151,7 @@ export function createNetworkSession(
           ? {
               description:
                 'Search for public sources using a single public phrase. Exa MCP returns unverified server text. Do not send secrets or project details. A suggestion is not a page read. ' +
-                searchGuidance,
+                guidance.search,
               llmVisibleParams: {
                 type: 'object',
                 properties: { query: { type: 'string' } },

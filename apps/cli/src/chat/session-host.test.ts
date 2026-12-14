@@ -5813,11 +5813,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         }).publish(accept);
       if (auto) {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
-        prepareAutoRisksAccepted(action === 'auto-old' ? 4 : 5, home).publish();
+        prepareAutoRisksAccepted(action === 'auto-old' ? 5 : 6, home).publish();
       }
       if (action === 'auto-explicit') {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
-        prepareAutoRisksAccepted(5, home, undefined, undefined, undefined, 'auto').publish();
+        prepareAutoRisksAccepted(6, home, undefined, undefined, undefined, 'auto').publish();
       }
       const runtime = createStartingModeRuntime(loadChatConfig(context), true);
       const startingMode =
@@ -5915,7 +5915,14 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         cwd: home,
         instructions: noInstructions,
         operatorHomeDir: home,
-        chat: { ...EMPTY_CHAT, defaultModel: model, defaultProvider: provider },
+        chat: {
+          ...EMPTY_CHAT,
+          defaultModel: model,
+          defaultProvider: provider,
+          ...(action === 'auto-cap' || action === 'auto-batch'
+            ? { webTurnLimits: { web_searches_per_turn: 3 } }
+            : {}),
+        },
         projectConfigDir: undefined,
         ...deterministicIds(),
         requestContext: 'chat',
@@ -6011,7 +6018,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(control.configuredAuto()).toBe(true);
           expect(control.onModeChange('ask')).toBe(true);
           const { prepareAutoRisksAccepted } = await import('../config/write.js');
-          prepareAutoRisksAccepted(5, home, undefined, undefined, undefined, 'ask').publish();
+          prepareAutoRisksAccepted(6, home, undefined, undefined, undefined, 'ask').publish();
           const current = runtime.forBuild(home).startingMode;
           expect(control.onModeChange('auto')).toBe(true);
           expect(control.configuredAuto()).toBe(false);
@@ -6337,7 +6344,7 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
       writeFileSync(globalConfigPath(home), '[chat_http]\nallowed_domains=["docs.example"]\n', {
         mode: 0o600,
       });
-      if (auto) prepareAutoRisksAccepted(action === 'old' ? 4 : 5, home).publish();
+      if (auto) prepareAutoRisksAccepted(action === 'old' ? 5 : 6, home).publish();
       const initial = loadChatConfig(context);
       const runtime = createStartingModeRuntime(
         initial,
@@ -6387,7 +6394,12 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
         cwd: home,
         instructions: noInstructions,
         operatorHomeDir: home,
-        chat: { ...EMPTY_CHAT, defaultModel: model, defaultProvider: provider },
+        chat: {
+          ...EMPTY_CHAT,
+          defaultModel: model,
+          defaultProvider: provider,
+          ...(action === 'cap' ? { webTurnLimits: { web_page_reads_per_turn: 5 } } : {}),
+        },
         projectConfigDir: undefined,
         ...deterministicIds(),
         requestContext: 'chat',
@@ -6628,7 +6640,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
           source,
           recipients,
         }).publish(accept);
-      if (auto) prepareAutoRisksAccepted(action === 'old' ? 4 : 5, home).publish();
+      if (auto) prepareAutoRisksAccepted(action === 'old' ? 5 : 6, home).publish();
       const runtime = createStartingModeRuntime(loadChatConfig(context), true);
       const startingMode = runtime.authority.explicit(
         auto
@@ -6659,7 +6671,12 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
         cwd: home,
         instructions: noInstructions,
         operatorHomeDir: home,
-        chat: { ...EMPTY_CHAT, defaultModel: model, defaultProvider: provider },
+        chat: {
+          ...EMPTY_CHAT,
+          defaultModel: model,
+          defaultProvider: provider,
+          ...(action === 'cap' ? { webTurnLimits: { web_searches_per_turn: 3 } } : {}),
+        },
         projectConfigDir: undefined,
         ...deterministicIds(),
         requestContext: 'chat',

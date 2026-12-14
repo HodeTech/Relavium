@@ -1,4 +1,4 @@
-import type { ChatLimitKey, ChatMode } from '@relavium/shared';
+import type { ChatLimitKey, ChatMode, WebTurnLimits } from '@relavium/shared';
 import type { EgressWorkOptions, HistoryArchiveStore } from '@relavium/db';
 
 import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
@@ -164,7 +164,7 @@ export interface OperatorSettingsPort {
   ) => Promise<void>;
   readonly assertAdmitting: () => void;
   readonly assertMaintenanceAdmitting?: () => void;
-  readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
+  readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>> & WebTurnLimits;
   readonly activeMode?: () => ChatMode;
   /** The acceptance of `auto`'s risks: its row's read and its closed withdrawal (ADR-0174 §3). */
   readonly autoRisks?: OperatorAutoRisksPort;

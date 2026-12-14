@@ -254,11 +254,11 @@ export function pageControls(
                 ...(view.publicPages
                   ? [
                       'Built-in agent only. Ask, Plan and Accept Edits ask for each read.',
-                      'Auto can send paths without asking, even on queued turns. Links with query values ask first. Up to five reads per turn.',
+                      'Auto can send paths without asking, even on queued turns. Links with query values ask first. No default page cap. See /settings limits.',
                     ]
                   : [
                       'Built-in agent only. Ask and Accept Edits ask for each read.',
-                      'Auto can send paths and query values to this site without asking, including on queued turns. Up to five reads per turn.',
+                      'Auto can send paths and query values to this site without asking, including on queued turns. No default page cap. See /settings limits.',
                     ]),
                 'Page text goes to ' +
                   view.labels.map(exactMcpReviewValue).join(', ') +

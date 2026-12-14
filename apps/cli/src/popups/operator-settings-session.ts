@@ -368,7 +368,13 @@ export function openOperatorSettings(
   const config = (): GlobalConfig => loaded?.globalConfig ?? {};
 
   const activeLimit = (row: OperatorSetting): string | undefined => {
-    if (row.kind !== 'count' || row.chatLimit === undefined || loaded === undefined) return;
+    if (row.kind !== 'count' || loaded === undefined) return;
+    if (row.webLimit !== undefined) {
+      if (!atHome && port.activeLimits !== undefined)
+        return `This chat: ${valueLabel(row, port.activeLimits()[row.webLimit])}`;
+      return `Next chat: ${valueLabel(row, configuredSetting(config(), row))}`;
+    }
+    if (row.chatLimit === undefined) return;
     if (!atHome && port.activeLimits !== undefined)
       return `This chat: ${valueLabel(row, port.activeLimits()[row.chatLimit])}`;
     const { value, source } = describeChatLimit(

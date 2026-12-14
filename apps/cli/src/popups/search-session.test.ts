@@ -378,6 +378,10 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         ui.choose('use');
         await ui.until('Use in this project');
         expect(JSON.stringify(ui.step().state.content)).toContain('Auto can spend');
+        expect(JSON.stringify(ui.step().state.content)).toContain(
+          'No per-turn search cap by default',
+        );
+        expect(JSON.stringify(ui.step().state.content)).toContain('/settings limits');
         ui.confirm();
         await ui.until('Project');
         expect(projectSearch(context).value?.route).toBe('exa-api');

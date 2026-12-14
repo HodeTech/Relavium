@@ -77,7 +77,7 @@ function writeGlobal(options: { readonly mode: string; readonly accepted: boolea
   mkdirSync(join(home, '.relavium'), { recursive: true });
   writeFileSync(
     configFile(),
-    `[preferences]\n${options.accepted ? 'auto_risks_accepted = 5\n' : ''}default_mode = "${options.mode}"\n`,
+    `[preferences]\n${options.accepted ? 'auto_risks_accepted = 6\n' : ''}default_mode = "${options.mode}"\n`,
   );
 }
 const noticesOf = (chat: ChatStoreController): string[] =>

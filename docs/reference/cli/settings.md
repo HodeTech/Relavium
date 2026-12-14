@@ -9,7 +9,7 @@ opens that section directly, for example `/settings limits`.
 | --- | --- |
 | `models` | Open the existing model, mode, effort and permissions views. The Home sets startup effort through Models. |
 | `safeguards` | Review Auto consent, set up Confinement and configure the Reviewer. |
-| `limits` | Set session turns, tool rounds per task, the continue checkpoint, the separate no-progress correction count and the command time limit. |
+| `limits` | Set session turns, tool rounds per task, the continue checkpoint, the separate no-progress correction count, command time and independent Web search and page limits. |
 | `delegation` | Set the live-worker ceiling and delegation depth, and optional USD or token budgets for the chat and each delegated worker. |
 | `context` | Configure automatic compaction, instruction and rule loading, Skills, Notes capture, and Undo. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
@@ -33,7 +33,7 @@ would reformat a manually edited file. If the full config path spans
 several pages, scroll through it and press `Enter` to reach the save
 confirmation.
 
-The three optional turn limits are Off by default. Setting one to Off
+The three optional session and tool-round limits are Off by default. Setting one to Off
 removes the operator value. A repository or agent can still provide a
 limit. A lower operator cap can conflict with an existing setting in
 another repository. Chats show the saved operator value and the live
@@ -43,6 +43,28 @@ driver to use updated turn limits. See
 [authored agent limits](../contracts/agent-yaml-spec.md#turn-limits).
 Terminal preferences marked for the next start use the invocation flags
 when Relavium next starts.
+
+## Web limits
+
+Open `/settings limits` on the Home or between messages in a chat.
+**Off** means there is no per-message count limit. Both rows start Off.
+
+| Setting | What counts | Suggested value when editing |
+| --- | --- | --- |
+| Web searches per turn | Exa searches sent through the selected route, including a personal API account or guided search | 3 |
+| Web page reads per turn | Built-in page requests sent with `http_request` | 5 |
+
+Choose a row, press `Enter`, enter a whole number from 1 to 1,000
+and press `Enter` again. Press `d` on a saved row to turn its limit off.
+Increasing or removing a saved cap requires confirmation with `Ctrl+Y`.
+A suggestion only takes effect when saved. Changes apply to new or
+reopened chats across projects. In an open chat compare the saved row
+with **This chat**. To stop access itself use [Web access](chat-session.md#interactive-web-access).
+
+A failed send counts. An unsent request does not. Each queued message
+starts its own counts. The two caps are independent. A model budget
+does not cover [personal Exa charges](chat-session.md#use-a-personal-exa-key).
+Other chat limits, request reviews and service limits still apply.
 
 ## Agents & budgets
 

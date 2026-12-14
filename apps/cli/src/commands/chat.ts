@@ -4741,6 +4741,7 @@ export function createChatLineHandler(
                   ),
                   activeLimits: () => ({
                     ...built.session.turnLimits,
+                    ...built.webTurnLimits,
                     max_tool_corrections: built.session.maxToolCorrections,
                   }),
                   activeMode: () => store.getSnapshot().mode,

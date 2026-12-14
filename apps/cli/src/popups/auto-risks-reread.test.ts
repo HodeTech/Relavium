@@ -20,7 +20,7 @@ import { currentStep } from './popup-reducer.js';
 import { depth, END, openMember, spec } from './risks-rig.test-support.js';
 import { DOWN, ENTER, fakeModeMember, settingsRig } from './settings.test-support.js';
 
-const ACCEPTED = '[preferences]\nauto_risks_accepted = 5\ntheme = "kept"\n';
+const ACCEPTED = '[preferences]\nauto_risks_accepted = 6\ntheme = "kept"\n';
 const NOT_ACCEPTED = '[preferences]\ntheme = "kept"\n';
 
 const roots: string[] = [];
@@ -111,7 +111,7 @@ describe('the text `Enter` opens from a `/settings` list drawn before another pr
     const s = settingsAt(f);
     s.open();
     f.rewrite(ACCEPTED);
-    expect(s.readerLine()).toBe('Accepted: version 5');
+    expect(s.readerLine()).toBe('Accepted: version 6');
   });
 });
 
@@ -120,14 +120,14 @@ describe('the `/settings` row for auto’s risks after another process changed t
     const f = fixture(ACCEPTED);
     const s = settingsAt(f);
     s.open();
-    expect(s.row()).toEqual({ detail: 'accepted (version 5)', withdrawOffered: true });
+    expect(s.row()).toEqual({ detail: 'accepted (version 6)', withdrawOffered: true });
     s.close();
     f.rewrite(NOT_ACCEPTED);
     s.open();
     expect(s.row()).toEqual({ detail: 'not accepted', withdrawOffered: false });
   });
 
-  it('not accepted when this process last looked, accepted in the file since: the next opening says `accepted (version 5)` and offers `[d]`', () => {
+  it('not accepted when this process last looked, accepted in the file since: the next opening says `accepted (version 6)` and offers `[d]`', () => {
     const f = fixture(NOT_ACCEPTED);
     const s = settingsAt(f);
     s.open();
@@ -135,7 +135,7 @@ describe('the `/settings` row for auto’s risks after another process changed t
     s.close();
     f.rewrite(ACCEPTED);
     s.open();
-    expect(s.row()).toEqual({ detail: 'accepted (version 5)', withdrawOffered: true });
+    expect(s.row()).toEqual({ detail: 'accepted (version 6)', withdrawOffered: true });
   });
 });
 

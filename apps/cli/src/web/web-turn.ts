@@ -1,15 +1,28 @@
-import type { ChatMode } from '@relavium/shared';
+import type { ChatMode, WebTurnLimits } from '@relavium/shared';
 
 type Capability = 'search' | 'page';
 type Allowance = 'available' | 'busy' | 'expired' | 'limit';
-const limits = { search: 3, page: 5 } as const;
-
-export const searchGuidance = `Start with one focused query. Refine only if necessary, up to ${String(limits.search)} searches per user message. At the limit, answer from available results and state any gaps.`;
-export const pageGuidance = `Read at most ${String(limits.page)} pages per user message. At the limit, use the evidence already available.`;
+export function webGuidance(limits: WebTurnLimits) {
+  const search = limits.web_searches_per_turn;
+  const page = limits.web_page_reads_per_turn;
+  return {
+    search:
+      'Start with one focused query. Refine only if necessary.' +
+      (search === undefined
+        ? ''
+        : ` At most ${String(search)} ${search === 1 ? 'search' : 'searches'} per user message. At the limit, answer from available results and state any gaps.`),
+    page:
+      'Read only relevant pages.' +
+      (page === undefined
+        ? ''
+        : ` At most ${String(page)} ${page === 1 ? 'page' : 'pages'} per user message. At the limit, use the evidence already available.`),
+  };
+}
 
 /** One instance per root chat. Only a new user submission starts a turn.
  * A cancelled operation still occupies the slot until its own cleanup. */
-export function createWebTurns() {
+export function createWebTurns(settings: WebTurnLimits = {}) {
+  const limits = { search: settings.web_searches_per_turn, page: settings.web_page_reads_per_turn };
   let current: object | undefined;
   let active: object | undefined;
   return {
@@ -17,10 +30,14 @@ export function createWebTurns() {
       const turn = {};
       current = turn;
       const attempts = { search: 0, page: 0 };
+      const exhausted = (kind: Capability) => {
+        const cap = limits[kind];
+        return cap !== undefined && attempts[kind] >= cap;
+      };
       const status = (kind: Capability): Allowance => {
         if (current !== turn) return 'expired';
         if (active) return 'busy';
-        if (attempts[kind] >= limits[kind]) return 'limit';
+        if (exhausted(kind)) return 'limit';
         return 'available';
       };
       return {
@@ -38,7 +55,7 @@ export function createWebTurns() {
               attempts[kind]++;
               return true;
             },
-            exhausted: () => attempts[kind] >= limits[kind],
+            exhausted: () => exhausted(kind),
             release() {
               if (active === token) active = undefined;
             },

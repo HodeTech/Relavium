@@ -81,11 +81,11 @@ describe('the closed setters of the auto acceptance (ADR-0174 §3)', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       globalConfigPath(home),
-      '[preferences]\nauto_risks_accepted = 5\ndefault_model = "claude-sonnet-4-5"\n',
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION + 1)}\ndefault_model = "claude-sonnet-4-5"\n`,
     );
     prepareAutoRisksAccepted(AUTO_RISKS_VERSION, home).publish();
     expect(read()?.preferences).toEqual({
-      auto_risks_accepted: 5,
+      auto_risks_accepted: AUTO_RISKS_VERSION + 1,
       default_model: 'claude-sonnet-4-5',
     });
   });
@@ -101,7 +101,7 @@ describe('the closed setters of the auto acceptance (ADR-0174 §3)', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       globalConfigPath(home),
-      '[preferences]\nauto_risks_accepted = 5\ndefault_mode = "plan"\ndefault_model = "claude-sonnet-4-5"\n',
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION + 1)}\ndefault_mode = "plan"\ndefault_model = "claude-sonnet-4-5"\n`,
     );
     prepareAutoRisksWithdrawn(home).publish();
     expect(read()?.preferences).toEqual({

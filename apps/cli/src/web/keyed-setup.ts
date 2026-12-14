@@ -41,6 +41,7 @@ export const searchAccountTerms = [
   'Exa API · POST ' + EXA_SEARCH_ENDPOINT + ' · HTTPS port 443',
   'Exa receives your search key, exact public query and result count. Search type auto, highlights only. No location or device ID added.',
   'Your Exa account may be charged separately from model costs. The model budget does not cap search charges, including queued Auto turns.',
+  'No per-turn search cap by default. See /settings limits.',
 ];
 const actionNames = {
   save: 'Save key',
@@ -332,10 +333,11 @@ export function readKeyedSetup(
               recipients.labels.map(exactMcpReviewValue).join(', ') +
               '. Processing can cost money. Chat history and terminal scrollback may retain facts and links.',
             'Allow the built-in chat agent and agents explicitly granted web_search. Applies across chats from the next eligible turn.',
-            'Ask and Accept Edits ask each time. Auto can spend search credits without asking, including on queued turns.',
+            'Ask, Accept Edits and built-in Plan ask each time.',
+            'Auto can spend search credits without asking, including on queued turns.',
             'Auto also requires global risk acceptance.' +
               (noninteractive ? '' : ' Auto is blocked without noninteractive keychain access.'),
-            'Up to three searches per turn. No automatic fallback.',
+            'No automatic fallback.',
             ...(edit.previous === 'exa-mcp'
               ? [
                   'Replaces project Search. The saved MCP connection and any separate Auto decision remain stored but inactive for Search.',

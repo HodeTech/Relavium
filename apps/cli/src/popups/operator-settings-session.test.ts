@@ -63,6 +63,7 @@ describe('operator Settings', () => {
       surface?: SettingsPort['surface'];
       openDoctor?: () => Promise<void>;
       history?: HistoryMaintenancePort;
+      activeLimits?: OperatorSettingsPort['activeLimits'];
       catalog?: NonNullable<OperatorSettingsPort['catalog']>;
       permissions?: SettingsPort['permissions'];
     } = {},
@@ -75,6 +76,7 @@ describe('operator Settings', () => {
     const port = {
       ...createOperatorSettingsPort(runtime, cwd, { configPath: options.configPath }, () => {}),
       ...(options.history === undefined ? {} : { history: options.history }),
+      ...(options.activeLimits ? { activeLimits: options.activeLimits } : {}),
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     };
     const opened = openOperatorSettings(
@@ -458,6 +460,50 @@ describe('operator Settings', () => {
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
   });
 
+  it.each([
+    ['web_searches_per_turn', 'Web searches per turn', 3],
+    ['web_page_reads_per_turn', 'Web page reads per turn', 5],
+  ] as const)(
+    'manages %s independently and confirms widening or removing the cap',
+    (name, label, suggestion) => {
+      const test = rig('limits', {
+        surface: 'standalone-chat',
+        activeLimits: () => ({
+          max_tool_corrections: 3,
+          max_tool_turns: undefined,
+          checkpoint_tool_turns: undefined,
+          max_turns: undefined,
+          [name]: 8,
+        }),
+      });
+      const id = 'preferences.' + name;
+      for (let i = 0; i < 8 && test.rows().highlighted !== id; i++) test.key('', DOWN);
+      expect(test.rows().highlighted).toBe(id);
+      expect(test.rows().all).toContain(label + ' Off');
+      const state = test.step().state;
+      expect(visibleRows(state)[state.selected]?.effectDetails).toContain('This chat: 8');
+      test.key('', ENTER);
+      expect(test.step().state.filter).toBe(String(suggestion));
+      test.settle();
+      test.host.paste('2');
+      test.key('', ENTER);
+      expect(test.stored()?.preferences?.[name]).toBe(2);
+      test.key('', ENTER);
+      test.settle();
+      test.host.paste('4');
+      test.key('', ENTER);
+      expect(test.lines().join(' ')).toContain('Auto may');
+      expect(test.stored()?.preferences?.[name]).toBe(2);
+      test.answer();
+      expect(test.stored()?.preferences?.[name]).toBe(4);
+      test.key('d');
+      expect(test.lines().join(' ')).toContain('as Off');
+      expect(test.stored()?.preferences?.[name]).toBe(4);
+      test.answer();
+      expect(test.stored()?.preferences?.[name]).toBeUndefined();
+    },
+  );
+
   it('edits the delegation ceiling and a USD/token budget from one section', () => {
     const test = rig('delegation');
     expect(test.rows().all[0]).toBe('Live workers 20');
@@ -540,7 +586,7 @@ describe('operator Settings', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       globalConfigPath(home),
-      '[preferences]\nauto_risks_accepted = 5\ndefault_mode = "auto"\n',
+      '[preferences]\nauto_risks_accepted = 6\ndefault_mode = "auto"\n',
     );
     const test = rig('limits');
     const select = (label: string) => {

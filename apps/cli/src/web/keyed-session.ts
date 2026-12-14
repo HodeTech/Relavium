@@ -7,7 +7,6 @@ import {
 } from '@relavium/core';
 import { GUIDED_SEARCH_ENDPOINT } from '../mcp/attachment-target.js';
 import { researchDefinition, searchPreview } from './page-identity.js';
-import { searchGuidance } from './web-turn.js';
 import { sendPublicSearch } from './public-search.js';
 import type { NetworkSession } from '../mcp/network-session.js';
 import { checkedNetworkPreview } from '../mcp/network-disclosure.js';
@@ -117,7 +116,7 @@ export function keyedSession(
             pin?.binding.route === 'exa-public'
               ? 'Search public sources via account-free Exa MCP. Send only query in the user’s language, up to 600 characters and 75 words. Requests five results. No secrets or private details. Cite sources. Search results do not establish that you read a page.'
               : 'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.';
-          return description + ' ' + searchGuidance;
+          return description + ' ' + network.guidance.search;
         },
         effect: () => 3,
         preview: () => ({
