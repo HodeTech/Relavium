@@ -1,0 +1,14 @@
+(relavium-website-files) {
+	root * /srv/relavium-website/current
+	header X-Content-Type-Options nosniff
+	header Cache-Control "public, no-cache, must-revalidate"
+	encode zstd gzip
+	file_server {
+		disable_canonical_uris
+	}
+}
+
+http://127.0.0.1:7080 {
+	bind 127.0.0.1
+	import relavium-website-files
+}

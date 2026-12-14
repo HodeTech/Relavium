@@ -1,0 +1,97 @@
+name: Relavium website
+
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'infra/hetzner/**'
+      - '.github/workflows/website-hetzner.yml'
+  workflow_dispatch:
+    inputs:
+      verify_public:
+        description: Verify public HTTPS after publishing (disable only before DNS cutover)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: Validate and package website
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.repository == 'HodeTech/Relavium' &&
+       github.ref == 'refs/heads/main' &&
+       github.actor == 'cemililik' &&
+       github.triggering_actor == 'cemililik')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Verify scripts and create release archive
+        run: |
+          node --check site/workflow.js
+          node --check site/script.js
+          python3 infra/hetzner/website-deploy.py bundle "$RUNNER_TEMP/relavium-website.tar"
+      - name: Keep the reviewed release archive
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relavium-website
+          path: ${{ runner.temp }}/relavium-website.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Publish relavium.ai
+    needs: bundle
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'HodeTech/Relavium' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'cemililik' &&
+      github.triggering_actor == 'cemililik'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {}
+    environment:
+      name: website-hetzner-production
+      url: https://relavium.ai/
+    concurrency:
+      group: website-hetzner-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: relavium-website
+          path: ${{ runner.temp }}/website-release
+      - name: Upload and verify on Hetzner
+        env:
+          DEPLOY_KEY: ${{ secrets.WEBSITE_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.WEBSITE_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${DEPLOY_KEY:?Website deploy key is missing}"
+          : "${DEPLOY_KNOWN_HOSTS:?Pinned SSH host key is missing}"
+          identity="$(mktemp -d)"
+          trap 'rm -r -- "$identity"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$identity/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$identity/known_hosts"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          ssh -F /dev/null -i "$identity/key" -p 2223 -T \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$identity/known_hosts" \
+            relavium-web-deploy@2.29.222.99 publish < "$RUNNER_TEMP/website-release/relavium-website.tar"
+      - name: Verify public HTTPS serves the reviewed index
+        if: inputs.verify_public
+        run: |
+          set -euo pipefail
+          tar -xOf "$RUNNER_TEMP/website-release/relavium-website.tar" index.html > "$RUNNER_TEMP/website-index.html"
+          curl --fail --silent --show-error --max-time 20 --proto '=https' \
+            https://relavium.ai/ --output "$RUNNER_TEMP/website-public.html"
+          cmp "$RUNNER_TEMP/website-index.html" "$RUNNER_TEMP/website-public.html"
