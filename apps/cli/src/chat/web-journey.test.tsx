@@ -88,7 +88,7 @@ function call(id: string, name: string, args: unknown): StreamChunk[] {
   ];
 }
 
-type Access = 'lookup' | 'write' | 'no-pages' | 'no-team-auto';
+type Access = 'lookup' | 'write' | 'no-pages' | 'no-team-auto' | 'empty' | 'unusable' | 'offline';
 
 async function setup(
   home: string,
@@ -121,17 +121,22 @@ async function setup(
     };
   });
   const egress = offlineWebEgress();
-  egress.resolveHost.mockResolvedValue(['93.184.216.34']);
+  egress.resolveHost.mockResolvedValue(access === 'offline' ? [] : ['93.184.216.34']);
   egress.openConnection.mockImplementation((hop) => {
     const search = hop.method === 'POST';
     if (search) argumentsSent.push(JSON.parse(hop.body ?? 'null'));
     sends.push(search ? 'web_search' : hop.url);
     const body = search
       ? JSON.stringify({
-          results: [
-            { url: first, title: 'Current guide', highlights: ['Atlas guide'] },
-            { url: second, title: 'Old guide', highlights: ['Atlas guide'] },
-          ],
+          results:
+            access === 'empty'
+              ? []
+              : access === 'unusable'
+                ? [{ url: 'invalid' }]
+                : [
+                    { url: first, title: 'Current guide', highlights: ['Atlas guide'] },
+                    { url: second, title: 'Old guide', highlights: ['Atlas guide'] },
+                  ],
         })
       : '<main><p>Atlas allows ' + (hop.url === first ? '30' : '15') + ' seconds.</p></main>';
     return Promise.resolve({
@@ -407,6 +412,7 @@ async function mounted(
     if (queued) {
       try {
         await vi.waitFor(() => expect(f.sends).toEqual(['web_search']), wait);
+        await vi.waitFor(() => expect(screen.lastFrame()).toContain('May use credits'), wait);
         type(nextPrompt);
         await vi.waitFor(
           () =>
@@ -478,6 +484,7 @@ async function mounted(
     );
   } else {
     let root: RootAppProps | undefined;
+    const overlay = vi.fn();
     let screen: ReturnType<typeof render> | undefined;
     const done = driveHome({
       ...deps,
@@ -505,10 +512,22 @@ async function mounted(
     try {
       await vi.waitFor(() => expect(root).toBeDefined(), wait);
       if (!root || !screen) throw new Error('Missing Home');
-      const { controller } = root;
+      const { controller, nativePrompt, popups } = root;
+      const view = screen;
+      const observe = () => {
+        if (nativePrompt?.getSnapshot().active || popups?.getSnapshot().open) overlay();
+      };
+      const detachNative = nativePrompt?.subscribe(observe);
+      const detachPopup = popups?.subscribe(observe);
+      onTestFinished(() => {
+        detachNative?.();
+        detachPopup?.();
+      });
+      observe();
+      await vi.waitFor(() => expect(view.lastFrame()).toBeTruthy(), wait);
       const type = (line: string) => {
-        for (const ch of line) controller.handleKey(ch, {});
-        controller.handleKey('', { return: true });
+        view.stdin.write(line);
+        view.stdin.write('\r');
       };
       type(initial);
       await vi.waitFor(() => {
@@ -523,6 +542,7 @@ async function mounted(
         type,
         () => !controller.getSnapshot().submitBusy,
       );
+      expect(overlay).not.toHaveBeenCalled();
     } finally {
       if (root) {
         const { controller } = root;
@@ -651,6 +671,11 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         await vi.waitFor(() => {
           expect(screen.lastFrame()?.replace(/\s+/gu, ' ')).toContain(answer);
         }, wait);
+        if (!guided) {
+          expect(screen.lastFrame()).toContain('Results returned');
+          expect(screen.lastFrame()).toContain('May use credits');
+        }
+        expect(screen.lastFrame()).not.toContain(query);
         const read = displays[1];
         if (!read) throw new Error('Missing read');
         store.openDetails(read.callId);
@@ -770,6 +795,45 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         expect(request.tools?.map((t) => t.name)).not.toContain(team);
       // Resume sweeps the disclosed committed rows. Only the seventh search remains.
       expect(committed()).toEqual([{ tool_id: 'web_search' }]);
+      expect(prompts).not.toHaveBeenCalled();
+      expect(sheets.size).toBe(0);
+    },
+    20000,
+  );
+
+  it.each([
+    ['Chat', 'offline', 'Search not sent'],
+    ['Home', 'offline', 'Search not sent'],
+    ['Chat', 'empty', 'No matches'],
+    ['Home', 'empty', 'No matches'],
+    ['Chat', 'unusable', 'No readable sources'],
+    ['Home', 'unusable', 'No readable sources'],
+  ] as const)(
+    '%s shows the search outcome for %s evidence',
+    async (host, access, label) => {
+      const { deps, f, prompts, sheets } = await fixture(
+        false,
+        false,
+        [
+          call('search', 'web_search', { query }),
+          textTurn('I could not verify the current limit.'),
+        ],
+        access,
+      );
+      let inspected = false;
+      await mounted(host, false, deps, f, async (_store, screen) => {
+        await vi.waitFor(() => {
+          const frame = screen.lastFrame()?.replace(/\s+/gu, ' ');
+          expect(frame).toContain(label);
+          expect(frame?.includes('May use credits')).toBe(access !== 'offline');
+          expect(frame).not.toContain(query);
+          expect(frame).not.toContain('example-search-key-synthetic');
+        }, wait);
+        inspected = true;
+      });
+      expect(inspected).toBe(true);
+      expect(f.sends).toEqual(access === 'offline' ? [] : ['web_search']);
+      expect(f.argumentsSent).toEqual(access === 'offline' ? [] : [paid(query)]);
       expect(prompts).not.toHaveBeenCalled();
       expect(sheets.size).toBe(0);
     },

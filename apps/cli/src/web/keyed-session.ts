@@ -77,7 +77,7 @@ export function keyedSession(
         description:
           'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.',
         effect: () => 3,
-        preview: () => ({ kind: 'operation', fields: [] }),
+        preview: () => ({ kind: 'operation', target: 'Exa API · May use credits', fields: [] }),
         dispatch(args, _host, ctx) {
           const send = ctx.reviewNetwork && calls.get(ctx.reviewNetwork);
           if (!send) return refuse();
@@ -190,13 +190,14 @@ export function keyedSession(
           identify: network.sources.identifier,
         });
         summary = searchSummary(reply) + (reservation?.exhausted() ? ' Search limit reached.' : '');
-        if (!reply.sent) throw new ToolUnavailableError(id, 'search');
         network.sources.search(
           ctx.effectAttempt?.toolCallId,
           summary,
           reply.evidence?.results ?? [],
           reply.evidence?.truncated ?? false,
+          reply.sent ? reply.state : 'not-sent',
         );
+        if (!reply.sent) throw new ToolUnavailableError(id, 'search');
         if (!reply.evidence) {
           network.stopSearch(turn);
           failed = true;

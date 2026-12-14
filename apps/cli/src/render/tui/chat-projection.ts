@@ -448,6 +448,28 @@ function contentOfLine(line: DisplayLine): string {
   return line.text.startsWith(' ') ? line.text.slice(1) : line.text;
 }
 
+/** Closed labels only. Neither a tool summary nor a search result belongs in the transcript header. */
+function searchLabel(state: Exclude<ToolDisplay['keyedSearch'], undefined | 'not-sent'>): string {
+  switch (state) {
+    case 'results':
+      return 'Results returned';
+    case 'empty':
+      return 'No matches';
+    case 'unusable':
+      return 'No readable sources';
+    case 'budget':
+      return 'Credits unavailable';
+    case 'throttle':
+      return 'Rate limited';
+    case 'timeout':
+    case 'cancelled':
+    case 'unavailable':
+      return 'Outcome unknown';
+    default:
+      return 'Search failed';
+  }
+}
+
 /** The rows of one call per row, `▸` in the margin and the call's words in the content; the omitted tail is a row of its own, unmarked. */
 function toolCallRows(
   entry: Extract<TranscriptEntry, { role: 'tools' }>,
@@ -468,7 +490,18 @@ function toolCallRows(
         (call.outcome === undefined && (!call.resolved || call.success === undefined)),
     ).length;
     const count = entry.calls.length + (entry.omitted ?? 0);
+    const searches = new Set<string>();
+    let unsent = false;
+    if (!group.expanded && displays) {
+      for (const call of entry.calls) {
+        const state = displays.get(call.id)?.keyedSearch;
+        if (state === 'not-sent') unsent = true;
+        else if (state) searches.add(searchLabel(state));
+      }
+    }
     const status = [
+      ...(searches.size ? ['Search sent', ...searches, 'May use credits'] : []),
+      unsent ? 'Search not sent' : '',
       failed > 0 ? `${failed} failed` : '',
       denied > 0 ? `${denied} denied` : '',
       unknown > 0 ? `${unknown} unresolved` : '',
@@ -1232,9 +1265,13 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
   const target =
-    display?.target === undefined
-      ? ''
-      : ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
+    display?.keyedSearch === 'not-sent'
+      ? ' → Search not sent'
+      : display?.keyedSearch
+        ? ' → Sent · ' + searchLabel(display.keyedSearch) + ' · May use credits'
+        : display?.target === undefined
+          ? ''
+          : ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
   const stats =
     display?.stats === undefined
       ? ''

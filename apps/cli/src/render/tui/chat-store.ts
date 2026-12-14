@@ -2224,7 +2224,7 @@ function updateToolDisplay(
   previous: ToolDisplay | undefined,
   event: ToolLiveEvent,
   withDocument: boolean,
-  observation: Pick<ToolDisplay, 'hadSources' | 'target'> | undefined,
+  observation: Pick<ToolDisplay, 'hadSources' | 'target' | 'keyedSearch'> | undefined,
 ): ToolDisplay {
   let next: ToolDisplay = previous ?? {
     callId: event.callId,
@@ -2257,6 +2257,8 @@ function updateToolDisplay(
     return {
       ...next,
       outcome: event.outcome,
+      // A pending cost warning must not survive refusal before transport.
+      ...(event.toolId === 'web_search' && next.target !== undefined ? { target: 'Exa API' } : {}),
       ...observation,
       ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),

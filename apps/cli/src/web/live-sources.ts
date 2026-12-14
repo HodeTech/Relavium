@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { extractChatHttpAuthority } from '@relavium/shared';
+import type { SearchOutcome } from './keyed-transport.js';
 import type { PageEvidence } from './page-evidence.js';
 
+export type KeyedSearchStatus = SearchOutcome | 'not-sent';
+
 interface Observation {
+  readonly keyedSearch?: KeyedSearchStatus;
   readonly id: string;
   readonly kind: 'Search hit' | 'Server text' | 'Page read' | 'Page attempt' | 'Search attempt';
   readonly title: string;
@@ -118,11 +122,13 @@ export function liveSources() {
       outcome: string,
       hits: readonly { id: string; url: string; title: string; snippet: string | null }[],
       cut: boolean,
+      keyedSearch?: KeyedSearchStatus,
     ) {
       const retrieved = new Date().toISOString();
       if (!hits.length)
         record(call, outcome, {
           id: identifier(),
+          ...(keyedSearch ? { keyedSearch } : {}),
           kind: 'Search attempt',
           title: 'Exa API',
           text: '',
@@ -135,6 +141,7 @@ export function liveSources() {
           title: hit.title,
           url: hit.url,
           text: hit.snippet ?? '',
+          ...(keyedSearch ? { keyedSearch } : {}),
           kind: 'Search hit',
           excerpt: cut,
           retrieved,
@@ -186,7 +193,11 @@ export function liveSources() {
         item.id === prefix + '.' + String(ordinal)
           ? ' #' + String(ordinal)
           : '';
-      return { hadSources: true as const, ...(target ? { target: target + suffix } : {}) };
+      return {
+        hadSources: true as const,
+        ...(item.keyedSearch ? { keyedSearch: item.keyedSearch } : {}),
+        ...(target ? { target: target + suffix } : {}),
+      };
     },
     details(call: string) {
       const own = entries.filter((entry) => entry.call === call);
