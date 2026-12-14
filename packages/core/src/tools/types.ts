@@ -369,7 +369,7 @@ export type ToolLiveEvent =
       readonly callId: string;
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
-      /** The reviewed host observed no send for this call, even if cancelled before dispatch. */
+      /** The registry or host confirmed that this reviewed request was not sent. */
       readonly networkNotSent?: true;
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];

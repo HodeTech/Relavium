@@ -206,9 +206,11 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
     dispatch: async (toolCall, ctx) => {
       // Never promote a provider/model supplied id to the engine's live correlation domain.
       const callId = ctx.effectAttempt?.toolCallId ?? `registry-call:${String(++nextLiveCall)}`;
+      // Local to this call. Approval and journal preparation precede entry into the tool itself.
+      const progress = { callId, dispatchStarted: false };
       observe(ctx, { phase: 'started', callId, toolId: toolCall.name });
       try {
-        const result = await dispatch(tools, host, toolCall, ctx, callId);
+        const result = await dispatch(tools, host, toolCall, ctx, progress);
         observe(ctx, {
           phase: 'completed',
           callId,
@@ -219,9 +221,17 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
         return result;
       } catch (error) {
         const receipt = ctx.reviewNetwork ? ctx.networkReceipt?.() : undefined;
-        const summary = ctx.reviewNetwork ? receipt?.summary : returnedRefusalSummary(error);
-        // This observation affects the live view only. Dispatch and effect settlement have already finished.
-        const networkNotSent = receipt?.sent === false;
+        // A cancelled review cannot have sent this request before the tool was entered.
+        // After entry only a positive host observation can establish non-dispatch.
+        const networkNotSent =
+          receipt?.sent === false ||
+          (ctx.reviewNetwork !== undefined &&
+            error instanceof ToolCancelledError &&
+            !progress.dispatchStarted &&
+            receipt?.sent === undefined);
+        const summary = ctx.reviewNetwork
+          ? (receipt?.summary ?? (networkNotSent ? 'Request not sent.' : undefined))
+          : returnedRefusalSummary(error);
         observe(ctx, {
           phase: 'completed',
           callId,
@@ -546,8 +556,9 @@ async function dispatch(
   host: ToolHost,
   toolCall: ToolCallPart,
   ctx: ToolDispatchContext,
-  callId: string,
+  progress: { readonly callId: string; dispatchStarted: boolean },
 ): Promise<ToolDispatchOutcome> {
+  const { callId } = progress;
   throwIfAborted(ctx, undefined);
   const def = resolveGrantedTool(tools, toolCall, ctx);
   const network = ctx.reviewNetwork;
@@ -576,9 +587,6 @@ async function dispatch(
   const projection = tier === undefined ? undefined : journalProjection(def, identity, ctx);
   const prepare = def.source === 'builtin' && def.policy.fsWrite === true ? def.prepare : undefined;
   let effectDispatched = false;
-  // The tool's own code has been handed the call (set once, just before it runs). A denial thrown before this point decided
-  // nothing about an effect, whatever the signal says by then (see the outer catch).
-  let dispatchStarted = false;
   let replayHit = false;
   let replayed: ReplayEnvelope | typeof NOT_REPLAYED = NOT_REPLAYED;
   let prepared: ToolPreparedCall | undefined;
@@ -758,7 +766,7 @@ async function dispatch(
               };
         try {
           if (prepared !== undefined) effectDispatched = true;
-          dispatchStarted = true;
+          progress.dispatchStarted = true;
           const dispatched = takeMediaAttachment(
             await (preparedCommand !== undefined
               ? commandDisposition === undefined
@@ -793,13 +801,13 @@ async function dispatch(
             if (tier !== undefined) await discardQuietly(ctx, def.id);
             effectDispatched = false;
             if (cause.reason === 'confinement_release_declined') {
-              dispatchStarted = false;
+              progress.dispatchStarted = false;
               throw new ToolDeniedByUserError(def.id, 'user_rejected', cause.message);
             }
             if (cause.reason === 'confinement_start_cancelled')
               throw new ToolCancelledError(def.id, cause);
             if (cause.reason === 'confinement_release_preparation_failed') {
-              dispatchStarted = false;
+              progress.dispatchStarted = false;
               if (cause.cause instanceof ToolDispatchError) throw cause.cause;
               throw new ToolExecutionError(def.id, cause.message, cause, { retryable: false });
             }
@@ -901,7 +909,7 @@ async function dispatch(
       cause instanceof ToolDeniedByUserError &&
       cause.reason === 'user_rejected' &&
       !effectDispatched &&
-      !dispatchStarted &&
+      !progress.dispatchStarted &&
       !replayHit
     )
       throw cause;
@@ -910,7 +918,7 @@ async function dispatch(
     if (
       network !== undefined &&
       tier !== undefined &&
-      dispatchStarted &&
+      progress.dispatchStarted &&
       ctx.signal?.aborted !== true &&
       !neverLeftTheProcess(cause) &&
       !(cause instanceof ToolEffectNeedsAttentionError)

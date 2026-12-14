@@ -82,40 +82,60 @@ const POST = {
 };
 
 describe('the effect journal brackets a dispatch (ADR-0080 §7)', () => {
-  it('discards a fresh claim if the turn stops during asynchronous preparation', async () => {
-    const journal = recordingJournal();
-    const signal = {
-      aborted: false,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    };
-    const registry = createToolRegistry({
-      tools: TOOLS,
-      host: hostWith(() => {
-        journal.order.push('send');
-        return Promise.resolve({ status: 200, headers: {}, body: 'ok' });
-      }),
-    });
-    await expect(
-      registry.dispatch(POST, {
-        ...ctxWith(journal),
-        signal,
-        effects: {
-          ...journal.port,
-          prepare: async (...args) => {
-            const verdict = await journal.port.prepare(...args);
-            signal.aborted = true;
-            return verdict;
+  it.each([false, true])(
+    'discards a fresh claim if the turn stops during asynchronous preparation (reviewed network=%s)',
+    async (reviewed) => {
+      const journal = recordingJournal();
+      const completions: unknown[] = [];
+      const signal = {
+        aborted: false,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      };
+      const registry = createToolRegistry({
+        tools: TOOLS,
+        host: hostWith(() => {
+          journal.order.push('send');
+          return Promise.resolve({ status: 200, headers: {}, body: 'ok' });
+        }),
+      });
+      await expect(
+        registry.dispatch(POST, {
+          ...ctxWith(journal),
+          ...(reviewed
+            ? {
+                reviewNetwork: () => ({
+                  kind: 'operation' as const,
+                  target: POST.args.url,
+                  fields: [],
+                }),
+                approval: { confirm: () => Promise.resolve({ outcome: 'approve' as const }) },
+              }
+            : {}),
+          onToolLiveEvent(event) {
+            if (event.phase === 'completed') completions.push(event);
           },
-        },
-        beforeDispatch: () => {
-          journal.order.push('admit');
-        },
-      }),
-    ).rejects.toBeInstanceOf(ToolCancelledError);
-    expect(journal.order).toEqual(['prepare', 'discard']);
-    expect(journal.rows()).toHaveLength(0);
-  });
+          signal,
+          effects: {
+            ...journal.port,
+            prepare: async (...args) => {
+              const verdict = await journal.port.prepare(...args);
+              signal.aborted = true;
+              return verdict;
+            },
+          },
+          beforeDispatch: () => {
+            journal.order.push('admit');
+          },
+        }),
+      ).rejects.toBeInstanceOf(ToolCancelledError);
+      expect(journal.order).toEqual(['prepare', 'discard']);
+      expect(journal.rows()).toHaveLength(0);
+      expect(completions).toMatchObject([
+        reviewed ? { outcome: 'failure', networkNotSent: true } : { outcome: 'unknown' },
+      ]);
+    },
+  );
 
   it.each(['approval', 'prepare'] as const)(
     'rechecks dispatch admission after asynchronous %s and releases a proven non-dispatch',
