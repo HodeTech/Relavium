@@ -152,7 +152,7 @@ describe('host observations', () => {
     store.bindSources?.(book);
     book.begin();
     const toolId = 'http_request';
-    const labels = ['Page read', 'Page excerpt', 'Page attempt'];
+    const labels = ['Page read', 'Page excerpt', 'Page attempt', 'Page read'];
     for (const [i, label] of labels.entries()) {
       const callId = 'call-' + String(i);
       store.applyToolLiveEvent({ phase: 'started', callId, toolId });
@@ -168,11 +168,13 @@ describe('host observations', () => {
     }
     const calls = [...store.getSnapshot().toolDisplays.values()];
     const list = callListView({ calls, selected: 0, columns: 80, terminalRows: 24 });
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
     for (const [i, call] of calls.entries()) {
       const text = toolCallText({ toolId, id: call.callId, resolved: true }, call);
-      expect(text).toContain(labels[i]);
-      expect(list.rows[i]?.text).toContain(labels[i]);
+      const label = (labels[i] ?? '') + ' #' + String(i + 1);
+      expect(text).toContain(label);
+      expect(list.rows[i]?.text).toContain(label);
+      expect(JSON.stringify(book.details(call.callId))).toContain('.' + String(i + 1) + ' · Page');
       expect(text).not.toContain('docs.example');
     }
     store.sealToolPreviews();

@@ -176,7 +176,17 @@ export function liveSources() {
           : item.kind === 'Page attempt'
             ? 'Page attempt'
             : undefined;
-      return { hadSources: true as const, ...(target ? { target } : {}) };
+      // Point to the numeric suffix of a live citation without showing
+      // the destination or any text from the page.
+      const ordinal = Number(item.id.slice(prefix.length + 1));
+      const suffix =
+        Number.isSafeInteger(ordinal) &&
+        ordinal > 0 &&
+        ordinal <= next &&
+        item.id === prefix + '.' + String(ordinal)
+          ? ' #' + String(ordinal)
+          : '';
+      return { hadSources: true as const, ...(target ? { target: target + suffix } : {}) };
     },
     details(call: string) {
       const own = entries.filter((entry) => entry.call === call);
