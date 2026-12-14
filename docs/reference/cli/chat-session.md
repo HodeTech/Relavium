@@ -1098,6 +1098,14 @@ contacts a site just to offer these two tools. See the
   Review [mode behavior](command-permissions.md#interactive-network-actions)
   before choosing Auto.
 
+**Search limit reached for this turn** means the chat has sent three
+searches for this message. The separate page limit is five reads.
+The last call shows the limit. An extra request in the same batch
+stays local and needs no approval. The model can use the available
+results and explain what it could not verify. Send another message
+only if you need more research. Changing permissions or switching to
+Auto does not increase these [allowances](command-permissions.md#interactive-network-actions).
+
 If a configured tool cannot send, check your connection and
 `/permissions`. The chat stays open. Review any uncertain outcome
 before repeating the request.

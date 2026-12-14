@@ -17,6 +17,7 @@ interface Observation {
 }
 
 interface Entry extends Observation {
+  readonly webLimit?: 'page' | 'search';
   readonly call: string;
   readonly turn: number;
   readonly outcome: string;
@@ -58,9 +59,14 @@ export function liveSources() {
       for (const other of entries) if (relatedEntries(item, other)) expired.add(other.call);
     }
   };
-  const record = (call: string | undefined, outcome: string, item: Observation) => {
+  const record = (
+    call: string | undefined,
+    outcome: string,
+    item: Observation,
+    webLimit?: Entry['webLimit'],
+  ) => {
     if (closed || !call || call.length > 1024) return;
-    const entry = { ...item, call, turn, outcome };
+    const entry = { ...item, call, turn, outcome, ...(webLimit ? { webLimit } : {}) };
     const length = size(entry);
     if (length > 128 * 1024) return;
     entries.push(entry);
@@ -103,6 +109,7 @@ export function liveSources() {
       outcome: string,
       attempt: { url: string; id: string },
       read?: PageEvidence,
+      limitReached = false,
     ) {
       record(
         call,
@@ -115,6 +122,7 @@ export function liveSources() {
           retrieved: new Date().toISOString(),
           excerpt: false,
         },
+        limitReached ? 'page' : undefined,
       );
     },
     search(
@@ -123,39 +131,61 @@ export function liveSources() {
       hits: readonly { id: string; url: string; title: string; snippet: string | null }[],
       cut: boolean,
       keyedSearch?: KeyedSearchStatus,
+      limitReached = false,
     ) {
       const retrieved = new Date().toISOString();
       if (!hits.length)
-        record(call, outcome, {
-          id: identifier(),
-          ...(keyedSearch ? { keyedSearch } : {}),
-          kind: 'Search attempt',
-          title: 'Exa API',
-          text: '',
-          retrieved,
-          excerpt: false,
-        });
+        record(
+          call,
+          outcome,
+          {
+            id: identifier(),
+            ...(keyedSearch ? { keyedSearch } : {}),
+            kind: 'Search attempt',
+            title: 'Exa API',
+            text: '',
+            retrieved,
+            excerpt: false,
+          },
+          limitReached ? 'search' : undefined,
+        );
       for (const hit of hits)
-        record(call, outcome, {
-          id: hit.id,
-          title: hit.title,
-          url: hit.url,
-          text: hit.snippet ?? '',
-          ...(keyedSearch ? { keyedSearch } : {}),
-          kind: 'Search hit',
-          excerpt: cut,
-          retrieved,
-        });
+        record(
+          call,
+          outcome,
+          {
+            id: hit.id,
+            title: hit.title,
+            url: hit.url,
+            text: hit.snippet ?? '',
+            ...(keyedSearch ? { keyedSearch } : {}),
+            kind: 'Search hit',
+            excerpt: cut,
+            retrieved,
+          },
+          limitReached ? 'search' : undefined,
+        );
     },
-    guided(call: string | undefined, outcome: string, text: string, cut: boolean) {
-      record(call, outcome, {
-        id: identifier(),
-        kind: text ? 'Server text' : 'Search attempt',
-        title: 'Exa MCP',
-        text,
-        retrieved: new Date().toISOString(),
-        excerpt: cut,
-      });
+    guided(
+      call: string | undefined,
+      outcome: string,
+      text: string,
+      cut: boolean,
+      limitReached = false,
+    ) {
+      record(
+        call,
+        outcome,
+        {
+          id: identifier(),
+          kind: text ? 'Server text' : 'Search attempt',
+          title: 'Exa MCP',
+          text,
+          retrieved: new Date().toISOString(),
+          excerpt: cut,
+        },
+        limitReached ? 'search' : undefined,
+      );
     },
     hosts() {
       const names = new Set<string>();
@@ -195,6 +225,7 @@ export function liveSources() {
           : '';
       return {
         hadSources: true as const,
+        ...(item.webLimit ? { webLimit: item.webLimit } : {}),
         ...(item.kind === 'Page read' && item.excerpt ? { pageExcerpt: true as const } : {}),
         ...(item.keyedSearch ? { keyedSearch: item.keyedSearch } : {}),
         ...(target ? { target: target + suffix } : {}),

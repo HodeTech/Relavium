@@ -510,7 +510,8 @@ prepared under the old policy into a new approval prompt.
 | Account budget or credits exhausted | **Search account limit reached** | Distinguish from a rate limit. Leave model settings alone. Offer a URL or return to setup. No automatic payment or retry. |
 | No matches, all results unusable | **No results** or **No readable sources returned** | Refine the query or provide a URL. Keep the two outcomes distinct. |
 | Host missing, newly saved or removed | **Site not allowed**, **Available next launch**, or **Access removed** | Review domains between turns. No automatic permission dialogue or redirect follow. |
-| Timeout, 429 or exhausted allowance | **Timed out**, **Provider rate limit**, or **Search limit reached** | State whether a request left. Show a safe retry time if known. Require a deliberate new attempt. |
+| Timeout or 429 | **Timed out** or **Provider rate limit** | State whether a request left. Show a safe retry time if known. Require a deliberate new attempt. |
+| Local turn allowance | **Search limit reached for this turn** or **Page limit reached for this turn** | Mark the last attempt. Skip excess requests without a card and [keep the evidence](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md) for the current answer. |
 | Redirect, unsupported file, client-rendered page, cut text | **Redirect not followed**, **Unsupported format**, **No readable text**, or **Excerpt** | Explain the missing evidence. Offer a different URL or pasted text. |
 | Config conflict, write refused, authority unavailable | **Settings changed**, **Edit the selected file manually**, or **Local permissions unavailable** | Reopen the changed row, give the specific repair or continue without that capability. |
 | Cancellation before or after send | **Cancelled before send**, **Stopped waiting · request sent** or **Send uncertain** | Preserve charges or unknown remote outcome. Inspect before repeating. |

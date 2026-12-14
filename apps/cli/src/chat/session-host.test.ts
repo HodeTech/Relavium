@@ -6168,11 +6168,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(sends).toEqual([]);
           return;
         }
-        if (action === 'auto-batch') {
-          expect(sends).toHaveLength(3);
-          return;
-        }
-        if (action === 'auto-cap') {
+        if (action === 'auto-batch' || action === 'auto-cap') {
           expect(sends).toHaveLength(3);
           expect(effects).toHaveLength(3);
           expect(requests).toHaveLength(4);
@@ -6250,7 +6246,18 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         }
         if (action === 'sse-throttle' || action === 'sse-large')
           expect(end?.error?.code).toBe('effect_needs_attention');
-        if (action === 'auto-batch') expect(end?.error?.message).toContain('Search limit reached');
+        if (action === 'auto-batch') {
+          expect(end?.stopReason).toBe('stop');
+          expect(end?.toolHistory?.at(-1)?.result.outcome).toBe('denied');
+          expect(JSON.stringify(requests[3]?.messages.at(-1))).toContain('Search limit reached');
+          expect(requests[3]?.messages.at(-1)?.content).toMatchObject([
+            {
+              type: 'tool_result',
+              toolCallId: 'four',
+              isError: true,
+            },
+          ]);
+        }
         expect(JSON.stringify(events)).not.toContain(query);
         expect(JSON.stringify(events)).not.toContain('Offline excerpt canary');
         if (action === 'allow' || action === 'accept-edits' || action === 'general')

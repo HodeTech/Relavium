@@ -37,6 +37,7 @@ export interface ToolCallView {
   readonly success?: boolean;
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
   /** In-memory outcome facts outlive the 64 detailed previews. No addresses, source IDs or result text. */
+  readonly webLimit?: 'search' | 'page';
   readonly pageExcerpt?: true;
   readonly networkNotSent?: true;
   readonly keyedSearch?: import('../../web/live-sources.js').KeyedSearchStatus;
@@ -949,7 +950,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
 export function reduceToolLiveEvent(
   state: SessionViewState,
   event: ToolLiveEvent,
-  observation?: Pick<ToolCallView, 'pageExcerpt' | 'keyedSearch'>,
+  observation?: Pick<ToolCallView, 'pageExcerpt' | 'keyedSearch' | 'webLimit'>,
 ): SessionViewState {
   if (event.phase === 'started') {
     const transcript =
@@ -986,6 +987,7 @@ export function reduceToolLiveEvent(
     resolved: true,
     outcome: event.outcome,
     success: event.outcome === 'success',
+    ...(observation?.webLimit ? { webLimit: observation.webLimit } : {}),
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
     ...(keyedSearch ? { keyedSearch } : {}),
     ...(event.networkNotSent && !keyedSearch && event.outcome === 'failure'

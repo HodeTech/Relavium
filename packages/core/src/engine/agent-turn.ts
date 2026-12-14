@@ -117,7 +117,12 @@ import {
 import { LedgerDurabilityError, type TurnMoneyPort } from './money-durability.js';
 import type { AuthoredSystemPrompt } from './authored-system-prompt.js';
 import type { NodeStreamEvent } from './node-executor.js';
-import { denialResultText, REPEATED_DENIAL_TEXT } from './denial-text.js';
+import {
+  denialResultText,
+  REPEATED_DENIAL_TEXT,
+  SEARCH_LIMIT_TEXT,
+  PAGE_LIMIT_TEXT,
+} from './denial-text.js';
 import { sessionJsonBytes } from './session-json-bytes.js';
 
 /**
@@ -1472,6 +1477,28 @@ function sessionToolHistoryEntry(
   return parsed.data;
 }
 
+/** ADR-0225: only the host's explicit local counter can return this fixed result.
+ * No argument, target state or host-supplied explanation enters the feedback. */
+function webLimitFeedback(
+  err: ToolDeniedByUserError,
+  toolId: string,
+  params: AgentTurnParams,
+): string | undefined {
+  if (
+    !params.networkRecipientsCurrent ||
+    err.reason !== 'user_rejected' ||
+    err.denialClass !== 'mode'
+  )
+    return undefined;
+  if (err.networkStop === 'page_limit' && toolId === 'http_request') return PAGE_LIMIT_TEXT;
+  if (
+    err.networkStop === 'search_limit' &&
+    (toolId === 'web_search' || params.networkTool?.(toolId))
+  )
+    return SEARCH_LIMIT_TEXT;
+  return undefined;
+}
+
 /**
  * The failure half of one tool dispatch: announce the attempted call with a REDACTED input, then either
  * return the model-correctable `isError` result or throw a classified {@link AgentTurnError}.
@@ -1488,7 +1515,7 @@ function toolFailureMessage(
   attemptNumber: number,
   /** The measured span of a dispatch that RAN and threw; `undefined` for a refusal or when nothing was measured. */
   durationMs: number | undefined,
-): LlmMessage {
+): { message: LlmMessage; withholdArguments: boolean } {
   // No registry outcome ⇒ no sanitized payload (resolve / grant / policy / args rejected before dispatch).
   // Announce the attempted call with a REDACTED (empty) input — never the raw model args — then classify.
   // `toolId` is the id the failure is attributed to: a registered tool's, or the fixed `unknown_tool` — never the
@@ -1521,32 +1548,40 @@ function toolFailureMessage(
   if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
     // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
     // free-form error message; every other recoverable failure keeps its own reason-only message.
-    // Continuing also sends the assistant's original arguments. A malformed
-    // Web call may have failed before disclosure. Only an explicit user
-    // refusal can continue after review.
+    const feedback =
+      err instanceof ToolDeniedByUserError && toolId === call.name
+        ? webLimitFeedback(err, toolId, params)
+        : undefined;
+    // A malformed Web call may have failed before disclosure. Only a reviewed
+    // user refusal may continue with the original arguments. A local limit
+    // returns a fixed result paired with an empty argument object.
     if (
-      params.networkRecipientsCurrent &&
-      isChatWebTool(params, toolId) &&
-      !(
-        err instanceof ToolDeniedByUserError &&
-        err.reason === 'user_rejected' &&
-        err.denialClass === 'user'
-      )
+      feedback === undefined &&
+      ((err instanceof ToolDeniedByUserError && err.networkStop !== undefined) ||
+        (params.networkRecipientsCurrent &&
+          isChatWebTool(params, toolId) &&
+          !(
+            err instanceof ToolDeniedByUserError &&
+            err.reason === 'user_rejected' &&
+            err.denialClass === 'user'
+          )))
     )
       throw new AgentTurnError(
         'tool_denied',
         'The network request could not be reviewed safely. Check the request before continuing.',
         false,
       );
-    const text = isPrivateContextTool(toolId)
-      ? isNotesTool(toolId)
-        ? 'The Notes tool request was refused.'
-        : 'The skill tool request was refused.'
-      : err instanceof ToolDeniedByUserError
-        ? deniedResultText(err)
-        : err instanceof ToolCommandStoppedError
-          ? commandStoppedText(err)
-          : err.message;
+    const text =
+      feedback ??
+      (isPrivateContextTool(toolId)
+        ? isNotesTool(toolId)
+          ? 'The Notes tool request was refused.'
+          : 'The skill tool request was refused.'
+        : err instanceof ToolDeniedByUserError
+          ? deniedResultText(err)
+          : err instanceof ToolCommandStoppedError
+            ? commandStoppedText(err)
+            : err.message);
     emitToolOutcome(params, {
       type: 'agent:tool_result',
       nodeId: params.nodeId,
@@ -1558,8 +1593,11 @@ function toolFailureMessage(
       attemptNumber,
     });
     return {
-      role: 'tool',
-      content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
+      message: {
+        role: 'tool',
+        content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
+      },
+      withholdArguments: feedback !== undefined,
     };
   }
   const { code, retryable } =
@@ -1757,6 +1795,7 @@ async function dispatchToolCalls(
   usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
 ): Promise<{
   messages: LlmMessage[];
+  withheld: ReadonlySet<ToolCallPart>;
   correctable: boolean;
   succeeded: number;
   otherFailures: number;
@@ -1784,6 +1823,7 @@ async function dispatchToolCalls(
   if (params.dispatchContext.readScope !== undefined)
     params.registry.promoteReadScope?.(params.dispatchContext.readScope);
   const results: LlmMessage[] = [];
+  const withheld = new Set<ToolCallPart>();
   /** Media the response's tool calls produced, delivered as ONE message after the loop (`CR-50`). */
   const pending: PendingAttachment[] = [];
   let correctable = false;
@@ -1852,7 +1892,7 @@ async function dispatchToolCalls(
       // Either a model-correctable result to feed back, or a classified throw — see `toolFailureMessage`.
       let failure: LlmMessage;
       try {
-        failure = toolFailureMessage(
+        const refusal = toolFailureMessage(
           err,
           call,
           name,
@@ -1861,6 +1901,8 @@ async function dispatchToolCalls(
           attemptNumber,
           failedDurationMs,
         );
+        failure = refusal.message;
+        if (refusal.withholdArguments) withheld.add(call);
       } catch (fatal) {
         // ADR-0119: a fatal tool failure ends the turn, but the call DID dispatch. Record it before the throw so a
         // retained interrupted turn lists it — `cancelled` ("execution state unknown") for a call in flight when the
@@ -1978,7 +2020,7 @@ async function dispatchToolCalls(
   if (attachment !== undefined) {
     results.push(attachment);
   }
-  return { messages: results, correctable, succeeded, otherFailures, stopped };
+  return { messages: results, withheld, correctable, succeeded, otherFailures, stopped };
 }
 
 /**
@@ -2195,8 +2237,6 @@ async function dispatchToolUseTurn(
   denied: Set<string>,
   usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
 ): Promise<{ budget: CorrectionBudget; slotBase: number }> {
-  // Append the assistant turn (incl. reasoning — carried for the same-provider replay, ADR-0039).
-  messages.push({ role: 'assistant', content: turnContent });
   const toolCalls = turnContent.filter((p): p is ToolCallPart => p.type === 'tool_call');
   if (toolCalls.length === 0) {
     // A `tool_use` stop with no tool-call parts is a provider protocol anomaly — re-looping would burn up
@@ -2248,7 +2288,15 @@ async function dispatchToolUseTurn(
     if (next > params.limits.maxToolCorrections) throw exhausted();
   }
   if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) throw exhausted();
-  messages.push(...dispatched.messages);
+  // Pair by part identity, never by a provider ID that another round can reuse.
+  // Preserve reasoning, order and per-call continuation tokens (ADR-0039/0090).
+  const content =
+    dispatched.withheld.size === 0
+      ? turnContent
+      : turnContent.map((part) =>
+          part.type === 'tool_call' && dispatched.withheld.has(part) ? { ...part, args: {} } : part,
+        );
+  messages.push({ role: 'assistant', content }, ...dispatched.messages);
   // The base advances by THIS response's call count, so the next round's slots continue rather than restart.
   return {
     budget: { corrections: next, stoppedRounds, stoppedCalls },

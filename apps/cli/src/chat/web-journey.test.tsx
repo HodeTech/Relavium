@@ -38,6 +38,7 @@ import {
 } from '../config/write.js';
 import { driveHome } from '../home/drive-home.js';
 import * as stores from '../render/tui/chat-store.js';
+import { toolCallText } from '../render/tui/chat-projection.js';
 import * as reviewers from './reviewer-port.js';
 import { ChatNotes } from '../notes/port.js';
 import { chatResumeCommand, chatCommand, transcriptBoundFor } from '../commands/chat.js';
@@ -50,6 +51,8 @@ const current = () => true;
 const accept = () => {};
 const model = 'claude-sonnet-4-6';
 const query = 'Atlas süre sınırı';
+const searchLimit =
+  'Search limit reached for this turn. This search was not sent. Answer from available results, state any gaps and do not retry.';
 const answer =
   'Atlas allows 30 seconds. The older guide gives 15 seconds. Team policy follows the current guide.';
 const domains = ['docs.example', 'archive.example'];
@@ -104,6 +107,8 @@ type Access =
   | 'no-team-auto'
   | 'empty'
   | 'unusable'
+  | 'third-unusable'
+  | 'withdraw-at-limit'
   | 'offline';
 
 async function setup(
@@ -148,7 +153,7 @@ async function setup(
           results:
             access === 'empty'
               ? []
-              : access === 'unusable'
+              : access === 'unusable' || (access === 'third-unusable' && sends.length === 3)
                 ? [{ url: 'invalid' }]
                 : [
                     { url: first, title: 'Current guide', highlights: ['Atlas guide'] },
@@ -212,7 +217,13 @@ async function setup(
         textTurn(answer),
       ],
       'anthropic',
-      (request) => requests.push(request),
+      (request) => {
+        requests.push(request);
+        if (access === 'withdraw-at-limit' && requests.length === 4) {
+          const selected = projectSearch(context);
+          prepareSearchChoice(context, selected.version, null).publish(accept);
+        }
+      },
     ),
     endpointKind: () => 'official' as const,
     endpointBaseIdentity: () => 'https://api.anthropic.com',
@@ -636,6 +647,7 @@ async function research(
 ) {
   const completed: unknown[] = [];
   const last: unknown[] = [];
+  const toolRows: string[] = [];
   await chatCommand(
     { agent: undefined },
     {
@@ -652,7 +664,12 @@ async function research(
           if (mode && mode !== 'auto') ctx.onModeChange?.(mode);
           await ctx.processLine(prompt);
           ctx.store.flush();
-          last.push(ctx.store.getSnapshot().state.transcript.at(-1));
+          const snapshot = ctx.store.getSnapshot();
+          last.push(snapshot.state.transcript.at(-1));
+          for (const entry of snapshot.state.transcript)
+            if (entry.role === 'tools')
+              for (const row of entry.calls)
+                toolRows.push(toolCallText(row, snapshot.toolDisplays.get(row.id)));
         } finally {
           off();
         }
@@ -661,7 +678,7 @@ async function research(
     },
   );
   expect(completed).toHaveLength(1);
-  return { completion: completed[0], last: last[0] };
+  return { completion: completed[0], last: last[0], toolRows };
 }
 
 type Withdrawal = 'team' | 'page' | 'search';
@@ -1278,11 +1295,54 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     20000,
   );
 
+  it('does not turn a withdrawn grant into a recoverable search limit', async () => {
+    const calls = Array.from({ length: 4 }, (_, i) =>
+      call('q' + String(i), 'web_search', { query: query + ' ' + String(i) }),
+    );
+    const { deps, f, home, cwd } = await fixture(
+      false,
+      false,
+      [...calls, textTurn('unexpected')],
+      'withdraw-at-limit',
+    );
+    const { completion } = await research(deps, f);
+    expect(projectSearch({ home, cwd }).value).toBeFalsy();
+    expect(f.sends).toHaveLength(3);
+    expect(f.requests).toHaveLength(4);
+    expect(completion).toMatchObject({
+      error: {
+        code: 'tool_denied',
+        message: 'Network request denied. Review permissions and /models before continuing.',
+      },
+    });
+  }, 20000);
+
+  it('keeps a stopped service distinct from local exhaustion on the last search', async () => {
+    const batch = Array.from({ length: 4 }, (_, i) =>
+      call('q' + String(i), 'web_search', { query: query + ' ' + String(i) }).slice(0, -1),
+    ).flat();
+    const { deps, f } = await fixture(
+      false,
+      false,
+      [[...batch, stop('tool_use')], textTurn('Unexpected')],
+      'third-unusable',
+    );
+    const { completion } = await research(deps, f);
+    expect(f.sends).toHaveLength(3);
+    expect(f.requests).toHaveLength(1);
+    expect(completion).toMatchObject({
+      error: {
+        code: 'tool_denied',
+        message: 'Search stopped for this turn. Check the previous search before trying again.',
+      },
+    });
+  }, 20000);
+
   it.each([
     ['web_search', 3],
     ['http_request', 5],
   ] as const)(
-    'stops an extra %s without asking',
+    'keeps the answer after an extra hidden %s without asking',
     async (name, limit) => {
       const scripts = Array.from({ length: limit + 1 }, (_, i) =>
         call(
@@ -1297,24 +1357,101 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         ...scripts,
         textTurn('End.'),
       ]);
-      const { completion, last } = await research(deps, f);
-      expect(f.requests).toHaveLength(limit + 1);
-      const message =
-        (name === 'web_search' ? 'Search' : 'Page') +
-        ' limit reached for this turn. Ask again in a new message if needed.';
-      expect(completion).toMatchObject({
-        stopReason: 'error',
-        error: { code: 'tool_denied', message },
-      });
-      expect(last).toMatchObject({
-        role: 'assistant',
-        summary: { errorCode: 'tool_denied', errorMessage: message },
-      });
+      const { completion, last, toolRows } = await research(deps, f);
+      expect(completion).toMatchObject({ stopReason: 'stop' });
+      expect(last).toMatchObject({ role: 'assistant', text: 'End.' });
+      expect(toolRows.filter((row) => row.includes('limit reached for this turn'))).toHaveLength(1);
+      expect(f.requests).toHaveLength(limit + 2);
+      const final = f.requests.at(-1);
+      expect(final?.messages.at(-1)?.content).toMatchObject([
+        {
+          type: 'tool_result',
+          toolCallId: 'try-' + String(limit),
+          isError: true,
+          result:
+            name === 'web_search'
+              ? searchLimit
+              : 'Page limit reached for this turn. This page was not requested. Use the available evidence, state any gaps and do not retry.',
+        },
+      ]);
+      expect(JSON.stringify(final?.messages)).not.toContain(
+        name === 'web_search' ? query + ' 3' : first + '?v=5',
+      );
       expect(f.sends).toHaveLength(limit);
       expect(f.requests[limit - 1]?.tools?.map((t) => t.name)).toContain(name);
       expect(f.requests[limit]?.tools?.map((t) => t.name)).not.toContain(name);
+      expect(final?.tools?.map((t) => t.name)).not.toContain(name);
       expect(prompts).not.toHaveBeenCalled();
       expect(sheets.size).toBe(0);
+    },
+    20000,
+  );
+});
+
+describe.skipIf(process.platform === 'win32')('search batches in a fresh project', () => {
+  it.each(['ask', 'auto'] as const)(
+    'answers from the admitted results in %s',
+    async (mode) => {
+      const phrases = [
+        'Atlas',
+        'Atlas guide',
+        'Atlas archive',
+        'unreviewed fourth',
+        'unreviewed fifth',
+      ];
+      const batch = phrases.flatMap((phrase, i) =>
+        call('q' + String(i), 'web_search', { query: phrase }).slice(0, -1),
+      );
+      const cards: string[] = [];
+      const { deps, f, prompts } = await fixture(
+        false,
+        true,
+        [[...batch, stop('tool_use')], textTurn(answer)],
+        'fresh',
+        (request) => {
+          cards.push(request.toolId);
+          return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+        },
+      );
+      const { completion, last, toolRows } = await research(deps, f, mode);
+      expect(
+        toolRows.filter((row) => row.includes('Search limit reached for this turn')),
+      ).toHaveLength(1);
+      expect(f.requests[0]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
+        '3 searches per user message',
+      );
+      expect(f.sends).toEqual(Array<string>(3).fill('web_search_exa'));
+      expect(cards).toEqual(mode === 'ask' ? Array<string>(3).fill('web_search') : []);
+      expect(prompts).not.toHaveBeenCalled();
+      expect(completion).toMatchObject({
+        stopReason: 'stop',
+        toolHistory: ['ok', 'ok', 'ok', 'denied', 'denied'].map((outcome) => ({
+          call: { name: 'web_search', argsBytes: 0 },
+          result: { resultBytes: 0, outcome },
+        })),
+      });
+      expect(last).toMatchObject({ role: 'assistant', text: answer });
+      expect(f.requests).toHaveLength(2);
+      const final = f.requests[1];
+      expect(final?.tools?.map((t) => t.name)).not.toContain('web_search');
+      expect(final?.tools?.map((t) => t.name)).toContain('http_request');
+      const parts = final?.messages.flatMap((m) => m.content);
+      expect(parts?.filter((p) => p.type === 'tool_call')).toEqual(
+        phrases.map((phrase, i) => ({
+          type: 'tool_call',
+          id: 'q' + String(i),
+          name: 'web_search',
+          args: i < 3 ? { query: phrase } : {},
+        })),
+      );
+      expect(parts?.filter((p) => p.type === 'tool_result')).toMatchObject(
+        phrases.map((_, i) => ({
+          toolCallId: 'q' + String(i),
+          ...(i < 3 ? {} : { isError: true, result: searchLimit }),
+        })),
+      );
+      expect(JSON.stringify(parts)).toContain(first);
+      expect(JSON.stringify([final, completion, f.argumentsSent])).not.toContain('unreviewed');
     },
     20000,
   );

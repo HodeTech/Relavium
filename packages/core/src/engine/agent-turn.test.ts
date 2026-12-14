@@ -287,6 +287,91 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     };
   }
 
+  it('redacts only the over-limit Web arguments while retaining the same-provider token and earlier reused ID', async () => {
+    const search = (query: string): StreamChunk[] => [
+      { type: 'tool_call_start', id: 'same', name: 'web_search' },
+      { type: 'tool_call_delta', id: 'same', argsJsonDelta: JSON.stringify({ query }) },
+      { type: 'tool_call_end', id: 'same', signature: 'search-sig' },
+      STOP('tool_use'),
+    ];
+    const provider = recordingProvider('gemini', [
+      search('reviewed'),
+      search('private excess'),
+      [{ type: 'text_delta', text: 'done' }, STOP()],
+    ]);
+    const original = stubRegistry();
+    let sent = false;
+    const params = baseParams(provider, {
+      limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+      networkRecipientsCurrent: () => true,
+      registry: {
+        ...original,
+        dispatch(call, ctx) {
+          if (sent)
+            throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
+              denialClass: 'mode',
+              networkStop: 'search_limit',
+              explanation: 'private explanation',
+            });
+          sent = true;
+          return original.dispatch(call, ctx);
+        },
+      },
+    });
+    await expect(runAgentTurn(params)).resolves.toMatchObject({ text: 'done' });
+    const final = provider.calls[2]?.messages.flatMap((m) => m.content);
+    expect(final?.filter((part) => part.type === 'tool_call')).toMatchObject([
+      { id: 'same', signature: 'search-sig', args: { query: 'reviewed' } },
+      { id: 'same', signature: 'search-sig', args: {} },
+    ]);
+    expect(JSON.stringify([final, eventsOf(params)])).not.toContain('private');
+  });
+
+  it.each([
+    'fatal',
+    'wrong capability',
+    'no network plan',
+    'workflow',
+    'changed recipient',
+    'no corrections',
+  ] as const)('keeps Web limits within the existing boundaries for %s', async (scenario) => {
+    const provider = recordingProvider('anthropic', [
+      [
+        { type: 'tool_call_start', id: 'a', name: 'web_search' },
+        { type: 'tool_call_end', id: 'a' },
+        STOP('tool_use'),
+      ],
+      [{ type: 'text_delta', text: 'unexpected' }, STOP()],
+    ]);
+    const params = baseParams(provider, {
+      limits: {
+        ...DEFAULT_AGENT_TURN_LIMITS,
+        recoverToolFailures: scenario !== 'workflow',
+        ...(scenario === 'no corrections' ? { maxToolCorrections: 0 } : {}),
+      },
+      ...(scenario === 'no network plan'
+        ? {}
+        : { networkRecipientsCurrent: () => scenario !== 'changed recipient' }),
+      registry: stubRegistry((call) => {
+        throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
+          denialClass: 'mode',
+          networkStop: scenario === 'wrong capability' ? 'page_limit' : 'search_limit',
+          fatal: scenario === 'fatal',
+        });
+      }),
+    });
+    await expect(runAgentTurn(params)).rejects.toMatchObject({
+      code: scenario === 'no corrections' ? 'tool_failed' : 'tool_denied',
+      ...(scenario === 'changed recipient'
+        ? {
+            message:
+              'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.',
+          }
+        : {}),
+    });
+    expect(provider.calls).toHaveLength(1);
+  });
+
   it('carries tool_call_end.signature onto the tool_call ContentPart', async () => {
     // The join between the adapter and the turn core. The adapter puts the token on the terminating chunk
     // (mirroring `reasoning_end`); if the accumulator drops it, the next turn's request carries a signature-

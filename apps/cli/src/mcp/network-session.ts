@@ -12,7 +12,7 @@ import { networkSelection, type ChatModeSelection } from '../chat/starting-mode.
 import type { WebRecipients } from '../web/project-search.js';
 import { currentWebRecipients } from '../web/recipient-plan.js';
 import { liveSources } from '../web/live-sources.js';
-import { createWebTurns } from '../web/web-turn.js';
+import { createWebTurns, searchGuidance } from '../web/web-turn.js';
 import type { NetworkMcpProfiles, NetworkAttachmentTarget } from './attachment-target.js';
 import { prepareGuidedQuery } from '../web/search-request.js';
 import { networkDisclosure, readGuidedReply } from './network-disclosure.js';
@@ -127,6 +127,7 @@ export function createNetworkSession(
       stopSearch = undefined;
     },
     searchAvailable,
+    searchStopped: () => !!turn && stopSearch === turn,
     webTurn: () => turn,
     owns: (approval: ToolApprovalContext | undefined) =>
       !!approval?.confirm && approval.confirm === policy?.confirm,
@@ -145,7 +146,8 @@ export function createNetworkSession(
         ...(guided
           ? {
               description:
-                'Search for public sources using a single public phrase. Exa MCP returns unverified server text. Do not send secrets or project details. A suggestion is not a page read.',
+                'Search for public sources using a single public phrase. Exa MCP returns unverified server text. Do not send secrets or project details. A suggestion is not a page read. ' +
+                searchGuidance,
               llmVisibleParams: {
                 type: 'object',
                 properties: { query: { type: 'string' } },
@@ -230,13 +232,13 @@ export function createNetworkSession(
         if (serialized !== undefined) return refuse(id);
         if (guided) {
           if (active && (active.status('search') === 'limit' || stopSearch === active)) {
-            const limit = active.status('search') === 'limit';
+            const limit = stopSearch !== active;
             summary = limit
               ? 'Search limit reached for this turn.'
               : 'Search stopped for this turn.';
             throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
               denialClass: 'mode',
-              fatal: true,
+              fatal: !limit,
               networkStop: limit ? 'search_limit' : 'search_stopped',
             });
           }
@@ -368,6 +370,7 @@ export function createNetworkSession(
             summary,
             'text' in evidence ? evidence.text : '',
             'truncated' in evidence && evidence.truncated,
+            !failed && reservation?.exhausted(),
           );
           return evidence;
         },

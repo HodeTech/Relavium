@@ -473,6 +473,10 @@ function searchLabel(state: Exclude<ToolCallView['keyedSearch'], undefined | 'no
   }
 }
 
+function webLimitLabel(kind: NonNullable<ToolCallView['webLimit']>): string {
+  return (kind === 'search' ? 'Search' : 'Page') + ' limit reached for this turn';
+}
+
 /** The rows of one call per row, `▸` in the margin and the call's words in the content; the omitted tail is a row of its own, unmarked. */
 function toolCallRows(
   entry: Extract<TranscriptEntry, { role: 'tools' }>,
@@ -495,11 +499,13 @@ function toolCallRows(
     const count = entry.calls.length + (entry.omitted ?? 0);
     const searches = new Set<string>();
     let unsent = 0;
+    const limits = new Set<string>();
     let unsentRequests = 0;
     let sent = 0;
     let excerpts = 0;
     if (!group.expanded) {
       for (const call of entry.calls) {
+        if (call.webLimit) limits.add(webLimitLabel(call.webLimit));
         if (call.pageExcerpt) excerpts++;
         if (call.networkNotSent) unsentRequests++;
         const state = call.keyedSearch;
@@ -525,6 +531,7 @@ function toolCallRows(
           : String(unsentRequests) + ' requests not sent'
         : '',
       excerpts ? String(excerpts) + (excerpts === 1 ? ' page excerpt' : ' page excerpts') : '',
+      ...limits,
       failed > 0 ? `${failed} failed` : '',
       denied > 0 ? `${denied} denied` : '',
       unknown > 0 ? `${unknown} unresolved` : '',
@@ -1288,6 +1295,7 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
   const target = toolTarget(call, display, outcome);
+  const limit = call.webLimit ? ' · ' + webLimitLabel(call.webLimit) : '';
   const stats =
     display?.stats === undefined
       ? ''
@@ -1298,7 +1306,7 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
       : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
   // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
   const reviewed = display?.reviewed === true ? ' · reviewed' : '';
-  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}${undo}${reviewed}`;
+  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${limit}${stats}${undo}${reviewed}`;
 }
 
 function toolTarget(

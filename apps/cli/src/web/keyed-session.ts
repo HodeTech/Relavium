@@ -7,6 +7,7 @@ import {
 } from '@relavium/core';
 import { GUIDED_SEARCH_ENDPOINT } from '../mcp/attachment-target.js';
 import { researchDefinition, searchPreview } from './page-identity.js';
+import { searchGuidance } from './web-turn.js';
 import { sendPublicSearch } from './public-search.js';
 import type { NetworkSession } from '../mcp/network-session.js';
 import { checkedNetworkPreview } from '../mcp/network-disclosure.js';
@@ -112,9 +113,11 @@ export function keyedSession(
             : original.llmVisibleParams;
         },
         get description() {
-          return pin?.binding.route === 'exa-public'
-            ? 'Search public sources via account-free Exa MCP. Send only query in the user’s language, up to 600 characters and 75 words. Requests five results. No secrets or private details. Cite sources. Search results do not establish that you read a page.'
-            : 'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.';
+          const description =
+            pin?.binding.route === 'exa-public'
+              ? 'Search public sources via account-free Exa MCP. Send only query in the user’s language, up to 600 characters and 75 words. Requests five results. No secrets or private details. Cite sources. Search results do not establish that you read a page.'
+              : 'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.';
+          return description + ' ' + searchGuidance;
         },
         effect: () => 3,
         preview: () => ({
@@ -133,28 +136,24 @@ export function keyedSession(
     pending(approval: ToolApprovalContext | undefined) {
       const turn = network.webTurn();
       const captured = current();
+      if (!turn || !captured || !network.owns(approval)) return refuse();
       const unavailable = () => {
-        if (
-          turn &&
-          (turn.status('search') === 'limit' ||
-            (turn.status('search') === 'available' && !network.searchAvailable()))
-        ) {
-          const limit = turn.status('search') === 'limit';
+        const limit = !network.searchStopped() && turn.status('search') === 'limit';
+        if (limit || network.searchStopped()) {
           throw new ToolDeniedByUserError(
             id,
             'user_rejected',
             limit ? 'Search limit reached for this turn.' : 'Search stopped for this turn.',
             {
               denialClass: 'mode',
-              fatal: true,
+              fatal: !limit,
               networkStop: limit ? 'search_limit' : 'search_stopped',
             },
           );
         }
         return refuse();
       };
-      if (!turn || !captured || !network.owns(approval) || !network.searchAvailable())
-        return unavailable();
+      if (!network.searchAvailable()) return unavailable();
       const { binding } = captured;
       const anonymous = binding.route === 'exa-public';
       const endpoint = anonymous ? GUIDED_SEARCH_ENDPOINT : EXA_SEARCH_ENDPOINT;
@@ -269,6 +268,7 @@ export function keyedSession(
             summary,
             evidence && 'text' in evidence ? evidence.text : '',
             !!evidence && 'truncated' in evidence && evidence.truncated,
+            !failed && reservation?.exhausted(),
           );
           if (!evidence && failure !== 'Rate limited') throw new Error('Search outcome unknown.');
           return (
@@ -297,6 +297,7 @@ export function keyedSession(
           reply.evidence?.results ?? [],
           reply.evidence?.truncated ?? false,
           reply.sent ? reply.state : 'not-sent',
+          !!reply.evidence && reservation?.exhausted(),
         );
         if (!reply.sent) throw new ToolUnavailableError(id, 'search');
         if (!reply.evidence) {

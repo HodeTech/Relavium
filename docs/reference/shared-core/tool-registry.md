@@ -629,6 +629,17 @@ while everything else ends the turn. Two disjoint sources set it:
   `maxToolCorrections` rounds is a secret-free workspace-boundary probe, accepted — the reason interpolates no path
   and the same round-bounded feedback already existed for an idempotent not-found read.)
 
+**Interactive Web turn limits.** [ADR-0225](../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
+uses a recoverable mode denial only for local search or page exhaustion.
+The host checks that the authority is current and the search route has
+not stopped. The chat loop requires the live recipient check, the matching
+tool and the host's typed reason. It pairs the [fixed feedback](built-in-tools.md#refusals-that-return-to-the-model)
+with an empty argument object for that call. Sibling results and
+continuation tokens stay in order. No extra send, permission card, route
+change or counter reset follows. An unproductive round still counts
+against the correction budget. Other network stops keep their existing
+handling, including a changed recipient before the next model request.
+
 ## Instantiation
 
 ```ts

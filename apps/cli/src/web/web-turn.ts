@@ -4,6 +4,9 @@ type Capability = 'search' | 'page';
 type Allowance = 'available' | 'busy' | 'expired' | 'limit';
 const limits = { search: 3, page: 5 } as const;
 
+export const searchGuidance = `Start with one focused query. Refine only if necessary, up to ${String(limits.search)} searches per user message. At the limit, answer from available results and state any gaps.`;
+export const pageGuidance = `Read at most ${String(limits.page)} pages per user message. At the limit, use the evidence already available.`;
+
 /** One instance per root chat. Only a new user submission starts a turn.
  * A cancelled operation still occupies the slot until its own cleanup. */
 export function createWebTurns() {
