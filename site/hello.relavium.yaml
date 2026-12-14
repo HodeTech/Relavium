@@ -7,7 +7,11 @@ workflow:
     - { name: times, type: number }
   nodes:
     - { id: start, type: input }
-    - { id: greet, type: transform, transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })" }
+    - {
+        id: greet,
+        type: transform,
+        transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })",
+      }
     - { id: out, type: output }
   edges:
     - { from: start, to: greet }
