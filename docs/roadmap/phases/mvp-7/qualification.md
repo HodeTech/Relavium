@@ -14,7 +14,8 @@ Use the [current register](results.md#activation-and-handover) to choose
 a candidate capability, operating system and architecture. Include
 any other capability the same entry would enable. Record the exact
 source revision, package digest, Node version, native artifacts, terminal,
-model deployment and service version for each run. Keep private service
+OS version, libc where applicable, model deployment and service version
+for each run. Keep private service
 and evaluator records outside the repository.
 
 1. **Establish the package.** Complete the [native artifact set](../../../../tools/native-fs/README.md)
@@ -44,6 +45,12 @@ and evaluator records outside the repository.
 5. **Review the exact change.** Attach the evidence to a change in the
    [installed table](../../../../apps/cli/src/web/installed-profiles.ts).
    Match `process.platform` and `process.arch`. Keep one entry per pair.
+   Qualify the installed CLI on every supported runtime covered by
+   the entry. A Linux entry covers both glibc and musl on that architecture.
+   A native adapter check alone cannot qualify SQLite, the credential
+   store or the rest of the CLI. If evidence covers only part of the
+   scope, leave the entry absent until the remaining runtimes qualify
+   or a reviewed selector can restrict it to the proven subset.
    For any expansion of unattended authority, advance the Auto risk
    version from the last accepted scope and update all disclosures and
    entry points together ([ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)).

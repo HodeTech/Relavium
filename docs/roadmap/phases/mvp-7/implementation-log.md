@@ -3074,3 +3074,12 @@ checks. The [activation sequence](qualification.md#from-a-closed-build-to-an-app
 identifies what each candidate needs and how to record the decision. No service
 trial or real account participated in this follow-up. No profile has
 sufficient evidence for activation.
+
+Two independent product and policy pairs reviewed `628c1c806..667fb2db3`.
+The first found no discrepancy. The second verified the reported counts
+and timings and identified one low. A Linux profile matches a platform
+and architecture across both glibc and musl. The activation instructions
+now require installed evidence for the entire selected scope. Partial
+evidence keeps the entry closed. Neither round identified a blocker,
+high, medium or regression. Both used static inspection. The author
+ran the checks in the [results](results.md#follow-up-verification).
