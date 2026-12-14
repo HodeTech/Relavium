@@ -427,6 +427,10 @@ the phase plan, results and implementation log. Set aside the MVP-12
 planning portions of 915823aab. Keep its search assessment in scope.
 Check the Home import boundary, installed table, SDK receive limit,
 two-process tests and tools/web-qualification against the protocol.
+For the private macOS trial, review 9d12f5ccd..022bafe9b and the
+subsequent trial notes. Check the two bundle inventories, staging
+refusal, disposable project, model selection and rollback guidance.
+Keep the intervening website work separate from network qualification.
 Trace one request through shared, core, db, mcp and apps/cli from
 setup to disclosure, send, evidence, withdrawal and resume. Check
 both render modes and hosts, account costs,

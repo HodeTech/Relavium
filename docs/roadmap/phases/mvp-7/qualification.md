@@ -94,6 +94,7 @@ build fails, stop. A previous bundle may still exist.
 ```sh
 pnpm build:mvp7 &&
   trial="$PWD/apps/cli/mvp7.local/index.js" &&
+  ordinary="$PWD/apps/cli/dist/index.js" &&
   node "$trial" --version &&
   project="$(mktemp -d)" &&
   cd "$project" &&
@@ -103,9 +104,8 @@ pnpm build:mvp7 &&
 ```
 
 Check the `+mvp7.local` suffix. Relaunch with `node "$trial"` from the
-same project in the same shell. The normal `relavium` command uses the
-ordinary build. Use the standard configuration without `--config`, `--json`
-or CI mode. A build alone grants no permissions.
+same project in the same shell. Use the standard configuration without
+`--config`, `--json` or CI mode. A build alone grants no permissions.
 
 1. From Home, check `/providers` and choose a tool-capable model on a
    supported official endpoint in `/models`. Prefer **Next chat only**.
@@ -134,9 +134,13 @@ or CI mode. A build alone grants no permissions.
 5. When done, stop any Auto grants you added and **Turn off search**.
    Revoke trial page choices, remove trial-only domains, detach trial
    tools and remove the registrations and credentials you added. Restore
-   any startup mode or model defaults you changed. Close the trial and
-   return to the ordinary CLI. Removing the bundle leaves saved choices
-   in place.
+   any startup mode or model defaults you changed. Close the trial.
+   Removing the bundle leaves saved choices in place.
+6. Return to the paired ordinary build with `node "$ordinary"` in the same
+   shell. The `relavium` on your PATH may be older. Removing the last domain
+   can leave an empty list under `[chat_http]`. An [older parser](results.md#downgrade)
+   may reject that table. Before a downgrade, follow the
+   [rollback procedure](#rollback-rehearsal) and back up the settings.
 
 The [trial table](../../../../apps/cli/src/web/qualification-targets.ts)
 also enables reviewed authored HTTP. It excludes Bearer connections,

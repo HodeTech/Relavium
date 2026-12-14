@@ -3147,3 +3147,17 @@ rejects linked output directories in the launcher and the trial config.
 Both link directions passed their refusal tests on macOS. The staging
 and alternate output checks passed again. All 1,221 acceptance-tool
 tests passed.
+
+Two fresh product and policy pairs reviewed the cumulative range
+`9d12f5ccd..022bafe9b`. Neither found a blocker, high, medium or regression.
+The last low concerned an older CLI on PATH. The guide now names the
+paired ordinary build and links the [downgrade evidence](results.md#downgrade).
+The reviewer confirmed the correction. In Bash and Zsh the documented
+project setup selected the two expected versions and wrote the local Ask
+preference. The checks used the existing binaries with `--version`.
+
+Reviews were static. The author repeated the workspace suite with
+the same pass and skip counts. The final trial configuration passed
+its typecheck, build, output checks and isolated terminal setup. The
+ordinary bundle, tool lint and repository format checks passed.
+Live search, account usage and production approval remain open.
