@@ -1135,6 +1135,10 @@ or an address in saved history.
 
 #### Use a personal Exa key
 
+Start Home or interactive chat in the project with the default operator
+file. Supplying `--config` hides the Search setup. Use a supported model
+with tools and an available OS keychain.
+
 1. Open `/permissions`, press `w` for **Web access**, then `s` for
    **Search the web**. Choose **With my search key**.
 2. Choose **Save key**. Read the review, press `Enter` and confirm
@@ -1145,6 +1149,8 @@ or an address in saved history.
    after confirmation and grants no project access.
 4. Select **Use in this project**. Review the recipients and cost, then
    press `Enter` and `Ctrl+Y`. Reopen Search to check the selection.
+   Home can show **Selected · Check at chat start**. In a ready chat
+   look for **Search ready · Uses credits** or **Ready in Auto · Uses credits**.
    If the project cannot offer this action, check the selected model
    and keychain status in an eligible interactive chat.
 5. Ask for a search in the next eligible turn. In Auto a previously

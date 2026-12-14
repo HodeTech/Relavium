@@ -58,8 +58,9 @@ Choose a row, press `Enter`, enter a whole number from 1 to 1,000
 and press `Enter` again. Press `d` on a saved row to turn its limit off.
 Increasing or removing a saved cap requires confirmation with `Ctrl+Y`.
 A suggestion only takes effect when saved. Settings apply across
-projects. Each chat loads them on start, resume, a model switch or
-**Refresh tools** in `/permissions`. In an open chat compare the saved
+projects. Each chat loads them on start, resume or a model switch.
+In a supported chat you can also open `/permissions` and press `t`
+for **Refresh tools**. In Plan, switch to Ask first. Compare the saved
 row with **This chat**. To stop access itself use [Web access](chat-session.md#interactive-web-access).
 
 A request counts once sent, even if it fails. An unsent request does
