@@ -6446,6 +6446,8 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     'ungranted',
     'ungranted-resume',
     'unknown',
+    'cancel-before-send',
+    'cancel-after-send',
   ] as const)('respects the reviewed billing boundary in %s', async (action) => {
     const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
     const egress = offlineWebEgress();
@@ -6670,6 +6672,20 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
         if (action === 'automatic')
           control.applyTurnPolicy('ask', { ignoreStandingGrants: true, automaticDelivery: true });
         if (!resumed) built.session.start();
+        if (action === 'cancel-before-send') {
+          egress.resolveHost.mockImplementationOnce(async () => {
+            await Promise.resolve();
+            built.session.abort();
+            return ['93.184.216.34'];
+          });
+        }
+        if (action === 'cancel-after-send') {
+          send.mockImplementationOnce(async () => {
+            await Promise.resolve();
+            built.session.abort();
+            throw new Error('Interrupted response');
+          });
+        }
         const completion = built.session.sendMessage('find the guide');
         if (!hidden && (!auto || action === 'old')) {
           await vi.waitFor(
@@ -6696,8 +6712,25 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
         await completion;
         expect(requests[0]?.tools?.some((t) => t.name === search)).toBe(!hidden);
         if (action === 'ask') expect(built.networkReview?.networkTool?.(search)).toBe(true);
+        if (action === 'cancel-before-send' || action === 'cancel-after-send') {
+          const sent = action === 'cancel-after-send';
+          expect(egress.resolveHost).toHaveBeenCalledOnce();
+          expect(send).toHaveBeenCalledTimes(sent ? 1 : 0);
+          expect(requests).toHaveLength(1);
+          const { state, toolDisplays } = store.getSnapshot();
+          const calls = state.transcript.find((entry) => entry.role === 'tools')?.calls;
+          expect(calls?.[0]?.keyedSearch).toBe(sent ? 'cancelled' : 'not-sent');
+          expect(calls?.[0]?.outcome).toBe(sent ? 'unknown' : 'failure');
+          expect([...toolDisplays.values()][0]?.outcome).toBe(sent ? 'unknown' : 'failure');
+          const text = wrapTranscript(state.transcript, 140, false, toolDisplays)
+            .map((row) => row.text)
+            .join(' ');
+          expect(text.includes('Search not sent')).toBe(!sent);
+          expect(/outcome unknown/iu.test(text)).toBe(sent);
+          expect(text.includes('May use credits')).toBe(sent);
+        }
         const count =
-          hidden || ['rotate', 'decline', 'withdraw'].includes(action)
+          hidden || ['rotate', 'decline', 'withdraw', 'cancel-before-send'].includes(action)
             ? 0
             : action === 'cap'
               ? 3
@@ -6710,7 +6743,8 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
             method: 'POST',
             headers: { 'x-api-key': key },
           });
-          if (action === 'drift' || action === 'unknown') expect(requests).toHaveLength(1);
+          if (action === 'drift' || action === 'unknown' || action === 'cancel-after-send')
+            expect(requests).toHaveLength(1);
           else if (action === 'account' || action === 'cap')
             expect(requests.at(-1)?.tools?.some((t) => t.name === search)).toBe(false);
           else expect(JSON.stringify(requests[1]?.messages)).toContain(excerpt);
