@@ -316,6 +316,9 @@ export function errorRecoveryHint(
       // side-effecting failure is fail-fast BECAUSE a re-run is unsafe); guide to fixing the cause.
       return 'A tool call failed. The session is still active; fix the path or target (or check the MCP server) and resend.';
     case 'tool_unavailable':
+      // A network tool can be configured but unable to send. Do not suggest replacing the session.
+      if (message === 'The network request failed. Check permissions before trying again.')
+        return 'Check your connection. Review /details and /permissions before continuing. The session is still active.';
       // A host/config gap — the capability arm (`fs`/`process`/`egress`/…) is not wired for the SESSION, so a plain
       // resend re-fails identically (it is not a `/mode`-style runtime toggle). Do NOT promise the model can just
       // proceed without it; guide to rephrasing / re-wiring — mirrors the tool_failed no-blind-retry correction.

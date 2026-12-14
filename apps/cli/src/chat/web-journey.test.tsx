@@ -142,7 +142,7 @@ async function setup(
       : '<main><p>Atlas allows ' +
         (hop.url === first ? '30' : '15') +
         ' seconds.</p>' +
-        (hop.url === second && alt ? '<p>Appendix</p>'.repeat(425) : '') +
+        (hop.url === second ? '<p>Appendix</p>'.repeat(425) : '') +
         '</main>';
     return Promise.resolve({
       status: 200,
@@ -678,10 +678,8 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         await vi.waitFor(() => {
           expect(frameText(screen)).toContain(answer);
         }, wait);
-        if (alt) {
-          expect(displays[2]?.target).toContain('Page excerpt');
-          expect(frameText(screen)).toContain('1 page excerpt');
-        }
+        expect(displays[2]?.target).toContain('Page excerpt');
+        expect(frameText(screen)).toContain(alt ? '1 page excerpt' : 'Page excerpt');
         if (!guided) {
           expect(screen.lastFrame()).toContain('Results returned');
           expect(screen.lastFrame()).toContain('May use credits');
@@ -842,6 +840,11 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         await vi.waitFor(() => {
           const frame = frameText(screen);
           expect(frame).toContain(label);
+          if (access === 'offline') {
+            expect(frame).toContain('Check your connection');
+            expect(frame).toContain('/details');
+            expect(frame).not.toMatch(/wire the capability|fresh session/iu);
+          }
           expect(frame?.includes('May use credits')).toBe(access !== 'offline');
           expect(frame).not.toContain(query);
           expect(frame).not.toContain('example-search-key-synthetic');
