@@ -6471,6 +6471,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     'authored-resume',
     'ungranted',
     'ungranted-resume',
+    'drift-unusable',
     'unknown',
     'cancel-during-prepare',
     'cancel-before-send',
@@ -6549,7 +6550,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     try {
       egress.resolveHost.mockResolvedValue(['93.184.216.34']);
       const send = egress.openConnection.mockImplementation(() => {
-        if (action === 'drift') current = false;
+        if (action === 'drift' || action === 'drift-unusable') current = false;
         if (action === 'unknown')
           return Promise.reject(new Error('Offline connection interrupted'));
         return Promise.resolve({
@@ -6561,9 +6562,16 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
               await Promise.resolve();
               yield Buffer.from(
                 JSON.stringify({
-                  results: [
-                    { title: 'Example', url: 'https://docs.example/page', highlights: [excerpt] },
-                  ],
+                  results:
+                    action === 'drift-unusable'
+                      ? [{ url: 'invalid' }]
+                      : [
+                          {
+                            title: 'Example',
+                            url: 'https://docs.example/page',
+                            highlights: [excerpt],
+                          },
+                        ],
                 }),
               );
             },
@@ -6778,7 +6786,12 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
             method: 'POST',
             headers: { 'x-api-key': key },
           });
-          if (action === 'drift' || action === 'unknown' || action === 'cancel-after-send')
+          if (
+            action === 'drift' ||
+            action === 'drift-unusable' ||
+            action === 'unknown' ||
+            action === 'cancel-after-send'
+          )
             expect(requests).toHaveLength(1);
           else if (action === 'account' || action === 'cap')
             expect(requests.at(-1)?.tools?.some((t) => t.name === search)).toBe(false);
@@ -6804,6 +6817,11 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
         expect(recorded).not.toContain(key);
         expect(recorded).not.toContain(query);
         expect(recorded).not.toContain(excerpt);
+        if (action === 'drift' || action === 'drift-unusable') {
+          const failure = events.find((e) => e.type === 'session:turn_completed')?.error;
+          expect(failure?.code).toBe('validation');
+          expect(errorRecoveryHint(failure?.code, failure?.message)).toContain('Do not repeat');
+        }
         if (action === 'unknown')
           expect(events.find((e) => e.type === 'session:turn_completed')?.error?.code).toBe(
             'effect_needs_attention',
