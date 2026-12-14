@@ -2349,3 +2349,402 @@ boundaries within that increment.
   structured-hit picker. Test identity, expiry, charge and refusal text,
   both terminal layouts, the page limit and direct comparison. Verify
   that attempts cannot upgrade evidence or grant permission.
+
+## Unit 4 controlled implementation
+
+At `afb2be236` the Auto text and action list moved together to version
+4. The older acceptance no longer suffices. The hard-stop table hash
+did not change. At `25e788709` the engine keeps the domain refusal fatal
+and reports fixed local page recovery and limit messages. The host at
+`874a15184` uses only the original built-in definition and a private,
+identity-bound projection for a page. The authored tool and the workflow
+tool keep their existing effect policy. No default production profile
+enables a page read.
+
+The [permission checks](../../../../apps/cli/src/web/page-permissions.test.ts)
+use two independent invocations in one process, including withdrawal,
+startup and refresh observations of a missing domain and a new selection
+in a later generation. The [chat checks](../../../../apps/cli/src/chat/session-host.test.ts)
+include an Auto comparison of two guides (30 versus 15 seconds), the
+five-read bound, cancellation of an outstanding review on local withdrawal,
+recipient changes, rejection, old acceptance and a redirect. The
+[popup checks](../../../../apps/cli/src/popups/web-access-session.test.ts)
+cover independent port selection, withdrawal and explicit selection of
+multiple structured hits. Two initial batch tests exposed the previous
+manual input row keeping focus when new hits arrived. Reset the row
+on opening the picker.
+
+The [annotated corpus](../../../../apps/cli/src/web/page-evidence.test.ts)
+retained 30 of 30 expected passages after whitespace normalization and
+checking verbatim code indentation separately. All ten empty or excluded
+examples produced no evidence. The [transport checks](../../../../apps/cli/src/web/page-transport.test.ts)
+use explicit lookup and native-response fixtures. The [live source checks](../../../../apps/cli/src/web/live-sources.test.ts)
+exercise exact URL joins, expiration, count and byte limits. These tests
+use synthetic content only. They establish no live model answer quality.
+
+### Extraction trial
+
+On macOS arm64 and Node 22.23.1, run the actual extractor after two
+warmups for each synthetic fixture. Use the same process for 30 sequential
+samples. Observe gaps with an independent immediate callback. HTML inputs
+repeat the guide, broken formatting and deep nesting patterns from the
+[initial trials](#local-trials-before-activation). The limit case repeats
+one main paragraph. Times in milliseconds include decoding and bounding.
+There is no pre-increment page operation to pair against. This trial
+excludes network, startup, rendering and model response.
+
+| Input | Reads | p50 | p95 | Worst | Largest observed gap |
+|---|---:|---:|---:|---:|---:|
+| 256 KiB guide | 30 | 9.42 | 9.81 | 9.98 | 1.58 |
+| 256 KiB malformed formatting | 30 | 10.13 | 10.42 | 10.45 | 1.76 |
+| 256 KiB nesting beyond the bound | 0 | 0.32 | 0.36 | 0.49 | 0.35 |
+| 256 KiB plain text | 30 | 1.61 | 1.65 | 1.66 | 1.96 |
+| 1 MiB guide | 30 | 26.66 | 27.16 | 27.40 | 1.72 |
+
+Frozen offline installation passed after resolution. Production audits
+of the prior and candidate lockfiles returned the same 58 advisory
+identifiers, including two critical and 18 high. None named an added
+package. These remain an open dependency review item. Local bundle
+closure verified 248 outputs, 1,063 inputs and 18 declared external
+dependencies. The HTML parser appears in the lazy page chunk.
+Installed cross-platform proof remains a distinct gate.
+
+### Initial full run
+
+The first workspace run exposed an asynchronous dependency on ordinary
+startup, a static import of popup-only text handling, two literal hints
+and network tests still supplying the old Auto acceptance. The Home
+mount failure left one waiting CLI test worker. Stop that worker and
+rerun after correcting the startup path. Preserve the synchronous
+boundary on an empty home. Use the existing verified project identity.
+All 106 startup, input, lazy import, resume and legend checks and all
+72 focused session cases passed. The second full run passed all 28
+tasks and seven builds with 33,886 CLI tests and 83 skips.
+
+### First page review at `874a15184`
+
+The three independent sittings covered permission lifetime, extraction
+and terminal use. They found two high issues in evidence. A leading
+empty cell moved a value to the wrong unit and a successful HTTP status
+could turn an error heading into a read. Preserve row positions, including
+hidden cells. Refuse ambiguous spans. Recognize error labels in titles
+and Markdown. Keep visible body content when only a hidden template
+contains an article. Withhold a dangling quantity at both output limits.
+Reject a bare query delimiter that would disappear on the wire. Expire
+a multi-hit observation as a group.
+
+Carry removals through a busy claim and retry against the intersection
+of the observed lists. Disclose unsettled reconciliation in settings.
+On launch await retirement on a verified standard global read even when
+a malformed project prevents startup. Do not install new generations
+after a failed initial pin. Show Refresh tools after a paused build.
+Clear the port on entry. Share the downgrade note and typed config
+repair advice with the single-domain path, including a refused symlink.
+
+All 131 focused checks, 72 session cases and 106 startup and renderer
+checks passed. Repeating the 30-sample extraction trial after the fixes
+gave p95 values of 10.25, 11.22, 0.37, 1.70 and 28.42 ms in table order.
+The largest gap was 2.10 ms.
+ The first full rerun timed out in the Home model picker
+after an invocation-only choice. Its file passed all 16 cases alone.
+The unmodified retry passed 28 tasks and seven builds including 33,896
+CLI tests and 83 skips. The initial timeout remains unexplained.
+Committed the corrections at `a1f326e26` on 2026-12-14.
+
+### Second page review at `a1f326e26`
+
+Three new reviewers checked the cumulative implementation. Combining
+a failed project load with a blocked claim exposed loss of a pending
+removal on exit. Retry on launch and disclose an unresolved failure.
+Keep [negative evidence](../../../../apps/cli/src/web/page-retirements.ts)
+for each affected generation when reconciliation cannot publish. The
+owner-only empty file in `page-retirements-v1` has a digest of a random
+generation as its name. It cannot enable a host. The next claimed
+publication excludes retired generations. Check this even in an existing
+chat and at the final project write. If private storage itself cannot be
+updated, leave removed domains off and reconcile before re-adding them.
+
+The rigor review identified merged footnote and revision numbers,
+partial units after whitespace normalization, punctuation from empty
+tables, code indentation flattened inside grids and JSON error bodies.
+Preserve inline annotations and normalize before applying the parser
+budget. Exclude ambiguous tails, tables containing preformatted blocks,
+separator-only evidence and JSON problem details. In settings give
+a specific remedy at 128 selected origins, keep withdrawal available
+without a current profile and fit the partial-save warning on both
+80 × 24 layouts. All 138 focused and 72 session checks passed. The p95
+times for the same 30-sample trial were 10.08, 10.50, 0.37, 1.71 and
+30.97 ms with a maximum gap of 1.90 ms.
+The complete run passed 28 tasks and seven builds with 33,903 CLI
+tests and 83 skips. The correction commit is `0fea7156e`.
+
+### Third page review at `0fea7156e`
+
+Three fresh reviewers identified fallible setup between a successful
+initial config read and reconciliation in Home and standalone chat.
+Return the config and its completed launch pin together before the model
+or filesystem check. Cover unmatched roots and a refused model through
+the host entry points. Surface the built-in GET in Auto in `/agent`,
+preserving authored and Plan exclusions. Distinguish edits of a separate
+file from edits targeting the standard path, including explicit paths.
+Route the known-URL row to project settings when available.
+Preserve a sent guided attempt on rate limits and uncertain outcomes.
+Make the cutoff check cover annotated quantities. Distinguish time
+measurements from numeric error headings.
+
+The Home test exceeded its deadline while importing the renderer under
+heavy local load. Move fixture imports to collection. Two root Vitest
+attempts then stopped advancing in directory enumeration. Both had the
+Cargo debug dependency directory open with 63,209 directory links.
+Terminate those two runners. The source-only run passed all 214 checks
+and the session run passed all 72. Exclude only that native adapter's
+generated Cargo target from root and CLI test discovery.
+Compare collected CLI paths to both the preceding full run and tracked
+test files. All three sets matched exactly at 1,362. The isolation check
+collected 1,871 files overall.
+All 28 tasks and seven builds passed, with 33,914 CLI tests and
+83 skips. The collection and product commits are `6ae03d380` and
+`cd974b27c`.
+
+### Fourth page review at `cd974b27c`
+
+The independent policy sitting confirmed the startup, withdrawal,
+admission and receiver changes. The two other reviewers found three
+remaining cases. A failed optional profile or recipient lookup hid local
+withdrawal. A reference-style footnote could hide a quantity at the
+excerpt boundary. Expired failed guided attempts had no expiry notice.
+Retain the local stop action even when the read profile throws. Keep
+numeric Markdown lines at a clear boundary and cover a long ordered
+list. Record a boolean on the existing tool display when its completed
+call has a source. The notice no longer depends on the wording of a
+service error. Verified a 429, an unusable response and an interrupted
+continuation after eviction. The session run passed 72 cases. The
+combined focused run passed 216 and the final page subset passed 147
+after adding the long-list control and Enter to withdraw.
+All 28 tasks and seven builds passed. The CLI passed 33,917 tests
+with 83 skips at `09ceaf73f`.
+
+### Fifth page review at `09ceaf73f`
+
+The two independent sittings traced an interrupted marker write, a host
+without the page profile and long numeric reference tables. Recover a
+readable marker and journal mismatch only through claimed reconciliation,
+using fresh generations. No prior choice becomes valid. Keep failed
+storage reads closed. Test the gap after marker publication and before
+journal append. Offer targeted withdrawal on a subsequent standard host
+without an active profile when there is an existing verified choice.
+Preserve completed row boundaries when the unit is in the table header.
+Exercise the 400-line and serialized-byte cutoffs. All 221 focused
+checks passed. The 30-sample trial gave p95 of 10.11, 10.62, 0.61,
+2.15 and 29.47 ms in table order with a maximum gap of 2.97 ms.
+At `ddde9d318` all 28 tasks and seven builds passed, including
+33,921 CLI cases and 83 skips.
+
+### Sixth page review at `ddde9d318`
+
+The policy sitting traced a verified removal seen by an older standard
+Home that started before the first journal existed. Give that host a
+synchronous withdrawal-only observer. Compute the availability of
+withdrawal on opening and refreshing settings. Cover a default path,
+the explicit standard path and a separate file. The latter remains
+independent. The product and rigor sitting verified the HTML fix and
+noted a similar low issue in Markdown tables with no outside pipes.
+Recognize a matching header, separator and complete rows. The focused
+run passed 225 tests plus 106 startup and renderer checks.
+The full run passed 28 tasks and seven builds. The CLI passed 33,925
+tests with 83 skips at `394ca4032`.
+
+### Seventh page review at `394ca4032`
+
+A policy review found the reverse ordering of the earlier two-terminal
+case. A delayed retry could retire a newly selected unrelated generation.
+Remember observed retirements by generation once the index can be read.
+Recheck the global list before a delayed startup retry. Exercise a new
+name and a new selection of a retired name before the earlier window
+can retry.
+
+The other reviewer found a low usability issue with escaped line feeds
+in read-only source values. Project bounded logical lines after scanning
+each complete field. The new 80-column check initially exposed a gap
+between the diagnostic and command masks for a synthetic password
+assignment. Apply both masks on the details path. Verify separate table
+rows and code indentation, unchanged escaping outside the read-only
+projection and a masked value. All 680 focused checks passed.
+ The
+workspace run at `9bc6c5725` passed all 28 tasks and seven builds
+with 33,929 CLI tests and 83 skips.
+
+### Eighth page review at `9bc6c5725`
+
+A delayed first observation could remove a newer choice even without a
+retry. Begin reconciliation at acceptance of the global source, before
+project reads. Prepare the platform dependency before that read when
+needed and verify the current list against the journal under the claim.
+The first invocation still has its original ceiling. Cover both eligible
+and withdrawal-only starts plus contention.
+
+The product review found that an open source document could outlive
+its evidence and that a full read and an excerpt looked identical in
+the chooser. Invalidate the read-only document, its acknowledged frame
+and the copy surface on eviction, clearing or replacement. Keep the
+operator in details with an expiry notice. Show fixed labels in the
+chooser and transcript. Six new cases reproduced the findings before
+the fix. Focused runs passed 686 and 136 checks with overlap.
+ At
+`b13ed58fa`, the 257-round resume check exceeded 15 seconds with ten
+workers. It passed alone in 6.68 seconds and unchanged with eight
+workers. The latter run passed 28 tasks and seven builds, with 33,936
+CLI tests and 83 skips.
+
+### Ninth page review at `b13ed58fa`
+
+A stale global removal could retire a newer project choice before the file
+revision check refused publication. Check the prepared configuration under
+the claim, bind each removed generation and keep the final publication
+check. Test an unrelated edit, a new selection and a changed generation
+with the same file.
+
+A successful HTTP status on a common error document could be mislabeled
+as a page read. Extend the heading checks and retain measured values and
+ordinary guide titles. These checks are a heuristic. A publisher can
+still serve irrelevant or inaccurate content. Refresh open read-only
+evidence at completion and on removal of a related source. Keep a matching
+line in view and require a new paint for copy. The new regression selection
+failed 12 cases before the fixes. The final three suites passed 106 cases.
+The workspace run at `dcfce773f` passed 28 tasks and seven builds,
+with 33,956 CLI tests and 83 skips.
+
+### Tenth page review at `dcfce773f`
+
+The policy sitting found a low disclosure issue after an interrupted
+generation publication. Preserve the stale review refusal and distinguish
+an interrupted write that can require checking choices across projects.
+Exercise two affected hosts and both narrow layouts.
+
+The product sitting identified top-level JSON error envelopes returned
+with HTTP 200 and an interrupted search inside live details. Treat explicit
+failure markers as an attempt while retaining nested documentation examples.
+Keep typing in the search field across updates, clear its value on expiry
+and search the new document. Nine regressions failed before correction.
+An additional match assertion exposed a surviving placeholder line below
+new evidence. Start the pending search above the inserted passage. All
+191 focused checks passed after that correction.
+The workspace run at `b02cf867e` passed 28 tasks and seven builds,
+with 33,961 CLI tests and 83 skips.
+
+### Eleventh page review at `b02cf867e`
+
+The independent policy sitting passed 42 offline checks and confirmed
+the interrupted retirement notice. The product sitting found a flag
+split by the ordinary 4,096-unit preview field limit and a JSON status
+classification sensitive to case. Keep the host's read-only fields
+whole within individual and aggregate bounds, and mask before line
+layout. Ordinary approval field limits remain unchanged. Normalize
+top-level status keys and values before checking explicit failure.
+Three cases failed before correction. The six focused suites passed
+469 checks including exact flag search, masking and preview bounds.
+The workspace run at `a32b3ab97` passed 28 tasks and seven builds,
+with 33,964 CLI tests and 83 skips.
+
+### Twelfth page review at `a32b3ab97`
+
+The independent policy sitting passed 44 offline checks. Product
+review found that older search hits could outlive the 64-call details
+window after ordinary local calls. Retire complete groups with their
+display and refresh references in a pinned document. Verify the recent
+host list, link removal, the pinned page and subsequent expiry. The
+mixed-call check failed before correction. All 470 focused checks passed.
+The workspace run at `d5df7399e` passed 28 tasks and seven builds,
+with 33,965 CLI tests and 83 skips.
+
+### Thirteenth page review at `d5df7399e`
+
+The two independent sittings found no blocker, high, medium or
+regression. The policy reviewer passed 44 tests and product review
+passed 151. Address two low usability findings. Esc from manual entry
+or its review returns to the originating page list and keeps only
+still-live recent selections. New sites display their next-launch
+restriction before project selection. Four checks reproduced the
+findings. The settings and permissions suites passed 96 tests after
+the corrections.
+The workspace run at `e7fc9692e` passed 28 tasks and seven builds
+with 33,967 CLI tests and 83 skips. The original product reviewer
+reran all four cases on both chat hosts and confirmed both corrections.
+
+### Fourteenth page review at `e7fc9692e`
+
+The independent policy sitting passed 44 checks. Product review
+passed 153 but identified a spatial-layout error outside the corpus.
+A MathML fraction could join the numerator and denominator into one
+number. Reject visible MathML and ruby annotation structures instead
+of assigning a value. Separate tokens across omitted visual content
+and recognize self-closing foreign elements. Five new checks failed
+before correction. The resulting focused run passed 202 checks.
+The workspace run at `e30679342` passed 28 tasks and seven builds,
+with 33,972 CLI tests and 83 skips. Thirty trials per fixture gave
+p95 extraction times of 10.46 ms for the 256 KiB guide, 11.05 ms for
+broken HTML, 0.36 ms for rejected nesting, 1.72 ms for plain text and
+28.94 ms for the 1 MiB guide. The longest observed event loop gap
+across these runs was 1.99 ms.
+
+### Fifteenth page review at `e30679342`
+
+Independent policy review passed 44 cases. Product review passed 158
+and found other structures capable of joining unrelated quantities.
+Preserve native disclosure and section boundaries and separate text at
+omitted elements, including icons marked hidden from accessibility tools.
+A batch save that reported unconfirmed disk sync could also queue a
+success notice. Give the batch one outcome. Six regressions reproduced
+both findings. All 208 focused tests passed after correction.
+The workspace run at `24a69a9cf` passed 28 tasks and seven builds,
+with 33,978 CLI tests and 83 skips.
+
+### Sixteenth page review at `24a69a9cf`
+
+The independent sittings passed 44 policy and 164 product checks with
+no blocker, high, medium or regression. The one low concerned identical
+labels for two successful reads. Use the ordinal of the host's live ID
+in the chooser and transcript, without copying a page title or URL.
+The two-read assertion failed before the correction. All 208 focused
+checks passed after it.
+The workspace run at `150d824e7` passed 28 tasks and seven builds,
+with 33,978 CLI tests and 83 skips. The original reviewer reran the
+twelve live-source tests and matched the ordinals to their suffixes.
+
+### Seventeenth page review at `150d824e7`
+
+Fresh reviewers passed 44 policy and 164 product checks with no
+blocker, high, medium or regression. Address the three low findings.
+Keep the still-live selection after an early or expired confirmation.
+Require another review. Report saved-turn state and the appropriate
+resume route before a restart. A 429 has a distinct sent outcome.
+Display only an unambiguous normalized delay or date up to a day
+ahead in live details. Keep the header and date out of the receipt.
+Never schedule another request. Nine cases failed before the changes.
+The five related suites passed 218 tests after correction.
+The first workspace run rejected a shell command in the standalone
+TUI and a question-card check missed the restored answer. Direct the
+operator to the native resume picker under ADR-0122. The three focused
+suites passed 194 checks, including the unchanged question-card test.
+The repeat passed 28 tasks and seven builds with 33,988 CLI tests
+and 83 skips at `87dc4cfcf`. The product reviewer passed 181 tests
+and the policy reviewer passed 23. Both confirmed the corrections.
+This closes the controlled page implementation. The separate MVP-12
+planning commit `915823aab` leaves the selected search route and
+the profile activation requirements in place.
+
+## Unit 6 plan
+
+Combine the reviewed paths at the entry points. Start with a synthetic
+project and operator, recorded approvals and no external services.
+Mount each interactive host in both render modes. Select one search
+route at a time, inspect model definitions and completed tool rows,
+count exact sends and prompts, and follow the evidence into details.
+Exercise limits, refusal and recovery separately so that a missing
+request cannot count as an uninterrupted positive result.
+
+Run the paired Home and local panel trials, extraction benchmark,
+offline rollback and repository checks. Record the exact controls
+and limitations per profile. Collect new review results against a
+fixed commit. Then reconcile the reference pages, phase register,
+MVP-9 handover, release notes and remaining activation gates.
