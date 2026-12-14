@@ -39,6 +39,7 @@ export function keyedSession(
   profile: KeyedProfile,
   network: NetworkSession,
   publicWeb = false,
+  cleanupUncertain?: (cause: unknown) => void,
 ) {
   const { recipients } = network;
   const calls = new WeakMap<
@@ -98,13 +99,27 @@ export function keyedSession(
       if (original.source !== 'builtin' || original.id !== id) return refuse();
       const def: ToolDef = {
         ...original,
-        description: publicWeb
-          ? 'Search public sources with Exa. Send only query in the user’s language, up to 600 characters and 75 words. Five results by default. No secrets or private details. A selected personal API account may use credits. Cite sources. Search results do not establish that you read a page.'
-          : 'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.',
+        // Advertisement captures the route before the engine reads the
+        // schema. Dispatch still validates the binding and exact turn.
+        get llmVisibleParams() {
+          return pin?.binding.route === 'exa-public'
+            ? {
+                type: 'object',
+                properties: { query: { type: 'string', minLength: 1, maxLength: 600 } },
+                required: ['query'],
+                additionalProperties: false,
+              }
+            : original.llmVisibleParams;
+        },
+        get description() {
+          return pin?.binding.route === 'exa-public'
+            ? 'Search public sources via account-free Exa MCP. Send only query in the user’s language, up to 600 characters and 75 words. Requests five results. No secrets or private details. Cite sources. Search results do not establish that you read a page.'
+            : 'Search public sources via Exa API using account credits. Keep the exact query in the user’s language, up to 600 characters and 75 words. No secrets or private details. Request 1 to 10 hits (default 5). Cite source IDs and URLs. Highlights do not establish that you read a page.';
+        },
         effect: () => 3,
         preview: () => ({
           kind: 'operation',
-          target: publicWeb ? 'Exa search' : 'Exa API',
+          target: pin?.binding.route === 'exa-public' ? 'Exa MCP' : 'Exa API',
           fields: [],
         }),
         dispatch(args, _host, ctx) {
@@ -238,6 +253,7 @@ export function keyedSession(
             ctx,
             check,
             admit,
+            cleanupUncertain,
           );
           failed = !sent || !evidence || evidence.kind === 'No usable response';
           summary = failed

@@ -674,9 +674,9 @@ The session's `ToolHost` is bound **full-capability** for its lifetime (fs read+
 | Mode | Advertised tools | A governed action (write / command / network / clipboard) |
 | --- | --- | --- |
 | `ask` (default) | eligible granted tools | A card for governed actions unless a session approval or live verify grant applies. |
-| `plan` | granted **non-governed** tools (the built-in agent has read/list/Git inspection/search/find, and `ask_user` where a card can answer) | **Refused** with a fixed mode text that returns to the model. [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md) |
+| `plan` | eligible built-in Web research and granted **non-governed** tools (the built-in agent has read/list/Git inspection/search/find, and `ask_user` where a card can answer) | Each eligible built-in page or search request asks once. Other governed actions are **refused** with a fixed mode text that returns to the model. [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md) |
 | `accept-edits` | eligible granted tools | Ordinary edits within admitted roots apply unasked. Commands, network calls, OS actions and delivered saved results use the card and applicable session grants. |
-| `auto` (with current risk acceptance) | eligible granted tools | Ordinary edits, commands, network, MCP and OS actions run without a card. A command on the [hard-stop list](command-permissions.md#the-hard-stops) asks for Allow once. Delivered saved results use the card. |
+| `auto` (with current risk acceptance) | eligible granted tools | Ordinary edits, commands, approved MCP tools and OS actions run without a card. Routine built-in Web research runs directly. Sensitive requests prompt. Authored HTTP stays off. A command on the [hard-stop list](command-permissions.md#the-hard-stops) asks for Allow once. Delivered saved results use the card. |
 
 The descriptions in `/mode`, the startup-default choice and the built-in agent's prompt follow
 this policy. A file tool still refuses protected targets during preparation in all modes.
@@ -695,12 +695,11 @@ With **no one to answer** — a plain, `--json` or one-shot surface — the effe
 
 MVP-9 network MCP for the built-in chat agent has a separate
 [activation and mode gate](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate).
-Its future interactive `auto` grant requires a current exact attachment and
-a separate unattended decision. The one-shot restriction continues to apply.
-[ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) also excludes newly
-usable authored HTTP in Auto and all new Web tools in Plan and one-shot
-operation. Both interactive review modes require fresh consent per call.
-Activation requires independent qualification.
+Its interactive `auto` grant requires a current exact attachment and
+a separate unattended decision. One-shot exclusions continue to apply.
+[ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+permits only [host-owned interactive Web research](#interactive-web-access)
+in Plan. Registered tools retain their independent controls.
 
 **Governed classes** (what the floor gates): a write (`fsWrite`), any egress (`http_request` / `web_search` / `mcp_call` / a discovered MCP tool), an `os` action (`read_clipboard` — an un-jailed read of ambient, secret-bearing OS state — and `notify`), and a `run_command` with a model-chosen command. File reads and the typed `git_inspect` and legacy `git_status` require no approval. **Protected paths** (`.git/`, `.relavium/`, `.ssh/`, shell-startup files) are refused in **every** mode including `auto`; only the ancestor `.relavium` component of an exact [host-issued scratch descriptor](../shared-core/built-in-tools.md#host-issued-scratch) has a contextual exemption, with nested floors retained. No mode escapes the `fs` jail / scope tier. An **`Esc`** mid-turn aborts the in-flight turn but **keeps the session alive** (distinct from `/cancel`): it settles one `session:turn_completed` (an `aborted` stop-reason), and returns to idle; a turn the provider had already accepted (returned content) is kept as an interrupted turn ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) and an Esc before the provider returned anything rolls back the pending message (the full list of rolled-back turns is in the session spec). The once/always memory is **in-memory** and per-session — a `chat-resume` re-prompts. The one-shot `relavium agent run` (non-interactive) runs `ask` (governed actions denied — no approver). On the interactive surface a host tool EXECUTION failure to an **idempotent read** (e.g. a file-not-found `read_file` — the #1 cause is launching `chat` from a directory that does not contain the path) is **fed back to the model** so it can adapt / explain rather than ending the turn (`recoverToolFailures`, scoped via `ToolExecutionError.recoverable`); a **governed / side-effecting** failure stays fail-fast. A command timeout, a failed command start and a write refused from the path text as a credential file return to the model in every mode. [Tool failure behavior](command-permissions.md#what-no-longer-ends-a-turn). When a turn does die on `tool_failed`, its one-line summary shows a **static, secret-free hint** ("a path may be outside this session's workspace, or the target was unavailable") — never the raw error message (which may carry model / MCP context).
 
@@ -1038,8 +1037,9 @@ Three things a "continue" does not do. It does not reset `max_tool_corrections`,
 
 Open `/permissions` and press `w` in Home or either chat. On a terminal
 `relavium permissions` opens the same Home popup. Web access reads the
-selected global file locally. The Web tools remain disabled in production
-during [qualification](../../roadmap/phases/mvp-7/qualification.md).
+selected global file locally. The following editor manages authored
+HTTP and the ceiling for earlier restricted page lists. On-demand built-in
+page reads use [project controls](#interactive-web-access).
 
 - Press `a` for one exact public DNS name or `l` to take only the host
   from an HTTPS link. Entry is masked. The review shows the full ASCII

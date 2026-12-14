@@ -138,6 +138,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
               : textOnly
                 ? {
                     ...policy,
+                    ...(publicWeb ? { profiles: { ...policy.profiles, publicWeb: true } } : {}),
                     recipients: () => undefined,
                     chat: () => ({
                       mode: 'ask' as const,
@@ -245,6 +246,16 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     await until('Project');
     return { ...rig, models, key, enter, escape, choose, step, screen, until, confirm };
   };
+  it('distinguishes the enabled preference from missing model support', async () => {
+    const ui = await open('home-chat', true, undefined, true, undefined, false, true);
+    try {
+      expect(ui.screen('inline')).toContain('/models');
+      expect(ui.screen('inline')).not.toContain('On demand');
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      ui.host.dispose();
+    }
+  });
   it('can disable and restore on-demand search with no connection or registration', async () => {
     const ui = await open('home', true, undefined, false, undefined, false, true);
     try {

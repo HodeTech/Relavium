@@ -102,8 +102,10 @@ export function boundAgentView(
 ): BoundAgentView {
   const wired = facts.wiredTools?.filter((id) => {
     if (id !== 'http_request') return true;
-    if (facts.mode === 'plan') return false;
-    return facts.mode !== 'auto' || (isBuiltInChatAgent(agent) && facts.networkTool?.(id) === true);
+    return (
+      (facts.mode !== 'auto' && facts.mode !== 'plan') ||
+      (isBuiltInChatAgent(agent) && facts.networkTool?.(id) === true)
+    );
   });
   const network = facts.networkTool ? wired?.filter(facts.networkTool) : undefined;
   return {

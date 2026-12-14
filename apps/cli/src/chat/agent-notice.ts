@@ -152,9 +152,9 @@ export function toolsParts(view: BoundAgentView): ToolsParts {
       names.push({
         text:
           id === 'web_search'
-            ? 'web_search (Exa API · uses credits)'
+            ? 'web_search (Exa · check account in /permissions)'
             : id === 'http_request'
-              ? 'http_request (read an approved page · GET)'
+              ? 'http_request (read a page · HTTPS GET)'
               : id + ' (network MCP · this chat)',
         marked: false,
       });

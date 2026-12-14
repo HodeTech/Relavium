@@ -33,7 +33,7 @@ describe('the tools the chat does not offer', () => {
         mode,
         networkTool: (id) => id === 'http_request',
       });
-      expect(builtIn.runtimeNetwork?.tools).toEqual(mode === 'plan' ? undefined : wiredTools);
+      expect(builtIn.runtimeNetwork?.tools).toEqual(wiredTools);
       const authored = boundAgentView(definition({ tools: wiredTools }), undefined, {
         wiredTools,
         mode,

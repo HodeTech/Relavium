@@ -3087,8 +3087,8 @@ ran the checks in the [results](results.md#follow-up-verification).
 ### Local validation on macOS arm64
 
 The maintainer requested a private trial (superseded by [standard validation](qualification.md#try-the-standard-build))
-on 2026-12-14. The [build](../../../../apps/cli/tsup.mvp7.config.ts)
-selects a separate target at bundle time. The ordinary and trial
+on 2026-12-14. The trial build at `8e9fcbbcb`
+selected a separate target at bundle time. The ordinary and trial
 metafiles must each contain the expected table and exclude the other.
 The [selector](../../../../apps/cli/src/web/installed-profiles.ts) still
 checks the current platform, architecture, terminal and config path.
@@ -3119,8 +3119,8 @@ tests passed.
 
 Three independent reviews of `9d12f5ccd..979e4bf8a` identified two
 corrections. Package staging affects the ordinary build even before
-the trial configuration loads. The [launcher](../../../../tools/web-qualification/build.mjs)
-now refuses it before either build. The [regression test](../../../../tools/web-qualification/build.test.mjs)
+the trial configuration loads. The launcher at `8e9fcbbcb`
+now refuses it before either build. The regression test at `8e9fcbbcb`
 covers empty and nonempty values. Both real refusals left existing
 output inventories unchanged. The next successful build produced the
 same two entry digests. Tool lint, ordinary closure and all 1,220
@@ -3142,7 +3142,7 @@ reached the guided connection review with that project setting. The
 instructions repeat the model selection after restart.
 
 The successful build points to the same disposable project instructions.
-A [shared check](../../../../tools/web-qualification/build-guard.mjs)
+A shared check at `8e9fcbbcb`
 rejects linked output directories in the launcher and the trial config.
 Both link directions passed their refusal tests on macOS. The staging
 and alternate output checks passed again. All 1,221 acceptance-tool

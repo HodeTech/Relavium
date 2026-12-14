@@ -737,9 +737,10 @@ be confirmed. Reread after a conflict. A missing file after a previously
 successful read suspends access, so restoring the file needs a fresh review.
 Never save a pasted URL, request or project choice in this table.
 
-This permits only built-in `http_request` to exact allowed hostnames at existing
-HTTPS ports; it does not enable the tool grant, a missing confirmer, search, MCP,
-provider traffic or shell egress. See the
+The domain list limits authored `http_request` and previously restricted
+project page choices. On-demand [public page reads](../cli/chat-session.md#interactive-web-access)
+use a separate per-request HTTPS policy. The list grants no tool, search,
+MCP, provider or shell authority. See the
 [tool comparison contract](../shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance).
 
 Expose the typed, value-free current

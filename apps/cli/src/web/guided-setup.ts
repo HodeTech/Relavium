@@ -149,7 +149,11 @@ export function readGuidedSetup(
               ? [
                   'Exa API stays selected and can still use credits in Auto. Choose Turn off search to stop new project searches.',
                 ]
-              : []),
+              : anonymous
+                ? [
+                    'Account-free Search stays enabled. Choose Turn off search to stop new project searches.',
+                  ]
+                : []),
             'Existing requests may finish. Interactive approvals stay separate.',
           ],
           publish() {
@@ -231,11 +235,25 @@ export function readGuidedSetup(
         'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
     };
   if (capable && stored !== 'exa-mcp' && choice.state !== 'review_required') {
+    const status = () => {
+      try {
+        const chat = access.chat?.('web_search');
+        if (!reviewedRecipients(() => access.recipients()) || chat?.toolModel === false)
+          return 'model';
+        if (chat?.mode === 'auto' && !chat.autoAccepted) return 'auto-blocked';
+        if (chat && !chat.inRegistry) return 'refresh';
+        return undefined;
+      } catch {
+        return 'model';
+      }
+    };
+    const readiness = anonymous ? status() : undefined;
     const edit = anonymous ? undefined : prepareSearchChoice(context, choice.version, 'exa-public');
     return {
       ...base,
       saved: false,
       selected: false,
+      ...(readiness ? { readiness } : {}),
       publicSearch: {
         active: !!anonymous,
         ...(edit

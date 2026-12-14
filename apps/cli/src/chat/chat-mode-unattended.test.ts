@@ -235,7 +235,7 @@ describe('the host that applies the mode', () => {
 
   function host(options: { readonly unattended: boolean; readonly accepted?: boolean }) {
     const stub = acceptanceStub();
-    stub.set(options.accepted === false ? undefined : 4);
+    stub.set(options.accepted === false ? undefined : 5);
     const authority = new StartingModeAuthority(
       false,
       PREFERENCE,

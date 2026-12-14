@@ -579,6 +579,7 @@ async function chatSearchRuntime(
     | 'requestContext'
     | 'startingMode'
     | 'networkProfiles'
+    | 'workOwner'
   >,
   agent: AgentDefinition,
   providers: ProviderResolver,
@@ -613,6 +614,7 @@ async function chatSearchRuntime(
         profiles.keyed,
         active,
         builtIn && profiles.publicWeb === true,
+        (cause) => opts.workOwner?.cleanupUncertain(cause),
       )
     : undefined;
   const pages =

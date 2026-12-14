@@ -313,9 +313,17 @@ export function pageSettings(
     pageEligibility(access);
   const mode = pageScope(permission);
   const publicPages =
-    access?.profiles.publicWeb && profileAvailable
+    access?.profiles.publicWeb && !access.keyedOnly && access.profiles.pages
       ? {
           mode,
+          status:
+            !available || chat?.toolModel === false
+              ? 'Check /models'
+              : chat?.mode === 'auto' && !chat.autoAccepted
+                ? 'Check /mode'
+                : refreshTools || chat?.inRegistry === false
+                  ? 'Refresh tools'
+                  : undefined,
           change(enable: boolean) {
             const check = () => {
               assertOpen();

@@ -17,19 +17,32 @@ export async function sendPublicSearch(
   context: { home: string; cwd: string },
   schema: string,
   query: string,
-  ctx: ToolDispatchContext,
+  ctx: Pick<ToolDispatchContext, 'hostCallOptions' | 'signal'>,
   current: () => void,
   admit: () => void,
+  cleanupUncertain?: (cause: unknown) => void,
 ) {
   const deadline = new AbortController();
   const cancel = () => deadline.abort();
-  const timer = setTimeout(cancel, 15000);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    cancel();
+  }, 15000);
+  let reported = false;
+  const onCloseError = (_id: string, cause: unknown) => {
+    if (reported) return;
+    reported = true;
+    cleanupUncertain?.(cause);
+  };
   ctx.signal?.addEventListener('abort', cancel);
   let failure = 'Service unavailable';
   const observer: GuidedReply = {
     onStatus(code, continuation) {
-      if (code === 429) failure = 'Rate limited';
-      if (continuation && code >= 400) cancel();
+      if (continuation && code >= 400) {
+        failure = code === 429 ? 'Reply rate limited' : 'Reply unavailable';
+        cancel();
+      } else if (code === 429) failure = 'Rate limited';
     },
     onLimit() {
       failure = 'Reply too large';
@@ -46,6 +59,7 @@ export async function sendPublicSearch(
       cwd: context.cwd,
       registrations: [{ name, transport: 'http', url: endpoint }],
       captureDiscovery: true,
+      onCloseError,
       connectSignal: deadline.signal,
       ...(ctx.hostCallOptions ? { work: ctx.hostCallOptions } : {}),
       assertAdmitting: check,
@@ -101,15 +115,15 @@ export async function sendPublicSearch(
       checkLive();
       return { evidence: readGuidedReply(reply, deadline.signal) };
     } finally {
-      await live.close();
+      try {
+        await live.close(onCloseError);
+      } catch (cause) {
+        onCloseError(server, cause);
+      }
     }
   } catch {
     return {
-      failure: ctx.signal?.aborted
-        ? 'Cancelled'
-        : deadline.signal.aborted && failure === 'Service unavailable'
-          ? 'Timed out'
-          : failure,
+      failure: ctx.signal?.aborted ? 'Cancelled' : timedOut ? 'Timed out' : failure,
     };
   } finally {
     clearTimeout(timer);

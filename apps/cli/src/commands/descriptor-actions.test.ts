@@ -112,7 +112,7 @@ const cases: readonly Case[] = [
     id: 'chat',
     argv: ['chat', '-p', 'task', '--mode', 'auto', '--accept-auto-risks', '5'],
     positionals: [],
-    options: { print: 'task', mode: 'auto', acceptAutoRisks: '4' },
+    options: { print: 'task', mode: 'auto', acceptAutoRisks: '5' },
   },
   { id: 'chat-resume', argv: ['chat-resume', 's1'], positionals: ['s1'], options: {} },
   {

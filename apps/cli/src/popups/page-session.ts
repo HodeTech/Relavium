@@ -80,7 +80,12 @@ export function pageControls(
       const toggle: PopupListRow = {
         id: 'public-pages',
         label: mode === 'public' ? 'Turn off page reads' : 'Enable public pages',
-        tag: mode === 'public' ? 'On demand' : mode === 'restricted' ? 'Restricted' : 'Off',
+        tag:
+          mode === 'public'
+            ? (state.publicPages?.status ?? 'On demand')
+            : mode === 'restricted'
+              ? 'Restricted'
+              : 'Off',
         enterVerb: 'review',
         controls: [refresh],
       };
@@ -94,7 +99,9 @@ export function pageControls(
                 ? 'Page access needs review. Stop reads before enabling again.'
                 : mode === 'disabled'
                   ? 'Off for this project'
-                  : 'Public HTTPS · Auto reads routine pages. Other modes ask each time.',
+                  : state.publicPages?.status
+                    ? 'Enabled for this project · Inactive here'
+                    : 'Public HTTPS · Auto reads routine pages. Other modes ask each time.',
             rows: [
               mode === 'review'
                 ? { ...toggle, label: 'Stop page reads', tag: 'Needs review' }
@@ -244,8 +251,15 @@ export function pageControls(
                 'Stops future page requests here across chats. Already sent requests can finish. Global HTTP access stays unchanged.',
               ]
             : [
-                'Built-in agent only. Ask and Accept Edits ask for each read.',
-                'Auto can send paths and query values to this site without asking, including on queued turns. Up to five reads per turn.',
+                ...(view.publicPages
+                  ? [
+                      'Built-in agent only. Ask, Plan and Accept Edits ask for each read.',
+                      'Auto can send paths without asking, even on queued turns. Links with query values ask first. Up to five reads per turn.',
+                    ]
+                  : [
+                      'Built-in agent only. Ask and Accept Edits ask for each read.',
+                      'Auto can send paths and query values to this site without asking, including on queued turns. Up to five reads per turn.',
+                    ]),
                 'Page text goes to ' +
                   view.labels.map(exactMcpReviewValue).join(', ') +
                   '. Model use can cost money.',

@@ -1307,7 +1307,9 @@ function toolTarget(
   outcome: ReturnType<typeof legacyToolOutcome>,
 ): string {
   if (outcome === 'running' && display?.toolId === 'web_search' && display.target !== undefined) {
-    return ' → Exa API · May use credits';
+    return display.target === 'Exa MCP'
+      ? ' → Exa MCP · No account'
+      : ' → Exa API · May use credits';
   }
   if (call.networkNotSent) return ' → Request not sent';
   if (call.keyedSearch === 'not-sent') return ' → Search not sent';

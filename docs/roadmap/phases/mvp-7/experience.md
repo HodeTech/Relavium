@@ -1,5 +1,12 @@
 # MVP-7 operator journeys and terminal design
 
+> **2026-12-15 · [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)**
+> amends the original design below. In built-in chat on the
+> [standard build](qualification.md#try-the-standard-build), public page
+> reads and account-free search are available on demand. Earlier project
+> restrictions and registered connections retain their scope. See the
+> [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
+
 > Design for controlled implementation · [Results and remaining gates](results.md) · 2026-12-14 · [scope and mode decisions](../mvp-7.md#proposed-mode-matrix)
 
 ## What a person should know at a glance

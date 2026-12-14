@@ -389,6 +389,7 @@ async function fixture(
     };
   });
   const sheets = new Set<unknown>();
+  const searchTargets = new Set<string>();
   const create = stores.createChatStore;
   vi.spyOn(stores, 'createChatStore').mockImplementation((...args) => {
     const store = create(...args);
@@ -405,6 +406,9 @@ async function fixture(
     if (card) vi.spyOn(store, 'requestApproval').mockImplementation(card);
     store.subscribe(() => {
       const snapshot = store.getSnapshot();
+      for (const display of snapshot.toolDisplays.values())
+        if (display.outcome === 'running' && display.toolId === 'web_search' && display.target)
+          searchTargets.add(display.target);
       const sheet =
         snapshot.approval ??
         snapshot.checkpoint ??
@@ -415,7 +419,19 @@ async function fixture(
     });
     return store;
   });
-  return { home, cwd, client, f, deps, prompts, sheets, exposure, reviewer, withdrawOnce };
+  return {
+    home,
+    cwd,
+    client,
+    f,
+    deps,
+    searchTargets,
+    prompts,
+    sheets,
+    exposure,
+    reviewer,
+    withdrawOnce,
+  };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -679,7 +695,7 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
     async (mode) => {
       const url = 'https://react.dev/';
       const cards: string[] = [];
-      const { deps, f, prompts } = await fixture(
+      const { deps, f, prompts, searchTargets } = await fixture(
         false,
         true,
         [
@@ -700,6 +716,11 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
       expect(f.requests[0]?.tools?.map((t) => t.name)).toEqual(
         expect.arrayContaining(['http_request', 'web_search']),
       );
+      const offer = f.requests[0]?.tools?.find((t) => t.name === 'web_search');
+      expect(offer?.description).toContain('account-free');
+      expect([...searchTargets]).toEqual(['Exa MCP']);
+      expect(offer?.parameters).toMatchObject({ required: ['query'], additionalProperties: false });
+      expect(JSON.stringify(offer?.parameters)).not.toContain('maxResults');
       expect(cards).toEqual(mode === 'auto' ? [] : ['http_request', 'web_search']);
       expect(f.sends).toEqual([url, 'web_search_exa']);
       expect(f.argumentsSent).toEqual([{ query, objective: query, numResults: 5 }]);

@@ -190,7 +190,7 @@ export function openWebAccess(
               ? ' · Domains for authored HTTP · '
               : showPages
                 ? ' · Page access per project · '
-                : ' · Chat HTTP off · ') +
+                : ' · Authored HTTP domains · ') +
             listHint +
             (restart ? ' · ' + IGNORED_DOMAINS : ''),
           initialRow: focus === 'link' && showPages ? 'pages' : (focus ?? saved[0]),
@@ -310,16 +310,16 @@ export function openWebAccess(
                 olderVersion,
               ]
             : [
-                'Blocks new requests here now. Other sessions must refresh. Already sent requests may finish.',
+                'Blocks new authored HTTP requests here now. Other sessions must refresh. Already sent requests may finish.',
                 (port.standardFile ?? !port.explicit)
-                  ? 'Retires page selections across projects. Re-adding needs a fresh launch and project selection.'
+                  ? 'Retires page selections in restricted lists across projects. Public reads stay separate. Turn them off under Read pages.'
                   : 'Only this file changes. Standard project page selections stay in place.',
                 'Manual edits take effect on observation. Removal and restoration between reads cannot be detected.',
                 'Adding it again requires a new launch.',
               ]),
           showPages
             ? 'Built-in page access uses separate project settings.'
-            : 'Chat HTTP is disabled in this build.',
+            : 'A domain alone cannot grant an authored HTTP tool.',
           ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
         ]),
         [],

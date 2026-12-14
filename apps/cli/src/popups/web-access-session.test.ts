@@ -219,6 +219,11 @@ describe('Web access in /permissions', () => {
           expect(ui.step()).toBe(6);
           ui.confirm();
           expect(ui.pages().publicPages?.mode).toBe(expected);
+          if (expected === 'public') {
+            ui.withdraw('recipients');
+            ui.key('r');
+            expect(ui.rowsWithStatus().join(' ')).toContain('/models');
+          }
           expect(ui.pages().destinations.map((d) => d.name)).toContain('old.example');
           expect(ui.egress.resolveHost).not.toHaveBeenCalled();
         }

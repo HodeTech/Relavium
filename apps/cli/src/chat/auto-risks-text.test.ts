@@ -34,7 +34,7 @@ import {
 } from './auto-risks-text.js';
 
 /** The SHA-256 of {@link autoRisksCanonicalText}, version 5. Changing a word of the text changes this; see the module header for the rule. */
-const TEXT_V5_SHA256 = '266636b299a0963aab541317f3e73235654fe440a5615d38c79c12cc065aaa1e';
+const TEXT_V5_SHA256 = 'e246ef00cf848931d7f38111ec1c48d760b1dee56c492b1c9e735b854fc62f7d';
 
 const REFERENCE = join(
   dirname(fileURLToPath(import.meta.url)),

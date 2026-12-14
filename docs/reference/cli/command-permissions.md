@@ -690,9 +690,9 @@ Keep the same meaning in `/mode`, the compact state description and the `/permis
 | A write to an **instruction path** ([below](#the-instruction-path-write-floor)) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | A delivered saved-result `fs_write` | refuse | card | card | **card (changed)** | card |
 | Authored `http_request` after [qualification](chat-session.md#authored-http-review) | refuse | card, Once only | card, Once only | refuse | refuse |
-| [Built-in page GET](#interactive-network-actions) on a qualified interactive profile | refuse | card, Once only | card, Once only | runs within selected project origins and the domain list | same |
-| `web_search` while unqualified | refuse | refuse | refuse | refuse | refuse |
-| [Keyed project search](../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md) on a qualified interactive profile | refuse | card, Once only | card, Once only | runs within the project selection and account limits | same |
+| [Built-in page GET and account-free search](#interactive-network-actions) | card, Once only | card, Once only | card, Once only | routine requests run, sensitive requests ask | refuse |
+| `web_search` without an available route | refuse | refuse | refuse | refuse | refuse |
+| [Keyed project search](../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md) | built-in only, card once | card, Once only | card, Once only | selected account, flagged built-in queries ask | refuse |
 | `mcp_call` with independent authority | refuse | card | card | runs (D90) | runs (D90) |
 | OS: `read_clipboard`, `notify` | refuse | card | card | runs (D90) | runs (D90) |
 | A discovered MCP tool (egress class) | refuse | card | card | runs (D90) | runs (D90) |
@@ -1263,7 +1263,8 @@ By using auto you accept that:
     public HTTPS pages and search Exa up to three times per turn
     without asking, including queued turns. Sites receive paths
     and query values. Exa receives search terms. A selected search
-    key can spend credits beyond your model budget.
+    key can spend credits beyond your model budget. Authored agents
+    with that tool can search without asking.
   • For the built-in agent, network MCP tools also need
     separate Auto approval. They can send arguments and change
     remote data. Results can reach the selected models and
@@ -1279,7 +1280,8 @@ By using auto you accept that:
     tools you connected.
 
 The hard stops. It still asks first before it:
-  • sends a sensitive Web request such as a link with query parameters
+  • sends a flagged built-in page or search request, such as a
+    link with query parameters
   • uses administrator rights (sudo and similar)
   • names a secret file, such as .env or a private key
   • edits the files that instruct the agent

@@ -33,7 +33,7 @@ export const AUTO_RISKS_TEXT: AutoRisksText = Object.freeze({
     "Commands run this project's own code: scripts, tests, builds, install scripts and git hooks.",
     "A command can read your files, send them over the network, install packages, push commits, delete or overwrite files here and rewrite local git history. Undo covers only the agent's own file edits, and only while undo is on.",
     'Local MCP tools and servers declared by an authored agent can run without asking. Later chats can read notes that the agent saves.',
-    'In interactive chat, the built-in agent can read up to five public HTTPS pages and search Exa up to three times per turn without asking, including queued turns. Sites receive paths and query values. Exa receives search terms. A selected search key can spend credits beyond your model budget.',
+    'In interactive chat, the built-in agent can read up to five public HTTPS pages and search Exa up to three times per turn without asking, including queued turns. Sites receive paths and query values. Exa receives search terms. A selected search key can spend credits beyond your model budget. Authored agents with that tool can search without asking.',
     'For the built-in agent, network MCP tools also need separate Auto approval. They can send arguments and change remote data. Results can reach the selected models and their fallbacks. Review access in /permissions.',
     'The checks below read the command as typed and know a fixed list of programs and actions. A command run through a shell, a script or a package script, or one not on the list, is not stopped. On Windows file commands usually run through a shell, so these checks rarely apply there.',
     'Nothing limits time or spend unless you set a limit.',
@@ -41,7 +41,7 @@ export const AUTO_RISKS_TEXT: AutoRisksText = Object.freeze({
   ]),
   stopsLead: 'The hard stops. It still asks first before it:',
   stops: Object.freeze([
-    'sends a sensitive Web request such as a link with query parameters',
+    'sends a flagged built-in page or search request, such as a link with query parameters',
     'uses administrator rights (sudo and similar)',
     'names a secret file, such as .env or a private key',
     'edits the files that instruct the agent',

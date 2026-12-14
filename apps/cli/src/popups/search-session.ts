@@ -85,7 +85,9 @@ function routes(
 ): PopupContent {
   const guided = state.publicSearch
     ? state.publicSearch.active
-      ? 'On demand'
+      ? state.readiness
+        ? 'Enabled · inactive'
+        : 'On demand'
       : 'Use here'
     : state.readiness === 'model'
       ? state.route === 'exa-mcp'
@@ -104,7 +106,13 @@ function routes(
                 : 'Limited free access';
   const readiness = state.route === 'exa-api' ? state.keyed?.readiness : state.readiness;
   const status = state.publicSearch?.active
-    ? 'Exa MCP · No account · Connects when you search'
+    ? state.readiness === 'model'
+      ? modelHint
+      : state.readiness === 'refresh'
+        ? 'Enabled · Refresh tools or start a new chat'
+        : state.readiness === 'auto-blocked'
+          ? 'Auto needs risk acceptance · Open /mode'
+          : 'Exa MCP · No account · Connects when you search'
     : state.route === 'exa-api'
       ? (state.keyed?.status ?? 'Saved · Keyed search unavailable')
       : state.readiness === 'model'
@@ -129,7 +137,7 @@ function routes(
         detail: 'Exa API · Uses credits',
         tag: state.keyed?.tag ?? (state.route === 'exa-api' ? 'Saved · inactive' : 'Unavailable'),
       },
-      { id: 'link', label: 'Read a known URL', detail: 'Choose a site' },
+      { id: 'link', label: 'Read a known URL', detail: 'Page access' },
       { id: 'details', label: 'Limits and data use', detail: 'Public text only' },
       ...(state.selected && !state.allowed
         ? [
@@ -143,8 +151,9 @@ function routes(
       ...(state.stops?.map(({ id, label, version, needsReview }, i) => ({
         id,
         label:
-          (state.route === 'exa-api' ? 'Stop MCP Search in Auto' : 'Stop Search in Auto') +
-          (state.stops && state.stops.length > 1 ? ' ' + (i + 1) : ''),
+          (state.route === 'exa-api' || state.publicSearch?.active
+            ? 'Stop MCP Search in Auto'
+            : 'Stop Search in Auto') + (state.stops && state.stops.length > 1 ? ' ' + (i + 1) : ''),
         detail: state.stops && state.stops.length > 1 ? label : undefined,
         tag:
           needsReview || state.version === undefined || state.reviewVersion === version

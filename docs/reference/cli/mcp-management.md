@@ -84,9 +84,11 @@ in that file.
 
 ## Network attachments in chat
 
-The [controlled Web integration](../../roadmap/phases/mvp-7/results.md)
-exercises network attachments for the built-in chat agent. The shipping
-entry point leaves that profile closed. Existing registration management,
+The [standard development build](../../roadmap/phases/mvp-7/results.md)
+enables network attachments for the built-in chat agent. The supported
+public HTTPS transports include Streamable HTTP and SSE with an optional
+operator-managed Bearer credential. Local HTTP, SSE and WebSocket use
+no Bearer credential. Existing registration management,
 local stdio and independently authored servers retain their own rules.
 
 For an eligible registration, review the destination, scope and live
@@ -97,11 +99,13 @@ remote data. A new tool or a changed input schema needs fresh review.
 An explicit project withdrawal prevents fallback to wider operator
 access. A saved local approval cannot authorize a transport change.
 
-[Guided Search](chat-session.md#interactive-web-access) uses a dedicated
+A previously selected [guided search](chat-session.md#interactive-web-access) uses a dedicated
 attachment and project choice. It exposes a single phrase input and
 uses the reviewed server tool. A server excerpt is not a page read.
 Detach the attachment or revoke only its Auto permission from
 `/permissions`. Neither action deletes a separately stored credential.
+The default account-free search has its own short-lived client and never
+borrows a registration. Turn it off in **Web access** for the project.
 
 ## Acceptance through the normal entry points
 
