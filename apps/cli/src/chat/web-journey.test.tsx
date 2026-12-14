@@ -2,7 +2,9 @@ import * as installed from '../web/installed-profiles.js';
 import * as settings from '../popups/operator-settings-port.js';
 import { reviewedRecipients } from '../web/recipient-plan.js';
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
-import { stripVTControlCharacters } from 'node:util';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
@@ -255,6 +257,7 @@ async function setup(
       pageSettings(context, http, domains, networkReview, accept).prepare(name, 443, false)();
   prepareAutoRisksAccepted(4, home, undefined, undefined, undefined, 'auto').publish();
   return {
+    context,
     mcp,
     egress,
     networkReview,
@@ -614,7 +617,132 @@ async function research(deps: Fixture['deps'], f: Fixture['f']) {
   return { completion: completed[0], last: last[0] };
 }
 
+async function withdraw(f: Fixture['f'], operation: 'team' | 'page' | 'search') {
+  const { home, cwd } = f.context;
+  const result = await promisify(execFile)(
+    process.execPath,
+    [
+      '--no-warnings',
+      '--experimental-transform-types',
+      '--import',
+      fileURLToPath(
+        new URL('../engine/fixtures/usage-coverage-crash-register.mjs', import.meta.url),
+      ),
+      fileURLToPath(new URL('../web/fixtures/withdraw.ts', import.meta.url)),
+      home,
+      cwd,
+      operation,
+    ],
+    {
+      cwd,
+      env: { HOME: home, USERPROFILE: home, TMPDIR: tmpdir() },
+      timeout: 10000,
+      maxBuffer: 8192,
+    },
+  );
+
+  if (result.stdout !== 'withdrawn') throw new Error('Withdrawal did not complete');
+}
+
 describe.skipIf(process.platform === 'win32')('combined research in Auto', () => {
+  it.each(
+    ['Home', 'Chat'].flatMap((host) =>
+      (['search', 'page', 'guided', 'team'] as const).map((operation) => ({ host, operation })),
+    ),
+  )(
+    '$host observes a second process withdrawing $operation during resolution',
+    async ({ host, operation }) => {
+      const action =
+        operation === 'search'
+          ? 'web_search'
+          : operation === 'page'
+            ? 'http_request'
+            : operation === 'guided'
+              ? guidedId
+              : team;
+      const args = operation === 'page' ? { url: first } : { query };
+      const { f, deps, prompts, sheets } = await fixture(operation === 'guided', true, [
+        call('request', action, args),
+        textTurn(answer),
+      ]);
+      const resolver =
+        operation === 'team' || operation === 'guided' ? f.mcp.resolve : f.egress.resolveHost;
+      let complete = false;
+      let failure: unknown;
+      let attempted = false;
+      resolver.mockImplementation(async () => {
+        // The SDK initializes and lists before receiving a tool call.
+        if (!attempted && f.requests.length > 0) {
+          attempted = true;
+          try {
+            await withdraw(f, operation === 'guided' ? 'search' : operation);
+            complete = true;
+          } catch (error) {
+            failure = error;
+            throw error;
+          }
+        }
+        return ['93.184.216.34'];
+      });
+      await mounted(host, true, deps, f, async (store) => {
+        await vi.waitFor(
+          () =>
+            expect(store.getSnapshot().state.transcript.at(-1)).toMatchObject({
+              summary: { errorCode: 'tool_unavailable' },
+            }),
+          wait,
+        );
+      });
+      expect(f.requests[0]?.tools?.some((t) => t.name === action)).toBe(true);
+      expect(failure).toBeUndefined();
+      expect(complete).toBe(true);
+      expect(f.sends).toEqual([]);
+      expect(f.egress.openConnection).not.toHaveBeenCalled();
+      expect(f.mcp.methods).not.toContain('tools/call');
+      expect(prompts).not.toHaveBeenCalled();
+      expect(sheets.size).toBe(0);
+      expect(f.requests).toHaveLength(1);
+    },
+    20000,
+  );
+
+  it.each(['Home', 'Chat'])(
+    '%s keeps the admitted outcome when a second process withdraws Auto before the reply',
+    async (host) => {
+      const { f, deps, client, prompts, sheets } = await fixture(false, true, [
+        call('admitted', team, { query }),
+        call('again', team, { query }),
+        textTurn(answer),
+      ]);
+      const start = f.mcp.start.getMockImplementation();
+      if (!start) throw new Error('Missing offline transport');
+      let withdrawn = false;
+      f.mcp.start.mockImplementation(async (...args) => {
+        const reply = await start(...args);
+        if (!withdrawn && args[0].body?.includes('"tools/call"')) {
+          await withdraw(f, 'team');
+          withdrawn = true;
+        }
+        return reply;
+      });
+      await mounted(host, true, deps, f, async (store) => {
+        expect(withdrawn).toBe(true);
+        expect(f.sends).toEqual(['lookup']);
+        expect(f.mcp.methods.filter((method) => method === 'tools/call')).toHaveLength(1);
+        expect(f.requests[0]?.tools?.map((t) => t.name)).toContain(team);
+        expect(f.requests[1]?.tools?.map((t) => t.name)).not.toContain(team);
+        expect(JSON.stringify(f.requests[1]?.messages)).toContain('Team policy follows');
+        expect(
+          client.sqlite.prepare('select tool_id,state from run_effects order by rowid').all(),
+        ).toEqual([{ tool_id: team, state: 'committed' }]);
+        expect(prompts).not.toHaveBeenCalled();
+        expect(sheets.size).toBe(0);
+        await vi.waitFor(() => expect(store.getSnapshot().state.status).toBe('idle'), wait);
+      });
+    },
+    20000,
+  );
+
   it.each(runs)(
     '$host with alternate screen $alt and guided search $guided',
     async ({ host, alt, guided }) => {

@@ -225,7 +225,7 @@ function shownNow(m: HomeMount): boolean {
 /** Type a command at the landing as a person does: the word, then `Enter` as a separate key. */
 async function typed(m: HomeMount, line: string): Promise<void> {
   m.key(line);
-  await m.until(() => m.controller.getSnapshot().input.text === line);
+  await vi.waitFor(() => expect(m.controller.getSnapshot().input.text).toBe(line));
   m.key(KEYS.enter);
 }
 
@@ -241,11 +241,13 @@ async function toChord(m: HomeMount, name: FlowName): Promise<void> {
   const snap = () => m.channel?.ui.getSnapshot();
   if (name === 'export') {
     await typed(m, '/workflows');
-    await m.until(() => m.text().includes('nightly'));
+    // A bounded flush loop can finish before an asynchronous report
+    // arrives. Start each real guard only after seeing its own frame.
+    await vi.waitFor(() => expect(m.text()).toContain('nightly'), { timeout: 3000 });
     await m.settle();
     await pause(PAST_THE_SETTLE_MS);
     m.key(KEYS.enter); // the detail: `[x]` lives there
-    await m.until(() => m.text().includes('Last runs'));
+    await vi.waitFor(() => expect(m.text()).toContain('Last runs'), { timeout: 3000 });
     await m.settle();
     await pause(PAST_THE_SETTLE_MS);
     m.key('x');
@@ -272,7 +274,7 @@ async function toChord(m: HomeMount, name: FlowName): Promise<void> {
       await m.until(() => snap() !== before, 2000);
     }
   }
-  await m.until(() => snap()?.kind === 'chord', 2000);
+  await vi.waitFor(() => expect(snap()?.kind).toBe('chord'), { timeout: 3000 });
 }
 
 describe.each(VARIANTS)('the Home’s flows that write, $renderer at 80×24', (variant) => {
@@ -285,7 +287,7 @@ describe.each(VARIANTS)('the Home’s flows that write, $renderer at 80×24', (v
         const noticeBefore = m.controller.getSnapshot().notice;
         const journey = JOURNEY[name];
         await toChord(m, name);
-        await m.until(() => m.text().includes(journey.legend), 2000);
+        await vi.waitFor(() => expect(m.text()).toContain(journey.legend), { timeout: 3000 });
         const card = m.text();
         expect(card).toContain(journey.title);
         expect(card).toContain(
