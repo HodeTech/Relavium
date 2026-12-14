@@ -376,6 +376,7 @@ export function createNetworkSession(
           ...(confirm ? { approval: { ...approval, confirm: reviewOnce } } : {}),
           reviewNetwork,
           networkReceipt: () => ({
+            sent,
             failed,
             summary:
               summary ??

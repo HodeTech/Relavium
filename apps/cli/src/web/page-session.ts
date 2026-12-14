@@ -213,6 +213,7 @@ export function pageSession(
           approval: { ...approval, confirm },
           reviewNetwork,
           networkReceipt: () => ({
+            sent,
             failed,
             summary:
               summary ?? (sent ? 'Page requested · Outcome unknown.' : 'Page not requested.'),

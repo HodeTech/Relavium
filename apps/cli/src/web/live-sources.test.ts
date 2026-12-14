@@ -27,6 +27,39 @@ function page(id: string, target = url, text = '30 seconds.'): PageEvidence {
   };
 }
 describe('host observations', () => {
+  it('separates an unsent cancellation from a missing reply and a denied search in a group', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const book = liveSources();
+    store.bindSources?.(book);
+    book.begin();
+    const toolId = 'web_search';
+    for (const outcome of ['failure', 'unknown', 'denied'] as const) {
+      const call = { callId: outcome, toolId };
+      store.applyToolLiveEvent({ ...call, phase: 'started' });
+      if (outcome === 'unknown') book.search(outcome, 'Private', [], false, 'unavailable');
+      store.applyToolLiveEvent({
+        ...call,
+        phase: 'completed',
+        outcome,
+        ...(outcome === 'unknown' ? {} : { networkNotSent: true as const }),
+      });
+    }
+    const { state, toolDisplays } = store.getSnapshot();
+    const group = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS)[0];
+    if (group?.role !== 'tools' || !group.group) throw new Error('Missing search group');
+    const header = transcriptRows([group], chatGrid(140), false, toolDisplays)
+      .map((line) => line.text)
+      .join(' ');
+    for (const label of [
+      '2 searches not sent',
+      '1 unresolved',
+      '1 denied',
+      '1 failed',
+      'May use credits',
+    ])
+      expect(header).toContain(label);
+    expect(header).not.toContain('Private');
+  });
   it('retains only the charge and excerpt facts as a group loses its 64-call details', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const book = liveSources();

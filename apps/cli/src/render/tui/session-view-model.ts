@@ -976,13 +976,17 @@ export function reduceToolLiveEvent(
   if (event.phase !== 'completed') return state;
   const call = state.liveToolCalls.find((entry) => entry.id === event.callId);
   if (call === undefined || call.resolved) return state;
+  // Cancellation during approval or journal preparation precedes source collection.
+  const keyedSearch =
+    observation?.keyedSearch ??
+    (event.networkNotSent && call.toolId === 'web_search' ? 'not-sent' : undefined);
   const completed = {
     ...call,
     resolved: true,
     outcome: event.outcome,
     success: event.outcome === 'success',
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
-    ...(observation?.keyedSearch ? { keyedSearch: observation.keyedSearch } : {}),
+    ...(keyedSearch ? { keyedSearch } : {}),
   };
   return {
     ...state,

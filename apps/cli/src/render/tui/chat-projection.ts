@@ -1280,7 +1280,7 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // id and its target are not the host's (a model names the id, a path names the target), so a glyph of the speaker marker's set in either is blanked
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
-  const target = toolTarget(call, display, outcome === 'running');
+  const target = toolTarget(call, display, outcome);
   const stats =
     display?.stats === undefined
       ? ''
@@ -1297,13 +1297,16 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
 function toolTarget(
   call: ToolCallView,
   display: ToolDisplay | undefined,
-  running: boolean,
+  outcome: ReturnType<typeof legacyToolOutcome>,
 ): string {
-  if (running && display?.toolId === 'web_search' && display.target !== undefined) {
+  if (outcome === 'running' && display?.toolId === 'web_search' && display.target !== undefined) {
     return ' → Exa API · May use credits';
   }
   if (call.keyedSearch === 'not-sent') return ' → Search not sent';
-  if (call.keyedSearch) return ' → Sent · ' + searchLabel(call.keyedSearch) + ' · May use credits';
+  if (call.keyedSearch) {
+    if (outcome === 'unknown') return ' → Sent · May use credits';
+    return ' → Sent · ' + searchLabel(call.keyedSearch) + ' · May use credits';
+  }
   if (display?.target === undefined) return call.pageExcerpt ? ' → Page excerpt' : '';
   return ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
 }

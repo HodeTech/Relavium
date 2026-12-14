@@ -6046,6 +6046,10 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           }
         }
         await turn;
+        if (action === 'abort' || timeout) {
+          const receipt = live.find((event) => event.phase === 'completed');
+          expect(receipt?.outcome).toBe(action === 'timeout-after' ? 'unknown' : 'failure');
+        }
         if (timeout) {
           const receipt = live.find((event) => event.phase === 'completed');
           expect(receipt?.summary).toContain(
@@ -6234,6 +6238,7 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
     'unselected',
     'redirect',
     'no-site',
+    'cancel-page',
     'during-review',
   ] as const)('binds the reviewed destination and evidence in %s', async (action) => {
     const { offlineWebEgress } = await import('../web/offline-egress.test-support.js');
@@ -6350,6 +6355,13 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
         if (action === 'automatic')
           control.applyTurnPolicy('ask', { ignoreStandingGrants: true, automaticDelivery: true });
         built.session.start();
+        if (action === 'cancel-page') {
+          egress.resolveHost.mockImplementationOnce(async () => {
+            await Promise.resolve();
+            built.session.abort();
+            return ['93.184.216.34'];
+          });
+        }
         const completion = built.session.sendMessage('compare migration guides');
         if (!hidden && (!auto || action === 'old') && action !== 'no-site') {
           await vi.waitFor(() => expect(store.getSnapshot().approval?.request.toolId).toBe(page), {
@@ -6379,8 +6391,13 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
             required: ['url'],
             additionalProperties: false,
           });
+        if (action === 'cancel-page') {
+          expect(egress.resolveHost).toHaveBeenCalledOnce();
+          expect([...store.getSnapshot().toolDisplays.values()][0]?.outcome).toBe('failure');
+        }
         const sends =
-          hidden || ['decline', 'withdraw', 'no-site', 'during-review'].includes(action)
+          hidden ||
+          ['decline', 'withdraw', 'no-site', 'during-review', 'cancel-page'].includes(action)
             ? 0
             : count;
         expect(send).toHaveBeenCalledTimes(sends);
@@ -6446,6 +6463,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     'ungranted',
     'ungranted-resume',
     'unknown',
+    'cancel-during-prepare',
     'cancel-before-send',
     'cancel-after-send',
   ] as const)('respects the reviewed billing boundary in %s', async (action) => {
@@ -6650,6 +6668,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
             prepare: async (...input) => {
               journaled(input[1], input[2]);
               const answer = await journal.prepare(...input);
+              if (action === 'cancel-during-prepare') built.session.abort();
               if (action === 'withdraw')
                 prepareSearchChoice(context, projectSearch(context).version, null).publish(accept);
               return answer;
@@ -6712,14 +6731,18 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
         await completion;
         expect(requests[0]?.tools?.some((t) => t.name === search)).toBe(!hidden);
         if (action === 'ask') expect(built.networkReview?.networkTool?.(search)).toBe(true);
-        if (action === 'cancel-before-send' || action === 'cancel-after-send') {
-          const sent = action === 'cancel-after-send';
-          expect(egress.resolveHost).toHaveBeenCalledOnce();
-          expect(send).toHaveBeenCalledTimes(sent ? 1 : 0);
+        if (action.startsWith('cancel-') || action === 'unknown') {
+          const sent = action === 'cancel-after-send' || action === 'unknown';
+          expect(journaled).toHaveBeenCalledWith(search, 3);
+          expect(egress.resolveHost).toHaveBeenCalledTimes(
+            action === 'cancel-during-prepare' ? 0 : 1,
+          );
           expect(requests).toHaveLength(1);
           const { state, toolDisplays } = store.getSnapshot();
           const calls = state.transcript.find((entry) => entry.role === 'tools')?.calls;
-          expect(calls?.[0]?.keyedSearch).toBe(sent ? 'cancelled' : 'not-sent');
+          expect(calls?.[0]?.keyedSearch).toBe(
+            action === 'unknown' ? 'unavailable' : sent ? 'cancelled' : 'not-sent',
+          );
           expect(calls?.[0]?.outcome).toBe(sent ? 'unknown' : 'failure');
           expect([...toolDisplays.values()][0]?.outcome).toBe(sent ? 'unknown' : 'failure');
           const text = wrapTranscript(state.transcript, 140, false, toolDisplays)
@@ -6730,7 +6753,10 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
           expect(text.includes('May use credits')).toBe(sent);
         }
         const count =
-          hidden || ['rotate', 'decline', 'withdraw', 'cancel-before-send'].includes(action)
+          hidden ||
+          ['rotate', 'decline', 'withdraw', 'cancel-during-prepare', 'cancel-before-send'].includes(
+            action,
+          )
             ? 0
             : action === 'cap'
               ? 3

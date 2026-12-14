@@ -1108,18 +1108,9 @@ export function createChatStore(
       retainToolDisplays();
       flush();
     },
-    applyToolLiveEvent: (incoming) => {
+    applyToolLiveEvent: (event) => {
       if (sealed) return;
-      const observation =
-        incoming.phase === 'completed' ? sources?.display(incoming.callId) : undefined;
-      // Cancellation is uncertain unless the host observed that the search never left.
-      // Project that fact consistently in the transcript and details. Leave receipts untouched.
-      const event: ToolLiveEvent =
-        incoming.phase === 'completed' &&
-        incoming.outcome === 'unknown' &&
-        observation?.keyedSearch === 'not-sent'
-          ? { ...incoming, outcome: 'failure' }
-          : incoming;
+      const observation = event.phase === 'completed' ? sources?.display(event.callId) : undefined;
       state = reduceToolLiveEvent(state, event, observation);
       if (event.phase === 'started') {
         markdown.reset();

@@ -216,6 +216,7 @@ export function keyedSession(
           config: { parameters: { endpoint: EXA_SEARCH_ENDPOINT, credentialRef: binding.version } },
           reviewNetwork,
           networkReceipt: () => ({
+            sent,
             failed,
             summary:
               summary ??
