@@ -1,3 +1,6 @@
+import * as installed from '../web/installed-profiles.js';
+import * as settings from '../popups/operator-settings-port.js';
+import { reviewedRecipients } from '../web/recipient-plan.js';
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
 import { join } from 'node:path';
@@ -496,9 +499,12 @@ async function mounted(
     let root: RootAppProps | undefined;
     const overlay = vi.fn();
     let screen: ReturnType<typeof render> | undefined;
+    vi.spyOn(installed, 'installedNetworkProfiles').mockReturnValue({
+      networkProfiles: f.networkReview.profiles,
+    });
+    const settingsPort = vi.spyOn(settings, 'createOperatorSettingsPort');
     const done = driveHome({
       ...deps,
-      networkReview: f.networkReview,
       getSize: () => ({ cols: 80, rows: 24 }),
       subscribeResize: inert,
       subscribeSignals: inert,
@@ -522,6 +528,13 @@ async function mounted(
     try {
       await vi.waitFor(() => expect(root).toBeDefined(), wait);
       if (!root || !screen) throw new Error('Missing Home');
+      const access = settingsPort.mock.calls[0]?.[5]?.network;
+      const projection = access && reviewedRecipients(access.recipients);
+      expect(projection?.proof).toBe(f.networkReview.recipients()?.proof);
+      expect(projection?.current()).toBe(true);
+      const live = vi.spyOn(f.providers, 'endpointCurrent').mockReturnValue(false);
+      expect(projection?.current()).toBe(false);
+      live.mockRestore();
       const { controller, nativePrompt, popups } = root;
       const view = screen;
       const observe = () => {

@@ -36,6 +36,29 @@ describe('installed chat network profiles', () => {
     expect(egress.resolveHost).not.toHaveBeenCalled();
   });
 
+  it('retains only authored HTTP under a selected operator config', () => {
+    const egress = offlineWebEgress();
+    const project = {
+      pages: true,
+      connections: [http],
+      guidedSchema: schema,
+      keyed: 'unattended',
+    } as const;
+    const config = '/operator.toml';
+    expect(composeNetworkProfiles(project, egress, () => true, config)).toBeUndefined();
+    const profiles = composeNetworkProfiles(
+      { ...project, authoredHttp: true },
+      egress,
+      () => true,
+      config,
+    );
+    expect(profiles?.authoredHttp).toBe(egress);
+    expect(profiles?.pages).toBeUndefined();
+    expect(profiles?.keyed).toBeUndefined();
+    expect(profiles?.guidedSchema).toBeUndefined();
+    expect(profiles?.enabled('http', false, false)).toBe(false);
+  });
+
   it('copies approved tuples and rechecks availability after activation', () => {
     let current = true;
     const connection = { ...http, local: false };

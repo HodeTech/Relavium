@@ -1,3 +1,5 @@
+import { offlineWebEgress } from '../web/offline-egress.test-support.js';
+import { composeNetworkProfiles } from '../web/installed-profiles.js';
 import {
   appendFileSync,
   mkdirSync,
@@ -201,7 +203,31 @@ export async function fixture(
     return { built, policy: () => spy.mock.calls.at(-1)?.[0] };
   };
   const web = options.web;
+  const reviewedHttp = () => {
+    if (!web) return {};
+    const egress = offlineWebEgress();
+    egress.resolveHost.mockResolvedValue(['93.184.216.34']);
+    egress.openConnection.mockImplementation((hop) => {
+      web.sends.push(hop);
+      return Promise.resolve({
+        status: 200,
+        headers: {},
+        location: undefined,
+        dispose: vi.fn(),
+        body: {
+          async *[Symbol.asyncIterator]() {
+            await Promise.resolve();
+            yield Buffer.from('result-body');
+          },
+        },
+      });
+    });
+    const profiles = composeNetworkProfiles({ authoredHttp: true }, egress, () => true, configPath);
+    if (!profiles) throw new Error('Missing HTTP test profile');
+    return { networkReview: { profiles, tty: { isTTY: true }, recipients: () => undefined } };
+  };
   const deps: HomeDeps = {
+    ...reviewedHttp(),
     ...(ownership === undefined ? {} : { invocation: ownership.invocation }),
     homeDir: home,
     outputStoreFactory: () => Promise.resolve(undefined),
@@ -287,21 +313,7 @@ export async function fixture(
     },
     buildResumedSession: async (buildOptions) => {
       resumedOptions.push(buildOptions);
-      const built = await (options.buildResumed ?? buildResumedChatSession)(
-        web === undefined
-          ? buildOptions
-          : {
-              ...buildOptions,
-              toolHost: {
-                egress: {
-                  fetch(request) {
-                    web.sends.push(request);
-                    return Promise.resolve({ status: 200, headers: {}, body: 'result-body' });
-                  },
-                },
-              },
-            },
-      );
+      const built = await (options.buildResumed ?? buildResumedChatSession)(buildOptions);
       restored.push(observe(built));
       return built;
     },

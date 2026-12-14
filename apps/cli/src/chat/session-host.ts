@@ -806,11 +806,7 @@ function buildSessionRuntime(
   // until integrated Home and standalone qualification (ADR-0217).
   const profiles = opts.networkProfiles;
   const authored =
-    !opts.toolHost &&
-    opts.operatorHomeDir !== undefined &&
-    (opts.operatorConfigPath === undefined ||
-      opts.operatorConfigPath === globalConfigPath(opts.operatorHomeDir)) &&
-    opts.startingMode?.authority.interactive
+    !opts.toolHost && opts.operatorHomeDir !== undefined && opts.startingMode?.authority.interactive
       ? profiles?.authoredHttp
       : undefined;
   const http =

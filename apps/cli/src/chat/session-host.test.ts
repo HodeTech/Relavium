@@ -3820,7 +3820,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
           endpointCurrent: () => current,
         },
         ...(action === 'profile'
-          ? { operatorHomeDir: cwd, networkProfiles }
+          ? { operatorHomeDir: cwd, operatorConfigPath: configPath, networkProfiles }
           : {
               toolHost: {
                 egress: {

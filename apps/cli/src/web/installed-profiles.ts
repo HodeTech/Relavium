@@ -33,8 +33,16 @@ export function composeNetworkProfiles(
   qualified: QualifiedNetwork,
   egress: EgressDeps,
   current: () => boolean,
+  configPath?: string,
 ): NetworkMcpProfiles | undefined {
   if (!current()) return undefined;
+  // G30 follows the operator's pinned global file. The built-in Web
+  // and MCP choices are available only with the standard configuration.
+  if (configPath !== undefined) {
+    return qualified.authoredHttp
+      ? Object.freeze({ current, authoredHttp: egress, enabled: () => false })
+      : undefined;
+  }
   const { authoredHttp, pages, keyed, guidedSchema } = qualified;
   const connections = (qualified.connections ?? []).map((entry) => ({ ...entry }));
   if (!authoredHttp && !pages && !keyed && !connections.length) return undefined;
@@ -77,13 +85,13 @@ export function installedNetworkProfiles(
     target.profiles,
     nodeEgressDeps,
     () =>
-      global.configPath === undefined &&
       isInteractiveTerminal({
         stdinIsTty: io.stdinIsTty,
         stdoutIsTty: io.stdoutIsTty,
         env: io.env,
         json: global.json,
       }),
+    global.configPath,
   );
   return networkProfiles ? { networkProfiles } : {};
 }

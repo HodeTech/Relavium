@@ -449,6 +449,32 @@ describe('Home HTTP authority across session changes', () => {
   );
 
   it.each([false, true])(
+    'narrows the retained chat before a same-turn clear cancellation, owned=%s',
+    async (owned) => {
+      const f = await fixture({ owned, domains: ['a.example', 'b.example'] });
+      try {
+        f.command('first');
+        const prior = await f.ready();
+        if (!prior.clear) throw new Error('Missing clear');
+        const http = f.freshOptions[0]?.startingMode?.http;
+        expect(http?.domains()).toEqual(['a.example', 'b.example']);
+        f.writeDomains('b.example');
+        const stop = new AbortController();
+        const pending = prior.clear(stop.signal);
+        const observed = http?.domains();
+        stop.abort();
+        f.writeDomains('a.example', 'b.example');
+        await expect(pending).rejects.toThrow();
+        expect(observed).toEqual(['b.example']);
+        expect(http?.domains()).toEqual(['b.example']);
+        expect(f.fresh).toHaveLength(1);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  it.each([false, true])(
     'discards an older clear after a newer build fails, owned=%s',
     async (owned) => {
       const pending = deferred();

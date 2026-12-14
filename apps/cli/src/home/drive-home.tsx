@@ -5,7 +5,7 @@ import type { SavedDraft } from '../authoring/draft.js';
 import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
 import { resolveChatAgent } from '../chat/agent-source.js';
 import { installedNetworkProfiles } from '../web/installed-profiles.js';
-import { chatWebRecipients } from '../chat/http-review.js';
+import { homeWebRecipients } from './network-recipients.js';
 import { inferProviderFromModel } from '../chat/default-agent.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
@@ -1142,23 +1142,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             tty: process.stdin,
             recipients: () => {
               if (!profiles.current()) return undefined;
-              const chat = readEffectiveChat();
-              const { defaultProvider, defaultModel, defaultDeployment } = nextChatSettings(
-                chat,
-                config.chat,
-              );
-              if (!defaultModel) return undefined;
-              const legacy =
-                defaultProvider === undefined
-                  ? legacyDefaultModel(defaultModel, homeDir, providers)
-                  : undefined;
-              const model = legacy?.modelId ?? defaultModel;
-              const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
-              if (!provider) return undefined;
-              return chatWebRecipients(
-                { provider, model },
-                bindSessionModelDeployment(providers, defaultDeployment),
-                'home',
+              return homeWebRecipients(
+                nextChatSettings(readEffectiveChat(), config.chat),
+                homeDir,
+                providers,
               );
             },
           }
@@ -1854,10 +1841,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       agentRequest?: HomeAgentRequest,
       clearSignal?: AbortSignal,
     ): Promise<HomeChatSession> =>
-      constructPendingChat(clearSignal, async (host, refresh, runtime) => {
-        const { buildChatSession, budgetWarningText, deferChatKeyProbe } = runtime;
+      constructPendingChat(clearSignal, async (host, refresh, check) => {
         const cwd = bound?.context.workingDir ?? deps.global.cwd;
         const start = refresh(cwd);
+        const runtime = await import('./chat-runtime.js');
+        check(start);
+        const { buildChatSession, budgetWarningText, deferChatKeyProbe } = runtime;
         // An agent of the project (`c` on its detail, ADR-0140 §3): its file is read ONCE, through the catalog's hardened single-file read, and
         // before anything is built; the definition that read produced is what is bound, and the file is never read again. A file that
         // vanished, is refused by that read (a link out of the project, a FIFO), no longer parses, or is no longer the definition the
@@ -2036,7 +2025,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           cwd: string,
           mode?: ReseatTarget['refreshTools'],
         ) => ReturnType<typeof startingModes.forBuild>,
-        runtime: ChatRuntime,
+        check: (start: ReturnType<typeof startingModes.forBuild>) => void,
       ) => Promise<HomeChatSession>,
     ): Promise<HomeChatSession> => {
       let restart: (() => boolean) | undefined;
@@ -2051,10 +2040,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       let pendingWork: SessionWorkOwner | undefined;
       try {
         const candidate = await constructChat(async (host) => {
-          const runtime = await import('./chat-runtime.js');
-          host?.work.assertAdmitting();
-          assertHomeAdmitting();
-          if (signal === undefined) return factory(host, refresh, runtime);
+          // Refresh before even a warm import. A cancellation in this turn
+          // cannot leave a removed domain active in the retained chat.
+          const check = (start: ReturnType<typeof startingModes.forBuild>) => {
+            if (signal?.aborted) throw resumeCancelled;
+            host?.work.assertAdmitting();
+            assertHomeAdmitting();
+            if (!start.current()) throw superseded();
+          };
+          if (signal === undefined) return factory(host, refresh, check);
           pendingWork = host?.work;
           const cancelPending = (): void => host?.cancel();
           signal.addEventListener('abort', cancelPending, { once: true });
@@ -2063,7 +2057,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               cancelPending();
               throw resumeCancelled;
             }
-            return await factory(host, refresh, runtime);
+            return await factory(host, refresh, check);
           } finally {
             signal.removeEventListener('abort', cancelPending);
           }
@@ -2094,9 +2088,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainedProjectConfinement?: ProjectConfinementObservation,
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
-      constructPendingChat(restoreSignal, async (host, refresh, runtime) => {
-        const { buildResumedChatSession, budgetWarningText, swapAgentModel } = runtime;
+      constructPendingChat(restoreSignal, async (host, refresh, check) => {
         let start = refresh(deps.global.cwd, target?.refreshTools);
+        const runtime = await import('./chat-runtime.js');
+        check(start);
+        const { buildResumedChatSession, budgetWarningText, swapAgentModel } = runtime;
         if (target?.connectionCurrent?.() === false)
           throw new CliError(
             'invalid_invocation',
