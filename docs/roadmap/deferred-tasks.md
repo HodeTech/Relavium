@@ -2125,6 +2125,16 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
   Preserve the failure logs and compare runner load, timing and the last observed
   UI state before attributing a cause or changing a timeout.
 
+  On 2026-12-15, two local combined runs on macOS arm64, Node 22.23.1,
+  reached 60,015 and 60,007 ms in the first case of the
+  [parameterized provider test](../../apps/cli/src/home/drive-home-providers.test.ts#L355).
+  The second case took 10,001 and 10,003 ms. CLI lint and type checking ran
+  alongside the tests in both runs and in a passing run. The failing logs
+  did not identify the last UI state. The file passed alone. In three
+  concurrent instrumented picker checks the popup closed, the expected
+  session builder ran once and Home regained control in about 10.7 s.
+  The cause remains unconfirmed. The timeout and assertions are unchanged.
+
 ### PR #99 merge CI observations (2026-11-18)
 
 - [x] **The required `coverage` job stopped at its 45-minute limit on PR #99's final head, in both runs (2026-11-18) — analysed the same day; the narrowing is applied and closed by its first CI runs (2026-11-19).** The `pull_request`

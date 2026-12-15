@@ -2,6 +2,35 @@
 
 [MVP-9](../mvp-9.md) · [Plan and acceptance gates](provider-model-redesign.md#implementation-and-review-plan) · [Reproduction inputs](provider-model-evidence.md)
 
+## Delegated chat follow-up (2026-12-15)
+
+On `development`, [ADR-0228](../../../decisions/0228-keep-interactive-model-support-on-the-chat-deployment.md)
+extends interactive model support to workers on the chat's retained connection.
+A Savant specialist had stopped before dispatch with a price and token warning.
+[The regression test](../../../../apps/cli/src/delegation/catalog-worker.test.ts)
+now exercises three read tools, two usage receipts and a key change. A separate
+[provider matrix](../../../../apps/cli/src/home/portable-provider-setup.test.ts)
+checks nine packaged providers with and without tools.
+
+A separate security review and two review rounds covered deployment
+identity, spending, tool grants and activity history. Workers retain the live
+connection. [Legacy one-use policies](../../../../apps/cli/src/commands/provider-route-discovery.test.ts)
+also check it before claiming the grant. A refused worker leaves the grant
+available. The activity view distinguishes incomplete costs from confirmed
+totals, including after resume. See the
+[delegation contract](../../../reference/contracts/delegation-io.md#the-read-only-floor-child-delegation-and-depth)
+for the resulting behavior.
+
+Additional local checks exercised a model-issued delegation, nested work,
+a resumed chat, missing usage and explicit limits. Simulated metered
+replies for SubQ and Meta produced matching worker and root totals.
+No paid provider calls or catalog changes were made.
+
+The final lint, type check and test run passed all 28 tasks, with 47,529
+tests passing and 96 skipped. All seven build tasks passed. The
+[intermittent Home picker timeout](../../deferred-tasks.md#pr-107-provider-label-timeout)
+occurred in two earlier runs and remains under investigation.
+
 ## Packaged catalog handover (2026-12-15)
 
 The [local acceptance record](handover-2026-12-15.md) updates the
