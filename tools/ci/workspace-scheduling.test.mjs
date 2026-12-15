@@ -659,6 +659,7 @@ const WORKSPACE_COMMANDS = [
   'pnpm ci:workspaces',
   'pnpm typecheck:tools',
   'pnpm turbo run build',
+  'pnpm check:catalog-contract',
   'pnpm test:reviewer-eval',
   'pnpm lint:bundle-closure',
   'pnpm smoke:cli-bootstrap',
@@ -711,6 +712,22 @@ function checkWorkspaceSteps(workflow) {
     assert.equal(step.shell, bash ? 'bash' : undefined, name);
   }
 }
+
+test('the local gate runs the hosted publisher check before local packaging', () => {
+  const step = 'pnpm check:catalog-contract';
+  assert.equal(
+    packageJson.scripts['check:catalog-contract'],
+    'node tools/model-catalog/check-export.mjs',
+  );
+  const chain = packageJson.scripts.ci.split(' && ');
+  assert.equal(chain.filter((s) => s === step).length, 1);
+  const build = chain.indexOf('turbo run build format:check');
+  assert.ok(build >= 0 && build < chain.indexOf(step));
+  assert.ok(chain.indexOf(step) < chain.indexOf('pnpm smoke:cli-package'));
+  const hosted = readCiWorkflow().jobs['ci-work'].steps.map((s) => s.run);
+  const hostedBuild = hosted.indexOf('pnpm turbo run build');
+  assert.ok(hostedBuild >= 0 && hostedBuild < hosted.indexOf(step));
+});
 
 test('every check of the workspace job is a real, unconditional step', () => {
   checkWorkspaceSteps(readCiWorkflow());

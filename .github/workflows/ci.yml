@@ -173,7 +173,7 @@ jobs:
         run: pnpm turbo run build
 
       - name: Verify the reviewed catalog publisher contract
-        run: node tools/model-catalog/check-export.mjs
+        run: pnpm check:catalog-contract
       - name: Verify the reviewer evaluation harness (offline)
         run: pnpm test:reviewer-eval
 
