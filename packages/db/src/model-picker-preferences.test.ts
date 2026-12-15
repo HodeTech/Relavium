@@ -11,6 +11,10 @@ it('distinguishes earlier project schemas from loss of a migrated default or eff
     const key = 'a'.repeat(64);
     const { sqlite } = client;
     expect(store.readProject(key)).toBeUndefined();
+    sqlite.exec(
+      'CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)',
+    );
+    expect(store.readProject(key)).toBeUndefined();
     runMigrations(client.db);
     const choice = { provider: 'openai', model: 'gpt-5' };
     expect(store.setProject(key, choice)).toBe(true);

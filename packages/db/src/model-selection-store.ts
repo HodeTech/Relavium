@@ -17,6 +17,8 @@ import {
 } from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
+import { latchEntryTaint, acknowledgeFinalRevision } from './session-usage-revision.js';
+
 type Scope = LocalModelSelection['scope'];
 type Owner = Readonly<{ scope: Scope; ownerId: string }>;
 type Choice = Readonly<{ revision: number; selection: LocalModelSelection | null }>;
@@ -300,6 +302,8 @@ export function createModelSelectionStore(db: Db) {
         )
           throw new ModelSelectionError('stale');
         const owner = { scope: 'session', ownerId: sessionId } as const;
+        // Check the predecessor token before latching any inherited uncertainty.
+        latchEntryTaint(tx, sessionId);
         if (
           tx
             .update(agentSessions)
@@ -308,6 +312,7 @@ export function createModelSelectionStore(db: Db) {
             .run().changes !== 1
         )
           throw new ModelSelectionError('stale');
+        acknowledgeFinalRevision(tx, sessionId);
         return persist(tx, owner, 0, selection);
       }),
     compareAndSet: (owner: Owner, expected: number, input: LocalModelSelection | null) =>

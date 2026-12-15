@@ -201,27 +201,56 @@ it('preserves tombstone revisions, refuses unknown selection formats and blocks 
   }
 });
 
-it.each(['INSERT', 'UPDATE OF usage_unverified'])('rolls back an ignored owner %s', (operation) => {
-  const client = createClient();
-  try {
-    runMigrations(client.db);
-    if (selection.scope !== 'session') throw new Error('Expected a session');
-    const { id, agentSnapshot, agentSlug, context, createdAt } = legacy;
-    const seed = { id, agentSnapshot, agentSlug, context, createdAt };
-    const usage = createSessionUsageStore(client.db);
-    client.sqlite.exec(
-      `CREATE TEMP TRIGGER ignored BEFORE ${operation} ON agent_sessions BEGIN SELECT RAISE(IGNORE); END`,
-    );
-    expect(() => usage.createFreshSession(seed, selection)).toThrow(SessionUsageError);
-    expect(createSessionStore(client.db).loadSession(id)).toBeUndefined();
-    expect(createModelSelectionStore(client.db).read(session).selection).toBeNull();
-    client.sqlite.exec('DROP TRIGGER ignored');
-    usage.createFreshSession(seed, selection);
-    expect(createModelSelectionStore(client.db).read(session).revision).toBe(1);
-  } finally {
-    client.sqlite.close();
-  }
-});
+it.each([false, true])(
+  'preserves prior usage uncertainty (%s) when adopting a session',
+  (tainted) => {
+    const client = createClient();
+    try {
+      runMigrations(client.db);
+      if (selection.scope !== 'session') throw new Error('Expected a session');
+      const { id, agentSnapshot, agentSlug, context, createdAt } = legacy;
+      const usage = createSessionUsageStore(client.db);
+      usage.createFreshSession({ id, agentSnapshot, agentSlug, context, createdAt });
+      const sessions = createSessionStore(client.db);
+      const saved = sessions.loadSession(id);
+      if (!saved) throw new Error('Missing session');
+      sessions.updateSession({ ...saved, status: 'ended' });
+      if (tainted) client.sqlite.exec("UPDATE agent_sessions SET title='changed'");
+      const coverage = usage.loadCoverage(id);
+      expect(coverage?.coverage.unverified).toBe(tainted);
+      const choices = createModelSelectionStore(client.db);
+      choices.adoptSession(id, choices.legacyToken(id), selection);
+      expect(usage.loadCoverage(id)).toEqual(coverage);
+    } finally {
+      client.sqlite.close();
+    }
+  },
+);
+
+it.each(['INSERT', 'UPDATE OF usage_unverified', 'UPDATE OF usage_ack_revision'])(
+  'rolls back an ignored owner %s',
+  (operation) => {
+    const client = createClient();
+    try {
+      runMigrations(client.db);
+      if (selection.scope !== 'session') throw new Error('Expected a session');
+      const { id, agentSnapshot, agentSlug, context, createdAt } = legacy;
+      const seed = { id, agentSnapshot, agentSlug, context, createdAt };
+      const usage = createSessionUsageStore(client.db);
+      client.sqlite.exec(
+        `CREATE TEMP TRIGGER ignored BEFORE ${operation} ON agent_sessions BEGIN SELECT RAISE(IGNORE); END`,
+      );
+      expect(() => usage.createFreshSession(seed, selection)).toThrow(SessionUsageError);
+      expect(createSessionStore(client.db).loadSession(id)).toBeUndefined();
+      expect(createModelSelectionStore(client.db).read(session).selection).toBeNull();
+      client.sqlite.exec('DROP TRIGGER ignored');
+      usage.createFreshSession(seed, selection);
+      expect(createModelSelectionStore(client.db).read(session).revision).toBe(1);
+    } finally {
+      client.sqlite.close();
+    }
+  },
+);
 
 it('keeps immutable attempt attribution when a protected session changes before settlement', () => {
   const client = createClient(':memory:');
@@ -345,8 +374,18 @@ it('keeps immutable attempt attribution when a protected session changes before 
       kind: 'incomplete',
       evidence: { kind: 'partial', known: { inputTokens: 3 }, reason: 'missing_fields' },
     } as const;
+    client.sqlite.exec(
+      'CREATE TEMP TRIGGER skipped BEFORE UPDATE OF coverage_state ON session_usage_invocations BEGIN SELECT RAISE(IGNORE); END',
+    );
+    expect(() => usage.disposition(late, first)).toThrow(SessionUsageError);
+    client.sqlite.exec('DROP TRIGGER skipped');
     expect(usage.disposition(late, first)).toBe(true);
     expect(usage.disposition(late, final)).toBe(false);
+    client.sqlite.exec(
+      'CREATE TEMP TRIGGER skipped BEFORE DELETE ON session_usage_invocations BEGIN SELECT RAISE(IGNORE); END',
+    );
+    expect(() => usage.retire(late)).toThrow(SessionUsageError);
+    client.sqlite.exec('DROP TRIGGER skipped');
     usage.retire(late);
     expect(usage.disposition(late, final)).toBe(false);
     expect(() => usage.disposition(late, first)).toThrow('session usage coverage');
