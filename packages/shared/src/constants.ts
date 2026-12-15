@@ -166,7 +166,7 @@ export const ERROR_CODES = [
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
-export const PROVIDER_KEY_REJECTED = 'The provider rejected the saved API key.';
+export const PROVIDER_KEY_REJECTED = 'The provider rejected the saved API key (HTTP 400).';
 
 const REQUEST_NOTICES = /* @__PURE__ */ Object.freeze({
   400: 'The provider rejected the request (HTTP 400).',

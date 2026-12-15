@@ -292,7 +292,10 @@ it.skipIf(process.platform === 'win32').each([
           }
           expect(turns).toMatchObject([
             {
-              error: { code: 'provider_auth', message: 'The provider rejected the saved API key.' },
+              error: {
+                code: 'provider_auth',
+                message: 'The provider rejected the saved API key (HTTP 400).',
+              },
             },
           ]);
           expect(JSON.stringify(turns)).not.toContain('PRIVATE');

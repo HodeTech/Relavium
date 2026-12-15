@@ -46,7 +46,7 @@ describe('chat-projection', () => {
 
   describe('formatTurnSummary', () => {
     it('directs a rejected key to Home without reporting zero usage', () => {
-      const errorMessage = 'The provider rejected the saved API key.';
+      const errorMessage = 'The provider rejected the saved API key (HTTP 400).';
       const summary = {
         stopReason: 'error',
         errorCode: 'provider_auth',
