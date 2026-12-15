@@ -144,6 +144,30 @@ round. Their findings were reproduced with offline fixtures.
   target. Absolute same-origin HTML references must resolve inside the
   bundle. The operator command bounds the wait for the deployment lock.
 
+## Hosted packaging and control corrections
+
+The [first hosted correction run](https://github.com/HodeTech/Relavium/actions/runs/49511973299)
+at `68f402f81` identified two gaps in local verification.
+
+- The lazy UI and network imports produced 267 runtime modules. The
+  private map inventory permits 256. The MCP settings screen now loads
+  its actions through one entry. The two interactive Web adapters also
+  share a lazy entry. The ordinary closure check applies the same limit
+  as finalization and map custody. Headless chat still skips Ink and
+  static page parsing stays lazy.
+- Export, chat and registry controls still expected 36, 222 and 134
+  cases respectively. Their complete files now contain 38, 223 and 136.
+  The six affected controls and independent checks use the new counts.
+  The separate W7 diagnostic uses the current session-only export filter
+  and the shared provider-definition entry.
+
+An isolated package rehearsal with the eight source-verified native
+receipts from that run finalized 254 runtime outputs, 254 private maps
+and 291 upstream maps. No private map shipped in the local tarball.
+The hosted run on the corrected head must independently produce and
+install its own package. The browser check also compares numeric
+translation slots in numeric order.
+
 ## Reproducing the checks
 
 On macOS arm64 with Node 22.23.1 and pnpm 9.12.3, build the workspace
