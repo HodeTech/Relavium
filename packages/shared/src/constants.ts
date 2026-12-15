@@ -180,6 +180,27 @@ function refusalNotices() {
 // Allow consumers such as the published catalog validator to omit chat diagnostics.
 export const SCOPED_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices();
 
+/** Only host-authored response diagnostics can cross the chat boundary. */
+export function responseProtocolNotice(message: string | undefined): string | undefined {
+  switch (message) {
+    case 'The provider stream ended before the response was confirmed.':
+    case 'The provider sent an unexpected stream end marker.':
+    case 'The provider returned an invalid response.':
+    case 'The provider returned an unverified response identity.':
+    case 'The provider sent an invalid Responses stream event.':
+    case 'The provider changed or omitted a Responses event identity.':
+    case 'The provider sent an event after completing the response.':
+    case 'The provider text disagrees with its completed response.':
+    case 'The provider returned malformed response data.':
+    case 'The provider omitted the finish reason.':
+    case 'The provider returned an unverified Chat Completions response.':
+    case 'The response did not match the expected protocol.':
+      return message;
+    default:
+      return undefined;
+  }
+}
+
 export function scopedRefusalNotice(message: string | undefined): string | undefined {
   return Object.values(SCOPED_REFUSAL_NOTICE).find((notice) => notice === message);
 }

@@ -45,6 +45,17 @@ class ServerEventDecoder {
     this.#append(decoded.slice(cursor));
   }
 
+  // Once a terminal response has arrived, wait only for a marker that
+  // already started. The request deadline and cancellation remain active.
+  get unfinishedMarker(): boolean {
+    if (this.#event !== undefined || this.#lineLength > 'data: [DONE]'.length) return false;
+    if (this.#data.length > 0)
+      return this.#data.length === 1 && this.#data[0] === '[DONE]' && this.#lineLength === 0;
+    if (this.#lineLength === 0) return false;
+    const prefix = this.#fragments.join('');
+    return 'data: [DONE]'.startsWith(prefix) || 'data:[DONE]'.startsWith(prefix);
+  }
+
   finish(): void {
     this.#text.decode();
     if (this.#lineLength !== 0 || this.#data.length !== 0 || this.#event !== undefined)
@@ -196,9 +207,10 @@ async function* serverBatches(
       // does not require the peer to close its HTTP connection or send another byte.
       const complete = terminal();
       if (complete && ++trailingReads > MAX_FRAME_LINES) break;
-      const next = complete
-        ? await Promise.race([reader.read(), Promise.resolve(undefined)])
-        : await reader.read();
+      const next =
+        complete && !decoder.unfinishedMarker
+          ? await Promise.race([reader.read(), Promise.resolve(undefined)])
+          : await reader.read();
       // A read that already delivered a terminal frame can still settle
       // usage when cancellation arrives before this continuation runs.
       if (next === undefined || next.done === true) {

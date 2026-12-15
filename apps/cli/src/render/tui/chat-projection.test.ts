@@ -47,6 +47,7 @@ describe('chat-projection', () => {
   describe('formatTurnSummary', () => {
     it.each([
       ['provider_unavailable', 'The provider did not confirm the request outcome.'],
+      ['provider_unavailable', 'The provider returned an invalid response.'],
       [
         'provider_rate_limit',
         'The provider reported a request limit. The request outcome could not be confirmed.',

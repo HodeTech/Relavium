@@ -99,7 +99,7 @@ import {
   type ApprovalPrompt,
   type ChatMode,
 } from '../../chat/chat-mode.js';
-import { formatSessionFooter } from './chat-projection.js';
+import { formatSessionFooter, hasUnconfirmedProviderOutcome } from './chat-projection.js';
 import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
 import { withGlyphForm } from './glyphs.js';
 import { ScreenStream, screenText } from './screen-text.js';
@@ -1743,12 +1743,17 @@ export function createChatStore(
         );
       if (fresh && event.type === 'session:turn_completed') {
         if (event.deliveryUncertain === true) {
-          state = appendNotice(
-            state,
-            queue.items.length > 0
-              ? 'The request may have run. Waiting messages are paused. Check usage and the selected model before sending.'
-              : 'The request may have run. Check provider usage before sending it again.',
-          );
+          // The finalized turn already owns recovery advice for an uncertain provider response.
+          if (queue.items.length > 0)
+            state = appendNotice(
+              state,
+              'Waiting messages are paused. Check usage and the selected model before sending.',
+            );
+          else if (!hasUnconfirmedProviderOutcome(event.error?.code, event.error?.message))
+            state = appendNotice(
+              state,
+              'The request may have run. Check provider usage before sending it again.',
+            );
         }
         const cap = readReachedCap?.();
         if (cap !== undefined) state = { ...state, sessionTurnCap: cap };

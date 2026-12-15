@@ -84,7 +84,10 @@ const outputItem = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('reasoning'),
     id: nativeId,
-    summary: z.array(z.object({ text: z.string().max(MAX_FRAME_REASONING_CHARS) })).max(128),
+    summary: z
+      .array(z.object({ text: z.string().max(MAX_FRAME_REASONING_CHARS) }))
+      .max(128)
+      .nullish(),
     encrypted_content: z.string().max(MAX_TOOL_ARGS).nullish(),
   }),
 ]);
@@ -594,7 +597,7 @@ function resultFromWire(
             });
       content.push({
         type: 'reasoning',
-        text: item.summary.map(({ text }) => text).join('\n'),
+        text: (item.summary ?? []).map(({ text }) => text).join('\n'),
         ...(signature === undefined ? {} : { signature }),
       });
     }
@@ -947,6 +950,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             work = active;
             setWork(active);
             let sequence = -1;
+            let sawDone = false;
             let textLength = 0;
             const textChunks: string[] = [];
             const correlation = new ResponsesCorrelation(binding.id);
@@ -957,6 +961,18 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
               active,
               ({ event, data }, emit, checkTailOnly) => {
                 if (checkTailOnly && result.terminal === undefined) return;
+                // A Responses completion owns the result. Some servers also send
+                // a bare SSE marker. Keep inspecting queued frames for conflicts.
+                if (data === '[DONE]') {
+                  if (result.terminal === undefined || sawDone || event !== undefined)
+                    throw invalid(
+                      binding.id,
+                      'protocol',
+                      'The provider sent an unexpected stream end marker.',
+                    );
+                  sawDone = true;
+                  return;
+                }
                 const frame = streamFrame.safeParse(decodeJson(data, binding.id));
                 if (result.terminal !== undefined) {
                   if (frame.success && (event === undefined || event === frame.data.type)) {
@@ -1075,7 +1091,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             if (terminal === undefined)
               throw invalid(
                 binding.id,
-                'unknown',
+                'protocol',
                 'The provider stream ended before the response was confirmed.',
               );
             if ('failure' in terminal) throw terminal.failure;

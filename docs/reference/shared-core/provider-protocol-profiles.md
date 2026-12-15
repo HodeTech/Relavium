@@ -93,7 +93,13 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   A mismatched identity cannot establish a charge for the approved model.
 
 - Responses maps text, function-call arguments and item identities from typed
-  SSE events. Process one terminal outcome. Use the qualified stateless
+  SSE events. Process one terminal outcome. A single bare `[DONE]` marker
+  may follow the terminal receipt. A marker alone cannot confirm usage.
+  A reasoning item can omit its summary or send null. Cached input and
+  reasoning output are subsets of the corresponding token totals.
+  Only fixed protocol diagnostics can reach chat. Keep response bodies,
+  payload identifiers and credentials out of error messages.
+  Use the qualified stateless
   request with encrypted reasoning items where supported. Keep opaque items
   in their original approved route and model. No conversation id is generated
   for implicit remote state. [Responses protocol guide](https://developers.openai.com/api/docs/guides/migrate-to-responses)

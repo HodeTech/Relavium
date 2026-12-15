@@ -175,6 +175,32 @@ describe('createChatStore', () => {
     expect(store.getSnapshot().state.turnCount).toBe(1);
   });
 
+  it('leaves uncertain provider recovery to the visible turn summary', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    store.apply({
+      type: 'session:turn_completed',
+      sessionId: 'sess-1',
+      sequenceNumber: 3,
+      timestamp: '2026-06-25T00:00:03.000Z',
+      stopReason: 'error',
+      tokensUsed: { input: 0, output: 0 },
+      deliveryUncertain: true,
+      error: {
+        code: 'provider_unavailable',
+        message: 'The provider returned an invalid response.',
+        retryable: false,
+      },
+    });
+    const transcript = store.getSnapshot().state.transcript;
+    expect(transcript.at(-1)).toMatchObject({
+      role: 'assistant',
+      summary: { errorCode: 'provider_unavailable' },
+    });
+    expect(JSON.stringify(transcript)).not.toContain('The request may have run.');
+  });
+
   it('coalesces a cost:updated event like a token (dirty until tick)', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     store.apply(started);

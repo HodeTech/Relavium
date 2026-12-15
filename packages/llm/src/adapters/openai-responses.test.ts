@@ -557,6 +557,152 @@ describe('route-bound stateless Responses', () => {
     }
   });
 
+  it.each([false, true])(
+    'accepts a confirmed Responses stream with a final marker (split=%s)',
+    async (split) => {
+      const terminal = {
+        ...completed,
+        output: [{ type: 'reasoning', id: 'rs_1', summary: null }, ...completed.output],
+      };
+      const frames = [
+        { type: 'response.output_text.delta', delta: 'pong' },
+        { type: 'response.completed', response: terminal },
+      ]
+        .map(
+          (event, sequence_number) =>
+            'event: ' +
+            event.type +
+            '\ndata: ' +
+            JSON.stringify({ ...event, sequence_number }) +
+            '\n\n',
+        )
+        .join('');
+      const marker = 'data: [DONE]\n\n';
+      const provider = adapter(() =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (const piece of split ? [frames + 'data: [D', 'ONE]\n\n'] : [frames + marker])
+                  controller.enqueue(new TextEncoder().encode(piece));
+                controller.close();
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+      );
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'stop',
+        usage: {
+          kind: 'complete',
+          usage: {
+            inputTokens: 13,
+            cacheReadTokens: 3,
+            outputTokens: 4,
+            reasoningTokens: 1,
+          },
+        },
+      });
+    },
+  );
+
+  it('finishes a marker split across asynchronous transport reads', async () => {
+    const frame = JSON.stringify({
+      type: 'response.completed',
+      response: completed,
+      sequence_number: 1,
+    });
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: ' + frame + '\n\ndata: [D'));
+      },
+      async pull(controller) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+        controller.enqueue(new TextEncoder().encode('ONE]\n\n'));
+        controller.close();
+      },
+    });
+    const provider = adapter(() =>
+      Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+      type: 'stop',
+      usage: { kind: 'complete' },
+    });
+  });
+
+  it('reports an incomplete stream without repeating the provider text', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(wireEvents([{ type: 'response.output_text.delta', delta: 'private-text' }])),
+    );
+    expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+      type: 'error',
+      error: {
+        code: 'protocol_invalid',
+        message: 'The provider stream ended before the response was confirmed.',
+        retryable: false,
+      },
+    });
+  });
+
+  it.each(['early', 'duplicate', 'named', 'changed', 'malformed', 'late'])(
+    'rejects a %s Responses marker or terminal',
+    async (kind) => {
+      const terminal =
+        'data: ' +
+        JSON.stringify({
+          type: 'response.completed',
+          sequence_number: 1,
+          response: {
+            ...completed,
+            ...(kind === 'changed' ? { model: 'other' } : {}),
+            ...(kind === 'malformed'
+              ? { output: [{ type: 'reasoning', id: 'rs_1', summary: {} }] }
+              : {}),
+          },
+        }) +
+        '\n\n';
+      const marker = 'data: [DONE]\n\n';
+      const body =
+        (kind === 'early' ? '' : terminal) +
+        (kind === 'named' ? 'event: error\n' : '') +
+        marker +
+        (kind === 'duplicate' ? marker : kind === 'late' ? terminal : '');
+      const provider = adapter(() =>
+        Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } })),
+      );
+      expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+        type: 'error',
+        error: {
+          code: 'protocol_invalid',
+          retryable: false,
+        },
+      });
+    },
+  );
+
+  it('does not promote missing cache counts to zero on a valid completion', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          {
+            type: 'response.completed',
+            response: {
+              ...completed,
+              usage: { input_tokens: 16, output_tokens: 4, total_tokens: 20 },
+            },
+          },
+        ]),
+      ),
+    );
+    expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+      type: 'stop',
+      usage: { kind: 'partial', reason: 'missing_fields', known: { outputTokens: 4 } },
+    });
+  });
+
   it('retains a complete usage receipt when the trailing wire is malformed', async () => {
     const provider = adapter(() =>
       Promise.resolve(

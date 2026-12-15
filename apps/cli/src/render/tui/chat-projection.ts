@@ -4,6 +4,7 @@ import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
   looksLikeContextOverflow,
   scopedRefusalNotice,
+  responseProtocolNotice,
   type ManagedCommandProgress,
   type Memory,
 } from '@relavium/shared';
@@ -134,10 +135,11 @@ export function providerLimitNotice(message?: string): string {
   return 'The provider reported a usage limit.';
 }
 
-function hasUnconfirmedProviderOutcome(code: string | undefined, message?: string): boolean {
+export function hasUnconfirmedProviderOutcome(code: string | undefined, message?: string): boolean {
   return (
     (code === 'provider_unavailable' &&
-      message === 'The provider did not confirm the request outcome.') ||
+      (message === 'The provider did not confirm the request outcome.' ||
+        responseProtocolNotice(message) !== undefined)) ||
     (code === 'provider_rate_limit' &&
       message ===
         'The provider reported a request limit. The request outcome could not be confirmed.')
@@ -176,7 +178,9 @@ export function formatTurnSummary(summary: TurnSummary): string {
     head =
       summary.errorCode === 'provider_rate_limit'
         ? 'Provider rate limit · request outcome unconfirmed'
-        : 'Provider request outcome unconfirmed';
+        : ['Provider request outcome unconfirmed', responseProtocolNotice(summary.errorMessage)]
+            .filter(Boolean)
+            .join(' · ');
   } else if (summary.errorCode === 'provider_rate_limit') {
     head = `error: provider_rate_limit — ${providerLimitNotice(summary.errorMessage)}`;
   } else if (

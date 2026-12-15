@@ -86,6 +86,7 @@ import {
   looksLikeContextOverflow,
   RelaviumError,
   SCOPED_REFUSAL_NOTICE,
+  responseProtocolNotice,
   SessionToolHistoryEntrySchema,
   TOOL_ACTIVITY_UNKNOWN_TOOL_ID,
   tighterTurnLimit,
@@ -1143,7 +1144,11 @@ function throwMappedChainError(
   ) {
     message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
   } else if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid') {
-    message = 'The provider did not confirm the request outcome.';
+    message =
+      error.code === 'protocol_invalid'
+        ? (responseProtocolNotice(error.message) ??
+          'The response did not match the expected protocol.')
+        : 'The provider did not confirm the request outcome.';
   } else if (privateRequest)
     message =
       code === 'validation' && looksLikeContextOverflow(message)

@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from '@relavium/shared';
+import { responseProtocolNotice, type ReasoningEffort } from '@relavium/shared';
 import type { EffectiveProviderProfile } from '@relavium/shared/provider-definition';
 import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 
@@ -169,7 +169,10 @@ export function failedRouteCall(
             ? 'outcome_unknown'
             : 'route_preflight_failed',
       message: dispatched
-        ? 'The provider response outcome could not be confirmed.'
+        ? error instanceof LlmProviderError
+          ? (responseProtocolNotice(error.llmError.message) ??
+            'The response did not match the expected protocol.')
+          : 'The provider response outcome could not be confirmed.'
         : stopped
           ? 'The provider call was stopped before it was sent.'
           : 'The approved route could not start this request.',
