@@ -119,19 +119,49 @@ it.skipIf(process.platform === 'win32').each([
       const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
       const requests: unknown[] = [];
       let stream = false;
+      let refuseKey = false;
       let replaceDuringReview = false;
       const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation((request) => {
         requests.push(JSON.parse(request.body ?? '{}'));
         if (replaceDuringReview) replaceKeyExternally();
+        if (refuseKey)
+          return Promise.resolve({
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            location: undefined,
+            body: Readable.from([
+              Buffer.from(
+                JSON.stringify({
+                  code: 'invalid-argument',
+                  error: 'Incorrect API key provided. PRIVATE',
+                }),
+              ),
+            ]),
+            dispose: () => undefined,
+          });
         if (stream) {
           const terminal = reply(provider, model);
           const response = {
             ...terminal,
+            ...(provider === 'meta'
+              ? {
+                  usage: {
+                    input_tokens: 462,
+                    input_tokens_details: { cached_tokens: 0 },
+                    output_tokens: 84,
+                    output_tokens_details: { reasoning_tokens: 73 },
+                    total_tokens: 546,
+                  },
+                }
+              : {}),
             output: [
               {
                 type: 'reasoning',
                 id: provider === 'meta' ? 'rs_abc123:455' : 'rs_chat',
-                summary: null,
+                status: 'completed',
+                ...(provider === 'meta'
+                  ? { summary: [], encrypted_content: 'fixture-encrypted' }
+                  : { summary: null }),
               },
               { type: 'message', content: [{ type: 'output_text', text: 'Merhaba!' }] },
             ],
@@ -241,13 +271,32 @@ it.skipIf(process.platform === 'win32').each([
               expect.objectContaining({
                 model,
                 unpricedCalls: 2,
-                inputTokens: 56,
-                cacheReadTokens: 8,
-                outputTokens: 32,
+                inputTokens: provider === 'meta' ? 490 : 56,
+                cacheReadTokens: provider === 'meta' ? 4 : 8,
+                outputTokens: provider === 'meta' ? 100 : 32,
               }),
             ],
             coverage: { pendingInvocations: 0, unknownCalls: 0 },
           });
+        }
+        if (provider === 'xai') {
+          refuseKey = true;
+          const turns: unknown[] = [];
+          const off = parent.handle.subscribe((event) => {
+            if (event.type === 'session:turn_completed') turns.push(event);
+          });
+          try {
+            await parent.session.sendMessage('selam');
+          } finally {
+            off();
+          }
+          expect(turns).toMatchObject([
+            {
+              error: { code: 'provider_auth', message: 'The provider rejected the saved API key.' },
+            },
+          ]);
+          expect(JSON.stringify(turns)).not.toContain('PRIVATE');
+          expect(requests).toHaveLength(3);
         }
         if (provider === 'subq') {
           replaceDuringReview = true;

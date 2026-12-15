@@ -84,7 +84,6 @@ import {
   isBuiltInLlmProviderId,
   scopedRefusalNotice,
   responseProtocolNotice,
-  providerRequestNotice,
   type AgentSessionRecord,
   type Memory,
   type ReasoningEffort,
@@ -333,6 +332,7 @@ import {
   formatToolCall,
   projectDenialExplanation,
   providerLimitNotice,
+  providerRejectionNotice,
 } from '../render/tui/chat-projection.js';
 import {
   redactSourceExcerpt,
@@ -7001,11 +7001,9 @@ export function makePlainPrinter(
         return;
       case 'session:turn_completed': {
         const diagnostic =
-          event.error?.code === 'validation'
-            ? providerRequestNotice(event.error.message)
-            : event.error?.code === 'provider_unavailable'
-              ? responseProtocolNotice(event.error.message)
-              : undefined;
+          event.error?.code === 'provider_unavailable'
+            ? responseProtocolNotice(event.error.message)
+            : providerRejectionNotice(event.error?.code, event.error?.message);
         if (event.deliveryUncertain === true) {
           const notice = scopedRefusalNotice(event.error?.message);
           io.writeErr(

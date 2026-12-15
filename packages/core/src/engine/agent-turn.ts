@@ -86,6 +86,7 @@ import {
   looksLikeContextOverflow,
   RelaviumError,
   SCOPED_REFUSAL_NOTICE,
+  PROVIDER_KEY_REJECTED,
   providerRequestNotice,
   responseProtocolNotice,
   SessionToolHistoryEntrySchema,
@@ -479,7 +480,7 @@ export class AgentTurnError extends RelaviumError {
  *  errors through the SAME taxonomy as the chat path — one classification, never a second vocabulary. */
 export function codeForLlmError(error: LlmError): ErrorCode {
   const refusal = scopedChargeUncertainty(error)?.refusalStatus;
-  if (refusal === 401 || refusal === 403) return 'provider_auth';
+  if (refusal === 'invalid_key' || refusal === 401 || refusal === 403) return 'provider_auth';
   if (refusal === 404) return 'provider_unavailable';
   if (
     refusal === 402 ||
@@ -934,7 +935,7 @@ function catalogDraftRouteError(error: LlmError): CatalogDraftError {
       'quota',
       chargeUnconfirmed,
     );
-  if (status === 401 || status === 403 || code === 'provider_auth')
+  if (status === 'invalid_key' || status === 401 || status === 403 || code === 'provider_auth')
     return new CatalogDraftError(
       code,
       'The provider refused the credential or its access. Review the connection in Providers.',
@@ -1144,6 +1145,8 @@ function throwMappedChainError(
     error.code === 'chat_tools_reasoning_conflict'
   ) {
     message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
+  } else if (code === 'provider_auth' && error.status === 400 && error.code === 'invalid_key') {
+    message = PROVIDER_KEY_REJECTED;
   } else if (code === 'validation' && error.code === 'route_request_rejected') {
     message =
       providerRequestNotice(error.status) ?? 'The model provider could not complete this request.';

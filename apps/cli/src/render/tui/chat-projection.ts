@@ -4,6 +4,7 @@ import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
   looksLikeContextOverflow,
   scopedRefusalNotice,
+  PROVIDER_KEY_REJECTED,
   providerRequestNotice,
   responseProtocolNotice,
   type ManagedCommandProgress,
@@ -136,6 +137,14 @@ export function providerLimitNotice(message?: string): string {
   return 'The provider reported a usage limit.';
 }
 
+export function providerRejectionNotice(
+  code: string | undefined,
+  message: string | undefined,
+): string | undefined {
+  if (code === 'provider_auth' && message === PROVIDER_KEY_REJECTED) return PROVIDER_KEY_REJECTED;
+  return code === 'validation' ? providerRequestNotice(message) : undefined;
+}
+
 export function hasUnconfirmedProviderOutcome(code: string | undefined, message?: string): boolean {
   return (
     (code === 'provider_unavailable' &&
@@ -152,8 +161,7 @@ export function hasUnconfirmedProviderOutcome(code: string | undefined, message?
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
  */
 export function formatTurnSummary(summary: TurnSummary): string {
-  const rejection =
-    summary.errorCode === 'validation' ? providerRequestNotice(summary.errorMessage) : undefined;
+  const rejection = providerRejectionNotice(summary.errorCode, summary.errorMessage);
   const refusal = scopedRefusalNotice(summary.errorMessage);
   const unconfirmed =
     refusal !== undefined || hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
@@ -309,6 +317,8 @@ export function errorRecoveryHint(
     case 'provider_unavailable':
       return 'Check the provider connection or choose another model in /models. The session is still active.';
     case 'provider_auth':
+      if (message === PROVIDER_KEY_REJECTED)
+        return 'Update the API key in Home → /providers and reconnect the model.';
       return 'Provider authentication failed — check the API key, or unlock the OS keychain if it locked mid-session. The session is still active; fix the key from the Home (/providers) and resend.';
     case 'content_filter':
       return 'The provider blocked the content by its policy. The session is still active; rephrase and resend.';

@@ -45,6 +45,17 @@ describe('chat-projection', () => {
   );
 
   describe('formatTurnSummary', () => {
+    it('directs a rejected key to Home without reporting zero usage', () => {
+      const errorMessage = 'The provider rejected the saved API key.';
+      const summary = {
+        stopReason: 'error',
+        errorCode: 'provider_auth',
+        errorMessage,
+        tokensUsed: { input: 0, output: 0 },
+      } as const;
+      expect(formatTurnSummary(summary)).toBe(errorMessage + ' · token usage unconfirmed');
+      expect(errorRecoveryHint(summary.errorCode, errorMessage)).toContain('/providers');
+    });
     it('shows a fixed HTTP rejection without reporting unknown token usage as zero', () => {
       const errorMessage = 'The provider rejected the request (HTTP 400).';
       const summary = {
