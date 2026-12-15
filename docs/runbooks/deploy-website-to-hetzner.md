@@ -15,6 +15,9 @@ reports the file count and size on standard error.
 (set -o pipefail && python3 infra/hetzner/website-deploy.py bundle | tar -tf -)
 ```
 
+Run `python3 tools/website/test-packaging.py` to test refusal of a terminal and an output
+path. On macOS this also checks the [brand export](../../assets/brand/README.md).
+
 ## First release with the custom 404 page
 
 Before publishing the first archive containing `404.html`, update the host copies of

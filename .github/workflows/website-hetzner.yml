@@ -5,6 +5,7 @@ on:
     paths:
       - 'site/**'
       - 'infra/hetzner/**'
+      - 'tools/website/**'
       - '.github/workflows/website-hetzner.yml'
   workflow_dispatch:
     inputs:
@@ -36,6 +37,7 @@ jobs:
         run: |
           node --check site/workflow.js
           node --check site/script.js
+          python3 tools/website/test-packaging.py
           set -o noclobber
           archive="$RUNNER_TEMP/relavium-website.tar"
           python3 infra/hetzner/website-deploy.py bundle > "$archive"

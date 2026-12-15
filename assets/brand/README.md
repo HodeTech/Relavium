@@ -17,3 +17,6 @@ node assets/brand/export.ts
 ```
 
 The export uses the built-in macOS utilities `sips` and `iconutil`. It does not change any app configuration.
+
+Run `python3 tools/website/test-packaging.py` on macOS to check the export in a temporary
+directory with no tools on the search path. The same command checks the website packager.
