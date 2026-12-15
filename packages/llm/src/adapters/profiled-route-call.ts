@@ -1,4 +1,8 @@
-import { responseProtocolNotice, type ReasoningEffort } from '@relavium/shared';
+import {
+  providerRequestNotice,
+  responseProtocolNotice,
+  type ReasoningEffort,
+} from '@relavium/shared';
 import type { EffectiveProviderProfile } from '@relavium/shared/provider-definition';
 import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 
@@ -238,7 +242,9 @@ export async function postProfiledRoute(
               ? 'model_unavailable'
               : outcomeUnknown
                 ? 'outcome_unknown'
-                : undefined;
+                : providerRequestNotice(status) !== undefined
+                  ? 'route_request_rejected'
+                  : undefined;
     throw new LlmProviderError(
       makeLlmError({
         provider: binding.id,

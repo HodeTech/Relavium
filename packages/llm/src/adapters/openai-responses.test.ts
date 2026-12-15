@@ -71,7 +71,7 @@ function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
 }
 
 const tool = {
-  id: 'fc_1',
+  id: 'fc_1:46',
   call_id: 'call_1',
   type: 'function_call',
   name: 'echo',
@@ -255,19 +255,19 @@ describe('route-bound stateless Responses', () => {
       {
         type: 'response.function_call_arguments.delta',
         output_index: 1,
-        item_id: 'fc_1',
+        item_id: tool.id,
         delta: '{"word":',
       },
       {
         type: 'response.function_call_arguments.delta',
         output_index: 1,
-        item_id: 'fc_1',
+        item_id: tool.id,
         delta: '"çiçek"}',
       },
       {
         type: 'response.function_call_arguments.done',
         output_index: 1,
-        item_id: 'fc_1',
+        item_id: tool.id,
         arguments: tool.arguments,
       },
       { type: 'response.output_item.done', output_index: 1, item: tool },
@@ -320,6 +320,24 @@ describe('route-bound stateless Responses', () => {
         { type: 'response.output_text.delta', delta: 'late' },
       ],
     ],
+    [
+      'changed item suffix',
+      [
+        responseStart,
+        toolStart,
+        {
+          type: 'response.function_call_arguments.done',
+          output_index: 1,
+          item_id: 'fc_1:47',
+          arguments: tool.arguments,
+        },
+        { type: 'response.output_item.done', output_index: 1, item: tool },
+        {
+          type: 'response.completed',
+          response: { ...completed, output: [...completed.output, tool] },
+        },
+      ],
+    ],
     ['unconfirmed stop', [{ type: 'response.output_text.delta', delta: 'pong' }]],
     ['mismatched status', [{ type: 'response.incomplete', response: completed }]],
     [
@@ -332,12 +350,12 @@ describe('route-bound stateless Responses', () => {
         {
           type: 'response.function_call_arguments.delta',
           output_index: 1,
-          item_id: 'fc_1',
+          item_id: tool.id,
           delta: '{}',
         },
         {
           type: 'response.function_call_arguments.done',
-          item_id: 'fc_1',
+          item_id: tool.id,
           arguments: '{"changed":true}',
         },
       ],
@@ -645,6 +663,49 @@ describe('route-bound stateless Responses', () => {
       usage: { kind: 'complete' },
     });
   });
+
+  it.each([400, 409, 413, 422])(
+    'classifies HTTP %s without exposing the response body',
+    async (status) => {
+      const provider = adapter(() =>
+        Promise.resolve(Response.json({ error: 'PRIVATE' }, { status })),
+      );
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { status, code: 'route_request_rejected', retryable: false },
+      });
+      expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+    },
+  );
+
+  it.each([
+    [{ id: '?PRIVATE' }, 'The response had an invalid identifier.'],
+    [
+      { output: [{ type: 'reasoning', id: 'rs_1', summary: 'PRIVATE' }] },
+      'The response had invalid reasoning metadata.',
+    ],
+    [
+      { output: [{ type: 'message', content: [{ type: 'PRIVATE' }] }] },
+      'The response had invalid message content.',
+    ],
+    [{ output: [{ type: 'PRIVATE' }] }, 'The response had an invalid output item.'],
+  ] as const)(
+    'classifies invalid terminal data without exposing its value %#',
+    async (fields, message) => {
+      const provider = adapter(() =>
+        Promise.resolve(
+          wireEvents([{ type: 'response.completed', response: { ...completed, ...fields } }]),
+        ),
+      );
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'protocol_invalid', message, retryable: false },
+      });
+      expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+    },
+  );
 
   it('reports an incomplete stream without repeating the provider text', async () => {
     const provider = adapter(() =>

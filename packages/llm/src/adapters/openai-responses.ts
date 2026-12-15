@@ -57,6 +57,13 @@ const nativeId = z
   .min(1)
   .max(256)
   .regex(/^[A-Za-z0-9_-]+$/u);
+// Meta uses colon-delimited item identifiers such as msg_abc123:456.
+// Compare the complete value verbatim, including its suffix, across events.
+const itemId = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(/^[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)*$/u);
 const nativeToolName = z
   .string()
   .min(1)
@@ -78,14 +85,14 @@ const outputItem = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('function_call'),
-    id: nativeId,
+    id: itemId,
     call_id: nativeId,
     name: nativeToolName,
     arguments: z.string().max(MAX_TOOL_ARGS),
   }),
   z.object({
     type: z.literal('reasoning'),
-    id: nativeId,
+    id: itemId,
     status: z.string().nullish(),
     summary: z
       .array(z.object({ text: z.string().max(MAX_FRAME_REASONING_CHARS) }))
@@ -107,7 +114,7 @@ const streamFrame = z.object({
   type: z.string().min(1).max(96),
   sequence_number: z.number().int().nonnegative(),
   delta: z.string().optional(),
-  item_id: nativeId.optional(),
+  item_id: itemId.optional(),
   output_index: z.number().int().min(0).max(511).optional(),
   name: nativeToolName.optional(),
   item: z.unknown(),
@@ -119,7 +126,7 @@ const responseIdentity = z.object({ id: nativeId });
 const outputKind = z.object({ type: z.string().min(1).max(64) });
 const nativeFunction = z.object({
   type: z.literal('function_call'),
-  id: nativeId,
+  id: itemId,
   call_id: nativeId,
   name: nativeToolName,
   arguments: z.string().max(MAX_TOOL_ARGS),
@@ -511,6 +518,38 @@ function requestBody(
   };
 }
 
+// Use only field categories owned by this schema. Zod issue text, input and
+// paths can contain provider-controlled data and must not enter the transcript.
+function invalidResponseNotice(path: readonly PropertyKey[]): string {
+  switch (path[0]) {
+    case 'id':
+      return 'The response had an invalid identifier.';
+    case 'model':
+      return 'The response had an invalid model identifier.';
+    case 'status':
+    case 'incomplete_details':
+      return 'The response had an invalid completion status.';
+    case 'output':
+      switch (path[2]) {
+        case 'content':
+          return 'The response had invalid message content.';
+        case 'summary':
+        case 'encrypted_content':
+          return 'The response had invalid reasoning metadata.';
+        case 'call_id':
+        case 'name':
+        case 'arguments':
+          return 'The response had invalid function call metadata.';
+        case 'id':
+          return 'The response had an invalid identifier.';
+        default:
+          return 'The response had an invalid output item.';
+      }
+    default:
+      return 'The provider returned an invalid response.';
+  }
+}
+
 function resultFromWire(
   value: unknown,
   req: LlmRequest,
@@ -521,7 +560,11 @@ function resultFromWire(
 ): LlmResult | { readonly failure: LlmProviderError; readonly usage: UsageEvidence } {
   const checked = nativeResult.safeParse(value);
   if (!checked.success)
-    throw invalid(binding.id, 'protocol', 'The provider returned an invalid response.');
+    throw invalid(
+      binding.id,
+      'protocol',
+      invalidResponseNotice(checked.error.issues[0]?.path ?? []),
+    );
   correlation?.terminal(checked.data);
   const {
     output,

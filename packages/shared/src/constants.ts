@@ -180,12 +180,39 @@ function refusalNotices() {
 // Allow consumers such as the published catalog validator to omit chat diagnostics.
 export const SCOPED_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices();
 
+/** Static request diagnostics. Neither the response body nor a provider-supplied field name is safe to display. */
+export function providerRequestNotice(value: number | string | undefined): string | undefined {
+  switch (value) {
+    case 400:
+    case 'The provider rejected the request (HTTP 400).':
+      return 'The provider rejected the request (HTTP 400).';
+    case 409:
+    case 'The provider reported a request conflict (HTTP 409).':
+      return 'The provider reported a request conflict (HTTP 409).';
+    case 413:
+    case 'The provider rejected the request size (HTTP 413).':
+      return 'The provider rejected the request size (HTTP 413).';
+    case 422:
+    case 'The provider could not process the request fields (HTTP 422).':
+      return 'The provider could not process the request fields (HTTP 422).';
+    default:
+      return undefined;
+  }
+}
+
 /** Only host-authored response diagnostics can cross the chat boundary. */
 export function responseProtocolNotice(message: string | undefined): string | undefined {
   switch (message) {
     case 'The provider stream ended before the response was confirmed.':
     case 'The provider sent an unexpected stream end marker.':
     case 'The provider returned an invalid response.':
+    case 'The response had an invalid identifier.':
+    case 'The response had an invalid completion status.':
+    case 'The response had an invalid model identifier.':
+    case 'The response had an invalid output item.':
+    case 'The response had invalid message content.':
+    case 'The response had invalid reasoning metadata.':
+    case 'The response had invalid function call metadata.':
     case 'The provider returned an unverified response identity.':
     case 'The provider sent an invalid Responses stream event.':
     case 'The provider changed or omitted a Responses event identity.':
