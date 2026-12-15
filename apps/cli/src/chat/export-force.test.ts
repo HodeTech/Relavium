@@ -11,6 +11,7 @@
  * regression: a race at 0.2% a try is not.
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import {
   lstatSync,
   mkdtempSync,
@@ -100,8 +101,13 @@ beforeEach(() => {
   victim = join(homeDir, 'victim.txt');
   writeFileSync(victim, VICTIM);
 });
-afterEach(() => {
-  helper?.kill('SIGKILL');
+afterEach(async () => {
+  // A sent signal does not mean the writer has stopped renaming files.
+  if (helper && helper.exitCode === null && helper.signalCode === null) {
+    const stopped = once(helper, 'close');
+    helper.kill('SIGKILL');
+    await stopped;
+  }
   helper = undefined;
   client.sqlite.close();
   rmSync(cwd, { recursive: true, force: true });
