@@ -72,6 +72,7 @@ const nativeToolName = z
 const outputItem = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('message'),
+    id: itemId.nullish(),
     role: z.string().optional(),
     status: z.string().optional(),
     content: z
@@ -85,6 +86,7 @@ const outputItem = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('function_call'),
+    status: z.string().nullish(),
     id: itemId,
     call_id: nativeId,
     name: nativeToolName,
@@ -123,9 +125,10 @@ const streamFrame = z.object({
 });
 const usageFrame = z.object({ usage: z.unknown() });
 const responseIdentity = z.object({ id: nativeId });
-const outputKind = z.object({ type: z.string().min(1).max(64) });
+const outputKind = z.object({ type: z.string().min(1).max(64), id: itemId.nullish() });
 const nativeFunction = z.object({
   type: z.literal('function_call'),
+  status: z.string().nullish(),
   id: itemId,
   call_id: nativeId,
   name: nativeToolName,
@@ -147,6 +150,8 @@ class ResponsesCorrelation {
   readonly #functions = new Map<number, StreamedFunction>();
   readonly #itemIds = new Set<string>();
   readonly #calls = new Set<string>();
+  readonly #messages = new Map<number, string>();
+  readonly #unindexed = new Set<string>();
   #response: string | undefined;
 
   constructor(provider: ResponsesBinding['id']) {
@@ -164,9 +169,22 @@ class ResponsesCorrelation {
     return this.#response === id;
   }
 
+  message(index: number | undefined, id: string | null | undefined): void {
+    if (id == null) return;
+    if (index === undefined) {
+      this.#unindexed.add(id);
+      if (this.#unindexed.size > 512) this.#invalid();
+      return;
+    }
+    const seen = this.#messages.get(index);
+    if (seen !== undefined && seen !== id) this.#invalid();
+    this.#messages.set(index, id);
+  }
+
   item(frame: ResponsesFrame, complete: boolean): void {
     const kind = outputKind.safeParse(frame.item);
     if (!kind.success || frame.output_index === undefined) this.#invalid();
+    if (kind.data.type === 'message') this.message(frame.output_index, kind.data.id);
     const previous = this.#functions.get(frame.output_index);
     if (kind.data.type !== 'function_call') {
       if (previous !== undefined) this.#invalid();
@@ -177,6 +195,7 @@ class ResponsesCorrelation {
     const item = checked.data;
     if (complete) {
       if (
+        (item.status != null && item.status !== 'completed') ||
         previous === undefined ||
         previous.itemDone === true ||
         previous.argumentsDone !== item.arguments ||
@@ -226,7 +245,17 @@ class ResponsesCorrelation {
     this.response(result);
     if (result.status !== 'completed') return;
     let count = 0;
+    let unnamed = 0;
+    for (const [index, id] of this.#messages) {
+      const item = result.output[index];
+      if (item?.type !== 'message' || (item.id != null && item.id !== id)) this.#invalid();
+    }
     for (const [index, item] of result.output.entries()) {
+      if (item.type === 'message') {
+        const id = item.id ?? this.#messages.get(index);
+        if (id === undefined) unnamed++;
+        else this.#unindexed.delete(id);
+      }
       if (item.type !== 'function_call') continue;
       count++;
       const current = this.#functions.get(index);
@@ -237,7 +266,7 @@ class ResponsesCorrelation {
       )
         this.#invalid();
     }
-    if (count !== this.#functions.size) this.#invalid();
+    if (count !== this.#functions.size || this.#unindexed.size > unnamed) this.#invalid();
   }
 
   #same(left: NativeFunction, right: NativeFunction): boolean {
@@ -607,6 +636,9 @@ function resultFromWire(
     } else if (item.type === 'function_call') {
       if (status !== 'completed') continue;
       if (
+        (item.status != null && item.status !== 'completed') ||
+        checked.data.error != null ||
+        incomplete != null ||
         calls.has(item.call_id) ||
         itemIds.has(item.id) ||
         !toolNames.has(item.name) ||
@@ -666,7 +698,7 @@ function resultFromWire(
       output.some(
         (item) =>
           (item.type === 'message' && item.role !== undefined && item.role !== 'assistant') ||
-          (item.type !== 'function_call' && item.status != null && item.status !== 'completed'),
+          (item.status != null && item.status !== 'completed'),
       ))
   )
     throw invalid(binding.id, 'protocol', 'The response did not complete the requested text call.');
@@ -1087,6 +1119,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                   if (active.signal.aborted) return;
                   if (value.delta === undefined)
                     throw invalid(binding.id, 'protocol', 'A text event is missing its delta.');
+                  correlation.message(value.output_index, value.item_id);
                   textLength += value.delta.length;
                   if (textLength > MAX_STREAM_TEXT)
                     throw invalid(binding.id, 'protocol', 'The provider text exceeded its limit.');

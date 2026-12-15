@@ -370,6 +370,79 @@ describe('route-bound stateless Responses', () => {
     });
   });
 
+  it.each(['done', 'terminal', 'error', 'details'])(
+    'never releases a conflicting function call at %s',
+    async (at) => {
+      const partial = { ...tool, status: 'incomplete' };
+      const terminal = {
+        ...completed,
+        output: [...completed.output, at === 'terminal' ? partial : tool],
+        ...(at === 'error' ? { error: { code: 'failure' } } : {}),
+        ...(at === 'details' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}),
+      };
+      const provider = adapter(() =>
+        Promise.resolve(
+          wireEvents([
+            responseStart,
+            toolStart,
+            {
+              type: 'response.function_call_arguments.done',
+              item_id: tool.id,
+              output_index: 1,
+              arguments: tool.arguments,
+            },
+            {
+              type: 'response.output_item.done',
+              output_index: 1,
+              item: at === 'done' ? partial : tool,
+            },
+            { type: 'response.completed', response: terminal },
+          ]),
+        ),
+      );
+      const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+      expect(
+        chunks.some((chunk) => chunk.type === 'tool_call_start' || chunk.type === 'stop'),
+      ).toBe(false);
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'protocol_invalid', retryable: false },
+      });
+      if (at !== 'done') {
+        const buffered = adapter(() => Promise.resolve(Response.json(terminal)));
+        await expect(
+          buffered.generate({ ...request, tools: definitions }, ''),
+        ).rejects.toMatchObject({ llmError: { code: 'protocol_invalid' } });
+      }
+    },
+  );
+
+  it.each([0, undefined])(
+    'rejects a changed message identity with matching text at index %s',
+    async (output_index) => {
+      const provider = adapter(() =>
+        Promise.resolve(
+          wireEvents([
+            {
+              type: 'response.output_text.delta',
+              output_index,
+              item_id: 'msg_1:123',
+              delta: 'pong',
+            },
+            {
+              type: 'response.completed',
+              response: { ...completed, output: [{ ...completed.output[0], id: 'msg_1:456' }] },
+            },
+          ]),
+        ),
+      );
+      expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'protocol_invalid' },
+      });
+    },
+  );
+
   it('refuses a changed response or function identity even when the final tool is allowed', async () => {
     const provider = adapter(() =>
       Promise.resolve(
