@@ -3329,3 +3329,13 @@ Two fresh cumulative reviews of the corrected CLI files, one before
 commit and one after, found no material regression. A separate review
 checked the evidence and qualification boundaries in the eight updated
 documents.
+
+### PR 107 follow-up
+
+The [publisher comparison](results.md#pr-107-catalog-check) caught a
+change in the validator bundle. Two independent rounds examined the
+shared parser correction at `b98355bdf` together with the local and
+hosted checks at `83d92d150`. Each included a separate assessment
+of chat permissions and URL handling. Neither round found a material
+regression. The publisher, its review pins and production trust
+settings remain unchanged.

@@ -630,6 +630,42 @@ text from each passage. The largest serialized observations measured
 8,192 and 8,191 bytes respectively. These synthetic checks measure
 local formatting only.
 
+## PR 107 catalog check
+
+The [first CI run](https://github.com/HodeTech/Relavium/actions/runs/49423761678)
+at `6432aaaa2` stopped on the Intel macOS native cleanup test at
+`stage_index.rs` line 3234. That case passed ten consecutive local
+ARM64 runs. The failed jobs were repeated on the same revision.
+The native leg passed. The retry completed the eight targets, package
+consumers and source map controls. Its workspace job failed the
+publisher comparison. The [separate Node 22 run](https://github.com/HodeTech/Relavium/actions/runs/49423928613)
+passed. These results belong to that first revision.
+
+The validator bundle included the new chat-specific domain rules
+through the common authority parser. Its manifest no longer matched
+the [approved publisher comparison](../mvp-9/qualification-2026-12-13.md#publisher-comparison).
+At `b98355bdf`, chat checks the original DNS spelling and requires
+the common parser to return that host over HTTPS without credentials.
+The parser retains responsibility for ports and credentials. All six
+exported files matched a clean build of `7d0c44f0e` byte for byte.
+The reviewed pins stayed unchanged. In an offline comparison, both
+functions agreed with their previous versions on all 19,200 input
+combinations. The sample varied the scheme, user information, host,
+port and suffix.
+
+At `83d92d150`, local and hosted CI run `pnpm check:catalog-contract`
+after the build. The local check runs before package production.
+The contract and scheduling checks failed before correction and
+passed afterward. On Node 22.13.0 and 24.23.0, the same contract
+check, 239 shared tests and 65 scheduling and local gate cases passed.
+
+On Node 22.23.1 the workspace passed 47,330 tests and full coverage
+passed 47,331, both with 96 skips. Core line and branch coverage was
+95.45% and 92.68%, LLM 95.96% and 91.32%, MCP 96.67% and 91.62%.
+The local CI command passed the publisher check and reached the
+single-target package limitation. The 1,220 acceptance-tool tests,
+21 reviewer tests, compiled bootstrap and CLI smoke passed separately.
+
 ## Review handoff
 
 ```text
