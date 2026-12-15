@@ -61,6 +61,8 @@ export interface ModelOperationFacts {
     readonly protocol: ProviderProtocol | undefined;
     readonly activation: 'existing' | 'comparing' | 'activated' | 'suspended';
     readonly qualified: boolean;
+    /** Host can bound a foreground request without claiming an upstream output maximum. */
+    readonly boundedChatOutput?: true;
     readonly effortTiers: readonly ReasoningEffort[];
     readonly tools: boolean | undefined;
     readonly vision: boolean | undefined;
@@ -337,9 +339,10 @@ export function evaluateModelOperation(facts: ModelOperationFacts) {
   if (
     !native &&
     facts.requiresStreaming &&
+    (facts.consumer !== 'chat' || !installed.boundedChatOutput) &&
     (model.limits?.context_tokens === undefined ||
-      model.limits.max_output_tokens === undefined ||
       local?.limits?.context_tokens === undefined ||
+      model.limits.max_output_tokens === undefined ||
       local.limits.max_output_tokens === undefined)
   )
     reasons.push('limits_required');

@@ -112,7 +112,9 @@ function reasoningSetting(
   if (binding.support.reasoning && value !== undefined) {
     switch (binding.profile.compat.reasoning_control) {
       case 'evren-thinking':
-        return value === 'disabled' ? { thinking: false } : { reasoning_effort: value };
+        return value === 'enabled' || value === 'disabled'
+          ? { thinking: value === 'enabled' }
+          : { reasoning_effort: value };
       case 'openai-effort':
         return { reasoning_effort: value };
       case 'deepseek-thinking':
@@ -132,7 +134,7 @@ function reasoningSetting(
 function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stream: boolean) {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
   const compat = binding.profile.compat;
-  const requestedCap = plan.mappedValue ?? binding.outputLimit;
+  const requestedCap = plan.mappedValue ?? binding.outputLimit ?? binding.defaultChatOutput;
   if (
     req.model !== binding.model ||
     requestedCap === undefined ||
@@ -363,8 +365,9 @@ class ChatFold {
         // Respect an explicit parallel_tool_calls=false. An omitted control
         // makes no such promise. Each call still goes through the engine.
         (this.#calls.size > 1 &&
-          this.#binding.profile.compat.parallel_tools === 'boolean' &&
-          !this.#binding.support.parallelToolCalls))
+          (this.#binding.singleToolCallOnly === true ||
+            (this.#binding.profile.compat.parallel_tools === 'boolean' &&
+              !this.#binding.support.parallelToolCalls))))
     )
       this.#invalid('The provider returned an unsupported tool result.');
     if (this.stop === 'stop' && this.#calls.size !== 0)

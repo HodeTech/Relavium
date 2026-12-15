@@ -389,7 +389,7 @@ function requestBody(
       'bad_request',
       'Use an explicit output limit and the qualified Responses controls.',
     );
-  const requestedCap = plan.mappedValue ?? binding.outputLimit;
+  const requestedCap = plan.mappedValue ?? binding.outputLimit ?? binding.defaultChatOutput;
   const compat = binding.profile.compat;
   if (
     req.model !== binding.model ||

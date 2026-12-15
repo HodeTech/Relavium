@@ -28,6 +28,7 @@ function adapter(
   fetch: ProviderFetch,
   named: boolean | 'deepseek' | 'evren' | 'buffered' = false,
   authenticated = false,
+  singleToolCallOnly = false,
 ) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
@@ -66,6 +67,7 @@ function adapter(
     ...(named === 'evren'
       ? { effortValues: { off: 'disabled', medium: 'medium', high: 'high' } }
       : {}),
+    ...(singleToolCallOnly ? { singleToolCallOnly: true as const } : {}),
     ...(authenticated ? {} : { credentialMode: 'none' as const }),
     fetch,
     support: {
@@ -510,6 +512,21 @@ describe('portable Chat Completions wire', () => {
     ]);
     expect(chunks.at(-1)).toMatchObject({ type: 'stop' });
     expect(send).toHaveBeenCalledOnce();
+  });
+  it('rejects an explicit account denial even with no parallelism wire control', async () => {
+    const send = vi.fn<ProviderFetch>(() =>
+      Promise.resolve(
+        events([
+          event({ tool_calls: [call(0, 'one'), more(0, '{}'), call(1, 'two'), more(1, '{}')] }),
+          event({}, 'tool_calls'),
+        ]),
+      ),
+    );
+    const chunks = await collect(
+      adapter(send, 'evren', false, true).stream(echoRequest, 'fixture'),
+    );
+    expect(chunks.at(-1)).toMatchObject({ type: 'error' });
+    expect(chunks.some((chunk) => chunk.type === 'tool_call_start')).toBe(false);
   });
   it.each([
     [call(0, 'abc'), call(1, 'abc')],

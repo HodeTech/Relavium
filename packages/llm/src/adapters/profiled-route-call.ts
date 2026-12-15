@@ -16,6 +16,8 @@ import { containsResolvedCredential } from '../scrub-secrets.js';
 import { readRetryAfter } from './shared.js';
 
 export interface ProfiledRouteBinding {
+  readonly singleToolCallOnly?: true;
+  readonly defaultChatOutput?: number;
   readonly id: ProviderId;
   readonly model: string;
   readonly baseUrl: string;
