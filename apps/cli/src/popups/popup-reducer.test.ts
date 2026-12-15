@@ -53,6 +53,19 @@ function stateOf(fold: ReturnType<typeof press>): PopupFrame {
   return fold.frame;
 }
 
+it('preserves a search typed while a saved row is being loaded', () => {
+  const frame = openFrame(spec([step({ filter: true })]), 1);
+  const loading = withContent(frame, 0, { kind: 'loading', what: 'Servers' });
+  const edited = stateOf(press(loading, 'other'));
+  const ready = withContent(edited, 0, {
+    kind: 'list',
+    rows: [row('other'), row('new')],
+    initialRow: 'new',
+    revealInitialRow: true,
+  });
+  expect(currentStep(ready).state.filter).toBe('other');
+});
+
 it('prefills a full text alias while retaining the numeric entry bound', () => {
   const alias = 'reviewed-model-'.repeat(8);
   const text = openFrame(spec([step({ textEntry: true })]), 1);

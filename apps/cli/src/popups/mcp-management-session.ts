@@ -312,13 +312,15 @@ export function openMcpManagement(
                 detail: [
                   item.source,
                   item.transport,
-                  item.attachmentScope && scopeLabel(item.attachmentScope),
-                  item.transport === 'stdio' ? undefined : summary(item),
                   item.state === 'disabled' ? 'disabled' : undefined,
+                  item.attachment === 'detached' ? undefined : item.attachment.replaceAll('_', ' '),
+                  item.attachmentScope === 'operator'
+                    ? 'operator default'
+                    : item.attachmentScope && 'this project',
+                  item.transport === 'stdio' ? undefined : summary(item),
                   item.lastCheck === 'never' ? undefined : 'discovery ' + item.lastCheck,
                   item.credential === 'none' ? undefined : item.credential.replaceAll('_', ' '),
                   item.cleanupPending === true ? 'keychain cleanup pending' : undefined,
-                  item.attachment === 'detached' ? undefined : item.attachment.replaceAll('_', ' '),
                 ]
                   .filter((part) => part !== undefined)
                   .join(' · '),

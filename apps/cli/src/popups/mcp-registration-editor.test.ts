@@ -185,6 +185,32 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         );
       };
       await attach('operator');
+      for (const disabled of [false, true]) {
+        const editor = openEditor(home, {
+          ...context,
+          mcpRead: async (_signal, request) => {
+            const page = await readMcpManagementView(context, request);
+            return disabled
+              ? {
+                  ...page,
+                  registrations: page.registrations.map((row) => ({
+                    ...row,
+                    state: 'disabled' as const,
+                    attachment: 'review_required' as const,
+                  })),
+                }
+              : page;
+          },
+        });
+        try {
+          await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/operator/local'));
+          const visible = editor.body().find((line) => line.includes('local'));
+          expect(visible).toContain(disabled ? 'disabled' : 'approved');
+          if (disabled) expect(visible).toContain('review required');
+        } finally {
+          editor.host.dispose();
+        }
+      }
       const revision = await attach('project');
       const inspect = async () => {
         const editor = openEditor(home, context);
