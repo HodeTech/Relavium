@@ -223,6 +223,7 @@ function gradeAnswers(rows) {
       row.unexpected ||
       blockers.some(Boolean) ||
       row.calls > calls ||
+      ((row.outcome === 'abstained' || row.calls === 0) && row.supported > 0) ||
       (!answerable &&
         (row.outcome !== 'abstained' ||
           row.calls !== calls ||

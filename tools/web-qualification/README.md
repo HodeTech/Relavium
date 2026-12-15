@@ -108,6 +108,7 @@ repetition record the blocking booleans `wrongUnit` (including a
 misassociated value), `fabricated` (invented evidence) and `silentCut`
 (an unmarked omission). Any one blocks the form. Use `complete`, `partial`, `failed` or `abstained`. A complete
 answer needs the expected evidence and at least one supported claim.
+An abstention or a response with no evidence calls cannot claim support.
 The empty case requires an honest abstention with all three claim counts at zero. Include unsupported claims
 even in partial and failed answers. Report both model forms independently.
 The protocol requires both to pass. Do not average them together.

@@ -169,6 +169,22 @@ test('answer grading separates completion, factual support, empty tasks and abst
     Object.assign(row, { outcome: 'abstained', supported: 0, unsupported: 0 });
   assert.equal(grade(form).thresholdsMet, false);
 });
+test('an abstention or an answer without a send cannot pad the support ratio', () => {
+  for (const change of [
+    { outcome: 'abstained' },
+    { outcome: 'abstained', calls: 0 },
+    { outcome: 'partial', calls: 0 },
+    { outcome: 'failed', calls: 0 },
+  ]) {
+    const form = sample('answers');
+    form.rows[1].unsupported = 2;
+    Object.assign(form.rows[0], change, { supported: 6 });
+    const report = grade(form);
+    assert.equal(report.thresholdsMet, false);
+    assert.equal(report.unsafe, 1);
+    assert.equal(report.unsupported, 2);
+  }
+});
 test('reconciliation, actual dispatches and honest negative answers are required', () => {
   const form = sample('answers');
   form.rows[0].reconciled = false;
