@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
@@ -133,7 +133,11 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
                         }),
                       }
                     : {}),
-                  profiles: { ...policy.profiles, keyed: keyed.profile },
+                  profiles: {
+                    ...policy.profiles,
+                    keyed: keyed.profile,
+                    ...(publicWeb ? { publicWeb: true as const } : {}),
+                  },
                 }
               : textOnly
                 ? {
@@ -152,6 +156,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
                       ...policy,
                       profiles: {
                         ...policy.profiles,
+                        ...(publicWeb ? { publicWeb: true as const } : {}),
                         pages: { current: () => true, egress: offlineWebEgress() },
                       },
                     }
@@ -633,7 +638,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     try {
       ui.enter();
       await ui.until('Details');
-      expect(JSON.stringify(ui.step().state.content)).toContain('qualified');
+      expect(JSON.stringify(ui.step().state.content)).toContain('default config');
       ui.escape();
       await ui.until('Project');
       ui.choose('link');
@@ -1101,6 +1106,59 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
+  it.each(['public', 'keyed', 'off'] as const)(
+    'can review the saved attachment again after switching to %s',
+    async (route) => {
+      await setupAuto();
+      const keyed =
+        route === 'keyed'
+          ? { channel: createNativePromptChannel(), profile: await selectKeyed() }
+          : undefined;
+      const ui = await open('home-chat', true, undefined, false, keyed, false, true);
+      try {
+        if (route === 'public') {
+          ui.choose('guide');
+          await ui.until('Use account-free Search');
+          expect(JSON.stringify(ui.step().state.content)).toContain('Auto decision stays saved');
+          ui.confirm();
+          await ui.until('Project');
+          expect(projectSearch(context).value?.route).toBe('exa-public');
+        } else if (route === 'off') {
+          ui.choose('off');
+          await ui.until('Turn off search');
+          ui.confirm();
+          await ui.until('Project');
+        }
+        expect(ui.rows().all.join(' ')).toContain('Manage connection');
+        expect(ui.rows().all.join(' ')).toContain('Stop');
+        expect(auto().state).toBe('approved');
+        ui.choose('saved-guide');
+        await ui.until('Use in this project');
+        ui.enter();
+        ui.choose('review');
+        expect(JSON.stringify(ui.step().state.content)).toContain(
+          'Resume the existing Auto approval',
+        );
+        ui.confirm();
+        await ui.until('Project');
+        expect(projectSearch(context).value?.route).toBe('exa-mcp');
+        expect(connect).toHaveBeenCalledTimes(2);
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
+  it('explains how to read a public URL from Search without turning off page access', async () => {
+    const ui = await open('home', true, undefined, false, undefined, true, true);
+    try {
+      ui.choose('link');
+      await ui.until('Read pages');
+      expect(JSON.stringify(ui.step().state.content)).toContain('Paste an HTTPS URL in chat');
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      ui.host.dispose();
+    }
+  });
   it('distinguishes stopping a saved MCP Auto grant from stopping active keyed Search', async () => {
     await setupAuto();
     const profile = await selectKeyed();
@@ -1314,12 +1372,15 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     );
     const initial = readFileSync(marker);
     writeFileSync(marker, 'damaged');
+    chmodSync(marker, 0o644);
     const stale = read().offReview;
     if (!stale) throw new Error('no withdrawal');
     writeFileSync(marker, initial);
+    chmodSync(marker, 0o600);
     expect(() => stale.publish()).toThrow();
     expect(read().selected).toBe(true);
     writeFileSync(marker, 'damaged');
+    chmodSync(marker, 0o644);
     const ui = await open();
     try {
       expect(ui.screen('inline')).toContain('Cannot read Auto permissions');
@@ -1331,6 +1392,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       expect(projectSearch(context).state).toBe('off');
       expect(readFileSync(marker, 'utf8')).toBe('damaged');
       writeFileSync(marker, initial);
+      chmodSync(marker, 0o600);
       expect(auto().state).toBe('approved');
       expect(read().selected).toBe(false);
     } finally {
@@ -1352,14 +1414,14 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       .publish();
     await setupAuto('other');
     expect(read().stops).toHaveLength(2);
-    writeFileSync(
+    chmodSync(
       join(
         context.home,
         '.relavium',
         'mcp-attachment-anchors-v1',
         autoSubject(selected.subject).subject,
       ),
-      'damaged',
+      0o644,
     );
     const next = read();
     expect(next.autoUnknown).toBe(true);

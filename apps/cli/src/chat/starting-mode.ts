@@ -229,13 +229,18 @@ export type RefreshMode = ChatMode | 'configured-auto';
 export function refreshToolMode(start: ChatModeSelection, mode?: RefreshMode): ChatModeSelection {
   if (mode === undefined || (start.mode === mode && mode !== 'auto')) return start;
   const { authority } = start;
-  if (mode === 'configured-auto' && start.mode === 'auto') return start;
+  if (mode === 'configured-auto' && (start.mode === 'auto' || start.acceptanceNotice)) return start;
   const next =
     mode === 'configured-auto' || (mode === 'auto' && !authority.acceptance.reread())
       ? 'ask'
       : mode;
   return Object.freeze({
     ...authority.explicit(next),
+    ...(next === 'ask' && (mode === 'configured-auto' || mode === 'auto')
+      ? {
+          acceptanceNotice: 'Auto is no longer available after refreshing tools. Using ask · /mode',
+        }
+      : {}),
     ...(start.http ? { http: start.http } : {}),
     ...(start.ignoredAddition ? { ignoredAddition: true } : {}),
   });

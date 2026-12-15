@@ -2693,9 +2693,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         old.store.getSnapshot().state.status === 'running' ||
         isQueueReleasing(old.store.getSnapshot().queue))
     ) {
-      (deps.announce ?? old.settings?.announce)?.(
-        'Draft kept. Refresh tools when idle with an empty prompt.',
-      );
+      const message =
+        (state.input.text || state.attachments.length ? 'Draft kept. ' : '') +
+        'Refresh tools when idle with an empty prompt.';
+      const announce = deps.announce ?? old.settings?.announce;
+      if (announce) announce(message);
+      else old.store.notice(message);
       return;
     }
     const reseat = deps.reseatChat;
@@ -3534,9 +3537,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       try {
         outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, requested));
       } catch (error) {
-        if (old === undefined || !(error instanceof ConfigError)) throw error;
-        if (isCurrentChat(old))
-          (deps.announce ?? old.settings?.announce)?.(
+        if (!(error instanceof ConfigError)) throw error;
+        if (old ? isCurrentChat(old) : !exiting && state.session === undefined)
+          (deps.announce ?? old?.settings?.announce)?.(
             error.filePath === ''
               ? 'Resume failed. Check /permissions → Web access.'
               : 'Resume failed. Check project and workspace settings.',

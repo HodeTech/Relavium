@@ -129,7 +129,7 @@ afterEach(() => {
 const configPath = (): string => join(home, '.relavium', 'config.toml');
 
 /** The operator has accepted `auto`'s risks (ADR-0174 §3); written BEFORE the chat starts, which reads it once and then re-reads it before a turn. */
-const ACCEPTED = '[preferences]\nauto_risks_accepted = 6\n';
+const ACCEPTED = `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`;
 const acceptRisks = (): void => {
   writeFileSync(configPath(), ACCEPTED);
 };

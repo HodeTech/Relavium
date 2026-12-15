@@ -1488,6 +1488,20 @@ describe('typing and a held key never grant the session-wide answer (H1)', () =>
       },
     );
 
+    it('does not re-arm confirmation on a third slow Ctrl+G before release', () => {
+      const r = rig();
+      r.open('card');
+      r.show();
+      for (const time of [1000, 1800, 2600]) {
+        at(time);
+        r.chord('g');
+        r.show();
+      }
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(false);
+      at(3600);
+      r.key('', ENTER);
+      expect(r.pending()).toBe(true);
+    });
     it('and a person who held it then presses Enter 1 s after the last repeat still grants nothing', () => {
       const r = rig();
       r.open('card');

@@ -4,6 +4,7 @@
  * starting-mode runtime and a real global config the test rewrites between two openings: the `/settings` row and its `[d]`, and the `/mode`
  * popup's `Enter` on `auto` (it applies at once when the file says accepted, and opens the text when it does not).
  */
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +21,7 @@ import { currentStep } from './popup-reducer.js';
 import { depth, END, openMember, spec } from './risks-rig.test-support.js';
 import { DOWN, ENTER, fakeModeMember, settingsRig } from './settings.test-support.js';
 
-const ACCEPTED = '[preferences]\nauto_risks_accepted = 6\ntheme = "kept"\n';
+const ACCEPTED = `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ntheme = "kept"\n`;
 const NOT_ACCEPTED = '[preferences]\ntheme = "kept"\n';
 
 const roots: string[] = [];

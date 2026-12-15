@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createClient, createSessionStore, runMigrations } from '@relavium/db';
-import type { ChatMode } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 import { render, type Instance, type Key } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -55,8 +55,7 @@ const NONE: Key = {
   numLock: false,
 };
 
-const CONFIG =
-  '[preferences]\nauto_risks_accepted=6\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n';
+const CONFIG = `[preferences]\nauto_risks_accepted=${String(AUTO_RISKS_VERSION)}\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n`;
 
 async function fixture() {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-home-mode-popup-')));

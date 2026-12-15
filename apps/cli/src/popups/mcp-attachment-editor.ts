@@ -6,6 +6,7 @@ import {
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 import { McpError } from '@relavium/mcp';
 
+import { McpConnectionFailedError } from '../engine/mcp-servers.js';
 import { ConfigError } from '../config/errors.js';
 import { CliError } from '../process/cli-error.js';
 import type { McpAttachmentScope } from '../mcp/attachment-target.js';
@@ -44,6 +45,7 @@ export function openMcpAttachmentEditor(
   let available: readonly string[] = [];
   const chosen = new Set<string>();
   let work: AbortController | undefined;
+  let selectedScope: McpAttachmentScope | undefined;
   let observed = false;
   const showTools = (context: PopupContext, selected?: string) => {
     context.setContent(
@@ -73,14 +75,19 @@ export function openMcpAttachmentEditor(
     work = new AbortController();
     return AbortSignal.any([work.signal, context.signal]);
   };
-  const refuse = (context: PopupContext, step: number, signal: AbortSignal) => {
+  const refuse = (context: PopupContext, step: number, signal: AbortSignal, error?: unknown) => {
+    const message =
+      error instanceof McpAuthorityDatabaseError && error.reason === 'conflict'
+        ? 'The registration or approval changed. Go back to review it again.'
+        : error instanceof McpAuthorityDatabaseError || isOwnedStorageFailure(error)
+          ? 'Repair the local MCP authority store before trying again.'
+          : error instanceof McpConnectionFailedError && error.timedOut
+            ? 'The connection timed out. Test the server and check its timeout.'
+            : error instanceof McpError || error instanceof McpConnectionFailedError
+              ? 'The MCP connection failed. Test the server before trying again.'
+              : 'Check the registration, connection and scope before trying again.';
     if (!signal.aborted && context.stepIndex() === step)
-      context.setContent(
-        step,
-        report(['The MCP connection or approval changed. Go back and review it again.']),
-        [],
-        false,
-      );
+      context.setContent(step, report([message]), [], false);
   };
   const reviewWork = (
     context: PopupContext,
@@ -110,16 +117,37 @@ export function openMcpAttachmentEditor(
           const known =
             (signal.aborted && Object.is(error, signal.reason)) ||
             error instanceof McpAuthorityDatabaseError ||
+            error instanceof McpConnectionFailedError ||
             error instanceof McpError ||
             error instanceof ConfigError ||
             isOwnedStorageFailure(error) ||
             (error instanceof CliError && error.code === 'invalid_invocation');
           if (!known) throw error;
-          refuse(context, step, signal);
+          refuse(context, step, signal, error);
         }
       },
       () => refuse(context, step, signal),
     );
+  };
+  const prepareReview = (context: PopupContext, scope: McpAttachmentScope) => {
+    selectedScope = scope;
+    prepared = undefined;
+    chosen.clear();
+    available = [];
+    context.setContent(
+      DISCOVERY_REVIEW,
+      { kind: 'loading', what: 'Preparing connection review' },
+      [],
+      false,
+    );
+    context.goToStep(DISCOVERY_REVIEW);
+    const signal = begin(context);
+    reviewWork(context, DISCOVERY_REVIEW, signal, async () => {
+      const next = await prepare(selection, scope, signal);
+      if (signal.aborted || context.stepIndex() !== DISCOVERY_REVIEW) return;
+      prepared = next;
+      context.setContent(DISCOVERY_REVIEW, report(next.lines), [], 'review');
+    });
   };
   parent.openChild(
     {
@@ -133,7 +161,9 @@ export function openMcpAttachmentEditor(
             kind: 'list',
             rows: [
               { id: 'project', label: 'This project' },
-              ...(selection.source === 'operator' ? [{ id: 'operator', label: 'Operator' }] : []),
+              ...(selection.source === 'operator'
+                ? [{ id: 'operator', label: 'All projects without a project decision' }]
+                : []),
             ],
           },
           enter: 'choose',
@@ -167,21 +197,7 @@ export function openMcpAttachmentEditor(
           const scope: McpAttachmentScope | undefined =
             row?.id === 'project' || row?.id === 'operator' ? row.id : undefined;
           if (scope === undefined) return;
-          context.setContent(
-            DISCOVERY_REVIEW,
-            { kind: 'loading', what: 'Preparing connection review' },
-            [],
-            false,
-          );
-          context.goToStep(DISCOVERY_REVIEW);
-          const signal = begin(context);
-          prepared = undefined;
-          reviewWork(context, DISCOVERY_REVIEW, signal, async () => {
-            const next = await prepare(selection, scope, signal);
-            if (signal.aborted || context.stepIndex() !== DISCOVERY_REVIEW) return;
-            prepared = next;
-            context.setContent(DISCOVERY_REVIEW, report(next.lines), [], 'review');
-          });
+          prepareReview(context, scope);
           return;
         }
         if (step === TOOLS && row?.id === NEXT && !chosen.size) {
@@ -260,7 +276,7 @@ export function openMcpAttachmentEditor(
           const committed = () => {
             if (reported) return;
             reported = true;
-            const message = 'MCP tools attached for eligible chat sessions.';
+            const message = 'MCP tools attached. Use Refresh tools in open chats.';
             if (context.signal.aborted) parent.notify(message);
             else context.close(message);
           };
@@ -277,15 +293,14 @@ export function openMcpAttachmentEditor(
       },
       stepChanged(context, from, to) {
         work?.abort();
-        if (to === DISCOVERY_REVIEW && prepared) {
-          chosen.clear();
-          available = [];
-          context.setContent(DISCOVERY_REVIEW, report(prepared.lines), [], 'review');
+        if (from === TOOLS && to === DISCOVERY_REVIEW && selectedScope) {
+          prepareReview(context, selectedScope);
+          return;
         }
-        if (from === PUBLISH && to === ATTACH_REVIEW) {
-          context.goToStep(TOOLS);
-          showTools(context);
-        }
+        // A failed publication can leave every captured revision stale.
+        // Refresh local facts only. Discovery still needs its own confirmation.
+        if (from === PUBLISH && to === ATTACH_REVIEW && selectedScope)
+          prepareReview(context, selectedScope);
       },
     },
   );

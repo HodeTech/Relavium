@@ -3,7 +3,7 @@
  * development build retains a PerformanceMeasure per render task for the
  * lifetime of a CLI process. Load only the renderer here, after native
  * admission and before any command, child or plugin can run. Keep an
- * explicit development/test profile and restore the caller's environment
+ * explicit profile (even an empty NODE_ENV belongs to the caller) and restore the caller's environment
  * before continuing, including on import failure.
  */
 export function terminalRendererPreparation(

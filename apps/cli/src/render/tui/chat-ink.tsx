@@ -2537,7 +2537,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
               editorRef.current.text !== '' ||
               attachmentsRef.current.length
             ) {
-              notifications?.notify('Draft kept. Refresh tools when idle with an empty prompt.');
+              notifications?.notify(
+                (editorRef.current.text || attachmentsRef.current.length ? 'Draft kept. ' : '') +
+                  'Refresh tools when idle with an empty prompt.',
+              );
               return;
             }
           }

@@ -128,9 +128,23 @@ function routes(
   return {
     kind: 'list',
     lead: status,
-    initialRow: state.route === 'exa-api' ? 'key' : 'guide',
+    initialRow:
+      state.route === 'exa-api'
+        ? 'key'
+        : state.publicSearch && state.route === 'exa-mcp'
+          ? 'saved-guide'
+          : 'guide',
     rows: [
       { id: 'guide', label: 'Without an account', detail: 'Exa MCP', tag: guided },
+      ...(state.publicSearch && (state.saved || state.route === 'exa-mcp')
+        ? [
+            {
+              id: 'saved-guide',
+              label: 'Saved Exa MCP connection',
+              tag: state.selected ? 'Selected' : state.reuse ? 'Saved · inactive' : 'Needs review',
+            },
+          ]
+        : []),
       {
         id: 'key',
         label: 'With my search key',
@@ -413,7 +427,7 @@ export function openSearchSession(
     if (id === 'key')
       return info(
         ctx,
-        'Unavailable · Keyed search has not been qualified in this build.',
+        'Keyed Search needs an interactive terminal with the default config. Check local permissions and OS keychain access.',
         'Exa API uses account credits. No key is read here.',
       );
     if (id === 'guide' && current.publicSearch) {
@@ -428,7 +442,25 @@ export function openSearchSession(
       return review(
         ctx,
         PUBLIC,
-        [...lines, 'Replaces · ' + current.previous],
+        [
+          ...lines,
+          'Replaces · ' + current.previous,
+          ...(current.route === 'exa-mcp'
+            ? [
+                'The saved MCP connection stays inactive for Search.',
+                ...(current.publicSearch.previousAuto && current.publicSearch.previousAuto !== 'off'
+                  ? [
+                      current.publicSearch.previousAuto === 'approved'
+                        ? 'Its separate Auto decision stays saved and inactive.'
+                        : 'Auto needs review. Any saved permission stays inactive for Search.',
+                      current.stops?.length
+                        ? 'Use Stop MCP Search in Auto to withdraw it.'
+                        : 'Check saved MCP permissions separately.',
+                    ]
+                  : []),
+              ]
+            : []),
+        ],
         'Use account-free Search for this project?',
         async (signal) => {
           enable();
@@ -687,7 +719,8 @@ export function openSearchSession(
               const edit = current.auto();
               review(ctx, ALLOW, edit.lines, 'Allow project Search in Auto?', async (signal) => {
                 edit.publish();
-                committed = 'Auto saved. Global acceptance also required.';
+                committed =
+                  'Auto saved. Use Refresh tools in open chats. Auto needs current risk acceptance.';
                 ctx.notifyHost(committed);
                 const next = await reload(signal);
                 if (!signal.aborted) show(ctx, next);

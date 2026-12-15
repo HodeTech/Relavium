@@ -318,7 +318,13 @@ function knownGlobalField(path: ZodIssue['path']): boolean {
 }
 
 // Never retain the original path or cause.
-function chatConfigFailure(error: ConfigError, canonical: boolean): ConfigError {
+function chatConfigFailure(
+  error: ConfigError,
+  canonical: boolean,
+  suspended: boolean,
+): ConfigError {
+  const file = canonical ? join(globalConfigDir('~'), 'config.toml') : 'selected global config';
+  const suffix = suspended ? ' Chat HTTP access is suspended.' : '';
   let reason: string | undefined;
   if (error instanceof ConfigFileCondition) {
     reason = `file ${error.reason}`;
@@ -332,20 +338,14 @@ function chatConfigFailure(error: ConfigError, canonical: boolean): ConfigError 
     // RUNCORE-3 identifies the standard file by a fixed label, even if the
     // operator selected it explicitly. Never substitute an authored path.
     if (position && canonical)
-      return new ConfigError(
-        '',
-        `${join(globalConfigDir('~'), 'config.toml')}: is not valid TOML${position}. Chat HTTP access is suspended.`,
-        { pathFree: true },
-      );
+      return new ConfigError('', `${file}: is not valid TOML${position}.${suffix}`, {
+        pathFree: true,
+      });
     if (position) reason = `invalid TOML${position}`;
   }
   return reason === undefined
     ? unreadableChatPolicy()
-    : new ConfigError(
-        '',
-        `Invalid selected global config — ${reason}. Chat HTTP access is suspended.`,
-        { pathFree: true },
-      );
+    : new ConfigError('', `Invalid ${file} — ${reason}.${suffix}`, { pathFree: true });
 }
 
 /** A retry after waiting for another operator must use the current
@@ -391,7 +391,8 @@ function readChatGlobal(
   } catch (error) {
     if (observer !== 'initial') observer.suspend();
     if (error instanceof OperatorConfigError) throw error;
-    if (error instanceof ConfigError) throw chatConfigFailure(error, canonical);
+    if (error instanceof ConfigError)
+      throw chatConfigFailure(error, canonical, observer !== 'initial');
     if (errnoCode(error) !== undefined) throw unreadableChatPolicy();
     throw error;
   }

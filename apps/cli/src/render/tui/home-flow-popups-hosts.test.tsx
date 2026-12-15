@@ -428,7 +428,13 @@ describe.each(VARIANTS)('/export in a chat, $renderer at 80×24', (variant) => {
         await m.settle();
         const transcriptBefore = JSON.stringify(m.store.getSnapshot().state.transcript);
         await m.typeLine('/export');
-        await m.until(() => m.text().includes('fix-the-test.relavium.yaml'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('A new file in the project.');
+            expect(m.text()).toContain('fix-the-test.relavium.yaml');
+          },
+          { timeout: 5000 },
+        );
         const card = m.text();
         expect(card).toContain('/export');
         expect(card).toContain('A new file in the project.');
@@ -482,7 +488,13 @@ describe.each(VARIANTS)('/activity in the standalone chat, $renderer at 80×24',
       try {
         await m.settle();
         m.key(KEYS.down);
-        await m.until(() => m.text().includes('Workflows 1'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('inline-review');
+            expect(m.text()).toContain('Workflows 1');
+          },
+          { timeout: 5000 },
+        );
         expect(m.text()).toContain('inline-review');
         expect(m.text()).toContain('Agents 0');
       } finally {
@@ -522,7 +534,13 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
       try {
         await m.settle();
         m.key(KEYS.down);
-        await m.until(() => m.text().includes('Workflows 1'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('inline-review');
+            expect(m.text()).toContain('Workflows 1');
+          },
+          { timeout: 5000 },
+        );
         expect(m.text()).toContain('inline-review');
         expect(m.text()).toContain('Agents 0');
         expect(m.text()).not.toContain('No background work');
@@ -556,7 +574,12 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         await m.settle();
         const before = JSON.stringify(m.store.getSnapshot().state.transcript);
         await m.typeLine('/activity');
-        await m.until(() => m.text().includes('Saved workflow · running'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('Saved workflow · running');
+          },
+          { timeout: 5000 },
+        );
         expect(m.text()).toContain('Stop saved workflow');
         expect(m.text()).toContain('sample-workflow');
         expect(m.submitted).toEqual([]);
@@ -568,7 +591,12 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         expect(JSON.stringify(m.store.getSnapshot().state.transcript)).toBe(before);
 
         await m.typeLine('/activity');
-        await m.until(() => m.text().includes('Saved workflow · running'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('Saved workflow · running');
+          },
+          { timeout: 5000 },
+        );
         await pause(PAST_THE_LOCKOUT_MS);
         m.key(KEYS.enter);
         await m.until(() => watch.mock.calls.length === 1, 2000);

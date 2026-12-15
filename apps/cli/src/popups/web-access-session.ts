@@ -58,8 +58,19 @@ function repair(error: unknown): string {
     return 'Config would exceed 256 KiB. Shorten it first.';
   if (error instanceof RepositoryConfigTargetError)
     return 'Use a global file outside project settings.';
-  if (error instanceof CliError && error.code === 'invalid_invocation')
-    return 'Already allowed or at the 128-domain limit.';
+  if (error instanceof CliError && error.code === 'invalid_invocation') {
+    // Do not forward arbitrary config errors into terminal notices.
+    switch (error.message) {
+      case 'Choose between 1 and 128 domains.':
+      case 'Choose distinct exact DNS names.':
+      case 'Already allowed. Review the saved domains.':
+        return error.message;
+      case 'The global limit is 128 domains. Remove one before adding another.':
+        return '128 domains saved. Remove one before adding more.';
+      default:
+        return 'Check the global domain list and retry.';
+    }
+  }
   return 'Check global settings and refresh before retrying.';
 }
 
@@ -328,9 +339,8 @@ export function openWebAccess(
                 'Manual edits take effect on observation. Removal and restoration between reads cannot be detected.',
                 'Adding it again requires a new launch.',
               ]),
-          showPages
-            ? 'Built-in page access uses separate project settings.'
-            : 'A domain alone cannot grant an authored HTTP tool.',
+          ...(showPages ? ['Built-in page access uses separate project settings.'] : []),
+          'A domain alone cannot grant an authored HTTP tool.',
           ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
         ]),
         [],
@@ -459,7 +469,9 @@ export function openWebAccess(
         pending = undefined;
         try {
           const outcome = edit.publish();
-          list(context, action === 'add' ? domain : undefined);
+          const returnToPages = cancelEntry;
+          if (list(context, action === 'add' ? domain : undefined) && showPages)
+            returnToPages?.(context);
           if (outcome === 'unconfirmed') {
             // Another list read cannot confirm durability. This warning must
             // outlive both the edited row and the popup that published it.

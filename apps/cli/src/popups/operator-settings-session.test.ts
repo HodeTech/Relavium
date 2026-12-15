@@ -16,7 +16,7 @@ import {
   createSessionStore,
   runMigrations,
 } from '@relavium/db';
-import { GlobalConfigSchema } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, GlobalConfigSchema } from '@relavium/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -587,7 +587,7 @@ describe('operator Settings', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       globalConfigPath(home),
-      '[preferences]\nauto_risks_accepted = 6\ndefault_mode = "auto"\n',
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "auto"\n`,
     );
     const test = rig('limits');
     const select = (label: string) => {

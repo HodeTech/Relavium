@@ -100,6 +100,10 @@ describe('a resume answered after the Home began to close does nothing', () => {
       'Resume failed. Check project and workspace settings.',
     ],
   ] as const)('reports a rejected refresh after its resume frame (%#)', async (error, expected) => {
+    const landing = rig({ pick: Promise.resolve('another') });
+    landing.resumeChat.mockRejectedValueOnce(error);
+    await landing.typeResume();
+    expect(landing.announced).toEqual([expected]);
     const open = chatSession(
       'prior',
       vi.fn(() => Promise.resolve()),

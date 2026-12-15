@@ -9,6 +9,7 @@ export interface ToolDisplay {
   readonly document?: ReviewDocument;
   readonly summary?: string;
   /** Stay honest about evicted evidence without retaining any source data. */
+  readonly networkNotSent?: true;
   readonly hadSources?: true;
   /** The reviewer approved this command in place of a card (ADR-0158 section 10): the row says so. */
   readonly reviewed?: true;

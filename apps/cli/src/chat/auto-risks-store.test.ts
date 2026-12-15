@@ -3,6 +3,7 @@
  * §3): the live value moves only after the write is published, a file that changed under the writer is refused with its own words, a `--config`
  * file is written where it is, a repository layer is never a target, and the `/mode` popup's member shows the file's truth.
  */
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import {
   chmodSync,
   existsSync,
@@ -39,7 +40,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const KEY = 'auto_risks_accepted = 6';
+const KEY = `auto_risks_accepted = ${String(AUTO_RISKS_VERSION)}`;
 
 /** A real home and workspace whose global config holds `config`. */
 function layout(config: string) {

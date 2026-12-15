@@ -364,6 +364,53 @@ describe('Web access in /permissions', () => {
         }
       },
     );
+    it.each(['domain', 'link'] as const)(
+      'returns to page controls after confirming a %s addition',
+      async (kind) => {
+        const ui = await controlled('home-chat');
+        try {
+          ui.choose(kind);
+          ui.paste(kind === 'domain' ? 'fresh.example' : 'https://fresh.example/test');
+          ui.enter();
+          expect(JSON.stringify(ui.content())).toContain('A domain alone cannot grant');
+          ui.confirm();
+          expect(ui.step()).toBe(4);
+          expect(ui.rowsWithStatus()).toContain('fresh.example:443 Off · Next launch only');
+          expect(saved()).toContain('fresh.example');
+        } finally {
+          ui.host.dispose();
+        }
+      },
+    );
+    it('never reviews other sites from an unselected result and explains expired selections', async () => {
+      const ui = await controlled('home-chat');
+      try {
+        ui.sources.search(
+          'sample',
+          'Results',
+          ['first', 'second'].map((s) => ({
+            id: ui.sources.identifier(),
+            title: 'Guide',
+            url: 'https://' + s + '.example/',
+            snippet: null,
+          })),
+          false,
+        );
+        ui.choose('recent');
+        ui.key(' ');
+        ui.key('', { downArrow: true });
+        ui.enter();
+        expect(ui.step()).toBe(7);
+        ui.choose('review');
+        ui.sources.clear();
+        ui.confirm();
+        expect(ui.step()).toBe(7);
+        expect(ui.host.getSnapshot().notice).toContain('expired');
+        expect(saved()).toBe(original);
+      } finally {
+        ui.host.dispose();
+      }
+    });
     it('reports only one durability outcome after saving recent results', async () => {
       const ui = await controlled('home-chat', 'unconfirmed');
       try {

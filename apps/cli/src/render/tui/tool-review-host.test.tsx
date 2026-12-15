@@ -831,48 +831,65 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       for (const frame of narrow) expect(frame).not.toContain('[Ctrl+Y] Allow');
     });
 
-    it('keeps an HTTP approval locked until the request has been displayed and never offers a session grant', async () => {
-      const f = fixture(host, true, false);
-      await f.ready();
-      f.resize(80, 24);
-      const url = 'https://docs.example:9443/guide?q=%C4%B0zmir';
-      const privateReview = httpDisclosure(
-        { url, method: 'POST', body: 'check body' + 'x'.repeat(840) },
-        { url },
-        'primary anthropic/model',
-      );
-      const answer = f.store.requestApproval(
-        { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
-        false,
-        undefined,
-        {
-          callId: 'http1',
-          preview: { kind: 'operation', target: 'docs.example', fields: [] },
-          privateReview,
-        },
-      );
-      await vi.waitFor(() => expect(f.lastFrameWith('Esc stops the turn')).toContain('full view'));
-      const card = f.lastFrameWith('Esc stops the turn');
-      expect(card).toContain('POST docs.example:9443');
-      expect(card).toContain('primary anthropic/model');
-      expect(card).not.toContain('Ctrl+G');
-      f.input.push(CTRL_Y);
-      await settle();
-      expect(f.store.getSnapshot().approval?.request.toolId).toBe('http_request');
-      f.input.push('v');
-      await vi.waitFor(() =>
-        expect(f.rawFrameWith('Full view')).toContain('Read the whole request'),
-      );
-      await settle();
-      f.input.push('\x1b[6~');
-      await vi.waitFor(() =>
-        expect(f.lastFrameWith('[Ctrl+Y] Allow')).toContain('No saved credentials'),
-      );
-      expect(f.lastFrameWith('[Ctrl+Y] Allow')).not.toContain('Ctrl+G');
-      f.input.push(CTRL_Y);
-      expect(await answer).toMatchObject({ outcome: 'approve' });
-      expect(f.store.getSnapshot().review).toBeUndefined();
-    });
+    it.each([
+      { alternate: true, color: false, columns: 80, rows: 24 },
+      { alternate: false, color: true, columns: 100, rows: 30 },
+    ])(
+      'keeps an HTTP approval locked until the request has been displayed and never offers a session grant ($columns×$rows)',
+      async ({ alternate, color, columns, rows }) => {
+        const f = fixture(host, alternate, color);
+        await f.ready();
+        f.resize(79, 23);
+        const url = 'https://docs.example:9443/guide?q=%C4%B0zmir';
+        const privateReview = httpDisclosure(
+          { url, method: 'POST', body: 'check body' + 'x'.repeat(columns === 80 ? 840 : 2100) },
+          { url },
+          'primary anthropic/model',
+        );
+        const answer = f.store.requestApproval(
+          { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+          false,
+          undefined,
+          {
+            callId: 'http1',
+            preview: { kind: 'operation', target: 'docs.example', fields: [] },
+            privateReview,
+          },
+        );
+        await vi.waitFor(() => expect(f.lastFrameWith('Terminal too small')).toContain('Ctrl+N'));
+        f.input.push(CTRL_Y);
+        await settle();
+        expect(f.store.getSnapshot().approval?.request.toolId).toBe('http_request');
+        expect(f.store.getSnapshot().review?.inspected).toEqual([]);
+        f.resize(columns, rows);
+        await vi.waitFor(() =>
+          expect(f.lastFrameWith('Esc stops the turn')).toContain('full view'),
+        );
+        const card = f.lastFrameWith('Esc stops the turn');
+        expect(card).toContain('POST docs.example:9443');
+        expect(card).toContain('primary anthropic/model');
+        expect(card).not.toContain('Ctrl+G');
+        f.input.push(CTRL_Y);
+        await settle();
+        expect(f.store.getSnapshot().approval?.request.toolId).toBe('http_request');
+        f.input.push('v');
+        await vi.waitFor(() =>
+          expect(f.rawFrameWith('Full view')).toContain('Read the whole request'),
+        );
+        await settle();
+        for (let i = 0; i < (columns === 80 ? 1 : 4) && !f.lastFrameWith('[Ctrl+Y] Allow'); i++) {
+          f.input.push('\x1b[6~');
+          await settle();
+        }
+        await vi.waitFor(() =>
+          expect(f.lastFrameWith('[Ctrl+Y] Allow')).toContain('No saved credentials'),
+        );
+        expect(f.lastFrameWith('[Ctrl+Y] Allow')).not.toContain('Ctrl+G');
+        f.input.push(CTRL_Y);
+        expect(await answer).toMatchObject({ outcome: 'approve' });
+        expect(f.store.getSnapshot().review).toBeUndefined();
+      },
+    );
 
     it('keeps the port, recipient count and remote effect visible on later HTTP pages', async () => {
       const f = fixture(host, true, false);

@@ -158,6 +158,8 @@ import {
   CHAT_MODES,
   MODE_DESCRIPTION,
   MODE_LABEL,
+  governedToolIds,
+  modeAdvertisement,
   nextMode,
   nonInteractiveApprovalPrompt,
   parseMode,
@@ -3359,12 +3361,16 @@ export function createChatLineHandler(
   // session is using NOW, which is the footer's (`store.getSnapshot().reasoningEffort`): `/effort` changes it on the session and never on
   // the definition. Made afresh on every call, so a view never says a tier the footer no longer shows. The tools this chat's host does not
   // wire and the label of the file the agent was read from ride with the session (`wiredTools`, `agentSourceLabel`), so the popup marks a
-  // declared tool that the model is never offered and names the file the person chose.
+  // declared tool unavailable in this mode and names the file the person chose.
   const boundAgent = (): BoundAgentView =>
     boundAgentView(built.agent, store.getSnapshot().reasoningEffort, {
       networkTool: built.networkReview?.networkTool,
       wiredTools: built.wiredTools,
-      mode: store.getSnapshot().mode,
+      advertise: modeAdvertisement(
+        store.getSnapshot().mode,
+        governedToolIds(built.tools),
+        interactive,
+      ),
       sourceLabel: built.agentSourceLabel,
     });
 
@@ -4531,13 +4537,9 @@ export function createChatLineHandler(
       // configuration while the old queue can still stay in this chat.
       if (target.refreshTools && wiring.startingModes) {
         try {
-          for (const directory of wiring.startingModes.configWriteDirectories(
-            built.context.workingDir,
-          )) {
-            // Use the same observation as forBuild. A previously present
-            // global file cannot silently become a fresh empty policy.
-            wiring.startingModes.refreshHttp(directory);
-          }
+          // A tool refresh belongs to this chat. The original launch
+          // directory may contain unrelated repository preferences.
+          wiring.startingModes.refreshHttp(built.context.workingDir);
         } catch {
           store.updateQueue(pauseQueue);
           store.notice(
@@ -5315,8 +5317,10 @@ async function buildReseatWiring(
       );
   };
   checkConnection();
-  let start = deps.startingModes.forBuild(deps.global.cwd, undefined, target?.refreshTools);
   const loaded = loadSessionSpendSnapshot(deps.opened.db, deps.opened.store, oldSessionId);
+  const initialDirectory =
+    target?.refreshTools && loaded ? loaded.session.context.workingDir : deps.global.cwd;
+  let start = deps.startingModes.forBuild(initialDirectory, undefined, target?.refreshTools);
   if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
     // The session we just drove is gone / has no snapshot — cannot resume it under a new model. Loud: runReplLoop
     // surfaces it and the prior conversation stays resumable (it was persisted before this fault).
@@ -5345,7 +5349,7 @@ async function buildReseatWiring(
             fallbackDestinations: undefined,
           },
         };
-  if (record.context.workingDir !== deps.global.cwd)
+  if (record.context.workingDir !== initialDirectory)
     start = deps.startingModes.forBuild(record.context.workingDir, undefined, target?.refreshTools);
   // Re-read the user-pricing overlay FRESH from the shared db (mirrors buildFreshChatWiring) so a mid-session
   // `models pricing` write applies to the reseated session. Empty ⇒ omitted (unknown models degrade to allow).

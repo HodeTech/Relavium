@@ -1,4 +1,4 @@
-import { NETWORK_RESULT_WITHHELD } from '@relavium/core';
+import { NETWORK_RESULT_WITHHELD, NETWORK_TOOL_UNAVAILABLE } from '@relavium/core';
 import type { ToolDisplay } from './tool-display.js';
 import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
@@ -321,7 +321,7 @@ export function errorRecoveryHint(
       return 'A tool call failed. The session is still active; fix the path or target (or check the MCP server) and resend.';
     case 'tool_unavailable':
       // A network tool can be configured but unable to send. Do not suggest replacing the session.
-      if (message === 'The network request failed. Check permissions before trying again.')
+      if (message === NETWORK_TOOL_UNAVAILABLE)
         return 'Check your connection. Review /details and /permissions before continuing. The session is still active.';
       // A host/config gap — the capability arm (`fs`/`process`/`egress`/…) is not wired for the SESSION, so a plain
       // resend re-fails identically (it is not a `/mode`-style runtime toggle). Do NOT promise the model can just
@@ -512,17 +512,18 @@ function toolCallRows(
     let unsentRequests = 0;
     let sent = 0;
     let excerpts = 0;
-    if (!group.expanded) {
-      for (const call of entry.calls) {
-        if (call.webLimit) limits.add(webLimitLabel(call.webLimit));
-        if (call.pageExcerpt) excerpts++;
-        if (call.networkNotSent) unsentRequests++;
-        const state = call.keyedSearch;
-        if (state === 'not-sent') unsent++;
-        else if (state) {
-          sent++;
-          searches.add(searchLabel(state));
-        }
+    const guided = new Set<string>();
+    for (const call of entry.calls) {
+      if (call.webLimit) limits.add(webLimitLabel(call.webLimit));
+      if (group.expanded || (call.outcome === 'denied' && call.webLimit)) continue;
+      if (call.guidedSearch) guided.add(call.guidedSearch);
+      if (call.pageExcerpt) excerpts++;
+      if (call.networkNotSent) unsentRequests++;
+      const state = call.keyedSearch;
+      if (state === 'not-sent') unsent++;
+      else if (state) {
+        sent++;
+        searches.add(searchLabel(state));
       }
     }
     const status = [
@@ -540,6 +541,7 @@ function toolCallRows(
           : String(unsentRequests) + ' requests not sent'
         : '',
       excerpts ? String(excerpts) + (excerpts === 1 ? ' page excerpt' : ' page excerpts') : '',
+      ...guided,
       ...limits,
       failed > 0 ? `${failed} failed` : '',
       skipped > 0 ? `${skipped} skipped at limit` : '',
@@ -1305,7 +1307,15 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
   const name = blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)));
-  if (call.webLimit && outcome === 'denied') return name + ' · skipped at turn limit · not sent';
+  if (call.webLimit && outcome === 'denied')
+    return (
+      name +
+      ' ' +
+      marks[outcome] +
+      ' · ' +
+      (call.webLimit === 'search' ? 'Search limit' : 'Page limit') +
+      ' · skipped this turn · not sent'
+    );
   const target = toolTarget(call, display, outcome);
   const limit = call.webLimit ? ' · ' + webLimitLabel(call.webLimit) : '';
   const stats =
@@ -1331,6 +1341,7 @@ function toolTarget(
       ? ' → Exa MCP · No account'
       : ' → Exa API · May use credits';
   }
+  if (call.guidedSearch) return ' → Exa MCP · ' + call.guidedSearch;
   if (call.networkNotSent) return ' → Request not sent';
   if (call.keyedSearch === 'not-sent') return ' → Search not sent';
   if (call.keyedSearch) {

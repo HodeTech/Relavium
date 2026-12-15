@@ -25,7 +25,7 @@ import type { BoundAgentView } from './bound-agent-view.js';
 
 /** The fields that always take one row: the name, the provider, the model and the temperature with the reasoning effort. */
 const FIELD_ROWS = 4;
-/** What a declared tool is marked with when the chat's host does not wire it: the model is never offered it. */
+/** Mark a declared tool the host or current mode keeps off the ordinary turn offer. */
 export const NOT_WIRED_MARK = '(not available in this chat)';
 /** The most lines the tool grant and the system prompt's head take, and the fewest the head keeps. */
 const TOOL_LINES_MAX = 3;
@@ -152,7 +152,7 @@ export function toolsParts(view: BoundAgentView): ToolsParts {
       names.push({
         text:
           id === 'web_search'
-            ? 'web_search (Exa · check account in /permissions)'
+            ? 'web_search (Exa · manage in /permissions)'
             : id === 'http_request'
               ? 'http_request (read a page · HTTPS GET)'
               : id + ' (network MCP · this chat)',

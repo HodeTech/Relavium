@@ -1,4 +1,4 @@
-import type { Agent, ChatMode, ReasoningEffort } from '@relavium/shared';
+import type { Agent, ReasoningEffort } from '@relavium/shared';
 
 import { AGENT_TOOLS_MAX, agentDetailOf, type AgentDetail } from '../history/agents-model.js';
 import { scrubbedBounded } from '../history/run-detail-model.js';
@@ -25,7 +25,8 @@ const SOURCE_LABEL_CHARS = 256;
  * embedding that does not know) simply marks nothing and names no file.
  */
 export interface BoundAgentFacts {
-  readonly mode?: ChatMode;
+  /** The current mode's ordinary turn filter, after host wiring. */
+  readonly advertise?: ((id: string) => boolean) | undefined;
   /**
    * The tool ids the session actually OFFERS the model: the declared grant after the host narrowed it to what it wires
    * (`BuiltChatSession.wiredTools`). Absent ⇒ the host did not say, so no tool is marked.
@@ -40,7 +41,7 @@ export interface BoundAgentFacts {
 }
 
 /**
- * Which of the declared tools the host does not wire. `unwired[i]` answers for `detail.tools[i]` (the shown names, in the definition's order);
+ * Which of the declared tools the host and current mode omit. `unwired[i]` answers for `detail.tools[i]` (the shown names, in the definition's order);
  * `declared` counts every declared tool, shown or cut, and `offered` how many of those the session offers.
  */
 export interface ToolOffer {
@@ -100,13 +101,7 @@ export function boundAgentView(
   sessionEffort: ReasoningEffort | undefined,
   facts: BoundAgentFacts = {},
 ): BoundAgentView {
-  const wired = facts.wiredTools?.filter((id) => {
-    if (id !== 'http_request') return true;
-    return (
-      (facts.mode !== 'auto' && facts.mode !== 'plan') ||
-      (isBuiltInChatAgent(agent) && facts.networkTool?.(id) === true)
-    );
-  });
+  const wired = facts.advertise ? facts.wiredTools?.filter(facts.advertise) : facts.wiredTools;
   const network = facts.networkTool ? wired?.filter(facts.networkTool) : undefined;
   return {
     ...(network?.length

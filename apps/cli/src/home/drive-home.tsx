@@ -1139,7 +1139,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       (profiles
         ? {
             profiles,
-            tty: process.stdin,
+            tty: profiles.tty ?? {},
             recipients: () => {
               if (!profiles.current()) return undefined;
               return homeWebRecipients(
@@ -2089,7 +2089,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
       constructPendingChat(restoreSignal, async (host, refresh, check) => {
-        let start = refresh(deps.global.cwd, target?.refreshTools);
+        const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
+        const initialDirectory =
+          target?.refreshTools && loaded ? loaded.session.context.workingDir : deps.global.cwd;
+        let start = refresh(initialDirectory, target?.refreshTools);
         const runtime = await import('./chat-runtime.js');
         check(start);
         const { buildResumedChatSession, budgetWarningText, swapAgentModel } = runtime;
@@ -2098,7 +2101,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             'invalid_invocation',
             'The selected connection changed. Review the account in /models.',
           );
-        const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
         if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
           throw new CliError(
             'invalid_invocation',
@@ -2126,7 +2128,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   fallbackDestinations: undefined,
                 },
         };
-        if (record.context.workingDir !== deps.global.cwd)
+        if (record.context.workingDir !== initialDirectory)
           start = refresh(record.context.workingDir, target?.refreshTools);
         const resolvePrice = readUserPricingOverlay(opened.db);
         // The store's SEED comes from the build (it needs `built.resumeState`), so it cannot exist before the build —

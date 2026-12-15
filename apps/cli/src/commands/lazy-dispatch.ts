@@ -11,6 +11,7 @@ import { buildMediaPruneArgs } from './media-input.js';
 import { buildPermissionsRevokeArgs } from './permissions-input.js';
 import type { DispatchCommand } from './input.js';
 import { CliError } from '../process/cli-error.js';
+import { isInteractiveTerminal } from '../process/output-mode.js';
 
 /** Fixed module edges only; command/model/user strings never become import paths. */
 const loadRuntime = () => import('./dispatch.js');
@@ -48,7 +49,15 @@ for (const id of RUNTIME_IDS) {
   routes.set(id, async (_id, input, ctx) => {
     let runtime: Awaited<ReturnType<typeof loadRuntime>>;
     try {
-      if ((id === 'chat' || id === 'chat-resume') && ctx.io.stdinIsTty && ctx.io.stdoutIsTty) {
+      if (
+        (id === 'chat' || id === 'chat-resume') &&
+        isInteractiveTerminal({
+          stdinIsTty: ctx.io.stdinIsTty,
+          stdoutIsTty: ctx.io.stdoutIsTty,
+          env: ctx.io.env,
+          json: ctx.global.json,
+        })
+      ) {
         await ctx.io.prepareRenderer?.();
         if (ctx.invocation?.registry.termination !== undefined) return 0;
       }

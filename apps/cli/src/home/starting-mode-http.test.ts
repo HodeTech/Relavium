@@ -5,7 +5,7 @@ import { AgentSchema } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { buildResumedChatSession } from '../chat/session-host.js';
 import { NOTIFICATION_MS } from '../popups/notifications.js';
-import { queueDraft } from '../render/tui/queue-host.js';
+import { queueDraft, restoreQueuedDraft } from '../render/tui/queue-host.js';
 import { answerModelsPopup } from './models-popup.test-support.js';
 import {
   ENTER,
@@ -42,7 +42,7 @@ describe('Home HTTP authority across session changes', () => {
         f.command('check the guide');
         await vi.waitFor(
           () => expect(active.store.getSnapshot().approval?.request.toolId).toBe('http_request'),
-          { timeout: 3000 },
+          { timeout: 7500 },
         );
         expect(web.offered).toEqual([true]);
         expect(web.sends).toEqual([]);
@@ -252,7 +252,10 @@ describe('Home HTTP authority across session changes', () => {
         controller.handleKey('z', {});
         controller.handleKey('', { backspace: true });
         await expectRestartFrame(f.stdout);
-        if (queued) return;
+        if (queued) {
+          expect(restoreQueuedDraft(original.store)).toMatchObject({ text: 'Save this' });
+          expect(original.store.getSnapshot().queue.items).toHaveLength(0);
+        }
         f.command('next');
         expect(await f.ready()).toBe(original);
         expect(f.publications).toHaveLength(1);

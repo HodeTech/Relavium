@@ -4,7 +4,7 @@
  * that approve without a card are the ones announced, and both `auto` confirmations state the `auto` sentence from here rather than a
  * second, drifting copy.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -27,6 +27,7 @@ import {
 } from './chat-mode.js';
 import {
   announcesEffect,
+  AUTO_RISK_ROWS,
   MODE_AUTHORITY_RANK,
   MODE_EFFECT,
   MODE_NOT_RECORDED_NOTICE,
@@ -39,6 +40,25 @@ import { createStartingModeRuntime } from './starting-mode.js';
 import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 describe('the effects', () => {
+  it('keeps the Auto effect and risk rows in the chat reference in sync with /mode', () => {
+    const reference = readFileSync(
+      new URL('../../../../docs/reference/cli/chat-session.md', import.meta.url),
+      'utf8',
+    );
+    const section = reference.split('**Current Auto text.**')[1]?.split('\n##')[0] ?? '';
+    const rows = section.split(/\r?\n/u);
+    expect(
+      rows
+        .filter((row) => row.startsWith('| The effect under the list,'))
+        .map((row) => row.split('|')[2]?.trim()),
+    ).toEqual(['`' + MODE_EFFECT.auto.full + '`']);
+    expect(
+      rows
+        .filter((row) => row.includes('| `Risk:') && row.endsWith('| always |'))
+        .map((row) => row.split('|')[2]?.trim()),
+    ).toEqual(AUTO_RISK_ROWS.map((text) => '`' + text + '`'));
+  });
+
   it('say what the policy does: plan asks before built-in Web reads and refuses commands and writes; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto acts on its own and asks only at a hard stop', () => {
     expect(MODE_EFFECT.ask.full).toBe(
       'Writes, commands, network calls and OS actions ask first. Session approvals and a live verify grant still apply.',

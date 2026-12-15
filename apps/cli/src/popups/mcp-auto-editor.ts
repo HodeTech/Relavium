@@ -138,7 +138,9 @@ export function openMcpAutoEditor(
           changed(context);
           return;
         }
-        context.close('Saved. Global Auto acceptance is still required.');
+        context.close(
+          'Saved. Use Refresh tools in open chats. Auto needs current risk acceptance.',
+        );
         refresh();
       },
     },

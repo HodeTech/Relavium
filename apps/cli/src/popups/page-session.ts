@@ -12,6 +12,7 @@ const PAGES = 4,
   CONFIRM = 6,
   RECENT = 7,
   BATCH = 8;
+class ExpiredResults extends Error {}
 const refresh = { key: 'r', verb: 'refresh' };
 const select = { key: ' ', verb: 'select', firstPressOnly: true };
 const report = (lines: readonly string[]): PopupContent => ({
@@ -101,7 +102,7 @@ export function pageControls(
                   ? 'Off for this project'
                   : state.publicPages?.status
                     ? 'Enabled for this project · Inactive here'
-                    : 'Public HTTPS · Auto reads routine pages. Other modes ask each time.',
+                    : 'Paste an HTTPS URL in chat. Auto can read routine pages.',
             rows: [
               mode === 'review'
                 ? { ...toggle, label: 'Stop page reads', tag: 'Needs review' }
@@ -153,7 +154,11 @@ export function pageControls(
               : rows.length
                 ? 'Project · HTTPS GET only · Select each origin separately'
                 : 'No domains yet · Save a domain first, then select it here.',
-          initialRow: focus ?? rows[0]?.id,
+          initialRow:
+            focus &&
+            (rows.some((row) => row.id === focus) || ['domain', 'link', 'recent'].includes(focus))
+              ? focus
+              : rows[0]?.id,
           rows: [
             ...rows,
             ...(mode === 'restricted' ? [toggle] : []),
@@ -288,7 +293,7 @@ export function pageControls(
       const edit = port.prepare('add', names);
       pending = () => {
         const available = port.recent?.() ?? [];
-        if (!names.every((name) => available.includes(name))) throw new Error('Expired');
+        if (!names.every((name) => available.includes(name))) throw new ExpiredResults();
         const result = edit.publish();
         selected.clear();
         return result === 'unconfirmed'
@@ -392,8 +397,10 @@ export function pageControls(
         );
         if (target) return review(ctx, target, stopOnEnter(target));
         review(ctx, { ...site, port: Number(entry), approved: false, selected: false }, false);
-      } else if (step === RECENT) batch(ctx);
-      else if ((step === CONFIRM || step === BATCH) && pending) {
+      } else if (step === RECENT) {
+        if (row?.id === 'review' || (row && selected.has(row.id))) batch(ctx);
+        else ctx.notify('Select new domains with Space, then review the selection.');
+      } else if ((step === CONFIRM || step === BATCH) && pending) {
         if (!ctx.reportRead()) return ctx.notify('Read the entire review before confirming.');
         ctx.setContent(
           step,
@@ -416,7 +423,13 @@ export function pageControls(
       } catch (error) {
         if (adding) recent(ctx);
         else pages(ctx);
-        ctx.notify(adding ? repair(error) : stale);
+        ctx.notify(
+          error instanceof ExpiredResults
+            ? 'Recent results expired. Select current sites and review again.'
+            : adding
+              ? repair(error)
+              : stale,
+        );
       }
     },
     changed(ctx: PopupContext, from: number, to: number) {

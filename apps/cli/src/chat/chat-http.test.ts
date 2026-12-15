@@ -107,6 +107,15 @@ describe('one chat HTTP authority per invocation', () => {
     },
   );
 
+  it('identifies the standard file without an HTTP suspension claim on initial failure', () => {
+    mkdirSync(join(home, '.relavium'));
+    writeFileSync(join(home, '.relavium', 'config.toml'), '[preferences]\nmax_turns = -1');
+    const load = () => loadChatConfig({ cwd, home });
+    expect(load).toThrow(join('~', '.relavium', 'config.toml'));
+    expect(load).toThrow('preferences.max_turns');
+    expect(load).not.toThrow('suspended');
+  });
+
   it('explains a global config that exceeds the size limit or is not a regular file', () => {
     writeFileSync(configPath, ' '.repeat(256 * 1024 + 1));
     expect(initial).toThrow('262144-byte config size limit');

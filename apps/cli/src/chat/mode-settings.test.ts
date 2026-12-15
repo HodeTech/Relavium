@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ChatMode } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadResolvedConfig } from '../config/load.js';
@@ -29,7 +29,7 @@ function fixture(initial: ChatMode = 'auto', interactive = true) {
   const configPath = join(home, '.relavium', 'config.toml');
   writeFileSync(
     configPath,
-    `[preferences]\nauto_risks_accepted = 6\ndefault_mode = "${initial}"\ntheme = "kept"\n`,
+    `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "${initial}"\ntheme = "kept"\n`,
   );
   const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), interactive);
   const answers: Array<string | symbol> = [];
@@ -279,7 +279,7 @@ describe('shared explicit mode settings', () => {
       f.flow.confirm.mockImplementationOnce(() => {
         writeFileSync(
           f.configPath,
-          `[preferences]\nauto_risks_accepted=6\ndefault_mode="${source === 'invalid' ? 'PRIVATE_INVALID_MODE' : source}"\n`,
+          `[preferences]\nauto_risks_accepted=${String(AUTO_RISKS_VERSION)}\ndefault_mode="${source === 'invalid' ? 'PRIVATE_INVALID_MODE' : source}"\n`,
         );
         return Promise.resolve(true);
       });
@@ -337,7 +337,7 @@ describe('shared explicit mode settings', () => {
       await ready;
       writeFileSync(
         f.configPath,
-        `[preferences]\nauto_risks_accepted = 6\ndefault_mode = "${observation === 'narrower' ? 'plan' : 'private-invalid'}"`,
+        `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "${observation === 'narrower' ? 'plan' : 'private-invalid'}"`,
       );
       if (observation === 'narrower') f.runtime.read(f.cwd);
       else expect(() => f.runtime.read(f.cwd)).toThrow();

@@ -1504,6 +1504,16 @@ export function createChatStore(
       )
         restartLock();
       // The question ends at the next key that is not its confirming Enter — typing, a held `Ctrl+G`, an early Enter, anything.
+      // A repeated wider-grant chord cancels its own question. Require a
+      // full release interval before a slow third press can open it again.
+      if (
+        approvalGuard.lockoutMs > 0 &&
+        input === 'g' &&
+        key.ctrl &&
+        !key.meta &&
+        (key.eventType === 'repeat' || (alwaysAsk !== undefined && affirmative))
+      )
+        restartLock();
       if (!confirmed && alwaysAsk !== undefined) {
         alwaysAsk = undefined;
         // An Enter outside its window is the likeliest silent failure (it follows the chord by a moment): say nothing was granted.
@@ -2253,6 +2263,7 @@ function updateToolDisplay(
     return {
       ...next,
       outcome: event.outcome,
+      ...(event.networkNotSent ? { networkNotSent: true as const } : {}),
       ...(observation?.hadSources ? { hadSources: true as const } : {}),
       ...(observation?.target ? { target: observation.target } : {}),
       ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
@@ -2265,15 +2276,20 @@ function detailsDocument(
   sources?: import('../../web/live-sources.js').LiveSources,
 ) {
   const retained = sources?.details(selected.callId) ?? [];
-  const expired =
-    (selected.toolId === 'web_search' ||
-      selected.toolId === 'http_request' ||
-      selected.hadSources === true) &&
-    selected.outcome !== 'running';
+  const unavailable = selected.networkNotSent
+    ? 'Request not sent.'
+    : selected.hadSources
+      ? 'Live details expired or unavailable. No request repeated.'
+      : selected.outcome !== 'running' &&
+          (selected.toolId === 'web_search' || selected.toolId === 'http_request')
+        ? selected.outcome === 'denied'
+          ? 'Request denied. No sources retained.'
+          : 'No live sources retained. No request repeated.'
+        : undefined;
   const evidence = retained.length
     ? retained
-    : expired
-      ? [{ name: 'Sources', value: 'Live details expired or unavailable. No request repeated.' }]
+    : unavailable
+      ? [{ name: 'Sources', value: unavailable }]
       : [];
   const preview = selected.document?.valid === true ? selected.document.preview : undefined;
   // Nothing to add to what the call already retained: it is the same document, not a second projection of it.
@@ -2296,5 +2312,17 @@ function detailsDocument(
     },
     { command: selected.toolId === 'run_command', evidence: retained },
   );
+  if (!combined.valid && evidence.length)
+    return createReviewDocument({
+      kind: 'operation',
+      fields: [
+        {
+          name: 'Sources',
+          value: retained.length
+            ? 'Live details unavailable. No request repeated.'
+            : (unavailable ?? 'No live sources retained.'),
+        },
+      ],
+    });
   return !combined.valid && selected.document?.valid === true ? selected.document : combined;
 }

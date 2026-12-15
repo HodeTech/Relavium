@@ -40,6 +40,7 @@ export interface ToolCallView {
   readonly webLimit?: 'search' | 'page';
   readonly pageExcerpt?: true;
   readonly networkNotSent?: true;
+  readonly guidedSearch?: 'Server text' | 'No usable response';
   readonly keyedSearch?: import('../../web/live-sources.js').KeyedSearchStatus;
 }
 
@@ -961,7 +962,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
 export function reduceToolLiveEvent(
   state: SessionViewState,
   event: ToolLiveEvent,
-  observation?: Pick<ToolCallView, 'pageExcerpt' | 'keyedSearch' | 'webLimit'>,
+  observation?: Pick<ToolCallView, 'pageExcerpt' | 'keyedSearch' | 'guidedSearch' | 'webLimit'>,
 ): SessionViewState {
   if (event.phase === 'started') {
     const transcript =
@@ -1001,6 +1002,7 @@ export function reduceToolLiveEvent(
     success: event.outcome === 'success',
     ...(webLimit ? { webLimit } : {}),
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
+    ...(observation?.guidedSearch ? { guidedSearch: observation.guidedSearch } : {}),
     ...(keyedSearch ? { keyedSearch } : {}),
     ...(event.networkNotSent && !keyedSearch && event.outcome === 'failure'
       ? { networkNotSent: true as const }

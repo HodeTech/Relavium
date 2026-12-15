@@ -1,3 +1,4 @@
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +19,7 @@ function fixture(file: string, content: string) {
   mkdirSync(join(cwd, '.relavium'), { recursive: true });
   writeFileSync(
     join(home, '.relavium', 'config.toml'),
-    '[preferences]\nauto_risks_accepted=6\ndefault_mode="auto"\ndefault_model="gpt-4o"\ndefault_provider="openai"\n',
+    `[preferences]\nauto_risks_accepted=${String(AUTO_RISKS_VERSION)}\ndefault_mode="auto"\ndefault_model="gpt-4o"\ndefault_provider="openai"\n`,
   );
   const target = join(cwd, '.relavium', file);
   writeFileSync(target, content);

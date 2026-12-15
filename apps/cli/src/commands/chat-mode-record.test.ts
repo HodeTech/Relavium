@@ -25,7 +25,7 @@ import {
   type DbClient,
   type SessionStore,
 } from '@relavium/db';
-import type { ChatMode } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 import type { LlmRequest } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -117,7 +117,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      `[preferences]\nauto_risks_accepted = 6\ndefault_mode = "${mode}"\n`,
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "${mode}"\n`,
     );
   }
   function deps(drive: ChatDriver, interactive = true, turns = 0): ChatCommandDeps {

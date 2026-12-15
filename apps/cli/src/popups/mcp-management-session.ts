@@ -24,6 +24,10 @@ const TEST_RESULT = 5;
 const CREDENTIAL = 6;
 const CREDENTIAL_PATH = 7;
 
+function scopeLabel(scope: 'project' | 'operator') {
+  return scope === 'project' ? 'this project' : 'all projects without a project decision';
+}
+
 function armReviewedAction(context: PopupContext, step: number, summary: string): boolean {
   if (!context.reportRead()) return false;
   context.setContent(step, report([summary]), [], false);
@@ -104,6 +108,7 @@ export function openMcpManagement(
     if (!auto) return 'needs review';
     if (auto.state === 'off' || (auto.ids.length > 0 && !auto.ids.includes(id))) return 'off';
     if (!att.activeToolIds?.includes(id) || auto.state === 'review_required') return 'needs review';
+    if (auto.state === 'unverified') return 'check in built-in chat';
     return auto.state === 'paused' ? 'paused · Search inactive' : 'allowed';
   };
   const summary = (item: Item) =>
@@ -113,7 +118,9 @@ export function openMcpManagement(
         ? 'Auto paused'
         : item.unattended === 'none'
           ? 'Auto off'
-          : 'Auto needs review';
+          : item.unattended === 'unverified'
+            ? 'Check Auto in built-in chat'
+            : 'Auto needs review';
   const showActions = (context: PopupContext, item: Item) => {
     if (item.registrationCollision !== undefined) {
       const canRestrict =
@@ -225,7 +232,7 @@ export function openMcpManagement(
               ? [
                   {
                     id: 'auto/' + att.scope,
-                    label: 'Choose ' + att.scope + ' tools for Auto',
+                    label: 'Choose tools for Auto · ' + scopeLabel(att.scope),
                     detail: att.auto.state.replaceAll('_', ' '),
                   },
                 ]
@@ -234,7 +241,7 @@ export function openMcpManagement(
               ? [
                   {
                     id: 'stop/' + att.scope,
-                    label: 'Stop Auto use · ' + att.scope,
+                    label: 'Stop Auto use · ' + scopeLabel(att.scope),
                     detail: 'Keep the attachment for reviewed calls',
                   },
                 ]
@@ -244,7 +251,7 @@ export function openMcpManagement(
             ? []
             : item.attachments.map(({ scope, tools }) => ({
                 id: 'detach/' + scope,
-                label: 'Detach ' + scope + ' tools',
+                label: 'Detach tools · ' + scopeLabel(scope),
                 detail: String(tools) + ' selected',
                 effect: 'End this scoped attachment for new calls.',
               }))),
@@ -303,7 +310,9 @@ export function openMcpManagement(
                 detail: [
                   item.source,
                   item.transport,
-                  ...(item.transport === 'stdio' ? [] : [item.attachmentScope, summary(item)]),
+                  ...(item.transport === 'stdio'
+                    ? []
+                    : [item.attachmentScope && scopeLabel(item.attachmentScope), summary(item)]),
                   item.state === 'disabled' ? 'disabled' : undefined,
                   item.lastCheck === 'never' ? undefined : 'discovery ' + item.lastCheck,
                   item.credential === 'none' ? undefined : item.credential.replaceAll('_', ' '),
@@ -653,7 +662,7 @@ export function openMcpManagement(
                   ? []
                   : [
                       'Effective · ' +
-                        (item.attachmentScope ?? 'this project') +
+                        (item.attachmentScope ? scopeLabel(item.attachmentScope) : 'this project') +
                         ' · ' +
                         summary(item),
                     ]),
@@ -664,12 +673,12 @@ export function openMcpManagement(
                   ? ['Use named environment references before enabling or attaching this server.']
                   : []),
                 ...item.attachments.flatMap(({ scope, retiredToolIds }) =>
-                  retiredToolIds.map((id) => `${scope} tool needs review: ${id}`),
+                  retiredToolIds.map((id) => `Tool needs review in ${scopeLabel(scope)} · ${id}`),
                 ),
                 ...item.attachments.flatMap((att) =>
                   att.networkPurpose
                     ? [
-                        att.scope +
+                        scopeLabel(att.scope) +
                           ' · ' +
                           (att.networkPurpose === 'guided-search'
                             ? 'Project Search only'
@@ -683,7 +692,13 @@ export function openMcpManagement(
                 ),
                 ...(item.transport === 'stdio' || item.networkAvailable
                   ? []
-                  : ['Network tools unavailable for built-in chat.']),
+                  : [
+                      item.state === 'disabled'
+                        ? 'Enable this registration to review its tools.'
+                        : item.credential !== 'none' && item.credential !== 'provisioned'
+                          ? 'Review the server credential before attaching tools.'
+                          : 'Use built-in chat with the default config. Public HTTPS supports HTTP or SSE. WebSocket requires an approved local endpoint.',
+                    ]),
               ]),
             );
             context.goToStep(DETAIL);
@@ -695,7 +710,12 @@ export function openMcpManagement(
             context.setContent(
               WITHDRAW,
               report([
-                'Stop Auto use · ' + item.serverId + ' · ' + item.source + ' · ' + stop.scope,
+                'Stop Auto use · ' +
+                  item.serverId +
+                  ' · ' +
+                  item.source +
+                  ' · ' +
+                  scopeLabel(stop.scope),
                 ...stop.auto.ids,
                 'End unattended use for new calls. Keep the attachment for Ask and Accept Edits. Calls already sent may complete.',
               ]),
@@ -712,7 +732,7 @@ export function openMcpManagement(
             WITHDRAW,
             report([
               'Detach tools from ' + item.serverId,
-              'Scope: ' + attachment.scope,
+              'Applies to ' + scopeLabel(attachment.scope),
               'Selected tools: ' + attachment.tools,
               ...attachment.toolIds,
               ...(attachment.networkPurpose ? ['Dependent Auto access ends too.'] : []),
