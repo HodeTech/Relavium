@@ -375,6 +375,10 @@ describe('static page corpus v1', () => {
     'HTTP/1.1 408 Request Timeout',
     '404 Not Found: The requested resource could not be found.',
     '403 Forbidden: Access to this resource is denied.',
+    '503 Service Temporarily Unavailable',
+    '500 Server Error',
+    '401 Authorization Required',
+    '404 Not Found. The requested URL was not found on this server.',
   ])('treats a successful response headed %s as an attempt', async (title) => {
     expect(await extract('# ' + title + '\nReturn home.', 'text/markdown')).toBeUndefined();
     expect(
@@ -390,6 +394,7 @@ describe('static page corpus v1', () => {
     '450 projects supported',
     '400-year history of astronomy',
     '410 seconds',
+    '500 server error examples',
     'Gone fishing',
     'Payment required for premium accounts',
   ])('keeps a guide titled %s', async (title) => {

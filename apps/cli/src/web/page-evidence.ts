@@ -105,7 +105,7 @@ function unavailable(value: string) {
     /^(?:access denied|(?:sign|log) in to continue|page not found|(?:please )?enable javascript|javascript (?:is )?required)\b/iu.test(
       heading,
     ) ||
-    /^(?:not found|(?:sign|log) in|bad request|forbidden|unauthorized|payment required|request timeout|gone|too many requests|rate limit exceeded|unavailable for legal reasons|bad gateway|gateway timeout|internal server error|service unavailable)(?:[.! ]*(?:$|\n)|\s*:|\s+[|–—-])/iu.test(
+    /^(?:not found|(?:sign|log) in|bad request|forbidden|unauthorized|authorization required|payment required|request timeout|gone|too many requests|rate limit exceeded|unavailable for legal reasons|bad gateway|gateway timeout|(?:internal )?server error|service (?:temporarily )?unavailable)(?:[.!](?=\s|$)|[.! ]*(?:$|\n)|\s*:|\s+[|–—-])/iu.test(
       heading,
     )
   );

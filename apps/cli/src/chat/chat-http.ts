@@ -36,6 +36,7 @@ export function loadInitialChatConfig(
     const state: { pending?: Promise<PageLaunch | undefined> } = {};
     try {
       const loaded = loadChatConfig(options, {
+        phase: 'initial',
         accept(globalConfig) {
           // Bind the selection at global acceptance, before repository
           // reads can delay or abort startup.
@@ -45,7 +46,6 @@ export function loadInitialChatConfig(
               eligible,
             );
         },
-        suspend() {},
       });
       return state.pending
         ? state.pending.then((pages) => ({ loaded, pages }))
@@ -154,6 +154,7 @@ export class ChatHttpInvocation {
     const loaded = loadChatConfig(
       { cwd, home: this.#home, configPath: this.#file },
       {
+        phase: 'live',
         accept: (config) => {
           if (this.#present && config === undefined) throw unreadableChatPolicy();
           this.#present = config !== undefined;

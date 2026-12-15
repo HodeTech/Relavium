@@ -278,10 +278,9 @@ export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
 }
 
 /** Chat must observe the global layer even if a later project read refuses the build. */
-export interface ChatGlobalObserver {
+export type ChatGlobalObserver = {
   accept(config: GlobalConfig | undefined): void;
-  suspend(): void;
-}
+} & ({ readonly phase: 'initial' } | { readonly phase: 'live'; suspend(): void });
 
 export function loadChatConfig(
   options: LoadConfigOptions,
@@ -408,10 +407,15 @@ function readChatGlobal(
     if (observer !== 'initial') observer.accept(global);
     return global;
   } catch (error) {
-    if (observer !== 'initial') observer.suspend();
-    if (error instanceof OperatorConfigError) throw error;
-    if (error instanceof ConfigError)
-      throw chatConfigFailure(error, canonical, observer !== 'initial');
+    const live = observer !== 'initial' && observer.phase === 'live';
+    if (live) observer.suspend();
+    if (error instanceof OperatorConfigError) {
+      if (!live) throw error;
+      throw new ConfigError('', error.message + ' Chat HTTP access is suspended.', {
+        pathFree: true,
+      });
+    }
+    if (error instanceof ConfigError) throw chatConfigFailure(error, canonical, live);
     if (errnoCode(error) !== undefined) throw unreadableChatPolicy();
     throw error;
   }

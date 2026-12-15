@@ -1463,6 +1463,28 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
 });
 
 describe.skipIf(process.platform === 'win32')('operator Web counts', () => {
+  it('refuses an overdue guided search before the event loop delivers its timer', async () => {
+    const { deps, f } = await fixture(
+      true,
+      true,
+      [call('s', guidedId, { query }), textTurn('Done.')],
+      'lookup',
+    );
+    const now = performance.now.bind(performance);
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + elapsed);
+    f.mcp.resolve.mockImplementation(() => {
+      if (f.mcp.methods.includes('tools/list')) elapsed += 15_001;
+      return Promise.resolve(['93.184.216.34']);
+    });
+    try {
+      await research(deps, f);
+      expect(elapsed).toBeGreaterThan(15_000);
+      expect(f.sends).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it.each(['fresh', 'selected-key', 'guided'] as const)(
     'goes beyond both old defaults in %s',
     async (route) => {

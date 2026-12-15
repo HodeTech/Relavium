@@ -1,10 +1,18 @@
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigError } from '../config/errors.js';
 import { loadChatConfig } from '../config/load.js';
-import { ChatHttpInvocation } from './chat-http.js';
+import { ChatHttpInvocation, loadInitialChatConfig } from './chat-http.js';
 
 describe('one chat HTTP authority per invocation', () => {
   let home: string;
@@ -121,7 +129,7 @@ describe('one chat HTTP authority per invocation', () => {
   it('identifies the standard file without an HTTP suspension claim on initial failure', () => {
     mkdirSync(join(home, '.relavium'));
     writeFileSync(join(home, '.relavium', 'config.toml'), '[preferences]\nmax_turns = -1');
-    const load = () => loadChatConfig({ cwd, home });
+    const load = () => loadInitialChatConfig({ cwd, home });
     expect(load).toThrow(join('~', '.relavium', 'config.toml'));
     expect(load).toThrow('preferences.max_turns');
     expect(load).not.toThrow('suspended');
@@ -155,6 +163,8 @@ describe('one chat HTTP authority per invocation', () => {
         expect(error.message).not.toContain(home);
         expect(error.message).not.toContain('broken-private');
         expect(error.message).toContain('global');
+        if (existsSync(configPath))
+          expect(error.message).toContain('Chat HTTP access is suspended.');
       }
       expect(first.http.suspended()).toBe(true);
       expect(first.http.permits('https://b.example')).toBe(false);

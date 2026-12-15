@@ -272,15 +272,19 @@ export function createNetworkSession(
           const release = tool.retain();
           const deadline = guided ? new AbortController() : undefined;
           const cancel = () => deadline?.abort();
-          const timer = deadline
-            ? setTimeout(() => {
-                if (deadline.signal.aborted || closed) return;
-                summary = sent
-                  ? 'Timed out. Search sent · Outcome unknown. Check before trying again.'
-                  : 'Timed out. Search not sent.';
-                cancel();
-              }, 15000)
-            : undefined;
+          const expires = deadline ? performance.now() + 15_000 : undefined;
+          const expire = () => {
+            if (!deadline || deadline.signal.aborted || closed) return;
+            summary = sent
+              ? 'Timed out. Search sent · Outcome unknown. Check before trying again.'
+              : 'Timed out. Search not sent.';
+            cancel();
+          };
+          const timer = deadline ? setTimeout(expire, 15_000) : undefined;
+          const checkDeadline = () => {
+            if (expires !== undefined && performance.now() >= expires) expire();
+            if (deadline?.signal.aborted) return refuse(id);
+          };
           const onStatus = (code: number, continuation: boolean) => {
             if (closed || !sent) return;
             if (!continuation) {
@@ -316,13 +320,18 @@ export function createNetworkSession(
               deadline?.signal ?? ctx.signal,
               ctx.hostCallOptions,
               {
-                current,
+                current() {
+                  current();
+                  checkDeadline();
+                },
                 admit() {
+                  checkDeadline();
                   if (sent || (guided && !reservation?.admit())) return refuse(id);
                   sent = true;
                 },
               },
             );
+            checkDeadline();
           } catch (error) {
             if (mcpToolNotSent(error)) sent = false;
             if (sent && guided && status === 429 && !ctx.signal?.aborted) {
