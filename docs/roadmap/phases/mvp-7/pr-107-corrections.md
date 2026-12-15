@@ -214,6 +214,21 @@ A loopback-only instance served all 25 packaged files to the receiver's
 byte comparison, including the custom 404 response. The live host's PAM,
 systemd and public TLS behavior require operator verification.
 
+At `352d839ee` the [website run](https://github.com/HodeTech/Relavium/actions/runs/49517777213)
+first passed the page checks and then hit a nonempty Chromium profile
+during cleanup. The rerun passed. Two review rounds checked the permanent
+fix. The test now requests a graceful exit, bounds the wait for inherited
+pipes and retries transient profile removal errors. A crash or timeout
+fails the check even after a successful protocol reply. Synthetic child
+processes exercised these cases on Node 22.13.0 and 24.23.0.
+
+The separate catalog change at `cafb79fca` added two links and eight
+illustrations. The combined local archive contained 33 files (7,342,080
+bytes) and passed the loopback comparison above. Chromium verified the
+catalog labels and link targets in both navigation areas across six
+languages and 17 viewport widths from 320 to 1600 pixels. This local
+check did not navigate to the external catalog.
+
 The [production checklist](qualification.md#exit-checklist) remains open.
 No real credential, billable service or external MCP endpoint was needed for
 these corrections. Hosted platform jobs and live service qualification
