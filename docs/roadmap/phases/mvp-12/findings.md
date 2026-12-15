@@ -4,6 +4,16 @@
 
 This register connects a reported observation to a work item and an observable outcome. **Assigned** means covered by a plan. Only a reviewed implementation with an evidence row can mark a finding resolved. Preserve the original source key when attaching a regression, correction of premise or explicit deferral. A single regression can cover multiple sources.
 
+**Planning dispositions.** The following rows are assigned to the responsible areas in the [unit table](../mvp-12.md#delivery-order). The first named unit leads shared rows. The implementation evidence must record individual ownership and the final disposition.
+
+| Source group | Current disposition | Lead |
+|---|---|---|
+| U01 and U11, S01 and S11 | Baseline and verification pending | CLI verification, units 0 and 11 |
+| U02–10 and S02–10, S12 | Assigned by cluster and priority below. Reproduce each premise before changing behaviour. | Responsible area of each linked unit |
+| F | Assigned for measured typography and layout tests | CLI renderer and chat, units 1–2 |
+| E and W | Assigned for reproduction, grant checks and delivery evidence | CLI delegation and session host, units 3–4 |
+| Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
+
 ## Input inventory
 
 The 29 input files remain in their existing local locations. The plan contains the actionable conclusions without requiring access to private material. Numbers following U or S identify source documents, while hyphenated codes identify findings.
@@ -50,7 +60,7 @@ Numbers within a row retain the original priority and ordinal. These priorities 
 | Source | Assignment and resolution test |
 |---|---|
 | P0-1 | [2e](transcript.md) describes what was submitted to the terminal and which portion. A terminal write cannot prove clipboard success. |
-| P0-2, P0-3, P0-4 | [1a–c](visual-system.md) bounds inline rendering, agrees on mouse and screen eligibility with unknown terminals and tests the actual painted bytes under conflicting flags. |
+| P0-2, P0-3, P0-4 | [1a–c](visual-system.md) bounds inline rendering, agrees on mouse and screen eligibility with unknown terminals and tests the actual painted bytes under conflicting flags. [2c](transcript.md) also owns P0-2 during live turns. |
 | P0-5, P0-6 | [5.1](entry-and-discovery.md) runs a real local sample and handles an unreadable first store or thrown setup without a dead screen. |
 | P1-1, P1-2 | [5.2](entry-and-discovery.md) and [1c](visual-system.md) align the landing hint and expose Tab and the valid exit action. |
 | P1-3, P1-4, P1-5 | [2b–d](transcript.md) uses notice text in monochrome, inspectable success groups and growing live text. Ordinary typing never opens the group. |

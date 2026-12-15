@@ -449,3 +449,8 @@ OD-A: a verify-after-edit setting (§3). OD-U2-1: git below 2.32 (a doctor row, 
 ## MCP management amendment — 2026-12-07
 
 [ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate) records the MVP-9 D90 activation gate. The existing matrix remains authoritative for currently available tools. The built-in chat agent gains no network MCP authority before the recorded MVP-7/D90 review closes. The conditional floor thereafter requires an exact attachment and separate unattended decision even where ordinary per-session decisions are shared across modes.
+
+> MVP-12 scope note · 2026-12-15. [ADR-0222](0222-inspect-delegated-work-and-recover-without-replay.md)
+> narrows the planned [reuse of a live worker result](../roadmap/phases/mvp-12/recovery.md#4d--reuse-a-result-deliberately)
+> to at most Ask for the turn initiated by that message. Plan remains Plan.
+> Standing grants cannot replace the fresh decision. This does not change the current build.

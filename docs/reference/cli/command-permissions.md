@@ -438,7 +438,9 @@ The instruction-path, undo, confinement and reviewer rules follow their respecti
 | No model takes part in an approval | An optional **reviewer** (off by default; [below](#the-reviewer-optional-mvp-5-unit-9)) may approve a reviewable hard stop in `auto` (unit 9, [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)); it can never refuse, grant or override a floor |
 | Directory, move and delete operations reach the agent only as commands that ask each time | The typed `make_directory`, `move_file` and `delete_file` run without a card in `accept-edits` and `auto` **only while undo covers the call**; otherwise the card asks with `undo cannot cover this · asks every time` |
 
-Egress, OS and MCP actions stay **approved without a card in `auto`** (D90); that exposure and the condition that re-opens it are [below](#what-auto-still-leaves-silent-the-r5-exposure).
+[D90 exposure](#what-auto-still-leaves-silent-the-r5-exposure) includes
+granted OS and MCP actions. Apply the [interactive network rules](#interactive-network-actions)
+to Web and built-in network MCP calls.
 
 ### Command classes
 
@@ -689,21 +691,19 @@ Keep the same meaning in `/mode`, the compact state description and the `/permis
 | A command naming a protected path (any class) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | A write to an **instruction path** ([below](#the-instruction-path-write-floor)) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | A delivered saved-result `fs_write` | refuse | card | card | **card (changed)** | card |
-| Authored `http_request` after [qualification](chat-session.md#authored-http-review) | refuse | card, Once only | card, Once only | refuse | refuse |
-| [Built-in page GET and account-free search](#interactive-network-actions) | card, Once only | card, Once only | card, Once only | routine requests run, sensitive requests ask | refuse |
-| `web_search` without an available route | refuse | refuse | refuse | refuse | refuse |
-| [Keyed project search](../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md) | built-in only, card once | card, Once only | card, Once only | selected account, flagged built-in queries ask | refuse |
-| `mcp_call` with independent authority | refuse | card | card | runs (D90) | runs (D90) |
-| OS: `read_clipboard`, `notify` | refuse | card | card | runs (D90) | runs (D90) |
-| A discovered MCP tool (egress class) | refuse | card | card | runs (D90) | runs (D90) |
 
-Notes. (1) A surface with no one to answer (plain, `--json`, one-shot) behaves as `ask` with every governed tool hidden and the fixed *unavailable* text for a stray call, unchanged. (2) A grant made in one mode
+Use the [current network matrix](#interactive-network-actions) for Web
+and network MCP. OS confinement only applies to commands. It does not
+alter the approval or disclosure rules for these tools.
+
+Notes. (1) A surface without a person to answer hides governed tools
+except in [one-shot Auto](#auto-without-a-person). (2) A session grant made in one mode
 applies in another (the cache is shared across modes). (3) Workflows and `invoke_agent` children are unchanged: the allowlist is a workflow's only authority and a child inherits nothing. (4) `ask_user`, the
 Notes tools and the skill-reading tools are not governed actions and have no row: the question opens in every mode, and the Notes tools are governed by the capture policy ([notes.md](notes.md)). (5) **Confinement only replaces a question; an answered question keeps its meaning.** ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md); the canonical statement is [unit 8 section 3.8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md).) With confinement active, `auto` runs a C1 or C2 command unasked **and confined** only when nothing approved it. A command the person approved (a fresh card answer in any mode, a session answer, a remembered grant no write outdated, or the kind), the `!` escape, workflow commands and one-shot runs run **as they run today**, unconfined; a stale remembered grant counts as nothing approved. (6) F asks in every mode, confinement included, and the three structural tools are cardless in `accept-edits` and `auto` only while undo covers the call (D99). (7) A reviewer approval creates no grant and applies only to the question that would otherwise be shown. After unit 9 that is a reviewable hard stop in an interactive `auto` chat ([the reviewer](#the-reviewer-optional-mvp-5-unit-9)); it is never consulted for `stop_privilege`, a protected path, an instruction path, an escalation, egress, OS or MCP.
 
 ### The mode label and the reason row
 
-**The rule carries the mode.** The approval sheet's rule reads `Approval needed · <mode> mode` (`ask`, `accept-edits`, `auto`; `plan` never shows a card), alternate screen and inline alike, with `=` for the heavy
+**The rule carries the mode.** The approval sheet's rule reads `Approval needed · <mode> mode` (`ask`, `accept-edits`, `auto` or, for built-in Web research only, `plan`), alternate screen and inline alike, with `=` for the heavy
 rule without colour. The widest label, `Approval needed · accept-edits mode`, is 35 columns and fits beside the 26-column wait clock at 80 columns. The sheet-rule table of
 [surface-language.md](surface-language.md#proposed-surface-additions--mvp-5) lists the label.
 
@@ -987,12 +987,16 @@ controls still apply. [ADR-0217](../../decisions/0217-bind-chat-network-access-t
 records the D90 review for MVP-7. [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
 enables [interactive Web actions](#interactive-network-actions) in the
 standard development build with Auto acceptance version 6. Routine
-built-in public reads and anonymous searches can send data without a
-card. The host asks about flagged requests. Project restrictions and
-Off choices persist. A selected paid account can spend credits.
-Registered tools, including an earlier guided search attachment, still
-require a separate Auto grant. Authored HTTP remains unavailable in
-Auto. One-shot acceptance cannot grant interactive Web access.
+built-in page reads and account-free searches can send data without a
+card. A selected Exa key also permits ordinary `web_search` requests
+from the built-in agent or an authored agent declaring the tool. Each
+can disclose a phrase and spend account credits without prompting,
+including on queued turns. Flagged phrases on either route and sensitive
+page URLs require a one-time decision. Project restrictions and Off
+choices persist. Built-in network MCP attachments, including earlier
+guided search attachments, need a separate Auto grant. Authored HTTP
+remains unavailable in Auto. One-shot acceptance grants no interactive
+Web access.
 
 ### What `auto` can still get wrong
 
@@ -1052,7 +1056,10 @@ use their own approval rules, with Remember retired.
 | A delivered saved-result command (no hard stop) | a card (`saved_result`) | **runs** |
 | The Remember answer (`Ctrl+O`) and the project's remembered command grants | pre-approve a command in `auto` only, while no file was written since | **retired in every mode** (OD-U9-38): nothing reads them once `auto` consults no grant. The answer is no longer offered, the grants file is neither read nor written (it stays on disk), `/permissions` drops its Remembered section, and the project write marks of [ADR-0138](../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and the publication suspension of [ADR-0160](../../decisions/0160-native-file-publication-suspends-remembered-commands.md) go with them. The exact-argv session answer (`Ctrl+G`) and the verify kind stay in `ask` and `accept-edits` |
 | `fs_write` outside every authorised root, or to a protected path (a file tool) | floor | floor; a refusal decided from the path text returns to the model ([below](#what-no-longer-ends-a-turn)) |
-| Egress, OS, a discovered MCP tool | runs (D90) | runs (D90) |
+| Granted OS and local MCP tools | runs (D90) | runs under existing consent and startup controls |
+| Built-in network MCP tools | separate authority | only the exact attachment's separately approved Auto subset |
+| Built-in pages and search, selected keyed search on an authored agent | separate authority | [routine requests run and flagged requests ask](#interactive-network-actions) |
+| Authored HTTP | egress | unavailable |
 | `auto` + confinement | unit 8's original design: a command nobody approved (C1 or C2) runs confined, with a card for the rest | eligible in-process Node tests can run confined on the opt-in macOS profiles [below](#confinement-in-auto) |
 
 The `!` escape uses the same guard: in `auto` a typed command runs, and a hard stop asks. In `ask` and `accept-edits` a
@@ -1215,9 +1222,14 @@ or saved command approval substitutes for a missing permission.
 | Authored HTTP, including GET | Review once per request | Unavailable | Unavailable |
 | Built-in public HTTPS page GET | Review once per request | Routine reads run. Sensitive links ask | Review once per request |
 | Built-in account-free search | Review once per request | Routine phrases run. Sensitive phrases ask | Review once per request |
-| Selected personal search key | Review once per request | May spend credits. Sensitive built-in searches ask | Built-in chat only, review cost and request each time |
+| Built-in search with a selected Exa key | Review once per request | Routine phrases can spend credits. Sensitive phrases ask | Review cost and request each time |
+| Authored `web_search` with a selected Exa key | Review once per request | Routine phrases can spend credits. Sensitive phrases ask | Unavailable |
 | Built-in network MCP, including guided search | Review once per request | Only the separately approved Auto tools | Unavailable |
 
+An authored agent needs a `web_search` declaration and a selected key.
+It cannot inherit the built-in account-free route. A missing route,
+invalid request or recognized secret stops the call. OS confinement
+changes none of these decisions.
 In every eligible mode, [Web count limits](settings.md#web-limits)
 are optional and off by default. This includes earlier project choices
 and paid Exa accounts. Sent failures count toward a configured cap.
@@ -1363,7 +1375,9 @@ The long form of [the acceptance](#the-acceptance) records the risks disclosed b
 |-------------------|-----------------|-----------------|
 | **A steered agent runs something you did not ask for.** Text it reads (a web page, a file, a tool or MCP result) can carry instructions | the hard stops; the floors; every call is a transcript row (the program, its verb where the classifier's tables know it, and its argument count; `/details` shows the whole call); `Esc` | use `auto` where you trust the code and the tools; watch the transcript; prefer `ask` in a project you just cloned |
 | **Commands run project code as you**: package scripts, `Makefile` recipes, tests, builds, install scripts, git hooks and filters | nothing in `auto` reads that code | read the scripts of a project you do not trust before using `auto` there |
-| **Network, MCP and OS actions, installs and pushes run without a card** | force pushes, deletions on a remote, publication and the cloud changes it recognises stop; MCP servers need your consent to start | register only MCP servers you trust; keep credentials out of the workspace |
+| **Installs, pushes, granted MCP and OS actions can run without a card** | Recognized remote hard stops ask. Built-in network MCP tools require a separate Auto selection. Authored HTTP stays off. | Review server access and the models and fallbacks that can receive results in `/permissions`. |
+| **Routine page reads and Exa searches can disclose data on queued turns too** | Sites receive paths and query values. Exa receives phrases. The fixed, account-free Exa MCP route needs no registration or separate server consent. Sensitive requests ask. | Turn off reads or search in `/permissions`. Use Ask for per-request review. |
+| **A selected Exa key can spend credits beyond your model budget** | This includes previously selected accounts and authored agents declaring `web_search`. Searches and page reads have no per-turn count cap by default. | Set [Web limits](settings.md#web-limits) or switch to account-free search. |
 | **Commands can delete or overwrite project files and rewrite local git history**, and undo does not cover them | changes outside the project and throwing away uncommitted work stop | commit before a long run; `/undo` covers only the agent's own file edits, and only while undo is on |
 | **The stops read the command line and know a fixed list of programs and actions** | the model is told to run commands directly; wrappers such as `env`, `timeout`, `nohup` and the launchers (`npx`, `pnpm exec`) are unwrapped | a shell string, a script, a package script, a program or write verb not in the tables, a wrapper the grammar cannot finish, or a link that points outside the project hides a stop; on Windows file commands usually run through a shell |
 | **Commands can read your files and send them over the network** | secret files named on the command line stop; the file tools refuse protected paths | keep credentials out of the workspace and out of reach of the project's code |

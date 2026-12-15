@@ -2,10 +2,10 @@
 
 > Status: Living
 
-> Last updated: 2026-12-14 · [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+> Last updated: 2026-12-15 · [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 > closed MCP credential custody, local discovery and cancellation work.
 > The [MVP-7 profile register](phases/mvp-7/results.md#activation-and-handover)
-> records controlled network behavior and the remaining activation gates.
+> records development validation and the remaining production gates.
 
 > Earlier: 2026-11-29 — PR #103 is merged (`79479a62`); the section [MVP-11 PR #103 review follow-ups](#mvp-11-pr-103-review-follow-ups-2026-11-28) gained two entries from the last commits (the `/models` popup miss whose cause was not found, and the limits left alone on purpose), and nothing in it was closed by the merge. Earlier, 2026-11-28 — a new section, [MVP-11 PR #103 review follow-ups](#mvp-11-pr-103-review-follow-ups-2026-11-28), holds the maintainer decisions and the deferrals the external review of PR #103 left open. Earlier the same day: [MVP-11 close-out follow-ups](#mvp-11-close-out-follow-ups-2026-11-28), what the close-out audit left open on purpose. Earlier: 2026-11-27 — a new section, [MVP-11 unit 9 follow-ups](#mvp-11-unit-9-follow-ups-2026-11-27), holds what unit 9's six review rounds and security sittings left open on purpose. Earlier: 2026-11-27 — a new section, [MVP-11 unit 8 follow-ups](#mvp-11-unit-8-follow-ups-2026-11-27), holds what unit 8's three review rounds left open on purpose. Earlier: 2026-11-27 — a new section, [MVP-11 unit 7 follow-ups](#mvp-11-unit-7-follow-ups-2026-11-27), holds what unit 7's two review rounds and three focused sittings left open on purpose. Earlier: 2026-11-26 — a section, [MVP-11 unit 6 follow-ups](#mvp-11-unit-6-follow-ups-2026-11-26), holds what unit 6's two review rounds left open on purpose. Earlier: 2026-11-24 — a new section, [MVP-11 follow-ups](#mvp-11-follow-ups-2026-11-24), holds the open sub-questions and the spike evidence still owed. Also 2026-11-24 — [PR #102](https://github.com/HodeTech/Relavium/pull/102) is merged (`c17e9763`): the entries that listed the full gate and the build as owed are closed with the run that met them (the Windows runbook rows stay owed), the three stray fixture directories were removed, and one entry holds the 138 intentional SonarCloud smells that need a maintainer's mark on `main`. Also 2026-11-24 — five entries that named the "common-language increment" now name [MVP-11](phases/mvp-11.md) (the legend builder move, the legend rewording, the glyph-only node rows) or say that nothing owns them yet (the gate-notice rows, the agent strip row). Also 2026-11-24 — the PR #102 review and its three security sittings are in [their section](#pr-102-review-2026-11-24--findings-answered-refuted-and-deferred); four older entries are closed in place (the append-only files' symlink window, the cross-process gate-resolve TOCTOU, a symlinked destination file under `--force`, the pricing sentence), and three carry an update. Earlier: 2026-11-23 — the MVP-8 step 5 reviews are in [their section](#mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open). Earlier: the MVP-8 step 4 review round 1 is recorded in [its section](#mvp-8-step-4-review-2026-11-23--round-1-closed-by-the-fixes-and-what-is-left-open), and rounds 2 to 4 in [theirs](#mvp-8-step-4-review-2026-11-23--rounds-2-to-4-closed-by-the-fixes-and-what-is-left-open). 2026-11-22 — the 38 smells PR #101's own lines introduced are refactored (`c27a350c`) and 149 false positives are marked on `main`; see [SonarCloud gate on PR #101](#sonarcloud-gate-on-pr-101-2026-11-21) and the [Sonar cleanup before MVP-8](phases/phase-2.6-conversational-authoring.md#sonar-cleanup-before-mvp-8-2026-11-22). 2026-11-21 — PR #101 (MVP-4) is **merged to `main`** (`0a599a36`; the [merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-101-merge-checkpoint-2026-11-21) owns the evidence); its Sonar gate fix and the 47 smells left on purpose are in [SonarCloud gate on PR #101](#sonarcloud-gate-on-pr-101-2026-11-21). Earlier the same day PR #101 was opened and its review (three reports) answered: the new section [PR #101 review (2026-11-21)](#pr-101-review-2026-11-21--findings-answered-refuted-and-deferred) holds what stays open, and the entries it closed (the ADR-0117 protected-path split, the allowlist widening in `auto`, `reduceApprovalKey`) are marked below. 2026-11-19 — PR #100 (native adapter Inc 1, CI once per commit, the narrowed coverage run) is merged to `main`; the native adapter entry, the C4 entry and the PR #99 merge CI observations carry the update. 2026-11-18 — the register is now three files, every checklist entry carries one of three markers, and a stale-entry sweep reworded or closed the entries listed in [Sweep of 2026-11-18](deferred-tasks-history.md#sweep-of-2026-11-18). PR #99 (MVP-3) is merged to `main`; the CLI MVP still comes first (maintainer, 2026-10-26) and Wave 3 Steps 9c–19 stay pending, not declined. The header text that stood here before is kept in the [closed record](deferred-tasks-history.md#earlier-file-headers-verbatim).
 
@@ -342,7 +342,7 @@ Entries that matter most whatever file they sit in: every entry rated **High**, 
   packages/shared/src/content.ts, apps/cli/src/engine/mcp-servers.ts; ADR-0088 §4)*
 - [ ] **MCP `stdio` spawn — `npx` dependency pinning ([ADR-0052](../decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §2).** *[Moved 2026-11-18: the entry this continues, "MCP `stdio` spawn — consent before a local spawn", is closed and now sits in the [closed record](deferred-tasks-history.md#multimodal-forward-obligations-carry-the-not-yet-coded-pieces--see-adr-0031--closed-entries).]* The **other half** of the entry above, deliberately left open: consent answers *"may this program run?"*, not *"is this program the same code it was yesterday?"* An approved `npx -y @acme/server` re-resolves the package on every spawn, so the registry — not the grant — decides what executes, and the fingerprint cannot see it (the declaration is byte-identical). Pin the package version/integrity for the built-in auto-install servers, and consider surfacing the resolved version at the consent prompt. Unscheduled: it needs a decision on where a lockfile for a *tool the user declared* would live. *(packages/mcp/src; apps/cli; ADR-0052 §2; ADR-0029 trust model)*
 - [ ] **MCP lazy connect.** [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) preserves startup initialization, live discovery and ADR-0084 spawn consent. The local discovery cache conveys no authority to connect lazily. Moving connection to first tool use requires its own reviewed decision.
-- [x] **MCP network Bearer custody.** PR #106 landed the [typed network authentication contract](../reference/shared-core/mcp-integration.md#network-authentication) and isolated host custody. [Built-in network attachment and execution](phases/mvp-7/network-mcp.md) remain gated.
+- [x] **MCP network Bearer custody.** PR #106 landed the [typed network authentication contract](../reference/shared-core/mcp-integration.md#network-authentication) and isolated host custody. [Built-in network attachment and execution](phases/mvp-7/network-mcp.md) are available for maintainer validation under [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md). Production qualification remains open.
 - [x] **MCP discovery cache and local cancellation.** PR #106 delivered the [bounded tool-list cache](../reference/shared-core/mcp-integration.md#discovery-cache-and-registry-boundaries) and [local cancellation checks](phases/mvp-9.md#step-6-mcp-implementation-and-review--2026-12-07). SDK signal propagation landed with ADR-0088 §1.2.
 - [ ] **Other MCP follow-ups.** A generalized secret resolver and legacy ToolId comment cleanup remain open.
 - [ ] **Streaming media triad (`media_start`/`media_delta`/`media_end`) — host-deferred ([ADR-0046](../decisions/0046-inline-media-out-via-generate-streaming-triad-deferred.md) §4).**
@@ -1326,15 +1326,11 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
   follow; the same actor already has local RCE, and the sensitive-read floor still refuses a NAMED secret store even
   there. A future opt-out (`allow_aliased_reads` config, or resolving the inode's other name against a tool-known
   pnpm store root) would let a stricter deployment disable even this. *(low · apps/cli/src/engine/tool-host/fs.ts)*
-- [ ] **Target-scoped approval cache + a per-tool preview target (ADR-0057 review elevation).** The once/always
-  `ApprovalCache` is keyed by tool id only, so an `[a]lways` grant blankets every allowlisted target of that tool
-  for the session (a `write_file` always covers every non-protected path; an `http_request` always covers every
-  `allowedDomains` host). It is bounded (enforcePolicy's allowlists + the fs protected-paths floor still gate each
-  dispatch) and is the documented accept-edits semantics — but keying by `(toolId, target)` (a path prefix for
-  fs, a host for egress, a server for mcp) would make `always` track what the user actually reviewed. Pairs with:
-  surface the MCP server/tool in `ToolActionPreview` (today `mcp_call`/`web_search` return a BLANK preview, so
-  F3 correctly forbids caching their `always`) — a structured `{mcpServer,mcpTool}` preview would turn the
-  blank-check downgrade into a real, reviewable, cacheable per-server grant. **Scheduled → 2.6.M.** *(medium · apps/cli/src/chat/chat-mode.ts + packages/core/src/tools/{types,registry,builtins}.ts + run-event.ts)*
+- [ ] **Target-scoped filesystem approval cache.** Keep the [2.6.M](phases/phase-2.6-conversational-authoring.md#26m--the-first-class-toolbelt-breadth--rendering)
+  follow-up for narrowing eligible file approvals to the reviewed path scope. Preserve
+  protected-path refusals. The earlier proposal to cache HTTP hosts or MCP servers
+  is superseded for MVP-7 by [ADR-0217](../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md).
+  A request-specific review never creates a reusable network approval.
 
 ## Phase-2 CLI (2.D) follow-ups
 
@@ -2115,6 +2111,13 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
   baseline with seeded differential sweeps for the pure functions, and a store property test. One cumulative D64 round and one sitting then cover everything; a stand-alone
   increment costs two rounds and discards about four of the refactors. A mutation sweep over the five pure files is practical (about 11 s per run). There is no local sonarjs
   lint, so the counts are confirmable only by a fresh Sonar analysis. *(low · apps/cli/src/render/tui)*
+
+### PR 107 provider label timeout
+
+- [ ] **Investigate on recurrence.** The first [CI attempt at `d5c841df6`](phases/mvp-7/results.md#pr-107-checks-at-d5c841df6)
+  reached the provider-label case timeout. Retry and focused local repetitions passed.
+  Preserve the failure logs and compare runner load, timing and the last observed
+  UI state before attributing a cause or changing a timeout.
 
 ### PR #99 merge CI observations (2026-11-18)
 

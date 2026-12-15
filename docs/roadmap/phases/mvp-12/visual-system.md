@@ -271,7 +271,7 @@ Keep the actual secret inside its channel.
 - [ ] Today `preferences.theme` accepts a string without affecting the
   renderer. Document that limit until the [palette controls](palette.md)
   ship. Then update the [configuration reference](../../../reference/contracts/config-spec.md),
-  Settings and examples together. Test legacy strings, both pastel profiles,
+  Settings and examples together. Use the [planned fallback rules](palette.md#planned-resolution-and-fallback). Test legacy strings, both pastel profiles,
   unsupported colour depth and colour disabled. Report the effective fallback
   and preserve the saved choice. Keep broader theme customization in 2.6.L.
 - [ ] Add the reason for `--no-alt-screen` to the README, CLI help, in-app

@@ -392,8 +392,9 @@ generation check has its own disclosure and can incur charges.
 
 ## Search accounts
 
-On a [qualified interactive profile](../../roadmap/phases/mvp-7/results.md)
-a search key belongs to a separate [keychain service](../desktop/keychain-and-secrets.md#entry-naming).
+The standard interactive development build supports search accounts
+with the default operator file. [Production qualification](../../roadmap/phases/mvp-7/results.md)
+remains open. A search key belongs to a separate [keychain service](../desktop/keychain-and-secrets.md#entry-naming).
 It cannot supply a model provider, change the default model or enable
 a project. Saving the masked value does not test it. **Test key** asks
 before sending one fixed phrase and may spend credits. If the attempt

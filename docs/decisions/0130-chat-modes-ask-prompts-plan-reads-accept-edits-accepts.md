@@ -178,3 +178,8 @@ continues to refuse governed writes and other governed actions under this ADR.
 ### MVP-5 Unit 9 implementation update
 
 **2026-12-04.** Entry to Auto requires the current versioned risk acceptance. The Auto mode chooser opens the risk disclosure and confirmation when needed. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+
+> MVP-12 scope note · 2026-12-15. [ADR-0222](0222-inspect-delegated-work-and-recover-without-replay.md)
+> narrows the planned [reuse of a live worker result](../roadmap/phases/mvp-12/recovery.md#4d--reuse-a-result-deliberately)
+> to at most Ask for the turn initiated by that message. Plan remains Plan.
+> Standing grants cannot replace the fresh decision. This does not change the current build.

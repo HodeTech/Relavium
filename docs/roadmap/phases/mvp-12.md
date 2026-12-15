@@ -54,20 +54,22 @@ flowchart TD
     N --> O
 ```
 
-| Unit and owner | Deliverable and exit proof | Review |
-|---|---|---|
-| 0 · [Baseline](mvp-12/verification.md) | Freeze build and command inventory. Capture the two journeys, failing examples, widths and delivery observations with controlled fixtures. | Evidence |
-| 1 · [Terminal system](mvp-12/visual-system.md) and [palette](mvp-12/palette.md) | Protect scrollback and terminal exit, paint all decision keys, bound geometry, share a real field editor and prove effective colours. | Full for fields, evidence and terminal sinks |
-| 2 · [Chat](mvp-12/transcript.md) | Save the draft on an accidental interrupt. Read a streamed answer, a tool failure and a copy result in either renderer. | Full for input and untrusted output |
-| 3 · [Delegation](mvp-12/delegation.md) | Verify actual grants, glob scope and controlled workflow discovery. Replace nine starts with one row. Find a grandchild, its assignment, effort and status. | Full |
-| 4 · [Recovery](mvp-12/recovery.md) | Compare ignored and visible siblings. Correct only a proven preparation failure. Show saved, available, sent and unknown separately. Attach a reviewed result once. | Full |
-| 5 · [Home and discovery](mvp-12/entry-and-discovery.md) | Run a local sample, find Help and Runs, review export, return to the right chat, survive setup and history errors. | Full for startup, export and approvals |
-| 6 · [Reviews and questions](mvp-12/reviews-and-questions.md) | Read context without answering. Complete a parked input gate. Correct early-key messages and inspect or withdraw consent. | Full |
-| 7 · [Settings, permissions and Web](mvp-12/access.md) and [search continuity](mvp-12/search-continuity.md) | Configure and inspect separately. Demonstrate exact effective status, off, expiry, cancellation and return. Keep unqualified switching closed. | Full plus MVP-7 |
-| 8 · [MCP](mvp-12/mcp.md) | Test, browse, reopen, compare granted subsets, repair, detach, disable and remove. No network on browse. | Full plus MVP-9 and applicable MVP-7 gates |
-| 9 · [Scripting](mvp-12/scripting.md) | Show what happened and what to do next. Compare plain, redirected, quiet and machine surfaces. Keep future parser work assigned. | Milestone unless D64 applies |
-| 10 · [Management and terminology](mvp-12/management.md) | One vocabulary and effective-state model across provider, model, mode, budgets, undo and settings. | Full for sensitive paths |
-| 11 · [Qualification](mvp-12/verification.md) | Publish the evidence register, real frames and dissenting or unresolved outcomes. Compare the assembled user journeys against the baseline. | Integrated |
+**Ownership** names the responsible implementation area. Each evidence row records the implementing and reviewing people or agents when assigned. The linked unit describes the work. For [D64](../current.md#next-work--the-cli-mvp), **Full** requires the rigor pass, a fresh cumulative review with no blocker, high or medium finding and a separate security sitting. **Milestone** covers the remaining changes. **Evidence** identifies baseline collection and **Integrated** checks the assembled result. Neither replaces review of a sensitive change.
+
+| Unit | Responsible area | Deliverable and exit proof | Review |
+|---|---|---|---|
+| 0 · [Baseline](mvp-12/verification.md) | CLI verification | Freeze build and command inventory. Capture the two journeys, failing examples, widths and delivery observations with controlled fixtures. | Evidence |
+| 1 · [Terminal system](mvp-12/visual-system.md) and [palette](mvp-12/palette.md) | CLI renderer | Protect scrollback and terminal exit, paint all decision keys, bound geometry, share a real field editor and prove effective colours. | Full for fields, evidence and terminal sinks |
+| 2 · [Chat](mvp-12/transcript.md) | CLI chat | Save the draft on an accidental interrupt. Read a streamed answer, a tool failure and a copy result in either renderer. | Full for input and untrusted output |
+| 3 · [Delegation](mvp-12/delegation.md) | CLI delegation | Verify actual grants, glob scope and controlled workflow discovery. Replace nine starts with one row. Find a grandchild, its assignment, effort and status. | Full |
+| 4 · [Recovery](mvp-12/recovery.md) | CLI session host and core | Compare ignored and visible siblings. Correct only a proven preparation failure. Show saved, available, sent and unknown separately. Attach a reviewed result once. | Full |
+| 5 · [Home and discovery](mvp-12/entry-and-discovery.md) | CLI Home | Run a local sample, find Help and Runs, review export, return to the right chat, survive setup and history errors. | Full for startup, export and approvals |
+| 6 · [Reviews and questions](mvp-12/reviews-and-questions.md) | CLI approvals | Read context without answering. Complete a parked input gate. Correct early-key messages and inspect or withdraw consent. | Full |
+| 7 · [Settings, permissions and Web](mvp-12/access.md) and [search continuity](mvp-12/search-continuity.md) | CLI Web and permissions | Configure and inspect separately. Demonstrate exact effective status, off, expiry, cancellation and return. Keep unqualified switching closed. | Full plus MVP-7 |
+| 8 · [MCP](mvp-12/mcp.md) | CLI MCP management and MCP client | Test, browse, reopen, compare granted subsets, repair, detach, disable and remove. No network on browse. | Full plus MVP-9 and applicable MVP-7 gates |
+| 9 · [Scripting](mvp-12/scripting.md) | CLI shell | Show what happened and what to do next. Compare plain, redirected, quiet and machine surfaces. Keep future parser work assigned. | Milestone unless D64 applies |
+| 10 · [Management and terminology](mvp-12/management.md) | CLI settings | One vocabulary and effective-state model across provider, model, mode, budgets, undo and settings. | Full for sensitive paths |
+| 11 · [Qualification](mvp-12/verification.md) | CLI verification | Publish the evidence register, real frames and dissenting or unresolved outcomes. Compare the assembled user journeys against the baseline. | Integrated |
 
 ## Implementation boundaries
 

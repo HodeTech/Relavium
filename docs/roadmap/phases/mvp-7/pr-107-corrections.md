@@ -1,0 +1,124 @@
+# PR 107 review corrections
+
+[PR #107](https://github.com/HodeTech/Relavium/pull/107) · 2026-12-15 · Review base `d5c841df6` on `development`
+
+Three reviews covered the development CLI, website publication path and
+planning records. This record groups the overlapping findings by behavior.
+Use the [permission reference](../../../reference/cli/command-permissions.md#interactive-network-actions)
+for the current rules and the [results](results.md) for the earlier trials.
+The prior hosted checks describe the reviewed commit only.
+
+## Decisions at the point of use
+
+- The standard development build still offers on-demand public research.
+  Ask, Plan and Accept Edits show the request for a one-time decision.
+  Plan's built-in research exception leaves authored HTTP and arbitrary
+  network tools outside Plan. Auto needs current acceptance. Paid search
+  also needs the selected account. Sensitive phrases require a card even
+  for an authored agent with keyed search.
+- Auto checks the original and decoded path, compound action words, query
+  strings, opaque values and nonstandard ports before a read. For example,
+  cancellation and sign-out links now require a decision. These checks
+  cannot prove that a remote GET is free of side effects. An absent
+  private preview, lost admission or invalid request prevents dispatch.
+  A visible refusal remains a refusal if access changes concurrently.
+- A short disclosure remains approvable once all required content has
+  appeared. The full view is needed for outstanding content. A terminal
+  below the review floor cannot grant access. Guided replies, missing
+  evidence, unsent requests, elapsed retention and exhausted per-turn
+  counts now have distinct displays. A batch reports exhaustion once.
+- Tool refresh reads the active project and rechecks the operator file.
+  It preserves the explanation when Auto falls back to Ask. A narrower
+  observed policy still revokes authority. The agent report uses the
+  model's mode filter. A failed initial configuration read identifies the
+  standard file without printing an operator-supplied path or value.
+
+## Request and evidence boundaries
+
+- A changed model plan blocks credential lookup and subsequent delivery.
+  It cannot trigger a credential refresh. Cancellation keeps precedence.
+  A stale destination cannot turn a denial into a correctable Web count.
+  A bad `maxResults` alone can return fixed correction text with empty
+  arguments. Existing correction and turn budgets still apply.
+- Only a typed pre-send refusal can discard the corresponding prepared
+  effect. A display receipt alone cannot clear uncertainty. A failed
+  initial connection differs from a failed continuation after a POST.
+  Previously delivered effects do not count as a new dispatch. Chat Web
+  does not gain a saved-result replay path.
+- The [export mapping](../../../reference/contracts/agent-session-spec.md)
+  uses built-in chat provenance for attached MCP tools, including guided
+  search. Attachment names cannot become workflow grants. The structural
+  receipts expose no payload lengths. Authored MCP bindings retain their
+  existing mapping.
+- Page extraction keeps the body around an article and indicates omitted
+  text when a main region displaces visible content. Heading levels survive
+  without inventing content for empty headings. A numeric guide title is
+  distinct from a status page. Prefixes preserve Unicode pairs. Shaping
+  marks in text are checked both with and without the marks. Raw and decoded
+  HTTP addresses retain stricter checks.
+
+## MCP attachment and credential lifetime
+
+- Interactive shell attachment receives the installed profile and a real
+  terminal check. A noninteractive repeat may verify an existing decision
+  without creating one. A listing without evidence about the model
+  destination reports unverified status. Withdrawal remains available
+  when a marker is unreadable.
+- Revoking Auto alone stops unattended calls and leaves an independently
+  valid Ask attachment usable. A removed attachment, changed selection,
+  changed credential or stale discovery still blocks use. Fresh and
+  resumed sessions require the same review capabilities.
+- A reviewed transport needs a dispatch guard. The host checks admission
+  at the connection boundary. Authenticated listing remains discovery-only.
+  A bad schema is isolated. A local callback refusal survives SDK error
+  normalization. The [MCP contract](../../../reference/shared-core/mcp-integration.md)
+  describes continuation paths and Bearer custody.
+- Search setup explains the status of a stored guided route when switching
+  providers. Its separate Auto grant can be stopped independently. No
+  automatic provider substitution or billing fallback was added.
+
+## Qualification and publication
+
+- [Search scoring](../../../../tools/web-qualification/README.md) keeps
+  model and revision provenance and rejects inconsistent evidence. Earlier
+  exploratory counts and scripted responses remain historical observations.
+  Missing raw trial provenance cannot be reconstructed from a review.
+- [Release checks](../../../../tools/cli-package/README.md) retain a separate
+  refusal for unqualified network profiles even if the interim custody
+  check returns successfully. This does not change local build activation.
+- The website bundle now goes through a separate loopback preview before
+  switching the public pointer. The [upgrade procedure](../../../runbooks/deploy-website-to-hetzner.md#upgrade-an-existing-host-to-staged-previews)
+  requires the receiver and both Caddy files together. Do not assume this
+  change is active on the server. No deployment was performed.
+- Release URLs still support rollback to earlier assets at the same paths.
+  Responses use revalidation. Below-the-fold images load lazily. The
+  current image formats remain in the bundle. Persistent page retirement
+  markers are negative evidence for withdrawn generations. Deleting them
+  without proving that no retained approval can refer to those generations
+  could restore access.
+- The existing PR keeps its published history and website work. The
+  corrections use separate commits. The planning edits for MVP-12 do not
+  implement or activate future controls.
+
+## Reproducing the checks
+
+On macOS arm64 with Node 22.23.1 and pnpm 9.12.3, build the workspace
+before running `pnpm coverage:web`. This offline check covers the Web and
+MCP modules and their related permission popups. Its floors are 88% lines
+and 82% branches. The first passing correction run collected 24 files,
+946 passes and one skip. It measured 90.10% of 13,539 lines, 84.87% of
+5,560 branches and 94.86% of 682 functions across 66 source files.
+These numbers do not cover the entire CLI or replace the package gate.
+
+The [site checks](../../../../site/README.md#release-checks) exercised
+six locales and 18 workflow examples in Chromium, a downloaded workflow,
+approval, rejection and missing-page recovery. Eleven receiver tests and
+four archive and icon tests passed. Caddy 2.11.9 adapted both configurations.
+A loopback-only instance served all 25 packaged files to the receiver's
+byte comparison, including the custom 404 response. The live host's PAM,
+systemd and public TLS behavior require operator verification.
+
+The [production checklist](qualification.md#exit-checklist) remains open.
+No real credential, billable service or external MCP endpoint was needed for
+these corrections. Hosted platform jobs and live service qualification
+answer separate questions.

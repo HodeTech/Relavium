@@ -31,3 +31,5 @@ The [provider assessment](../analysis/account-free-search-2026-12-14.md) leaves 
 
 - Even a tool name may be sensitive. Store only eligible identifiers privately, expire them with the observation, validate on every read and provide a safe unnamed fallback.
 - New navigation adds return states. Test changed registrations, draft protection, nested backtracking and concurrent withdrawal in every host.
+
+> Related scope · 2026-12-15. [ADR-0084](0084-consent-before-a-local-mcp-spawn.md).

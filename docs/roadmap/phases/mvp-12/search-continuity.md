@@ -1,14 +1,27 @@
 # MVP-12 unit 7B — Keep a search understandable when a service stops
 
-> [Phase](../mvp-12.md) · [Setup](access.md) · [2026-12-14 service assessment](../../../analysis/account-free-search-2026-12-14.md)
+> Planned · CLI Web and permissions · Full D64 review plus MVP-7 qualification · [Phase](../mvp-12.md) · [Setup](access.md) · [2026-12-14 service assessment](../../../analysis/account-free-search-2026-12-14.md)
 
-**Deliver now in the UX phase** a truthful single-service selection, recoverable limitation, source and attempt details, visible off switch and a local alternative. **Hold automated switching** under the explicit insufficient-provider exception. There is no qualified pair of independent account-free services. Do not draw a working backup checkbox, imply that Exa is active on install or count personal credits as a fallback.
+**Unit 7B** will show one selected service, a recoverable limitation, source and attempt details, a visible off switch and a local alternative. **Hold automated switching** because the [service assessment](../../../analysis/account-free-search-2026-12-14.md) could not qualify two independent account-free backups. This is the stop condition in the [operator notes](findings.md#input-inventory). Do not draw a working backup checkbox, imply that opening the CLI contacts Exa or count personal credits as a fallback.
 
 [ADR-0215](../../../decisions/0215-offer-account-free-search-through-one-selected-route.md) still governs the route. [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) resolved the D90 design review. Activation evidence remains separate. [MVP-7](../mvp-7.md) owns transport, qualifications and any later ordered execution. The following extends the [two-service option](../mvp-7/search-routing.md) as a **conditional design** for up to three recipients. It grants no network access.
 
-## What to show today
+## Single-service experience
 
-Keep route and eligibility on adjacent lines, e.g. **Without an account · Exa MCP** and **Off · setup required**. For a limited search say **Exa limited · no other service contacted** only from matching evidence. Otherwise use **Could not confirm a response · your query may have been sent**. Inspecting the status never resubmits the phrase. Offer a local continuation, a direct read of a user-supplied URL if eligible, and an explicit settings change between turns. Never automatically submit an old request after a change. Report an uncertain key charge independently. Retain the user's draft.
+Keep route and eligibility on adjacent lines, e.g. **Without an account · Exa MCP** and **Available on request** for the [standard development build](../mvp-7/results.md#activation-and-handover) without a prior choice. Show **Off** for an explicit withdrawal. For a limited search say **Exa limited · no other service contacted** only from matching evidence. Otherwise use **Could not confirm a response · your query may have been sent**. Inspecting the status never resubmits the phrase. Offer a local continuation, a direct read of a user-supplied URL if eligible, and an explicit settings change between turns. Never automatically submit an old request after a change. Report an uncertain key charge independently. Retain the user's draft.
+
+### Acceptance for unit 7B
+
+Run the [controlled journey](verification.md) in Home and standalone chat in both renderers. Use one synthetic recipient and a second receiver that must observe zero requests. Record the build, displayed state, number of sends, any possible charge, evidence shown and draft after return.
+
+| Case | Expected observation |
+|---|---|
+| Inspect availability before searching and after withdrawal | No contact on inspection. After Off a stale call makes no send. |
+| Reviewed success or confirmed service limit | One search, one named recipient and an accurate result or limit. No backup and no automatic retry. |
+| Disconnect after admission | One possible send. Report uncertainty and preserve the draft. A local continuation or a settings change sends nothing. |
+| Selected keyed account and uncertain settlement | Expose the possible charge separately. No automatic switch or resubmission. |
+
+Require matching UI and receiver evidence, including refusal and cancellation. Keep acceptance open until the results and separate security review are recorded.
 
 ## Conditions for a later ordered choice
 

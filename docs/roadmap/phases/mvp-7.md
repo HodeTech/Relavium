@@ -1,6 +1,6 @@
 # MVP-7 — Web search, page reading and network MCP in chat
 
-> **2026-12-15 · Implementation complete on `development`. Production qualification open.** [Try it](mvp-7/qualification.md#try-the-standard-build) · [Production evidence](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
+> **2026-12-15 · Implemented for maintainer validation on `development`. Production qualification and release evidence remain open.** [Try it](mvp-7/qualification.md#try-the-standard-build) · [Production evidence](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
 
 [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
 amends the earlier setup journeys. Built-in interactive chat offers public
@@ -96,7 +96,7 @@ No Web capability was enabled by PR #106.
 |---|---|---|
 | [G30, rows 13a–13c](phase-2.5.5-hardening-and-remediation.md#proposed-implementation-increments) and the [D65 order change](phase-2.5.5-hardening-and-remediation.md#mvp-priority-reset--2026-11-04) | Implement the accepted [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md) policy. Prove a permitted authored chat can reach approval and dispatch. | Recut 13c around the present Home. Leave decomposition steps 12 and 14 paused. G30 alone grants the default agent nothing. |
 | [2.6.M](phase-2.6-conversational-authoring.md#26m--the-first-class-toolbelt-breadth--rendering), including the search-provider part of 2.6.I | Activate `web_search` in Home chat and standalone chat. Read a page through `http_request`. Ship setup, previews, source inspection, permissions and recovery. | Keep the workflow preflight. A result URL, a provider key and a permission to read a page are three different things. |
-| [MVP-A14 and MVP-A21](phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04), D62 and [D90](../current.md#wave-gating-decisions) | Make built-in Web tools explicit opt-ins. Deliver **network attachment, invocation, separate Auto permission and withdrawal** for the built-in agent under [ADR-0193 §5](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate). | The existing stdio path remains independent. Until its profile qualifies, a built-in network attachment cannot be saved or used in any mode. |
+| [MVP-A14 and MVP-A21](phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04), D62 and [D90](../current.md#wave-gating-decisions) | Offer host-owned research on demand and keep Off and earlier restrictions effective. Deliver **network attachment, invocation, separate Auto permission and withdrawal** for the built-in agent under [ADR-0193 §5](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate). | The existing stdio path remains independent. ADR-0224 enables supported profiles for interactive development validation. Saving an attachment and allowing its Auto use are separate decisions. Production qualification remains open. |
 | [Home management](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) and [MVP-9 V6/V7](mvp-9.md#decisions-and-release-gates) | Extend the one `/permissions` popup with Web and effective outbound permissions. Reuse `/providers`, `/mcp` and the first run. Return integrated MCP evidence to MVP-9. | Catalog production trust, operating trial, platform qualification and release each retain their owner. |
 
 ## Decisions and remaining qualification
@@ -127,7 +127,7 @@ the exact inspected request, including its destination and data.
 | Interactive request | Ask | Accept Edits | Plan | Auto with current risk acceptance |
 |---|---|---|---|---|
 | Built-in `web_search`, public or selected paid account | Once | Once | Once | Routine phrases run, sensitive phrases ask |
-| Authored `web_search` grant | Once | Once | Hidden | Selected keyed route and binding only |
+| Authored `web_search` grant | Once | Once | Hidden | Selected keyed route and binding only. Sensitive phrases ask |
 | Built-in public page GET | Once | Once | Once | Routine reads run, sensitive links ask |
 | Explicitly authored `http_request`, including GET | Once with full review | Once with full review | Hidden | Hidden |
 | Registered network MCP, including an existing guided attachment | Once | Once | Hidden | Run without a card for the exact subset approved for Auto during setup |

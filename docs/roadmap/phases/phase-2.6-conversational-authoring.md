@@ -1108,7 +1108,7 @@ tools on the chat surfaces only, with 2.6.A's pre-flight rejecting an egress/OS 
 rather than shipping a permanent `tool_unavailable`; render v2 ships with diffs and the details
 toggle behind a passed security review, including `write_file`'s approval card (content diff/preview, a
 post-write trace event, and visibility in `auto` mode); a chat `http_request` call reaches the approval
-prompt instead of deterministically failing `domain_not_allowed`; the approval cache is target-scoped; the
+prompt instead of deterministically failing `domain_not_allowed`; the filesystem approval cache is target-scoped and MVP-7 network decisions are never reusable per-tool or per-host approvals. The
 tool-gap table in the research record is closed or explicitly deferred per item. **Required ADR:** toolbelt
 additions + tool-render/approval-preview contract (extends ADR-0029/ADR-0057 posture).
 

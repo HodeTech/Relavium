@@ -22,6 +22,14 @@ The two compositions use the same semantic roles. The dark profile uses light pa
 
 Ratios were calculated on 2026-12-14 from these exact sRGB pairs. Normalize each channel to 0–1, divide by 12.92 through 0.04045, otherwise raise `((c + 0.055) / 1.055)` to 2.4. Weight linear channels by 0.2126, 0.7152 and 0.0722. Divide the lighter luminance plus 0.05 by the darker plus 0.05. Check thresholds before rounding. Use [W3C's contrast method](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) as a design check. Terminal fonts, transparency, dim, bold brightening and user overrides can change the result. The soft surround alone has only 1.42 or 1.15 contrast against the base. Always retain a distinct marker, readable state word and inverse selection treatment. Never rely on fill.
 
+## Planned resolution and fallback
+
+Use the [unit 1 colour precedence](visual-system.md) first. When colour is off, emit no palette colours regardless of saved profile. When enabled, the proposed operator values are `terminal`, `pastel-dark` and `pastel-light`. Treat absent and unknown strings, including the historical `dark`, as Terminal and leave them unchanged until an explicit save. These are planning values only. Do not interpret an existing unversioned string as consent to change colours.
+
+Truecolour support establishes colour depth only. Never infer background brightness from it. On explicit preview, explain which background the profile assumes and show **Use Terminal colours** in the default foreground. Apply a matching choice only after confirmation. When the operator reports a mismatch, the background is unknown to them or they cancel, offer Terminal without changing the previous saved choice. An explicitly confirmed profile can be wrong after a terminal change. Keep a visible text reset action in normal foreground. Never query the terminal for its background.
+
+For mismatched and custom samples record actual cell styles, selected profile, available depth, fallback reason and ability to read and reset the control without accent colours. A mismatch is an unverified contrast case. Only the two specified fixture pairs support the numeric claims.
+
 ## How to offer the choice
 
 1. In `/settings terminal` add **Colours** with **Terminal**, **Pastel dark** and **Pastel light**. Default to the terminal's own ANSI palette when background or colour depth is unknown. Offer the appropriate soft samples side by side or in sequence on first explicit visit. Show one small preview with ordinary text, a selected row, a hint, running, waiting, success, failure and a code fragment. Do not interrupt startup. Escape restores the previous choice without a write.

@@ -504,21 +504,28 @@ A public tool preview or a remembered approval cannot stand in for it.
 The [chat projections](built-in-tools.md#interactive-web-tools) use
 bounded evidence and untrusted-data marking. They bypass the generic
 full-result spill. Keep arguments, response bodies and source text
-out of structural events. Recheck recipients on the next model handoff
-even when no tools remain on offer. When the model destination
-changes, a remote error still counts as a completed request for the
-warning against repetition. A local denial cannot supply that fact.
+out of structural events. Recheck recipients before key resolution and
+at model handoff even when no tools remain on offer. A stale recipient
+plan withheld before provider entry has the local usage disposition
+`not_invoked` with reason `admission_refused`. A completed remote error
+still counts as a request for the warning against repetition. A local
+denial cannot establish that fact.
 
-For the in-process live view, the registry knows when a reviewed
-request was cancelled before dispatch. After entering the tool, only
-a trusted host can confirm that no request was sent. The receipt
-returned by `networkReceipt` may include `sent`. Only an explicit
-`false` confirms non-dispatch after entry. The completion variant of
-`ToolLiveEvent` can then carry `networkNotSent: true`. A confirmed
-unsent cancellation appears as an unsuccessful call. A denial remains
-a denial. An admitted request with an uncertain effect stays unknown.
-This display status leaves the journal and streamed event schema unchanged.
-Resuming a chat does not reconstruct these live labels.
+For a journaled call that entered dispatch, discard a prepared claim
+only on typed proof that the effect never left the process. The registry
+recognizes `ToolUnavailableError` or a `tool_denied` dispatch error with
+`refusedBeforeSend: true`. The guarded MCP host can establish this for
+the initial POST when a fresh socket fails before connection. Losing a
+reply or a later continuation cannot establish it. Preserve ambiguous
+effects and unresolved claims when settlement fails.
+
+The `networkReceipt` send flag is display evidence only. A live completion
+can carry `networkNotSent: true` for a cancellation before dispatch,
+a typed pre-send refusal or a trusted unsent observation. An unknown
+network outcome takes precedence over a conflicting display flag.
+A confirmed unsent cancellation appears as an unsuccessful call and
+a denial remains a denial. Live labels do not change the streamed event
+schema or reappear on resume.
 
 ## Result bounding and spill-to-file
 

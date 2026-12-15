@@ -349,7 +349,7 @@ and the separate platform evidence above.
 
 Step 2 continues with the authoring, history and session identity migration.
 The MCP architecture was accepted independently in `dda07d065`. MVP-7/D90
-still gates built-in network activation.
+still gated built-in network activation at that checkpoint. See the later [development validation decision](../../decisions/0224-review-built-in-web-requests-at-use.md).
 
 #### Provider identity readers checkpoint — 2026-12-07
 
@@ -1185,7 +1185,7 @@ The [MVP-7 network work](mvp-7/network-mcp.md) covers MVP-A21
 attachment, execution, withdrawal and [Auto execution without prompts](mvp-7/qualification.md#auto-interruption-test).
 The [controlled results](mvp-7/results.md#activation-and-handover)
 return to V6 and V7. The [D90 decision](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
-still requires qualification before activation.
+still requires production qualification. [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md) permits maintainer validation in the ordinary interactive development build.
 
 The agreed scope is the maintainer's direction. The following technical
 policies govern the staged implementation. The current runtime retains its
@@ -1196,7 +1196,7 @@ existing behavior until the corresponding cutover is qualified.
 | Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accepted 2026-12-06. Qualify the provider registry, route authorization and migration before runtime cutover. Header custody remains subject to ADR-0108. |
 | Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accepted 2026-12-06. The ADR records refresh, the offline floor, operator authority and partial supersession. Verify trust, install and egress requirements before V4 changes catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
 | Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accepted 2026-12-06. Prove unknown-price and credit-cap behavior, safe repricing, and historical provenance before the money cutover. |
-| MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) was accepted on 2026-12-07 and owns the management and typed config writer for [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). The scoped attachment and separate unattended decision are the conditional floor. The [MVP-7/D90 checks](../current.md#wave-gating-decisions) must pass before the built-in chat agent gains network MCP authority. |
+| MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) was accepted on 2026-12-07 and owns the management and typed config writer for [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). The scoped attachment and separate unattended decision are the conditional floor. The [MVP-7/D90 checks](../current.md#wave-gating-decisions) govern production. [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md) permits scoped network MCP validation in the standard interactive development build. |
 | Evidence of current price defects | Exercise the custom-route estimate locally, including a collision, and verify the DeepSeek multiplier against eligible original evidence. Close both within V1/V5 with fixtures and compare the first catalog seed against an explicit list of approved corrections. |
 | Public operations | HodeTech selects a stable domain and publisher owners, confirms host access and retention, proves signer compatibility and chooses the licensed source policy before stable publication. The staging trial can use offline test roots and fixture data while those dependencies are resolved. |
 | Vendor-specific launch gates | Verify Evren's live account model list, terms, native credit policy and outcome-unknown behavior. Record an actual listing review before enabling it in the public catalog. Prove the general credit and recovery flow in MVP-9 with controlled fixtures even if any particular provider remains unqualified. |

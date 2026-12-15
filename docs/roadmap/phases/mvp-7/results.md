@@ -1,12 +1,13 @@
 # MVP-7 integrated results
 
-**2026-12-15 · implementation complete on `development` · production qualification open.** The
+**2026-12-15 · implemented for maintainer validation on `development` · production qualification and release evidence remain open.** The
 [phase plan](../mvp-7.md), [qualification protocol](qualification.md)
 and [implementation history](implementation-log.md) separate the decision,
 the code and the evidence. The comparison starts at the pre-Web integration
 tree at `a7595b0a5`. The independent planning change at `915823aab`
 documents MVP-12 and includes a separate account-free search assessment.
-The single-route rule remains in force.
+The single-route rule remains in force. See the [PR 107 review corrections](pr-107-corrections.md)
+for changes after the hosted checks at `d5c841df6`.
 
 ## Activation and handover
 
@@ -18,7 +19,7 @@ remaining production evidence, independent of development availability.
 | Profile | Evidence available | Disposition |
 |---|---|---|
 | Operator HTTP policy and editor | [13a](implementation-log.md#g30-row-13a), [13b](implementation-log.md#standalone-chat-and-the-private-review-13b), [13c](implementation-log.md#home-and-global-permissions-13c) | G30 implemented with controlled dispatch. The global list alone grants no tool. Production authored HTTP still needs a qualified host. |
-| Guided Exa MCP | Installed SDK, synthetic listing, exact namespaced identity, one phrase, bounded server text, refusal and withdrawal | [Live adapter check](#live-adapter-checks) returned usable text for 60 of 70 calls. Human scoring, retention, availability and service rights remain open. [No backup pair qualified](../../../analysis/account-free-search-2026-12-14.md). |
+| Guided Exa MCP | Installed SDK, synthetic listing, exact namespaced identity, one phrase, bounded server text, refusal and withdrawal | [Live adapter check](#live-adapter-checks) returned usable text for 60 of 70 calls before the excerpt layout correction. Human scoring, retention, availability and service rights remain open. [No backup pair qualified](../../../analysis/account-free-search-2026-12-14.md). |
 | Personal Exa key | Separate account generation, masked management, durable account test, tier 3 chat calls and optional per-turn cap | [Live adapter check](#live-adapter-checks) returned five hits on each of 70 calls. Retrieval missed target. Independent billing and native unattended use remain open. No automatic fallback. |
 | Built-in GET | Public pages on demand, selected project origins, live retirement, static extraction and source details | Two [live adapter reads](#live-adapter-checks) and a maintainer report of a completed page read in Ask. Installed dependency, platform and quality checks remain open for production. |
 | Built-in network MCP | Registration, selection, independent Auto subset, SDK admission, cancellation and revocation | MVP-A21 network implementation is controlled. Return V6 and V7 to [MVP-9](../mvp-9.md#acceptance-and-evidence) with real transport, installed cross-process and platform qualification open. Existing local stdio remains independent. |
@@ -39,7 +40,9 @@ catalog trust, publication and MVP-10 remain separate decisions.
 [fixed cases](../../../../tools/web-qualification/README.md) had identifier
 `web-2026-12-14-02d50469d73c98e3ef8ec7b20138419e00faab904ff3dabe8f93fb7185403ffc`.
 See the [qualification criteria](qualification.md#search-quality-and-cost)
-for interpretation. **Retrieval is below target.**
+for interpretation. **Retrieval is below target.** The figures predate
+the excerpt layout correction. They record a direct observation, without a
+committed collector or per-call receipts for independent reproduction.
 
 The harness invoked the two installed search adapters directly with
 the same public prompts. Each route received 30 English and 30 Turkish
@@ -85,7 +88,7 @@ Keep the original questions and thresholds fixed.
   and `concept-6` through `concept-8`.
 
 The MCP response is one unverified observation. Only ten of the 60
-lookups retained five visible URL labels. A target appeared in a
+non-control lookups (70 calls including controls) retained five visible URL labels. A target appeared in a
 URL line for 17 English and 14 Turkish lookups. These labels provide
 no verified hit count or ranking. Ten responses yielded **No usable
 response**. They were English and Turkish `api-9` and `version-4`,
@@ -95,8 +98,10 @@ distinguish provider refusal from unusable content.
 
 This observation exposed a [layout change](search.md#preserve-useful-evidence-within-the-budget).
 An early long passage could consume the excerpt before later links.
-After the initial layout correction, four public format probes retained five
-labels each within 8,192 bytes. Another probe returned no usable response.
+After the initial correction, four informal format probes retained five
+labels each within 8,192 bytes and another returned no usable response.
+The record lacks their individual dates, revisions and case IDs. Exclude
+those probes from qualification evidence.
 The [subsequent whitespace and link checks](#final-review-corrections)
 used offline fixtures. The original measurements remain unchanged.
 
@@ -160,7 +165,7 @@ these tests. The fixtures prepare the decisions before the first prompt.
 | 8 full turns · two hosts × two render modes × two routes | Per case, one search, two GETs in order and one team lookup. Five model requests, four successful displays, four untrusted exposure callbacks, four automatic approvals without reviewer or latency, two committed effects with null results. Zero prompt callbacks, reviewer consultations or observed approval sheets. The scripted answer compares 30 and 15 seconds. |
 | 4 queued journeys · both hosts and both modes | Hold the first request during typing. Release the queue automatically. Three keyed searches and one controlled remote write in each of two turns. Resume each through standalone chat for the seventh search. Compare every numbered phrase and both writes. No replay or new approval. Standalone also switches to Ask and back. |
 | 12 search outcomes · both hosts and both modes | Offline resolution yields zero sends. Empty and unusable replies each yield one. No prompt, no second service. Check connection and access guidance without a restart. Inspect unsent details for a neutral cost label. |
-| 2 partial turns · standalone | Withhold either page selection or the team's Auto grant. Retain the other evidence, deliver a successful partial reply and disclose the missing check. Two sends and zero prompts in each run. |
+| 2 partial turns · standalone | Withhold either page selection or the team's Auto grant. Retain the other evidence, deliver a successful partial reply and check the scripted model’s disclosure of the missing check. This does not establish that a live model will make the disclosure. Two sends and zero prompts in each run. |
 | 2 limit refusals · standalone | Three searches or five page reads sent. The model no longer sees the exhausted tool. The extra call sent nothing and ended the turn at that revision. [Current behavior](#standard-build-validation) preserves the opportunity to answer. |
 
 The full turns compare the exact phrase and options at each route, both
@@ -651,7 +656,8 @@ exported files matched a clean build of `7d0c44f0e` byte for byte.
 The reviewed pins stayed unchanged. In an offline comparison, both
 functions agreed with their previous versions on all 19,200 input
 combinations. The sample varied the scheme, user information, host,
-port and suffix.
+port and suffix. This was a one-off comparison without a committed
+case generator or digest.
 
 At `83d92d150`, local and hosted CI run `pnpm check:catalog-contract`
 after the build. The local check runs before package production.
@@ -675,8 +681,20 @@ passed all 12 jobs on the second attempt. The first hit the same Rust cleanup
 assertion on macOS ARM64 as the earlier Intel job. The cause remains
 unconfirmed. Neither the native code nor its test threshold changed.
 
-These results cover the application revision. [PR #107](https://github.com/HodeTech/Relavium/pull/107)
-tracks subsequent checks, including the separate website and brand tooling.
+### PR 107 checks at d5c841df6
+
+At `d5c841df6`, [CI](https://github.com/HodeTech/Relavium/actions/runs/49447489330)
+passed all 30 jobs on attempt two. Attempt one hit the 60-second limit at
+`drive-home-providers.test.ts:368`. On macOS with Node 24.23.0, the
+shortened picker and setup label cases each passed six local repetitions
+(9.9–10.6 seconds). The cause of the hosted timeout remains open in
+[deferred tasks](../../deferred-tasks.md#pr-107-provider-label-timeout).
+The [full Node 22 run](https://github.com/HodeTech/Relavium/actions/runs/49447511943)
+passed all 12 jobs on the first attempt. The [website workflow](https://github.com/HodeTech/Relavium/actions/runs/49447495373)
+passed validation and skipped deployment. SonarCloud reported 0 bugs,
+0 vulnerabilities and 291 code smells. These observations cover that
+revision only. They do not establish results for the subsequent review
+corrections or qualify any production profile.
 
 ## Review handoff
 

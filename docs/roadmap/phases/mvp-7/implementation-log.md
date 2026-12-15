@@ -5,6 +5,11 @@
 - **Scope**: [Phase plan](../mvp-7.md) and [qualification protocol](qualification.md)
 - **Decisions**: [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), [ADR-0218](../../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md), [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md), [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md), [ADR-0225](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md) and [ADR-0226](../../../decisions/0226-make-web-turn-limits-optional.md)
 
+Earlier entries describe the build at each recorded revision. For current access,
+start with [standard build validation](#standard-build-and-on-demand-research)
+and [optional Web limits](#optional-web-limits). Empty profile tables, private
+trials and Auto versions before 6 are historical.
+
 ## Independent search assessment · 2026-12-14
 
 The [account-free follow-up](../../../analysis/account-free-search-2026-12-14.md) checked the public Exa and Parallel tool lists against the existing admission code and sampled two public technical lookups through Tavily. These are external observations. No backup pair met the product criteria. The assessment adds no recipient, adapter, permission, live activation or claim of passing ordered integration tests. Preserve ADR-0215. [MVP-12](../mvp-12/search-continuity.md) owns the display and conditional test plan. Keep this finding independent of the ongoing Web implementation.
@@ -211,7 +216,7 @@ Startup mode, availability and the live permission remain separate. The
 one-shot entry points get no additional authority.
 
 For this increment the positive path requires a controlled tool host.
-The installed CLI has no newly enabled HTTP transport. The private
+The installed CLI at that step had no newly enabled HTTP transport. [Standard build validation](#standard-build-and-on-demand-research) superseded this restriction. The private
 [approval view](../../../reference/cli/chat-session.md#authored-http-review)
 uses the existing inspection screen and host acknowledgement. The
 [registry](../../../reference/shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)
@@ -2976,7 +2981,7 @@ require the [full acceptance bar](qualification.md#exit-checklist).
 the terminal and driver helpers used at startup. The bundle check
 walks static imports from Home. Both standalone entries and Home use
 the [same installed table](../../../../apps/cli/src/web/network-targets.ts).
-It has no entries. An explicit configuration path is eligible only for
+It had no entries at that revision. [ADR-0224](#standard-build-and-on-demand-research) later enabled validation profiles. An explicit configuration path is eligible only for
 a separately qualified authored HTTP profile. No setting opts into a
 build profile.
 
@@ -3017,8 +3022,11 @@ authority change follows from passing the tool tests.
 
 The dependency refresh followed [the cooling window](../../../standards/architectural-principles.md#9a-dependency-bump-cooling-window).
 The MCP SDK moved from 1.29.0 to 1.32.2 and smol-toml from 1.7.0 to
-1.9.1. No direct dependency, consumer or production override was
-added. SDK types stay inside the MCP package. A temporary workspace constrained resolution to published
+1.9.1. Those version bumps added no direct dependency or production override.
+Separately, [ADR-0219](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md)
+introduced the CLI parser `parse5-sax-parser` for controlled integration.
+The parser and its two transitive dependencies passed the cooling-window
+check recorded in the page work above. Production review remains open. SDK types stay inside the MCP package. A temporary workspace constrained resolution to published
 versions, then dropped the constraints before frozen installation.
 All 14 changed versions were published by 2026-11-29. The SDK allows
 both majors of its transitive `@hono/node-server`. Version 2.1.11 was
@@ -3092,7 +3100,7 @@ selected a separate target at bundle time. The ordinary and trial
 metafiles must each contain the expected table and exclude the other.
 The [selector](../../../../apps/cli/src/web/installed-profiles.ts) still
 checks the current platform, architecture, terminal and config path.
-The package file list and the empty distributed table are unchanged.
+That trial kept an empty distributed table. The [standard build](#standard-build-and-on-demand-research) superseded the trial.
 
 An unauthenticated initialization and tools listing on the public Exa
 endpoint provided the schema for `web_search_exa`. It passed the local
@@ -3168,8 +3176,7 @@ Live search, account usage and production approval remain open.
 [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)
 at `100918d60` superseded the separate trial. The regular build at
 `3ca14725d` enabled public research at the point of use, personal search
-accounts and supported public HTTPS Bearer connections. Auto version 5
-requires fresh acceptance. Existing restrictions and withdrawals survive.
+accounts and supported public HTTPS Bearer connections. Auto version 5 required fresh acceptance at that step. [ADR-0226](#optional-web-limits) superseded it with version 6. Existing restrictions and withdrawals survive.
 The two reviews led to corrections in `b781a47f5` and `896e75a7b` for
 tool offers, status, cleanup, controls and the reason for review.
 The paid Plan test in `6595c4919` checks the cost disclosure and both
@@ -3339,3 +3346,10 @@ hosted checks at `83d92d150`. Each included a separate assessment
 of chat permissions and URL handling. Neither round found a material
 regression. The publisher, its review pins and production trust
 settings remain unchanged.
+
+## PR 107 review corrections
+
+The [correction record](pr-107-corrections.md) covers the three reports
+against `d5c841df6`. It separates the network and chat changes from the
+website receiver upgrade and the MVP-12 planning edits. The earlier
+[results](results.md) keep their original measurement scope.

@@ -9,8 +9,8 @@
 `relavium` is the command-line surface of **[Relavium](https://github.com/HodeTech/Relavium)** — a
 local-first, multi-model AI agent platform from **[HodeTech](https://github.com/HodeTech)**. Begin in a
 conversational **agent session** in your terminal, graduate it into a git-committable, multi-agent
-`.relavium.yaml` **workflow**, and run it anywhere — all on the same pure-TypeScript engine that powers
-the Relavium desktop and VS Code surfaces. Every step is debuggable, every token and dollar tracked, and
+`.relavium.yaml` **workflow**, and run it anywhere — on a pure-TypeScript engine designed for the
+planned desktop and VS Code surfaces. Every step is debuggable, every token and dollar tracked, and
 nothing leaves your machine unless you choose it.
 
 ## Install
@@ -22,18 +22,19 @@ npm install -g relavium
 Requires **Node.js ≥ 22** (supported lines: 22 and 24). The package is an
 engine-inlined bundle with native SQLite/keychain dependencies. SQLite can fall
 back to a local native build when its install-time prebuild is unavailable.
-The upcoming MVP-3 bundle ships its filesystem metadata adapter as verified
+The v0.2.0 development bundle includes its filesystem metadata adapter as verified
 precompiled assets; it adds no installed-user compiler or runtime download. See
 [packaging](../../docs/reference/cli/packaging.md) and the
 [source build runbook](../../docs/runbooks/local-dev-setup.md).
 
 ## Quick start
 
-The Home-first MVP-2 features are merged to `main`. MVP-3's editing/search,
-inspectable approvals and starting-mode settings are implemented and independently
-reviewed on `development` for the upcoming v0.2.0 milestone. The current npm
-release is `0.1.1`; checkpoint and release status live in the
-[roadmap](../../docs/roadmap/current.md).
+npm still serves **0.1.1**. The steps below describe a **source build**. Home,
+editing, approvals, conversational authoring, provider management and local MCP
+are on `main` through PR #106. The interactive `development` build also enables
+Web research and supported network MCP profiles for maintainer validation.
+[Production qualification and the v0.2.0 release](../../docs/roadmap/current.md)
+remain open.
 
 ```bash
 # 1 · Open Home and connect a provider through its native masked setup
@@ -77,8 +78,8 @@ owns the card and the grants.
 
 ## Why relavium
 
-- **One engine, every surface.** The terminal, desktop, and VS Code run the _identical_ engine — a
-  workflow behaves the same on your laptop and in CI.
+- **One engine, every surface.** The CLI uses the same engine on your laptop and in CI.
+  Desktop and VS Code support are planned.
 - **A chat-to-workflow continuum.** Sessions are persistent and resumable; one command — `/export` —
   turns a proven conversation into a reviewed, committed workflow.
 - **Multi-model with fallback chains.** Route across Anthropic, OpenAI / DeepSeek, and Gemini behind one

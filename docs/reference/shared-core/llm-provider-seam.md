@@ -1554,6 +1554,14 @@ the producer identity scopes the monotonic dispatch ordinal. Valid long authored
 cannot become invalid usage-correlation metadata or collide through truncation.
 A failed acknowledgement prevents provider invocation. Skipped entries require no marker.
 
+Where supplied, `FallbackChainOptions.admitCredentials` must return
+`true` immediately before each `keyFor` call, including retries and
+fallbacks. Refusal or a thrown check blocks credential resolution and
+provider entry with `credential_admission_refused`. A [stale Web
+recipient plan](tool-registry.md#interactive-web-projections) is a local
+admission failure. Keep this check separate from the final request
+check after asynchronous credential resolution.
+
 OpenAI-compatible parameter repair preserves the existing bounded temperature/reasoning fallback.
 Before each additional native create, `LlmInvocationOptions.beforeNativeRetry` settles the prior
 classified failure through the existing complete-only pricing path and a `coverageOnly: true` record,

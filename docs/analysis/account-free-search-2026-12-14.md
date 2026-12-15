@@ -6,7 +6,7 @@
 
 ## What an existing implementation actually does
 
-Compared the current public user guide, provider registry, search wrapper and free-tier implementation, including source blob `1e103dd852ffd9a82d8c62290aae84193ec32d58`. Following the [documentation direction](README.md#maintainer-documentation-direction--2026-11-15), retain the technical observations here.
+The 2026-12-14 comparison covered the public user guide, provider registry, search wrapper and free-tier implementation, including source blob `1e103dd852ffd9a82d8c62290aae84193ec32d58`. Following the [documentation direction](README.md#maintainer-documentation-direction--2026-11-15), the record omits the external product and repository. The blob identifier alone cannot reproduce the comparison. Treat these observations as design context only.
 
 - Separate search and extraction selections can override the shared choice. On an unconfigured installation the discovery order can prefer credentials, managed access or local infrastructure before keyless providers. A separately enabled rescue can also route a failed keyed request through a free service. A configured paid tier excludes that vendor's free route.
 - The current anonymous ring contains Exa, Parallel, Firecrawl and Keenable. A pinned service starts each lookup, otherwise the process rotates its starting index. Each vendor is attempted at most once in the walk. Search advances on recognized limit wording and certain leading HTTP errors including 401, 402, 403 and 5xx. Other errors stop. Extraction has different rules for partial results and origin errors.

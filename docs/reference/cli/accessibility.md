@@ -218,7 +218,7 @@ scrollback and screen-reader support apply; plain output (no TTY or `CI=true`), 
 
 ## Web review and live outcomes
 
-In the [controlled interactive profile](chat-session.md#interactive-web-access),
+For [interactive Web access](chat-session.md#interactive-web-access) in the standard development build,
 the full review keeps the destination in view. Follow the first unread
 range and inspect wrapped spaces before allowing a request. A premature
 approval key cannot confirm the next screen. See

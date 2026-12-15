@@ -7,15 +7,12 @@ publication guard are documented in
 
 ## [Unreleased]
 
-MVP-2 is implemented and independently reviewed, and MVP-11 (one surface language for
-the CLI) is on `main` through unit 10 (PR #103, merged 2026-11-28); the published
-version is still `0.1.1`. Publication remains guarded until the accepted D59
-release path replaces the interim guard. Checkpoint evidence is recorded in the
-[MVP-2 acceptance register](../../docs/roadmap/phases/phase-2.6-conversational-authoring.md#step-4-acceptance-2026-11-10)
-and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/implementation-log.md).
-
-MVP-6 conversational authoring is built on `development`; see its
-[implementation record](../../docs/roadmap/phases/mvp-6/implementation-log.md).
+The published version remains `0.1.1`. The Home and editing work, [MVP-5](../../docs/roadmap/phases/mvp-5/implementation-log.md),
+[MVP-6](../../docs/roadmap/phases/mvp-6/implementation-log.md) and the
+[MVP-9 foundation](../../docs/roadmap/phases/mvp-9/implementation-log.md) are on `main`
+through PR #106. [MVP-7](../../docs/roadmap/phases/mvp-7/results.md) is available for
+maintainer validation on `development`. Production qualification remains open.
+D59 still blocks publication.
 
 ### Added
 
@@ -78,6 +75,10 @@ MVP-6 conversational authoring is built on `development`; see its
   `chat resume/list/export`, `chat --continue` and durable-session exit hints.
 
 ### Changed
+
+- Static HTML reads use the CLI-only `parse5-sax-parser`. The MCP SDK moved
+  from 1.29.0 to 1.32.2 and `smol-toml` from 1.7.0 to 1.9.1. See the
+  [dependency review](../../docs/roadmap/phases/mvp-7/implementation-log.md#dependency-maintenance).
 
 - Home loads the chat interface when a session opens. See the
   [local measurements](../../docs/roadmap/phases/mvp-7/results.md#home-after-deferring-chat).
@@ -368,5 +369,6 @@ The first published CLI — the engine-proving spine and the run/read surface.
 - The engine regression harness adopted as the CI gate (2.K), and packaging + cross-OS install
   verification — the `tsup` engine-inlined ESM bundle published as `npm i -g relavium` (2.L).
 
+[Unreleased]: https://github.com/HodeTech/Relavium/compare/v0.1.1...development
 [0.1.1]: https://github.com/HodeTech/Relavium/releases/tag/v0.1.1
 [0.1.0]: https://github.com/HodeTech/Relavium/releases/tag/v0.1.0

@@ -548,14 +548,18 @@ A **session title** is derived from the first user message (~40 chars, truncated
 
 ## Web access on Home
 
-Open `/permissions` to review the global HTTP domain list and current
-invocation. Pasting a URL for host extraction performs no request.
-Save eligible names locally. Relaunch for additions to become available.
-A [qualified interactive profile](chat-session.md#interactive-web-access)
-adds project Search, **Read pages** and network tool choices. Both Home
-and its chat use the same private operator records. A choice in another
-project gives this project no Web access. On an ordinary launch the
-[unqualified profiles](../../roadmap/phases/mvp-7/results.md) stay closed.
+In the standard interactive development build, open `/permissions` →
+**Web access** to manage project Search and **Read pages**. A new project
+can use [built-in Web research](chat-session.md#interactive-web-access)
+on demand. Home and chat share private operator records. Earlier project
+restrictions and Off choices persist. [Network MCP](mcp-management.md#network-attachments-in-chat)
+requires a separate attachment. Use the default operator file for these
+features. [Production qualification](../../roadmap/phases/mvp-7/results.md)
+remains open.
+
+The global HTTP domain list limits authored HTTP and restricted reads.
+Pasting a URL for host extraction performs no request. Save eligible
+names locally and relaunch for additions to become available.
 
 ## The mode machine (Home ↔ chat in one ink tree)
 

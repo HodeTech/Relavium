@@ -7,17 +7,18 @@
 > restrictions and registered connections retain their scope. See the
 > [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
 
-> Controlled implementation · [Profile decisions and remaining gates](results.md) · 2026-12-14
+> Development validation · [Production checks still open](results.md) · 2026-12-15
 
 See the [implementation log](implementation-log.md) for decisions and evidence.
 Start with the [phase plan](../mvp-7.md) for scope, dependencies, the
-mode matrix after qualification and acceptance by unit. The [current roadmap](../../current.md)
+current development mode matrix and acceptance by unit. The [current roadmap](../../current.md)
 owns live status. This guide covers the CLI side of the
 [agent session](../../../glossary.md#core-concepts).
 
 | Page | Use it to |
 |---|---|
 | [Integrated results](results.md) | Check profile availability, measured outcomes, open qualification work and the handover to MVP-9. |
+| [PR 107 corrections](pr-107-corrections.md) | Follow the three reports through their fixes, tests and remaining verification boundaries. |
 | [Baseline](baseline.md) | Reproduce the local evidence, compare provider constraints and review alternatives. |
 | [Search study](../../../analysis/web-search-2026-12-13.md) | Compare no-account access, free quotas and measured retrieval of official documents. |
 | [Auto study](../../../analysis/auto-network-approvals-2026-12-13.md) | Trace [ADR-0216](../../../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) from policy evidence to the [interruption test](qualification.md#auto-interruption-test). |

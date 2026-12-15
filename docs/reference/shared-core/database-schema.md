@@ -2160,6 +2160,11 @@ claim. A count alone cannot authorize a replacement. The separate
 | MCP credential bindings | Stable binding identity and monotonic revision, destination and registration revision, isolated opaque keychain reference, recorded and retired times. Keep one current revision per exact binding. Pending intent and retired cleanup work are recoverable under the same physical scope. |
 | MCP attachments | Identity and revision scoped to the source-qualified server and admitted operator or project root. Persist the exact registration, destination or stdio proof, optional credential revision, and selected tool IDs and canonical schema digests. Attachments and withdrawal records carry no tool content. |
 | MCP unattended decisions | Exact attachment revision, bound network tool set and a separately reviewable active or withdrawn revision. Keep at most one active decision for the same attachment scope and tool set. |
+| Project search choice | Project identity and version, selected route or Off, required recipient and account or guided attachment binding. |
+| Page-host generation | Host identity and current generation. A stale host generation cannot authorize a restricted origin. |
+| Project page origins | Project identity, current page policy and any restricted origins with their host generations. |
+| Search-key slot | Operator account identity, credential generation and custody state. The key itself remains in the keychain. |
+| Management account-test attempt | Unique attempt identity and preparation or settlement state. Preserve unresolved attempts across restarts. |
 
 Use one immediate transaction to compare source, physical identity and expected
 revision and append a decision or withdrawal. Live authority derives from the

@@ -14,7 +14,7 @@ U03 V-01, V-03, V-07 to V-09, V-16. U04 U-05, U-06, U-09, U-10, U-12. U05 T-01, 
   Creates one file here. Undo depends on the saved copy.
   + 18 lines                                      [v] full diff
 
-  [Ctrl+Y] Allow once         [Ctrl+G] Review wider access
+  [Ctrl+Y] Allow once         [Ctrl+G] Review access for this chat
   [Ctrl+N] Deny  [Ctrl+R] Deny + reason  Esc / [Ctrl+C] stop turn
 ```
 

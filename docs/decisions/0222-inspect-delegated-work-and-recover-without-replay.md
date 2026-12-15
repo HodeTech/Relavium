@@ -29,3 +29,5 @@ Storing full prompts and all tool bodies would expand retention. Retrying a whol
 
 - Older sessions may lack parent or delivery records. Mark gaps explicitly and accept existing rows without reconstruction.
 - Reusing a result can incur model charges and retain an excerpt. Show the exact payload, receiver, coverage and consequences before a new user send. Require review of the journal and host changes.
+
+> Related scope · 2026-12-15. [ADR-0130](0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md), [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md), [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md).

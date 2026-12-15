@@ -767,5 +767,4 @@ permission.
 
 V6 retains the operator and real-terminal trial, the installed transport
 matrix and two-process withdrawal. V7 retains service and native platform
-qualification, recovery, catalog and release evidence. Keep the network
-profile closed until its independent gates pass. Local stdio is unchanged.
+qualification, recovery, catalog and release evidence. The [standard development build](../mvp-7/results.md#activation-and-handover) now enables supported profiles for maintainer validation. Production requires the independent gates. Local stdio is unchanged.

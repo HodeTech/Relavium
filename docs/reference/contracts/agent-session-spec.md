@@ -1255,7 +1255,10 @@ reproducible; snapshots satisfying current authored validation round-trip):
   [`ask_user`](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md),
   delegated tasks, interactive authoring and the [chat Web tools](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md).
   Calling `http_request` or `web_search` in chat cannot establish a workflow
-  grant. Keep only structural Web receipts, with zero input and result byte
+  grant. Apply the same rule to `mcp_` attachments in a recorded built-in
+  chat, including guided search. These bindings belong to the invocation.
+  Authored MCP tools retain their normal workflow mapping.
+  Keep only structural Web and built-in attachment receipts, with zero input and result byte
   counts. An interactive-only turn emits an explicit empty tool list.
   A prose turn also emits an empty list if omission would inherit Web tools
   from the saved agent.

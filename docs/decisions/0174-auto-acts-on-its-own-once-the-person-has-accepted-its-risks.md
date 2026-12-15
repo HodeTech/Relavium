@@ -377,3 +377,8 @@ exception and the reviewer's new domain.
 ## MVP-7 amendment — 2026-12-13
 
 [ADR-0217](0217-bind-chat-network-access-to-the-reviewed-request.md) excludes newly usable authored HTTP from Auto and new Web and built-in network MCP grants from one-shot operation. Profile qualification remains separate.
+
+> MVP-12 scope note · 2026-12-15. [ADR-0222](0222-inspect-delegated-work-and-recover-without-replay.md)
+> narrows the planned [reuse of a live worker result](../roadmap/phases/mvp-12/recovery.md#4d--reuse-a-result-deliberately)
+> to at most Ask for the turn initiated by that message. Plan remains Plan.
+> Standing grants cannot replace the fresh decision. This does not change the current build.

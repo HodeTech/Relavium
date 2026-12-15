@@ -288,9 +288,9 @@ bounding afterwards: a server cannot make the host hold a catalogue it has alrea
 the prompt, workflow state and registry. Transport checks can run earlier.
 Neither level gives a ceiling on total process memory.
 
-The installed TypeScript SDK 1.32.2 independently limits the unparsed
-`stdio` receive buffer to 10 MiB. Appending a chunk beyond that size
-clears the buffer, reports an error and starts closing the transport.
+The installed TypeScript SDK 1.32.2 limits the unparsed `stdio`
+receive buffer to 10 MiB. Treat an oversized reply as a transport
+failure. No application behavior depends on a specific SDK diagnostic.
 Even a small text result can lose its connection if it includes a large
 encoded resource. The [real child test](../../../packages/mcp/src/sdk-stdio.test.ts)
 checks that a small resource becomes a non-text marker and an oversized
@@ -587,24 +587,37 @@ reopen or concurrent edits. Validate revision and authority at the same
 dispatch admission boundary. Give operators an explicit refresh or
 reattach path for stale selections.
 
-Until a profile qualifies under [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), network attachments to the built-in chat agent stay inactive in
-every mode. Management can show a gated preview, and cannot commit a network attachment for the built-in chat agent. On a qualified profile, a
-separate interactive TTY decision supplies unattended permission. In
-interactive `auto` without that decision, omit the tools from new requests.
-If a stale invocation still names the tool, return a fixed unavailable
-outcome before dispatch. In Ask and Accept Edits require once-only review of every
-new built-in network call, with no reusable grant. Plan and
-one-shot policy retain their existing limits. The global Auto risk
-acceptance and reviewer supply no server-specific authority.
+[ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables [development validation](../../roadmap/phases/mvp-7/results.md)
+in the standard interactive build. Eligible operators can review and
+save exact [network attachments](../cli/mcp-management.md#network-attachments-in-chat).
+Production qualification remains open. Supplying `--config` disables
+these built-in network profiles. In Ask and Accept Edits, require
+once-only review of each call. In interactive Auto, expose only tools
+with a separate current unattended decision for the attachment and
+recipients. Global Auto acceptance and the command reviewer supply
+no server-specific authority. Plan and one-shot runs omit attachments.
+Refuse a stale call before dispatch.
 
-The [controlled implementation](../../roadmap/phases/mvp-7/results.md)
-exercises network discovery through the installed SDK. Compare the
-live tool identity, schema and selected set at connection and admission.
-Keep discovery separate from authorization to call a tool. A guided
-search exposes one query and sends that phrase as both query and
-objective with a requested count of five. Preserve the namespaced
-identity for [tool selection](../cli/mcp-management.md#network-attachments-in-chat)
-and journal the real call. A changed tool list cannot grant new rights.
+Compare live tool identity, schema and selected set at connection and
+admission. A listing-only refresh may show new and changed tools,
+including on a Bearer connection. Discovery gives no permission to call
+them. Reject a noncanonical schema at tool admission and retain eligible
+siblings. An earlier guided search exposes one namespaced tool. It sends
+the phrase as query and objective with a requested count of five.
+The [account-free default](built-in-tools.md#interactive-web-tools)
+uses its own short-lived client and the same guarded send boundary.
+
+For an authenticated or individually reviewed Streamable HTTP or SSE
+tool call, require the host's `fetch.guarded` transport. It receives the
+request without its POST body. Only a successful, single-use
+`assertDispatch()` at native entry releases the serialized call.
+Each continuation GET requires its own check with the same dispatch
+identity and response allowance, and receives no body. Local WebSocket
+uses a native send guard. Refuse a missing guard, stale approval,
+expired lifetime or cancelled call before release. Once a call may
+have left, keep [uncertain outcomes](tool-registry.md#interactive-web-projections)
+distinct from a proven failure before send.
 
 Record each local stdio attachment decision with an independent marker
 bound to its subject, revision, state and exact approval payload. The host

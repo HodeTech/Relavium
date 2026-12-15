@@ -7,7 +7,7 @@
 > restrictions and registered connections retain their scope. See the
 > [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
 
-> Design for controlled implementation · [Results and remaining gates](results.md) · 2026-12-14 · [phase plan](../mvp-7.md)
+> Original design with development amendments · [Production checks still open](results.md) · 2026-12-15 · [phase plan](../mvp-7.md)
 
 ```mermaid
 flowchart LR
@@ -38,6 +38,13 @@ Each stage must still satisfy all earlier conditions. The MCP branch has
 [additional live checks](network-mcp.md#dispatch-and-revocation).
 
 ## G30 and the invocation lifetime
+
+This ceiling governs authored HTTP and prior restricted built-in selections.
+[ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)
+also allows on-demand public GET in a recognized interactive built-in chat.
+That path checks the public destination at use without requiring membership
+in the global domain list. A suspended policy, withdrawal or missing proof
+cannot restore public access. No page request edits the global list.
 
 The approved [config rules](../../../reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences)
 and [tool requirements](../../../reference/shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)
@@ -137,7 +144,7 @@ remedy before adding strict keys.
    copied prompt alone confers nothing. An authored agent keeps exactly its
    declared tools, subject to narrowing. Runtime additions never enter its
    YAML, saved definition or `/export`.
-2. **Select authority.** Proposed Web selections are private
+2. **Select authority.** Explicit Web selections are private
    operator records for the admitted project identity, separate from TOML
    and from MCP decisions. Bind keyed search to one approved profile and key
    revision, page use to selected HTTPS origins under the accepted
@@ -181,9 +188,12 @@ remedy before adding strict keys.
    including a late `onDispatchSucceeded`.
    - **Ask and Accept Edits** review the frozen request once. Bind the
      answer to the exact bytes, recipient set and authorization revisions.
-     **Plan** omits the tools and refuses stale invocations.
+     **Plan** also asks once for host-owned built-in search and public GET,
+     including a selected paid search with a charge warning. It omits
+     authored HTTP, authored search and registered network MCP tools.
    - **Auto** takes the existing `auto_pass` branch only inside eligible
-     scope. Use the same frozen request with no prompt, renderer wait,
+     scope for routine calls. Riskier research gets a reason and once-only
+     review. For routine calls use the frozen request without prompt, renderer wait,
      reviewer, login, setup or payment flow. Recheck the current risk
      version, mode, model recipients, selection and authority after awaits
      and just before send. Invalidate pending work on withdrawal or change.
@@ -245,7 +255,7 @@ response after send. The observable risk is consuming account credits.
 Avoid inferring the effect from the HTTP verb alone. Preserve a
 content-free attempt and uncertain outcomes across interruption without
 replaying the request. A test outside chat needs its own durable management
-attempt. Keep the keyed path disabled pending effect, custody and service qualification.
+attempt. ADR-0224 permits testing a personally selected account on the standard development build. Production still needs effect, custody and service qualification.
 
 1. The verified operator configuration selects a closed provider profile
    including the exact method and search mode. A named `search:*` account in the OS keychain
@@ -322,11 +332,11 @@ headers, credentials, cookies, client session, URL user information or
 private-endpoint option. Omit fragments before admission and bind to the
 resulting request. Refuse secret-shaped input. Preserve a query's order and
 encoding. The actual host, port, path and query must correspond to the
-frozen operation. Keep the exact-domain gate and existing validated
-connection, cancellation and redirect refusal for every call.
+frozen operation. Apply the exact-domain gate for restricted selections. Validate the connection,
+allow cancellation and refuse redirects on every path.
 
 For explicitly authored general HTTP, retain its method semantics and
-effect brackets. Hide the entire authored HTTP tool in Auto, even for a
+effect brackets. Hide the entire authored HTTP tool in Auto and Plan, even for a
 GET. A built-in Auto page allowance cannot enable the wider schema.
 Review permitted headers and body locally. Never resolve a search
 or provider key there. Refuse a payload

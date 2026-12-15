@@ -2353,8 +2353,11 @@ Ask the built-in agent to read a public HTTPS URL or search directly.
 manages project opt-outs, existing restrictions and the optional paid
 account. Inspect [mode behavior](command-permissions.md#interactive-network-actions)
 before using Auto. No separate shell switch enables unattended Web calls.
-A one-shot Auto invocation cannot use the new chat grants. The MCP
-commands below retain their own registration and testing rules.
+A one-shot Auto invocation cannot use the new chat grants. Supplying
+`--config` disables built-in page reads, anonymous, guided and keyed
+search (also for authored agents), and all built-in network MCP tools.
+[Authored HTTP](chat-session.md#authored-http-review) uses its own review.
+The MCP commands below retain their own registration and testing rules.
 
 ## MVP-9 MCP commands
 
@@ -2396,9 +2399,12 @@ fresh preview if either the config or its attachments changed.
 A late save failure after restriction reports `mcp_authority_restricted`
 with the attachment disposition. `autoWithdrawn: true` records completed
 Auto withdrawal even when the registration itself could not be saved.
-Unattended permission is available from
-the management surface after the network policy gate and has its own TTY
-confirmation.
+Interactive network attachment uses the installed development profiles
+and requires a live terminal for discovery and approval. A headless
+comparison of a saved selection does no discovery. The local list may
+show `unverified` for a saved Auto decision when it lacks proof of current
+model recipients. Recheck in the interactive management surface, where
+unattended permission has its own TTY confirmation.
 
 For legacy SSE with a separate POST destination, include
 `--sse-continuation-path /messages` when reviewing the credential with

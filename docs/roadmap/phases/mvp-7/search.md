@@ -15,7 +15,7 @@ scripted chat model and a controlled MCP server. A person can choose
 from, then turn search off. They never have to type a server URL, edit
 TOML, obtain a key, change models or learn the name of an MCP operation.
 Repeat with the optional account and the same question. In [Auto](experience.md#4-auto-without-interruptions)
-repeat both journeys with their setup complete. Require the searches to
+repeat both journeys with their setup complete. Require routine searches to
 run without a manual step, including on a new chat.
 
 Use the [interaction design](experience.md#search-setup) for the screens.
@@ -31,11 +31,12 @@ Keep that proposal outside the baseline implementation and tests.
 
 | User intent | Model offer for built-in chat | Authority and result |
 |---|---|---|
-| Search without an account | One namespaced discovered tool for the selected `web_search_exa` | [Project attachment](network-mcp.md#search-without-an-account) with all normal MCP checks. Bounded untrusted text from the server. |
+| Search without a prior decision | Host-owned `web_search` | Anonymous Exa MCP discovery only after admission. A saved Off or restricted choice blocks a return to this default. |
+| Search with an existing guided attachment | One namespaced discovered tool for the selected `web_search_exa` | [Project attachment](network-mcp.md#search-without-an-account) with all normal MCP checks. Bounded untrusted text from the server. |
 | Search with my key | The existing `web_search` | [Reviewed API profile](web-execution.md#search-dispatch) with an operator key binding. Structured hits from the JSON response. |
 | Read a known URL | The restricted `http_request`, independently available | [Exact permitted destination](web-execution.md#reading-a-page). Only a successful direct read supplies page evidence. |
 
-The first two rows are mutually exclusive for the guided feature. Neither
+The first three rows are mutually exclusive for the guided feature. Neither
 adds a generic `mcp_call`, a synthetic alias or a server-selected fetch.
 Preserve the original tool definition and its effect identity. A separate
 team server may also offer lookup tools under its own name and permission.
