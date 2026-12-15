@@ -109,7 +109,22 @@ export function bundledProviderSetup(id: string): ProviderDefinitionV1 | undefin
 // not acquire chat capabilities from a matching model ID alone.
 export function matchBundledSetup(definition: ProviderDefinitionV1): ProviderDefinitionV1 {
   const local = bundledProviderSetup(definition.id);
-  return local !== undefined && isDeepStrictEqual(local, definition) ? local : definition;
+  if (local === undefined) return definition;
+  if (isDeepStrictEqual(local, definition)) return local;
+  // Stable 1/1–1/3 shipped the exact previous OpenRouter definition.
+  // Reconstruct it from the reviewed local data only. Never add models
+  // to an installed generation or match an arbitrary signed subset.
+  if (local.id === 'openrouter') {
+    const prior = filterSetup(
+      local,
+      new Set([
+        'model:' + catalogDeploymentId('openrouter', 'default', 'juice/juice-1'),
+        'model:' + catalogDeploymentId('openrouter', 'default', 'qwen/qwen3.8-flash-next'),
+      ]),
+    );
+    if (isDeepStrictEqual(prior, definition)) return prior;
+  }
+  return definition;
 }
 
 const filteredBundled = new WeakSet<ProviderDefinitionV1>();

@@ -20,7 +20,7 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
   const hash = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(
     hash(JSON.stringify(setup, null, 2) + '\n'),
-    '93f888e7639e0b2f4c5054a66ba87d08f23d716f03f5d8ca7e247e99e3dcb492',
+    '0afda0a86237bf893ee2c98ac2a2a46d91665df9ec6ec0fd15b576d32b90a705',
   );
   assert.throws(() => proposalData(module + 'extra'));
   assert.throws(() => proposalModule(JSON.parse('{"__proto__": {}}')));
@@ -31,7 +31,7 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
     models.map(({ id, route = 'default' }) => ({ provider, route, id })),
   );
   assert.equal(providers.length, 20);
-  assert.equal(models.length, 136);
+  assert.equal(models.length, 138);
   const evidence = toolQualifications.map(({ provider, route, model }) => {
     const appliesTo = [provider, route, model].join('/');
     return { id: 'tool-round-trip-' + hash(appliesTo), method: 'contract', provider, appliesTo };

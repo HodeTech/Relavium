@@ -1,6 +1,6 @@
 /**
  * Read-only provider directory assembled from Relavium Catalog curation and its reviewed Pages projection.
- * Pages projection SHA-256: e39abd01c353561713ece3876db79d21f12dcb3f9a00cf1e656809c18d10af0f.
+ * Pages projection SHA-256: 71b023ca88325ce8ea7c05e7f4066f4318e223a8b2c1c66f9dbb175c9f9fa63f.
  * Directory metadata carries no route definition, capability or credential authority.
  */
 export const CATALOG_DIRECTORY_SEED = [
@@ -84,9 +84,9 @@ export const CATALOG_DIRECTORY_SEED = [
   },
   {
     id: 'openrouter',
-    modelCount: 40,
+    modelCount: 42,
     name: 'OpenRouter',
-    publishedModels: 4,
+    publishedModels: 6,
   },
   {
     id: 'subq',

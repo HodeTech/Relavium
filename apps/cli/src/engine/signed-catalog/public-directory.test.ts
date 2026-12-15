@@ -69,15 +69,15 @@ it('reads only the display directory on the configured HTTPS base', async () => 
     expect.arrayContaining([
       expect.objectContaining({ id: 'openai', publishedModels: 13 }),
       expect.objectContaining({ id: 'evren', publishedModels: 5 }),
-      expect.objectContaining({ id: 'openrouter', publishedModels: 4 }),
+      expect.objectContaining({ id: 'openrouter', publishedModels: 6 }),
     ]),
   );
 });
 
 it('counts all source records while exposing just the reviewed browser selection', () => {
   const entries = localCatalogDirectory();
-  expect(entries.reduce((sum, row) => sum + row.modelCount, 0)).toBe(174);
-  expect(entries.reduce((sum, row) => sum + row.publishedModels, 0)).toBe(136);
+  expect(entries.reduce((sum, row) => sum + row.modelCount, 0)).toBe(176);
+  expect(entries.reduce((sum, row) => sum + row.publishedModels, 0)).toBe(138);
 });
 
 it('refuses redirects, private DNS results and unsigned route fields', async () => {

@@ -74,6 +74,7 @@ import { projectCatalogDirectory } from './public-directory.js';
 import {
   bundledProviderDefinitions,
   bundledProviderSetup,
+  isBundledSetup,
   matchBundledSetup,
 } from './setup-proposals.js';
 import { browserDirectory, browserListings } from './browser-listings.js';
@@ -166,7 +167,7 @@ async function checkOfflineExplanations(bundle: CatalogBundleV1, packaged: Reado
         }
       }
     }
-    expect(counts).toEqual({ packaged: 136, browser: 0, excluded: 38 });
+    expect(counts).toEqual({ packaged: 138, browser: 0, excluded: 38 });
     expect(readdirSync(cwd)).toEqual([]);
   } finally {
     vi.unstubAllEnvs();
@@ -229,7 +230,13 @@ describe('verified catalog install', () => {
         expect(roster.permitsSupplement?.('anthropic', 'default', 'claude-haiku-4-5')).toBe(true);
         expect(roster.definitions.flatMap((p) => p.models ?? [])).toHaveLength(136);
         for (const definition of roster.definitions) {
-          expect(definition).toBe(bundledProviderSetup(definition.id));
+          if (definition.id === 'openrouter') {
+            expect(isBundledSetup(definition)).toBe(true);
+            expect(definition.models).toHaveLength(4);
+            expect(bundledProviderSetup(definition.id)?.models).toHaveLength(6);
+            const subset = { ...definition, models: definition.models?.slice(1) ?? [] };
+            expect(isBundledSetup(matchBundledSetup(subset))).toBe(false);
+          } else expect(definition).toBe(bundledProviderSetup(definition.id));
           const changed = { ...definition, name: definition.name + ' update' };
           expect(matchBundledSetup(changed)).toBe(changed);
         }
@@ -421,7 +428,7 @@ describe('verified catalog install', () => {
       // Compare the parsed projection. Both stores receive the original bytes.
       if (path !== undefined) {
         expect(sha256(Buffer.from(JSON.stringify(value)))).toBe(
-          'f866a6e047d1e6dc0c6d16263d8fd70b513a942d7dea38ae92b2ec2533bb4c6d',
+          'd8f2e4c0b93775173cb05279784bee56067ea095d651473c1953698847719e78',
         );
       }
       const bundle = CatalogBundleV1Schema.parse(value);
@@ -431,7 +438,7 @@ describe('verified catalog install', () => {
         );
       const ids = new Set(deployed(bundle.providers));
       const packaged = deployed([...bundledProviderDefinitions()]);
-      expect(packaged).toHaveLength(136);
+      expect(packaged).toHaveLength(138);
       expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
       if (path !== undefined) {
         expect(bundle.providers).toHaveLength(browserDirectory.length);
