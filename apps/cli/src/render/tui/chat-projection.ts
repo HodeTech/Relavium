@@ -318,7 +318,7 @@ export function errorRecoveryHint(
       return 'Check the provider connection or choose another model in /models. The session is still active.';
     case 'provider_auth':
       if (message === PROVIDER_KEY_REJECTED)
-        return 'Update the API key in Home → /providers and reconnect the model.';
+        return 'Update the API key in Providers on the Home, then reconnect the model.';
       return 'Provider authentication failed — check the API key, or unlock the OS keychain if it locked mid-session. The session is still active; fix the key from the Home (/providers) and resend.';
     case 'content_filter':
       return 'The provider blocked the content by its policy. The session is still active; rephrase and resend.';
