@@ -388,6 +388,7 @@ export function liveMcpChildPids(): readonly number[] {
  * jitter.
  */
 const SDK_TIMER_MARGIN_MS = 250;
+const requestNow = () => performance.now();
 
 /** How a connect is bounded — a deadline in ms plus the caller's optional cancel. */
 export interface ConnectBound {
@@ -548,7 +549,7 @@ class SdkConnection implements McpConnection {
   }
 
   async discoverTools(signal?: AbortSignalLike): Promise<McpToolListing> {
-    const window = openWindow(MCP_DEADLINES.discoveryMs);
+    const window = openWindow(MCP_DEADLINES.discoveryMs, requestNow);
     return collectAllTools((cursor) =>
       this.#request('discovery', window, signal, (options) =>
         this.#client.listTools(cursor === undefined ? undefined : { cursor }, options),
@@ -562,7 +563,7 @@ class SdkConnection implements McpConnection {
     signal?: AbortSignalLike,
     callOptions?: McpNetworkCallOptions,
   ): Promise<McpToolResult> {
-    const window = openWindow(MCP_DEADLINES.callMs);
+    const window = openWindow(MCP_DEADLINES.callMs, requestNow);
     const result = await this.#request(
       'call',
       window,
@@ -610,6 +611,11 @@ class SdkConnection implements McpConnection {
     callOptions?: McpNetworkCallOptions,
   ): Promise<T> {
     let invocation: SdkRequestInvocation<T> | undefined;
+    const assertTimely = () => {
+      if (signal?.aborted) throw new McpAbortedError(this.#serverId, phase);
+      if (requestNow() >= window.startedAt + window.timeoutMs)
+        throw new McpDeadlineError(this.#serverId, phase, window.timeoutMs);
+    };
     // Retire the ordinary lane before the SDK observes cancellation and sends independent cleanup.
     // Waiting for the bounded public outcome's finally leaves an SDK header continuation admissible.
     const onAbort = (): void => invocation?.retire();
@@ -625,18 +631,20 @@ class SdkConnection implements McpConnection {
             callOptions,
             () => {
               // The trusted aggregate transfer can synchronously cancel before SDK entry.
-              if (signal?.aborted === true) throw new McpAbortedError(this.#serverId, phase);
+              assertTimely();
               return send({
-                timeout: remainingMs(window) + SDK_TIMER_MARGIN_MS,
+                timeout: remainingMs(window, requestNow) + SDK_TIMER_MARGIN_MS,
                 ...(bridged.signal === undefined ? {} : { signal: bridged.signal }),
               });
             },
             signal,
+            assertTimely,
           );
           if (signal?.aborted === true) invocation.retire();
           return invocation.raw;
         },
         signal,
+        requestNow,
       );
     } catch (error) {
       const entry = mcpWorkEntryFailure(error);

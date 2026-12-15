@@ -484,7 +484,7 @@ export async function startMcpClient(
           ...(options?.onCheckedMutation
             ? { onCheckedMutation: options.onCheckedMutation.bind(options) }
             : {}),
-          checkRequest(name, actual, continuation) {
+          checkRequest(name, actual, continuation, assertTimely) {
             if (
               denied ||
               settled ||
@@ -498,6 +498,7 @@ export async function startMcpClient(
             try {
               current();
               assertLive();
+              assertTimely?.();
               if (!continuation) {
                 admit();
                 assertLive();

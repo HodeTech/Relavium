@@ -615,7 +615,10 @@ request without its POST body. Only a successful, single-use
 Each continuation GET requires its own check with the same dispatch
 identity and response allowance, and receives no body. Local WebSocket
 uses a native send guard. Refuse a missing guard, stale approval,
-expired lifetime or cancelled call before release. Once a call may
+expired lifetime or cancelled call before release. The dispatch guard
+checks elapsed time on a monotonic clock around host admission. A delayed
+timer cannot extend the 60-second tool call or the shorter 15-second
+guided search. Once a call may
 have left, keep [uncertain outcomes](tool-registry.md#interactive-web-projections)
 distinct from a proven failure before send.
 

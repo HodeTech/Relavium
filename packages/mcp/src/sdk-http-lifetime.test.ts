@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   JSONRPCMessageSchema,
   isJSONRPCRequest,
@@ -115,6 +115,53 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         ).toHaveLength(0);
       } finally {
         await client.close();
+      }
+    },
+  );
+
+  it.each(['before', 'during', 'continuation'] as const)(
+    'withholds a late dispatch %s admission without waiting for the timer',
+    async (when) => {
+      const fixture = wire(() => {
+        throw new Error('unexpected unguarded call');
+      });
+      const controller = new AbortController();
+      let now = 100;
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const released: string[] = [];
+      let reached = false;
+      const guarded: NonNullable<McpFetch['guarded']> = (_url, init, options) => {
+        if (when === 'before' || init.method === 'GET') now += 60_001;
+        reached = true;
+        if (init.method === 'GET') queueMicrotask(() => controller.abort());
+        options.assertDispatch();
+        released.push(init.method ?? 'unknown');
+        if (when === 'continuation' && init.method === 'POST') {
+          reached = false;
+          return Promise.resolve(
+            new Response('retry: 1\nid: resume\ndata:\n\n', {
+              headers: { 'content-type': 'text/event-stream' },
+            }),
+          );
+        }
+        throw new Error('unexpected late dispatch');
+      };
+      const connection = await openHttpConnection('fixture', {
+        url: 'https://offline.example/mcp',
+        fetch: Object.assign(fixture.fetch, { guarded }),
+      });
+      try {
+        expect(
+          connection.installNetworkToolAdmission?.(() => {
+            if (when === 'during') now += 60_001;
+          }),
+        ).toBe(true);
+        await expect(connection.callTool('lookup', {}, controller.signal)).rejects.toThrow();
+        expect(reached).toBe(true);
+        expect(released).toEqual(when === 'continuation' ? ['POST'] : []);
+      } finally {
+        clock.mockRestore();
+        await connection.close();
       }
     },
   );

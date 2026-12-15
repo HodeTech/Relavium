@@ -31,7 +31,12 @@ export interface McpDiscoveryIdentity {
 /** The request owner carries this proof outside the SDK message. Never
  * recover a local approval from a tool name or request arguments. */
 export interface McpNetworkCallOptions extends ToolHostCallOptions {
-  readonly checkRequest?: (name: string, args: unknown, continuation: boolean) => void;
+  readonly checkRequest?: (
+    name: string,
+    args: unknown,
+    continuation: boolean,
+    assertTimely?: () => void,
+  ) => void;
 }
 export type McpNetworkToolAdmission = (
   name: string,

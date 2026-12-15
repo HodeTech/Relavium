@@ -170,8 +170,11 @@ class RequestWork {
   constructor(
     options: McpNetworkCallOptions | undefined,
     readonly signal?: AbortSignalLike,
+    readonly assertTimely?: () => void,
   ) {
-    this.checkRequest = options?.checkRequest;
+    const check = options?.checkRequest;
+    this.checkRequest =
+      check && ((name, args, continuation) => check(name, args, continuation, assertTimely));
     this.work = new McpWorkScope(options);
   }
   retire(): void {
@@ -424,9 +427,10 @@ export class SdkTransportOwner {
     options: McpNetworkCallOptions | undefined,
     send: () => Promise<T>,
     signal?: AbortSignalLike,
+    assertTimely?: () => void,
   ): SdkRequestInvocation<T> {
     this.#assertOpen();
-    const state = new RequestWork(options, signal);
+    const state = new RequestWork(options, signal, assertTimely);
     // A synchronous host transfer may itself retire the manager. Close the still-empty
     // transferred scope on refusal rather than leaving an unentered lifetime owed forever.
     try {
@@ -738,7 +742,10 @@ export class SdkTransportOwner {
     const args = message.params?.['arguments'];
     return (continuation) => {
       if (!request || request.retired || this.#closed) throw new McpLifetimeError('retired');
+      // A pending timer cannot interrupt synchronous host or credential work.
+      request.assertTimely?.();
       assertCurrent(name, args, request.checkRequest, continuation);
+      request.assertTimely?.();
       if (request.retired || this.#closed) throw new McpLifetimeError('retired');
     };
   }
