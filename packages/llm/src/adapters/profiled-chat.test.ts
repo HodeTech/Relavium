@@ -179,6 +179,10 @@ describe('portable Chat Completions wire', () => {
     expect(body).not.toHaveProperty('reasoning_effort');
   });
   it.each([
+    { status: 400, refusal: 400 },
+    { status: 409, refusal: 409 },
+    { status: 413, refusal: 413 },
+    { status: 422, refusal: 422 },
     { status: 401, refusal: 401 },
     { status: 402, refusal: 402 },
     { status: 403, refusal: 403 },

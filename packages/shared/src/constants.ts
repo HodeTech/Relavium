@@ -166,10 +166,21 @@ export const ERROR_CODES = [
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
+const REQUEST_NOTICES = /* @__PURE__ */ Object.freeze({
+  400: 'The provider rejected the request (HTTP 400).',
+  409: 'The provider reported a request conflict (HTTP 409).',
+  413: 'The provider rejected the request size (HTTP 413).',
+  422: 'The provider could not process the request fields (HTTP 422).',
+});
+
 /** Only these host-authored diagnostics can explain an HTTP refusal alongside unresolved spend. */
 function refusalNotices() {
   const CHARGE_REVIEW = ' The charge remains unconfirmed. Check the account before retrying.';
   return Object.freeze({
+    400: REQUEST_NOTICES[400] + CHARGE_REVIEW,
+    409: REQUEST_NOTICES[409] + CHARGE_REVIEW,
+    413: REQUEST_NOTICES[413] + CHARGE_REVIEW,
+    422: REQUEST_NOTICES[422] + CHARGE_REVIEW,
     401: 'Check the credential for this provider.' + CHARGE_REVIEW,
     402: 'Check the provider balance, account credits and usage limit.' + CHARGE_REVIEW,
     403: 'Check the account permissions for this model.' + CHARGE_REVIEW,
@@ -182,22 +193,11 @@ export const SCOPED_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices();
 
 /** Static request diagnostics. Neither the response body nor a provider-supplied field name is safe to display. */
 export function providerRequestNotice(value: number | string | undefined): string | undefined {
-  switch (value) {
-    case 400:
-    case 'The provider rejected the request (HTTP 400).':
-      return 'The provider rejected the request (HTTP 400).';
-    case 409:
-    case 'The provider reported a request conflict (HTTP 409).':
-      return 'The provider reported a request conflict (HTTP 409).';
-    case 413:
-    case 'The provider rejected the request size (HTTP 413).':
-      return 'The provider rejected the request size (HTTP 413).';
-    case 422:
-    case 'The provider could not process the request fields (HTTP 422).':
-      return 'The provider could not process the request fields (HTTP 422).';
-    default:
-      return undefined;
-  }
+  if (typeof value === 'string')
+    return Object.values(REQUEST_NOTICES).find((notice) => notice === value);
+  return value === 400 || value === 409 || value === 413 || value === 422
+    ? REQUEST_NOTICES[value]
+    : undefined;
 }
 
 /** Only host-authored response diagnostics can cross the chat boundary. */

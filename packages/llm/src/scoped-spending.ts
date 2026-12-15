@@ -1,4 +1,4 @@
-import type { UsageInvocation } from '@relavium/shared';
+import type { SCOPED_REFUSAL_NOTICE, UsageInvocation } from '@relavium/shared';
 import type {
   ProviderCreditCap,
   ReviewedModelDeployment,
@@ -87,7 +87,7 @@ export interface ScopedAttempt {
   refusalStatus?: ScopedRefusalStatus;
 }
 
-type ScopedRefusalStatus = 401 | 402 | 403 | 404;
+type ScopedRefusalStatus = keyof typeof SCOPED_REFUSAL_NOTICE;
 
 type Preparation = (
   request: LlmRequest,
@@ -120,7 +120,17 @@ function providerRefusalStatus(error: LlmError | undefined): ScopedRefusalStatus
   if (error === undefined) return undefined;
   try {
     const status: unknown = Object.getOwnPropertyDescriptor(error, 'status')?.value;
-    if (status === 401 || status === 402 || status === 403 || status === 404) return status;
+    if (
+      status === 400 ||
+      status === 401 ||
+      status === 402 ||
+      status === 403 ||
+      status === 404 ||
+      status === 409 ||
+      status === 413 ||
+      status === 422
+    )
+      return status;
   } catch {
     // The diagnostic is ancillary. A hostile status descriptor has no effect on settlement.
   }
