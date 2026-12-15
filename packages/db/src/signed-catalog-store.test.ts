@@ -1,3 +1,4 @@
+import { RoutePriceRecordSchema } from '@relavium/shared/route-price';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createSignedCatalogStore, SignedCatalogStateError } from './signed-catalog-store.js';
@@ -135,4 +136,62 @@ it('cannot advance a generation after a missed withdrawal', () => {
     ]),
   ).toThrow(SignedCatalogStateError);
   expect(store.head(channel)?.latestSha256).toBeNull();
+});
+
+it('never inherits a future price from a superseded schedule', () => {
+  const store = createSignedCatalogStore(client.db);
+  const now = Date.parse('2026-12-07T00:00:00Z');
+  let anchor = store.acceptKeys(channel, [key], undefined, now);
+  const iso = (h: number) => new Date(now + h * 3600000).toISOString();
+  const period = (rate: string, h: number, end?: number) => ({
+    routeKey: 'r',
+    bootstrapQualified: false,
+    meteredBuiltIn: true,
+    price: RoutePriceRecordSchema.parse({
+      provider: 'openai',
+      route: 'default',
+      model: 'fixture/model',
+      unit: 'USD',
+      scale: 8,
+      effectiveFrom: iso(h),
+      ...(end ? { effectiveUntil: iso(end) } : {}),
+      rates: [
+        { meter: 'input_tokens', amount: '1', per: 1000000, quantityUnit: 'tokens' },
+        { meter: 'output_tokens', amount: rate, per: 1000000, quantityUnit: 'tokens' },
+      ],
+      evidenceRef: 'reviewed-fixture',
+      contextTiers: [],
+    }),
+  });
+  const activate = (
+    id: string,
+    sequence: number,
+    delta: number,
+    prices: ReturnType<typeof period>[],
+  ) => {
+    anchor = store.acceptManifest(
+      {
+        ...manifest,
+        sequence,
+        sha256: id.repeat(64),
+        bundleSha256: id.repeat(64),
+        admittedAt: now + delta,
+      },
+      anchor,
+    );
+    store.activate(channel, anchor, now + delta, prices);
+  };
+  const periods = [
+    period('1', 0, 1),
+    period('100', 1, 2),
+    period('50', 2, 30),
+    period('30', 30, 54),
+  ];
+  activate('c', 1, 0, [{ ...period('1', 0), bootstrapQualified: true }]);
+  activate('a', 2, 1, [...periods, period('20', 54)]);
+  activate('b', 3, 1000, [...periods, period('19', 54)]);
+  expect(
+    store.price(channel, 'openai/default/fixture/model', 'r', Date.parse(iso(55)))?.price?.rates[1]
+      ?.amount,
+  ).toBe('50');
 });

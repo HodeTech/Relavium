@@ -231,18 +231,22 @@ export function recordCatalogPriceCandidates(
     const unchanged =
       previousObservedAt === undefined && existing?.candidateSha256 === candidateSha256;
     let baselineJson = unchanged ? existing.baselineJson : null;
-    if (!unchanged) {
+    // Replay even an unchanged predecessor, so subsequent changes see the
+    // high-water mark of every period in the new schedule.
+    {
       const compareAt = previousObservedAt === undefined ? Math.max(now, effectiveFrom) : journalAt;
       const predecessor = observed.get(seriesKey);
-      const previousPeriod = pricePeriodAt(previous, compareAt);
+      // This generation supersedes the old one at journalAt. Its later
+      // candidates never took effect and cannot supply a cheaper baseline.
+      const previousPeriod = pricePeriodAt(previous, journalAt);
       const comparable =
         previousPeriod === undefined ||
         (predecessor !== undefined && predecessor.effectiveFrom >= previousPeriod.effectiveFrom)
           ? predecessor
           : previousPeriod;
-      if (comparable !== undefined) {
+      if (comparable !== undefined && (!unchanged || comparable === predecessor)) {
         const sampleAt = Math.min(
-          compareAt,
+          comparable === predecessor ? compareAt : journalAt,
           comparable.effectiveUntil === null ? compareAt : comparable.effectiveUntil - 1,
         );
         let effective: RoutePriceRecord | undefined;
@@ -263,9 +267,9 @@ export function recordCatalogPriceCandidates(
           );
           reached.set(seriesKey, samples);
         } else effective = classify(tx, comparable, sampleAt).price;
-        if (effective !== undefined) baselineJson = canonicalJson(effective);
+        if (!unchanged && effective !== undefined) baselineJson = canonicalJson(effective);
       }
-      if (baselineJson === null) {
+      if (!unchanged && baselineJson === null) {
         const retained = tx
           .select({ json: catalogPriceHistory.priceJson })
           .from(catalogPriceHistory)

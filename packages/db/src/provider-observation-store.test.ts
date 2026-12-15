@@ -258,3 +258,23 @@ it('batches current header evidence across chunk boundaries and never borrows an
     sqlite.close();
   }
 });
+
+it('keeps explicit capability denials across sparse refreshes until positive evidence', () => {
+  const { store, sqlite } = fixture();
+  try {
+    for (const tools of [false, undefined, true]) {
+      const result = complete(store.start(key, active), 100, 'same-id');
+      store.record(
+        key,
+        {
+          ...result,
+          models: [{ id: 'same-id', capabilities: tools === undefined ? {} : { tools } }],
+        },
+        active,
+      );
+      expect(store.load(key)?.models[0]?.capabilities.tools).toBe(tools === true);
+    }
+  } finally {
+    sqlite.close();
+  }
+});

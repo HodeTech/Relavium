@@ -388,6 +388,31 @@ export function createProviderObservationStore(db: Db) {
               })
               .run();
             if (replacesModels) {
+              // Sparse updates on the same approval and account cannot silently
+              // reinstate a feature the service explicitly disabled.
+              const previousModels = tx
+                .select({
+                  modelId: providerModelObservations.modelId,
+                  observationJson: providerModelObservations.observationJson,
+                })
+                .from(providerModelObservations)
+                .where(observationKey(key))
+                .all();
+              const byId = new Map(rows.map((row) => [row.modelId, row]));
+              for (const old of previousModels) {
+                const next = byId.get(old.modelId);
+                if (!next) continue;
+                const prior = decodeObservation(old.modelId, old.observationJson);
+                const denied = Object.entries(prior.capabilities).filter(
+                  ([, value]) => value === false,
+                );
+                if (!denied.length) continue;
+                const latest = decodeObservation(next.modelId, next.observationJson);
+                next.observationJson = JSON.stringify({
+                  ...latest,
+                  capabilities: { ...Object.fromEntries(denied), ...latest.capabilities },
+                });
+              }
               tx.delete(providerModelObservations).where(observationKey(key)).run();
               for (let index = 0; index < rows.length; index += INSERT_ROWS)
                 tx.insert(providerModelObservations)
