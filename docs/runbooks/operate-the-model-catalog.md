@@ -30,10 +30,17 @@ For an installed client use `relavium catalog` with the same subcommands.
 Check the manifest digest against the
 [release receipt](https://github.com/HodeTech/relavium-catalog/tree/development/releases/stable)
 and check the selected pin separately. Stable 1/4 has 20 providers, 138
-deployments and zero price rows. Existing catalog-managed OpenRouter
-connections retain their saved selection. To add the new models, choose
-**Home → Providers → OpenRouter → Review catalog update** and review
-**Update from catalog?** before saving.
+deployments and zero price rows. An explicit pin on 1/3 keeps its 136
+deployments selected after downloading 1/4. If you intend to follow the
+latest verified generation, check its digest first, run `catalog unpin`
+and verify the selected generation again.
+
+Existing catalog-managed OpenRouter connections retain their saved selection.
+To add the new models, choose **Home → Providers → OpenRouter → Review catalog update**
+and review **Update from catalog?** before saving. Saving the revision
+requires a fresh route approval. Complete the destination review, enter
+the API key again if prompted and check the account before starting chat.
+See [catalog connections](../reference/cli/provider-and-model-management.md#catalog-directory-and-manual-connection).
 
 `catalog export` writes to a new path.
 Verify disaster recovery by importing that exchange into a separate home.
