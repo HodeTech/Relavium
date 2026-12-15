@@ -10,11 +10,6 @@ export const browserListings: readonly {
   readonly maxOutputTokens: number;
 }[] = [];
 
-export const browserDirectory = CATALOG_DIRECTORY_SEED.map((row) => {
-  const added = browserListings.filter((item) => item.provider === row.id).length;
-  return {
-    ...row,
-    modelCount: row.modelCount + added,
-    publishedModels: row.publishedModels + added,
-  };
-});
+// The reviewed directory already counts the entire publication. A display-only
+// entry must never add to that count a second time.
+export const browserDirectory = CATALOG_DIRECTORY_SEED;

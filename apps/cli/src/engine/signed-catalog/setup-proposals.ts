@@ -21,7 +21,7 @@ const publishedText = z
   .regex(/^[^\p{Cc}\p{Cf}\u2028\u2029]+$/u);
 const numeric = z
   .string()
-  .regex(/^[0-9]+(?:\.[0-9]+)?$/u)
+  .regex(/^\d+(?:\.\d+)?$/u)
   .max(48);
 // Informational prices must never enter the spend ledger as a verified rate.
 const observation = z.strictObject({
@@ -159,7 +159,9 @@ export function filterSetup(
 
 function setupProposals() {
   if (prepared !== undefined) return prepared;
-  const setup = manifest.parse(generated);
+  // Decode the packaged JSON only when the setup directory is first needed.
+  const data: unknown = JSON.parse(generated);
+  const setup = manifest.parse(data);
   const facts = new Map(
     setup.features.map((row) => [catalogDeploymentId(row.provider, row.route, row.id), row]),
   );

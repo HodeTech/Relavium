@@ -8,6 +8,26 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { proposalData, proposalModule } from './module.mjs';
 
+test('published strings stay inert in the generated module and the offline reader', () => {
+  const input = {
+    label: '`${missing()}` \\\\ \\" \\n \u2028\u2029',
+    nested: { '`': ['${', '\\u0060', '\\u0024', '`'] },
+  };
+  const source = proposalModule(input);
+  assert.deepEqual(proposalData(source), input);
+  const scratch = mkdtempSync(join(tmpdir(), 'setup-text-'));
+  try {
+    const path = join(scratch, 'sample.mjs');
+    const script = join(scratch, 'read.mjs');
+    writeFileSync(path, source);
+    writeFileSync(script, "import json from './sample.mjs'; process.stdout.write(json);");
+    const text = execFileSync(process.execPath, [script], { encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(text), input);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test('the reviewed setup is a reproducible TypeScript source with pinned data bytes', () => {
   const module = readFileSync(
     new URL(
