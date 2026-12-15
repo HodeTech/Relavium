@@ -590,9 +590,10 @@ export class DelegationHost {
         task,
         ...(spec.role === undefined ? {} : { role: spec.role }),
         note:
-          built.omittedTools.length === 0
-            ? 'A read-only specialist is running. Ask the operator later if it should be saved.'
-            : `Only read-only tools the parent already offers were granted; omitted: ${built.omittedTools.join(', ')}.`,
+          'The specialist inherits your primary provider and model. ' +
+          (built.omittedTools.length === 0
+            ? 'Check delegation_status for the result.'
+            : `Tools outside the allowed set were omitted: ${built.omittedTools.join(', ')}.`),
       });
     } catch (cause) {
       const reason = expectedReason(cause);

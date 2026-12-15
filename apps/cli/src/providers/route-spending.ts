@@ -187,12 +187,14 @@ export function createGovernedRouteAdapter(
     (grant !== undefined || connection.credentialSource === 'none') &&
     readPrice(clock()) === undefined;
   if (unpriced && grant === undefined) return undefined;
-  const refuse = (): never => {
+  const refuse = (
+    message = 'Review the price and token limits for this exact provider route.',
+  ): never => {
     throw new LlmProviderError(
       makeLlmError({
         provider,
         kind: 'bad_request',
-        message: 'Review the price and token limits for this exact provider route.',
+        message,
       }),
     );
   };
@@ -275,13 +277,33 @@ export function createGovernedRouteAdapter(
       runtime.chatOnly === 'all' ||
       (runtime.chatOnly === 'tools' && (request.tools?.length ?? 0) > 0);
     const checkTurn = (owner: typeof preparingOwner) => {
+      if (owner?.kind !== 'session' || owner.chatTurn !== true) {
+        if (chatOnly)
+          refuse(
+            'This request needs interactive chat support. Choose a model qualified for this operation.',
+          );
+        return;
+      }
+      if (owner.inlineSessionId === undefined) return;
+      // The root ledger also pays for other workers and fallbacks. Only the
+      // exact deployment selected in the chat inherits interactive support.
+      const root = owner.rootChatDeployment;
       if (
-        chatOnly &&
-        (owner?.kind !== 'session' ||
-          owner.inlineSessionId !== undefined ||
-          owner.chatTurn !== true)
-      )
-        refuse();
+        root?.provider === provider &&
+        root.model === model &&
+        root.route === route &&
+        root.routeKey === connection.routeKey
+      ) {
+        if (root.attemptBinding !== attemptBinding)
+          refuse(
+            'The chat connection changed. Reconnect the chat in /models before starting this worker.',
+          );
+        return;
+      }
+      if (chatOnly)
+        refuse(
+          'Use the main chat’s selected model and connection for this worker, or choose a model qualified for independent use.',
+        );
     };
     const now = clock();
     const outputLimit = plan.effectiveCap ?? declaredOutputLimit;

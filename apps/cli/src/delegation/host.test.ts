@@ -45,6 +45,7 @@ function base<T extends string>(
 }
 
 class FakeChild implements DelegatedChildSession {
+  context?: NonNullable<DelegatedChildSession['context']>;
   readonly sent: string[] = [];
   readonly wiredTools = [
     'read_file',
@@ -217,6 +218,8 @@ function rig(options?: {
         hangs,
         options?.hangSecondTurnOnly === true ? 2 : undefined,
       );
+      if (childOptions.modelDeployment)
+        child.context = { modelDeployment: childOptions.modelDeployment };
       children.push(child);
       return Promise.resolve(child);
     },
@@ -231,19 +234,26 @@ describe('the delegation host (2.6.N)', () => {
     sequence = 0;
   });
 
-  it('hands the parent deployment to an ephemeral specialist', async () => {
+  it('hands the reviewed deployment to a specialist and its nested worker', async () => {
     const parentDeployment = {
       provider: PARENT.provider,
       model: PARENT.model,
       route: 'approved',
       routeKey: 'a'.repeat(64),
     };
-    const { host, built } = rig({ parentDeployment });
+    const { host, built, children } = rig({ parentDeployment, hangFirstOnly: true });
     try {
       const launch = await host.delegateTask({ name: 'Specialist', task: 'Summarize the diff' });
       expect(launch.status).toBe('accepted');
       expect(built[0]?.options.modelDeployment).toEqual(parentDeployment);
+      const nested = built[0]?.options.delegation;
+      if (!nested) throw new Error('Missing nested delegation');
+      expect(await nested.delegateTask({ name: 'Nested', task: 'Verify the diff' })).toMatchObject({
+        status: 'accepted',
+      });
+      expect(built[1]?.options.modelDeployment).toEqual(parentDeployment);
     } finally {
+      children[0]?.release();
       await host.close();
     }
   });

@@ -54,6 +54,7 @@ import {
   type PricingOverlay,
   type ProviderId,
 } from '@relavium/llm';
+import type { ScopedSpendOwner } from '@relavium/llm/scoped-spending';
 import type { ManagerSkippedTool, McpClient } from '@relavium/mcp';
 import {
   CHAT_LIMITS,
@@ -419,6 +420,7 @@ export interface SessionUsageWriter {
 
 export interface DelegatedUsageWriter {
   readonly sessionId: string;
+  readonly rootChatDeployment?: ScopedSpendOwner['rootChatDeployment'];
   readonly usdMaximum?: number;
   readonly maxTokensEstimate?: number;
   readonly resolvePrice?: PricingOverlay;
@@ -683,6 +685,7 @@ type SessionRuntimeOptions = Pick<
  */
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
+    readonly rootChatDeployment: ScopedSpendOwner['rootChatDeployment'];
     readonly search: Awaited<ReturnType<typeof chatSearchRuntime>>;
     readonly builtInChat: boolean;
     readonly attachmentsPaused: boolean;
@@ -1494,6 +1497,7 @@ function buildSessionRuntime(
   const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
   const delegatedUsage: DelegatedUsageWriter = {
     sessionId,
+    rootChatDeployment: parent === undefined ? opts.rootChatDeployment : parent.rootChatDeployment,
     ...(maximum === undefined || maximum <= 0 ? {} : { usdMaximum: maximum }),
     ...(opts.maxTokensEstimate === undefined ? {} : { maxTokensEstimate: opts.maxTokensEstimate }),
     ...(opts.resolvePrice === undefined ? {} : { resolvePrice: opts.resolvePrice }),
@@ -1935,7 +1939,12 @@ function buildSessionRuntime(
       ? {}
       : { compactThreshold: opts.chat.compactThreshold }),
     ...(opts.chat.maxMessages === undefined ? {} : { maxMessages: opts.chat.maxMessages }),
-    ...(parent === undefined ? {} : { scopedParentSessionId: parent.sessionId }),
+    ...(parent === undefined
+      ? {}
+      : {
+          scopedParentSessionId: parent.sessionId,
+          scopedRootChatDeployment: parent.rootChatDeployment,
+        }),
     ...(durableMaximum === undefined || durableMaximum <= 0
       ? {}
       : { scopedUsdMaximum: durableMaximum }),
@@ -2635,7 +2644,12 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
   const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
-  const boundToolSupport = reviewedToolSupport(agent, providers);
+  const { boundToolSupport, rootChatDeployment } = reviewedChatSupport(
+    agent,
+    providers,
+    deployment,
+    opts.delegationParent === undefined,
+  );
   const attachedMcp =
     opts.disableMcp !== true && builtInChat && boundToolSupport !== false
       ? await managedChatMcp(
@@ -2665,6 +2679,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        rootChatDeployment,
         builtInChat,
         attachmentsPaused: opts.disableMcp === true,
         search: await chatSearchRuntime(
@@ -3018,12 +3033,26 @@ function withBuiltInChatGrants(
   };
 }
 
-function reviewedToolSupport(
+// Capture the already pinned primary, never a new selection from the worker's resolver.
+// The binding revision stays in memory and out of SessionContext and provider requests.
+function reviewedChatSupport(
   agent: AgentDefinition,
   providers: ProviderResolver,
-): boolean | undefined {
-  if (!isBuiltInChatAgent(agent) || isBuiltInLlmProviderId(agent.provider)) return undefined;
-  return providers.resolveProvider(agent.provider, agent.model)?.supports.tools;
+  deployment: SessionContext['modelDeployment'],
+  root: boolean,
+) {
+  const builtIn = isBuiltInChatAgent(agent);
+  const primary =
+    !isBuiltInLlmProviderId(agent.provider) && (builtIn || (root && deployment !== undefined))
+      ? providers.resolveProvider(agent.provider, agent.model)
+      : undefined;
+  return {
+    boundToolSupport: builtIn ? primary?.supports.tools : undefined,
+    rootChatDeployment:
+      root && deployment && primary?.attemptBinding !== undefined
+        ? Object.freeze({ ...deployment, attemptBinding: primary.attemptBinding })
+        : undefined,
+  };
 }
 
 function reviewedChatTools(
@@ -3439,7 +3468,12 @@ export async function buildResumedChatSession(
     opts.mcpArtifact ?? `resumed session ${record.id}`,
     context.workingDir,
   );
-  const boundToolSupport = reviewedToolSupport(agent, providers);
+  const { boundToolSupport, rootChatDeployment } = reviewedChatSupport(
+    agent,
+    providers,
+    deployment,
+    true,
+  );
   const builtInChat = record.context.builtInChat === true && isBuiltInChatAgent(agent);
   const attachedMcp =
     !opts.pauseAttachments && unavailable === undefined && boundToolSupport !== false && builtInChat
@@ -3490,6 +3524,7 @@ export async function buildResumedChatSession(
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        rootChatDeployment,
         builtInChat,
         attachmentsPaused: opts.pauseAttachments === true,
         search: await chatSearchRuntime(

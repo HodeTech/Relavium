@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { CostTracker, FallbackChain, prepareOutputCapPlan, quoteScopedSpend } from '@relavium/llm';
+import { prepareScopedSpend, type ScopedSpendOwner } from '@relavium/llm/scoped-spending';
 import { createRoutePriceOverrideStore } from '@relavium/db';
 import { expect, it, vi } from 'vitest';
 
@@ -32,6 +33,7 @@ import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { NATIVE_PROMPT_BACK } from '../render/tui/native-prompt-channel.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
 import * as osKeychain from '../secrets/os-keychain.js';
+import { withPackagedChat } from './packaged-chat.test-support.js';
 import { changePortableProviderKey } from './portable-provider-key.js';
 import {
   ADD_LOCAL_PROVIDER,
@@ -743,6 +745,7 @@ it.skipIf(process.platform === 'win32')(
 );
 
 it.skipIf(process.platform === 'win32').each([
+  ['evren', 'glm-5.3', ['off', 'low', 'medium', 'high', 'max']],
   ['subq', 'subq-savant-1.4', ['low', 'high', 'max']],
   ['meta', 'muse-spark-1.3', ['low', 'medium', 'high', 'max']],
   ['xai', 'grok-4.7', ['low', 'medium', 'high', 'max']],
@@ -754,59 +757,8 @@ it.skipIf(process.platform === 'win32').each([
 ] as const)(
   'keeps %s selectable for personal chat and checks explicit budgets',
   async (provider, model, tiers) => {
-    await preparePermissionState();
-    const home = mkdtempSync(join(tmpdir(), 'relavium-packaged-controls-'));
-    const directory = globalConfigDir(home);
-    const opened = openSessionStore(home);
-    const signal = new AbortController().signal;
-    const keys = new Map<string, string>();
-    const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
-      get: (account) => keys.get(account) ?? null,
-      set: (account, value) => void keys.set(account, value),
-      delete: (account) => keys.delete(account),
-    });
-    try {
-      const definition = bundledProviderSetup(provider);
-      if (!definition) throw new Error('Missing packaged setup');
-      const drafts = createProviderDraftStore(opened.db);
-      const saved = drafts.stage(definition, { catalogManaged: true });
-      const route = prepareProviderRouteReview(definition, 'default');
-      if (!route || saved.kind !== 'created') throw new Error('Missing fixture draft');
-      const approved = await drafts.approveRoute({
-        provider,
-        route: 'default',
-        routeKey: route.routeKey,
-        definitionSha256: saved.draft.definitionSha256,
-        draftRevision: saved.draft.revision,
-        expectedApprovalRevision: null,
-        authority: { kind: 'interactive', credentialSource: 'keychain' },
-      });
-      const providerUuid = drafts.inspect(provider)?.providerUuid;
-      if (!providerUuid || approved.kind !== 'approved')
-        throw new Error('Missing fixture approval');
-      const flow: NativePromptFlow = {
-        begin: () => signal,
-        end: () => Promise.resolve(),
-        cancel: () => undefined,
-        note: () => undefined,
-        busy: () => undefined,
-        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
-        text: () => Promise.reject(new Error('No custom address')),
-        pick: () => Promise.reject(new Error('No provider choice')),
-        password: () => Promise.resolve('fixture-account'),
-        select: ({ options }) =>
-          Promise.resolve(
-            options.some(({ value }) => value === 'continue') ? 'continue' : 'replace',
-          ),
-      };
-      expect(
-        await changePortableProviderKey(directory, provider, 'default', 'key', {
-          flow,
-          prompt: flow,
-          signal,
-          assertAdmitting: () => signal.throwIfAborted(),
-        }),
-      ).toMatchObject({ kind: 'saved', revision: 1 });
+    await withPackagedChat(provider, (fixture) => {
+      const { home, directory, opened, providerUuid, routeKey, approvalRevision } = fixture;
       if (provider === 'zai') {
         createRoutePriceOverrideStore(opened.db).replace(
           {
@@ -814,8 +766,8 @@ it.skipIf(process.platform === 'win32').each([
             provider,
             route: 'default',
             model,
-            routeKey: route.routeKey,
-            approvalRevision: approved.approval.revision,
+            routeKey,
+            approvalRevision,
             bindingRevision: 1,
           },
           {
@@ -872,11 +824,66 @@ it.skipIf(process.platform === 'win32').each([
         });
       expect(quote()).toMatchObject({ unit: 'UNPRICED', providerManaged: true });
       expect(() => quote(1)).toThrow();
-    } finally {
-      keychain.mockRestore();
-      opened.close();
-      rmSync(home, { recursive: true, force: true });
-    }
+      // A quote alone never exercises the final admission of a worker attempt.
+      if (!adapter.attemptBinding) throw new Error('Missing retained route binding');
+      const delegated = {
+        ...owner,
+        id: 'worker',
+        inlineSessionId: owner.id,
+        rootChatDeployment: { ...selected, attemptBinding: adapter.attemptBinding },
+      };
+      const open = (scope: ScopedSpendOwner, tools = true) => {
+        const attempt = prepareScopedSpend(
+          adapter,
+          {
+            model,
+            messages: [],
+            ...(tools
+              ? { tools: [{ name: 'read_file', parameters: { type: 'object' as const } }] }
+              : {}),
+          },
+          plan,
+          scope,
+        );
+        if (!attempt) throw new Error('Missing governed worker attempt');
+        return attempt.quote.open({ owner: scope });
+      };
+      for (const scope of [owner, delegated]) {
+        for (const tools of [false, true]) {
+          expect(open(scope, tools).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
+        }
+      }
+      expect(() => open({ ...delegated, sessionUsdMaximum: 1 })).toThrow();
+      expect(() => open({ ...delegated, requiresVerifiedPricing: true })).toThrow();
+      expect(() => open({ ...delegated, creditCaps: [] })).toThrow();
+      if (provider === 'evren') {
+        // GLM has complete token bounds. Only its tools rely on interactive evidence.
+        const other = {
+          ...delegated,
+          rootChatDeployment: { ...delegated.rootChatDeployment, model: 'other' },
+        };
+        expect(open(other, false).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
+        expect(() => open(other)).toThrow('selected model and connection');
+      }
+      if (provider === 'subq') {
+        const { rootChatDeployment, ...noSelection } = delegated;
+        expect(() => open(noSelection)).toThrow('selected model and connection');
+        for (const change of [
+          { provider: 'other' },
+          { model: 'other' },
+          { route: 'other' },
+          { routeKey: 'a'.repeat(64) },
+        ]) {
+          expect(() =>
+            open({ ...delegated, rootChatDeployment: { ...rootChatDeployment, ...change } }),
+          ).toThrow('selected model and connection');
+        }
+        expect(() => open({ ...delegated, kind: 'run' })).toThrow('interactive chat');
+        expect(() =>
+          open({ kind: 'session', id: 'worker', inlineSessionId: owner.id, rootChatDeployment }),
+        ).toThrow('interactive chat');
+      }
+    });
   },
 );
 
