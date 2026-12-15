@@ -21,7 +21,9 @@ it('distinguishes earlier project schemas from loss of a migrated default or eff
     sqlite.exec('DROP TABLE project_chat_model_defaults');
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
     sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796628934022');
-    expect(store.readProject(key)).toBeUndefined();
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+    sqlite.exec('DROP TABLE __drizzle_migrations');
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
   } finally {
     client.sqlite.close();
   }

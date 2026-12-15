@@ -198,13 +198,17 @@ export function beginSessionUsageInvocation(
         throw new SessionUsageError('revision_exhausted');
       const invocation = Object.freeze({ ...context, ordinal: owner.highWater + 1 });
       const result = Object.freeze({ sessionId: input.sessionId, model, invocation });
-      tx.update(agentSessions)
+      const advanced = tx
+        .update(agentSessions)
         .set({ usageInvocationHighWater: invocation.ordinal })
         .where(eq(agentSessions.id, input.sessionId))
         .run();
-      tx.insert(sessionUsageInvocations)
+      if (advanced.changes !== 1) throw new SessionUsageError('history_invalid');
+      const created = tx
+        .insert(sessionUsageInvocations)
         .values({ sessionId: input.sessionId, model, ...invocation })
         .run();
+      if (created.changes !== 1) throw new SessionUsageError('history_invalid');
       tx.insert(sessionUsageCoverage)
         .values({ sessionId: input.sessionId, model })
         .onConflictDoNothing()

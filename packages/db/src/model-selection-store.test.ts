@@ -201,6 +201,28 @@ it('preserves tombstone revisions, refuses unknown selection formats and blocks 
   }
 });
 
+it.each(['INSERT', 'UPDATE OF usage_unverified'])('rolls back an ignored owner %s', (operation) => {
+  const client = createClient();
+  try {
+    runMigrations(client.db);
+    if (selection.scope !== 'session') throw new Error('Expected a session');
+    const { id, agentSnapshot, agentSlug, context, createdAt } = legacy;
+    const seed = { id, agentSnapshot, agentSlug, context, createdAt };
+    const usage = createSessionUsageStore(client.db);
+    client.sqlite.exec(
+      `CREATE TEMP TRIGGER ignored BEFORE ${operation} ON agent_sessions BEGIN SELECT RAISE(IGNORE); END`,
+    );
+    expect(() => usage.createFreshSession(seed, selection)).toThrow(SessionUsageError);
+    expect(createSessionStore(client.db).loadSession(id)).toBeUndefined();
+    expect(createModelSelectionStore(client.db).read(session).selection).toBeNull();
+    client.sqlite.exec('DROP TRIGGER ignored');
+    usage.createFreshSession(seed, selection);
+    expect(createModelSelectionStore(client.db).read(session).revision).toBe(1);
+  } finally {
+    client.sqlite.close();
+  }
+});
+
 it('keeps immutable attempt attribution when a protected session changes before settlement', () => {
   const client = createClient(':memory:');
   try {
@@ -234,6 +256,17 @@ it('keeps immutable attempt attribution when a protected session changes before 
     );
     expect(() => usage.beginInvocation(pending)).toThrow(ModelSelectionError);
     client.sqlite.exec('DROP TRIGGER skip_attempt');
+    for (const operation of [
+      'UPDATE OF usage_invocation_high_water ON agent_sessions',
+      'INSERT ON session_usage_invocations',
+    ]) {
+      client.sqlite.exec(
+        `CREATE TEMP TRIGGER skip_invocation BEFORE ${operation} BEGIN SELECT RAISE(IGNORE); END`,
+      );
+      expect(() => usage.beginInvocation(pending)).toThrow(SessionUsageError);
+      expect(choices.recentAttempts('history')).toEqual([]);
+      client.sqlite.exec('DROP TRIGGER skip_invocation');
+    }
     const receipt = usage.beginInvocation(pending);
     expect(receipt.invocation.ordinal).toBe(1);
     expect(choices.recentAttempts('history')).toMatchObject([{ state: 'pending' }]);

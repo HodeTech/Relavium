@@ -58,6 +58,12 @@ function projectLayout(db: Db) {
       AND name = 'project_chat_model_defaults'`) !== undefined;
   const journal = db.get(sql`SELECT 1 FROM sqlite_master WHERE type='table'
       AND name='__drizzle_migrations'`);
+  if (
+    !exists &&
+    db.get(sql`SELECT 1 FROM sqlite_master WHERE type='table'
+    AND name IN ('model_picker_preferences','local_model_selections')`) !== undefined
+  )
+    throw new ModelSelectionError('unavailable');
   if (journal === undefined && !exists) return 'absent';
   const latest =
     journal === undefined
