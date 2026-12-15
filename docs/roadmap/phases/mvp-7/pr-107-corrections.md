@@ -123,6 +123,27 @@ Regression tests now cover these cases.
   it cannot reproduce before retaining it. Local 404 references must work
   at nested URLs.
 
+Three new reviewers checked the result through `a487e5dd5` in a second
+round. Their findings were reproduced with offline fixtures.
+
+- The SDK now checks elapsed time before and after admitting a network
+  call, including the follow-up GET. Guided search also checks its shorter
+  deadline. Advancing only the monotonic clock reproduced late dispatch
+  even when the event loop had yet to deliver the timer.
+- Both generation paths check for cancellation before resolving a key.
+  A failed lookup and a refresh after an attempt observer each recheck
+  the destination. Losing permission cannot spend a refresh or a retry.
+  A full-suite regression caught a real HTTP 401 being relabeled as an
+  unsent attempt. The test keeps the original provider error and also
+  checks that no refresh occurred.
+- Initial chat configuration and live reload have explicit phases.
+  A failed launch cannot imply an existing session was suspended.
+  The page corpus includes common authorization and temporary service
+  error titles and preserves legitimate numbered guides.
+- Repeating the same publication preserves the last distinct rollback
+  target. Absolute same-origin HTML references must resolve inside the
+  bundle. The operator command bounds the wait for the deployment lock.
+
 ## Reproducing the checks
 
 On macOS arm64 with Node 22.23.1 and pnpm 9.12.3, build the workspace
@@ -131,11 +152,14 @@ MCP modules and their related permission popups. Its floors are 88% lines
 and 82% branches. The first passing correction run collected 24 files,
 946 passes and one skip. It measured 90.10% of 13,539 lines, 84.87% of
 5,560 branches and 94.86% of 682 functions across 66 source files.
-These numbers do not cover the entire CLI or replace the package gate.
+After the second round the same selection passed 964 tests with one skip.
+It covered 12,234 of 13,576 lines (90.11%), 4,746 of 5,589 branches
+(84.91%) and 650 of 685 functions (94.89%). These numbers do not cover
+the entire CLI or replace the package gate.
 
 The [site checks](../../../../site/README.md#release-checks) exercised
 six locales and 18 workflow examples in Chromium, a downloaded workflow,
-approval, rejection and missing-page recovery. Thirteen receiver tests and
+approval, rejection and missing-page recovery. Fourteen receiver tests and
 four archive and icon tests passed. Caddy 2.11.9 adapted both configurations.
 A loopback-only instance served all 25 packaged files to the receiver's
 byte comparison, including the custom 404 response. The live host's PAM,
