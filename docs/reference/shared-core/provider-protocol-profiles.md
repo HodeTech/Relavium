@@ -141,6 +141,27 @@ separate. Capabilities, account availability and rate authority stay distinct.
 [Anthropic models API](https://platform.claude.com/docs/en/api/models/list) ·
 [Gemini models API](https://aistudio.google.com/api-reference/models)
 
+### Interactive catalog controls
+
+[ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
+applies to a matching approved packaged route for the main chat and its
+tool continuations. Preserve the exact protocol. Use the request shape
+documented for that deployment, including nested `reasoning.effort` for
+[OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
+`reasoning_effort` on supported
+[Z.AI](https://docs.z.ai/api-reference/llm/chat-completion) and
+[Qwen](https://www.alibabacloud.com/help/en/model-studio/qwen4-max) Chat
+routes, and `no_think` for the off choice on
+[TokenHub HY4](https://cloud.tencent.com/document/product/1823/131208).
+Keep controls absent when the user accepts the provider default.
+
+For EVREN, send a boolean `thinking` to switch reasoning on or off and
+`reasoning_effort` for a forwarded level. The gateway resolves its own
+aliases. Do not send a fabricated effort level for the Gemma switch.
+Keep the [account and billing requirements](provider-and-model-resolution.md#budget-and-billing-admission)
+on every request. The [chooser guide](../cli/provider-and-model-management.md#choosing-a-model-without-a-price)
+distinguishes reported provider capabilities and installed operations.
+
 ### EVREN qualification
 
 Use this profile as an acceptance case for native credits, account-scoped

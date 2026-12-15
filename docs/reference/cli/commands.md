@@ -2278,7 +2278,7 @@ In particular, an empty check history produces zero stdout lines.
 | `provider probe` | `evidence.text` gives the individual check verdict and usage or reason when available. A skipped check is a top-level refusal. |
 | `models favorite`, `hide`, `show`, `alias` | `provider`, `route`, `model` and the changed `favorite` or `hidden` boolean, or `alias` (string or `null`). Removing a favorite returns `favorite: false`. |
 | `models default` | The selected deployment and `scope`, or `scope: "project"` with `inherited: true` when clearing the project override. |
-| `models explain` | `reference`, `provider`, `model`, `route`, `source` and known limits, lifecycle or replacement. This offline inspection makes no claim about live access or cost. |
+| `models explain` | `reference`, `provider`, `model`, `route`, `source` and known limits, lifecycle or replacement. The optional `providerFeatures` includes reported inputs, tool and reasoning evidence, cache behavior, and published price observations. This offline inspection makes no claim about live access or cost. |
 | Route pricing | `preview`, deployment, `source` (`operator` or `cleared`), `previousRevision`, `revision`, `previous`, `proposed`, `effective.before` and `effective.after`. A set includes `unit`, `scale` and `evidenceRef`. |
 | `catalog` | `channel` and the [operation-specific fields](#signed-catalog-commands). A generation identity includes `channel`, `epoch`, `sequence` and `manifestSha256`. |
 
@@ -2298,11 +2298,20 @@ display, the result omits it and adds `removedRouteIdentifiersOmitted: true`.
 `textStreaming` reports `recorded` or `unverified` and `toolRoundTrip`
 reports `verified` or `unverified` for the displayed route. These fields
 describe catalog evidence. They do not determine account access or the
-native adapter's protocol. A `browser-only` source identifies an exact
-reviewed listing outside the setup package. It supplies published token
-limits and grants no connection, pricing or execution authority. For
-example, `relavium models explain openrouter/openai/gpt-6.3-astra` preserves
-the slash in the upstream ID. Private declarations retain precedence.
+native adapter's protocol. The reviewed OpenRouter listing is now
+packaged. `relavium models explain openrouter/openai/gpt-6.3-astra`
+preserves the slash in the upstream ID. A future `browser-only` listing
+outside the package grants no connection, pricing or execution authority.
+Private declarations retain precedence.
+
+For packaged deployments, `providerFeatures.prices` retains the published
+scope, time window, input tier, meter, unit, denominator and evidence
+reference where available. `pricingIncomplete` identifies partial public
+coverage. Missing or observation-only prices cannot authorize spending.
+The models list can include `toolAttempt` or `streamAttempt` with
+`attemptScope` set to `interactive-chat`. These fields mark an available
+attempt without a recorded round trip. See
+[personal chat billing](provider-and-model-management.md#choosing-a-model-without-a-price).
 
 Before a stable catalog channel is configured, `builtin-snapshot` identifies
 an exact built-in pair absent from the published roster and browser listings.

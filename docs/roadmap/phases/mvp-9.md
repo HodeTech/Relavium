@@ -1,19 +1,19 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–6 and the four provider and model implementation steps merged into `main` in [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) on 2026-12-13 (`7d0c44f0e`). MVP-9 remains open for qualification and handover.
+- **Status**: Steps 1–6 and the four provider and model implementation steps merged into `main` in [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) on 2026-12-13 (`7d0c44f0e`). The [packaged scope and local handover](mvp-9/handover-2026-12-15.md) are complete on `development` as of 2026-12-15. PR review, platform CI and browser deployment are pending.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
 The [provider and model target design](mvp-9/provider-model-redesign.md)
-of 2026-12-12 covers the remaining routing and catalog work across V1–V7.
+of 2026-12-12 covers routing and catalog work across V1–V7.
 Revision 2 records the [disposition of all 16 review findings](mvp-9/provider-model-redesign.md#review-disposition).
 The [review checkpoint](#provider-and-model-design-review-2026-12-12)
 separates the original evidence from implementation and release gates.
 The [review corrections](mvp-9/pr-106-corrections.md) and [rollout register](mvp-9/implementation-log.md#rollout-register)
-distinguish merged behavior from test-only paths. Track the [six publication holds](mvp-9/qualification-2026-12-13.md#publisher-comparison),
-[remaining evidence](mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect)
-and [network MCP qualification](mvp-7/results.md#what-remains-to-qualify)
-under the corresponding activation gates.
+distinguish merged behavior from test-only paths. The [December 13 comparison](mvp-9/qualification-2026-12-13.md#publisher-comparison)
+recorded six holds. Three remain for [signed activation](mvp-9/handover-2026-12-15.md#publication).
+Keep [network MCP qualification](mvp-7/results.md#what-remains-to-qualify)
+under the corresponding production gate.
 
 **2026-12-15 · Maintainer decision.** [ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
 sets the current acceptance scope. Use public provider evidence, the

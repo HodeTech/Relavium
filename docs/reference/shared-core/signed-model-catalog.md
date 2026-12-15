@@ -1,6 +1,6 @@
 # Signed model catalog
 
-- **Status**: Publication and trust policy accepted in ADR-0187. MVP-9 integration and activation evidence pending. Runtime billing decisions follow ADR-0188.
+- **Status**: Publication and trust policy accepted in ADR-0187. The [packaged integration](../../roadmap/phases/mvp-9/handover-2026-12-15.md#publication) is complete locally. Signed activation remains pending. Runtime billing decisions follow ADR-0188.
 - **Related**: [Catalog publication decision](../../decisions/0187-model-catalog-is-independently-published-and-verified.md), [provider and model resolution](provider-and-model-resolution.md), [CLI experience](../cli/provider-and-model-management.md).
 
 ## Authority and publication

@@ -1,5 +1,8 @@
 # Provider and model qualification · 2026-12-13
 
+See the [December 15 handover](handover-2026-12-15.md) for the current
+scope and disposition of the six holds recorded here.
+
 The [PR #106 merge checkpoint](implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 records the final hosted results and the scope delivered to `main`.
 The measurements below identify the local revisions under test.

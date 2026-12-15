@@ -2,6 +2,14 @@
 
 [MVP-9](../mvp-9.md) · [Plan and acceptance gates](provider-model-redesign.md#implementation-and-review-plan) · [Reproduction inputs](provider-model-evidence.md)
 
+## Packaged catalog handover (2026-12-15)
+
+The [local acceptance record](handover-2026-12-15.md) updates the
+post-merge list below. The packaged provider changes and local MCP work
+are complete on `development`. The next product increment is
+[MVP-12](../mvp-12.md). Keep the [earlier measurements](#final-terminal-comparison)
+and the rollout register as dated evidence.
+
 ## PR #106 merge checkpoint (2026-12-13)
 
 [PR #106](https://github.com/HodeTech/Relavium/pull/106) merged `development`
@@ -9,7 +17,7 @@ into `main` at 01:43:58 UTC on 2026-12-13. The [merge commit](https://github.com
 `7d0c44f0e` has parents `ee5514136` (PR #105) and `b9cd41a5f` (final PR head).
 The head and merge have the same Git tree, `a0e4b2128`. The 368 commits
 changed 875 files. This closes the implementation and review of the
-submitted changes. MVP-9 production qualification remains open.
+submitted changes. The [subsequent handover](#packaged-catalog-handover-2026-12-15) covers the local qualification that remained open at merge.
 
 ### Completed in the merge
 
@@ -48,6 +56,8 @@ and coverage reporting separately. The green checks do not certify the
 full Node matrix or interactive platform behavior.
 
 ### Work after the merge
+
+This list records the handoff on December 13. For current priorities see [the roadmap](../../current.md).
 
 1. Start [MVP-7 unit 0](../mvp-7.md#delivery-order) against this baseline.
    Check the network policy and review the integrated Web and MCP path

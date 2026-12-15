@@ -254,6 +254,13 @@ credential witness. Leaving the connection discards this temporary list.
 Order durable refreshes by start within the same binding
 so a late result cannot overwrite a newer completed check. Apply the batch
 atomically and retain manual declarations, prices, visibility and aliases.
+For the same approval and credential revision, retain explicit capability
+denials and numeric limits when the next listing omits those fields. An
+excluded model remains unavailable. Migration 0060 stores its restrictions
+apart from the active inventory so a sparse reappearance cannot erase them.
+An explicit replacement value updates that field. A new binding has its own
+history. The store can retain 5,000 absent IDs per binding. An overflow
+rolls back the whole refresh.
 A prior filtered result can exclude only IDs it covered. A built-in listing
 can confirm a returned ID but leaves omitted IDs unverified. See the
 [native discovery contract](llm-provider-seam.md#model-discovery--the-listmodels-capability-adr-0064).

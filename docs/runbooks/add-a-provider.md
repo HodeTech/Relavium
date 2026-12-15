@@ -74,7 +74,8 @@ Keys enter an approved connection through a masked prompt or the bounded stdin i
 | An unavailable catalog model | Check the published roster, route and account in `/providers`. Choose **Review catalog update** if offered. Listing another ID on the account does not add it to the roster. |
 | A missing operator-defined model | If discovery is supported, check the exact ID with `provider refresh <id>`. Use `models add` as above for a **new** ID on that operator-defined route. Verify both positive token limits. Maximum output cannot exceed context. Review the revised route and reconnect. |
 | Incorrect or missing limits on an existing operator-defined model | [Replace the saved definition](#correct-an-existing-model) and recheck the model. |
-| `Pricing evidence required` | Verify the account's exact rate. Use the [built-in USD flags](../reference/cli/commands.md#relavium-models) for a built-in override. For an approved deployment, [preview its rate file and apply the reviewed revision](../reference/cli/commands.md#pricing-an-approved-route). |
+| Cost unverified or context size unverified | An eligible [personal chat](../reference/cli/provider-and-model-management.md#choosing-a-model-without-a-price) can proceed under the provider’s billing terms. Review the model in `models explain`. A provider may charge for the request. |
+| A spending policy requires a verified rate | Check the account, currency, numeric request bounds and effective dates. Use the [built-in USD flags](../reference/cli/commands.md#relavium-models) for a built-in override. For an approved deployment, [preview its rate file and apply the reviewed revision](../reference/cli/commands.md#pricing-an-approved-route). |
 | A withdrawn route | Choose a supported route. A provider or route withdrawal remains in force while the bundle is unavailable. |
 
 For a separately registered ID such as `my-api`, `provider test my-api`

@@ -19,13 +19,12 @@ merged the [MVP-7](phases/mvp-7.md) implementation and review corrections
 into `main` as `859cc1df5`. The [merge checkpoint](phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
 records the scope, verified revisions and remaining production checks.
 
-**Next under D106 · MVP-9 qualification and handover.** The provider,
-model, catalog and local MCP foundation [merged in PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13).
-Start with the [V6 operator scenarios](phases/mvp-9.md#v6--complete-the-daily-workflow)
-using the integrated network tools. Check setup, attachment, cancellation,
-withdrawal and recovery in real installations. Resolve the [six catalog holds](phases/mvp-9/qualification-2026-12-13.md#publisher-comparison)
-and collect the [remaining provider and operator evidence](phases/mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect)
-for [V7 handover](phases/mvp-9.md#v7--hand-over-the-stable-system).
+**MVP-9 is complete locally on `development`.** [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+delivered the provider, model, catalog and local MCP foundation. The
+[December 15 handover](phases/mvp-9/handover-2026-12-15.md) closes the
+packaged scope under [ADR-0227](../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
+Review and merge the two repositories and deploy the reviewed browser build
+separately. The stable signed feed retains its own activation requirements.
 
 **In parallel · Web production qualification.** The [standard build](phases/mvp-7/qualification.md#try-the-standard-build)
 offers interactive research under [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md).
@@ -34,7 +33,7 @@ missed retrieval targets in both languages. Repeat both routes and complete
 the [production checks](phases/mvp-7/results.md#what-remains-to-qualify)
 before approving a profile.
 
-**Then [MVP-12](phases/mvp-12.md), followed by MVP-10.** Collect the
+**Next under D106 · [MVP-12](phases/mvp-12.md), followed by MVP-10.** Collect the
 [CLI baseline](phases/mvp-12/verification.md) now. Readability, worker
 inspection and recovery follow the Web and management handover. MVP-10
 owns the v0.2.0 release.
@@ -116,7 +115,7 @@ evidence summary, the recorded Wave 3 splits and the process amendments.
 | Phase 2.5 — CLI Consolidation | Complete (M2.5-4, PR #69, 2026-07-08) |
 | Phase 2.6.5 — Core reliability | Complete with approved deferrals, 49/51 (PR #92, 2026-10-11; [merge checkpoint](phases/phase-2.6.5-core-reliability-remediation.md#w8-merge-checkpoint--2026-10-11)). CR-70, CR-93 and CR-95's long half stay deferred in [deferred-tasks.md](deferred-tasks.md) |
 | Phase 2.5.5 — Hardening | Waves 0–2 merged (Wave 2: PR #94, 2026-10-15). Wave 3 Steps 1–8 merged (PR #95, 2026-10-18); PR95, 9a.1, 9a.2a, 9a.2b, NI, 9b.1 and 9b.2 accepted and merged to `main` with the D61 checkpoint (PR #96, 2026-11-04). **Steps 9c–19 paused** (25 of 32 increments). NI's Windows clause closed on 2026-10-26 |
-| Phase 2.6 — Conversational authoring | MVP-1 through MVP-8, MVP-11 and the MVP-9 foundation are on `main` through PR #107. See the [phase record](phases/phase-2.6-conversational-authoring.md). Web and MVP-9 qualification, MVP-12 and release remain open. |
+| Phase 2.6 — Conversational authoring | MVP-1 through MVP-8, MVP-11 and the MVP-9 foundation are on `main` through PR #107. See the [phase record](phases/phase-2.6-conversational-authoring.md). MVP-9 handover is complete locally. Web production qualification, MVP-12 and release remain open. |
 | Phases 3–7 | Not started — desktop, VS Code, then Product Phase 2 (managed inference, cloud) |
 | Publication | npm serves `0.1.1`. Nothing newer can be published yet: Step 9a.1's interim guard, on `main` since PR #96, refuses every artifact until D59's superseding release ADR is Accepted |
 | Branches | On 2026-12-15 [PR #107](phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15) merged `development` at `f8b6bb29c` into `main` as `859cc1df5`. Both revisions have the same tree. |
@@ -724,7 +723,8 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    adds ordered selection, account-aware discovery, durable
    check history, recovery and publisher comparison. The [rollout register](phases/mvp-9/implementation-log.md#rollout-register)
    separates active paths from offline tests and routes that remain disabled.
-   Production signing, the catalog operating trial and cross-platform qualification remain in V7.
+   The [packaged catalog handover](phases/mvp-9/handover-2026-12-15.md) covers local acceptance.
+   Production signing and operating trials belong to signed distribution. Cross-platform release checks remain with CI.
 10. **MVP-10 — Ship v0.2.0.** The D59 release path (superseding ADR, guard change, security sitting); the final
     `development`→`main` checkpoint; release prerequisites and checks (MVP-A22, MVP-A23); v0.2.0 closes 2.6.F's
     release clause and M2.6-1.
@@ -745,7 +745,7 @@ remains open and adds ADR-0195 admission/recovery as a prerequisite to ADR-0194 
 0a/0b and producer-specific gates before the first reviewed private/generated tool-free text/data workflow;
 0c (remaining profiles and producers, including media) remains owed independently. No marked production
 launch or general follow-up close-out is qualified yet.
-**Remaining order under D106 after PR #107 · MVP-9 qualification and handover with Web production checks → [MVP-12](phases/mvp-12.md) → MVP-10.**
+**Remaining order under D106 · [MVP-12](phases/mvp-12.md) with Web production checks in parallel → MVP-10.**
 The [MVP-9 foundation](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 landed ahead of Web. D105 records how enabled tools behave in Auto.
 [ADR-0217](../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)

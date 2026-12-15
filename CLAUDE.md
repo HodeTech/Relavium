@@ -117,9 +117,11 @@ implementation into `main` on 2026-12-15 (`859cc1df5`). Read the
 and [integration results](docs/roadmap/phases/mvp-7/results.md) before changing Web or built-in network MCP.
 [ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md) governs interactive research.
 Auto requires [version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md)
-for unattended research. Next under D106 are MVP-9 qualification and handover
-alongside Web production checks, then [MVP-12](docs/roadmap/phases/mvp-12.md)
-and the MVP-10 release.
+for unattended research. [MVP-9 handover](docs/roadmap/phases/mvp-9/handover-2026-12-15.md)
+is complete on `development` for the packaged scope under
+[ADR-0227](docs/decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
+[MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
+production checks in parallel and the MVP-10 release afterward.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),

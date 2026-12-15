@@ -1,6 +1,6 @@
 # Operate the model catalog
 
-- **Status**: Runbook for the accepted ADR-0187 design. Stable activation and operating evidence are pending under [MVP-9](../roadmap/phases/mvp-9.md).
+- **Status**: Runbook for the accepted ADR-0187 design. Stable signed activation and operating evidence remain separate from the [packaged MVP-9 handover](../roadmap/phases/mvp-9/handover-2026-12-15.md#publication).
 - **Related**: [Signed model catalog](../reference/shared-core/signed-model-catalog.md), [CLI catalog commands](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands).
 
 The [public browser](https://catalog.relavium.ai/catalog/) serves the display directory.
@@ -28,7 +28,7 @@ with provisioned signing custody and a compatible client trust profile.
    independent staging trust and protected publication.
 3. Run the staleness, mismatch, missing object and key loss exercises with
    fixture credentials and archived public metadata. Save the evidence in the
-   MVP-9 acceptance record.
+   signed-channel activation record.
 
 ## Add or correct a catalog entry
 

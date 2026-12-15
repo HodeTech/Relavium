@@ -27,7 +27,7 @@ unsupported or unverified for the exact connection. A catalog tool round trip
 can qualify tools on a previously approved public connection when the model,
 recipient, authentication and request profile match. The existing connection
 and credential stay in place. Tool grants, mode, spending rules and approval
-checks still apply to each action. When no reasoning effort tier is verified,
+checks still apply to each action. If no supported effort control is known,
 chat uses the provider's default. In an active chat, `/doctor` reports the
 connection capabilities separately from [reviewer eligibility](../contracts/config-spec.md#reviewer).
 The CLI reviewer needs an official built-in endpoint. Custom routes and
@@ -494,9 +494,9 @@ that has disappeared, use [the shell cleanup commands](commands.md#mvp-9-provide
 
 A saved key can outlive a model's eligibility or the selection of a default.
 Home directs the operator to `/models` when a connection is available and
-a chat model still needs to be chosen, including on keyless local servers. The picker identifies connected
-credit-billed models that require tariff and usage verification. Their key
-does not need to be entered again to resolve that status.
+a chat model still needs to be chosen, including on keyless local servers. The picker identifies when a spending policy
+needs a verified rate. Replacing a working key cannot establish a price.
+See [choosing a model without a price](#choosing-a-model-without-a-price).
 
 **New chats** sets the operator default. **This project** keeps the default
 in local operator storage for the current project, identified by its canonical
@@ -515,6 +515,41 @@ can start a text-only chat. If the chat has a cost cap or requires
 strict pricing, a reviewed deployment must also have a verified USD price.
 **Keep current** preserves the provider’s implicit effort. Choosing **New chats**
 saves the displayed tier when one is available.
+
+## Choosing a model without a price
+
+A personal chat with an approved, authenticated catalog connection can use
+the provider's own billing rules. **Cost unverified** means the provider
+may charge you. A missing price never counts as zero. The picker can show
+an observed price even if the account, currency, service class or time
+window prevents Relavium from verifying that rate for this chat.
+
+1. From Home open `/providers` and choose the connected provider. Use
+   **Review catalog update** if offered. An update to the recipient or
+   credential requires review. **Refresh account models** checks the
+   models your current account can see.
+2. Open `/models`, select the exact model and review the scope. The
+   confirmation identifies unconfirmed streaming or tool support before
+   you save a new default. A supported interactive attempt can proceed
+   without a paid test. Account denials, withdrawals and tool permissions
+   still apply.
+3. In a chat use `/effort` to choose a supported level. For EVREN,
+   DeepSeek Flash, GLM and Qwen Flash Next support forwarding. Gemma
+   offers a switch and Qwen VL has no reasoning control. For the current
+   provider mappings and tariff detail run
+   `relavium models explain evren/deepseek-v4.1-flash`.
+
+A published input or output type describes the provider. The chat composer
+accepts text. A provider accepting video, for example, does not create a
+video upload action. Automatic cache handling stays with the provider.
+A cached-input count requires a provider usage report.
+
+When a reviewed model lacks a numeric output maximum, the interactive
+adapter bounds the request locally. A shorthand context label cannot
+support an exact monetary reservation. A USD budget or strict price
+policy still requires a usable USD tariff and numeric bounds. A credit
+cap requires applicable native-credit evidence. See
+[pricing an approved route](commands.md#pricing-an-approved-route).
 
 ## Catalog health and change review
 
