@@ -19,6 +19,8 @@
       content="A local-first AI agent platform for conversations and multi-model workflows."
     />
     <meta property="og:image" content="https://relavium.ai/assets/valley.jpg" />
+    <meta property="og:image:width" content="1902" />
+    <meta property="og:image:height" content="827" />
     <meta
       data-i18n="ogAlt"
       property="og:image:alt"
@@ -85,10 +87,11 @@
         <a data-i18n="playground" href="#playground">Playground</a>
         <a data-i18n="platform" href="#platform">Platform</a>
         <a href="https://github.com/HodeTech/Relavium/tree/main/docs"
-          ><span data-i18n="docs">Docs</span> <svg class="icon"><use href="#external" /></svg
+          ><span data-i18n="docs">Docs</span>
+          <svg aria-hidden="true" class="icon"><use href="#external" /></svg
         ></a>
         <a class="mobile-github" href="https://github.com/HodeTech/Relavium"
-          >GitHub <svg class="icon"><use href="#external" /></svg
+          >GitHub <svg aria-hidden="true" class="icon"><use href="#external" /></svg
         ></a>
       </nav>
       <div class="nav-actions">
@@ -113,13 +116,14 @@
           href="https://github.com/HodeTech/Relavium"
           data-label="github"
           aria-label="Relavium on GitHub"
-          ><svg class="icon"><use href="#github" /></svg
+          ><svg aria-hidden="true" class="icon"><use href="#github" /></svg
         ></a>
         <a class="pill" href="#install"
-          ><svg class="icon"><use href="#terminal" /></svg
+          ><svg aria-hidden="true" class="icon"><use href="#terminal" /></svg
           ><span data-i18n="start">Get started</span></a
         >
         <button
+          type="button"
           id="menu"
           aria-expanded="false"
           data-label="menu"
@@ -162,8 +166,14 @@
               <strong id="sample-model"></strong>
               <p id="sample-text"></p>
             </div>
-            <button id="reset-example" data-label="closeExample" aria-label="Close example" hidden>
-              <svg class="icon"><use href="#close" /></svg>
+            <button
+              type="button"
+              id="reset-example"
+              data-label="closeExample"
+              aria-label="Close example"
+              hidden
+            >
+              <svg aria-hidden="true" class="icon"><use href="#close" /></svg>
             </button>
           </div>
           <div
@@ -177,18 +187,18 @@
               class="stop"
               aria-pressed="false"
               data-label="step1"
-              aria-label="Step 1, Anthropic Claude Sonnet 5.5 reads pull requests via MCP"
+              title="Step 1, Anthropic Claude Sonnet 5.5 reads pull requests via MCP"
             >
               <span class="drawing" aria-hidden="true"></span>
               <strong dir="ltr">Claude Sonnet 5.5</strong>
               <span class="job">Reads PRs via MCP</span>
             </button>
             <span class="trail-line" aria-hidden="true">
-              <svg viewBox="0 0 100 60" preserveAspectRatio="none">
+              <svg aria-hidden="true" viewBox="0 0 100 60" preserveAspectRatio="none">
                 <path d="M2 58 C37 43 36 1 96 5" />
                 <path class="arrow" d="M87 1 L97 5 89 12" />
               </svg>
-              <svg class="parcel" viewBox="0 0 24 26">
+              <svg aria-hidden="true" class="parcel" viewBox="0 0 24 26">
                 <rect x="1" y="5" width="16" height="20" fill="#cadac9" />
                 <use href="#handoff-page" />
               </svg>
@@ -198,7 +208,7 @@
               class="stop"
               aria-pressed="false"
               data-label="step2"
-              aria-label="Step 2, Qwen3.6 27B on your local Ollama server drafts the release notes"
+              title="Step 2, Qwen3.6 27B on your local Ollama server drafts the release notes"
             >
               <span class="drawing" aria-hidden="true"></span>
               <strong dir="ltr"
@@ -207,11 +217,11 @@
               <span class="job">Drafts release notes</span>
             </button>
             <span class="trail-line" aria-hidden="true">
-              <svg viewBox="0 0 100 60" preserveAspectRatio="none">
+              <svg aria-hidden="true" viewBox="0 0 100 60" preserveAspectRatio="none">
                 <path d="M3 7 C55 -3 61 49 96 54" />
                 <path class="arrow" d="M90 46 L97 54 87 58" />
               </svg>
-              <svg class="parcel" viewBox="0 0 24 26">
+              <svg aria-hidden="true" class="parcel" viewBox="0 0 24 26">
                 <use href="#handoff-page" />
                 <path d="M8 19.5h7" />
               </svg>
@@ -221,7 +231,7 @@
               class="stop"
               aria-pressed="false"
               data-label="step3"
-              aria-label="Step 3, OpenAI GPT-6.2 Sol checks the draft against the original changes"
+              title="Step 3, OpenAI GPT-6.2 Sol checks the draft against the original changes"
             >
               <span class="drawing" aria-hidden="true"></span>
               <strong dir="ltr">GPT-6.2 Sol</strong>
@@ -232,24 +242,25 @@
             <div dir="ltr" class="command hero-command">
               <span aria-hidden="true">$</span><code>npm install -g relavium</code>
               <button
+                type="button"
                 class="copy"
                 data-label="copyInstall"
                 aria-label="Copy install command"
                 title="Copy install command"
               >
-                <svg class="icon"><use href="#copy" /></svg>
+                <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
               </button>
             </div>
-            <button id="advance" class="demo-link" hidden>
+            <button type="button" id="advance" class="demo-link" hidden>
               <span
-                ><svg class="icon"><use href="#right" /></svg
+                ><svg aria-hidden="true" class="icon"><use href="#right" /></svg
               ></span>
               <span data-i18n="next">Next step</span>
             </button>
             <div class="demo-actions">
               <a href="#playground" id="try-workflow" class="demo-link">
                 <span data-i18n="try">Try workflow</span>
-                <svg class="icon"><use href="#right" /></svg>
+                <svg aria-hidden="true" class="icon"><use href="#right" /></svg>
               </a>
               <button
                 id="motion"
@@ -277,13 +288,13 @@
         >
         <div class="interactive">
           <div class="tasks" role="group" data-label="tasks" aria-label="Sample task">
-            <button data-i18n="task1" aria-pressed="true">Release notes</button>
-            <button data-i18n="task2" aria-pressed="false">Research brief</button>
-            <button data-i18n="task3" aria-pressed="false">Support reply</button>
+            <button type="button" data-i18n="task1" aria-pressed="true">Release notes</button>
+            <button type="button" data-i18n="task2" aria-pressed="false">Research brief</button>
+            <button type="button" data-i18n="task3" aria-pressed="false">Support reply</button>
           </div>
-          <ol class="agents">
+          <ol class="agents" role="list">
             <li>
-              <span class="portrait" aria-hidden="true"></span>
+              <img class="portrait" alt="" src="assets/crew.jpg" loading="lazy" />
               <h3 data-i18n="scout">Scout</h3>
               <p class="duty"></p>
               <label
@@ -292,7 +303,7 @@
               ></label>
             </li>
             <li>
-              <span class="portrait" aria-hidden="true"></span>
+              <img class="portrait" alt="" src="assets/crew.jpg" loading="lazy" />
               <h3 data-i18n="writer">Writer</h3>
               <p class="duty"></p>
               <label
@@ -301,7 +312,7 @@
               ></label>
             </li>
             <li>
-              <span class="portrait" aria-hidden="true"></span>
+              <img class="portrait" alt="" src="assets/crew.jpg" loading="lazy" />
               <h3 data-i18n="reviewer">Reviewer</h3>
               <p class="duty"></p>
               <label
@@ -321,9 +332,10 @@
                 <p id="result"></p>
               </div>
               <div class="controls">
-                <button id="cancel" hidden>Stop</button>
-                <button id="run" class="pill">
-                  <svg class="icon"><use href="#play" /></svg><span id="action">Run demo</span>
+                <button type="button" id="cancel" hidden>Stop</button>
+                <button type="button" id="run" class="pill">
+                  <svg aria-hidden="true" class="icon"><use href="#play" /></svg
+                  ><span id="action">Run demo</span>
                 </button>
               </div>
             </div>
@@ -333,8 +345,8 @@
                   >Simulation with sample data. No API calls.</span
                 ></span
               >
-              <button id="show-yaml" aria-haspopup="dialog">
-                <svg class="icon"><use href="#source" /></svg
+              <button type="button" id="show-yaml" aria-haspopup="dialog">
+                <svg aria-hidden="true" class="icon"><use href="#source" /></svg
                 ><span data-i18n="viewYaml">View YAML</span>
               </button>
             </div>
@@ -380,7 +392,7 @@
               <a
                 href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/provider-and-model-management.md#local-server-wizard"
                 ><span data-i18n="localGuide">Local model guide</span>
-                <svg class="icon"><use href="#external" /></svg
+                <svg aria-hidden="true" class="icon"><use href="#external" /></svg
               ></a>
             </details>
             <details>
@@ -415,9 +427,9 @@
             <details>
               <summary data-i18n="q6">Where can I use Relavium?</summary>
               <p data-i18n="a6">
-                The <a data-i18n="cli" href="#install">CLI is available now</a>. The desktop app is
-                in development for chat, visual workflow design and run monitoring. A VS Code
-                extension is also planned.
+                The <a data-i18n="cli" href="#install">CLI is available now</a>. A desktop app for
+                chat, visual workflow design and run monitoring is planned, along with a VS Code
+                extension.
               </p>
             </details>
           </div>
@@ -429,34 +441,38 @@
           <p data-i18n="start" class="kicker">Get started</p>
           <h2 data-i18n="installTitle" id="install-title">Your first run.</h2>
           <p data-i18n="installSubtitle" class="subtitle">
-            Install the CLI, then try a small workflow with no API key. We recommend Node.js 22 or
-            newer.
+            Install the CLI, then try a small workflow with no API key. The CLI requires Node.js 22
+            or newer.
           </p>
           <a class="guide-link" href="https://github.com/HodeTech/Relavium#get-started"
             ><span data-i18n="firstAgent">Set up your first agent</span>
-            <svg class="icon"><use href="#external" /></svg
+            <svg aria-hidden="true" class="icon"><use href="#external" /></svg
           ></a>
-          <p data-i18n="status" class="desktop-status">
-            CLI available now · Desktop in development
-          </p>
+          <p data-i18n="status" class="desktop-status">CLI available now · Desktop planned</p>
         </div>
         <div class="quickstart">
           <h3>
             <span data-i18n="install">Install Relavium</span>
             <a href="https://www.npmjs.com/package/relavium"
-              >npm <svg class="icon"><use href="#external" /></svg
+              >npm <svg aria-hidden="true" class="icon"><use href="#external" /></svg
             ></a>
           </h3>
           <div dir="ltr" class="command">
             <span aria-hidden="true">$</span><code>npm install -g relavium</code>
-            <button class="copy" data-label="copyInstall" aria-label="Copy CLI install command">
-              <svg class="icon"><use href="#copy" /></svg>
+            <button
+              type="button"
+              class="copy"
+              data-label="copyInstall"
+              aria-label="Copy CLI install command"
+            >
+              <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
             </button>
           </div>
           <h3 data-i18n="downloadRun">
             Download
             <a dir="ltr" href="hello.relavium.yaml" download
-              >hello.relavium.yaml <svg class="icon"><use href="#download" /></svg
+              >hello.relavium.yaml
+              <svg aria-hidden="true" class="icon"><use href="#download" /></svg
             ></a>
             and run it from the same folder
           </h3>
@@ -466,8 +482,13 @@
               >relavium run ./hello.relavium.yaml <span>--input who=Ada</span>
               <span>--input times=3</span> <span>--json</span></code
             >
-            <button class="copy" data-label="copyRun" aria-label="Copy sample run command">
-              <svg class="icon"><use href="#copy" /></svg>
+            <button
+              type="button"
+              class="copy"
+              data-label="copyRun"
+              aria-label="Copy sample run command"
+            >
+              <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
             </button>
           </div>
           <p data-i18n="lookFor">
@@ -487,14 +508,14 @@
       <a href="https://github.com/HodeTech/Relavium">GitHub</a>
       <a href="https://www.npmjs.com/package/relavium">npm</a>
       <a href="#top" data-label="top" aria-label="Back to top"
-        ><svg class="icon"><use href="#up" /></svg
+        ><svg aria-hidden="true" class="icon"><use href="#up" /></svg
       ></a>
     </footer>
     <dialog aria-labelledby="filename">
       <form method="dialog">
         <h3 dir="ltr" id="filename"></h3>
-        <button data-label="close" aria-label="Close">
-          <svg class="icon"><use href="#close" /></svg>
+        <button type="submit" data-label="close" aria-label="Close">
+          <svg aria-hidden="true" class="icon"><use href="#close" /></svg>
         </button>
       </form>
       <p data-i18n="template">
@@ -507,11 +528,12 @@
       </p>
       <pre dir="ltr" tabindex="0"><code id="yaml"></code></pre>
       <div class="file-actions">
-        <button class="copy" data-label="copyYaml" aria-label="Copy YAML">
-          <svg class="icon"><use href="#copy" /></svg><span data-i18n="copyYaml">Copy YAML</span>
+        <button type="button" class="copy" data-label="copyYaml" aria-label="Copy YAML">
+          <svg aria-hidden="true" class="icon"><use href="#copy" /></svg
+          ><span data-i18n="copyYaml">Copy YAML</span>
         </button>
         <a class="pill" id="download-yaml" download
-          ><svg class="icon"><use href="#download" /></svg
+          ><svg aria-hidden="true" class="icon"><use href="#download" /></svg
           ><span data-i18n="download">Download</span></a
         >
       </div>

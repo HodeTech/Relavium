@@ -16,7 +16,7 @@ The touch icon has an ivory background and extra space around the mark. The webs
 node assets/brand/export.ts
 ```
 
-The export uses the built-in macOS utilities `sips` and `iconutil`. It does not change any app configuration.
+The export uses the built-in macOS utilities `sips` and `iconutil`. It renders into a temporary directory before replacing each output atomically. A failure during replacement can leave a mix of old and new complete files. Check the diff and rerun the export before committing. It does not change any app configuration.
 
 Run `python3 tools/website/test-packaging.py` on macOS to check the export in a temporary
 directory with no tools on the search path. The same command checks the website packager.

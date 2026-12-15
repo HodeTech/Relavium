@@ -67,8 +67,8 @@ const pageText = {
     scoutModel: 'Araştırmacının modeli',
     writerModel: 'Yazarın modeli',
     reviewerModel: 'Editörün modeli',
-    localNote: '¹ Bu yerel model örneğini denemek için {0} uyumlu bir sunucu bağlayın.',
-    source: 'kaynaktan derlenen sürüme',
+    localNote: '¹ Bu yerel model örneği için {0} uyumlu bir sunucuya bağlanın.',
+    source: 'kaynaktan derlenen sürümü kullanarak',
     simulation: 'Örnek verilerle simülasyon. API çağrısı yapılmaz.',
     viewYaml: 'YAML’ı göster',
     history: 'Çalıştırma geçmişi',
@@ -91,13 +91,13 @@ const pageText = {
     cloud:
       'Ekipler için iş akışının tamamını bulutta çalıştırma seçeneğini de ayrıca planlıyoruz. Kendi anahtarlarınızı kullanmaya devam edebileceksiniz.',
     q6: 'Relavium’u nerede kullanabilirim?',
-    a6: '{0}. Sohbet, görsel iş akışı tasarımı ve çalışan akışları izleme özelliklerini içeren masaüstü uygulaması geliştirme aşamasında. VS Code eklentisi de planlanıyor.',
+    a6: '{0}. Sohbet, görsel iş akışı tasarımı ve çalışan akışları izleme özelliklerini içeren bir masaüstü uygulaması planlanıyor. VS Code eklentisi de planlanıyor.',
     cli: 'Komut satırı arayüzünü (CLI) hemen kullanabilirsiniz',
     installTitle: 'İlk iş akışınız.',
     installSubtitle:
-      'Komut satırı aracını kurun ve API anahtarı gerektirmeyen küçük bir iş akışını deneyin. Node.js 22 veya daha yeni bir sürüm öneriyoruz.',
+      'Komut satırı aracını kurun ve API anahtarı gerektirmeyen küçük bir iş akışını deneyin. Node.js 22 veya daha yeni bir sürüm gerekir.',
     firstAgent: 'İlk ajanınızı kurun',
-    status: 'CLI kullanıma hazır · Masaüstü uygulaması geliştiriliyor',
+    status: 'CLI kullanıma hazır · Masaüstü uygulaması planlanıyor',
     install: 'Relavium’u kurun',
     copyRun: 'Örneği çalıştırma komutunu kopyala',
     downloadRun: '{0} dosyasını indirin ve komutu aynı klasörde çalıştırın',
@@ -182,13 +182,13 @@ const pageText = {
     cloud:
       'Für Teams ist außerdem geplant, ganze Workflows in der Cloud auszuführen. Sie können weiterhin eigene Schlüssel verwenden.',
     q6: 'Wo kann ich Relavium nutzen?',
-    a6: '{0}. Die Desktop-App für Chats, visuelle Workflow-Gestaltung und die Überwachung laufender Workflows ist in Entwicklung. Eine Erweiterung für VS Code ist ebenfalls geplant.',
+    a6: '{0}. Die Desktop-App für Chats, visuelle Workflow-Gestaltung und die Überwachung laufender Workflows ist geplant. Eine Erweiterung für VS Code ist ebenfalls geplant.',
     cli: 'Die Kommandozeile (CLI) ist bereits verfügbar',
     installTitle: 'Ihr erster Workflow.',
     installSubtitle:
-      'Installieren Sie die CLI und testen Sie einen kleinen Workflow ohne API-Schlüssel. Wir empfehlen Node.js ab Version 22.',
+      'Installieren Sie die CLI und testen Sie einen kleinen Workflow ohne API-Schlüssel. Die CLI erfordert Node.js ab Version 22.',
     firstAgent: 'Ersten Agenten einrichten',
-    status: 'CLI verfügbar · Desktop-App in Entwicklung',
+    status: 'CLI verfügbar · Desktop-App geplant',
     install: 'Relavium installieren',
     copyRun: 'Beispielbefehl kopieren',
     downloadRun: 'Laden Sie {0} herunter und führen Sie den Befehl im selben Ordner aus',
@@ -271,13 +271,13 @@ const pageText = {
     cloud:
       'Pour les équipes, nous prévoyons aussi la possibilité d’exécuter des workflows entiers dans le cloud. Vous pourrez toujours utiliser vos propres clés.',
     q6: 'Où puis-je utiliser Relavium ?',
-    a6: '{0}. L’application de bureau est en développement. Elle permettra de discuter avec les agents, de concevoir des workflows visuellement et de suivre leur exécution. Une extension VS Code est également prévue.',
+    a6: '{0}. Une application de bureau est prévue. Elle permettra de discuter avec les agents, de concevoir des workflows visuellement et de suivre leur exécution. Une extension VS Code est également prévue.',
     cli: 'L’interface en ligne de commande (CLI) est déjà disponible',
     installTitle: 'Votre premier workflow.',
     installSubtitle:
-      'Installez la CLI, puis essayez un petit workflow sans clé API. Nous recommandons Node.js 22 ou une version ultérieure.',
+      'Installez la CLI, puis essayez un petit workflow sans clé API. La CLI nécessite Node.js 22 ou une version ultérieure.',
     firstAgent: 'Configurer votre premier agent',
-    status: 'CLI disponible · Application de bureau en développement',
+    status: 'CLI disponible · Application de bureau prévue',
     install: 'Installer Relavium',
     copyRun: 'Copier la commande d’exécution de l’exemple',
     downloadRun: 'Téléchargez {0} et lancez la commande dans le même dossier',
@@ -360,13 +360,13 @@ const pageText = {
     cloud:
       'ونخطط على نحو منفصل لإتاحة تشغيل سير العمل بالكامل في السحابة للفرق. وسيظل بإمكانك استخدام مفاتيحك الخاصة.',
     q6: 'أين يمكنني استخدام Relavium؟',
-    a6: '{0}. نعمل على تطوير تطبيق للحاسوب يتيح المحادثة وتصميم سير العمل بصريًا ومتابعة التنفيذ. ونخطط أيضًا لإضافة خاصة بمحرر VS Code.',
+    a6: '{0}. نخطط لتطبيق للحاسوب يتيح المحادثة وتصميم سير العمل بصريًا ومتابعة التنفيذ. ونخطط أيضًا لإضافة خاصة بمحرر VS Code.',
     cli: 'واجهة سطر الأوامر (CLI) متاحة الآن',
     installTitle: 'أول تشغيل لك.',
     installSubtitle:
-      'ثبّت واجهة سطر الأوامر، ثم جرّب سير عمل بسيطًا لا يتطلب مفتاح API. نوصي باستخدام الإصدار 22 من Node.js أو إصدار أحدث.',
+      'ثبّت واجهة سطر الأوامر، ثم جرّب سير عمل بسيطًا لا يتطلب مفتاح API. يلزم الإصدار 22 من Node.js أو إصدار أحدث.',
     firstAgent: 'إعداد وكيلك الأول',
-    status: 'واجهة سطر الأوامر متاحة · تطبيق الحاسوب قيد التطوير',
+    status: 'واجهة سطر الأوامر متاحة · تطبيق الحاسوب مخطط له',
     install: 'ثبّت Relavium',
     copyRun: 'انسخ أمر تشغيل المثال',
     downloadRun: 'نزّل ملف {0} ونفّذ الأمر من المجلد نفسه',
@@ -447,13 +447,13 @@ const pageText = {
     a5: '我们有这个计划。届时，你可以通过 Relavium 按模型用量付费，无需自行管理服务商密钥。模型请求将通过 Relavium 转发，工作流仍在你的电脑上运行。',
     cloud: '另一个面向团队的计划是支持在云端运行整个工作流。你仍然可以使用自己的密钥。',
     q6: '可以在哪里使用 Relavium？',
-    a6: '{0}。桌面应用正在开发中，将支持对话、可视化工作流设计和运行监控。我们也计划推出 VS Code 扩展。',
+    a6: '{0}。桌面应用已在计划中，将支持对话、可视化工作流设计和运行监控。我们也计划推出 VS Code 扩展。',
     cli: '命令行工具（CLI）现已可用',
     installTitle: '首次运行。',
     installSubtitle:
-      '安装 CLI，试试这个无需 API 密钥的小型工作流。建议使用 Node.js 22 或更高版本。',
+      '安装 CLI，试试这个无需 API 密钥的小型工作流。需要使用 Node.js 22 或更高版本。',
     firstAgent: '配置你的第一个智能体',
-    status: 'CLI 现已可用 · 桌面应用开发中',
+    status: 'CLI 现已可用 · 桌面应用已在计划中',
     install: '安装 Relavium',
     copyRun: '复制示例运行命令',
     downloadRun: '下载 {0}，在文件所在的目录中运行以下命令',
@@ -634,7 +634,13 @@ function bindPage() {
     const label = node.getAttribute('data-label');
     const name = label ?? node.getAttribute('data-i18n');
     if (!name) throw new Error('Missing translation key');
-    const attribute = label ? 'aria-label' : node instanceof HTMLMetaElement ? 'content' : null;
+    const attribute = label
+      ? node.classList.contains('stop')
+        ? 'title'
+        : 'aria-label'
+      : node instanceof HTMLMetaElement
+        ? 'content'
+        : null;
     const initial = attribute ? (node.getAttribute(attribute) ?? '') : '';
     const children = [...node.childNodes];
     const slots = [...node.children];
@@ -642,18 +648,22 @@ function bindPage() {
       const value = code === 'en' ? undefined : pageText[code][name];
       if (attribute) {
         node.setAttribute(attribute, value ?? initial);
-        if (label && node.hasAttribute('title')) node.setAttribute('title', value ?? initial);
-      } else if (value === undefined) node.replaceChildren(...children);
-      else
-        node.replaceChildren(
-          ...value.split(/\{(\d+)\}/).map((part, i) => (i % 2 ? slots[Number(part)] : part)),
-        );
+        if (attribute === 'aria-label' && node.hasAttribute('title'))
+          node.setAttribute('title', value ?? initial);
+      } else {
+        const parts = value?.split(/\{(\d+)\}/);
+        if (!parts || parts.some((part, i) => i % 2 && !slots[Number(part)])) {
+          node.replaceChildren(...children);
+        } else {
+          node.replaceChildren(...parts.map((part, i) => (i % 2 ? slots[Number(part)] : part)));
+        }
+      }
     };
   });
   const picker = element('select', '#language');
   const badge = element('span', '#language-code');
   /** @param {Language} code */
-  function apply(code) {
+  function apply(code, explicit = false) {
     language = code;
     words = uiText[code];
     document.documentElement.lang = code === 'zh' ? 'zh-Hans' : code;
@@ -662,14 +672,14 @@ function bindPage() {
     badge.textContent = code === 'zh' ? '中文' : code === 'ar' ? 'العربية' : code.toUpperCase();
     for (const render of bindings) render(code);
     for (const link of document.links) {
-      if (link.hasAttribute('data-home')) link.search = '?lang=' + code;
+      if (link.hasAttribute('data-home') && explicit) link.search = '?lang=' + code;
     }
     document.dispatchEvent(new Event('languagechange'));
   }
   picker.addEventListener('change', () => {
     const code = languageFor(picker.value);
     if (!code) return;
-    apply(code);
+    apply(code, true);
     const url = new URL(location.href);
     url.searchParams.set('lang', code);
     if (url.protocol === 'https:' || url.protocol === 'http:')
@@ -680,7 +690,7 @@ function bindPage() {
       // Keep the in-page choice when storage is unavailable.
     }
   });
-  apply(language);
+  apply(language, !!languageFor(new URL(location.href).searchParams.get('lang')));
 }
 
 /** Keep Latin model names and technical identifiers in order inside Arabic text.
@@ -866,7 +876,10 @@ function setupHandoffs(stops) {
   document.addEventListener('visibilitychange', update);
   reduced.addEventListener('change', update);
   resetJobs();
-  document.addEventListener('languagechange', resetJobs);
+  document.addEventListener('languagechange', () => {
+    resetJobs();
+    update();
+  });
   return (/** @type {boolean} */ manual) => {
     inspecting = manual;
     update();
@@ -936,6 +949,7 @@ function setupPlayground() {
   const local = element('p', '.local-note');
   const dialog = element('dialog');
   const download = element('a', '#download-yaml');
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   let scenarioIndex = 0;
   let timer = 0;
   let step = -1;
@@ -1020,7 +1034,7 @@ function setupPlayground() {
   }
 
   function advance() {
-    step++;
+    step = reduced.matches ? agents.length : step + 1;
     render();
     if (step < agents.length) timer = window.setTimeout(advance, 2300);
   }
@@ -1050,6 +1064,7 @@ function setupPlayground() {
   document.addEventListener('languagechange', () => {
     updateModels();
     render();
+    if (dialog.open) refreshYaml();
   });
   function loadExample() {
     selectors.forEach((select, i) => {
@@ -1079,7 +1094,8 @@ function setupPlayground() {
     run.focus({ preventScroll: true });
   });
 
-  element('button', '#show-yaml').addEventListener('click', () => {
+  function refreshYaml() {
+    if (download.hasAttribute('href')) URL.revokeObjectURL(download.href);
     const yaml = buildWorkflow(scenarioIndex, selectedTeam(), language);
     const file = presets[scenarioIndex].id + '.relavium.yaml';
     element('h3', '#filename').textContent = file;
@@ -1087,22 +1103,35 @@ function setupPlayground() {
     element('code', '#yaml').textContent = yaml;
     download.href = URL.createObjectURL(new Blob([yaml], { type: 'application/yaml' }));
     download.download = file;
+  }
+  element('button', '#show-yaml').addEventListener('click', () => {
+    refreshYaml();
     dialog.showModal();
     element('pre').scrollTop = 0;
     element('pre').scrollLeft = 0;
   });
   dialog.addEventListener('close', () => {
+    if (dialog.open) return; // A queued close event may follow a rapid reopen.
     URL.revokeObjectURL(download.href);
     download.removeAttribute('href');
   });
   loadExample();
 }
 
-bindPage();
-if (!document.body.classList.contains('not-found')) {
-  setupNavigation();
-  setupCopy();
-  setupExample();
-  setupPlayground();
+// A missing browser capability in one enhancement must not disable the others.
+function enhance(/** @type {() => void} */ setup, /** @type {string} */ ready) {
+  try {
+    setup();
+    document.documentElement.classList.add(ready);
+  } catch (error) {
+    console.error('Website enhancement failed', ready, error);
+  }
 }
-document.documentElement.classList.add('ready');
+
+enhance(bindPage, 'language-ready');
+if (!document.body.classList.contains('not-found')) {
+  enhance(setupNavigation, 'navigation-ready');
+  enhance(setupCopy, 'copy-ready');
+  enhance(setupExample, 'example-ready');
+  enhance(setupPlayground, 'playground-ready');
+}

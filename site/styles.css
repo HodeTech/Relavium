@@ -157,7 +157,7 @@ a .icon:has([href='#external']) {
   position: fixed;
   z-index: 10;
   top: 15px;
-  left: 20px;
+  inset-inline-start: 20px;
   background: var(--paper);
   padding: 8px;
 }
@@ -257,8 +257,8 @@ code,
 :root:lang(ar) .job {
   font-size: clamp(0.71rem, 1vw, 1rem);
 }
-:root:lang(ar) .stop strong {
-  letter-spacing: -0.035em;
+:root:lang(ar) .stop bdi {
+  letter-spacing: normal;
 }
 :root:lang(ar) pre {
   line-height: 1.9;
@@ -365,7 +365,7 @@ footer a:not(.brand):hover,
   border-radius: 8px;
   min-width: 54px;
 }
-.ready .language {
+.language-ready .language {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -378,7 +378,7 @@ footer a:not(.brand):hover,
 .language:hover {
   color: var(--rust);
 }
-.language:has(:focus-visible) {
+.language:focus-within {
   outline: 3px solid #4475a5;
   outline-offset: 2px;
 }
@@ -744,6 +744,10 @@ h1 span {
   color: #f9f7ee;
   flex: none;
 }
+.command .copy:focus-visible {
+  outline-color: var(--paper);
+  outline-offset: 0;
+}
 .command .copy:hover {
   background: #ffffff1c;
 }
@@ -813,7 +817,7 @@ noscript a,
 .interactive {
   display: none;
 }
-.ready .interactive {
+.playground-ready .interactive {
   display: block;
 }
 .tasks {
@@ -852,15 +856,16 @@ noscript a,
   width: min(14.5vw, 168px);
   aspect-ratio: 1;
   margin: 0 auto;
-  background: url('assets/crew.jpg') no-repeat 0 50%/300% auto;
+  object-fit: cover;
+  object-position: 0 50%;
   mix-blend-mode: multiply;
   transition: transform 0.32s;
 }
 .agents li:nth-child(2) .portrait {
-  background-position: 50% 50%;
+  object-position: 50% 50%;
 }
 .agents li:last-child .portrait {
-  background-position: 100% 50%;
+  object-position: 100% 50%;
 }
 .agents li:not(:last-child)::after {
   content: '';
@@ -909,7 +914,7 @@ select {
   padding: 9px 36px 9px 16px;
   border-radius: 30px;
   background-color: #fffdf680;
-  border: 1px solid #c8cbbf;
+  border: 1px solid #768071;
   font-size: 0.88rem;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -1187,10 +1192,10 @@ pre {
 .notice:empty {
   visibility: hidden;
 }
-html:not(.ready) .copy {
+html:not(.copy-ready) .copy {
   display: none;
 }
-html:not(.ready) .command {
+html:not(.copy-ready) .command {
   padding: 14px;
 }
 @media (min-width: 1850px) {
@@ -1411,7 +1416,7 @@ html:not(.ready) .command {
   .github {
     display: none;
   }
-  .ready #menu {
+  .navigation-ready #menu {
     width: 42px;
     height: 44px;
     display: grid;

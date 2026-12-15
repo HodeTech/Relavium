@@ -29,7 +29,7 @@ When testing, switch languages during a run and at approval. Verify that the sel
 
 ## Release checks
 
-Check availability against the [CLI changelog](../apps/cli/CHANGELOG.md), [current roadmap](../docs/roadmap/current.md), [deployment models](../docs/deployment-models.md) and [local server guide](../docs/reference/cli/provider-and-model-management.md#local-server-wizard). Keep the desktop development status, local model setup in source builds and planned managed access distinct.
+Check availability against the [CLI changelog](../apps/cli/CHANGELOG.md), [current roadmap](../docs/roadmap/current.md), [deployment models](../docs/deployment-models.md) and [local server guide](../docs/reference/cli/provider-and-model-management.md#local-server-wizard). Keep the planned desktop app, local model setup in source builds and planned managed access distinct.
 
 Check model IDs against the [Relavium snapshot](../packages/llm/src/catalog/snapshot.ts) and the [Anthropic](https://platform.claude.com/docs/en/about-claude/models/overview), [OpenAI](https://developers.openai.com/api/docs/models), [Google](https://ai.google.dev/gemini-api/docs/models) and [Ollama](https://ollama.com/library/qwen3.6) listings. Demo names and YAML IDs are examples. Each user needs a compatible CLI build and configured models.
 
@@ -39,7 +39,14 @@ From the repository root, check the browser scripts with
 pnpm exec tsc --noEmit --allowJs --checkJs --strict --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck site/workflow.js site/script.js
 ```
 
-When editing the examples, check generated files with the engine’s `parseWorkflow` and `buildRunPlan`. See the [workflow contract](../docs/reference/contracts/workflow-yaml-spec.md) and [MCP integration guide](../docs/reference/shared-core/mcp-integration.md). Test the keyless workflow from the directory containing the downloaded file.
+Run the browser smoke test with an installed Chrome or Chromium. Set `CHROME_BIN` to the executable if it is outside the search path or named differently from `google-chrome`. The test uses a temporary profile and loopback fixture with the Caddy content security policy. It checks navigation back from a localized 404, translation slots and links, approval and rejection, and an actual download. It runs the engine’s `parseWorkflow` and `buildRunPlan` for the keyless example and all 18 locale and scenario combinations.
+
+```sh
+pnpm --filter @relavium/core... run build
+node tools/website/smoke.mjs
+```
+
+For changes to the examples, see the [workflow contract](../docs/reference/contracts/workflow-yaml-spec.md) and [MCP integration guide](../docs/reference/shared-core/mcp-integration.md). Test the keyless workflow from the directory containing the downloaded file.
 
 ```sh
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json

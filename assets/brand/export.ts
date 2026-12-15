@@ -1,15 +1,22 @@
 // Regenerate the transparent app marks and the standalone website copies on macOS.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const brand = import.meta.dirname;
 const site = resolve(brand, '../../site/assets');
 const source = join(brand, 'relavium.svg');
-const png = (size: number) => join(brand, 'png', 'relavium-' + size + '.png');
+const temp = mkdtempSync(join(brand, '.export-'));
+const png = (size: number) => join(temp, 'png', 'relavium-' + size + '.png');
 const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 180, 192, 256, 512, 1024];
-const temp = mkdtempSync(join(tmpdir(), 'relavium-mark-'));
 
 // Keep the original proportions in a square. Only the home screen icon needs
 // an opaque background and extra space for a system-applied mask.
@@ -49,7 +56,7 @@ function windowsIcon() {
     offset += image.length;
     return image;
   });
-  writeFileSync(join(brand, 'relavium.ico'), Buffer.concat([header, ...images]));
+  writeFileSync(join(temp, 'relavium.ico'), Buffer.concat([header, ...images]));
 }
 
 function macIcon() {
@@ -60,17 +67,30 @@ function macIcon() {
     copyFileSync(png(size), join(set, name + '.png'));
     copyFileSync(png(size * 2), join(set, name + '@2x.png'));
   }
-  execFileSync('/usr/bin/iconutil', ['-c', 'icns', set, '-o', join(brand, 'relavium.icns')]);
+  execFileSync('/usr/bin/iconutil', ['-c', 'icns', set, '-o', join(temp, 'relavium.icns')]);
 }
 
 try {
-  mkdirSync(join(brand, 'png'), { recursive: true });
+  mkdirSync(join(temp, 'png'));
   for (const size of sizes) render(size, png(size));
   windowsIcon();
   macIcon();
-  copyFileSync(source, join(site, 'favicon.svg'));
-  copyFileSync(png(32), join(site, 'favicon-32.png'));
-  render(180, join(site, 'apple-touch-icon.png'), true);
+  copyFileSync(source, join(temp, 'favicon.svg'));
+  copyFileSync(png(32), join(temp, 'favicon-32.png'));
+  render(180, join(temp, 'apple-touch-icon.png'), true);
+
+  // Finish all rendering before touching tracked files. Stage on the same
+  // filesystem so each rename replaces a complete file in one operation.
+  mkdirSync(join(brand, 'png'), { recursive: true });
+  for (const size of sizes) {
+    renameSync(png(size), join(brand, 'png', 'relavium-' + size + '.png'));
+  }
+  for (const name of ['relavium.ico', 'relavium.icns']) {
+    renameSync(join(temp, name), join(brand, name));
+  }
+  for (const name of ['favicon.svg', 'favicon-32.png', 'apple-touch-icon.png']) {
+    renameSync(join(temp, name), join(site, name));
+  }
 } finally {
   rmSync(temp, { force: true, recursive: true });
 }
