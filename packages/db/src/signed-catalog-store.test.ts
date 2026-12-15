@@ -219,3 +219,18 @@ it('distinguishes a pre-catalog history from damaged or partially removed trust 
   client.sqlite.exec('DELETE FROM __drizzle_migrations');
   expect(() => store.head(channel)).toThrow(SignedCatalogStateError);
 });
+
+it('refuses a missing head with retained authority instead of restarting trust', () => {
+  const store = createSignedCatalogStore(client.db);
+  store.acceptKeys(channel, [key], undefined, 1);
+  client.sqlite.exec('DELETE FROM signed_catalog_heads');
+  expect(store.head('staging')).toBeUndefined();
+  expect(() => store.head(channel)).toThrow(SignedCatalogStateError);
+  expect(() => store.snapshot(channel)).toThrow(SignedCatalogStateError);
+  expect(() => store.acceptKeys(channel, [key], undefined, 2)).toThrow(SignedCatalogStateError);
+  client.sqlite.exec('DELETE FROM signed_catalog_key_sets');
+  client.sqlite.exec(
+    "INSERT INTO signed_catalog_withdrawals VALUES ('stable',1,'provider','evren','security')",
+  );
+  expect(() => store.head(channel)).toThrow(SignedCatalogStateError);
+});

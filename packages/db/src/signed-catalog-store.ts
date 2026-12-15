@@ -28,7 +28,22 @@ export { SignedCatalogStateError } from './signed-catalog-state-error.js';
 const digestPattern = /^[a-f0-9]{64}$/u;
 
 function head(db: Db | TxDb, channel: SignedCatalogChannel): SignedCatalogHead | undefined {
-  return db.select().from(signedCatalogHeads).where(eq(signedCatalogHeads.channel, channel)).get();
+  // Keep an empty channel distinct from a lost trust anchor in one SQLite
+  // snapshot. The indexed probes run only when there is no head.
+  const row = db
+    .select({
+      entry: getTableColumns(signedCatalogHeads),
+      orphaned: sql<number>`CASE WHEN ${signedCatalogHeads.channel} IS NULL THEN
+        EXISTS (SELECT 1 FROM ${signedCatalogKeySets} WHERE channel = ${channel})
+        OR EXISTS (SELECT 1 FROM ${signedCatalogReceipts} WHERE channel = ${channel})
+        OR EXISTS (SELECT 1 FROM ${signedCatalogWithdrawals} WHERE channel = ${channel})
+        ELSE 0 END`,
+    })
+    .from(sql`(SELECT 1) AS anchor`)
+    .leftJoin(signedCatalogHeads, eq(signedCatalogHeads.channel, channel))
+    .get();
+  if (row === undefined || row.orphaned !== 0) throw new SignedCatalogStateError('unavailable');
+  return row.entry?.channel == null ? undefined : row.entry;
 }
 
 const receiptColumns = {
