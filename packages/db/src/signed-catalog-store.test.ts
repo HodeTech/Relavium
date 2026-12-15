@@ -205,3 +205,17 @@ it.each(['replaced', 'inserted'])('rechecks a future price after a %s predecesso
       ?.amount,
   ).toBe('50');
 });
+
+it('distinguishes a pre-catalog history from damaged or partially removed trust tables', () => {
+  const store = createSignedCatalogStore(client.db);
+  client.sqlite.exec('DROP TABLE signed_catalog_heads');
+  expect(() => store.head(channel)).toThrow(SignedCatalogStateError);
+  client.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796617124542');
+  expect(() => store.snapshot(channel)).toThrow(SignedCatalogStateError);
+  for (const name of ['withdrawals', 'provider_ids', 'receipts', 'key_sets'])
+    client.sqlite.exec('DROP TABLE signed_catalog_' + name);
+  expect(store.head(channel)).toBeUndefined();
+  expect(store.snapshot(channel)).toMatchObject({ head: undefined, keys: [], withdrawals: [] });
+  client.sqlite.exec('DELETE FROM __drizzle_migrations');
+  expect(() => store.head(channel)).toThrow(SignedCatalogStateError);
+});

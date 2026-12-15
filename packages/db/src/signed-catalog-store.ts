@@ -106,13 +106,47 @@ function recordProviderScope(
   );
 }
 
+// Read-only commands can open a registry from before migration 0037. Only
+// treat a missing head table as legacy when the journal and schema agree.
+// Writes always require the current migrations. Keep the warm path one query.
+function readTrustHead(db: Db | TxDb, channel: SignedCatalogChannel) {
+  try {
+    return head(db, channel);
+  } catch (cause) {
+    if (!(cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_ERROR')) throw cause;
+    const trace = db.get(sql`SELECT 1 FROM sqlite_schema
+        WHERE name GLOB 'signed_catalog_*' LIMIT 1`);
+    const journal = db.get(sql`SELECT 1 FROM pragma_table_info('__drizzle_migrations')
+        WHERE name = 'created_at'`);
+    if (
+      trace === undefined &&
+      journal !== undefined &&
+      db.get(sql`
+        SELECT count(*) FROM __drizzle_migrations
+        HAVING count(*) > 0 AND count(created_at) = count(*) AND max(created_at) < 1796617124542
+      `) !== undefined
+    )
+      return 'legacy' as const;
+    throw new SignedCatalogStateError('unavailable');
+  }
+}
+
 /** Share the retained trust read with routes inside their dispatch transaction. */
 export function createSignedCatalogTrustReader(db: Db | TxDb) {
   return {
     snapshot(channel: SignedCatalogChannel) {
       return withOwnedSqlite(() =>
         db.transaction((tx) => {
-          const current = head(tx, channel);
+          const current = readTrustHead(tx, channel);
+          if (current === 'legacy')
+            return {
+              head: undefined,
+              withdrawals: [],
+              keys: [],
+              latest: undefined,
+              active: undefined,
+              pinned: undefined,
+            };
           const keys = tx
             .select()
             .from(signedCatalogKeySets)
@@ -147,7 +181,10 @@ export function createSignedCatalogTrustReader(db: Db | TxDb) {
       return withOwnedSqlite(() => receipt(db, channel, digest)?.providerScopeRecorded === true);
     },
     head(channel: SignedCatalogChannel) {
-      return withOwnedSqlite(() => head(db, channel));
+      return withOwnedSqlite(() => {
+        const current = readTrustHead(db, channel);
+        return current === 'legacy' ? undefined : current;
+      });
     },
   };
 }
