@@ -17,6 +17,8 @@ import { readRetryAfter } from './shared.js';
 
 export interface ProfiledRouteBinding {
   readonly singleToolCallOnly?: true;
+  /** Only for exact deployments that document reasoning.effort on Chat Completions. */
+  readonly nestedReasoningEffort?: true;
   readonly defaultChatOutput?: number;
   readonly id: ProviderId;
   readonly model: string;

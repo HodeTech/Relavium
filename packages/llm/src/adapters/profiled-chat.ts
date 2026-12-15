@@ -116,7 +116,9 @@ function reasoningSetting(
           ? { thinking: value === 'enabled' }
           : { reasoning_effort: value };
       case 'openai-effort':
-        return { reasoning_effort: value };
+        return binding.nestedReasoningEffort
+          ? { reasoning: { effort: value } }
+          : { reasoning_effort: value };
       case 'deepseek-thinking':
         if (value === 'disabled') return { thinking: { type: 'disabled' } };
         if (value === 'none' || value === 'low' || value === 'high' || value === 'max')

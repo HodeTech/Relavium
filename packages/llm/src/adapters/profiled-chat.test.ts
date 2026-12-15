@@ -26,7 +26,7 @@ const structuredReply = {
 };
 function adapter(
   fetch: ProviderFetch,
-  named: boolean | 'deepseek' | 'evren' | 'buffered' = false,
+  named: boolean | 'deepseek' | 'evren' | 'buffered' | 'nested' = false,
   authenticated = false,
   singleToolCallOnly = false,
 ) {
@@ -67,6 +67,9 @@ function adapter(
     ...(named === 'evren'
       ? { effortValues: { off: 'disabled', medium: 'medium', high: 'high' } }
       : {}),
+    ...(named === 'nested'
+      ? { nestedReasoningEffort: true as const, effortValues: { high: 'high' } }
+      : {}),
     ...(singleToolCallOnly ? { singleToolCallOnly: true as const } : {}),
     ...(authenticated ? {} : { credentialMode: 'none' as const }),
     fetch,
@@ -75,7 +78,7 @@ function adapter(
       streaming: true,
       parallelToolCalls: named === 'buffered',
       vision: named === 'evren',
-      reasoning: named === 'evren',
+      reasoning: named === 'evren' || named === 'nested',
       promptCache: named === 'evren',
       media: {
         input: {
@@ -137,6 +140,14 @@ function heldRoute(fetch: ProviderFetch, buffered = false, amount?: number) {
 }
 
 describe('portable Chat Completions wire', () => {
+  it('sends only the requested nested reasoning effort on a reviewed Chat route', async () => {
+    const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(structuredReply)));
+    await adapter(send, 'nested').generate({ ...request, reasoningEffort: 'high' }, 'fixture');
+    const init = send.mock.calls[0]?.[1];
+    const body: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '');
+    expect(body).toHaveProperty('reasoning.effort', 'high');
+    expect(body).not.toHaveProperty('reasoning_effort');
+  });
   it.each([
     { status: 401, refusal: 401 },
     { status: 402, refusal: 402 },
