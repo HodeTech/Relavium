@@ -78,7 +78,15 @@ it('keeps the legacy barrier, selection, grant and totals atomic across interrup
       content: [{ type: 'text', text: 'late turn' }],
     });
     expect(() => store.adoptSession('history', changed, selection)).toThrow(ModelSelectionError);
-    store.adoptSession('history', store.legacyToken('history'), selection);
+    const reviewed = store.legacyToken('history');
+    client.sqlite.exec(
+      'CREATE TEMP TRIGGER skip_choice BEFORE INSERT ON local_model_selections BEGIN SELECT RAISE(IGNORE); END;',
+    );
+    expect(() => store.adoptSession('history', reviewed, selection)).toThrow(ModelSelectionError);
+    expect(stale.loadSession('history')?.agentSnapshot).toEqual(agent);
+    expect(store.read(session)).toEqual({ revision: 0, selection: null });
+    client.sqlite.exec('DROP TRIGGER skip_choice');
+    store.adoptSession('history', reviewed, selection);
     expect(stale.loadFull('history')?.session).toMatchObject({
       totalCostMicrocents: 444,
       totalConservativeMicrocents: 17,
@@ -221,6 +229,11 @@ it('keeps immutable attempt attribution when a protected session changes before 
       usage.beginInvocation({ ...pending, selection: { revision: 1, slot: 1 } }),
     ).toThrow(ModelSelectionError);
     expect(choices.recentAttempts('history')).toEqual([]);
+    client.sqlite.exec(
+      'CREATE TEMP TRIGGER skip_attempt BEFORE INSERT ON session_model_attempts BEGIN SELECT RAISE(IGNORE); END;',
+    );
+    expect(() => usage.beginInvocation(pending)).toThrow(ModelSelectionError);
+    client.sqlite.exec('DROP TRIGGER skip_attempt');
     const receipt = usage.beginInvocation(pending);
     expect(receipt.invocation.ordinal).toBe(1);
     expect(choices.recentAttempts('history')).toMatchObject([{ state: 'pending' }]);

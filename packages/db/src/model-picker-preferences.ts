@@ -8,7 +8,7 @@ import {
   UpstreamModelIdSchema,
   type ReviewedModelDeployment,
 } from '@relavium/shared/provider-definition';
-import { eq, sql } from 'drizzle-orm';
+import { eq, getTableColumns, sql } from 'drizzle-orm';
 
 import { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
 import type { Db } from './client.js';
@@ -45,16 +45,44 @@ export function modelPickerPreferenceIdentity(key: ModelPickerPreferenceKey): st
   return JSON.stringify([key.provider, key.route, key.model]);
 }
 
+// Shell startup can read a predecessor database without running migrations.
+// A table or column lost *after* migration must never change the recipient.
+function projectLayout(db: Db) {
+  if (
+    db.get(sql`SELECT 1 FROM pragma_table_info('project_chat_model_defaults')
+      WHERE name = 'reasoning_effort'`) !== undefined
+  )
+    return 'current';
+  const exists =
+    db.get(sql`SELECT 1 FROM sqlite_master WHERE type = 'table'
+      AND name = 'project_chat_model_defaults'`) !== undefined;
+  const journal = db.get(sql`SELECT 1 FROM sqlite_master WHERE type='table'
+      AND name='__drizzle_migrations'`);
+  if (journal === undefined && !exists) return 'absent';
+  const latest =
+    journal === undefined
+      ? undefined
+      : db.get<{ stamp: number | null }>(
+          sql`SELECT MAX(created_at) AS stamp FROM __drizzle_migrations`,
+        )?.stamp;
+  // 0047 introduced project choices. Only 0047 and 0048 lack the effort field.
+  if (typeof latest === 'number' && Number.isSafeInteger(latest)) {
+    if (!exists && latest < 1796628934022) return 'absent';
+    if (exists && latest >= 1796628934022 && latest < 1796631142536) return 'legacy';
+  }
+  throw new ModelSelectionError('unavailable');
+}
+
 export function createModelPickerPreferenceStore(db: Db) {
   function readProject(projectKey: string): ProjectChatModelDefault | undefined {
-    if (
-      db.get(
-        sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_chat_model_defaults'`,
-      ) === undefined
-    )
-      return undefined;
+    const layout = projectLayout(db);
+    if (layout === 'absent') return undefined;
     const row = db
-      .select()
+      .select({
+        ...getTableColumns(projectChatModelDefaults),
+        reasoningEffort:
+          layout === 'legacy' ? sql<null>`NULL` : projectChatModelDefaults.reasoningEffort,
+      })
       .from(projectChatModelDefaults)
       .where(eq(projectChatModelDefaults.projectKey, projectKey))
       .get();
@@ -144,10 +172,11 @@ export function createModelPickerPreferenceStore(db: Db) {
         (tx) => {
           const owner = { scope: 'project' as const, ownerId: projectKey };
           if (createModelSelectionStore(db).read(owner).revision !== 0) return false;
-          tx.delete(projectChatModelDefaults)
+          const result = tx
+            .delete(projectChatModelDefaults)
             .where(eq(projectChatModelDefaults.projectKey, projectKey))
             .run();
-          return true;
+          return result.changes === 1 || readProject(projectKey) === undefined;
         },
         { behavior: 'immediate' },
       );
@@ -204,14 +233,15 @@ export function createModelPickerPreferenceStore(db: Db) {
             )
               return false;
           }
-          tx.insert(projectChatModelDefaults)
+          const result = tx
+            .insert(projectChatModelDefaults)
             .values({ projectKey, ...fields })
             .onConflictDoUpdate({
               target: projectChatModelDefaults.projectKey,
               set: fields,
             })
             .run();
-          return true;
+          return result.changes === 1;
         },
         { behavior: 'immediate' },
       );

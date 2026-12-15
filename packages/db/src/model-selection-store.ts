@@ -107,18 +107,18 @@ function persist(
   if (value !== null && Buffer.byteLength(value, 'utf8') > maxBytes)
     throw new ModelSelectionError('invalid');
   const revision = expected + 1;
-  if (expected === 0)
-    tx.insert(selections)
-      .values({ scope: owner.scope, ownerId: owner.ownerId, revision, value })
-      .run();
-  else if (
-    tx
-      .update(selections)
-      .set({ revision, value })
-      .where(and(key(owner), eq(selections.revision, expected)))
-      .run().changes !== 1
-  )
-    throw new ModelSelectionError('stale');
+  const result =
+    expected === 0
+      ? tx
+          .insert(selections)
+          .values({ scope: owner.scope, ownerId: owner.ownerId, revision, value })
+          .run()
+      : tx
+          .update(selections)
+          .set({ revision, value })
+          .where(and(key(owner), eq(selections.revision, expected)))
+          .run();
+  if (result.changes !== 1) throw new ModelSelectionError('stale');
   return { revision, selection };
 }
 
@@ -252,7 +252,8 @@ export function captureSessionAttempt(
   const selection = savedSelection('session', row.value);
   const entry = selection.entries[slot];
   if (entry === undefined || entry.model !== model) throw new ModelSelectionError('stale');
-  tx.insert(sessionModelAttempts)
+  const inserted = tx
+    .insert(sessionModelAttempts)
     .values({
       sessionId,
       ordinal,
@@ -264,6 +265,7 @@ export function captureSessionAttempt(
       state: 'pending',
     })
     .run();
+  if (inserted.changes !== 1) throw new ModelSelectionError('unavailable');
 }
 
 /** Storage mechanism only. Product writers remain off until each consumer is qualified. */

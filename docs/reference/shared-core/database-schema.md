@@ -2110,7 +2110,7 @@ model picker's cached display.
 | Table | Identity and responsibilities |
 |---|---|
 | `model_picker_preferences` | Exact provider, route and case-sensitive upstream ID. Stores local alias, normalized alias key, favorite, visibility and last selection. An alias is unique within its provider. |
-| `project_chat_model_defaults` | An operator-local identity derived from the canonical directory path, device and inode. Stores the provider, model, optional reviewed route fingerprint and effort. A copied project obtains its own identity. |
+| `project_chat_model_defaults` | An operator-local identity derived from the canonical directory path, device and inode. Stores the provider, model, optional reviewed route fingerprint and effort. A copied project obtains its own identity. Read pre-0047 histories without a project choice and 0047–0048 choices without an effort. A missing migrated table or effort column blocks selection. |
 | `operator_provider_lifecycle` | Imported provider ID, monotonic revision, `enabled`, `disabled` or `removed` and publication time. The dispatch fence compares the current lifecycle revision with the route approval and key binding before new calls. A removed ID remains available for history and credential cleanup. |
 
 A legacy project default and its protected revision are read in one

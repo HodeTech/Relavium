@@ -4,6 +4,48 @@ import { createModelSelectionStore, ModelSelectionError } from './model-selectio
 import { createClient, runMigrations } from './client.js';
 import { createModelPickerPreferenceStore } from './model-picker-preferences.js';
 
+it('distinguishes earlier project schemas from loss of a migrated default or effort', () => {
+  const client = createClient();
+  try {
+    const store = createModelPickerPreferenceStore(client.db);
+    const key = 'a'.repeat(64);
+    const { sqlite } = client;
+    expect(store.readProject(key)).toBeUndefined();
+    runMigrations(client.db);
+    const choice = { provider: 'openai', model: 'gpt-5' };
+    expect(store.setProject(key, choice)).toBe(true);
+    sqlite.exec('ALTER TABLE project_chat_model_defaults DROP COLUMN reasoning_effort');
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+    sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796631142536');
+    expect(store.readProject(key)).toEqual(choice);
+    sqlite.exec('DROP TABLE project_chat_model_defaults');
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+    sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796628934022');
+    expect(store.readProject(key)).toBeUndefined();
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('does not report a saved or cleared project when storage ignores the write', () => {
+  const client = createClient();
+  try {
+    runMigrations(client.db);
+    const store = createModelPickerPreferenceStore(client.db);
+    const project = 'a'.repeat(64);
+    const choice = { provider: 'openai', model: 'gpt-5' };
+    expect(store.setProject(project, choice)).toBe(true);
+    for (const operation of ['UPDATE', 'DELETE'])
+      client.sqlite.exec(`CREATE TEMP TRIGGER skip_${operation} BEFORE ${operation}
+        ON project_chat_model_defaults BEGIN SELECT RAISE(IGNORE); END;`);
+    expect(store.setProject(project, { ...choice, model: 'other' })).toBe(false);
+    expect(store.clearProject(project)).toBe(false);
+    expect(store.readProject(project)).toEqual(choice);
+  } finally {
+    client.sqlite.close();
+  }
+});
+
 it('keeps presentation data route-scoped and project defaults isolated', () => {
   const client = createClient(':memory:');
   try {
