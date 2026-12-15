@@ -15,11 +15,27 @@ mirror trust and the signed protocol.
 
 ## Check the manual release
 
-From the reviewed development build run `relavium catalog update`, then
-`relavium catalog verify --json` and `relavium catalog status`. Check the
-manifest digest against the [release receipt](https://github.com/HodeTech/relavium-catalog/tree/development/releases/stable).
-Check the selected pin separately. The initial release has 20 providers,
-136 deployments and zero price rows. `catalog export` writes to a new path.
+Rebuild from `7ce5f5c2d` or a compatible successor before installing
+1/4. An earlier development build with the same version string can lose
+access to four existing OpenRouter deployments. From a source checkout
+use the same executable for all three checks.
+
+```sh
+node apps/cli/dist/index.js catalog update
+node apps/cli/dist/index.js catalog verify --json
+node apps/cli/dist/index.js catalog status
+```
+
+For an installed client use `relavium catalog` with the same subcommands.
+Check the manifest digest against the
+[release receipt](https://github.com/HodeTech/relavium-catalog/tree/development/releases/stable)
+and check the selected pin separately. Stable 1/4 has 20 providers, 138
+deployments and zero price rows. Existing catalog-managed OpenRouter
+connections retain their saved selection. To add the new models, choose
+**Home → Providers → OpenRouter → Review catalog update** and review
+**Update from catalog?** before saving.
+
+`catalog export` writes to a new path.
 Verify disaster recovery by importing that exchange into a separate home.
 Use only the stable pins embedded in the client for this check.
 

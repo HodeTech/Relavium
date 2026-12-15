@@ -44,11 +44,28 @@ without sending project content or retaining response bodies.
   echoing server text. Successful generation on that account remains
   unverified. [High effort is supported](https://docs.grok.com/developers/model-capabilities/text/reasoning).
 
-[Catalog PR #8](https://github.com/HodeTech/relavium-catalog/pull/8) adds
-two OpenRouter models to the candidate. The packaged list now has 138
-deployments. Signed generation 1/3 retains its reviewed 136. The client
-recognizes the exact prior setup without extending it to other subsets.
-No signed update or price migration accompanies this change.
+### Manual setup 1/4 (2026-12-16)
+
+[Catalog PR #8](https://github.com/HodeTech/relavium-catalog/pull/8)
+added OpenRouter Juice 1 and Qwen3.8 Flash Next. The
+[browser release](https://github.com/HodeTech/relavium-catalog/actions/runs/49673895655)
+and the separately signed [stable 1/4 record](https://github.com/HodeTech/relavium-catalog/pull/9)
+cover the same 138 deployments. The maintainer approved the transition using
+the new development client. Earlier builds with the same version string
+can lose access to four OpenRouter deployments after updating. Follow the
+[upgrade procedure](../../../runbooks/operate-the-model-catalog.md#check-the-manual-release).
+The new client recognizes the exact 136-deployment setup from 1/3 without
+extending that exception to other subsets.
+
+The pointer advanced on December 15 at 23:39 UTC. Both HTTPS reads matched
+the five wire assets. Isolated homes verified upgrade from 1/3, repeated
+installation, offline export, import and rollback rejection. All 138
+route-specific `models explain --json` results matched the packaged
+client both offline and after the live upgrade. The existing publisher
+authorization, four tool proofs and built-in price floor remain intact.
+The packaged TypeScript module now carries JSON text. Setup decodes it
+once before validation. The client, contract and native export hashes
+are unchanged.
 
 ## Delegated chat follow-up (2026-12-15)
 
