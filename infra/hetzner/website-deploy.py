@@ -55,6 +55,8 @@ def verify_references(pages, seen):
         page.close()
         if name == "index.html" and page.canonical != [CANONICAL]:
             raise ValueError("Expected the relavium.ai canonical URL")
+        if name == "404.html" and any(not url.startswith("/") for url in page.references):
+            raise ValueError("A local 404 reference must start at the site root")
         references.update(page.references)
     # Static CSS uses file URLs and an embedded SVG checkmark.
     for url in re.findall(r"""url\(\s*["']?([^"')\s]+)""", pages["styles.css"], re.I):
@@ -106,29 +108,35 @@ def inspect_archive(data, stage=None):
     return seen
 
 
+def release_bytes(directory, names):
+    # Git paths here are allowlisted ASCII. Preserve the original sorted
+    # USTAR format so that the release name also verifies older rollbacks.
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        for name in sorted(names):
+            path = directory / name
+            if not is_public_file(name) or path.is_symlink() or not path.is_file():
+                raise ValueError("Unexpected website file")
+            size = path.stat().st_size
+            if not 0 < size <= MAX_ARCHIVE - archive.offset:
+                raise ValueError("Website bundle limits exceeded")
+            entry = tarfile.TarInfo(name)
+            entry.size = size
+            entry.mode = 0o644
+            with path.open("rb") as source:
+                archive.addfile(entry, source)
+    return buffer.getvalue()
+
+
 def bundle():
     if sys.stdout.isatty():
         raise ValueError("Redirect the website archive to a file or pipe")
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "site"]).split(b"\0")
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
-        for raw_path in tracked:
-            if not raw_path:
-                continue
-            path = Path(os.fsdecode(raw_path))
-            name = path.relative_to("site").as_posix()
-            if name == "README.md":
-                continue
-            if not is_public_file(name) or path.is_symlink() or not path.is_file():
-                raise ValueError("Unexpected tracked website file")
-            if len(archive.members) >= MAX_FILES or archive.offset + path.stat().st_size > MAX_ARCHIVE:
-                raise ValueError("Website bundle limits exceeded")
-            entry = tarfile.TarInfo(name)
-            entry.size = path.stat().st_size
-            entry.mode = 0o644
-            with path.open("rb") as source:
-                archive.addfile(entry, source)
-    data = buffer.getvalue()
+    names = [Path(os.fsdecode(path)).relative_to("site").as_posix()
+             for path in tracked if path and path != b"site/README.md"]
+    if len(names) > MAX_FILES:
+        raise ValueError("Website bundle limits exceeded")
+    data = release_bytes(Path("site"), names)
     names = inspect_archive(data)
     sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
@@ -174,7 +182,7 @@ def check_preview(directory):
         connection.close()
 
 
-def activate(root, release, scratch, candidate=None):
+def activate(root, release, scratch):
     current = root / "current"
     preview = root / "preview"
     target = Path("releases") / release
@@ -193,13 +201,10 @@ def activate(root, release, scratch, candidate=None):
             raise ValueError("Invalid retained website file")
         if path.is_file():
             files.add(relative)
-    if candidate is not None:
-        # Reusing a digest directory must still serve the inspected archive.
-        content, names = candidate
-        if files != names or any(
-            (root / target / name).read_bytes() != (content / name).read_bytes() for name in names
-        ):
-            raise ValueError("Retained website does not match the archive")
+            if len(files) > MAX_FILES:
+                raise ValueError("Too many retained website files")
+    if hashlib.sha256(release_bytes(root / target, files)).hexdigest() != release:
+        raise ValueError("Retained website does not match the archive")
     previous = current.readlink() if current.is_symlink() else None
     # Only the loopback listener sees this pointer. Even SIGKILL before
     # verification leaves the public listener on the last accepted release.
@@ -234,11 +239,11 @@ def publish(root, data):
             names = inspect_archive(data, content)
             release = hashlib.sha256(data).hexdigest()
             target = Path("releases") / release
-            candidate = (content, names)
             if not (root / target).exists():
+                if release_bytes(content, names) != data:
+                    raise ValueError("Website archive does not match canonical release format")
                 content.rename(root / target)
-                candidate = None
-            previous = activate(root, release, scratch, candidate)
+            previous = activate(root, release, scratch)
             try:
                 prune(root, target, previous)
             except OSError:

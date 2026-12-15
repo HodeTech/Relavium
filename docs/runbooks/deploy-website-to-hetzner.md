@@ -152,7 +152,10 @@ PAM session and forced command under its systemd restrictions.
 ## Roll back a release
 
 With maintainer approval, use the operator SSH session to select a retained release digest.
-The receiver verifies the candidate through the loopback-only `preview` pointer with a
+The receiver rebuilds the sorted archive and compares its SHA-256 digest with the selected
+release name. A missing or changed file blocks activation. Older bundles from before the
+custom 404 page remain eligible when their digest matches. The receiver then verifies
+the candidate through the loopback-only `preview` pointer with a
 60-second deadline inside the 120-second forced command. It replaces `current` atomically
 only after verification. If SSH disconnects, inspect `current` before retrying. The next
 preview replaces any stale preview link. Review public HTTPS afterwards.

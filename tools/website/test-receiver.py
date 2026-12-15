@@ -28,7 +28,7 @@ FILES = {
 def archive(files=FILES, extras=()):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w") as tar:
-        for name, content in [*files.items(), *extras]:
+        for name, content in [*sorted(files.items()), *extras]:
             entry = tarfile.TarInfo(name) if isinstance(name, str) else name
             entry.size = len(content)
             tar.addfile(entry, io.BytesIO(content))
@@ -83,6 +83,7 @@ class Archive(unittest.TestCase):
             ("index.html", INDEX + b'<script src="gone.js"></script>'),
             ("index.html", INDEX + b'<img srcset="absent.jpg 480w">'),
             ("404.html", b'<a href="/missing.pdf">'),
+            ("404.html", b'<img src="assets/one.png">'),
             ("styles.css", b'@font-face{src:url("/assets/absent.woff2")}'),
         ]:
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "reference"):
@@ -169,6 +170,24 @@ class Receiver(unittest.TestCase):
         self.assertEqual(self.current.readlink(), self.target)
         self.assertFalse(self.preview.is_symlink())
 
+    def test_original_bundle_without_custom_404_can_still_be_restored(self):
+        files = {k: v for k, v in FILES.items() if k != "404.html"}
+        release = hashlib.sha256(archive(files)).hexdigest()
+        folder = self.releases / release
+        for name, content in files.items():
+            path = folder / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(content)
+        with patch.object(deploy, "check_preview"):
+            self.invoke(None, "rollback", release)
+        self.assertEqual(self.current.readlink(), Path("releases") / release)
+
+    def test_noncanonical_input_is_not_retained(self):
+        # A valid archive with surplus padding cannot be reproduced from its files.
+        with self.assertRaises(ValueError):
+            deploy.publish(self.root, self.data + bytes(512))
+        self.assertEqual(list(self.releases.iterdir()), [])
+
     def test_failed_inspection_and_modified_retained_files(self):
         with patch.object(deploy, "check_preview") as check:
             with self.assertRaises(ValueError):
@@ -181,7 +200,12 @@ class Receiver(unittest.TestCase):
             script.write_bytes(b"corrupted")
             with self.assertRaisesRegex(ValueError, "match"):
                 deploy.publish(self.root, self.data)
+            with self.assertRaisesRegex(ValueError, "match"):
+                self.invoke(None, "rollback", self.digest)
             script.unlink()
+            with self.assertRaisesRegex(ValueError, "match"):
+                self.invoke(None, "rollback", self.digest)
+            self.assertFalse(self.current.is_symlink())
             script.symlink_to("index.html")
             with self.assertRaisesRegex(ValueError, "retained"):
                 self.invoke(None, "rollback", self.digest)
