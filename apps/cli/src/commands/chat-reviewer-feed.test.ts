@@ -82,6 +82,7 @@ function deps(drive: ChatDriver, turns: number): ChatCommandDeps {
     providers: {
       ...scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),
       endpointKind: () => 'official',
+      captureConnection: () => () => true,
     },
     openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
     uuid: () => `reviewer-feed-${String(id++)}`,

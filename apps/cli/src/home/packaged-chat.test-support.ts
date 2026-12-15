@@ -23,6 +23,7 @@ export async function withPackagedChat(
     routeKey: string;
     approvalRevision: number;
     rotateKey: () => Promise<void>;
+    replaceKeyExternally: () => void;
   }) => void | Promise<void>,
 ): Promise<void> {
   await preparePermissionState();
@@ -91,6 +92,10 @@ export async function withPackagedChat(
       routeKey: route.routeKey,
       approvalRevision: approved.approval.revision,
       rotateKey: () => bind(2),
+      replaceKeyExternally: () => {
+        if (keys.size !== 1) throw new Error('Expected one test credential');
+        for (const account of keys.keys()) keys.set(account, 'fixture-external-replacement');
+      },
     });
   } finally {
     keychain.mockRestore();

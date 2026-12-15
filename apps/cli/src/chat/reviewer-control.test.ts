@@ -66,7 +66,7 @@ function control(
     readonly modelOrigin?: 'operator' | 'repository' | 'omitted';
     readonly hasKey?: boolean | 'omitted';
     readonly endpointKind?: 'official' | 'custom' | 'omitted';
-    readonly current?: () => boolean;
+    readonly current?: (() => boolean) | 'omitted';
   } = {},
 ) {
   const real = store();
@@ -78,7 +78,10 @@ function control(
     session,
     agent,
     ...(settings === undefined ? {} : { reviewer: settings }),
-    ...(options.current === undefined ? {} : { reviewerConnectionCurrent: options.current }),
+    ...(options.current === 'omitted' ||
+    (options.current === undefined && endpointKind !== 'official')
+      ? {}
+      : { reviewerConnectionCurrent: options.current ?? (() => true) }),
     ...(origin === 'omitted' ? {} : { modelOrigin: origin }),
     ...(hasKey === 'omitted' ? {} : { providerHasKey: () => hasKey }),
     ...(endpointKind === 'omitted' ? {} : { providerEndpointKind: () => endpointKind }),
@@ -112,6 +115,20 @@ describe('the port a chat holds', () => {
     expect(c.port?.mode).toBe('on');
   });
 
+  it('leaves even official review unavailable without live account evidence', () => {
+    for (const current of [
+      'omitted',
+      () => {
+        throw new Error('unavailable');
+      },
+    ] as const) {
+      const t = control(on, { current });
+      t.control.typedTurn([TYPED]);
+      expect(t.control.model).toEqual({ ok: false, reason: 'connection_changed' });
+      expect(t.control.state.window()).toEqual([]);
+      expect(t.notices[0]).toContain('Reconnect in /models');
+    }
+  });
   it('is there in shadow too', () => {
     expect(control(shadow).control.port?.mode).toBe('shadow');
   });

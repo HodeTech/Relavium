@@ -89,7 +89,10 @@ export interface ReviewerModelInput {
   readonly acceptsTemperature?: (modelId: string) => boolean;
 }
 
-export type ReviewerModelUnavailableReason = ReviewerUnavailableReason | 'route_unqualified';
+export type ReviewerModelUnavailableReason =
+  | ReviewerUnavailableReason
+  | 'route_unqualified'
+  | 'connection_changed';
 
 export type ReviewerModelResult =
   | {
@@ -213,6 +216,8 @@ export function isLargeReviewerModel(
 /** One closed phrase per reason, for `/doctor` and `/permissions`. Fixed text: no model, repository or provider word reaches it. */
 export const REVIEWER_UNAVAILABLE_TEXT: Readonly<Record<ReviewerModelUnavailableReason, string>> = {
   model_unknown: 'its model is not in the catalog',
+  connection_changed:
+    'the connection changed or could not be verified. Reconnect in /models. You decide each eligible stop',
   route_unqualified:
     'reviewer requests are unverified for this connection. Use Session model on a verified connection. You decide each eligible stop',
   not_chat: 'its model is not a chat model',

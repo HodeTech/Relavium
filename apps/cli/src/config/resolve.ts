@@ -414,6 +414,7 @@ export function describeChatLimit(
  */
 export function chatDriverPreferenceFields(chat: ResolvedChatConfig) {
   return {
+    defaultDeployment: chat.defaultDeployment,
     maxCostMicrocents: chat.maxCostMicrocents,
     strictCostCap: chat.strictCostCap,
     onExceed: chat.onExceed,

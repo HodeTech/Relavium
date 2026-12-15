@@ -827,6 +827,23 @@ it.skipIf(process.platform === 'win32').each([
       // A quote alone never exercises the final admission of a worker attempt.
       const connectionId = chatConnectionId(adapter);
       if (!connectionId) throw new Error('Missing retained chat connection');
+      const reviewer = {
+        kind: 'session' as const,
+        id: owner.id,
+        reviewer: true as const,
+        rootChatDeployment: { ...selected, connectionId },
+      };
+      const reviewQuote = (scope: ScopedSpendOwner) =>
+        quoteScopedSpend(adapter, { model, messages: [], exactOneShot: true }, plan, scope);
+      expect(reviewQuote(reviewer)).toMatchObject({ unit: 'UNPRICED', providerManaged: true });
+      for (const scope of [
+        { ...reviewer, sessionUsdMaximum: 1 },
+        { ...reviewer, requiresVerifiedPricing: true as const },
+        { ...reviewer, inlineSessionId: 'worker' },
+        { ...reviewer, rootChatDeployment: { ...selected, connectionId: 'wrong-account' } },
+        { ...reviewer, rootChatDeployment: { ...selected, connectionId, model: 'other-model' } },
+      ])
+        expect(() => reviewQuote(scope)).toThrow();
       const delegated = {
         ...owner,
         id: 'worker',

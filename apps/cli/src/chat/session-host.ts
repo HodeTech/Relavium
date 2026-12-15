@@ -136,7 +136,7 @@ import {
   type FsPathPolicy,
 } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
-import { chatConnectionId } from '../providers/route-spending.js';
+import { chatConnectionId, chatConnectionCurrent } from '../providers/route-spending.js';
 import { addRecoveredExposure } from '../providers/route-spend-replay.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import type { Surface } from '../render/surface.js';
@@ -2643,7 +2643,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
   const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
-  const { boundToolSupport, rootChatDeployment } = reviewedChatSupport(
+  const { boundToolSupport, rootChatDeployment, accountCurrent } = reviewedChatSupport(
     agent,
     providers,
     deployment,
@@ -2823,7 +2823,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh', providers, deployment),
+      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh', providers, deployment, accountCurrent),
       ...(opts.agent === undefined && artifact === undefined
         ? {}
         : { modelOrigin: opts.boundModelOrigin ?? 'repository' }),
@@ -3048,6 +3048,7 @@ function reviewedChatSupport(
   const connectionId = root && primary ? chatConnectionId(primary) : undefined;
   return {
     boundToolSupport: builtIn ? primary?.supports.tools : undefined,
+    accountCurrent: root && primary ? chatConnectionCurrent(primary) : undefined,
     rootChatDeployment:
       deployment && connectionId !== undefined
         ? Object.freeze({ ...deployment, connectionId })
@@ -3468,7 +3469,7 @@ export async function buildResumedChatSession(
     opts.mcpArtifact ?? `resumed session ${record.id}`,
     context.workingDir,
   );
-  const { boundToolSupport, rootChatDeployment } = reviewedChatSupport(
+  const { boundToolSupport, rootChatDeployment, accountCurrent } = reviewedChatSupport(
     agent,
     providers,
     deployment,
@@ -3658,6 +3659,7 @@ export async function buildResumedChatSession(
         opts.reseated === true ? 'reseat' : 'resumed',
         providers,
         deployment,
+        accountCurrent,
       ),
       contextWindowTokens,
       tools: deps.tools,
@@ -3991,6 +3993,7 @@ function sessionBuildMetadata(
   build: ModelBuild,
   providers: ProviderResolver,
   deployment: SessionContext['modelDeployment'],
+  accountCurrent: (() => boolean) | undefined,
 ): Pick<
   BuiltChatSession,
   | 'startingMode'
@@ -4017,7 +4020,8 @@ function sessionBuildMetadata(
     origin === 'operator'
   ) {
     try {
-      reviewerConnectionCurrent = providers.captureConnection?.(agent.provider, deployment);
+      reviewerConnectionCurrent =
+        deployment === undefined ? providers.captureConnection?.(agent.provider) : accountCurrent;
     } catch {
       // A missing connection witness must never prevent normal chat.
       reviewerConnectionCurrent = undefined;

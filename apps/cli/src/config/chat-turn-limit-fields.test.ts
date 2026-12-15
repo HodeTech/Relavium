@@ -14,6 +14,24 @@ const chatCorrecting = (corrections: number) =>
   resolveConfig({ global: { preferences: { max_tool_corrections: corrections } } }).chat;
 
 describe('the fields a new chat reads again', () => {
+  it('refreshes the route for the same model and clears it after removal', () => {
+    const first = {
+      provider: 'meta',
+      model: 'muse-ember-1.1',
+      route: 'first',
+      routeKey: 'a'.repeat(64),
+    };
+    const second = { ...first, route: 'second', routeKey: 'b'.repeat(64) };
+    const startup = { ...chatWith(undefined), defaultDeployment: first };
+    expect(
+      { ...startup, ...chatDriverPreferenceFields({ ...startup, defaultDeployment: second }) }
+        .defaultDeployment,
+    ).toEqual(second);
+    expect(
+      { ...startup, ...chatDriverPreferenceFields(chatWith(undefined)) }.defaultDeployment,
+    ).toBeUndefined();
+  });
+
   it('carry the command time limit over the one the process started with', () => {
     const startup = chatWith(45);
     const now = chatWith(90);

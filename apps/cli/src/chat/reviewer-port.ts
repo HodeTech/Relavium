@@ -110,7 +110,6 @@ export interface ReviewerHost {
   readonly settings: ReviewerSettings;
   /** The model check of the moment (run at build and on every reseat). */
   readonly model: () => ReviewerModelResult;
-  readonly connectionCurrent?: () => boolean;
   /** The session now: a reseat changes it. */
   readonly session: () => {
     readonly runAuxiliaryRequest: (input: AuxiliaryRequestInput) => Promise<AuxiliaryRequestResult>;
@@ -232,7 +231,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     external: AbortSignalLike | undefined,
   ): Call | undefined => {
     const model = host.model();
-    if (!model.ok || host.connectionCurrent?.() === false || !state.beginCall()) return undefined;
+    if (!model.ok || !state.beginCall()) return undefined;
     const controller = new AbortController();
     let timedOut = false;
     const onExternalAbort = (): void => controller.abort();
@@ -271,7 +270,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
             // A verdict that arrives after the timeout or the cancellation counts for nothing.
             if (timedOut) return { kind: 'timeout' };
             if (controller.signal.aborted) return { kind: 'cancelled' };
-            if (host.connectionCurrent?.() === false) return { kind: 'error' };
+            if (!host.model().ok) return { kind: 'error' };
             const read = readReviewerResponse(
               { stopReason: result.stopReason, content: result.content },
               token,

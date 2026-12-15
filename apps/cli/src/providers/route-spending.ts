@@ -141,10 +141,14 @@ export function readRouteAccountLimits(
 
 // A new adapter can have identical registry revisions but a different
 // credential witness. Keep the live connection identity in this process.
-const chatConnections = new WeakMap<LlmProvider, string>();
+const chatConnections = new WeakMap<LlmProvider, { id: string; current: () => boolean }>();
+
+export function chatConnectionCurrent(adapter: LlmProvider): (() => boolean) | undefined {
+  return chatConnections.get(adapter)?.current;
+}
 
 export function chatConnectionId(adapter: LlmProvider): string | undefined {
-  return chatConnections.get(adapter);
+  return chatConnections.get(adapter)?.id;
 }
 
 /** Bind this normal engine adapter to an exact model and one reviewed price revision. */
@@ -692,7 +696,18 @@ export function createGovernedRouteAdapter(
     },
     attemptBinding,
   );
-  chatConnections.set(adapter, connectionId);
+  chatConnections.set(adapter, {
+    id: connectionId,
+    current: () => {
+      try {
+        connection.assertCurrent(new AbortController().signal);
+        connection.assertAccountCurrent?.();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
   return adapter;
 }
 

@@ -16,7 +16,7 @@ import { noInstructions } from '../instructions/options.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
-import { createReviewerControl } from './reviewer-control.js';
+import { createReviewerControl, reviewerFactsOf } from './reviewer-control.js';
 
 const verdict = '{"verdict":"approve","code":"serves_request"}';
 function reply(provider: string, model: string) {
@@ -60,7 +60,7 @@ it.skipIf(process.platform === 'win32').each([
 ] as const)(
   'reviews on the selected %s account in isolation and refuses a key change',
   async (provider, model) => {
-    await withPackagedChat(provider, async ({ home, opened, rotateKey }) => {
+    await withPackagedChat(provider, async ({ home, opened, rotateKey, replaceKeyExternally }) => {
       const cwd = join(home, 'workspace');
       mkdirSync(cwd);
       const providers = createProviderResolver({}, undefined, {
@@ -113,8 +113,10 @@ it.skipIf(process.platform === 'win32').each([
       const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
       const requests: unknown[] = [];
       let stream = false;
+      let replaceDuringReview = false;
       const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation((request) => {
         requests.push(JSON.parse(request.body ?? '{}'));
+        if (replaceDuringReview) replaceKeyExternally();
         if (stream) {
           const terminal = reply(provider, model);
           const response = {
@@ -226,10 +228,18 @@ it.skipIf(process.platform === 'win32').each([
             coverage: { pendingInvocations: 0, unknownCalls: 0 },
           });
         }
+        if (provider === 'subq') {
+          replaceDuringReview = true;
+          control.typedTurn([{ text: 'force-push my branch again' }]);
+          expect(await ask()).toMatchObject({ kind: 'not_approved' });
+          expect(requests).toHaveLength(2);
+        } else await rotateKey();
         const sent = requests.length;
-        await rotateKey();
+        expect(control.facts()?.availability.ok).toBe(false);
+        expect(reviewerFactsOf(parent, control.state)?.availability.ok).toBe(false);
         control.typedTurn([{ text: 'push this branch again' }]);
-        expect((await ask())?.kind).not.toBe('approve');
+        expect(control.state.window()).toEqual([]);
+        expect(await ask()).toMatchObject({ kind: 'skip', reason: 'not_ready' });
         expect(requests).toHaveLength(sent);
       } finally {
         parent.session.cancel();

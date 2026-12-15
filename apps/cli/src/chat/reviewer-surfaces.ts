@@ -26,6 +26,7 @@ export interface ReviewerFacts {
   readonly large: boolean;
   /** The model is on the checked list for this prompt and these request parameters (`reviewer-checked.ts`). */
   readonly checked: boolean;
+  readonly localCheckOnly?: boolean;
   readonly tally: ReviewerTally;
 }
 
@@ -119,9 +120,11 @@ export function reviewerDoctorChecks(
         `Reviewer disabled · ${REVIEWER_UNAVAILABLE_TEXT.route_unqualified}.`,
       ),
     ];
-  const reach = deep
-    ? 'its provider is checked with the provider keys'
-    : 'nothing was sent · --deep checks the provider';
+  const reach = facts.localCheckOnly
+    ? 'local connection check only · no provider request'
+    : deep
+      ? 'its provider is checked with the provider keys'
+      : 'nothing was sent · --deep checks the provider';
   const risk = facts.mode === 'on' ? ' · it can be wrong' : '';
   const state = !facts.availability.ok
     ? warnCheck('reviewer', 'reviewer', `${facts.mode} · not running in this chat · ${reach}`)

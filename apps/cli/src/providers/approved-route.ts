@@ -115,6 +115,8 @@ export interface AdmittedProviderRoute {
   readonly policyAuthority?: Extract<ProviderRouteApproval['authority'], { kind: 'policy' }>;
   readonly intranetAddresses?: readonly string[];
   readonly assertCurrent: (signal: AbortSignal) => void;
+  /** Verify the account sampled for generation without exposing its credential. */
+  readonly assertAccountCurrent?: () => void;
   readonly assertSnapshot: (transaction: TxDb, signal: AbortSignal) => void;
   readonly startConnection: <T>(
     signal: AbortSignal,
@@ -436,6 +438,13 @@ export function admitProviderRoute(
     assertCurrent,
     assertSnapshot,
     startConnection,
-    ...(source === 'none' ? {} : { readCredential }),
+    ...(source === 'none'
+      ? {}
+      : {
+          readCredential,
+          assertAccountCurrent: () => {
+            if (proof !== undefined) checkedCredential();
+          },
+        }),
   };
 }
