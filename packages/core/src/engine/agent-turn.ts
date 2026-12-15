@@ -1556,6 +1556,7 @@ function networkFailureText(code: ErrorCode, toolId: string, err: unknown): stri
  * failure must retain the provider engagement and usage already accumulated before this dispatch.
  */
 function toolFailureMessage(
+  completedNetworkRequest: boolean,
   err: unknown,
   call: ToolCallPart,
   toolId: string,
@@ -1610,7 +1611,7 @@ function toolFailureMessage(
           : undefined;
     if (feedback && !currentRecipients(params)) {
       throwIfAborted(params.signal);
-      throw handoffError(false);
+      throw handoffError(completedNetworkRequest);
     }
     // A malformed Web call may have failed before disclosure. Only a reviewed
     // user refusal may continue with the original arguments. A local limit
@@ -1940,6 +1941,7 @@ async function dispatchToolCalls(
       let failure: LlmMessage;
       try {
         const refusal = toolFailureMessage(
+          usage.completedNetworkRequest === true,
           err,
           call,
           name,

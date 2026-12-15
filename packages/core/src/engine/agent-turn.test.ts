@@ -43,6 +43,7 @@ import { BudgetExceededError, BudgetPauseError } from './budget-governor.js';
 import {
   AgentTurnError,
   DEFAULT_AGENT_TURN_LIMITS,
+  NETWORK_RESULT_WITHHELD,
   runAgentTurn,
   captureAgentTurnOutcome,
   type AgentTurnParams,
@@ -321,6 +322,40 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
       });
     },
   );
+
+  it('keeps the no-repeat warning when a later limit coincides with recipient drift', async () => {
+    const provider = recordingProvider('anthropic', [
+      [
+        { type: 'tool_call_start', name: 'web_search', id: 'first' },
+        { type: 'tool_call_end', id: 'first' },
+        { type: 'tool_call_start', name: 'web_search', id: 'second' },
+        { type: 'tool_call_end', id: 'second' },
+        STOP('tool_use'),
+      ],
+    ]);
+    const original = stubRegistry();
+    let current = true;
+    const params = baseParams(provider, {
+      limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+      networkRecipientsCurrent: () => current,
+      registry: {
+        ...original,
+        dispatch(call, ctx) {
+          if (call.id === 'first') return original.dispatch(call, ctx);
+          current = false;
+          throw new ToolDeniedByUserError(call.name, 'user_rejected', 'limit', {
+            denialClass: 'mode',
+            networkStop: 'search_limit',
+          });
+        },
+      },
+    });
+    await expect(runAgentTurn(params)).rejects.toMatchObject({
+      code: 'validation',
+      message: NETWORK_RESULT_WITHHELD,
+    });
+    expect(provider.calls).toHaveLength(1);
+  });
 
   it('redacts only the over-limit Web arguments while retaining the same-provider token and earlier reused ID', async () => {
     const search = (query: string): StreamChunk[] => [
