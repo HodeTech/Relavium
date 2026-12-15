@@ -10,6 +10,8 @@ import { loadResolvedConfig } from '../config/load.js';
 import { McpRegistrationRestrictedError, prepareMcpRegistration } from '../config/write.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { approveMcpAttachment, withdrawMcpAttachment } from '../mcp/attachment-authority.js';
+import { prepareMcpAttachmentTarget } from '../mcp/attachment-target.js';
 import { readMcpManagementView } from '../mcp/management-view.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { popupBody } from './frame-model.js';
@@ -152,6 +154,119 @@ async function editExisting(
 }
 
 describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
+  it('distinguishes saved local tools from the effective project selection after withdrawal', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'mcp-scopes-'));
+    try {
+      const context = { home, cwd: join(home, 'project') };
+      mkdirSync(context.cwd);
+      prepareMcpRegistration(context, {
+        action: 'add',
+        registration: { name: 'local', transport: 'stdio', command: process.execPath },
+      }).publish();
+      const [row] = readMcpRegistrations(context);
+      if (!row) throw new Error('Expected a local registration');
+      const attach = async (scope: 'project' | 'operator') => {
+        const target = await prepareMcpAttachmentTarget(context, row, scope);
+        if (!target) throw new Error('Expected a reviewable local registration');
+        return approveMcpAttachment(
+          target,
+          {
+            identity: {
+              protocolVersion: '2025-11-25',
+              peerVersion: 'offline',
+              toolListRevision: 0,
+            },
+            tools: [{ name: scope, inputSchema: { type: 'object' } }],
+          },
+          ['mcp_local_' + scope],
+          undefined,
+          () => undefined,
+        );
+      };
+      await attach('operator');
+      const revision = await attach('project');
+      const inspect = async () => {
+        const editor = openEditor(home, context);
+        try {
+          await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/operator/local'));
+          editor.enter();
+          editor.enter();
+          const content = editor.step().state.content;
+          if (content.kind !== 'report') throw new Error('Expected registration details');
+          expect(editor.mcpTest).not.toHaveBeenCalled();
+          return content.lines.join(' ');
+        } finally {
+          editor.host.dispose();
+        }
+      };
+      const before = await inspect();
+      expect(before).toContain('Effective scope');
+      expect(before).toContain('this project');
+      expect(before).toContain('mcp_local_project');
+      expect(before).toContain('mcp_local_operator');
+      expect(before).not.toContain('Auto');
+      withdrawMcpAttachment(context, 'local', 'project', revision, () => undefined);
+      const after = await inspect();
+      expect(after).toContain('Chat attachment: detached');
+      expect(after).not.toContain('Effective scope');
+      expect(after).not.toContain('mcp_local_project');
+      expect(after).toContain('mcp_local_operator');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  });
+
+  it.each(['existing', 'fixture'])(
+    'reveals a new server after filtering by %s and preserves a matching search',
+    async (filter) => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'mcp-filter-'));
+      try {
+        prepareMcpRegistration(
+          { cwd: home, home },
+          {
+            action: 'add',
+            registration: { name: 'existing-fixture', transport: 'stdio', command: 'fixture' },
+          },
+        ).publish();
+        const editor = openEditor(home);
+        try {
+          await vi.waitFor(() =>
+            expect(editor.rows().highlighted).toBe('server/operator/existing-fixture'),
+          );
+          editor.paste(filter);
+          editor.down();
+          expect(editor.rows().highlighted).toBe('add');
+          editor.enter();
+          editor.back();
+          expect(editor.step().state.filter).toBe(filter);
+          expect(editor.rows().highlighted).toBe('add');
+          editor.enter();
+          editor.enter();
+          editor.paste('remote-fixture');
+          editor.enter();
+          editor.paste('https://fixture.invalid/mcp');
+          editor.enter();
+          editor.enter();
+          editor.enter();
+          await vi.waitFor(() => expect(editor.body().join(' ')).toContain('remote-fixture'));
+          editor.enter();
+          editor.approve();
+          await vi.waitFor(() =>
+            expect(editor.rows().highlighted).toBe('server/operator/remote-fixture'),
+          );
+          expect(editor.step().state.filter).toBe(filter === 'fixture' ? filter : '');
+          expect(editor.mcpTest).not.toHaveBeenCalled();
+        } finally {
+          editor.host.dispose();
+        }
+      } finally {
+        rmSync(home, { force: true, recursive: true });
+      }
+    },
+  );
+
   it.each(['withdrawn', 'suspended'] as const)(
     'fits the %s outcome and recovery after a failed save in both renderers',
     async (disposition) => {

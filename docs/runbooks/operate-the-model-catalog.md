@@ -3,12 +3,13 @@
 - **Status**: Runbook for the accepted ADR-0187 design. Stable activation and operating evidence are pending under [MVP-9](../roadmap/phases/mvp-9.md).
 - **Related**: [Signed model catalog](../reference/shared-core/signed-model-catalog.md), [CLI catalog commands](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands).
 
-The public display directory is available on the existing Pages origin.
-Compare the [published provider directory](https://hodetech.github.io/relavium-catalog/catalog/providers.json)
+The [public browser](https://catalog.relavium.ai/catalog/) serves the display directory.
+Compare the [published provider directory](https://catalog.relavium.ai/catalog/providers.json)
 to the reviewed site build after deployment. Relavium reads it for provider
 browsing. An operator can move the public origin by configuring `mirror_url`
 under `[catalog]` in the user configuration. Refresh the directory from Home
-to confirm the new origin serves the same path. The
+to confirm the new origin serves the same path. Supply the base origin only.
+The client appends `/catalog/providers.json` and refuses redirects. The
 [catalog reference](../reference/shared-core/signed-model-catalog.md) owns
 mirror trust and the signed protocol.
 

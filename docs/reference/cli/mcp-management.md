@@ -44,7 +44,12 @@ owns credential, discovery and dispatch authority.
 Show the actual source of a project-owned registration. Offer an
 operator-owned copy with a new name and separate destination/credential
 review. Keep focus by source and stable registration identity. On conflict,
-refresh the preview and preserve safe inputs. On discovery refresh, resize
+refresh the preview and preserve safe inputs. A successful add or copy
+focuses the new registration and clears a filter only when it hides that
+registration. Cancel preserves the search. For a local program, connection
+details list saved tool IDs by scope and identify the effective choice.
+A withdrawn project choice can leave an operator selection visible without
+granting it in the project. On discovery refresh, resize
 or navigation, keep the selected row. Show one local repair action for each
 blocked row and keep management available with an empty catalog.
 

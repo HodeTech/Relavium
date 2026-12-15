@@ -264,8 +264,9 @@ export function openMcpManagement(
   const show = (
     context: PopupContext,
     selection?: McpRegistrationSelection,
-    refreshActions = false,
+    options: { refreshActions?: boolean; revealSaved?: boolean } = {},
   ) => {
+    const { refreshActions, revealSaved } = options;
     const version = ++generation;
     const loading = { kind: 'loading' as const, what: 'Reading local MCP registrations' };
     context.setContent(LIST, loading, [], false);
@@ -297,6 +298,7 @@ export function openMcpManagement(
                   ? 'Filter by server, source or transport.'
                   : `${offset + 1}–${offset + items.length} of ${result.total}. Filter this page.`,
             initialRow: selected ?? (items[0] === undefined ? undefined : idFor(items[0])),
+            ...(revealSaved ? { revealInitialRow: true } : {}),
             rows: [
               ...(previousOffset === undefined
                 ? []
@@ -310,9 +312,8 @@ export function openMcpManagement(
                 detail: [
                   item.source,
                   item.transport,
-                  ...(item.transport === 'stdio'
-                    ? []
-                    : [item.attachmentScope && scopeLabel(item.attachmentScope), summary(item)]),
+                  item.attachmentScope && scopeLabel(item.attachmentScope),
+                  item.transport === 'stdio' ? undefined : summary(item),
                   item.state === 'disabled' ? 'disabled' : undefined,
                   item.lastCheck === 'never' ? undefined : 'discovery ' + item.lastCheck,
                   item.credential === 'none' ? undefined : item.credential.replaceAll('_', ' '),
@@ -539,7 +540,7 @@ export function openMcpManagement(
               },
               auto,
               port.workOwner,
-              () => show(context, item, true),
+              () => show(context, item, { refreshActions: true }),
             );
             return;
           }
@@ -552,7 +553,7 @@ export function openMcpManagement(
               port.workOwner,
               () => {
                 if (item.transport === 'stdio') context.goToStep(LIST);
-                show(context, item, item.transport !== 'stdio');
+                show(context, item, { refreshActions: item.transport !== 'stdio' });
               },
             );
             return;
@@ -624,7 +625,7 @@ export function openMcpManagement(
                 if (mutation === 'copy') {
                   const selection = { namespace, source: 'operator' };
                   selected = idFor(selection);
-                  show(context, selection);
+                  show(context, selection, { revealSaved: true });
                 } else show(context);
               },
             );
@@ -659,7 +660,9 @@ export function openMcpManagement(
                 ...(item.cleanupPending === true ? ['Keychain cleanup is pending.'] : []),
                 'Chat attachment: ' + item.attachment.replaceAll('_', ' '),
                 ...(item.transport === 'stdio'
-                  ? []
+                  ? item.attachmentScope
+                    ? ['Effective scope · ' + scopeLabel(item.attachmentScope)]
+                    : []
                   : [
                       'Effective · ' +
                         (item.attachmentScope ? scopeLabel(item.attachmentScope) : 'this project') +
@@ -688,7 +691,13 @@ export function openMcpManagement(
                         ...att.toolIds.map((id) => id + ' · Auto ' + toolAuto(att, id)),
                         'Attachment alone does not establish readiness in this chat.',
                       ]
-                    : [],
+                    : [
+                        'Saved local tools · ' +
+                          scopeLabel(att.scope) +
+                          ' · ' +
+                          att.state.replaceAll('_', ' '),
+                        ...att.toolIds,
+                      ],
                 ),
                 ...(item.transport === 'stdio' || item.networkAvailable
                   ? []
@@ -773,7 +782,7 @@ export function openMcpManagement(
             (namespace) => {
               const selection = { source: 'operator', namespace };
               selected = idFor(selection);
-              show(context, selection);
+              show(context, selection, { revealSaved: true });
             },
           );
           return;
@@ -986,7 +995,8 @@ export function openMcpManagement(
         if (from === TEST_RESULT) {
           const selection = savedTest;
           savedTest = undefined;
-          if (selection !== undefined && to === ACTIONS) show(context, selection, true);
+          if (selection !== undefined && to === ACTIONS)
+            show(context, selection, { refreshActions: true });
         }
       },
     },

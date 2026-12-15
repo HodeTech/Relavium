@@ -72,6 +72,29 @@ it('distinguishes a missing setting from an unreadable store or a protected choi
   }
 });
 
+it('stops shell and Home before falling back when a migrated project store is missing', () => {
+  const home = mkdtempSync(join(tmpdir(), 'project-missing-'));
+  const directory = globalConfigDir(home);
+  mkdirSync(directory, { recursive: true });
+  const client = createClient(join(directory, 'history.db'));
+  try {
+    runMigrations(client.db);
+    const cwd = join(home, 'project');
+    mkdirSync(cwd);
+    const loaded = loadResolvedConfig({ cwd, home });
+    const scope = modelScopeDefaults(loaded, client.db).project;
+    const selected = { provider: 'openai', modelId: 'gpt-5' };
+    expect(saveProjectModelDefault(client.db, cwd, home, selected, scope)).toBe(true);
+    expect(readProjectModelDefault(loaded).config.chat.defaultModel).toBe('gpt-5');
+    client.sqlite.exec('DROP TABLE project_chat_model_defaults');
+    expect(() => readProjectModelDefault(loaded)).toThrow(/saved project model/);
+    expect(() => modelScopeDefaults(loaded, client.db)).toThrow(/saved project model/);
+  } finally {
+    client.sqlite.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 it('refuses a replaced project directory even when the old and new defaults are both empty', () => {
   const home = mkdtempSync(join(tmpdir(), 'project-replaced-'));
   const client = createClient(':memory:');

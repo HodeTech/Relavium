@@ -1,6 +1,6 @@
 import type { SignedCatalogChannel } from '@relavium/shared/signed-catalog';
 
-export const CATALOG_PUBLIC_BASE = 'https://hodetech.github.io/relavium-catalog';
+export const CATALOG_PUBLIC_BASE = 'https://catalog.relavium.ai';
 export function catalogPublicBase(mirror?: string): string {
   return mirror === undefined ? CATALOG_PUBLIC_BASE : mirror.replace(/\/+$/u, '');
 }

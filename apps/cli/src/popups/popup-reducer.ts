@@ -1411,8 +1411,17 @@ export function withContent(
       if (index !== stepIndex) return state;
       const refreshed = content;
       content = keepRenderedChoice(state, refreshed);
+      const initialRow = content.kind === 'list' ? content.initialRow : undefined;
+      const reveal =
+        state.content.kind === 'loading' &&
+        content.kind === 'list' &&
+        content.revealInitialRow &&
+        state.filter.length > 0 &&
+        content.rows.some((row) => row.id === initialRow && canAct(row)) &&
+        !filterListRows(content.rows, state.filter).some((row) => row.id === initialRow);
       const next = {
         ...state,
+        ...(reveal ? { filter: '' } : {}),
         content,
         unpinnedContent: content === refreshed ? undefined : refreshed,
         ...(frame.spec.steps[index]?.chordOnDemand === true ? { chordArmed: undefined } : {}),

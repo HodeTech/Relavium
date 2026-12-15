@@ -116,6 +116,8 @@ setup · chat verification pending** identifies a provider that can be
 configured while its models await chat qualification. Display-only
 entries say **Setup pending**. The shipped directory works offline. **Other connection
 options → Refresh the public catalog** explicitly reads the configured host.
+The default [public directory](https://catalog.relavium.ai/catalog/providers.json)
+provides display data only. A failed request keeps the local list.
 Pressing `Esc` during destination review returns to the catalog with the
 search and selected provider preserved.
 

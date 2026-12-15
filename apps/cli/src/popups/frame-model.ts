@@ -259,6 +259,8 @@ export type PopupContent =
        * was on, as always (`withContent`).
        */
       readonly initialRow?: string | undefined;
+      /** After saving a new row, clear a previous search only if it would hide that row. */
+      readonly revealInitialRow?: true;
       /**
        * The rows are the LINES of a page (a detail), not choices of a list. A page that fits has no highlight to start with; `↓` lands on a row that
        * can act (a last run) and `Enter` answers there. A page that OVERFLOWS is walked line by line: the arrows and the pages move the highlight
