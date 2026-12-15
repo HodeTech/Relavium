@@ -266,11 +266,12 @@ const ChatHttpDomainsSchema = z
   .max(128)
   .transform((values, ctx) => {
     const names = new Set<string>();
-    for (const value of values) {
+    for (const [index, value] of values.entries()) {
       const name = normalizeChatHttpDomain(value);
       if (name === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
+          path: [index],
           message: 'Expected an exact public DNS hostname.',
         });
         return z.NEVER;
