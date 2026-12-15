@@ -254,7 +254,7 @@ try {
   const disconnected = new Promise((_, reject) => {
     chrome.stdio[3].on('error', reject);
     chrome.stdio[4].on('error', reject);
-    closed.then(() => reject(Error('Chrome closed before the website checks finished')));
+    chrome.once('close', () => reject(Error('Chrome closed before the website checks finished')));
   });
   const browser = connect(chrome);
   await Promise.race([
