@@ -1077,7 +1077,8 @@ boundaries above.
 | **V4. Catalog publisher and verifier** | Canonical schema → separate catalog repo → import current model set with provenance → CI classifies changes → staging and static distribution. Shared catalog verification, atomic install, last known good, seed, key rotation/expiry, import/export and a signed corrective publication. | Schema decisions start the publisher track during V1–V3. V1 and V2 for consuming the artifact. Test parity, loss/recovery of one root, authorization of signing, revocation, expiry, restart during install and regional/host measurement. |
 | **V5. Pricing and run provenance** | Asymmetric catalog pricing, provider-specific credits, limit/uncertainty states, exact route quote and accepted basis, resume/reviewer/fallback integration, migrations and pricing UX operations. Drive the existing spent/reserved/uncertain accounting paths. | V1–V4. Matrices for strict and non-strict, missing meters, different units, rejected/discounted price changes, planned increases, time, replay, reservations and in-flight generations. Independent money-path review. |
 | **V6. Complete Home and shell** | First run, provider browser and forms, model search, aliases/defaults/reseat/favorites, catalog management, actionable diagnostics, headless/CI and org policies. Integrate Phase 2.6.I MCP through its normal entry points without multiplying secret input paths. | V2–V5 and [MVP-11 surface language](../../reference/cli/surface-language.md). Usability, accessibility and latency evidence from real terminal and scripted entry points. One integrated Home acceptance includes the original MCP scenario. |
-| **V7. Production and handover** | Operate the curated stable catalog for the built-in four and qualified additional providers. Publish seed and compatibility evidence, rehearse incidents, close old metadata-refresh routing and sync the canonical references. Verify publication commitments and document qualified/restricted providers. | V4–V6. Recorded operating trial, recovery and permission reviews, no externally blocked required gate represented as passed. MVP-9 exits before MVP-10's release check. |
+| **V7. Packaged catalog and handover** | Verify the public projection, packaged setup, compatibility, permissions and recovery using public reads and fixtures. Record supported providers and limitations. | V4–V6. See [ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md). Signed channel operations are a separate release decision. |
+
 
 Package boundary order is V1's order across all units. V4's publisher preparation
 can proceed in parallel with local experiments, with one accepted schema as the
@@ -1182,16 +1183,13 @@ In the same Home acceptance, add and test an MCP server, attach it to the
 default agent, exercise its permission and credential paths, then edit
 and remove it under [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home).
 
-#### V7 · Hand over the stable system
+#### V7 · Hand over the packaged catalog
 
-Run the operator procedures using
-the seeded checkout and candidate public artifacts. Compare every migrated
-official model, route, effective rate and exception with the check-in
-baseline. Show downgrade behavior for an unsupported schema, certify
-the oldest compatible update path and retain affected immutable artifacts.
-Run the stable signing, key-rotation, corrective-publication and offline
-restore rehearsals. Capture the owner, measured operating load, source
-qualification and open restrictions before marking the milestone complete.
+Compare packaged routes, capabilities and the price floor with reviewed
+source data. Exercise upgrades, unsupported schemas, refresh and offline
+recovery using fixtures. Record any limits on the evidence. Stable signing,
+key rotation, corrective publication and operational trials belong to
+[signed activation](../../reference/shared-core/signed-model-catalog.md).
 
 ## Decisions and release gates
 
