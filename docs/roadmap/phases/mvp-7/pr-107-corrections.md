@@ -153,8 +153,8 @@ at `68f402f81` identified two gaps in local verification.
   private map inventory permits 256. The MCP settings screen now loads
   its actions through one entry. The two interactive Web adapters also
   share a lazy entry. The ordinary closure check applies the same limit
-  as finalization and map custody. Headless chat still skips Ink and
-  static page parsing stays lazy.
+  as finalization and map custody. The chat driver and static page parser
+  retain separate lazy entries.
 - Export, chat and registry controls still expected 36, 222 and 134
   cases respectively. Their complete files now contain 38, 223 and 136.
   The six affected controls and independent checks use the new counts.
@@ -176,6 +176,15 @@ the dispatcher. The final local rehearsal grouped the network session
 entry with the Web adapters, yielding 249 runtime modules and 249 private
 maps. All 291 upstream maps verified. The test for translated elements
 also exercises 11 shuffled slots.
+
+Two independent reviewers checked the packaging changes through `dad8613e3`
+and two more checked the revised command graph through `c08c19a61`.
+Sealing now reads the same module limit as the build. Interrupting a lazy
+renderer import used to return exit 1 without a diagnostic. Three tests
+reproduced that outcome for `run`, `gate` and `budget`. All three now
+report the interruption on stderr, release their signal subscription and
+leave history unopened. A resume makes no claim about the stored gate
+state at that point. The five focused command suites passed 267 tests.
 
 ## Reproducing the checks
 
