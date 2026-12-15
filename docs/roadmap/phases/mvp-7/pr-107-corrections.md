@@ -168,6 +168,15 @@ The hosted run on the corrected head must independently produce and
 install its own package. The browser check also compares numeric
 translation slots in numeric order.
 
+A further review of the emitted graph found that standalone prompts and
+the workflow renderer still brought Ink into the shared command dispatcher.
+The dispatcher now loads the UI only on interactive paths. The ordinary
+closure check rejects static Ink or React imports along those paths from
+the dispatcher. The final local rehearsal grouped the network session
+entry with the Web adapters, yielding 249 runtime modules and 249 private
+maps. All 291 upstream maps verified. The test for translated elements
+also exercises 11 shuffled slots.
+
 ## Reproducing the checks
 
 On macOS arm64 with Node 22.23.1 and pnpm 9.12.3, build the workspace
