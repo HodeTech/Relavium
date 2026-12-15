@@ -399,21 +399,165 @@ describe('startMcpClient', () => {
     expect(closed).toBe(true); // the already-opened 'ok' connection was torn down
   });
 
-  it.each(['schema', 'installation', 'opaque'])(
+  it('skips noncanonical schema annotations independently at discovery and refresh', async () => {
+    let tree: unknown = 'leaf';
+    for (let i = 0; i < 65; i++) tree = { child: tree };
+    let revision = 0;
+    const connection: McpConnection = {
+      ...fakeConnection([
+        { name: 'lookup', inputSchema: { type: 'object', examples: [tree] } },
+        t('valid'),
+      ]),
+      discoveryIdentity: () => ({
+        protocolVersion: '2025-11-25',
+        peerVersion: 'fixture',
+        toolListRevision: revision,
+      }),
+      installNetworkToolAdmission: () => true,
+    };
+    const client = await startMcpClient([
+      { id: 'fixture', reviewedNetwork: true, open: () => Promise.resolve(connection) },
+      { id: 'sibling', open: () => Promise.resolve(fakeConnection([t('lookup')])) },
+    ]);
+    try {
+      const expected = { tools: [t('valid')], omittedCount: 1, hasUnadmittedTools: true };
+      expect(client.skipped).toEqual([
+        {
+          name: 'lookup',
+          server: 'fixture',
+          reason: 'inputSchema has no canonical representation',
+        },
+      ]);
+      expect(client.toolDefs.map(({ id }) => id)).toEqual([
+        'mcp_fixture_valid',
+        'mcp_sibling_lookup',
+      ]);
+      expect(client.readDiscovery?.('fixture')).toMatchObject(expected);
+      revision++;
+      expect(await client.refreshDiscovery?.('fixture')).toMatchObject(expected);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('refreshes an authenticated listing without authorizing calls or retaining stale tools', async () => {
+    let revision = 0;
+    let tools = [t('changed'), t('removed')];
+    const installNetworkToolAdmission = vi.fn(() => true);
+    const connection: McpConnection = {
+      ...fakeConnection([]),
+      listTools: () => Promise.resolve(tools),
+      discoveryIdentity: () => ({
+        protocolVersion: '2025-11-25',
+        peerVersion: 'fixture',
+        toolListRevision: revision,
+      }),
+      installNetworkToolAdmission,
+    };
+    const client = await startMcpClient([
+      {
+        id: 'fixture',
+        authenticated: true,
+        discoveryOnly: true,
+        open: () => Promise.resolve(connection),
+      },
+    ]);
+    try {
+      expect(client.readDiscovery?.('fixture')?.tools).toEqual(tools);
+      revision++;
+      tools = [
+        { name: 'changed', inputSchema: { type: 'object', properties: { x: { type: 'string' } } } },
+        t('new'),
+      ];
+      const refreshed = await client.refreshDiscovery?.('fixture');
+      expect(refreshed?.tools).toEqual(tools);
+      expect(refreshed?.hasUnadmittedTools).toBeUndefined();
+      expect(installNetworkToolAdmission).not.toHaveBeenCalled();
+      expect(client.toolDefs).toEqual([]);
+      await expect(
+        client.capability.call({ server: 'fixture', tool: 'new', args: {} }),
+      ).rejects.toThrow();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each(['preflight', 'dispatch', 'admit'])(
+    'preserves a trusted %s denial through a transport wrapper',
+    async (phase) => {
+      const denial = new Error('local refusal');
+      let checks = 0;
+      let guard:
+        | Parameters<NonNullable<McpConnection['installNetworkToolAdmission']>>[0]
+        | undefined;
+      const connection: McpConnection = {
+        ...fakeConnection([t('lookup')]),
+        discoveryIdentity: () => ({
+          protocolVersion: '2025-11-25',
+          peerVersion: 'fixture',
+          toolListRevision: 0,
+        }),
+        installNetworkToolAdmission(check) {
+          guard = check;
+          return true;
+        },
+        callTool(name, args, _signal, options) {
+          options?.onCheckedMutation?.();
+          try {
+            guard?.(name, args, options?.checkRequest);
+          } catch {
+            return Promise.reject(new Error('network'));
+          }
+          return Promise.resolve({ content: [], isError: false });
+        },
+      };
+      const client = await startMcpClient([
+        { id: 'fixture', reviewedNetwork: true, open: () => Promise.resolve(connection) },
+      ]);
+      try {
+        const [def] = client.toolDefs;
+        if (!def) throw new Error('no tool');
+        const parent = {
+          count: 0,
+          onCheckedMutation() {
+            this.count++;
+          },
+        };
+        const review = {
+          current() {
+            checks++;
+            if (phase === 'preflight' || (phase === 'dispatch' && checks === 2)) throw denial;
+          },
+          admit() {
+            throw denial;
+          },
+        };
+        await expect(
+          client.capability.callDiscovered?.(
+            def,
+            { server: 'fixture', tool: 'lookup', args: {} },
+            undefined,
+            parent,
+            review,
+          ),
+        ).rejects.toBe(denial);
+        expect(parent.count).toBe(phase === 'preflight' ? 0 : 1);
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
+  it.each(['installation', 'opaque'])(
     'joins failed startup cleanup on %s assembly errors',
     async (failure) => {
       const closed: string[] = [];
       const retained: Promise<unknown>[] = [];
-      let tree: unknown = 'leaf';
-      for (let i = 0; i < 65; i++) tree = { child: tree };
       const fixture = (name: string): McpConnection => ({
         ...fakeConnection([
           {
             name: 'lookup',
-            inputSchema:
-              name === 'bad' && failure === 'schema'
-                ? { type: 'object', examples: [tree] }
-                : { type: 'object' },
+            inputSchema: { type: 'object' },
           },
         ]),
         discoveryIdentity: () => ({

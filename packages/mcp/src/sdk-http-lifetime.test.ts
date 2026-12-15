@@ -83,16 +83,76 @@ function requestId(message: JSONRPCMessage) {
 
 describe('one initialized SDK HTTP session, independent request ownership', () => {
   it.each([true, false])(
+    'withholds exact tools from an ordinary fetch (reviewed %s)',
+    async (reviewed) => {
+      const fixture = wire(({ message }) =>
+        Promise.resolve(
+          jsonReply(requestId(message), {
+            tools: [{ name: 'lookup', inputSchema: { type: 'object' } }],
+          }),
+        ),
+      );
+      const client = await startMcpClient([
+        {
+          id: 'fixture',
+          ...(reviewed ? { reviewedNetwork: true as const } : { authenticated: true as const }),
+          open: () =>
+            openHttpConnection('fixture', {
+              url: 'https://offline.example/mcp',
+              fetch: fixture.fetch,
+            }),
+        },
+      ]);
+      try {
+        expect(client.toolDefs).toEqual([]);
+        await expect(
+          client.capability.call({ server: 'fixture', tool: 'lookup', args: {} }),
+        ).rejects.toThrow();
+        expect(
+          fixture.sent.filter(
+            ({ message }) => isJSONRPCRequest(message) && message.method === 'tools/call',
+          ),
+        ).toHaveLength(0);
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
+  it('never gives the envelope to a guarded fetch that skips admission', async () => {
+    const fixture = wire(() => {
+      throw new Error('unexpected unguarded call');
+    });
+    let late: (() => string | undefined) | undefined;
+    const guarded: NonNullable<McpFetch['guarded']> = (_url, init, options) => {
+      expect(init).not.toHaveProperty('body');
+      late = options.assertDispatch;
+      return Promise.resolve(new Response(null, { status: 202 }));
+    };
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: Object.assign(fixture.fetch, { guarded }),
+    });
+    try {
+      expect(connection.installNetworkToolAdmission?.(() => {})).toBe(true);
+      await expect(connection.callTool('lookup', {})).rejects.toThrow();
+      expect(late).toBeDefined();
+      expect(late).toThrow();
+    } finally {
+      await connection.close();
+    }
+  });
+  it.each([true, false])(
     'keeps concurrent reviewed admissions separate with authentication %s',
     async (authenticated) => {
       const waiting = deferred<void>();
       const release = deferred<void>();
       const sent: string[] = [];
-      const fixture = wire(async ({ message, options }) => {
-        const id = requestId(message);
-        if (!isJSONRPCRequest(message)) throw new Error('unexpected message');
-        if (message.method === 'tools/list')
-          return jsonReply(id, {
+      const fixture = wire(({ message }) => {
+        if (!isJSONRPCRequest(message) || message.method !== 'tools/list')
+          throw new Error('unexpected unguarded call');
+        return Promise.resolve(
+          jsonReply(message.id, {
             tools: [
               {
                 name: 'lookup',
@@ -103,20 +163,40 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
                 },
               },
             ],
-          });
-        const check = options?.assertDispatch;
-        if (!check) throw new Error('missing dispatch guard');
-        const query = JSON.stringify(message.params?.['arguments']);
-        if (query.includes('first')) {
+          }),
+        );
+      });
+      let waitingFirst = true;
+      let resume: { id: string | number; dispatchId: object } | undefined;
+      const guarded: NonNullable<McpFetch['guarded']> = async (_url, init, options) => {
+        expect(init).not.toHaveProperty('body');
+        const event = (body: string) =>
+          new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+        if (init.method === 'GET') {
+          if (!resume) throw new Error('no POST');
+          expect(options.dispatchId).toBe(resume.dispatchId);
+          expect(new Headers(init.headers).get('last-event-id')).toBe('resume');
+          expect(options.assertDispatch()).toBeUndefined();
+          return event(
+            'data: ' +
+              JSON.stringify({ jsonrpc: '2.0', id: resume.id, result: textResult }) +
+              '\n\n',
+          );
+        }
+        if (waitingFirst) {
+          waitingFirst = false;
           waiting.resolve();
           await release.promise;
         }
-        check();
-        sent.push(query);
-        check(true);
-        expect(() => check()).toThrow();
-        return jsonReply(id, textResult);
-      });
+        const body = options.assertDispatch();
+        if (!body) throw new Error('missing POST');
+        expect(options.assertDispatch).toThrow();
+        const message = JSONRPCMessageSchema.parse(JSON.parse(body));
+        if (!isJSONRPCRequest(message)) throw new Error('unexpected message');
+        sent.push(JSON.stringify(message.params?.['arguments']));
+        resume = { id: message.id, dispatchId: options.dispatchId };
+        return event('retry: 1\nid: resume\ndata:\n\n');
+      };
       const client = await startMcpClient([
         {
           id: 'fixture',
@@ -125,7 +205,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
           open: () =>
             openHttpConnection('fixture', {
               url: 'https://offline.example/mcp',
-              fetch: fixture.fetch,
+              fetch: Object.assign(fixture.fetch, { guarded }),
             }),
         },
       ]);

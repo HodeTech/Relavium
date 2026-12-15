@@ -31,13 +31,21 @@ import { McpWorkScope } from './work-scope.js';
  */
 export interface McpFetchWorkOptions extends ToolHostCallOptions {
   readonly signal?: AbortSignal;
-  readonly assertDispatch?: (continuation?: boolean) => void;
 }
-export type McpFetch = (
-  url: string | URL,
-  init?: RequestInit,
-  options?: McpFetchWorkOptions,
-) => Promise<Response>;
+export interface McpFetch {
+  (url: string | URL, init?: RequestInit, options?: McpFetchWorkOptions): Promise<Response>;
+  /** Required for authenticated or individually reviewed calls. The host
+   * gets the POST body only by invoking assertDispatch at native entry.
+   * Each continuation GET must use its own check under the same request. */
+  readonly guarded?: (
+    url: string | URL,
+    init: Omit<RequestInit, 'body'>,
+    options: McpFetchWorkOptions & {
+      readonly dispatchId: object;
+      readonly assertDispatch: () => string | undefined;
+    },
+  ) => Promise<Response>;
+}
 
 /** The explicit spec for a Streamable HTTP MCP server — a host-validated absolute `http(s)` url. */
 export interface HttpServerSpec {
@@ -96,18 +104,12 @@ export async function openHttpConnection(
           reconnectionOptions: retries(() => lifetime.retired),
           fetch: (url, init) => {
             lifetime.assertActive();
-            return lifetime.work.retainWork(() =>
-              spec.fetch(url, init, {
-                retainWork: lifetime.work.retainWork,
-                signal: lifetime.signal,
-                ...(lifetime.assertDispatch === undefined
-                  ? {}
-                  : { assertDispatch: lifetime.assertDispatch }),
-              }),
-            );
+            return owner.requestFetch(spec.fetch.bind(spec), url, init, lifetime);
           },
         });
       },
+      undefined,
+      spec.fetch.guarded?.bind(spec.fetch),
     );
     return connectSdkTransport(
       serverId,

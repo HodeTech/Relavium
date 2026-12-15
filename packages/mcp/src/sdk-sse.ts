@@ -123,7 +123,13 @@ export async function openSseConnection(
         }
       },
     });
-    const owner: SdkTransportOwner = new SdkTransportOwner(transport, work);
+    const owner: SdkTransportOwner = new SdkTransportOwner(
+      transport,
+      work,
+      undefined,
+      undefined,
+      spec.fetch.guarded?.bind(spec.fetch),
+    );
     return connectSdkTransport(
       serverId,
       transport,

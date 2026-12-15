@@ -235,26 +235,45 @@ describe('actual installed legacy SSE session lifetime', () => {
     },
   );
 
+  it('declines network admission for a legacy transport without a guarded fetch', async () => {
+    const fixture = wire(() => {
+      throw new Error('unexpected call');
+    });
+    const connection = await openSseConnection('sse', {
+      url: 'https://legacy.example/events',
+      fetch: fixture.fetch,
+    });
+    try {
+      expect(connection.installNetworkToolAdmission?.(() => {})).toBe(false);
+    } finally {
+      await connection.close();
+    }
+  });
   it('rechecks the exact reviewed request at the legacy POST boundary', async () => {
     const calls: string[] = [];
-    const fixture = wire(({ message, options, reply }) => {
+    const fixture = wire(({ message, reply }) => {
       if (!isJSONRPCRequest(message)) throw new Error('unexpected control');
-      if (!options?.assertDispatch) throw new Error('missing authority');
-      options.assertDispatch();
       calls.push(message.method);
       reply(textResult);
       return Promise.resolve(new Response(null, { status: 202 }));
     });
     const setup = new AbortController();
     let streamSignal: AbortSignal | undefined;
+    const fetch: McpFetch = (url, init, options) => {
+      if (init?.method !== 'POST') streamSignal = options?.signal;
+      return fixture.fetch(url, init, options);
+    };
+    const guarded: NonNullable<McpFetch['guarded']> = (url, init, options) => {
+      expect(init).not.toHaveProperty('body');
+      const body = options.assertDispatch();
+      if (!body) throw new Error('missing body');
+      return fixture.fetch(url, { ...init, body }, options);
+    };
     const connection = await openSseConnection(
       'sse',
       {
         url: 'https://legacy.example/events',
-        fetch(url, init, options) {
-          if (init?.method !== 'POST') streamSignal = options?.signal;
-          return fixture.fetch(url, init, options);
-        },
+        fetch: Object.assign(fetch, { guarded }),
       },
       setup.signal,
     );

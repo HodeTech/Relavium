@@ -6,7 +6,7 @@ import {
   type ToolPolicyClass,
 } from '@relavium/core';
 
-import { stripTerminalControls } from '@relavium/shared';
+import { canonicalJson, stripTerminalControls } from '@relavium/shared';
 
 import type { DiscoveredTool } from './connection.js';
 import { McpHostUnavailableError } from './errors.js';
@@ -413,6 +413,13 @@ function admitTool(
   const safeSchema = scanned.schema;
   if (!isPlainRecord(safeSchema)) {
     return skipWith('inputSchema must be a JSON object');
+  }
+  // Discovery proofs use the original schema, including annotations. Apply
+  // their canonical form here, before this tool can claim a namespaced id.
+  try {
+    canonicalJson(tool.inputSchema);
+  } catch {
+    return skipWith('inputSchema has no canonical representation');
   }
   const compiled = compileJsonSchemaToZod(safeSchema);
   if (!compiled.ok) {

@@ -281,7 +281,7 @@ export class SdkTransportOwner {
     if (
       this.#closed ||
       this.#networkToolAdmission !== undefined ||
-      (this.#nativeClose && !this.#nativeClose.guardSend)
+      (!this.#nativeClose?.guardSend && !this.#guardedFetch)
     )
       return false;
     this.#networkToolAdmission = assertCurrent;
@@ -313,13 +313,16 @@ export class SdkTransportOwner {
   readonly #nativeClosed: Promise<void> | undefined;
   #cleanupFault: { readonly error: unknown } | undefined;
   readonly #nativeClose: SdkNativeClose | undefined;
+  readonly #guardedFetch: McpFetch['guarded'];
 
   constructor(
     base: Target,
     work = new McpWorkScope(),
     laneFactory?: SdkLaneFactory,
     nativeClose?: SdkNativeClose,
+    guardedFetch?: McpFetch['guarded'],
   ) {
+    this.#guardedFetch = guardedFetch;
     this.#base = base;
     this.work = work;
     this.#laneFactory = laneFactory;
@@ -570,16 +573,58 @@ export class SdkTransportOwner {
     const send = this.#baseSends.get(this.#sendKey(message));
     if (send === undefined) throw new McpLifetimeError('unowned');
     send.assertActive();
-    const assertDispatch = this.#dispatchGuard(message);
-    return send.work.retainWork(() =>
-      fetcher(url, init, {
-        retainWork: send.work.retainWork,
-        signal: this.handshakeSignal
-          ? AbortSignal.any([send.signal, this.handshakeSignal])
-          : send.signal,
-        ...(assertDispatch === undefined ? {} : { assertDispatch }),
-      }),
-    );
+    return this.requestFetch(fetcher, url, init, send, this.#dispatchGuard(message));
+  }
+
+  requestFetch(
+    fetcher: McpFetch,
+    url: string | URL,
+    init: RequestInit | undefined,
+    lifetime: SdkLaneLifetime,
+    guard = lifetime.assertDispatch,
+  ): Promise<Response> {
+    const options = {
+      retainWork: lifetime.work.retainWork,
+      signal: this.handshakeSignal
+        ? AbortSignal.any([lifetime.signal, this.handshakeSignal])
+        : lifetime.signal,
+    };
+    if (!guard) return lifetime.work.retainWork(() => fetcher(url, init, options));
+    const guarded = this.#guardedFetch;
+    if (!guarded || !init) throw new McpLifetimeError('unavailable');
+    const { body, ...request } = init;
+    const continuation = request.method === 'GET';
+    if (continuation ? body != null : request.method !== 'POST' || typeof body !== 'string')
+      throw new McpLifetimeError('unreadable');
+    // The SDK owns the method and the envelope. An ordinary fetch cannot
+    // see a restricted call, even when a host forgets the native check.
+    return lifetime.work.retainWork(async () => {
+      let open = true;
+      let admitted = false;
+      try {
+        const response = await guarded(url, request, {
+          ...options,
+          dispatchId: guard,
+          assertDispatch() {
+            if (!open) throw new McpLifetimeError('duplicate_entry');
+            open = false;
+            lifetime.assertActive();
+            guard(continuation);
+            lifetime.assertActive();
+            admitted = true;
+            return typeof body === 'string' ? body : undefined;
+          },
+        });
+        if (!admitted) {
+          open = false;
+          await response.body?.cancel();
+          throw new McpLifetimeError('unowned');
+        }
+        return response;
+      } finally {
+        open = false;
+      }
+    });
   }
 
   #sendBase(

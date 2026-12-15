@@ -83,7 +83,10 @@ interface LiveMcpCapability extends McpCapability {
 }
 
 function exactDiscovery(server: McpServerConfig) {
-  return server.authenticated === true || server.reviewedNetwork === true;
+  // A listing never grants calls, even when discovery used a credential.
+  return (
+    !server.discoveryOnly && (server.authenticated === true || server.reviewedNetwork === true)
+  );
 }
 
 export interface McpClient {
@@ -430,7 +433,7 @@ export async function startMcpClient(
         ? Promise.reject(new McpNoConnectionError(input.server))
         : call(input, signal, options);
     },
-    callDiscovered(definition, input, signal, options, review) {
+    async callDiscovered(definition, input, signal, options, review) {
       const { server, tool } = input;
       if (listings.has(server) || !!review !== reviewed.has(server))
         return Promise.reject(new McpNoConnectionError(server));
@@ -447,29 +450,43 @@ export async function startMcpClient(
         review && signal?.aborted
           ? new McpAbortedError(server, 'call')
           : new McpNoConnectionError(server);
-      let settled = false;
+      let args: unknown;
+      let expected: string;
       try {
-        const args = definition.parseArgs(input.args);
+        args = definition.parseArgs(input.args);
         if (!review) return call({ server, tool, args }, signal, options);
-        const expected = canonicalJson(args);
+        expected = canonicalJson(args);
         if (signal?.aborted || expected !== canonicalJson(input.args)) throw refusal();
-        const current = review.current.bind(review);
-        const admit = review.admit.bind(review);
-        const assertLive = () => {
-          if (settled || signal?.aborted || snapshot !== readDiscovery(server)) throw refusal();
-        };
-        current();
-        assertLive();
-        let sent = false;
-        return call({ server, tool, args }, signal, {
+      } catch {
+        // Do not expose invalid arguments or validator diagnostics.
+        throw refusal();
+      }
+      let settled = false;
+      let sent = false;
+      const current = review.current.bind(review);
+      const admit = review.admit.bind(review);
+      const assertLive = () => {
+        if (settled || signal?.aborted || snapshot !== readDiscovery(server)) throw refusal();
+      };
+      current();
+      assertLive();
+      // A transport can replace a thrown denial with a generic I/O failure.
+      // Preserve only the local callback's own fault, never a peer-supplied cause.
+      let denied: { error: unknown } | undefined;
+      try {
+        const result = await call({ server, tool, args }, signal, {
           // Keep the trusted parent's own receiver and getter semantics when
           // McpWorkScope transfers the request before SDK entry.
           retainWork<T>(factory: () => Promise<T>): Promise<T> {
             const retain = options?.retainWork?.bind(options);
             return retain ? retain(factory) : factory();
           },
+          ...(options?.onCheckedMutation
+            ? { onCheckedMutation: options.onCheckedMutation.bind(options) }
+            : {}),
           checkRequest(name, actual, continuation) {
             if (
+              denied ||
               settled ||
               signal?.aborted ||
               name !== tool ||
@@ -478,25 +495,27 @@ export async function startMcpClient(
               continuation !== sent
             )
               throw refusal();
-            current();
-            assertLive();
-            if (!continuation) {
-              admit();
+            try {
+              current();
               assertLive();
-              sent = true;
+              if (!continuation) {
+                admit();
+                assertLive();
+                sent = true;
+              }
+            } catch (error) {
+              denied = { error };
+              throw error;
             }
           },
-        })
-          .finally(() => {
-            settled = true;
-          })
-          .then((result) => {
-            if (!sent) throw refusal();
-            return result;
-          });
-      } catch {
+        });
+        if (!sent || denied) throw refusal();
+        return result;
+      } catch (error) {
+        if (denied) throw denied.error;
+        throw error;
+      } finally {
         settled = true;
-        return Promise.reject(refusal());
       }
     },
   };
