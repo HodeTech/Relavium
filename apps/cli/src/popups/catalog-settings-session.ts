@@ -22,7 +22,7 @@ const ACTIONS = [
   {
     id: 'update',
     label: 'Check for updates',
-    effect: 'Fetch and verify a signed bundle from the configured public publisher.',
+    effect: 'Download and install signed model and connection data. Local prices stay in effect.',
   },
   {
     id: 'import',

@@ -454,9 +454,16 @@ describe('catalog withdrawal across a reader upgrade (ADR-0187)', () => {
     expect(existsSync(join(directory, 'unsafe.json'))).toBe(false);
   });
 
-  it('keeps both channels unconfigured in this build, including with a mirror', async () => {
-    for (const channel of ['stable', 'staging'] as const)
-      expect(catalogChannelProfile(channel, 'https://mirror.example.test')).toBeUndefined();
+  it('pins only stable, keeps roots on a mirror and refuses absent profiles', async () => {
+    const mirror = 'https://mirror.example.test';
+    expect(catalogChannelProfile('staging', mirror)).toBeUndefined();
+    const stable = catalogChannelProfile('stable');
+    expect(new Set(stable?.publicRoots).size).toBe(3);
+    expect(catalogChannelProfile('stable', mirror)).toEqual({
+      ...stable,
+      base: mirror,
+      setupOnly: true,
+    });
     const access = { directory, cwd: directory, signal: new AbortController().signal };
     expect((await runCatalogOperation('status', undefined, access)).record).toMatchObject({
       status: 'partial',

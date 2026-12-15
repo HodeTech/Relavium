@@ -44,6 +44,7 @@ import {
   type VerifiedCatalogManifest,
   type Watermark,
 } from './catalog-verifier.js';
+import { matchBundledSetup } from './setup-proposals.js';
 import { CatalogWireError, wireCheck } from './wire-json.js';
 
 type Store = ReturnType<typeof createSignedCatalogStore>;
@@ -52,7 +53,9 @@ type KeyChain = ReturnType<typeof readKeyChain>;
 
 export interface CatalogInstallContext {
   readonly directory: string;
-  readonly policy: Pick<VerificationPolicy, 'channel' | 'clientVersion' | 'publicRoots'>;
+  readonly policy: Pick<VerificationPolicy, 'channel' | 'clientVersion' | 'publicRoots'> & {
+    readonly setupOnly?: true;
+  };
   readonly qualifiedSeedManifestSha256?: string;
   readonly store: Store;
   readonly now: () => number;
@@ -260,6 +263,7 @@ export async function installCatalogParts(
   // Discard raw Zod diagnostics at the host boundary.
   const bundle = CatalogBundleV1Schema.safeParse(payload);
   wireCheck(bundle.success, 'Catalog record validation failed');
+  checkCatalogScope(ctx.policy, bundle.data);
   signal.throwIfAborted();
   await stageCatalogObject(ctx.directory, manifest.bundle.sha256, transfer, signal);
   signal.throwIfAborted();
@@ -396,7 +400,12 @@ function routeFactKey(routeKey: string, deployment: string, priceSha256?: string
   return canonicalJson([routeKey, deployment, priceSha256 ?? null]);
 }
 
+function checkCatalogScope(policy: CatalogTrustContext['policy'], bundle: CatalogBundleV1) {
+  wireCheck(!policy.setupOnly || bundle.prices.length === 0, 'Setup catalog cannot supply prices');
+}
+
 function decodeRetainedFacts(
+  policy: CatalogTrustContext['policy'],
   transfer: Buffer,
   manifest: VerifiedCatalogManifest,
   signal: AbortSignal,
@@ -421,6 +430,7 @@ function decodeRetainedFacts(
       raw.identity.sequence === manifest.identity.sequence,
     'Retained catalog generation no longer verifies',
   );
+  checkCatalogScope(policy, bundle.data);
   const routes = new Set<string>();
   for (const definition of bundle.data.providers) {
     for (const model of definition.models ?? []) {
@@ -451,11 +461,18 @@ function decodeRetainedFacts(
     const digest = createHash('sha256').update(evidence.appliesTo, 'utf8').digest('hex');
     if (evidence.id === 'tool-round-trip-' + digest) toolQualifications.add(evidence.appliesTo);
   }
-  return { routes, candidates, toolQualifications, providerDefinitions: bundle.data.providers };
+  return {
+    routes,
+    candidates,
+    toolQualifications,
+    providerDefinitions: policy.setupOnly
+      ? bundle.data.providers.map(matchBundledSetup)
+      : bundle.data.providers,
+  };
 }
 
 function availableObject(
-  ctx: Pick<CatalogInstallContext, 'directory' | 'signal'>,
+  ctx: Pick<CatalogInstallContext, 'directory' | 'signal' | 'policy'>,
   object: PreparedObject | undefined,
   preparedOnly: boolean,
 ) {
@@ -474,7 +491,7 @@ function availableObject(
       );
       object.proof = {
         stamp: verified.stamp,
-        ...decodeRetainedFacts(verified.bytes, manifest, ctx.signal),
+        ...decodeRetainedFacts(ctx.policy, verified.bytes, manifest, ctx.signal),
       };
     }
     const { routes, candidates, providerDefinitions, toolQualifications } = object.proof;
@@ -507,6 +524,7 @@ function readPreparedAuthority(ctx: CatalogTrustContext, preparedOnly: boolean) 
     ctx.policy.channel,
     ctx.policy.clientVersion,
     ctx.policy.publicRoots,
+    ctx.policy.setupOnly === true,
   ]);
   let prepared = preparedByDirectory.get(key);
   if (prepared?.anchor !== executionAnchor(current)) {
@@ -540,6 +558,15 @@ export function readCatalogExecutionAuthority(
   const trust = readPreparedAuthority(ctx, preparedOnly);
   if (trust === undefined) return undefined;
   const { current, prepared } = trust;
+  // A failed first download may already have advanced the key or manifest
+  // watermark. Keep the local setup until installation, never past withdrawals.
+  if (
+    ctx.policy.setupOnly &&
+    current.activeSha256 === null &&
+    current.pinnedSha256 === null &&
+    prepared.revocations.length === 0
+  )
+    return undefined;
   const clockValid = !inconsistentClock(current, ctx.now(), ctx.uptimeMs?.());
   const active = clockValid ? availableObject(ctx, prepared.active, preparedOnly) : undefined;
   const selected =
@@ -582,6 +609,7 @@ async function readCurrentObject(
   const raw = await verifyCatalogObject(transfer, manifest.bundle, manifest.identity, ctx.signal);
   const bundle = CatalogBundleV1Schema.safeParse(raw);
   wireCheck(bundle.success, 'Stored catalog data failed record validation');
+  checkCatalogScope(ctx.policy, bundle.data);
   return {
     manifest,
     bundle: bundle.data,

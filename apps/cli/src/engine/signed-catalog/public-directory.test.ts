@@ -44,7 +44,7 @@ it('uses the published directory without provisioning a signed channel', async (
     accept: 'application/json',
     'accept-encoding': 'identity',
   });
-  expect(catalogChannelProfile('stable')).toBeUndefined();
+  expect(catalogChannelProfile('stable')?.setupOnly).toBe(true);
 });
 
 it('reads only the display directory on the configured HTTPS base', async () => {

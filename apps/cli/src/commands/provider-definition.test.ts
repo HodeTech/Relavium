@@ -447,13 +447,12 @@ describe('qualified model inspection', () => {
     }
   });
 
-  it('keeps the exact built-in listing without opening a local history database', async () => {
+  it('keeps the exact built-in listing in a fresh home without opening history', async () => {
     const reader = vi.spyOn(database, 'openReadOnlyClient').mockImplementation(() => {
       throw new Error('The bundled lookup unexpectedly opened history.');
     });
     try {
       mkdirSync(join(cwd, '.relavium'));
-      writeFileSync(join(cwd, '.relavium', 'history.db'), 'unreadable fixture');
       expect(JSON.parse((await explain('openai/gpt-5.5')).out)).toMatchObject({
         route: 'responses',
         source: 'builtin-catalog',

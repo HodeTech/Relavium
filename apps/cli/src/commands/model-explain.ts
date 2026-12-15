@@ -9,13 +9,8 @@ import { compareCodeUnits } from '@relavium/shared';
 import { BuiltInProviderIdSchema, CATALOG_SNAPSHOT } from '@relavium/llm';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import { browserListings } from '../engine/signed-catalog/browser-listings.js';
-import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
-import {
-  nativeApiFacts,
-  readInstalledModelRoster,
-  readPublishedModelRoster,
-} from '../engine/published-model-roster.js';
+import { nativeApiFacts, readInstalledModelRoster } from '../engine/published-model-roster.js';
 import {
   parseQualifiedModelReference,
   ProviderRouteIdSchema,
@@ -228,7 +223,6 @@ export async function modelExplainCommand(
   const route = checkedRoute?.data;
   const directory = globalConfigDir(resolveHomeDir({}));
   const builtin = BuiltInProviderIdSchema.safeParse(reference.provider).success;
-  const packaged = catalogChannelProfile('stable') === undefined;
   const inspected = builtin
     ? { kind: 'draft_not_found' as const }
     : await inspectProviderDraft(
@@ -239,12 +233,17 @@ export async function modelExplainCommand(
       );
   if (inspected.kind === 'stopped' || ctx.invocation?.registry.termination !== undefined)
     return EXIT_CODES.success;
-  // A history read failure cannot turn a published built-in into a legacy
-  // default. Bundled native inspection has no dependency on local storage.
-  const roster =
-    builtin && packaged
-      ? readPublishedModelRoster(undefined, directory, Date.now())
-      : readInstalledModelRoster(directory, Date.now());
+  if (inspected.kind !== 'found' && inspected.kind !== 'draft_not_found')
+    return refuse(
+      ctx,
+      inspected.kind,
+      'The local provider registry could not be read. Inspect its storage and retry.',
+      {},
+      EXIT_CODES.workflowFailed,
+    );
+
+  // Even built-in routes can have a signed withdrawal.
+  const roster = readInstalledModelRoster(directory, Date.now());
   const publication = roster.definitions.find(({ id }) => id === reference.provider);
   const variants =
     publication === undefined
@@ -253,7 +252,7 @@ export async function modelExplainCommand(
   // Only supplement an entirely absent model. A named route, private
   // declaration or signed channel (even on read failure) owns its namespace.
   if (
-    packaged &&
+    roster.packaged === true &&
     (inspected.kind === 'draft_not_found' ||
       (inspected.kind === 'found' && inspected.draft.origin === 'catalog')) &&
     variants === undefined
@@ -311,21 +310,12 @@ export async function modelExplainCommand(
     });
   }
 
-  if (inspected.kind === 'draft_not_found')
+  if (inspected.kind !== 'found')
     return refuse(
       ctx,
       inspected.kind,
       'Import this provider before inspecting its declared models.',
     );
-  if (inspected.kind !== 'found')
-    return refuse(
-      ctx,
-      inspected.kind,
-      'The local provider registry could not be read. Inspect its storage and retry.',
-      {},
-      EXIT_CODES.workflowFailed,
-    );
-
   const { draft } = inspected;
   if (containsProviderCredentialText(draft.definition))
     return refuse(

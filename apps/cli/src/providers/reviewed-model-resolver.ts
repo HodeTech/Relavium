@@ -722,7 +722,8 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
   return Object.assign(resolve, {
     inspectRoute,
     inspectInventory: (db: Db) =>
-      options.bindingPolicy === undefined && catalogChannelProfile('stable') === undefined
+      options.bindingPolicy === undefined &&
+      createSignedCatalogTrustReader(db).head('stable') === undefined
         ? reviewedInventory(db, directory, options.env)
         : undefined,
     inspectDiscovery,

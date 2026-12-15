@@ -55,8 +55,7 @@ const readers: ReadonlySet<CatalogOperation> = new Set(['status', 'verify', 'dif
 const repair = {
   unconfigured:
     'This build has no signed catalog trust profile. The shipped model list is available offline.',
-  empty:
-    'There is no installed signed catalog. Install a verified update or import an offline package.',
+  empty: 'Using bundled models. Run catalog update or import a signed catalog. Updates are manual.',
   invalid_generation: 'Use the full manifest digest shown by catalog status.',
   invalid_file: 'Choose an existing readable input file or a new export path.',
   revoked:
@@ -348,12 +347,22 @@ async function useCatalog(
       clockRewound: view.clockRewound,
       installedAt: view.installedAt,
       admittedAt: view.admittedAt,
+      ...(profile.setupOnly
+        ? {
+            scope: 'setup',
+            refresh: 'manual',
+            deployments: view.bundle.providers.reduce((sum, p) => sum + (p.models?.length ?? 0), 0),
+          }
+        : {}),
       providers: view.bundle.providers.length,
       prices: view.bundle.prices.length,
       withdrawals: view.revocations.length,
     },
     [
       'Generation ' + String(generation.epoch) + '/' + String(generation.sequence),
+      ...(profile.setupOnly
+        ? ['Signed model and connection data · manual updates · local pricing']
+        : []),
       'Digest ' + generation.manifestSha256,
       'Manifest accepted ' +
         String(ageDays) +

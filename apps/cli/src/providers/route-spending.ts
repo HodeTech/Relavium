@@ -799,7 +799,7 @@ function blocksCatalogDependentRoute(
       route,
       model,
       now,
-      authority === undefined,
+      published === bundled,
     )
   );
 }

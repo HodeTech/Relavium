@@ -18,6 +18,7 @@ import {
   readInstalledCatalog,
 } from './catalog-install.js';
 import { catalogChannelProfile, type CatalogChannelProfile } from './catalog-profile.js';
+import { matchBundledSetup } from './setup-proposals.js';
 import { CatalogWireError } from './wire-json.js';
 
 export interface CatalogConnectionOffers {
@@ -62,13 +63,20 @@ export async function readCatalogConnectionOffers(
     trustRead = true;
     const view = await readInstalledCatalog(context);
     signal.throwIfAborted();
-    if (view === undefined)
+    if (view === undefined) {
+      const head = context.store.head(profile.channel);
+      const packaged =
+        profile.setupOnly &&
+        head?.activeSha256 == null &&
+        head?.pinnedSha256 == null &&
+        retained.length === 0;
       return {
-        state: 'missing',
+        state: packaged ? 'unconfigured' : 'missing',
         directory: [],
         definitions: [],
         blockedProviderIds: [...blockedProviderIds],
       };
+    }
     if (!view.canExecute || view.clockRewound)
       return {
         state: 'unavailable',
@@ -107,11 +115,12 @@ export async function readCatalogConnectionOffers(
         continue;
       }
       if (!CustomProviderIdentitySchema.safeParse(id).success) continue;
-      definitions.push({
+      const proposal = {
         ...provider,
         ...(routes === undefined ? {} : { routes }),
         ...(models === undefined ? {} : { models }),
-      });
+      };
+      definitions.push(profile.setupOnly ? matchBundledSetup(proposal) : proposal);
     }
     return {
       state: 'available',

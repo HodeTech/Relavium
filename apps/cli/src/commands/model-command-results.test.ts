@@ -141,14 +141,14 @@ kind = "chat"
       result: { reason: 'route_not_approved' },
     });
   });
-  it('reports the shipped-only catalog truth and refuses an unconfigured update', async () => {
+  it('reports the offline baseline until a manual catalog install', async () => {
     expect(await run('catalog.status', [])).toMatchObject({
       code: 0,
-      result: { status: 'partial', reason: 'unconfigured' },
+      result: { status: 'partial', reason: 'empty', source: 'shipped_seed' },
     });
-    expect(await run('catalog.update', [])).toMatchObject({
+    expect(await run('catalog.verify', [])).toMatchObject({
       code: 2,
-      result: { status: 'refused', reason: 'unconfigured' },
+      result: { status: 'refused', reason: 'empty' },
     });
   });
 });

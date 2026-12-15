@@ -54,6 +54,7 @@ type PublishedTariff = {
 };
 
 export interface PublishedModelRoster {
+  readonly packaged?: true;
   readonly hasToolQualification?: (deployment: string) => boolean;
   readonly tariff?: (
     definition: ProviderDefinitionV1,
@@ -88,18 +89,22 @@ function publishedRoster(
         (definition) =>
           !revoked.has('provider:' + definition.id) && !containsProviderCredentialText(definition),
       )
-      .map((definition) => ({
-        ...definition,
-        ...(definition.models === undefined
-          ? {}
+      .map((definition) =>
+        revoked.size === 0
+          ? definition
           : {
-              models: definition.models.filter(
-                ({ route = 'default', id }) =>
-                  !revoked.has('route:' + definition.id + '/' + route) &&
-                  !revoked.has('model:' + catalogDeploymentId(definition.id, route, id)),
-              ),
-            }),
-      })),
+              ...definition,
+              ...(definition.models === undefined
+                ? {}
+                : {
+                    models: definition.models.filter(
+                      ({ route = 'default', id }) =>
+                        !revoked.has('route:' + definition.id + '/' + route) &&
+                        !revoked.has('model:' + catalogDeploymentId(definition.id, route, id)),
+                    ),
+                  }),
+            },
+      ),
   };
 }
 
@@ -112,6 +117,7 @@ export function readPublishedModelRoster(
   const profile = catalogChannelProfile('stable');
   if (db === undefined)
     return {
+      ...(profile === undefined || profile.setupOnly ? { packaged: true as const } : {}),
       definitions: packaged,
       catalogProviderIds: new Set(packaged.map(({ id }) => id)),
       hasToolQualification: bundledToolQualification,
@@ -124,6 +130,7 @@ export function readPublishedModelRoster(
   }
   if (profile === undefined || directory === undefined)
     return {
+      packaged: true,
       definitions: packaged,
       hasToolQualification: bundledToolQualification,
       catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
@@ -137,6 +144,13 @@ export function readPublishedModelRoster(
       uptimeMs: catalogUptimeMs,
       signal: new AbortController().signal,
     });
+    if (trust === undefined && profile.setupOnly)
+      return {
+        packaged: true,
+        definitions: packaged,
+        hasToolQualification: bundledToolQualification,
+        catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
+      };
     const roster = publishedRoster(
       packaged,
       trust === undefined ? packaged : (trust.selected?.providerDefinitions ?? []),

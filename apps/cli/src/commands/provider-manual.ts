@@ -49,7 +49,9 @@ function addCustomProvider(input: CommandInput, ctx: DispatchContext): Promise<E
   )
     return withCommandLifetime(ctx, async (owned) => {
       const directory = globalConfigDir(resolveHomeDir({}));
-      if (catalogChannelProfile('stable') === undefined) {
+      const path = join(directory, 'history.db');
+      const profile = catalogChannelProfile('stable');
+      if (profile === undefined || (profile.setupOnly && !existsSync(path))) {
         const definition = bundledProviderSetup(provider.data);
         if (definition !== undefined && (definition.models?.length ?? 0) > 0)
           return saveProviderProposal(
@@ -61,7 +63,6 @@ function addCustomProvider(input: CommandInput, ctx: DispatchContext): Promise<E
             },
           );
       }
-      const path = join(directory, 'history.db');
       if (!existsSync(path))
         throw new CliError(
           'invalid_invocation',
@@ -72,7 +73,10 @@ function addCustomProvider(input: CommandInput, ctx: DispatchContext): Promise<E
       try {
         const signal = owned.commandLifetime?.work.signal ?? new AbortController().signal;
         const offers = await readCatalogConnectionOffers(reader.db, directory, signal);
-        selected = offers.definitions.find(({ id }) => id === provider.data);
+        selected =
+          offers.state === 'unconfigured'
+            ? bundledProviderSetup(provider.data)
+            : offers.definitions.find(({ id }) => id === provider.data);
       } finally {
         reader.sqlite.close();
       }

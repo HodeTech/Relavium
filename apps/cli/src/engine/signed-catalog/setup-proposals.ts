@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   ProviderIdentitySchema,
   ProviderDefinitionV1Schema,
@@ -102,6 +103,13 @@ let prepared:
 /** Release-reviewed setup data. The signed catalog alone can supply catalog rate authority. */
 export function bundledProviderSetup(id: string): ProviderDefinitionV1 | undefined {
   return setupProposals().byId.get(id);
+}
+
+// Only normalize a fully verified definition. Mixed or edited providers must
+// not acquire chat capabilities from a matching model ID alone.
+export function matchBundledSetup(definition: ProviderDefinitionV1): ProviderDefinitionV1 {
+  const local = bundledProviderSetup(definition.id);
+  return local !== undefined && isDeepStrictEqual(local, definition) ? local : definition;
 }
 
 function setupProposals() {

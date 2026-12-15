@@ -37,7 +37,7 @@ export function catalogProfilesMatch(
   );
 }
 
-// Object identity deliberately excludes signed updates, directory listings and private drafts.
+// The installer only reuses this identity for an exact verified setup match.
 export function packagedChat(published: ProviderDefinitionV1 | undefined): boolean {
   return published !== undefined && published === bundledProviderSetup(published.id);
 }

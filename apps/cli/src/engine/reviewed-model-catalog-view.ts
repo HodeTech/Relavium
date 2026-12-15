@@ -1,5 +1,10 @@
 import { independentRecipient } from '../providers/catalog-route-scope.js';
-import { createProviderObservationStore, type Db, type ProviderObservationKey } from '@relavium/db';
+import {
+  createSignedCatalogTrustReader,
+  createProviderObservationStore,
+  type Db,
+  type ProviderObservationKey,
+} from '@relavium/db';
 import {
   evaluateModelOperation,
   registrationScope,
@@ -14,7 +19,6 @@ import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
 import { bundledFeatures } from './signed-catalog/setup-proposals.js';
 import { chatControls } from '../providers/catalog-chat-controls.js';
-import { catalogChannelProfile } from './signed-catalog/catalog-profile.js';
 import { deploymentIndex } from './deployment-index.js';
 import { catalogModelTools } from '../providers/catalog-model-tools.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
@@ -101,7 +105,8 @@ function projectReviewed(
   ]);
   // Signed generations may have time-dependent proof or price boundaries.
   // Always reevaluate them. The packaged release has immutable records.
-  const reusable = cache !== undefined && catalogChannelProfile('stable') === undefined;
+  const reusable =
+    cache !== undefined && createSignedCatalogTrustReader(db).head('stable') === undefined;
   const prior =
     reusable && cache.snapshot?.revision === revision && cache.snapshot.readAt <= now
       ? cache.snapshot

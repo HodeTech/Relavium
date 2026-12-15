@@ -35,6 +35,8 @@ import type { NativePromptFlow } from '../../render/tui/native-prompt-channel.js
 import * as osKeychain from '../../secrets/os-keychain.js';
 import { captureIo } from '../../test-support.js';
 import { executeLazyCommand } from '../../commands/lazy-dispatch.js';
+import { readPublishedModelRoster } from '../published-model-roster.js';
+import { catalogModelTools } from '../../providers/catalog-model-tools.js';
 import { nativeCatalogProvider } from '../native-catalog.js';
 import { createProviderResolver } from '../providers.js';
 import * as routeDiscovery from '../../providers/route-discovery.js';
@@ -65,7 +67,11 @@ import { stagingPublisher } from './fixtures/staging-publisher.js';
 import { openCatalogExchange, readExchangeTransfer } from './catalog-verifier.js';
 import { readCatalogConnectionOffers } from './connection-offers.js';
 import { projectCatalogDirectory } from './public-directory.js';
-import { bundledProviderDefinitions } from './setup-proposals.js';
+import {
+  bundledProviderDefinitions,
+  bundledProviderSetup,
+  matchBundledSetup,
+} from './setup-proposals.js';
 import { browserDirectory, browserListings } from './browser-listings.js';
 
 const now = Date.parse('2026-12-07T12:00:00Z');
@@ -179,6 +185,72 @@ function readPublisherFixtureRoots(assets: URL): readonly string[] {
 }
 
 describe('verified catalog install', () => {
+  it('accepts the first stable release and preserves the exact reviewed chat and tool profiles', async () => {
+    await withCatalog(async (ctx, _publisher, client) => {
+      const stable = catalogProfile.catalogChannelProfile('stable');
+      if (!stable) throw new Error('Missing stable roots');
+      const at = Date.parse('2026-12-16T00:00:00Z');
+      const local = {
+        ...ctx,
+        uptimeMs: catalogUptimeMs,
+        policy: { ...stable, clientVersion: '0.1.1' },
+        now: () => at,
+      };
+      const data = readFileSync(new URL('./fixtures/stable-1-1.exchange', import.meta.url));
+      expect(await installOfflineCatalog(local, data)).toMatchObject({
+        channel: 'stable',
+        epoch: 1,
+        sequence: 1,
+        manifestSha256: '91c47dabc06301056e1e334ac5928060febeff40af8f390f1e14b402ff6b8f3b',
+      });
+      expect((await readInstalledCatalog(local))?.bundle.prices).toEqual([]);
+      const profile = vi
+        .spyOn(catalogProfile, 'catalogChannelProfile')
+        .mockReturnValue(local.policy);
+      try {
+        const roster = readPublishedModelRoster(client.db, dirname(ctx.directory), at);
+        expect(roster.definitions).toHaveLength(20);
+        expect(roster.definitions.flatMap((p) => p.models ?? [])).toHaveLength(136);
+        for (const definition of roster.definitions) {
+          expect(definition).toBe(bundledProviderSetup(definition.id));
+          const changed = { ...definition, name: definition.name + ' update' };
+          expect(matchBundledSetup(changed)).toBe(changed);
+        }
+        for (const [id, name] of [
+          ['subq', 'subq-savant-1.4'],
+          ['evren', 'deepseek-v4.1-flash'],
+        ] as const) {
+          const definition = roster.definitions.find((p) => p.id === id);
+          if (!definition) throw new Error('Missing chat definition');
+          const model = definition.models?.find((m) => m.id === name);
+          expect(
+            catalogModelTools(definition, definition, model, model, 'default', at, false, true),
+          ).toBe(true);
+        }
+      } finally {
+        profile.mockRestore();
+      }
+    });
+  });
+
+  it('rejects a valid signed price on the setup channel and retains local setup after a failed first install', async () => {
+    await withCatalog(async (ctx, publisher, client) => {
+      const local = { ...ctx, policy: { ...ctx.policy, setupOnly: true as const } };
+      await expect(installOfflineCatalog(local, publisher.generation(1).offline)).rejects.toThrow(
+        'Setup catalog cannot supply prices',
+      );
+      expect(ctx.store.snapshot('staging').active).toBeUndefined();
+      expect(readCatalogExecutionAuthority(local)).toBeUndefined();
+      const offers = await readCatalogConnectionOffers(
+        client.db,
+        dirname(ctx.directory),
+        ctx.signal,
+        { ...local.policy, base: 'https://catalog.example.test' },
+      );
+      expect(offers.state).toBe('unconfigured');
+    });
+  });
+
   it('records the verified admission instant even when trust expires before activation', async () => {
     await withCatalog(async (ctx, publisher) => {
       const expiry = Date.parse('2026-12-20T00:00:00Z');
