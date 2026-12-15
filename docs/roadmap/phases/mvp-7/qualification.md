@@ -45,7 +45,7 @@ for earlier project decisions.
    **Search the web** separately and verify persistence on restart.
    Restore each explicitly if desired. The global HTTP list is separate.
 5. For optional account testing, follow the [personal Exa setup](../../../reference/cli/chat-session.md#use-a-personal-exa-key)
-   and review the cost before a test or project selection. For registered tools,
+   and review the cost before a test or project selection. For network MCP,
    use `/mcp`, verify the endpoint and tool list, then select exact
    tools for Auto. Test public HTTPS Bearer with an authorized service.
    Do not put a key in a prompt, command or report. Check withdrawal,

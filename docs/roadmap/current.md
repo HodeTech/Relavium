@@ -676,7 +676,8 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md)
    amends [ADR-0216](../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md).
    In Auto, routine public research runs without a prompt. Higher-risk requests
-   can require a one-time review. Registered MCP tools need their own Auto grant.
+   can require a one-time review. For the built-in agent, registered network MCP
+   tools need their own Auto grant.
    The phase includes [MVP-A21 network MCP attachment and use](phases/mvp-7/network-mcp.md)
    for the built-in chat agent. See [profile status](phases/mvp-7/results.md#activation-and-handover)
    before approving production use.
