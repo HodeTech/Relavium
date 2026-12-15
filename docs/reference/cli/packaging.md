@@ -425,6 +425,12 @@ refuses every artifact (the [Interim release guard ruling](../../roadmap/phases/
 > environment on the first run that names it, and only the guard, the `v*` tag ruleset and branch protection stand
 > before a publish.
 
+[ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables the Web and network MCP profiles for development validation.
+The [publication guard](../../../tools/cli-package/README.md) independently
+refuses `NETWORK_PROFILES_UNQUALIFIED` if the custody check returns successfully.
+Changing D59 alone cannot qualify those profiles for release.
+
 ### Private manifest and symbolication implementation boundary — Step 9a.2a
 
 Step 9a.2a (a [recorded split](../../roadmap/phases/phase-2.5.5-hardening-and-remediation.md#wave-3-step-9a2-preflight-decisions--2026-10-24)

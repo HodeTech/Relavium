@@ -100,6 +100,29 @@ The prior hosted checks describe the reviewed commit only.
   corrections use separate commits. The planning edits for MVP-12 do not
   implement or activate future controls.
 
+## Independent review of the corrections
+
+Three reviewers independently checked the changes through `c278f4b75`.
+The security review was separate from the CLI experience and release reviews.
+Regression tests now cover these cases.
+
+- Paid search stops before credential lookup when Node can trace native
+  HTTP or stream bytes. A confirmed initial connection failure clears the
+  send indication for that call. Later errors preserve earlier effects and
+  the warning against repeating them.
+- Without an approved alternative SSE path a Bearer POST must match the
+  exact stream URL. Even a changed query fails this check. A malformed
+  private decision marker exceeding the read limit can be withdrawn
+  without loading its contents. Ownership checks still apply.
+- Public search labels returned server text. The error page tests distinguish
+  status messages from numeric guide titles. Invalid domain diagnostics
+  identify the standard file and entry without copying the value.
+- The scoring tool rejects supported claims on abstentions and trials with
+  no calls. A rollback or repeated publication verifies the original
+  digest, including on older bundles. The receiver rejects a bundle that
+  it cannot reproduce before retaining it. Local 404 references must work
+  at nested URLs.
+
 ## Reproducing the checks
 
 On macOS arm64 with Node 22.23.1 and pnpm 9.12.3, build the workspace
@@ -112,7 +135,7 @@ These numbers do not cover the entire CLI or replace the package gate.
 
 The [site checks](../../../../site/README.md#release-checks) exercised
 six locales and 18 workflow examples in Chromium, a downloaded workflow,
-approval, rejection and missing-page recovery. Eleven receiver tests and
+approval, rejection and missing-page recovery. Thirteen receiver tests and
 four archive and icon tests passed. Caddy 2.11.9 adapted both configurations.
 A loopback-only instance served all 25 packaged files to the receiver's
 byte comparison, including the custom 404 response. The live host's PAM,
