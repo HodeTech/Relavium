@@ -896,7 +896,7 @@ it.skipIf(process.platform === 'win32')(
           deployment.model === 'qwen3-vl-30b'
             ? []
             : deployment.model === 'gemma-4-31b'
-              ? ['off']
+              ? ['off', 'medium']
               : ['off', 'low', 'medium', 'high', 'max'];
         expect(entry?.effortTiers).toEqual(tiers);
         expect(providers.inspectModelEffort?.(deployment)).toEqual(tiers);
@@ -1197,10 +1197,16 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
             'alibaba',
             'amazon-bedrock',
             'deepinfra',
+            'fireworks-ai',
             'meta',
             'moonshotai',
             'nvidia',
+            'subq',
+            'tencent-tokenhub',
+            'togetherai',
+            'xai',
             'xiaomi',
+            'zai',
           ]);
           expect(
             listed

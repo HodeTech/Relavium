@@ -254,7 +254,6 @@ function withPublishedToolQualification(
                 capabilities: {
                   ...(interactive ? tryStreaming(entry) : entry).capabilities,
                   tools,
-                  ...(entry.capabilities?.tools === true ? {} : { parallel_tools: false }),
                 },
               }
             : entry,
@@ -374,7 +373,13 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       const entry = published?.models?.find(
         (item) => item.id === model && (item.route ?? 'default') === route,
       );
-      if (entry !== undefined && entry.capabilities?.streaming !== true && !interactive)
+      if (
+        entry !== undefined &&
+        (entry.capabilities?.streaming !== true ||
+          entry.limits?.context_tokens === undefined ||
+          entry.limits.max_output_tokens === undefined) &&
+        !interactive
+      )
         return undefined;
       const tools =
         modelTools(approved, model, published, Date.now(), roundTrip, interactive) === true;
@@ -392,7 +397,10 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           : undefined;
       const adapter = createGovernedRouteAdapter(connection, model, {
         ...(facts ? { facts } : {}),
-        ...(interactive && entry?.capabilities?.streaming !== true
+        ...(interactive &&
+        (entry?.capabilities?.streaming !== true ||
+          entry.limits?.context_tokens === undefined ||
+          entry.limits.max_output_tokens === undefined)
           ? { chatOnly: 'all' as const }
           : interactive && tools && !roundTrip
             ? { chatOnly: 'tools' as const }

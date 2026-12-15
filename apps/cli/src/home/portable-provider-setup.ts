@@ -242,8 +242,9 @@ function hasPortableChatProfile(
     model.kind !== 'chat' ||
     (model.capabilities?.streaming !== true &&
       (!interactive || model.capabilities?.streaming === false)) ||
-    model.limits?.context_tokens === undefined ||
-    model.limits.max_output_tokens === undefined ||
+    (!interactive &&
+      (model.limits?.context_tokens === undefined ||
+        model.limits.max_output_tokens === undefined)) ||
     isProviderModelRetired(model, now)
   )
     return false;

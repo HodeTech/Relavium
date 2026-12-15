@@ -2,6 +2,7 @@ import {
   bundledFeatures,
   bundledProviderSetup,
   describeFeatures,
+  describePrices,
   type CatalogFeatures,
 } from '../engine/signed-catalog/setup-proposals.js';
 import { compareCodeUnits } from '@relavium/shared';
@@ -181,7 +182,11 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
         '\n',
     );
   if (explanation.providerFeatures)
-    for (const line of describeFeatures(explanation.providerFeatures)) ctx.io.writeOut(line + '\n');
+    for (const line of [
+      ...describeFeatures(explanation.providerFeatures),
+      ...describePrices(explanation.providerFeatures),
+    ])
+      ctx.io.writeOut(line + '\n');
   showLimits(ctx, explanation);
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
   if (replacement !== undefined)

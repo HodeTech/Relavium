@@ -20,7 +20,7 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
   const hash = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(
     hash(JSON.stringify(setup, null, 2) + '\n'),
-    '9aa930116a4da35c1dc07be34cbb59bda633e36f45a3865b7edcf6f1ea29f798',
+    '93f888e7639e0b2f4c5054a66ba87d08f23d716f03f5d8ca7e247e99e3dcb492',
   );
   assert.throws(() => proposalData(module + 'extra'));
   assert.throws(() => proposalModule(JSON.parse('{"__proto__": {}}')));
@@ -31,7 +31,7 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
     models.map(({ id, route = 'default' }) => ({ provider, route, id })),
   );
   assert.equal(providers.length, 20);
-  assert.equal(models.length, 111);
+  assert.equal(models.length, 136);
   const evidence = toolQualifications.map(({ provider, route, model }) => {
     const appliesTo = [provider, route, model].join('/');
     return { id: 'tool-round-trip-' + hash(appliesTo), method: 'contract', provider, appliesTo };
@@ -56,6 +56,9 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
         effortAliases,
         toggle,
         cache,
+        contextLabel,
+        pricingIncomplete,
+        prices,
         ...capabilities
       }) => ({
         provider,
@@ -65,6 +68,9 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
         toolCalling: { status: tools },
         reasoning: { status: reasoning, effortValues, effortForwarded, effortAliases, toggle },
         cache: { mode: cache },
+        limits: { context_label: contextLabel },
+        pricingIncomplete,
+        prices,
       }),
     );
     assert.deepEqual(
@@ -95,6 +101,14 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
       result = run(proof.sourceCommit, baseline, proof.provider, proof.route, proof.model);
     }
     assert.equal(result, module);
+    writeFileSync(baseline, result);
+    const proof = toolQualifications[0];
+    const next = 'a'.repeat(40);
+    const overlay = proposalData(run(next, baseline, proof.provider, proof.route, proof.model));
+    assert.deepEqual(overlay, {
+      ...setup,
+      toolQualifications: [...toolQualifications.slice(1), { ...proof, sourceCommit: next }],
+    });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

@@ -65,8 +65,8 @@ export function permitsCatalogDeployment(
     entry?.kind === 'chat' &&
     (entry.capabilities?.streaming === true ||
       (interactive && packagedChat(published) && entry.capabilities?.streaming === undefined)) &&
-    entry.limits?.context_tokens !== undefined &&
-    entry.limits.max_output_tokens !== undefined &&
+    ((entry.limits?.context_tokens !== undefined && entry.limits.max_output_tokens !== undefined) ||
+      (interactive && packagedChat(published))) &&
     !isProviderModelRetired(entry, now);
   if (!qualified(current) || !qualified(local) || catalogRequiresModelReview(current, local))
     return false;

@@ -70,7 +70,7 @@ it('keeps all four starters and records the actual native transport for each pac
       expect(resolver.resolveProvider(provider, modelId)?.id).toBe(provider);
     }
     const openai = entries.filter((item) => item.provider === 'openai');
-    expect(openai).toHaveLength(12);
+    expect(openai).toHaveLength(13);
     for (const entry of openai) {
       const model = entry.modelId;
       expect(entry).toMatchObject({ catalogRouteId: 'responses', nativeApi: 'Chat Completions' });
@@ -195,7 +195,7 @@ describe('catalog-backed execution qualification', () => {
   it('retains published lifecycle facts without admitting the Bedrock deployments', () => {
     const definitions = bundledProviderDefinitions();
     const bedrock = definitions.find(({ id }) => id === 'amazon-bedrock');
-    expect(bedrock?.models).toHaveLength(26);
+    expect(bedrock?.models).toHaveLength(28);
     const deprecated = (bedrock?.models ?? [])
       .filter(({ status }) => status === 'deprecated')
       .map(({ id, route }) => [route ?? 'default', id]);
@@ -203,7 +203,7 @@ describe('catalog-backed execution qualification', () => {
       ['default', 'mistral.devstral-2-123b'],
       ['default', 'qwen.qwen3-coder-480b-a35b-v1:0'],
     ]);
-    expect(bedrock?.models?.filter(({ status }) => status === 'active')).toHaveLength(24);
+    expect(bedrock?.models?.filter(({ status }) => status === 'active')).toHaveLength(26);
     expect(bedrock?.models?.every(({ capabilities }) => capabilities?.streaming !== true)).toBe(
       true,
     );
@@ -297,13 +297,13 @@ it('preserves the packaged native inventory on official and custom connections',
   };
   const digest = (endpointBaseIdentity: typeof resolver.endpointBaseIdentity) => {
     const entries = projectPublishedBuiltInModels({ ...snapshot, endpointBaseIdentity });
-    expect(entries).toHaveLength(29);
+    expect(entries).toHaveLength(30);
     return createHash('sha256').update(canonicalJson(entries)).digest('hex');
   };
   expect(digest(resolver.endpointBaseIdentity)).toBe(
-    'd51f9e0bdf633086bcea39711e3a381375427768b5ac5ac4d5052e660af39eb6',
+    '010f4e03970768f94bb3473e424419b5cf3906f6e8e4804912fe8748a62da154',
   );
   expect(digest(() => undefined)).toBe(
-    '01dfe11038264aef6d6946322d4a4a3701ddf9d12a1bdf0316662f64360f6314',
+    '9d2e90a587ee9912657fd40bdc0f8eb2184d5376941ba401e054fe9e9d5638c2',
   );
 });

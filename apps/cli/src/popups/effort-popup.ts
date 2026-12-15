@@ -52,7 +52,7 @@ export function effortContent(
   if (tiers.length === 0) return { kind: 'empty', ...EFFORT_NONE };
   const marked = currentRowOf(model, tiers, current);
   const rows = tiers.map((tier): PopupListRow => {
-    const { label, hint } = effortRowLabel(model, tier);
+    const { label, hint } = effortRowLabel(model, tier, tiers);
     return {
       id: tier,
       label,

@@ -21,16 +21,27 @@ export function chatControls(
     profile.compat.usage_layout === 'evren';
   const automatic = facts.cache === 'automatic' || facts.cache === 'automatic_and_explicit';
   const caps = model.capabilities;
+  const chat = profile.protocol === 'openai-chat';
+  const compatible = ['subq', 'deepinfra', 'fireworks-ai', 'togetherai'].includes(facts.provider);
+  const efforts =
+    chat &&
+    compatible &&
+    facts.effortValues?.length &&
+    caps?.reasoning !== false &&
+    facts.reasoning !== 'unsupported'
+      ? facts.effortValues
+      : undefined;
+  const json = chat && (evren || compatible) && facts.structuredOutput === true;
   const enhanced: Model = {
     ...model,
+    ...(efforts && !model.reasoning ? { reasoning: { effortValues: efforts } } : {}),
     capabilities: {
       ...caps,
       ...(automatic && caps?.prompt_cache === undefined ? { prompt_cache: true } : {}),
       ...(facts.vision !== undefined && caps?.vision === undefined ? { vision: facts.vision } : {}),
       ...(evren && caps?.reasoning === undefined ? { reasoning: facts.toggle === true } : {}),
-      ...(evren && facts.structuredOutput === true && caps?.structured_output === undefined
-        ? { structured_output: true }
-        : {}),
+      ...(efforts && caps?.reasoning === undefined ? { reasoning: true } : {}),
+      ...(json && caps?.structured_output === undefined ? { structured_output: true } : {}),
     },
   };
   const effective: EffectiveProviderProfile = {
@@ -40,11 +51,14 @@ export function chatControls(
       ...(automatic && profile.compat.prompt_cache === 'omit'
         ? { prompt_cache: 'provider_default' as const }
         : {}),
+      ...(efforts && profile.compat.reasoning_control === 'omit'
+        ? { reasoning_control: 'openai-effort' as const }
+        : {}),
+      ...(json ? { structured_output: 'json_schema' as const } : {}),
       ...(evren
         ? {
             reasoning_control: 'evren-thinking' as const,
             reasoning_field: 'reasoning_content' as const,
-            structured_output: 'json_schema' as const,
             tool_choice: 'auto_required_named' as const,
           }
         : {}),

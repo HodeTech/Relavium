@@ -582,6 +582,15 @@ const SCOPE_NEXT = 'once';
 function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string): string {
   const ctx = formatContextWindow(entry.contextWindowTokens);
   const facts = [
+    ...(entry.streamAttempt || entry.toolAttempt
+      ? [
+          entry.toolAttempt && entry.streamAttempt
+            ? 'Streaming and tools unconfirmed'
+            : entry.streamAttempt
+              ? 'Streaming unconfirmed'
+              : 'Tools unconfirmed',
+        ]
+      : []),
     ...(entry.toolRestriction === undefined
       ? []
       : [entry.toolRestriction === MODEL_WITHOUT_TOOLS ? 'No tool calls' : 'Tools need Responses']),
@@ -607,7 +616,15 @@ function tiersField(facts: ScopeFacts): PopupForm['tabs'] {
     verb: 'effort',
     options: tiers.map((tier) => ({
       id: tier,
-      label: facts.entry.routeId === undefined ? effortRowLabel(model, tier).label : tier,
+      label:
+        facts.entry.providerFeatures?.toggle &&
+        !facts.entry.providerFeatures.effortForwarded &&
+        tier === 'medium' &&
+        tiers.length === 2
+          ? 'on'
+          : facts.entry.routeId === undefined
+            ? effortRowLabel(model, tier).label
+            : tier,
     })),
     initial:
       facts.entry.routeId === undefined

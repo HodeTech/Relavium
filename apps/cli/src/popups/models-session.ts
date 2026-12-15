@@ -710,6 +710,9 @@ export function openModels(
               : []),
             effortOptionsDescription(entry.effortTiers, exact.reasoning),
             ...(entry.providerFeatures ? describeFeatures(entry.providerFeatures) : []),
+            ...(entry.providerFeatures && entry.maxOutputTokens === undefined
+              ? ['Provider maximum unknown · Chat applies a local output limit.']
+              : []),
           ]),
       ...(entry.promptCacheSupported === undefined
         ? []

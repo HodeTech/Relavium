@@ -294,14 +294,10 @@ function projectReviewed(
               activation: 'existing',
               protocol: profile?.protocol ?? publishedProfile?.protocol,
               qualified,
+              ...(facts ? { boundedChatOutput: true as const } : {}),
               effortTiers: approvedTiers,
               tools: toolEvidence,
-              vision:
-                facts !== undefined &&
-                profile?.protocol === 'openai-chat' &&
-                local?.model.capabilities?.vision === true &&
-                (pricing === undefined || pricing.kind === 'unpriced') &&
-                !requiresVerifiedPricing,
+              vision: false, // The interactive composer currently sends text.
             },
             target: {
               kind: 'reviewed',

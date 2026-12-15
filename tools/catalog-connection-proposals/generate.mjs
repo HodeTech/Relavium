@@ -85,7 +85,18 @@ const toolQualifications = providers.flatMap(({ id: provider, models }) =>
 );
 // Release-reviewed local projection. HTTP directory data never reaches this generator.
 const features = publication.models.map(
-  ({ provider, route, id, capabilities, toolCalling, reasoning, cache }) => {
+  ({
+    provider,
+    route,
+    id,
+    capabilities,
+    toolCalling,
+    reasoning,
+    cache,
+    prices,
+    pricingIncomplete,
+    limits,
+  }) => {
     if (!capabilities || !toolCalling || !reasoning || !cache)
       throw new Error('Missing model evidence.');
     const { streaming, vision, videoInput, audioInput, structuredOutput } = capabilities;
@@ -106,6 +117,9 @@ const features = publication.models.map(
       effortAliases,
       toggle,
       cache: cache.mode,
+      contextLabel: limits?.context_label,
+      pricingIncomplete,
+      prices,
     };
   },
 );
@@ -120,6 +134,7 @@ if (baselinePath !== undefined) {
   const baseline = proposalData(readFileSync(baselinePath, 'utf8'));
   if (
     baseline.publicationCommit !== publicationCommit ||
+    !Array.isArray(baseline.features) ||
     !validCommit(baseline.sourceCommit) ||
     !providerId ||
     !routeId ||
@@ -147,6 +162,7 @@ if (baselinePath !== undefined) {
   original.capabilities.tools = true;
   output = {
     sourceCommit: baseline.sourceCommit,
+    features: baseline.features,
     publicationCommit,
     toolQualifications: [
       ...(baseline.toolQualifications ?? []).filter(

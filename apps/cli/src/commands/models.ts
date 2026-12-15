@@ -291,6 +291,10 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
 function publishedFacts(model: ModelPickerEntry) {
   return {
     ...(model.features === undefined ? {} : { features: model.features }),
+    ...(model.providerFeatures ? { providerFeatures: model.providerFeatures } : {}),
+    ...(model.toolAttempt ? { toolAttempt: true, attemptScope: 'interactive-chat' } : {}),
+    ...(model.streamAttempt ? { streamAttempt: true, attemptScope: 'interactive-chat' } : {}),
+    ...(model.toolsQualified ? { toolsQualified: true } : {}),
     ...(model.effortTiers === undefined ? {} : { effortTiers: model.effortTiers }),
     ...(model.promptCacheSupported === undefined
       ? {}

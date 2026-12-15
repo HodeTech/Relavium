@@ -1,6 +1,6 @@
 /**
  * Read-only provider directory assembled from Relavium Catalog curation and its reviewed Pages projection.
- * Pages projection SHA-256: fb4bff81e74b643ec2b94a08d7d2d808bcbad41dcdd4a35bb635f1ad57f88032.
+ * Pages projection SHA-256: e39abd01c353561713ece3876db79d21f12dcb3f9a00cf1e656809c18d10af0f.
  * Directory metadata carries no route definition, capability or credential authority.
  */
 export const CATALOG_DIRECTORY_SEED = [
@@ -24,9 +24,9 @@ export const CATALOG_DIRECTORY_SEED = [
   },
   {
     id: 'deepinfra',
-    modelCount: 10,
+    modelCount: 13,
     name: 'DeepInfra',
-    publishedModels: 10,
+    publishedModels: 13,
   },
   {
     id: 'deepseek',
@@ -42,9 +42,9 @@ export const CATALOG_DIRECTORY_SEED = [
   },
   {
     id: 'fireworks-ai',
-    modelCount: 4,
+    modelCount: 5,
     name: 'Fireworks AI',
-    publishedModels: 3,
+    publishedModels: 4,
   },
   {
     id: 'gemini',
@@ -54,21 +54,21 @@ export const CATALOG_DIRECTORY_SEED = [
   },
   {
     id: 'meta',
-    modelCount: 3,
+    modelCount: 6,
     name: 'Meta Model API',
-    publishedModels: 3,
+    publishedModels: 6,
   },
   {
     id: 'minimax',
-    modelCount: 3,
+    modelCount: 5,
     name: 'MiniMax',
-    publishedModels: 3,
+    publishedModels: 5,
   },
   {
     id: 'moonshotai',
-    modelCount: 2,
+    modelCount: 3,
     name: 'Moonshot AI (Kimi API)',
-    publishedModels: 2,
+    publishedModels: 3,
   },
   {
     id: 'nvidia',
@@ -84,9 +84,9 @@ export const CATALOG_DIRECTORY_SEED = [
   },
   {
     id: 'openrouter',
-    modelCount: 37,
+    modelCount: 40,
     name: 'OpenRouter',
-    publishedModels: 1,
+    publishedModels: 4,
   },
   {
     id: 'subq',
@@ -96,21 +96,21 @@ export const CATALOG_DIRECTORY_SEED = [
   },
   {
     id: 'tencent-tokenhub',
-    modelCount: 2,
+    modelCount: 4,
     name: 'Tencent Cloud TokenHub (Singapore)',
-    publishedModels: 2,
+    publishedModels: 4,
   },
   {
     id: 'togetherai',
-    modelCount: 9,
+    modelCount: 14,
     name: 'Together AI',
-    publishedModels: 9,
+    publishedModels: 14,
   },
   {
     id: 'xai',
-    modelCount: 1,
+    modelCount: 6,
     name: 'xAI (Grok API)',
-    publishedModels: 1,
+    publishedModels: 6,
   },
   {
     id: 'xiaomi',

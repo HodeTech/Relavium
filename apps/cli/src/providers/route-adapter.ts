@@ -1,4 +1,5 @@
 import {
+  DEFAULT_OUTPUT_TOKENS_ESTIMATE,
   acceptedTiers,
   restrictModelByAccount,
   LlmProviderError,
@@ -48,7 +49,7 @@ function qualifiedEfforts(
     // The gateway forwards these requests, mapping aliases itself. It publishes no closed list.
     return facts.effortForwarded
       ? { off: 'disabled', low: 'low', medium: 'medium', high: 'high', max: 'max' }
-      : { off: 'disabled' };
+      : { off: 'disabled', medium: 'enabled' };
   }
   const reasoning = model.reasoning;
   if (reasoning === undefined || model.capabilities?.reasoning !== true) return {};
@@ -239,6 +240,7 @@ function buildRouteAdapter(
     fetchChecksBeforeDispatch: true,
     ...(route.authMode === 'none' ? { credentialMode: 'none' as const } : {}),
     support: qualifiedCapabilities(entry, profile, maxRequestBytes !== undefined && !facts, facts),
+    ...(entry.capabilities?.parallel_tools === false ? { singleToolCallOnly: true as const } : {}),
     structuredOutput: entry.capabilities?.structured_output === true,
     effortValues: qualifiedEfforts(entry, profile.compat, facts),
     ...(entry.limits?.context_tokens === undefined
@@ -250,7 +252,9 @@ function buildRouteAdapter(
           ),
         }),
     ...(entry.limits?.max_output_tokens === undefined
-      ? {}
+      ? facts && reportedInputLimit !== undefined
+        ? { defaultChatOutput: Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, reportedInputLimit) }
+        : {}
       : { outputLimit: entry.limits.max_output_tokens }),
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),

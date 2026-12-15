@@ -1,3 +1,4 @@
+import { DEFAULT_OUTPUT_TOKENS_ESTIMATE } from '@relavium/llm';
 import type { RoutePriceRecord } from '@relavium/shared/route-price';
 import type { RoutePricingFacts } from './route-pricing.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -74,7 +75,7 @@ import {
   type ProbeSpendRefusal,
 } from './route-adapter.js';
 import { approvedPriceScope, routePriceScope, routeRateUnitMatches } from './route-pricing.js';
-import { PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
+import { MAX_ROUTE_REQUEST_BYTES, PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
 
 const PROBE_BILLING_WINDOW_MS = 30_000;
 const ROUTE_QUOTE_ADMISSION_WINDOW_MS = 30_000;
@@ -200,7 +201,10 @@ export function createGovernedRouteAdapter(
   );
   if (declaredModel === undefined) return undefined;
   const limits = declaredModel.limits;
-  const contextLimit = limits?.context_tokens;
+  // Missing catalog numbers are never prices or model limits. Bound the
+  // foreground BYOK attempt by the installed transport and its actual account.
+  const contextLimit =
+    limits?.context_tokens ?? (runtime.facts ? MAX_ROUTE_REQUEST_BYTES : undefined);
   if (contextLimit === undefined) return undefined;
   // Portable profiles have no trusted tokenizer. Keep the serialized input within
   // the reviewed charged-context bound before DNS, credential custody or native I/O.
@@ -243,7 +247,11 @@ export function createGovernedRouteAdapter(
     runtime.facts,
   );
   if (raw === undefined) return undefined;
-  const declaredOutputLimit = limits?.max_output_tokens;
+  const declaredOutputLimit =
+    limits?.max_output_tokens ??
+    (runtime.facts
+      ? Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, account.context ?? contextLimit, contextLimit)
+      : undefined);
   const deadline = Math.min(
     connection.limits?.request_timeout_ms ?? PROVIDER_ROUTE_DEADLINE_MS,
     PROVIDER_ROUTE_DEADLINE_MS,
@@ -258,7 +266,12 @@ export function createGovernedRouteAdapter(
     );
     const chatOnly =
       media ||
-      (runtime.facts?.provider === 'evren' && request.reasoningEffort !== undefined) ||
+      (runtime.facts &&
+        (request.responseFormat?.type === 'json' ||
+          (request.reasoningEffort !== undefined && profile.compat.reasoning_control === 'omit') ||
+          (request.toolChoice !== undefined &&
+            request.toolChoice !== 'auto' &&
+            profile.compat.tool_choice === 'omit'))) ||
       runtime.chatOnly === 'all' ||
       (runtime.chatOnly === 'tools' && (request.tools?.length ?? 0) > 0);
     const checkTurn = (owner: typeof preparingOwner) => {
@@ -274,13 +287,15 @@ export function createGovernedRouteAdapter(
     const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
     if (
       outputLimit === undefined ||
+      (limits?.max_output_tokens === undefined &&
+        outputLimit > Math.min(contextLimit, account.context ?? contextLimit)) ||
       request.model !== model ||
       request.outputModalities?.some((modality) => modality !== 'text') === true ||
       (media && (!runtime.facts || grant !== undefined))
     )
       return refuse();
     const current = readPrice(now);
-    if (media && current !== undefined) return refuse();
+    if ((media || limits?.context_tokens === undefined) && current !== undefined) return refuse();
     const blockedNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
         signedCatalogBlocksRoute(
@@ -1029,7 +1044,11 @@ export function reviewedModelRateReader(
         ? legacy
           ? 'One request approved without a rate'
           : 'Cost unverified · Provider billing applies'
-        : 'Pricing evidence required',
+        : connection.policyAuthority?.creditCap !== undefined
+          ? 'Your credit cap requires a verified rate'
+          : connection.credentialSource === 'none'
+            ? 'Review billing for this keyless connection'
+            : 'Check this model and its approved route',
     };
   };
 }

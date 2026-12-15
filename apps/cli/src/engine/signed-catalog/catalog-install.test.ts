@@ -156,7 +156,7 @@ async function checkOfflineExplanations(bundle: CatalogBundleV1, packaged: Reado
         }
       }
     }
-    expect(counts).toEqual({ packaged: 111, browser: 0, excluded: 38 });
+    expect(counts).toEqual({ packaged: 136, browser: 0, excluded: 38 });
     expect(readdirSync(cwd)).toEqual([]);
   } finally {
     vi.unstubAllEnvs();
@@ -227,7 +227,7 @@ describe('verified catalog install', () => {
       // Compare the parsed projection. Both stores receive the original bytes.
       if (path !== undefined) {
         expect(sha256(Buffer.from(JSON.stringify(value)))).toBe(
-          'e3837cacd5c1569a49f322b006fb6708341786a19bd9dc183c0a0fc1c1e8306e',
+          'f866a6e047d1e6dc0c6d16263d8fd70b513a942d7dea38ae92b2ec2533bb4c6d',
         );
       }
       const bundle = CatalogBundleV1Schema.parse(value);
@@ -237,7 +237,7 @@ describe('verified catalog install', () => {
         );
       const ids = new Set(deployed(bundle.providers));
       const packaged = deployed([...bundledProviderDefinitions()]);
-      expect(packaged).toHaveLength(111);
+      expect(packaged).toHaveLength(136);
       expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
       if (path !== undefined) {
         expect(bundle.providers).toHaveLength(browserDirectory.length);

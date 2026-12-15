@@ -14,7 +14,42 @@ import generated from './setup-proposals.generated.js';
 
 const commit = z.string().regex(/^[a-f0-9]{40}$/u);
 const effort = z.string().regex(/^[a-z0-9_-]{1,32}$/u);
+const publishedText = z
+  .string()
+  .max(768)
+  .regex(/^[^\p{Cc}\p{Cf}\u2028\u2029]+$/u);
+const numeric = z
+  .string()
+  .regex(/^[0-9]+(?:\.[0-9]+)?$/u)
+  .max(48);
+// Informational prices must never enter the spend ledger as a verified rate.
+const observation = z.strictObject({
+  scope: publishedText,
+  unit: publishedText,
+  route: ProviderRouteIdSchema,
+  evidence_ref: publishedText,
+  observation_only: z.boolean().optional(),
+  notes: z.array(publishedText).optional(),
+  effective_from: publishedText.optional(),
+  effective_until: publishedText.optional(),
+  starts_on: publishedText.optional(),
+  ends_on: publishedText.optional(),
+  min_input_tokens: numeric.optional(),
+  max_input_tokens: numeric.optional(),
+  rates: z.array(
+    z.strictObject({
+      meter: publishedText,
+      amount: numeric,
+      per: numeric,
+      quantity_unit: publishedText,
+      condition: publishedText.optional(),
+    }),
+  ),
+});
 const features = z.strictObject({
+  contextLabel: publishedText.optional(),
+  pricingIncomplete: z.boolean().optional(),
+  prices: z.array(observation),
   provider: ProviderIdentitySchema,
   route: ProviderRouteIdSchema,
   id: UpstreamModelIdSchema,
@@ -129,6 +164,39 @@ export function describeFeatures(row: CatalogFeatures): string[] {
       (row.structuredOutput ? ' / JSON' : ''),
     'Provider tools ' + row.tools + ' · Cache ' + row.cache.replaceAll('_', ' '),
     'Reasoning ' + row.reasoning.replaceAll('_', ' ') + (effort ? ' · Effort ' + effort : ''),
+    ...(row.contextLabel ? ['Provider context ' + row.contextLabel] : []),
     ...(aliases.length ? ['Provider mapping ' + aliases.join(', ')] : []),
+  ];
+}
+
+export function describePrices(facts: CatalogFeatures): string[] {
+  if (facts.prices.length === 0) return [];
+  return [
+    'Published prices · Check your account for actual charges',
+    ...facts.prices.flatMap((item) => {
+      const bounds = [
+        item.min_input_tokens ? 'from ' + item.min_input_tokens : undefined,
+        item.max_input_tokens ? 'through ' + item.max_input_tokens : undefined,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return [
+        item.scope + (bounds ? ' · ' + bounds + ' input tokens' : ''),
+        ...item.rates.map(
+          (rate) =>
+            rate.meter.replaceAll('_', ' ') +
+            (rate.condition ? ' (' + rate.condition + ')' : '') +
+            ' · ' +
+            rate.amount +
+            ' ' +
+            item.unit +
+            ' per ' +
+            (rate.per === '1000000' ? '1M' : rate.per) +
+            ' ' +
+            rate.quantity_unit.replaceAll('_', ' '),
+        ),
+        ...(item.notes ?? []),
+      ];
+    }),
   ];
 }

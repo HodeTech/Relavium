@@ -162,7 +162,9 @@ export function settingsRig(placement: 'overlay' | 'replace' = 'overlay') {
       const { state } = currentStep(frame);
       const shown = visibleRows(state);
       return {
-        all: shown.map((row) => `${row.label} ${row.detail ?? ''}`.trim()),
+        all: shown.map((row) =>
+          [`${row.label} ${row.detail ?? ''}`.trim(), row.tag].filter(Boolean).join(' · '),
+        ),
         highlighted: shown[state.selected]?.id,
       };
     },

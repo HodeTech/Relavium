@@ -72,7 +72,7 @@ function openEffort(request: SettingsOpenRequest): PopupOpenResult {
         if (!already) effort.apply(tier);
         // Closed first, so the notification is drawn on the hint row at once rather than in the legend row of a popup that is going.
         context.close();
-        port.announce(effortAnnouncement(effortRowLabel(model, tier).label, already));
+        port.announce(effortAnnouncement(effortRowLabel(model, tier, tiers).label, already));
       },
     },
   );

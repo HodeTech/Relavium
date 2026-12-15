@@ -3742,13 +3742,13 @@ export function createChatLineHandler(
             ? undefined
             : projectEffortToRow(built.agent.model, offered, current);
         const rows = offered.map((e) => {
-          const { label, hint } = effortRowLabel(built.agent.model, e);
+          const { label, hint } = effortRowLabel(built.agent.model, e, offered);
           return `  ${label.padEnd(8)} ${hint}${e === currentRow ? '  (current)' : ''}`;
         });
         const currentLabel =
           current === undefined
             ? 'default (provider)'
-            : effortRowLabel(built.agent.model, current).label;
+            : effortRowLabel(built.agent.model, current, offered).label;
         emitOutput(`reasoning effort: ${currentLabel}\n${rows.join('\n')}`);
         return;
       }
@@ -3757,7 +3757,7 @@ export function createChatLineHandler(
       // tier (an affordance the list showed but the parser rejected). Label-match is scoped to `offered`, so "on"
       // on a graded model — which shows no "on" row — still falls through to the raw match and is refused.
       const tier =
-        offered.find((e) => effortRowLabel(built.agent.model, e).label === requested) ??
+        offered.find((e) => effortRowLabel(built.agent.model, e, offered).label === requested) ??
         REASONING_EFFORTS.find((e) => e === requested);
       if (tier === undefined) {
         emitOutput(
@@ -3775,7 +3775,7 @@ export function createChatLineHandler(
       }
       const already = store.getSnapshot().reasoningEffort === tier;
       modeControl.onSetEffort(tier);
-      const label = effortRowLabel(built.agent.model, tier).label;
+      const label = effortRowLabel(built.agent.model, tier, offered).label;
       // A plain, `--json` or one-shot chat says the tier as text, byte for byte as before.
       if (!interactive) {
         emitOutput(`reasoning effort: ${label} — applies to your next message.`);
