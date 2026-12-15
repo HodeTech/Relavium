@@ -284,6 +284,9 @@ export interface FallbackChainOptions {
   readonly preAttempt?: PreAttemptHook;
   /** Synchronous host observer of the selected chat request at provider dispatch. */
   readonly admitRequest?: (request: LlmRequest) => boolean;
+  /** After asynchronous accounting gates, before each credential lookup.
+   * A local refusal must never invoke credential refresh or fall back. */
+  readonly admitCredentials?: () => boolean;
   readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => undefined;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
   readonly scopedSpendOwner?: ScopedSpendOwner;
@@ -2317,6 +2320,23 @@ export class FallbackChain {
   }
 
   async #resolveKey(provider: ProviderId): Promise<string> {
+    if (this.#options.admitCredentials) {
+      let allowed = false;
+      try {
+        allowed = this.#options.admitCredentials() === true;
+      } catch {
+        // The local plan could not be verified. Keep host details private.
+      }
+      if (!allowed)
+        throw new LlmProviderError(
+          makeLlmError({
+            provider,
+            kind: 'bad_request',
+            code: 'credential_admission_refused',
+            message: 'The request is no longer authorized for this destination.',
+          }),
+        );
+    }
     try {
       return await this.#options.keyFor(provider);
     } catch {

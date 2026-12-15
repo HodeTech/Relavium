@@ -680,6 +680,32 @@ describe('FallbackChain — ADR-0030 strip-on-failover', () => {
     expect(second.find((p) => p.type === 'tool_call')).toMatchObject({ signature: 'g' });
   });
 
+  it('separates a lost pre-key admission from credential failures', async () => {
+    let keys = 0;
+    let refreshes = 0;
+    const { options, trace } = makeOptions({
+      admitCredentials: () => false,
+      keyFor: () => {
+        keys++;
+        return 'fixture';
+      },
+      onAuthError: () => {
+        refreshes++;
+        return true;
+      },
+    });
+    const provider = makeProvider({ id: 'anthropic', generate: resolves('unused') });
+    await expect(
+      new FallbackChain([entry(provider, 'claude-opus-4-8')], options).generate(userReq),
+    ).rejects.toMatchObject({
+      llmError: { kind: 'bad_request', code: 'credential_admission_refused' },
+    });
+    expect(keys).toBe(0);
+    expect(refreshes).toBe(0);
+    expect(trace).toHaveLength(1);
+    expect(trace[0]).toMatchObject({ error: { kind: 'bad_request' }, providerInvoked: false });
+  });
+
   it('skips a known incompatible wire before key lookup and admits only the authorized fallback', async () => {
     const keys: ProviderId[] = [];
     const { options, trace } = makeOptions({
