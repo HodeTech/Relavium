@@ -230,7 +230,10 @@ export function recordCatalogPriceCandidates(
     const existing = previous?.byStart.get(effectiveFrom);
     const unchanged =
       previousObservedAt === undefined && existing?.candidateSha256 === candidateSha256;
-    let baselineJson = unchanged ? existing.baselineJson : null;
+    // An unchanged future candidate can acquire a different predecessor.
+    // Preserve its observation time, but only reuse the active period's baseline.
+    const retainBaseline = unchanged && effectiveFrom <= journalAt;
+    let baselineJson = retainBaseline ? existing.baselineJson : null;
     // Replay even an unchanged predecessor, so subsequent changes see the
     // high-water mark of every period in the new schedule.
     {
@@ -244,7 +247,7 @@ export function recordCatalogPriceCandidates(
         (predecessor !== undefined && predecessor.effectiveFrom >= previousPeriod.effectiveFrom)
           ? predecessor
           : previousPeriod;
-      if (comparable !== undefined && (!unchanged || comparable === predecessor)) {
+      if (comparable !== undefined && (!retainBaseline || comparable === predecessor)) {
         const sampleAt = Math.min(
           comparable === predecessor ? compareAt : journalAt,
           comparable.effectiveUntil === null ? compareAt : comparable.effectiveUntil - 1,
@@ -267,9 +270,9 @@ export function recordCatalogPriceCandidates(
           );
           reached.set(seriesKey, samples);
         } else effective = classify(tx, comparable, sampleAt).price;
-        if (!unchanged && effective !== undefined) baselineJson = canonicalJson(effective);
+        if (!retainBaseline && effective !== undefined) baselineJson = canonicalJson(effective);
       }
-      if (!unchanged && baselineJson === null) {
+      if (!retainBaseline && baselineJson === null) {
         const retained = tx
           .select({ json: catalogPriceHistory.priceJson })
           .from(catalogPriceHistory)

@@ -138,7 +138,7 @@ it('cannot advance a generation after a missed withdrawal', () => {
   expect(store.head(channel)?.latestSha256).toBeNull();
 });
 
-it('never inherits a future price from a superseded schedule', () => {
+it.each(['replaced', 'inserted'])('rechecks a future price after a %s predecessor', (change) => {
   const store = createSignedCatalogStore(client.db);
   const now = Date.parse('2026-12-07T00:00:00Z');
   let anchor = store.acceptKeys(channel, [key], undefined, now);
@@ -181,6 +181,16 @@ it('never inherits a future price from a superseded schedule', () => {
     );
     store.activate(channel, anchor, now + delta, prices);
   };
+  if (change === 'inserted') {
+    const future = period('2', 4);
+    activate('a', 1, 1, [{ ...period('1', 0, 4), bootstrapQualified: true }, future]);
+    activate('b', 2, 2, [period('1', 0, 2), period('100', 2, 4), future]);
+    const rateAt = (h: number) =>
+      store.price(channel, 'openai/default/fixture/model', 'r', Date.parse(iso(h)))?.price?.rates[1]
+        ?.amount;
+    expect([1, 3, 5].map(rateAt)).toEqual(['1', '100', '100']);
+    return;
+  }
   const periods = [
     period('1', 0, 1),
     period('100', 1, 2),

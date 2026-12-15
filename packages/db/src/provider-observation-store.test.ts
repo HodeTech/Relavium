@@ -278,3 +278,45 @@ it('keeps explicit capability denials across sparse refreshes until positive evi
     sqlite.close();
   }
 });
+
+it('keeps limits and denials across complete exclusions on the same account only', () => {
+  const { store, sqlite } = fixture();
+  try {
+    const sparse = { id: 'same-id', capabilities: {} };
+    const record = (models: Parameters<typeof store.record>[1]['models'], scope = key) =>
+      store.record(
+        scope,
+        { ...complete(store.start(scope, active), 100, 'same-id'), models },
+        active,
+      );
+    const original = {
+      ...sparse,
+      contextTokens: 1024,
+      maxOutputTokens: 128,
+      capabilities: { tools: false },
+    };
+    record([original]);
+    record([sparse]);
+    expect(store.load(key)?.models).toEqual([original]);
+    record([]);
+    expect(store.load(key)?.models).toEqual([]);
+    expect(
+      store.readSnapshot((tx) => readCompleteProviderModelObservation(tx, key, sparse.id))?.model,
+    ).toBeUndefined();
+    const other = { ...key, bindingRevision: 8 };
+    record([sparse], other);
+    expect(store.load(other)?.models).toEqual([sparse]);
+    record([sparse]);
+    expect(store.load(key)?.models).toEqual([original]);
+    const revised = {
+      ...original,
+      contextTokens: 2048,
+      maxOutputTokens: 512,
+      capabilities: { tools: true },
+    };
+    record([revised]);
+    expect(store.load(key)?.models).toEqual([revised]);
+  } finally {
+    sqlite.close();
+  }
+});

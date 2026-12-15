@@ -410,6 +410,37 @@ export const providerModelObservations = sqliteTable(
   ],
 );
 
+/** Negative evidence for absent IDs. Never part of a selectable account inventory. */
+export const providerAbsentModelRestrictions = sqliteTable(
+  'provider_absent_model_restrictions',
+  {
+    providerUuid: text('provider_uuid').notNull(),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    modelId: text('model_id').notNull(),
+    observationJson: jsonText('observation_json').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision, t.modelId],
+    }),
+    foreignKey({
+      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision],
+      foreignColumns: [
+        providerDiscoveryRefreshes.providerUuid,
+        providerDiscoveryRefreshes.routeId,
+        providerDiscoveryRefreshes.approvalRevision,
+        providerDiscoveryRefreshes.bindingRevision,
+      ],
+    }),
+    check(
+      'provider_absent_model_restrictions_bytes',
+      sql`length(CAST(${t.observationJson} AS BLOB)) <= 4096`,
+    ),
+  ],
+);
+
 const signedCatalogChannel = () => text('channel', { enum: ['stable', 'staging'] }).notNull();
 
 /** Original signed envelopes retained for local verification and offline export. */

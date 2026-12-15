@@ -7,6 +7,7 @@ import { and, eq, getTableColumns, getTableName, sql } from 'drizzle-orm';
 import type { Db, TxDb } from './client.js';
 import { ProviderDraftStorageError } from './provider-registry-error.js';
 import {
+  providerAbsentModelRestrictions,
   providerDiscoveryOrder,
   providerDiscoveryRefreshes,
   providerModelObservations,
@@ -33,6 +34,12 @@ type Refresh = {
 const MAX_MODELS = 5_000;
 const INSERT_ROWS = 128;
 const SCHEMA = [
+  {
+    table: getTableName(providerAbsentModelRestrictions),
+    columns: Object.values(getTableColumns(providerAbsentModelRestrictions)).map(
+      ({ name }) => name,
+    ),
+  },
   {
     table: getTableName(providerDiscoveryOrder),
     columns: Object.values(getTableColumns(providerDiscoveryOrder)).map(({ name }) => name),
@@ -96,13 +103,85 @@ function refreshKey(key: ProviderObservationKey) {
   );
 }
 
-function observationKey(key: ProviderObservationKey) {
+function observationKey(
+  key: ProviderObservationKey,
+  table:
+    | typeof providerModelObservations
+    | typeof providerAbsentModelRestrictions = providerModelObservations,
+) {
   return and(
-    eq(providerModelObservations.providerUuid, key.providerUuid),
-    eq(providerModelObservations.routeId, key.routeId),
-    eq(providerModelObservations.approvalRevision, key.approvalRevision),
-    eq(providerModelObservations.bindingRevision, key.bindingRevision),
+    eq(table.providerUuid, key.providerUuid),
+    eq(table.routeId, key.routeId),
+    eq(table.approvalRevision, key.approvalRevision),
+    eq(table.bindingRevision, key.bindingRevision),
   );
+}
+
+// Account membership is the latest complete list. A missing model cannot be
+// selected, but disappearance does not revoke its last explicit restrictions.
+function retainRestrictions(
+  tx: TxDb,
+  key: ProviderObservationKey,
+  rows: (typeof providerModelObservations.$inferInsert)[],
+) {
+  const absent = providerAbsentModelRestrictions;
+  const previous = new Map<string, ProviderModelObservation>();
+  for (const table of [absent, providerModelObservations]) {
+    const prior = tx
+      .select({ modelId: table.modelId, observationJson: table.observationJson })
+      .from(table)
+      .where(observationKey(key, table))
+      .limit(MAX_MODELS + 1)
+      .all();
+    if (prior.length > MAX_MODELS) throw new ProviderDraftStorageError();
+    for (const row of prior) {
+      const model = decodeObservation(row.modelId, row.observationJson);
+      const denied = Object.entries(model.capabilities).filter(([, value]) => value === false);
+      if (
+        !denied.length &&
+        model.contextTokens === undefined &&
+        model.maxOutputTokens === undefined
+      )
+        continue;
+      previous.set(model.id, {
+        id: model.id,
+        contextTokens: model.contextTokens,
+        maxOutputTokens: model.maxOutputTokens,
+        capabilities: Object.fromEntries(denied),
+      });
+    }
+  }
+  for (const row of rows) {
+    const prior = previous.get(row.modelId);
+    if (!prior) continue;
+    previous.delete(row.modelId);
+    const next = decodeObservation(row.modelId, row.observationJson);
+    const contextTokens = next.contextTokens ?? prior.contextTokens;
+    const output = next.maxOutputTokens ?? prior.maxOutputTokens;
+    row.observationJson = JSON.stringify(
+      checkedObservation({
+        ...next,
+        contextTokens,
+        maxOutputTokens:
+          output !== undefined && contextTokens !== undefined
+            ? Math.min(output, contextTokens)
+            : output,
+        capabilities: { ...prior.capabilities, ...next.capabilities },
+      }),
+    );
+  }
+  // Refuse an unbounded history atomically rather than evict a denial.
+  if (previous.size > MAX_MODELS) throw new ProviderDraftStorageError();
+  tx.delete(absent).where(observationKey(key, absent)).run();
+  const missing = Array.from(previous, ([modelId, value]) => ({
+    ...key,
+    modelId,
+    observationJson: JSON.stringify(value),
+  }));
+  for (let index = 0; index < missing.length; index += INSERT_ROWS)
+    tx.insert(absent)
+      .values(missing.slice(index, index + INSERT_ROWS))
+      .run();
 }
 
 function readOrder(tx: TxDb, key: ProviderObservationKey) {
@@ -388,31 +467,7 @@ export function createProviderObservationStore(db: Db) {
               })
               .run();
             if (replacesModels) {
-              // Sparse updates on the same approval and account cannot silently
-              // reinstate a feature the service explicitly disabled.
-              const previousModels = tx
-                .select({
-                  modelId: providerModelObservations.modelId,
-                  observationJson: providerModelObservations.observationJson,
-                })
-                .from(providerModelObservations)
-                .where(observationKey(key))
-                .all();
-              const byId = new Map(rows.map((row) => [row.modelId, row]));
-              for (const old of previousModels) {
-                const next = byId.get(old.modelId);
-                if (!next) continue;
-                const prior = decodeObservation(old.modelId, old.observationJson);
-                const denied = Object.entries(prior.capabilities).filter(
-                  ([, value]) => value === false,
-                );
-                if (!denied.length) continue;
-                const latest = decodeObservation(next.modelId, next.observationJson);
-                next.observationJson = JSON.stringify({
-                  ...latest,
-                  capabilities: { ...Object.fromEntries(denied), ...latest.capabilities },
-                });
-              }
+              retainRestrictions(tx, key, rows);
               tx.delete(providerModelObservations).where(observationKey(key)).run();
               for (let index = 0; index < rows.length; index += INSERT_ROWS)
                 tx.insert(providerModelObservations)
