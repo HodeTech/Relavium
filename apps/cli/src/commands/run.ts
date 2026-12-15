@@ -20,7 +20,7 @@ import type { OpenedHistory } from '../history/open.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
 import { CliError } from '../process/errors.js';
-import type { ExitCode } from '../process/exit-codes.js';
+import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { RunRenderer } from '../render/renderer.js';
@@ -136,7 +136,10 @@ async function runOwned(
     deps.selectRenderer ??
     headlessRenderer(deps.io, deps.global) ??
     (await import('../render/tui/interactive.js')).selectRenderer;
-  lifetime.checkpoint();
+  if (lifetime.stopped) {
+    deps.io.writeErr('run interrupted before the workflow started\n');
+    return EXIT_CODES.workflowFailed;
+  }
   if ((deps.global.allowFsRoots?.length ?? 0) > 0) {
     throw new CliError(
       'invalid_invocation',

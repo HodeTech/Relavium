@@ -151,7 +151,10 @@ async function resumeGateOwned(
     deps.selectRenderer ??
     headlessRenderer(deps.io, deps.global) ??
     (await import('../render/tui/interactive.js')).selectRenderer;
-  lifetime.checkpoint();
+  if (lifetime.stopped) {
+    deps.io.writeErr('resume interrupted before this command recorded a decision\n');
+    return EXIT_CODES.workflowFailed;
+  }
   const { config, homeDir } = loadResolvedConfig({
     cwd: deps.global.cwd,
     configPath: deps.global.configPath,
