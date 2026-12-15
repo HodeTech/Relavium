@@ -27,6 +27,7 @@ import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
 import { CLI_VERSION } from '../version.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
+import { isWithdrawn } from '../providers/catalog-route-scope.js';
 import { permitsCatalogDeployment } from '../providers/catalog-model-qualification.js';
 import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
@@ -55,6 +56,8 @@ type PublishedTariff = {
 
 export interface PublishedModelRoster {
   readonly packaged?: true;
+  readonly unavailable?: true;
+  readonly permitsSupplement?: (provider: string, route: string, model: string) => boolean;
   readonly hasToolQualification?: (deployment: string) => boolean;
   readonly tariff?: (
     definition: ProviderDefinitionV1,
@@ -89,22 +92,15 @@ function publishedRoster(
         (definition) =>
           !revoked.has('provider:' + definition.id) && !containsProviderCredentialText(definition),
       )
-      .map((definition) =>
-        revoked.size === 0
-          ? definition
-          : {
-              ...definition,
-              ...(definition.models === undefined
-                ? {}
-                : {
-                    models: definition.models.filter(
-                      ({ route = 'default', id }) =>
-                        !revoked.has('route:' + definition.id + '/' + route) &&
-                        !revoked.has('model:' + catalogDeploymentId(definition.id, route, id)),
-                    ),
-                  }),
-            },
-      ),
+      .map((definition) => {
+        if (revoked.size === 0 || definition.models === undefined) return definition;
+        const models = definition.models.filter(
+          ({ route = 'default', id }) =>
+            !revoked.has('route:' + definition.id + '/' + route) &&
+            !revoked.has('model:' + catalogDeploymentId(definition.id, route, id)),
+        );
+        return models.length === definition.models.length ? definition : { ...definition, models };
+      }),
   };
 }
 
@@ -151,14 +147,22 @@ export function readPublishedModelRoster(
         hasToolQualification: bundledToolQualification,
         catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
       };
+    const local = trust === undefined || trust.useBundledSetup;
     const roster = publishedRoster(
       packaged,
-      trust === undefined ? packaged : (trust.selected?.providerDefinitions ?? []),
+      local ? packaged : (trust.selected?.providerDefinitions ?? []),
       trust?.revocations,
       trust?.active?.providerDefinitions,
       savedCatalogIds,
-      trust === undefined ? bundledToolQualification : trust.selected?.hasToolQualification,
+      local ? bundledToolQualification : trust.selected?.hasToolQualification,
     );
+    if (profile.setupOnly && trust !== undefined) {
+      if (trust.executionBlocked) return { ...roster, unavailable: true };
+      return {
+        ...roster,
+        permitsSupplement: (provider, route, model) => !isWithdrawn(trust, provider, route, model),
+      };
+    }
     if (
       trust?.active === undefined ||
       trust.selected === undefined ||
@@ -203,7 +207,7 @@ export function readPublishedModelRoster(
       cause instanceof SignedCatalogStateError ||
       isOwnedStorageFailure(cause)
     )
-      return publishedRoster(packaged, [], [], [], savedCatalogIds);
+      return { ...publishedRoster(packaged, [], [], [], savedCatalogIds), unavailable: true };
     throw cause;
   }
 }
@@ -211,8 +215,10 @@ export function readPublishedModelRoster(
 /** Offline inspection of the same roster used by both model lists. */
 export function readInstalledModelRoster(directory: string, now: number): PublishedModelRoster {
   const path = join(directory, 'history.db');
-  if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true)
-    return readPublishedModelRoster(undefined, directory, now);
+  const state = lstatSync(path, { throwIfNoEntry: false });
+  if (state === undefined) return readPublishedModelRoster(undefined, directory, now);
+  if (!state.isFile())
+    return { ...publishedRoster(bundledProviderDefinitions(), []), unavailable: true };
   try {
     const reader = openReadOnlyClient(path);
     try {
@@ -221,7 +227,8 @@ export function readInstalledModelRoster(directory: string, now: number): Publis
       reader.sqlite.close();
     }
   } catch (cause) {
-    if (isOwnedStorageFailure(cause)) return publishedRoster(bundledProviderDefinitions(), []);
+    if (isOwnedStorageFailure(cause))
+      return { ...publishedRoster(bundledProviderDefinitions(), []), unavailable: true };
     throw cause;
   }
 }

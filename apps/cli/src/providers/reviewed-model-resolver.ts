@@ -206,18 +206,17 @@ function assertPublishedTools(
             true,
           );
     const deployment = catalogDeploymentId(provider, route, model);
-    const published =
-      trust === undefined
-        ? bundledProviderSetup(provider)
-        : trust.selected?.providerDefinitions.find(({ id }) => id === provider);
-    const roundTrip =
-      trust === undefined
-        ? bundledToolQualification(deployment)
-        : trust.selected?.hasToolQualification(deployment) === true;
+    const packaged = trust === undefined || trust.useBundledSetup;
+    const published = packaged
+      ? bundledProviderSetup(provider)
+      : trust.selected?.providerDefinitions.find(({ id }) => id === provider);
+    const roundTrip = packaged
+      ? bundledToolQualification(deployment)
+      : trust.selected?.hasToolQualification(deployment) === true;
     if (
       modelTools(connection, model, published, now, roundTrip, interactive) === true &&
       (trust === undefined ||
-        (trust.selected?.hasRoute(connection.routeKey, deployment) === true &&
+        ((packaged || trust.selected?.hasRoute(connection.routeKey, deployment) === true) &&
           !trust.revocations.some(({ kind, id }) =>
             kind === 'provider'
               ? id === provider
@@ -722,8 +721,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
   return Object.assign(resolve, {
     inspectRoute,
     inspectInventory: (db: Db) =>
-      options.bindingPolicy === undefined &&
-      createSignedCatalogTrustReader(db).head('stable') === undefined
+      options.bindingPolicy === undefined
         ? reviewedInventory(db, directory, options.env)
         : undefined,
     inspectDiscovery,

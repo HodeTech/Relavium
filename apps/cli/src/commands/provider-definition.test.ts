@@ -643,6 +643,17 @@ routes:
     expect(human.out).toContain('Team/Model' + String.fromCharCode(92) + 'u2028Suffix');
   });
 
+  it('reports unreadable local authority separately from missing built-in models', async () => {
+    mkdirSync(join(cwd, '.relavium'), { recursive: true });
+    writeFileSync(join(cwd, '.relavium', 'history.db'), 'unreadable fixture');
+    const result = await explain('openai/gpt-5.5');
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toMatchObject({
+      status: 'failed',
+      reason: 'registry_unavailable',
+    });
+  });
+
   it('classifies an incomplete migration journal as saved registry damage', async () => {
     const file = join(cwd, '.relavium', 'history.db');
     const client = database.createClient(file);

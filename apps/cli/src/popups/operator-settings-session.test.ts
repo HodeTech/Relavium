@@ -186,13 +186,15 @@ describe('operator Settings', () => {
     settings.key('', ENTER);
     await vi.waitFor(() => {
       const content = settings.step().state.content;
-      expect(content.kind === 'list' ? content.lead : undefined).toContain('Shipped model list');
+      expect(content.kind === 'list' ? content.lead : undefined).toContain(
+        'Bundled models · manual signed updates',
+      );
     });
     const content = settings.step().state.content;
     if (content.kind !== 'list') throw new Error('Expected catalog actions.');
-    expect(content.rows.map(({ id }) => id)).toEqual(['status']);
+    expect(content.rows.map(({ id }) => id)).toEqual(['status', 'update', 'import']);
     settings.key('', ENTER);
-    await vi.waitFor(() => expect(settings.lines().join(' ')).toContain('available offline'));
+    await vi.waitFor(() => expect(settings.lines().join(' ')).toContain('Updates are manual'));
     expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
     settings.key('', ESC);
     settings.key('', ESC);

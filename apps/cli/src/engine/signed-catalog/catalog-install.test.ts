@@ -203,13 +203,26 @@ describe('verified catalog install', () => {
         sequence: 1,
         manifestSha256: '91c47dabc06301056e1e334ac5928060febeff40af8f390f1e14b402ff6b8f3b',
       });
+      const release = readFileSync(new URL('./fixtures/stable-1-3.exchange', import.meta.url));
+      expect(await installOfflineCatalog(local, release)).toMatchObject({
+        sequence: 3,
+        manifestSha256: 'b1c26cfdbccdbbc6c9da0a58c418bbfce2e1241ececc54d39bc357a0a7616f6f',
+      });
+      await expect(installOfflineCatalog(local, data)).rejects.toThrow();
       expect((await readInstalledCatalog(local))?.bundle.prices).toEqual([]);
+      const restarted = { ...local, now: () => at + 86_400_000, uptimeMs: () => 1 };
+      expect(readCatalogExecutionAuthority(restarted)?.selected?.manifest.sequence).toBe(3);
+      expect((await readInstalledCatalog(restarted))?.clockRewound).toBe(false);
+      const rewound = { ...restarted, now: () => at - 1000 };
+      expect(readCatalogExecutionAuthority(rewound)?.executionBlocked).toBe(true);
+      expect((await readInstalledCatalog(rewound))?.clockRewound).toBe(true);
       const profile = vi
         .spyOn(catalogProfile, 'catalogChannelProfile')
         .mockReturnValue(local.policy);
       try {
         const roster = readPublishedModelRoster(client.db, dirname(ctx.directory), at);
         expect(roster.definitions).toHaveLength(20);
+        expect(roster.permitsSupplement?.('anthropic', 'default', 'claude-haiku-4-5')).toBe(true);
         expect(roster.definitions.flatMap((p) => p.models ?? [])).toHaveLength(136);
         for (const definition of roster.definitions) {
           expect(definition).toBe(bundledProviderSetup(definition.id));
@@ -248,6 +261,48 @@ describe('verified catalog install', () => {
         { ...local.policy, base: 'https://catalog.example.test' },
       );
       expect(offers.state).toBe('unconfigured');
+    });
+  });
+
+  it('keeps unrelated chat profiles after an interrupted first download with a withdrawal', async () => {
+    await withCatalog(async (ctx, publisher, client) => {
+      const policy = {
+        ...ctx.policy,
+        setupOnly: true as const,
+        base: 'https://catalog.example.test',
+      };
+      const local = { ...ctx, policy };
+      const withdrawal = {
+        kind: 'model',
+        id: 'anthropic/default/claude-haiku-4-5',
+        reason: 'security',
+      };
+      const transfer = publisher.generation(1, [withdrawal]);
+      const exchange = openCatalogExchange(transfer.offline);
+      await expect(
+        installCatalogParts(local, {
+          keySets: exchange.keySets,
+          manifest: async () => ({ envelope: exchange.manifest }),
+          download: () => Promise.reject(new Error('Lost connection')),
+        }),
+      ).rejects.toThrow('Lost connection');
+      const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      try {
+        const roster = readPublishedModelRoster(client.db, dirname(ctx.directory), now);
+        expect(roster.permitsSupplement?.('anthropic', 'default', 'claude-haiku-4-5')).toBe(false);
+        const offers = await readCatalogConnectionOffers(
+          client.db,
+          dirname(ctx.directory),
+          ctx.signal,
+          policy,
+        );
+        for (const id of ['evren', 'subq']) {
+          expect(roster.definitions.find((p) => p.id === id)).toBe(bundledProviderSetup(id));
+          expect(offers.definitions.find((p) => p.id === id)).toBe(bundledProviderSetup(id));
+        }
+      } finally {
+        profile.mockRestore();
+      }
     });
   });
 

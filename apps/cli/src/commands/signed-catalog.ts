@@ -282,6 +282,7 @@ async function useCatalog(
       };
     return refuse(profile.channel, 'empty', action === 'status');
   }
+  if (action === 'verify' && view.clockRewound) return refuse(profile.channel, 'clock_changed');
   if (action === 'verify' && !view.canExecute) return refuse(profile.channel, 'revoked');
   const generation = view.manifest.identity;
   const ageDays = Math.max(0, Math.floor((local.now() - view.admittedAt) / 86_400_000));

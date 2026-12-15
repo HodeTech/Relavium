@@ -14,6 +14,10 @@ export function nativeCatalogProvider(
   id: BuiltInProviderId,
   model: string | undefined,
   resolve: () => LlmProvider,
+  cache?: Map<
+    BuiltInProviderId,
+    { model: string | undefined; source: LlmProvider; guarded: LlmProvider }
+  >,
 ): LlmProvider | undefined {
   const profile = catalogChannelProfile('stable');
   if (profile === undefined) return resolve();
@@ -48,8 +52,11 @@ export function nativeCatalogProvider(
     !isWithdrawn(trust, id, 'default', target);
   if (!permitted(read(), model)) return undefined;
   const provider = resolve();
+  // Always recheck current authority and credentials before reusing a wrapper.
+  const previous = cache?.get(id);
+  if (previous?.source === provider && previous.model === model) return previous.guarded;
   const listModels = provider.listModels?.bind(provider);
-  return {
+  const guarded: LlmProvider = {
     ...provider,
     recipientCurrent: (lifetime) =>
       permitted(read(), model) && (provider.recipientCurrent?.(lifetime) ?? true),
@@ -69,4 +76,6 @@ export function nativeCatalogProvider(
           },
         }),
   };
+  cache?.set(id, { model, source: provider, guarded });
+  return guarded;
 }

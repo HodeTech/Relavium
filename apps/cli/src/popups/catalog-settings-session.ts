@@ -22,7 +22,8 @@ const ACTIONS = [
   {
     id: 'update',
     label: 'Check for updates',
-    effect: 'Download and install signed model and connection data. Local prices stay in effect.',
+    effect:
+      'Download and install signed model and connection data from the configured public publisher. Local prices stay in effect.',
   },
   {
     id: 'import',
@@ -67,6 +68,7 @@ export function openCatalogSettings(
   let active: AbortController | undefined;
   let status: string | undefined;
   let unconfigured = false;
+  let empty = false;
   let selection: { readonly action: Action; readonly value?: string } | undefined;
   const stop = (): void => {
     active?.abort();
@@ -76,7 +78,10 @@ export function openCatalogSettings(
     context.setContent(menu, {
       kind: 'list',
       ...(status === undefined ? {} : { lead: status }),
-      rows: ACTIONS.filter(({ id }) => !unconfigured || id === 'status'),
+      rows: ACTIONS.filter(
+        ({ id }) =>
+          id === 'status' || (!unconfigured && (!empty || id === 'update' || id === 'import')),
+      ),
       initialRow: focus,
     });
   };
@@ -113,9 +118,12 @@ export function openCatalogSettings(
         if (signal.aborted || active !== controller) return;
         if (current !== undefined) {
           unconfigured = current.record['reason'] === 'unconfigured';
-          status = unconfigured
-            ? 'Shipped model list · signed updates unavailable'
-            : current.message.split('\n')[0];
+          empty = current.record['reason'] === 'empty';
+          status = empty
+            ? 'Bundled models · manual signed updates'
+            : unconfigured
+              ? 'Shipped model list · signed updates unavailable'
+              : current.message.split('\n')[0];
         }
         showMenu(context, action.id);
       },

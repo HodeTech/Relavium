@@ -105,8 +105,8 @@ function projectReviewed(
   ]);
   // Signed generations may have time-dependent proof or price boundaries.
   // Always reevaluate them. The packaged release has immutable records.
-  const reusable =
-    cache !== undefined && createSignedCatalogTrustReader(db).head('stable') === undefined;
+  const signedHead = createSignedCatalogTrustReader(db).head('stable');
+  const reusable = cache !== undefined && signedHead === undefined;
   const prior =
     reusable && cache.snapshot?.revision === revision && cache.snapshot.readAt <= now
       ? cache.snapshot
@@ -175,7 +175,13 @@ function projectReviewed(
         current.approvalRevision === approval?.revision &&
         current.draftRevision === draft.revision &&
         current.definitionSha256 === draft.definitionSha256;
-      const ordinary = inventory !== undefined && approval?.authority.kind === 'interactive';
+      // Keep independent operator routes on the batch reader. Catalog-owned
+      // rows still need the per-route trust and withdrawal checks.
+      const ordinary =
+        inventory !== undefined &&
+        approval?.authority.kind === 'interactive' &&
+        (signedHead === undefined ||
+          (catalog !== undefined && scope === 'local' && draft.origin === 'operator'));
       const current =
         route === undefined
           ? undefined

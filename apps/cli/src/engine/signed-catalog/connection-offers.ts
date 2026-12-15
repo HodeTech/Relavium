@@ -18,7 +18,7 @@ import {
   readInstalledCatalog,
 } from './catalog-install.js';
 import { catalogChannelProfile, type CatalogChannelProfile } from './catalog-profile.js';
-import { matchBundledSetup } from './setup-proposals.js';
+import { bundledProviderDefinitions, matchBundledSetup } from './setup-proposals.js';
 import { CatalogWireError } from './wire-json.js';
 
 export interface CatalogConnectionOffers {
@@ -66,18 +66,16 @@ export async function readCatalogConnectionOffers(
     if (view === undefined) {
       const head = context.store.head(profile.channel);
       const packaged =
-        profile.setupOnly &&
-        head?.activeSha256 == null &&
-        head?.pinnedSha256 == null &&
-        retained.length === 0;
-      return {
-        state: packaged ? 'unconfigured' : 'missing',
-        directory: [],
-        definitions: [],
-        blockedProviderIds: [...blockedProviderIds],
-      };
+        profile.setupOnly && head?.activeSha256 == null && head?.pinnedSha256 == null;
+      if (!packaged || retained.length === 0)
+        return {
+          state: packaged ? 'unconfigured' : 'missing',
+          directory: [],
+          definitions: [],
+          blockedProviderIds: [...blockedProviderIds],
+        };
     }
-    if (!view.canExecute || view.clockRewound)
+    if (view !== undefined && (!view.canExecute || view.clockRewound))
       return {
         state: 'unavailable',
         directory: [],
@@ -87,11 +85,11 @@ export async function readCatalogConnectionOffers(
         ],
       };
     const blocked = new Set(
-      [...retained, ...view.revocations].map(({ kind, id }) => `${kind}:${id}`),
+      [...retained, ...(view?.revocations ?? [])].map(({ kind, id }) => `${kind}:${id}`),
     );
     const definitions: ProviderDefinitionV1[] = [];
     const entries: CatalogConnectionOffers['directory'][number][] = [];
-    for (const provider of view.bundle.providers) {
+    for (const provider of view?.bundle.providers ?? bundledProviderDefinitions()) {
       const { id } = provider;
       if (containsProviderCredentialText(provider)) {
         blockedProviderIds.add(id);

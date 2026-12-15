@@ -244,21 +244,32 @@ export async function modelExplainCommand(
 
   // Even built-in routes can have a signed withdrawal.
   const roster = readInstalledModelRoster(directory, Date.now());
+  if (roster.unavailable)
+    return refuse(
+      ctx,
+      'registry_unavailable',
+      'The local catalog could not be verified. Check catalog status before retrying.',
+      {},
+      EXIT_CODES.workflowFailed,
+    );
   const publication = roster.definitions.find(({ id }) => id === reference.provider);
   const variants =
     publication === undefined
       ? undefined
       : deploymentIndex(publication).byModel.get(reference.model);
   // Only supplement an entirely absent model. A named route, private
-  // declaration or signed channel (even on read failure) owns its namespace.
+  // declaration or a signed withdrawal still owns its namespace.
   if (
-    roster.packaged === true &&
     (inspected.kind === 'draft_not_found' ||
       (inspected.kind === 'found' && inspected.draft.origin === 'catalog')) &&
     variants === undefined
   ) {
     const extra = supplementalEntry(reference);
-    if (extra !== undefined) {
+    if (
+      extra !== undefined &&
+      (roster.packaged === true ||
+        roster.permitsSupplement?.(reference.provider, extra.route, reference.model) === true)
+    ) {
       if (route !== undefined && route !== extra.route) return wrongRoute(ctx, [extra.route]);
       return show(ctx, extra);
     }

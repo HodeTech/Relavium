@@ -567,7 +567,13 @@ export function readCatalogExecutionAuthority(
     prepared.revocations.length === 0
   )
     return undefined;
-  const clockValid = !inconsistentClock(current, ctx.now(), ctx.uptimeMs?.());
+  // Uptime continuity protects price dwell. Setup-only metadata carries no
+  // price authority and survives reboots. Keep the wall-clock rollback check.
+  const clockValid = !inconsistentClock(
+    current,
+    ctx.now(),
+    ctx.policy.setupOnly ? undefined : ctx.uptimeMs?.(),
+  );
   const active = clockValid ? availableObject(ctx, prepared.active, preparedOnly) : undefined;
   const selected =
     current.pinnedSha256 === null
@@ -589,6 +595,8 @@ export function readCatalogExecutionAuthority(
     );
   };
   return {
+    useBundledSetup:
+      ctx.policy.setupOnly === true && selectedDigest === null && current.activeSha256 === null,
     revocations: prepared.revocations,
     active,
     selected,
@@ -722,7 +730,11 @@ export async function readInstalledCatalog(ctx: CatalogInstallContext, selected?
     ...view,
     revocations,
     pinned: snapshot.pinned?.sha256 === receipt.sha256,
-    clockRewound: inconsistentClock(catalog.head, ctx.now(), ctx.uptimeMs?.()),
+    clockRewound: inconsistentClock(
+      catalog.head,
+      ctx.now(),
+      ctx.policy.setupOnly ? undefined : ctx.uptimeMs?.(),
+    ),
     anchor: catalog.head,
     admittedAt: receipt.admittedAt,
     recovery: recoveryState(catalog.keys, catalog.head, newest),

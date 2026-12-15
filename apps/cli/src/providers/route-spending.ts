@@ -774,7 +774,7 @@ function blocksCatalogDependentRoute(
   const { provider, route } = connection.route;
   const bundled = bundledProviderSetup(provider);
   const published =
-    authority === undefined
+    authority === undefined || authority.useBundledSetup
       ? bundled
       : authority.selected?.providerDefinitions.find(({ id }) => id === provider);
   const dependent =
