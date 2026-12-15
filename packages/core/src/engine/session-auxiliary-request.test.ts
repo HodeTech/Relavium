@@ -595,6 +595,45 @@ function catalogRig(
   return { ...result, resolveProvider };
 }
 
+it.each(['root', 'worker', 'other-model'])(
+  'limits same-account reviewer spending to the root model (%s)',
+  async (role) => {
+    const provider = catalogProvider(() => streamOf([CATALOG_STOP]));
+    const prepare = vi.fn<Parameters<typeof protectScopedProvider>[1]>(() => {
+      throw new Error('Stop at the quote');
+    });
+    const scoped = protectScopedProvider(provider, prepare, () => undefined);
+    const root = {
+      provider: CATALOG_AGENT.provider,
+      model: CATALOG_AGENT.model,
+      route: 'default',
+      routeKey: 'a'.repeat(64),
+      connectionId: 'retained',
+    };
+    const { session } = catalogRig(scoped, {
+      scopedRootChatDeployment: root,
+      scopedUsdMaximum: 45,
+      scopedStrictPricing: true,
+      ...(role === 'worker' ? { scopedParentSessionId: 'root' } : {}),
+    });
+    session.start();
+    await session.runAuxiliaryRequest(
+      input(undefined, { model: role === 'other-model' ? 'other-model' : CATALOG_AGENT.model }),
+    );
+    const owner = prepare.mock.calls[0]?.[2];
+    if (role === 'root')
+      expect(owner).toMatchObject({
+        kind: 'session',
+        reviewer: true,
+        rootChatDeployment: root,
+        sessionUsdMaximum: 45,
+        requiresVerifiedPricing: true,
+      });
+    else expect(owner?.reviewer).toBeUndefined();
+    expect(provider.generate).not.toHaveBeenCalled();
+  },
+);
+
 describe('catalog draft auxiliary request (ADR-0209)', () => {
   it('captures one tool-free stream on the exact bound model and reports only its settled cost', async () => {
     const provider = catalogProvider(() =>
