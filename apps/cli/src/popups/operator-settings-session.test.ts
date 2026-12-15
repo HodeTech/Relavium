@@ -234,6 +234,19 @@ describe('operator Settings', () => {
     expect(operations).toEqual(['status', 'update', 'status']);
   });
 
+  it('refuses an update if the destination differs from the reviewed base', async () => {
+    const { port } = rig('catalog');
+    expect(port.catalogBase?.()).toBe('https://catalog.relavium.ai');
+    const result = await port.catalog?.(
+      'update',
+      undefined,
+      new AbortController().signal,
+      'https://reviewed.example.test',
+    );
+    expect(result?.record).toMatchObject({ status: 'refused', reason: 'origin_changed' });
+    expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
+  });
+
   it('switches safeguard tabs and restores their selected setting', () => {
     const settings = rig('safeguards');
     const content = () => {

@@ -109,7 +109,10 @@ export function openCatalogSettings(
       async () => {
         await macrotask();
         if (signal.aborted) return;
-        const outcome = await run(action.id, value, signal, reviewedBase);
+        const outcome =
+          reviewedBase === undefined
+            ? await run(action.id, value, signal)
+            : await run(action.id, value, signal, reviewedBase);
         if (signal.aborted || active !== controller) return;
         if (!initial) context.setContent(receipt, report(outcome.message), [], false);
         const changed =
@@ -160,7 +163,7 @@ export function openCatalogSettings(
         : [
             'Server  ' + origin,
             'The server sees your IP address and the client name relavium-catalog/1.',
-            'Automatic updates are off. Press Esc to cancel.',
+            'Automatic updates are off. Cancel to stay offline.',
           ];
     selection = {
       action,
