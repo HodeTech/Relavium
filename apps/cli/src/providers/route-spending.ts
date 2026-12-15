@@ -357,6 +357,7 @@ export function createGovernedRouteAdapter(
         deadline,
         runtime,
         clock,
+        checkTurn,
         (observed) => readPrice(observed, true) !== undefined || blockedNow(observed, true),
       );
     }
@@ -1106,6 +1107,7 @@ function unpricedQuote(
   deadline: number,
   runtime: RuntimeSpending,
   clock: () => number,
+  checkTurn: (owner: ScopedSpendOwner | undefined) => void,
   hasChanged: (observed: number) => boolean,
 ): ScopedSpendQuote {
   const { provider, route } = connection.route;
@@ -1137,6 +1139,7 @@ function unpricedQuote(
       outputLimit,
     },
     open({ owner }) {
+      checkTurn(owner);
       const invocationId = randomUUID();
       const claimedAt = clock();
       const claimed = registryWork(runtime.directory, (db) =>

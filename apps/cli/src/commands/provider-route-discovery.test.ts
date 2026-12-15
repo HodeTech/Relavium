@@ -1136,6 +1136,33 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
         policyFile,
         env: {},
       });
+      // A text-only worker must not consume the replacement account's
+      // one-use grant while its root still holds the previous connection.
+      const replacement = createGovernedRouteAdapter(unpricedRoute, model, {
+        directory,
+        ownerScopeSha256: 'a'.repeat(64),
+      });
+      if (!replacement) throw new Error('Missing replacement connection.');
+      const staleWorker = new FallbackChain([{ provider: replacement, model, maxAttempts: 1 }], {
+        keyFor: resolver.keyFor,
+        costTracker: tracker,
+        sleep: () => Promise.resolve(),
+        scopedSpendOwner: {
+          kind: 'session',
+          id: 'worker',
+          inlineSessionId: 'parent',
+          chatTurn: true,
+          rootChatDeployment: {
+            provider,
+            model,
+            route: 'default',
+            routeKey: unpricedRoute.routeKey,
+            connectionId: 'previous-connection',
+          },
+        },
+      });
+      await expect(staleWorker.generate(req)).rejects.toThrow('connection changed');
+      expect(requests).toHaveLength(11);
       const beforeRetirement = Date.now();
       const retirement = beforeRetirement + 86_400_000;
       let dispatchClockReads: number | undefined;
