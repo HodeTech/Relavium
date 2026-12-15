@@ -86,6 +86,7 @@ import {
   looksLikeContextOverflow,
   RelaviumError,
   SCOPED_REFUSAL_NOTICE,
+  providerRequestNotice,
   responseProtocolNotice,
   SessionToolHistoryEntrySchema,
   TOOL_ACTIVITY_UNKNOWN_TOOL_ID,
@@ -1143,6 +1144,9 @@ function throwMappedChainError(
     error.code === 'chat_tools_reasoning_conflict'
   ) {
     message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
+  } else if (code === 'validation' && error.code === 'route_request_rejected') {
+    message =
+      providerRequestNotice(error.status) ?? 'The model provider could not complete this request.';
   } else if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid') {
     message =
       error.code === 'protocol_invalid'

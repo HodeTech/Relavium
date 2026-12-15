@@ -4,6 +4,7 @@ import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
   looksLikeContextOverflow,
   scopedRefusalNotice,
+  providerRequestNotice,
   responseProtocolNotice,
   type ManagedCommandProgress,
   type Memory,
@@ -151,6 +152,8 @@ export function hasUnconfirmedProviderOutcome(code: string | undefined, message?
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
  */
 export function formatTurnSummary(summary: TurnSummary): string {
+  const rejection =
+    summary.errorCode === 'validation' ? providerRequestNotice(summary.errorMessage) : undefined;
   const refusal = scopedRefusalNotice(summary.errorMessage);
   const unconfirmed =
     refusal !== undefined || hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
@@ -172,6 +175,8 @@ export function formatTurnSummary(summary: TurnSummary): string {
     summary.errorMessage === NETWORK_RESULT_WITHHELD
   ) {
     head = NETWORK_RESULT_WITHHELD;
+  } else if (rejection !== undefined) {
+    head = rejection;
   } else if (refusal !== undefined) {
     head = refusal;
   } else if (unconfirmed) {
@@ -223,10 +228,13 @@ export function formatTurnSummary(summary: TurnSummary): string {
     // The producing model (2.5.H) — present ONLY on a within-turn failover (the view-model omits it when it equals
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
-    unconfirmed && summary.tokensUsed.input === 0 && summary.tokensUsed.output === 0
+    (unconfirmed || rejection !== undefined) &&
+    summary.tokensUsed.input === 0 &&
+    summary.tokensUsed.output === 0
       ? 'token usage unconfirmed'
       : formatTokens(summary.tokensUsed),
-    unconfirmed && (summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
+    (unconfirmed || rejection !== undefined) &&
+    (summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
       ? 'usage incomplete'
       : undefined,
     // `↑` is net of cache, so a turn that reused a cached prefix would read as a tiny request; say what share came from it.

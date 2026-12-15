@@ -45,6 +45,19 @@ describe('chat-projection', () => {
   );
 
   describe('formatTurnSummary', () => {
+    it('shows a fixed HTTP rejection without reporting unknown token usage as zero', () => {
+      const errorMessage = 'The provider rejected the request (HTTP 400).';
+      const summary = {
+        stopReason: 'error',
+        errorCode: 'validation',
+        errorMessage,
+        tokensUsed: { input: 0, output: 0 },
+      } as const;
+      expect(formatTurnSummary(summary)).toBe(errorMessage + ' · token usage unconfirmed');
+      expect(
+        formatTurnSummary({ ...summary, errorMessage: errorMessage + ' PRIVATE' }),
+      ).not.toContain('HTTP 400');
+    });
     it.each([
       ['provider_unavailable', 'The provider did not confirm the request outcome.'],
       ['provider_unavailable', 'The provider returned an invalid response.'],

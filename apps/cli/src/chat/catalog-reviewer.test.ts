@@ -76,6 +76,12 @@ it.skipIf(process.platform === 'win32').each([
           ...resolveConfig({}).chat,
           defaultModel: model,
           defaultProvider: provider,
+          reasoningEffort:
+            provider === 'meta'
+              ? ('max' as const)
+              : provider === 'xai'
+                ? ('high' as const)
+                : undefined,
           defaultDeployment: deployment,
           defaultModelSource: 'global' as const,
           reviewer: resolveReviewerSettings({ mode: 'on' }),
@@ -122,12 +128,20 @@ it.skipIf(process.platform === 'win32').each([
           const response = {
             ...terminal,
             output: [
-              { type: 'reasoning', id: 'rs_chat', summary: null },
+              {
+                type: 'reasoning',
+                id: provider === 'meta' ? 'rs_abc123:455' : 'rs_chat',
+                summary: null,
+              },
               { type: 'message', content: [{ type: 'output_text', text: 'Merhaba!' }] },
             ],
           };
           const events = [
-            { type: 'response.output_text.delta', delta: 'Merhaba!' },
+            {
+              type: 'response.output_text.delta',
+              item_id: provider === 'meta' ? 'msg_abc123:456' : 'msg_fixture',
+              delta: 'Merhaba!',
+            },
             { type: 'response.completed', response },
           ].map(
             (event, sequence_number) =>
@@ -217,7 +231,11 @@ it.skipIf(process.platform === 'win32').each([
           }
           expect(turns).toMatchObject([{ stopReason: 'stop' }]);
           expect(requests).toHaveLength(2);
-          expect(requests[1]).toMatchObject({ model, stream: true });
+          expect(requests[1]).toMatchObject({
+            model,
+            stream: true,
+            reasoning: { effort: provider === 'meta' ? 'max' : 'high' },
+          });
           expect(store.loadSessionCostBreakdown(parent.sessionId)).toMatchObject({
             rows: [
               expect.objectContaining({
