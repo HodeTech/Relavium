@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { extractChatHttpAuthority } from '@relavium/shared';
+import { formatDateTime } from '../render/notation.js';
 import type { SearchOutcome } from './keyed-transport.js';
 import type { PageEvidence } from './page-evidence.js';
 
 export type KeyedSearchStatus = SearchOutcome | 'not-sent';
 
 interface Observation {
+  readonly guidedSearch?: 'Server text' | 'No usable response';
   readonly keyedSearch?: KeyedSearchStatus;
   readonly id: string;
   readonly kind: 'Search hit' | 'Server text' | 'Page read' | 'Page attempt' | 'Search attempt';
@@ -40,7 +42,14 @@ export function liveSources() {
   const entries: Entry[] = [];
   const listeners = new Set<(expired: ReadonlySet<string>) => void>();
   const expire = (calls: Set<string>) => {
-    if (calls.size) for (const listener of listeners) listener(calls);
+    if (!calls.size) return;
+    for (const listener of listeners) {
+      try {
+        listener(new Set(calls));
+      } catch {
+        // A retired view cannot change a completed send or prevent other views from clearing.
+      }
+    }
   };
   let next = 0,
     turn = 0,
@@ -172,12 +181,14 @@ export function liveSources() {
       text: string,
       cut: boolean,
       limitReached = false,
+      guidedSearch?: Observation['guidedSearch'],
     ) {
       record(
         call,
         outcome,
         {
           id: identifier(),
+          ...(guidedSearch ? { guidedSearch } : {}),
           kind: text ? 'Server text' : 'Search attempt',
           title: 'Exa MCP',
           text,
@@ -227,6 +238,7 @@ export function liveSources() {
         hadSources: true as const,
         ...(item.webLimit ? { webLimit: item.webLimit } : {}),
         ...(item.kind === 'Page read' && item.excerpt ? { pageExcerpt: true as const } : {}),
+        ...(item.guidedSearch ? { guidedSearch: item.guidedSearch } : {}),
         ...(item.keyedSearch ? { keyedSearch: item.keyedSearch } : {}),
         ...(target ? { target: target + suffix } : {}),
       };
@@ -270,7 +282,10 @@ export function liveSources() {
             name: 'Same destination',
             value: matching.map((row) => row.id + ' · ' + row.kind).join(', '),
           });
-        fields.push({ name: 'Observed', value: item.retrieved + ' · Publication date unknown' });
+        fields.push({
+          name: 'Observed',
+          value: formatDateTime(item.retrieved) + ' · Publication date unknown',
+        });
         if (item.text)
           fields.push({
             name:

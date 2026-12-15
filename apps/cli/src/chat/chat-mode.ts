@@ -521,19 +521,35 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
     (requested === 'auto' && !deps.autoAccepted())
       ? 'ask'
       : requested;
-  const base = advertiseFor(mode, deps.governed, canAsk || (unattended && mode === 'auto'));
-  const advertise =
-    mode === 'auto' || deps.automaticDelivery === true
-      ? (id: string) =>
-          (!reviewedWeb(id) ||
-            ((id === 'web_search' || (id === 'http_request' && pagePolicies.has(deps.governed))) &&
-              canAsk &&
-              deps.automaticDelivery !== true)) &&
-          (base?.(id) ?? true)
-      : base;
+  const advertise = modeAdvertisement(
+    mode,
+    deps.governed,
+    canAsk,
+    unattended,
+    deps.automaticDelivery,
+  );
   const confirm = confirmFor(mode, deps);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
   return advertise === undefined ? { confirm, ...live } : { advertise, confirm, ...live };
+}
+
+/** Share the effective mode's advertisement with /agent. Dispatch still requires the live policy. */
+export function modeAdvertisement(
+  mode: ChatMode,
+  governed: ReadonlySet<string>,
+  canAsk: boolean,
+  unattended = false,
+  automaticDelivery = false,
+): ((id: string) => boolean) | undefined {
+  const base = advertiseFor(mode, governed, canAsk || (unattended && mode === 'auto'));
+  return mode === 'auto' || automaticDelivery === true
+    ? (id: string) =>
+        (!reviewedWeb(id) ||
+          ((id === 'web_search' || (id === 'http_request' && pagePolicies.has(governed))) &&
+            canAsk &&
+            automaticDelivery !== true)) &&
+        (base?.(id) ?? true)
+    : base;
 }
 
 /**
@@ -1098,28 +1114,8 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
     // The acceptance is read on every decision (ADR-0174 §3): a withdrawal, here or in another process, narrows the very next call of a running
     // turn, and an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
-    if (
-      reviewedWeb(request.toolId) &&
-      (deps.automaticDelivery === true ||
-        (builtMode === 'auto' &&
-          (!live?.privateReview ||
-            deps.canAsk === false ||
-            (request.toolId !== 'web_search' &&
-              (!pagePolicies.has(deps.governed) || !isPagePreview(live.privateReview))))))
-    )
-      return {
-        outcome: 'reject',
-        denialClass: 'mode',
-        reason: 'This Web tool is unavailable in Auto.',
-      };
     const lost = builtMode === 'auto' && !deps.autoAccepted();
     if (lost) deps.onAutoLost?.();
-    if (live?.privateReview && (lost || deps.automaticDelivery === true))
-      return {
-        outcome: 'reject',
-        denialClass: 'mode',
-        reason: 'Network approval is no longer current.',
-      };
     const mode: ChatMode = lost ? 'ask' : builtMode;
     const argv = commandArgv(request);
     let trace: DecisionTrace = {
@@ -1130,6 +1126,23 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
       reviewer: undefined,
     };
+    const denyNetwork = (reason: string): ToolApprovalDecision => {
+      const denied: ToolApprovalDecision = { outcome: 'reject', denialClass: 'mode', reason };
+      recordDecision(deps, request, trace, denied);
+      return denied;
+    };
+    if (deps.automaticDelivery === true && (live?.privateReview || reviewedWeb(request.toolId)))
+      return denyNetwork('This network tool is unavailable during automatic delivery.');
+    if (
+      reviewedWeb(request.toolId) &&
+      builtMode === 'auto' &&
+      (!live?.privateReview ||
+        deps.canAsk === false ||
+        (request.toolId !== 'web_search' &&
+          (!pagePolicies.has(deps.governed) || !isPagePreview(live.privateReview))))
+    )
+      return denyNetwork('This Web tool is unavailable in Auto.');
+    if (live?.privateReview && lost) return denyNetwork('Network approval is no longer current.');
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
     // Deciding a call can take a while (a command's confinement and its availability are looked up first). An approval `auto` gave
     // without showing a card (a pass, or a session-approved command) is therefore confirmed against the record once more: withdrawn meanwhile, the
@@ -1143,12 +1156,7 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       trace.settleReviewer?.(false);
       delete trace.settleReviewer;
       deps.onAutoLost?.();
-      if (live?.privateReview)
-        return {
-          outcome: 'reject',
-          denialClass: 'mode',
-          reason: 'Network approval is no longer current.',
-        };
+      if (live?.privateReview) return denyNetwork('Network approval is no longer current.');
       trace = {
         ...trace,
         scope: 'once',
@@ -1251,7 +1259,7 @@ function modeDecision(
     request.action === 'egress' &&
     deps.canAsk !== false &&
     deps.automaticDelivery !== true &&
-    researchPolicies.get(deps.governed)?.has(request.toolId) &&
+    (trace.mode === 'auto' || researchPolicies.get(deps.governed)?.has(request.toolId)) &&
     live?.privateReview &&
     (request.toolId === 'http_request'
       ? isPagePreview(live.privateReview)

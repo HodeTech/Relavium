@@ -7,7 +7,11 @@ import {
 import { canonicalJson } from '@relavium/shared';
 import { z } from 'zod';
 
-import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
+import {
+  publishMcpAttachmentAnchor,
+  readMcpAttachmentAnchor,
+  readMcpDecisionAnchor,
+} from './attachment-anchor.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 
 export const permissionDigest = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -64,7 +68,10 @@ export function inspectPermission<T>(
   home: string,
   subject: Subject<T>,
   store?: McpAuthorityDatabase,
-  readMarker = (key: string) => readMcpAttachmentAnchor(home, key),
+  readMarker = (key: string) =>
+    subject.kind === 'unattended'
+      ? readMcpDecisionAnchor(home, key)
+      : readMcpAttachmentAnchor(home, key),
 ) {
   const marker = readMarker(subject.subject);
   const row = store?.read(subject);

@@ -9,6 +9,7 @@ import { ToolDeniedByUserError, ToolUnavailableError } from '@relavium/core';
 import type { McpClient } from '@relavium/mcp';
 import type { ChatMode } from '@relavium/shared';
 import { networkSelection, type ChatModeSelection } from '../chat/starting-mode.js';
+import { mcpToolNotSent } from '../engine/mcp-fetch.js';
 import type { WebRecipients } from '../web/project-search.js';
 import { currentWebRecipients } from '../web/recipient-plan.js';
 import { liveSources } from '../web/live-sources.js';
@@ -150,7 +151,7 @@ export function createNetworkSession(
         ...(guided
           ? {
               description:
-                'Search for public sources using a single public phrase. Exa MCP returns unverified server text. Do not send secrets or project details. A suggestion is not a page read. ' +
+                'Search for public sources using a single public phrase (up to 600 Unicode characters and 75 words). Exa MCP is asked for five results and returns unverified server text. Do not send secrets or project details. A suggestion is not a page read. ' +
                 guidance.search,
               llmVisibleParams: {
                 type: 'object',
@@ -195,7 +196,13 @@ export function createNetworkSession(
         reviews.set(review, target.id);
         try {
           const result = await confirm(request, review.signal, fields);
-          if (!review.signal.aborted || signal?.aborted) return result;
+          // A simultaneous policy change must never replace a person's explicit refusal.
+          if (
+            (result.outcome === 'reject' && (result.denialClass ?? 'user') === 'user') ||
+            !review.signal.aborted ||
+            signal?.aborted
+          )
+            return result;
         } catch (error) {
           if (!review.signal.aborted || signal?.aborted) throw error;
         } finally {
@@ -317,6 +324,7 @@ export function createNetworkSession(
               },
             );
           } catch (error) {
+            if (mcpToolNotSent(error)) sent = false;
             if (sent && guided && status === 429 && !ctx.signal?.aborted) {
               stopSearch = active;
               failed = true;
@@ -338,7 +346,8 @@ export function createNetworkSession(
                 );
               throw error;
             }
-            // Without the one-shot admission no send can have started.
+            // The POST was either refused before admission or its fresh
+            // socket failed before HTTP could send the request.
             closed = true;
             throw new ToolUnavailableError(id, 'mcp');
           } finally {
@@ -375,6 +384,7 @@ export function createNetworkSession(
             'text' in evidence ? evidence.text : '',
             'truncated' in evidence && evidence.truncated,
             !failed && reservation?.exhausted(),
+            evidence.kind === 'No usable response' ? 'No usable response' : 'Server text',
           );
           return evidence;
         },

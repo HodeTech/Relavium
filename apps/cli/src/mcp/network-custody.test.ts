@@ -899,6 +899,15 @@ describe.skipIf(process.platform === 'win32')(
         await expect(send('https://tools.example/messages?session=fixture')).rejects.toMatchObject({
           code: 'insecure_url',
         });
+        for (const url of [
+          endpoint,
+          'https://tools.example/other?session=fixture',
+          'https://tools.example:8443/messages?session=fixture',
+        ]) {
+          await expect(send(url, { method: 'POST' })).rejects.toMatchObject({
+            code: 'insecure_url',
+          });
+        }
         expect(f.openConnection).toHaveBeenCalledTimes(1);
       });
     });

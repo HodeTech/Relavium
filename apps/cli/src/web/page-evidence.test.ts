@@ -192,13 +192,43 @@ describe('static page corpus v1', () => {
   it.each(negative)('withholds empty or excluded page %#', async (html) => {
     expect(await extract(html)).toBeUndefined();
   });
+  it('keeps a summary outside a related article and marks omitted regions separately', async () => {
+    const body = '<h1>Setup</h1><p>Limit 30 seconds</p><article><h2>Related</h2>News</article>';
+    expect(await extract(body)).toMatchObject({
+      text: '# Setup\nLimit 30 seconds\n## Related\nNews',
+      excerpt: false,
+    });
+    expect(await extract('<p>Context</p><main>Version 42</main>')).toMatchObject({
+      text: 'Version 42',
+      excerpt: true,
+    });
+  });
+  it('distinguishes repeated headings from paragraphs and keeps their levels', async () => {
+    const doc = '<h1>Linux</h1><h3>Limit</h3><p>2 s</p><h1>macOS</h1><h3>Limit</h3><p>5 s</p>';
+    expect((await extract(doc))?.text).toBe('# Linux\n### Limit\n2 s\n# macOS\n### Limit\n5 s');
+    expect((await extract('<p>Limit</p>'))?.text).toBe('Limit');
+  });
+  it('does not retain a partial Unicode scalar at the parser prefix', async () => {
+    const { htmlPassage } = await import('./page-html.js');
+    const text = 'a'.repeat(24 * 1024 - 1);
+    const parsed = await htmlPassage(text + '🌐', new AbortController().signal);
+    expect(parsed?.cut).toBe(true);
+    expect(parsed?.text).toBe(text);
+  });
+  it.each(['404 errors: causes and remedies', '400 years of astronomy'])(
+    'preserves a guide beginning with a status-like number in %s',
+    async (heading) => {
+      expect(await extract('# ' + heading + '\nGuide.', 'text/markdown')).toBeDefined();
+      expect(await extract('<h1>' + heading + '</h1><p>Guide.</p>')).toBeDefined();
+    },
+  );
   it('shows the title, table relationships and heading hierarchy in order', async () => {
     const evidence = await extract(
       '<head><title>A &amp; B</title></head><body><main><h1>Limits</h1><h2>Timer</h2><table><tr><th>Time</th><td>30 s</td></tr></table></main></body>',
     );
     expect(evidence).toMatchObject({
       title: 'A & B',
-      text: 'Limits\nTimer\nTime | 30 s',
+      text: '# Limits\n## Timer\nTime | 30 s',
       excerpt: false,
     });
   });
@@ -302,6 +332,12 @@ describe('static page corpus v1', () => {
       '<tr><td>8</td><td hidden>20</td><td>off</td></tr></table></main>';
     expect((await extract(table))?.text).toBe('Short (ms) | Long (s) | Flag\n| 30 | on\n8 | | off');
     expect(await extract(table.replace('<td>', '<td rowspan="2">'))).toBeUndefined();
+  });
+  it('never treats an empty heading as page evidence or lets it hide the body', async () => {
+    expect(await extract('<main><h1> <em hidden>skip</em></h1></main>')).toBeUndefined();
+    expect((await extract('<p>Release notes.</p><main><h2> </h2></main>'))?.text).toBe(
+      'Release notes.',
+    );
   });
   it('keeps the visible body when a hidden template contains the only article', async () => {
     expect(

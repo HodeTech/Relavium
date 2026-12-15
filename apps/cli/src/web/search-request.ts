@@ -1,6 +1,5 @@
-import { secretShapedRanges } from '@relavium/core';
 import { z } from 'zod';
-import { untrustedSecretMaskRanges } from '../render/sanitize.js';
+import { unsafeNetworkText } from './network-text.js';
 
 const phrase = z
   .string()
@@ -10,11 +9,9 @@ const phrase = z
     (value) =>
       value.length <= 1200 &&
       value.trim().length > 0 &&
-      !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(value) &&
+      !unsafeNetworkText(value) &&
       Array.from(value).length <= 600 &&
-      value.trim().split(/\s+/u).length <= 75 &&
-      !secretShapedRanges(value).length &&
-      !untrustedSecretMaskRanges(value).length,
+      value.trim().split(/\s+/u).length <= 75,
   );
 const guided = z.object({ query: phrase }).strict();
 const keyed = guided.extend({ maxResults: z.number().int().min(1).max(10).optional() });

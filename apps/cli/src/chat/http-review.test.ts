@@ -37,7 +37,7 @@ describe('one reviewed HTTP request', () => {
       ToolDeniedByUserError,
     );
   });
-  it('requires identity and freshness proof for primary and fallback even when the endpoint is official', () => {
+  it('requires identity and freshness proof for primary and fallback even when the endpoint is official', async () => {
     const access = {
       domains: () => ['docs.example'],
       permits: () => true,
@@ -56,9 +56,11 @@ describe('one reviewed HTTP request', () => {
       endpointKind: () => 'official' as const,
     };
     const endpointBaseIdentity = (id: string) => 'https://' + id + '.example';
-    expect(authoredHttp(access, plan, { ...base, endpointBaseIdentity }, 'owner')).toBeUndefined();
     expect(
-      authoredHttp(access, plan, { ...base, endpointCurrent: () => true }, 'owner'),
+      authoredHttp(access, plan, { ...base, endpointBaseIdentity }, 'owner', () => true),
+    ).toBeUndefined();
+    expect(
+      authoredHttp(access, plan, { ...base, endpointCurrent: () => true }, 'owner', () => true),
     ).toBeUndefined();
     let live = true;
     const profile = authoredHttp(
@@ -70,6 +72,7 @@ describe('one reviewed HTTP request', () => {
         endpointCurrent: (id) => id !== 'openai' || live,
       },
       'owner',
+      () => true,
     );
     expect(profile?.available()).toBe(true);
     live = false;
@@ -82,7 +85,7 @@ describe('one reviewed HTTP request', () => {
       ],
     };
     const supported = { ...base, endpointBaseIdentity, endpointCurrent: () => true };
-    expect(authoredHttp(access, incompatible, supported, 'owner')).toBeUndefined();
+    expect(authoredHttp(access, incompatible, supported, 'owner', () => true)).toBeUndefined();
     let binding = 'original';
     const bound: ProviderResolver = {
       ...supported,
@@ -91,8 +94,39 @@ describe('one reviewed HTTP request', () => {
         attemptBinding: entry.index === 1 ? binding : 'unchanged',
       }),
     };
-    const watched = authoredHttp(access, plan, bound, 'owner');
+    let invalidate = () => {};
+    const watched = authoredHttp(
+      {
+        ...access,
+        observe: (listener) => {
+          invalidate = listener;
+          return () => {};
+        },
+      },
+      plan,
+      bound,
+      'owner',
+      () => true,
+    );
     expect(watched?.available()).toBe(true);
+    const declined = watched?.pending({
+      confirm: () => {
+        binding = 'revoked';
+        invalidate();
+        return Promise.resolve({ outcome: 'reject' });
+      },
+    });
+    const review = declined?.context.reviewNetwork({ url }, { url });
+    if (!review) throw new Error('missing review');
+    await expect(
+      declined?.context.approval?.confirm?.(
+        { toolId: 'http_request', action: 'egress', preview: {}, unredactedPreview: {} },
+        undefined,
+        { preview: review, privateReview: review, callId: 'call' },
+      ),
+    ).resolves.toEqual({ outcome: 'reject' });
+    declined?.close();
+    binding = 'original';
     const pending = watched?.pending(undefined);
     expect(pending?.context.reviewNetwork({ url }, { url }).target).toContain('2 models');
     binding = 'other';

@@ -1,9 +1,10 @@
-import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { offlineWebEgress } from './offline-egress.test-support.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { withLocalMcpAuthority } from '../mcp/authority-store.js';
 import { withMcpOperatorClaim } from '../config/write.js';
 import { projectSearch, prepareSearchChoice, selectedSearchCurrent } from './project-search.js';
 import {
@@ -99,9 +100,28 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
     expect(resolve(key().version)).toBe(second);
     expect(selectedSearchCurrent(project, version, key(), recipients)).toBe(false);
     expect(view().affected).toBe(0);
-    for (const item of [first, second])
-      expect(readFileSync(join(home, '.relavium', 'mcp-authority.db')).includes(item)).toBe(false);
+    // Inspect the whole isolated home while SQLite still holds any WAL/SHM
+    // files, including any config and independent publication markers.
+    const inspect = () =>
+      withLocalMcpAuthority(home, false, () => {
+        const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter((entry) =>
+          entry.isFile(),
+        );
+        expect(files.some((entry) => entry.name === 'mcp-authority.db')).toBe(true);
+        expect(files.some((entry) => entry.parentPath.endsWith('mcp-attachment-anchors-v1'))).toBe(
+          true,
+        );
+        for (const file of files) {
+          const content = readFileSync(join(file.parentPath, file.name));
+          for (const item of [first, second]) {
+            expect(file.name.includes(item)).toBe(false);
+            expect(content.includes(item)).toBe(false);
+          }
+        }
+      });
+    inspect();
     view().change('remove', accept);
+    inspect();
     expect(keyedBinding(home, profile)).toBeUndefined();
     expect([...keys.values()]).toEqual(['withdrawn']);
   });

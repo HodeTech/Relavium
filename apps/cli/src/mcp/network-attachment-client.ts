@@ -56,10 +56,12 @@ export async function openNetworkAttachment(
   const autoProof = { version: auto.version, recipients: session.recipients.proof };
   let retired = false;
   let retire: (() => void) | undefined;
-  const permitted = (): readonly string[] => {
-    if (retired) return [];
+  // An empty Auto subset suspends this mode only. Losing the underlying
+  // attachment (or the selected route) retires the client permanently.
+  const permitted = (): readonly string[] | undefined => {
+    if (retired) return undefined;
     const mode = session.mode();
-    if (!mode) return [];
+    if (!mode) return undefined;
     if (
       selection &&
       !selectedSearchCurrent(
@@ -69,17 +71,25 @@ export async function openNetworkAttachment(
         session.recipients,
       )
     )
-      return [];
-    return permittedNetworkTools(target, revision, mode === 'auto' ? autoProof : undefined);
+      return undefined;
+    const allowed = permittedNetworkTools(
+      target,
+      revision,
+      mode === 'auto' ? autoProof : undefined,
+    );
+    if (allowed.length) return allowed;
+    return mode === 'auto' && permittedNetworkTools(target, revision).length ? [] : undefined;
   };
   const assertCurrent = () => {
     if (session.suspended()) throw refuse();
+    let allowed: readonly string[] | undefined;
     try {
-      if (permitted().length) return;
+      allowed = permitted();
     } catch {
       // A failed read cannot retain a connection on previously observed authority.
     }
-    retire?.();
+    if (allowed?.length) return;
+    if (!allowed) retire?.();
     throw refuse();
   };
   assertCurrent();
@@ -162,7 +172,7 @@ export async function openNetworkAttachment(
       if (retired || session.suspended()) return hidden;
       try {
         const allowed = permitted();
-        if (!allowed.length || !ids.size) {
+        if (!allowed || !ids.size) {
           retire?.();
           return hidden;
         }

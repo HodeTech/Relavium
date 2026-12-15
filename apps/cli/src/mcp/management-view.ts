@@ -1,3 +1,6 @@
+import { nodeEgressDeps } from '@relavium/db';
+import { composeNetworkProfiles } from '../web/installed-profiles.js';
+import { installed } from '../web/network-targets.js';
 import { currentWebRecipients } from '../web/recipient-plan.js';
 import { projectSearch, selectedSearchCurrent } from '../web/project-search.js';
 import { resolveHomeDir } from '../config/load.js';
@@ -37,6 +40,19 @@ export interface McpManagementPageRequest {
   readonly selection?: McpRegistrationSelection;
 }
 
+// Local comparisons need only the installed transport rules. This profile
+// never goes to an interactive review, a connection or a chat session.
+export function mcpInspectionProfiles() {
+  return composeNetworkProfiles(
+    {
+      connections: installed.connections ?? [],
+      ...(installed.guidedSchema ? { guidedSchema: installed.guidedSchema } : {}),
+    },
+    nodeEgressDeps,
+    () => true,
+  );
+}
+
 function networkAvailable(row: LocalMcpRegistration, access: NetworkReviewAccess): boolean {
   try {
     return networkAttachmentProfile(row, access.profiles) !== undefined;
@@ -58,7 +74,7 @@ function autoView(
 ) {
   if (!saved) return undefined;
   const ids = saved.value?.ids.filter((id) => !containsCredentialText(id)) ?? [];
-  const status = (state: 'off' | 'review_required' | 'approved' | 'paused') => ({
+  const status = (state: 'off' | 'review_required' | 'approved' | 'paused' | 'unverified') => ({
     version: saved.version,
     state,
     ids,
@@ -71,7 +87,9 @@ function autoView(
   )
     return status('review_required');
   try {
-    const plan = access?.recipients();
+    // Shell and authored-chat management have no built-in recipient plan.
+    if (!access) return status('unverified');
+    const plan = access.recipients();
     if (!currentWebRecipients(plan) || saved.value.recipients !== plan.proof)
       return status('review_required');
     if (target) {
@@ -149,7 +167,9 @@ export async function readMcpManagementView(
       return undefined;
     }
   })();
-  const readProof = decisions && access ? networkProofReader(context, access.profiles) : undefined;
+  const profiles =
+    access?.profiles ?? (context.configPath === undefined ? mcpInspectionProfiles() : undefined);
+  const readProof = decisions && profiles ? networkProofReader(context, profiles) : undefined;
   const registrations = await Promise.all(
     rows.map(async (row) => {
       const safe = projectMcpRegistration(row);
@@ -174,16 +194,10 @@ export async function readMcpManagementView(
             if (decision.current && retired) {
               if (
                 purpose === 'guided-search' &&
-                access &&
+                profiles &&
                 !guidedServiceConflict(all, row.registration.name)
               )
-                network = prepareNetworkAttachmentTarget(
-                  context,
-                  row,
-                  scope,
-                  access.profiles,
-                  purpose,
-                );
+                network = prepareNetworkAttachmentTarget(context, row, scope, profiles, purpose);
               const target =
                 purpose === 'tools'
                   ? readProof?.(row, scope, state?.credential)
@@ -244,7 +258,8 @@ export async function readMcpManagementView(
       );
       const attached = attachments.filter((item) => item !== undefined);
       const scoped = decisions?.get(row.registration.name);
-      const effectiveScope = scoped?.project !== undefined ? 'project' : 'operator';
+      const effectiveScope: 'project' | 'operator' =
+        scoped?.project !== undefined ? 'project' : 'operator';
       const effective = attached.find(({ scope }) => scope === effectiveScope);
       return {
         ...safe,

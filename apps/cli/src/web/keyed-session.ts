@@ -5,6 +5,7 @@ import {
   type ToolApprovalContext,
   type ToolDispatchContext,
 } from '@relavium/core';
+import { z } from 'zod';
 import { GUIDED_SEARCH_ENDPOINT } from '../mcp/attachment-target.js';
 import { researchDefinition, searchPreview } from './page-identity.js';
 import { sendPublicSearch } from './public-search.js';
@@ -99,6 +100,15 @@ export function keyedSession(
       if (original.source !== 'builtin' || original.id !== id) return refuse();
       const def: ToolDef = {
         ...original,
+        parseArgs(raw) {
+          const args = original.parseArgs(raw);
+          if (args && typeof args === 'object' && 'maxResults' in args)
+            z.object({
+              maxResults:
+                pin?.binding.route === 'exa-public' ? z.never() : z.number().int().min(1).max(10),
+            }).parse(args);
+          return args;
+        },
         // Advertisement captures the route before the engine reads the
         // schema. Dispatch still validates the binding and exact turn.
         get llmVisibleParams() {
@@ -109,7 +119,15 @@ export function keyedSession(
                 required: ['query'],
                 additionalProperties: false,
               }
-            : original.llmVisibleParams;
+            : {
+                type: 'object',
+                properties: {
+                  query: { type: 'string', minLength: 1, maxLength: 600 },
+                  maxResults: { type: 'integer', minimum: 1, maximum: 10 },
+                },
+                required: ['query'],
+                additionalProperties: false,
+              };
         },
         get description() {
           const description =
@@ -193,8 +211,7 @@ export function keyedSession(
         }
         input = args;
         admitted = query;
-        const risk =
-          publicWeb && (query.query.length > 250 || /@|:\/\/|[A-Za-z0-9_-]{36}/u.test(query.query));
+        const risk = query.query.length > 250 || /@|:\/\/|[A-Za-z0-9_-]{36}/u.test(query.query);
         const warning = risk
           ? [{ name: 'Review', value: 'Check this phrase for personal or private data.' }]
           : [];
@@ -229,7 +246,7 @@ export function keyedSession(
             ...warning,
           ],
         );
-        return publicWeb ? searchPreview(preview, risk) : preview;
+        return searchPreview(preview, risk);
       };
       calls.set(reviewNetwork, async (args, ctx) => {
         if (!approved || started || input !== args || !admitted) return refuse();
@@ -240,7 +257,7 @@ export function keyedSession(
           sent = true;
         };
         if (anonymous) {
-          const { evidence, failure } = await sendPublicSearch(
+          const { evidence, failure, notSent } = await sendPublicSearch(
             context,
             binding.version,
             admitted.query,
@@ -249,6 +266,7 @@ export function keyedSession(
             admit,
             cleanupUncertain,
           );
+          if (notSent) sent = false;
           failed = !sent || !evidence || evidence.kind === 'No usable response';
           summary = failed
             ? (failure ?? 'No usable response') +

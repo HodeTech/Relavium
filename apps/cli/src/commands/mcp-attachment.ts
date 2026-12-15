@@ -31,7 +31,6 @@ import {
 import {
   currentMcpAttachmentTarget,
   prepareNetworkAttachmentTarget,
-  type NetworkMcpProfiles,
   prepareMcpAttachmentTarget,
 } from '../mcp/attachment-target.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
@@ -39,6 +38,8 @@ import { prepareMcpAttachmentReview, prepareMcpReplacement } from '../mcp/attach
 import { networkAutoPermission, withdrawNetworkAuto } from '../mcp/network-permission.js';
 import { mcpRegistrationSelectionNamespace, readMcpRegistrations } from '../mcp/registrations.js';
 import { mcpToolRetirements } from '../mcp/tool-retirement.js';
+import { installedNetworkProfiles } from '../web/installed-profiles.js';
+import { mcpInspectionProfiles } from '../mcp/management-view.js';
 import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-review.js';
 import { CliError } from '../process/cli-error.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
@@ -84,7 +85,6 @@ export function mcpAttachmentCommand(
   action: McpAttachmentAction,
   input: CommandInput,
   ctx: DispatchContext,
-  profiles?: NetworkMcpProfiles,
 ): Promise<ExitCode> {
   return withCommandLifetime(ctx, async (owned) => {
     const { global, io, commandLifetime } = owned;
@@ -213,6 +213,11 @@ export function mcpAttachmentCommand(
       );
       if (entry === undefined || entry.registration.disabled === true)
         return refuse('registration_unavailable', 'Choose an enabled MCP registration.');
+      // A non-interactive caller can only compare an exact existing
+      // decision locally. Discovery requires the live, same-terminal gate.
+      const profiles = tty
+        ? installedNetworkProfiles(io, global).networkProfiles
+        : mcpInspectionProfiles();
       if (entry.registration.transport !== 'stdio' && !profiles?.current())
         return refuse('network_activation_gated', 'Network tools unavailable for built-in chat.');
       const target =

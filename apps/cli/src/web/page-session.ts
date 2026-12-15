@@ -9,6 +9,7 @@ import { extractChatHttpAuthority } from '@relavium/shared';
 import type { ChatHttpAccess } from '../chat/chat-http.js';
 import type { NetworkSession } from '../mcp/network-session.js';
 import { checkedNetworkPreview } from '../mcp/network-disclosure.js';
+import { formatDate } from '../render/notation.js';
 import { pageDefinition, pagePreview } from './page-identity.js';
 import { pageRequest } from './page-evidence.js';
 import { effectivePages } from './page-permissions.js';
@@ -21,14 +22,21 @@ function pageReviewReason(raw: string) {
   const url = new URL(raw);
   if (url.port) return 'The destination uses a nonstandard port.';
   if (url.search) return 'The site will receive query parameters.';
-  const path = decodeURIComponent(url.pathname);
+  // Inspect decoded words as well as compound path forms. An ambiguous
+  // escape, path parameter or opaque identifier is never a routine read.
+  const path = decodeURIComponent(url.pathname).normalize('NFKC');
+  const words = path.replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/(\p{Ll})(\p{Lu})/gu, '$1-$2');
   if (
-    /(?:^|[^a-z])(?:logout|signout|delete|remove|unsubscribe|confirm|activate|revoke|reset|callback|approve|purchase|transfer|webhook)(?:[^a-z]|$)/iu.test(
-      path,
+    /(?:^|[^a-z])(?:log[-_. ]?out|sign[-_. ]?out|cancel|delete|remove|unsubscribe|subscribe|confirm|activate|deactivate|revoke|reset|callback|approve|reject|accept|decline|purchase|transfer|checkout|pay|submit|verify|redeem|authorize|webhook)(?:[^a-z]|$)/iu.test(
+      path + ' ' + words,
     )
   )
     return 'This link may change remote state.';
-  if (path.length > 512 || /[a-z0-9_-]{64}/iu.test(path))
+  if (
+    path.length > 512 ||
+    /[%?;#=\\]|[a-z0-9_-]{64}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/iu.test(path) ||
+    path.split('/').some((part) => /^[a-z0-9_-]{24,}$/iu.test(part) && /\d/u.test(part))
+  )
     return 'The link contains a long or opaque value.';
   return undefined;
 }
@@ -157,7 +165,13 @@ export function pageSession(
         });
         try {
           const outcome = await original(request, review.signal, live);
-          if (!review.signal.aborted || signal?.aborted) return outcome;
+          // A simultaneous policy change must never replace a person's explicit refusal.
+          if (
+            (outcome.outcome === 'reject' && (outcome.denialClass ?? 'user') === 'user') ||
+            !review.signal.aborted ||
+            signal?.aborted
+          )
+            return outcome;
         } catch (error) {
           if (!review.signal.aborted || signal?.aborted) throw error;
         } finally {
@@ -181,10 +195,7 @@ export function pageSession(
         const { labels } = network.recipients;
         const destination = extractChatHttpAuthority(request.url);
         if (!destination) return refuse();
-        const risk =
-          network.profiles.publicWeb && captured.mode === 'auto'
-            ? pageReviewReason(request.url)
-            : undefined;
+        const risk = captured.mode === 'auto' ? pageReviewReason(request.url) : undefined;
         return pagePreview(
           checkedNetworkPreview(
             id,
@@ -228,7 +239,12 @@ export function pageSession(
         summary = result.summary + (slot?.exhausted() ? ' Page limit reached.' : '');
         if (!result.sent) throw new ToolUnavailableError(id, 'page');
         const details = result.retryAt
-          ? summary + ' Site suggests waiting until ' + result.retryAt
+          ? summary +
+            ' Site suggests waiting until ' +
+            formatDate(result.retryAt) +
+            ' ' +
+            result.retryAt.slice(11, 19) +
+            ' UTC'
           : summary;
         network.sources.page(
           ctx.effectAttempt?.toolCallId,

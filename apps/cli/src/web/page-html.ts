@@ -1,6 +1,7 @@
 import { finished } from 'node:stream/promises';
 import { setImmediate } from 'node:timers/promises';
 import { SAXParser } from 'parse5-sax-parser';
+import { codePointBoundary } from '../render/output-masking.js';
 
 const excluded = new Set([
   'script',
@@ -107,6 +108,7 @@ class Passage {
   #line = 1;
   readonly rows = new Set<number>();
   cut = false;
+  heading = '';
   append(value: string, verbatim = false) {
     if (this.cut) return;
     const remaining = 24 * 1024 - this.#text.length;
@@ -115,12 +117,18 @@ class Passage {
       part = part.replace(/\s+/gu, ' ');
       if (!this.#text || /[ \n]$/u.test(this.#text)) part = part.trimStart();
     }
+    if (this.heading && part.trim()) {
+      part = this.heading + part.trimStart();
+      this.heading = '';
+    }
     if (part.length > remaining) this.cut = true;
-    const retained = part.slice(0, remaining);
+    const end = codePointBoundary(part, remaining);
+    const retained = part.slice(0, end);
     if (retained.includes('\n')) this.#line += retained.split('\n').length - 1;
     this.#text += retained;
   }
   line(completeRow = false) {
+    this.heading = '';
     if (!this.#text || this.cut || this.#text.endsWith('\n')) return;
     if (completeRow) this.rows.add(this.#line);
     this.append('\n', true);
@@ -215,7 +223,7 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
       !!parent?.content ||
       (!row &&
         (name === 'main' ||
-          name === 'article' ||
+          // A related article must not displace the page around it.
           attrs.some((a) => a.name === 'role' && a.value === 'main')));
     if (content && !head && !hidden) preferred = true;
     if (!empty.has(name) && !(foreign && selfClosing))
@@ -241,7 +249,10 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
       if (row.cells++ > 0) target().cell();
     } else if (!hidden && !head && block.has(name)) {
       if (parent?.row) target().gap();
-      else target().line();
+      else {
+        target().line();
+        if (/^h[1-6]$/u.test(name)) target().heading = '#'.repeat(Number(name[1])) + ' ';
+      }
     }
   });
   parser.on('endTag', ({ tagName: name }) => {
@@ -277,12 +288,14 @@ export async function htmlPassage(input: string, signal: AbortSignal) {
     parser.end();
     await complete;
   }
-  const passage = preferred ? main : body;
+  const useMain = preferred && !!main.text().trim();
+  const passage = useMain ? main : body;
   if (invalid) return undefined;
   return {
     text: passage.text(),
     rows: passage.rows,
     title: title.cut ? '' : title.text(),
     cut: passage.cut,
+    omitted: useMain && (body.cut || !!body.text().trim()),
   };
 }

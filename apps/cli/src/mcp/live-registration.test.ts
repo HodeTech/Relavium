@@ -243,7 +243,7 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
-    it('keeps shell network attachment gated and requires reviewed credentials', async () => {
+    it('requires reviewed credentials for a shell network attachment', async () => {
       vi.stubEnv('HOME', context.home);
       vi.stubEnv('USERPROFILE', context.home);
       prepareMcpRegistration(context, {
@@ -254,7 +254,7 @@ describe.skipIf(process.platform === 'win32')(
         throw new Error('unexpected native operation');
       });
       for (const [action, argument, reason] of [
-        ['attach', 'local', 'network_activation_gated'],
+        ['attach', 'local', 'attachment_target_unavailable'],
         ['set-secret', 'offline', 'binding_required'],
         ['test', 'local', 'credential_binding_required'],
       ] as const) {

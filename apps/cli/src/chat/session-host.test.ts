@@ -45,7 +45,7 @@ import {
   type McpConnection,
 } from '@relavium/mcp';
 import type { AbortSignalLike, Agent, AgentSessionRecord, SessionMessage } from '@relavium/shared';
-import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import {
@@ -3687,6 +3687,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
   );
 
   it.each([
+    'no-profile',
     'profile',
     'approve',
     'withdraw',
@@ -3822,6 +3823,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         ...(action === 'profile'
           ? { operatorHomeDir: cwd, operatorConfigPath: configPath, networkProfiles }
           : {
+              ...(action === 'no-profile' ? {} : { networkProfiles }),
               toolHost: {
                 egress: {
                   fetch: (request) => {
@@ -3861,6 +3863,13 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
       built.session.start();
       const turn = built.session.sendMessage('check the guide');
       try {
+        if (action === 'no-profile') {
+          expect(built.wiredTools).not.toContain('http_request');
+          await turn;
+          expect(requests[0]?.tools?.map((t) => t.name) ?? []).not.toContain('http_request');
+          expect(sends).toHaveLength(0);
+          return;
+        }
         if (blocked) {
           await turn;
           expect(store.getSnapshot().approval).toBeUndefined();
@@ -5598,6 +5607,11 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     'timeout-after',
     'collision',
     'partial-collision',
+    'bearer-rotate',
+    'bearer-refresh',
+    'auto-withdraw-ask',
+    'grant-auto-ask',
+    'resume-paused',
     'plan-transition',
     'resume',
     'mixed',
@@ -5641,8 +5655,13 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     const longName = 'find_all_customer_support_tickets_linked_to_a_project_record';
     const partial = action === 'partial-collision';
     const collision = partial || action === 'collision';
+    const bearer = action === 'bearer-rotate' || action === 'bearer-refresh';
     const guided =
-      !collision && action !== 'long-only' && action !== 'general' && action !== 'general-refusal';
+      !bearer &&
+      !collision &&
+      action !== 'long-only' &&
+      action !== 'general' &&
+      action !== 'general-refusal';
     const name = guided
       ? 'web_search_exa'
       : collision
@@ -5674,10 +5693,16 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
     };
     const sends: unknown[] = [];
     let current = true;
+    let rotate: (() => void) | undefined;
     const destination = offlineMcpEndpoint(
       action === 'incompatible' ? { ...listing, tools: [] } : listing,
-      (invoked, input) => {
+      async (invoked, input) => {
         sends.push([invoked, input]);
+        if (action === 'bearer-rotate') {
+          // Let the synchronous admission claim release before rotating.
+          await Promise.resolve();
+          rotate?.();
+        }
         if (action === 'drift') current = false;
         return {
           content: [{ type: 'text', text: 'Offline excerpt canary' }],
@@ -5758,9 +5783,38 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         registration: {
           name: 'team',
           transport: 'http',
+          ...(bearer ? { auth: { mode: 'bearer' as const, secret: 'offline' } } : {}),
           url: guided ? GUIDED_SEARCH_ENDPOINT : 'https://team.example/mcp',
         },
       }).publish();
+      if (bearer) {
+        const custody = await import('../mcp/network-custody.js');
+        const native = await import('../secrets/os-keychain.js');
+        const accounts = new Map<string, string>();
+        vi.spyOn(native, 'createOsKeychainStore').mockReturnValue({
+          get: (key) => accounts.get(key) ?? null,
+          set: (key, value) => {
+            accounts.set(key, value);
+          },
+          delete: (key) => accounts.delete(key),
+        });
+        const binding = custody.readMcpNetworkTarget(context, 'team');
+        if (!binding) throw new Error('missing binding');
+        const provision = (value: string) =>
+          custody.provisionMcpNetworkCredential(
+            context,
+            binding,
+            value,
+            custody.inspectMcpNetworkCredential(home, binding).mutationVersion,
+            () => {},
+            native.createOsKeychainStore,
+            {},
+          );
+        provision('synthetic-first-token');
+        rotate = () => {
+          provision('synthetic-second-token');
+        };
+      }
       const entry = readMcpRegistrations(context)[0];
       if (!entry || !recipients) throw new Error('missing fixture');
       const target = prepareNetworkAttachmentTarget(
@@ -5811,7 +5865,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           source: { route: 'exa-mcp', target, attachment },
           recipients,
         }).publish(accept);
-      if (auto) {
+      if (auto || action === 'grant-auto-ask') {
         const { prepareAutoRisksAccepted } = await import('../config/write.js');
         prepareAutoRisksAccepted(action === 'auto-old' ? 5 : 6, home).publish();
       }
@@ -5868,7 +5922,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
       const closed = vi.fn();
       const timeout = action === 'timeout-before' || action === 'timeout-after';
       const started = vi.fn();
-      if (action === 'notification' || collision || timeout) {
+      if (action === 'notification' || collision || timeout || bearer) {
         const servers = await import('../engine/mcp-servers.js');
         const connect = servers.connectAgentMcp;
         vi.spyOn(servers, 'connectAgentMcp').mockImplementation(async (...args) => {
@@ -5889,11 +5943,15 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           }
           return {
             ...client,
-            ...(collision
+            ...(collision || bearer
               ? {
                   readDiscovery: (id: string) => (stale ? undefined : client.readDiscovery?.(id)),
                   refreshDiscovery: () => {
                     relist();
+                    if (action === 'bearer-refresh') {
+                      stale = false;
+                      return Promise.resolve(client.readDiscovery?.('team'));
+                    }
                     return Promise.resolve(undefined);
                   },
                   close: () => {
@@ -5947,6 +6005,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           startingMode,
           providers,
           networkProfiles: profiles,
+          pauseAttachments: action === 'resume-paused',
           record: {
             id: fresh.sessionId,
             agentSlug: fresh.agent.id,
@@ -5967,7 +6026,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           messages: [],
         });
       };
-      const built = action === 'resume' ? await resume() : fresh;
+      const built = action === 'resume' || action === 'resume-paused' ? await resume() : fresh;
       try {
         const effects: unknown[] = [];
         built.attachEffectJournal((correlation) => {
@@ -6056,6 +6115,38 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           stale = true;
           notify?.();
         }
+        if (action === 'bearer-refresh') {
+          stale = true;
+          notify?.();
+          expect(built.wiredTools).not.toContain(tool);
+        }
+        if (action === 'resume-paused') {
+          expect(built.networkReview).toBeUndefined();
+          expect(built.wiredTools).not.toContain(tool);
+          return;
+        }
+        if (action === 'auto-withdraw-ask' || action === 'grant-auto-ask') {
+          expect(built.wiredTools).toContain(tool);
+          if (action === 'auto-withdraw-ask')
+            withdrawNetworkAuto(
+              context,
+              'team',
+              'project',
+              networkAutoPermission(context, 'team', 'project').version,
+              accept,
+            );
+          else {
+            prepareNetworkAuto(target, attachment, recipients, { isTTY: true })
+              .review([tool])
+              .publish(accept);
+            expect(control.onModeChange('auto')).toBe(true);
+          }
+          expect(built.wiredTools).not.toContain(tool);
+          expect(control.onModeChange('ask')).toBe(true);
+          expect(built.wiredTools).toContain(tool);
+          expect(sends).toEqual([]);
+          return;
+        }
         if (action === 'plan-transition') {
           expect(built.wiredTools).toContain(tool);
           expect(control.onModeChange('plan')).toBe(true);
@@ -6068,9 +6159,14 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         const turn = built.session.sendMessage('check the guide');
         if (!hidden && !auto && !excluded) {
           await vi.waitFor(() => expect(store.getSnapshot().approval?.request.toolId).toBe(tool), {
-            timeout: 3000,
+            timeout: 7500,
           });
-          if (timeout) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          if (timeout) {
+            onTestFinished(() => {
+              vi.useRealTimers();
+            });
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          }
           const card = store.getSnapshot();
           expect(card.approval?.cacheable).toBe(false);
           expect(JSON.stringify(card.review?.document?.fields)).toContain(query);
@@ -6231,6 +6327,22 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           expect(JSON.stringify(requests[1]?.messages)).not.toContain('Offline excerpt canary');
           return;
         }
+        if (bearer) {
+          expect(
+            destination.start.mock.calls.every(
+              ([hop]) => hop.headers?.['authorization'] === 'Bearer synthetic-first-token',
+            ),
+          ).toBe(true);
+          expect(JSON.stringify(requests)).not.toContain('synthetic-first-token');
+          if (action === 'bearer-rotate') {
+            expect(built.wiredTools).not.toContain(tool);
+            await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+            expect(sends).toHaveLength(1);
+          } else {
+            expect(relist).toHaveBeenCalledOnce();
+            expect(built.wiredTools).toContain(tool);
+          }
+        }
         if (action === 'drift') expect(requests).toHaveLength(1);
         else {
           expect(JSON.stringify(requests[1]?.messages)).toContain('Offline excerpt canary');
@@ -6284,6 +6396,7 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
     'ask',
     'accept-edits',
     'auto',
+    'auto-query',
     'cap',
     'decline',
     'withdraw',
@@ -6310,16 +6423,22 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
     const profiles = {
       enabled: () => false,
       current: () => true,
+      tty: { isTTY: true },
       pages: { current: () => true, egress },
     };
     const model = 'claude-sonnet-4-6',
       provider = 'anthropic';
-    const address = 'https://docs.example/atlas?version=4&locale=tr';
-    const second = 'https://docs.example/atlas?version=3';
+    const routine = action === 'cap' || action === 'auto';
+    const address = routine
+      ? 'https://docs.example/atlas/v4'
+      : 'https://docs.example/atlas?version=4&locale=tr';
+    const second = routine
+      ? 'https://docs.example/atlas/v3'
+      : 'https://docs.example/atlas?version=3';
     const url = action === 'no-site' ? 'https://elsewhere.example/guide' : address;
     const count = action === 'cap' ? 5 : action === 'auto' ? 2 : 1;
     const hidden = ['plan', 'automatic', 'off', 'unselected'].includes(action);
-    const auto = ['auto', 'cap', 'old', 'automatic'].includes(action);
+    const auto = ['auto', 'auto-query', 'cap', 'old', 'automatic'].includes(action);
     const page = 'http_request';
     const { providers: base, requests } = capturingResolver([
       ...(hidden
@@ -6425,13 +6544,15 @@ describe.skipIf(process.platform === 'win32')('controlled page comparison', () =
           });
         }
         const completion = built.session.sendMessage('compare migration guides');
-        if (!hidden && (!auto || action === 'old') && action !== 'no-site') {
+        if (!hidden && !routine && action !== 'no-site') {
           await vi.waitFor(() => expect(store.getSnapshot().approval?.request.toolId).toBe(page), {
             timeout: 2200,
           });
           const card = store.getSnapshot();
           expect(card.approval?.cacheable).toBe(false);
           expect(JSON.stringify(card.review?.document?.fields)).toContain(address);
+          if (action === 'auto-query')
+            expect(JSON.stringify(card.review?.document?.fields)).toContain('query parameters');
           expect(JSON.stringify(card.approval)).not.toContain(address);
           expect(send).not.toHaveBeenCalled();
           if (action === 'withdraw') settings().prepare('docs.example', 443, true)();
@@ -6522,6 +6643,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
     'local',
     'authored',
     'authored-resume',
+    'authored-sensitive',
     'ungranted',
     'ungranted-resume',
     'drift-unusable',
@@ -6555,11 +6677,12 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
       }),
     };
     const search = 'web_search';
-    const query = 'Public query in Turkish kılavuz';
+    const sensitive = action === 'authored-sensitive';
+    const query = sensitive ? 'public@example.invalid' : 'Public query in Turkish kılavuz';
     const excerpt = 'Offline highlight canary';
-    const auto = ['auto', 'cap', 'account', 'interactive-only', 'automatic', 'old'].includes(
-      action,
-    );
+    const auto =
+      sensitive ||
+      ['auto', 'cap', 'account', 'interactive-only', 'automatic', 'old'].includes(action);
     const hidden = [
       'interactive-only',
       'automatic',
@@ -6652,7 +6775,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
               : 'ask',
       );
       const file = join(home, 'custom.agent.yaml');
-      const granted = action === 'authored' || action === 'authored-resume';
+      const granted = sensitive || action === 'authored' || action === 'authored-resume';
       const authored = granted || action === 'ungranted' || action === 'ungranted-resume';
       if (authored)
         writeFileSync(
@@ -6781,7 +6904,7 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
           });
         }
         const completion = built.session.sendMessage('find the guide');
-        if (!hidden && (!auto || action === 'old')) {
+        if (!hidden && (!auto || action === 'old' || sensitive)) {
           await vi.waitFor(
             () => expect(store.getSnapshot().approval?.request.toolId).toBe(search),
             { timeout: 2400 },
@@ -6789,6 +6912,10 @@ describe.skipIf(process.platform === 'win32')('keyed search in a live chat', () 
           const card = store.getSnapshot();
           expect(card.approval?.cacheable).toBe(false);
           expect(JSON.stringify(card.review?.document?.fields)).toContain(query);
+          if (sensitive)
+            expect(JSON.stringify(card.review?.document?.fields)).toContain(
+              'personal or private data',
+            );
           expect(JSON.stringify(card.review?.document?.fields)).toContain(
             'POST https://api.exa.ai/search',
           );

@@ -1,8 +1,8 @@
-import { ToolDeniedByUserError, secretShapedRanges, type ToolPreview } from '@relavium/core';
+import { ToolDeniedByUserError, type ToolPreview } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 import { z } from 'zod';
 import type { NetworkAttachmentTarget } from './attachment-target.js';
-import { untrustedSecretMaskRanges } from '../render/sanitize.js';
+import { unsafeNetworkText } from '../web/network-text.js';
 import type { WebRecipients } from '../web/project-search.js';
 import { guidedEvidence } from '../web/search-evidence.js';
 
@@ -69,13 +69,7 @@ export function checkedNetworkPreview(
   fields: readonly { name: string; value: string }[],
 ): ToolPreview {
   const text = [action, ...fields.map(({ name, value }) => name + ' ' + value)].join(' ');
-  if (
-    text.length > 4096 ||
-    Buffer.byteLength(text) > 12 * 1024 ||
-    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(text) ||
-    secretShapedRanges(text).length ||
-    untrustedSecretMaskRanges(text).length
-  )
+  if (text.length > 4096 || Buffer.byteLength(text) > 12 * 1024 || unsafeNetworkText(text))
     throw new ToolDeniedByUserError(
       id,
       'user_rejected',
@@ -91,7 +85,16 @@ export function checkedNetworkPreview(
 
 const reply = z.object({
   content: z
-    .array(z.object({ type: z.literal('text'), text: z.string() }).strict())
+    .array(
+      z
+        .object({
+          type: z.literal('text'),
+          text: z.string(),
+          annotations: z.unknown().optional(),
+          _meta: z.unknown().optional(),
+        })
+        .strict(),
+    )
     .min(1)
     .max(256),
   isError: z.literal(false),

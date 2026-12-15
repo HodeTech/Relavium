@@ -159,17 +159,17 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
             openConnection: (hop, abort, lifetime) =>
               withMcpOperatorClaim(home, (verify) => {
                 const ready = () => {
-                  verify();
                   abort.throwIfAborted();
-                  if (
-                    sent ||
-                    hop.scheme !== 'https' ||
-                    hop.url !== EXA_SEARCH_ENDPOINT ||
-                    hop.method !== 'POST' ||
-                    hop.body !== body
-                  )
-                    throw new SearchAccountError('changed');
                   try {
+                    verify();
+                    if (
+                      sent ||
+                      hop.scheme !== 'https' ||
+                      hop.url !== EXA_SEARCH_ENDPOINT ||
+                      hop.method !== 'POST' ||
+                      hop.body !== body
+                    )
+                      throw new SearchAccountError('changed');
                     check();
                   } catch (error) {
                     stopped = 'changed';

@@ -1,3 +1,4 @@
+import { formatDateTime } from '../render/notation.js';
 import { resolveHomeDir } from '../config/load.js';
 import { framedFlow } from '../home/framed-flow.js';
 import { permissionConflict } from '../mcp/anchored-permission.js';
@@ -215,7 +216,7 @@ export function readKeyedSetup(
     if (!access?.profiles.keyed && account.state === 'empty' && !test.pending) return undefined;
     const checked =
       test.checked !== undefined
-        ? 'Checked · ' + new Date(test.checked).toISOString()
+        ? 'Checked · ' + formatDateTime(new Date(test.checked).toISOString())
         : 'Key saved · not checked';
     const cleanup = account.state === 'ready' && account.allowed.includes('cleanup');
     const state = cleanup

@@ -91,8 +91,14 @@ export function networkScopeLines(target: NetworkAttachmentTarget) {
       : 'Operator scope · Also applies in other projects without a project decision.',
     'Destination · ' + exactMcpReviewValue(target.network.endpoint),
     ...(target.network.continuationPath
-      ? ['SSE continuation · ' + exactMcpReviewValue(target.network.continuationPath)]
-      : []),
+      ? [
+          'SSE POST · ' +
+            exactMcpReviewValue(target.network.continuationPath) +
+            ' · The server supplies the query.',
+        ]
+      : target.entry.registration.transport === 'sse'
+        ? ['SSE POST · Server selects a path on the same origin. It supplies the query.']
+        : []),
     target.network.bindingVersion ? 'Uses the approved server key.' : 'No server key.',
     ...(target.network.local ? ['Local endpoint exception enabled.'] : []),
     ...(target.network.purpose === 'guided-search'

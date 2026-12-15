@@ -41,6 +41,7 @@ function policyFor(
   options: {
     readonly canAsk?: boolean;
     readonly unattended?: boolean;
+    readonly automaticDelivery?: boolean;
     readonly accepted?: boolean;
     readonly instructionFloor?: InstructionWriteFloor;
   } = {},
@@ -64,6 +65,7 @@ function policyFor(
     instructionFloor: options.instructionFloor,
     decisionLog: { enqueue: decisions, turnIndex: () => 1 },
     governed: GOVERNED,
+    automaticDelivery: options.automaticDelivery === true,
     prompt: options.canAsk === false ? nonInteractiveApprovalPrompt('here') : prompt,
     cache: new ApprovalCache(),
     isProtectedTarget: (request) => request.preview.path === '.git/config',
@@ -102,6 +104,28 @@ const decide = (
 
 describe('buildTurnPolicy with no one to ask, in a one-shot auto run', () => {
   const run = { canAsk: false, unattended: true } as const;
+
+  it.each([true, false])(
+    'logs a declined web decision in automatic delivery %s',
+    async (automaticDelivery) => {
+      const { policy, decisions } = policyFor(automaticDelivery ? 'ask' : 'auto', {
+        automaticDelivery,
+      });
+      const answer = await decide(policy, {
+        toolId: 'web_search',
+        action: 'egress',
+        preview: {},
+        unredactedPreview: {},
+      });
+      expect(answer.outcome).toBe('reject');
+      if (answer.outcome === 'reject')
+        expect(answer.reason).toContain(automaticDelivery ? 'automatic delivery' : 'Auto');
+      expect(decisions).toHaveBeenCalledWith(
+        expect.objectContaining({ answer: 'reject', scope: 'once', denialClass: 'mode' }),
+      );
+      expect(decisions).toHaveBeenCalledOnce();
+    },
+  );
 
   it('keeps unrelated automation and omits interactive Web tools', () => {
     const { advertise } = policyFor('auto', run).policy;

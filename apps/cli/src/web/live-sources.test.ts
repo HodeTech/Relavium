@@ -14,6 +14,18 @@ import { liveSources } from './live-sources.js';
 import type { PageEvidence } from './page-evidence.js';
 
 const url = 'https://docs.example/guide?locale=tr&v=4';
+
+it('a broken expiry observer cannot fault the send or starve later observers', () => {
+  const sources = liveSources();
+  sources.page('first', 'Read', { id: 'K1', url }, page('K1'));
+  const expired: string[] = [];
+  sources.onExpiry(() => {
+    throw new Error('display closed');
+  });
+  sources.onExpiry((calls) => expired.push(...calls));
+  sources.discard('first');
+  expect(expired).toEqual(['first']);
+});
 function page(id: string, target = url, text = '30 seconds.'): PageEvidence {
   return {
     id,

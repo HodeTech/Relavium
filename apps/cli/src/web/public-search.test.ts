@@ -1,3 +1,4 @@
+import type { ToolDispatchContext } from '@relavium/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as servers from '../engine/mcp-servers.js';
 import { sendPublicSearch } from './public-search.js';
@@ -6,12 +7,15 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-function search(report = vi.fn()) {
+function search(
+  report = vi.fn(),
+  ctx: Pick<ToolDispatchContext, 'hostCallOptions' | 'signal'> = {},
+) {
   return sendPublicSearch(
     { home: 'unused', cwd: 'unused' },
     '0'.repeat(64),
     'public topic',
-    {},
+    ctx,
     vi.fn(),
     vi.fn(),
     report,
@@ -87,3 +91,51 @@ it('reports uncertain cleanup once without replacing a discovery failure', async
   await expect(search(report)).resolves.toEqual({ failure: 'Search tool changed' });
   expect(report).toHaveBeenCalledExactlyOnceWith(cause);
 });
+
+it.each(['timeout', 'cancel'])(
+  'retains an unfinished close without blocking a search after %s',
+  async (reason) => {
+    vi.useFakeTimers();
+    const cancel = new AbortController();
+    const report = vi.fn();
+    const admitted: Promise<unknown>[] = [];
+    let fail: (error: Error) => void = () => {};
+    const closing = new Promise<void>((_resolve, reject) => {
+      fail = reject;
+    });
+    const close = vi.fn(() => closing);
+    vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+      capability: { call: () => Promise.reject(new Error('unexpected invocation')) },
+      toolDefs: [],
+      skipped: [],
+      toolIdsByServer: new Map(),
+      childPids: [],
+      close,
+    });
+    const result = search(report, {
+      signal: cancel.signal,
+      hostCallOptions: {
+        retainWork(factory) {
+          const raw = factory();
+          admitted.push(raw);
+          return raw;
+        },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(close).toHaveBeenCalledTimes(1);
+    if (reason === 'timeout') await vi.advanceTimersByTimeAsync(14900);
+    else cancel.abort();
+    await expect(result).resolves.toEqual({ failure: 'Search tool changed' });
+    let joined = false;
+    const done = Promise.all(admitted).then(() => {
+      joined = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(joined).toBe(false);
+    const error = new Error('late close failure');
+    fail(error);
+    await done;
+    expect(report).toHaveBeenCalledExactlyOnceWith(error);
+  },
+);

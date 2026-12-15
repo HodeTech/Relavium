@@ -693,6 +693,8 @@ type SessionRuntimeOptions = Pick<
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
     readonly search: Awaited<ReturnType<typeof chatSearchRuntime>>;
+    readonly builtInChat: boolean;
+    readonly attachmentsPaused: boolean;
     readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>;
     readonly requestContextState?: ChatRequestContext;
     readonly retainedUndo?: ChatUndo;
@@ -712,7 +714,7 @@ function buildSessionRuntime(
   projectConfinementObservation: ProjectConfinementObservation | undefined;
   bus: RunEventBus;
   deps: SessionDeps;
-  sources: import('../web/live-sources.js').LiveSources | undefined;
+  networkReview: BuiltChatSession['networkReview'];
   boundEffortTiers: readonly ReasoningEffort[] | undefined;
   emit: SessionEventSink;
   host: ToolHost;
@@ -817,11 +819,12 @@ function buildSessionRuntime(
     },
   });
   const providers = opts.providers ?? createProviderResolver();
-  // 13b exercises controlled hosts. The production transport remains closed
-  // until integrated Home and standalone qualification (ADR-0217).
+  // An injected host supplies transport only. It still needs a current
+  // installed or controlled profile and the interactive domain ceiling.
   const profiles = opts.networkProfiles;
   const authored =
-    !opts.toolHost && opts.operatorHomeDir !== undefined && opts.startingMode?.authority.interactive
+    (opts.toolHost !== undefined || opts.operatorHomeDir !== undefined) &&
+    opts.startingMode?.authority.interactive
       ? profiles?.authoredHttp
       : undefined;
   const http =
@@ -829,14 +832,9 @@ function buildSessionRuntime(
     opts.oneShot !== true &&
     noticeSurface === 'tui' &&
     context.builtInChat !== true &&
-    (opts.toolHost !== undefined || authored !== undefined)
-      ? authoredHttp(
-          opts.startingMode?.http,
-          opts.binding,
-          providers,
-          sessionId,
-          authored ? profiles?.current : undefined,
-        )
+    authored !== undefined &&
+    profiles !== undefined
+      ? authoredHttp(opts.startingMode?.http, opts.binding, providers, sessionId, profiles.current)
       : undefined;
   const boundEffortTiers =
     context.modelDeployment === undefined
@@ -2016,7 +2014,27 @@ function buildSessionRuntime(
       confinement?.currentProject === undefined ? undefined : projectObservation,
     bus,
     deps,
-    sources: network?.sources,
+    networkReview:
+      profiles &&
+      !opts.oneShot &&
+      !opts.attachmentsPaused &&
+      !opts.toolHost &&
+      opts.requestContext === 'chat' &&
+      opts.noticeSurface === 'tui' &&
+      opts.startingMode?.authority.interactive &&
+      (opts.builtInChat || (profiles.keyed && opts.binding.tools?.includes('web_search')))
+        ? {
+            profiles,
+            ...(network ? { sources: network.sources, guidedVersion: network.guidedVersion } : {}),
+            ...(opts.builtInChat
+              ? deps.networkTools
+                ? { networkTool: deps.networkTools.includes }
+                : {}
+              : { keyedOnly: true }),
+            tty: profiles.tty ?? {},
+            recipients: () => chatWebRecipients(opts.binding, providers, sessionId),
+          }
+        : undefined,
     emit,
     host,
     governor,
@@ -2653,6 +2671,8 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        builtInChat,
+        attachmentsPaused: opts.disableMcp === true,
         search: await chatSearchRuntime(
           opts,
           agent,
@@ -2683,7 +2703,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       whenHostSafeToClose,
       bus,
       deps,
-      sources,
+      networkReview,
       emit,
       host,
       attachDurabilityProbe,
@@ -2803,23 +2823,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       tools: deps.tools,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
-      ...(opts.networkProfiles &&
-      !opts.oneShot &&
-      ((builtInChat && !opts.disableMcp) ||
-        (opts.networkProfiles.keyed && agent.tools?.includes('web_search'))) &&
-      !opts.toolHost &&
-      opts.requestContext === 'chat'
-        ? {
-            networkReview: {
-              profiles: opts.networkProfiles,
-              sources,
-              guidedVersion: attachedMcp?.networkSession?.guidedVersion,
-              ...(builtInChat ? { networkTool: deps.networkTools?.includes } : { keyedOnly: true }),
-              tty: process.stdin,
-              recipients: () => chatWebRecipients(agent, providers, sessionId),
-            },
-          }
-        : {}),
+      ...(networkReview ? { networkReview } : {}),
       ...(builtInChat
         ? { mcpAttachmentObservations: attachedMcp?.attachmentObservations ?? (() => []) }
         : {}),
@@ -3467,7 +3471,7 @@ export async function buildResumedChatSession(
       confinement,
       bus,
       deps,
-      sources,
+      networkReview,
       emit,
       host,
       governor,
@@ -3492,6 +3496,8 @@ export async function buildResumedChatSession(
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        builtInChat,
+        attachmentsPaused: opts.pauseAttachments === true,
         search: await chatSearchRuntime(
           opts,
           agent,
@@ -3628,21 +3634,7 @@ export async function buildResumedChatSession(
       emitSessionEvent: emit,
       resumeState,
       nextSequenceNumber,
-      ...(opts.networkProfiles &&
-      (builtInChat || (opts.networkProfiles.keyed && agent.tools?.includes('web_search'))) &&
-      !opts.toolHost &&
-      opts.requestContext === 'chat'
-        ? {
-            networkReview: {
-              profiles: opts.networkProfiles,
-              sources,
-              guidedVersion: attachedMcp?.networkSession?.guidedVersion,
-              ...(builtInChat ? { networkTool: deps.networkTools?.includes } : { keyedOnly: true }),
-              tty: process.stdin,
-              recipients: () => chatWebRecipients(agent, providers, record.id),
-            },
-          }
-        : {}),
+      ...(networkReview ? { networkReview } : {}),
       ...(missingKeyProvider === undefined ? {} : { missingKeyProvider }),
       ...(connectionNotice === undefined ? {} : { connectionNotice }),
       mcpSkipped: mcp?.skipped ?? [],

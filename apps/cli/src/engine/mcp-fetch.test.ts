@@ -2,7 +2,9 @@ import type { EgressDeps, HopRequest, HopResponse } from '@relavium/db';
 import { SafeEgressError } from '@relavium/db';
 import { describe, expect, it } from 'vitest';
 
-import { createMcpFetch } from './mcp-fetch.js';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { createMcpFetch, mcpToolNotSent } from './mcp-fetch.js';
 
 /**
  * The MCP transports' validated dialer
@@ -64,6 +66,33 @@ function fakeDeps(opts: FakeOpts = {}): { deps: EgressDeps; opened: HopRequest[]
 }
 
 describe('createMcpFetch — the pinned hop', () => {
+  it.each(['POST', 'GET'] as const)(
+    'uses pre-connect evidence only for the initial guarded POST, observed %s',
+    async (method) => {
+      const server = createServer();
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('missing fixture port');
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      const fetch = createMcpFetch({ localEndpoint: { host: '127.0.0.1', port: address.port } });
+      if (!fetch.guarded) throw new Error('missing guarded fetch');
+      const error: unknown = await fetch
+        .guarded(
+          'http://127.0.0.1:' + String(address.port) + '/mcp',
+          { method },
+          {
+            dispatchId: {},
+            assertDispatch: () => (method === 'POST' ? '{}' : undefined),
+          },
+        )
+        .catch((error: unknown) => error);
+      expect(error).toMatchObject({ failedBeforeConnect: true });
+      expect(mcpToolNotSent(error)).toBe(method === 'POST');
+      expect(mcpToolNotSent(new SafeEgressError('network', 'failed'))).toBe(false);
+    },
+  );
+
   it('connects to the VALIDATED resolved IP, not by re-resolving the hostname', async () => {
     // The pin IS the DNS-rebind defence: the address that was range-checked is the address dialled, with the
     // hostname kept as SNI so TLS verification stays on.

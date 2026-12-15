@@ -37,7 +37,8 @@ import {
 } from './project-search.js';
 
 const NAME = 'exa-search';
-const unavailable = 'Unavailable · Account-free search has not been qualified in this build.';
+const unavailable =
+  'Account-free Search needs the built-in chat and the default config. Check local permissions and reopen Search.';
 const conflict = 'Review the existing connection and attachments in /mcp first.';
 type Owner = Parameters<typeof prepareMcpAttachmentReview>[3];
 
@@ -235,7 +236,19 @@ export function readGuidedSetup(
       reason:
         'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
     };
-  if (capable && stored !== 'exa-mcp' && choice.state !== 'review_required') {
+  // A saved MCP attachment and public Search have independent lifetimes.
+  // A broken connection must not hide a restrictive project edit.
+  const attachment = (): GuidedSetup => {
+    try {
+      return {
+        ...base,
+        ...guided(context, owner, access, choice.version, scopeLines, assertProject),
+      };
+    } catch {
+      return { ...base, reason: conflict, saved: false, selected: false };
+    }
+  };
+  if (capable && choice.state !== 'review_required') {
     const status = () => {
       try {
         const chat = access.chat?.('web_search');
@@ -249,33 +262,34 @@ export function readGuidedSetup(
       }
     };
     const readiness = anonymous ? status() : undefined;
-    const edit = anonymous ? undefined : prepareSearchChoice(context, choice.version, 'exa-public');
+    const saved = attachment();
+    let edit: ReturnType<typeof prepareSearchChoice> | undefined;
+    if (!anonymous) {
+      try {
+        edit = prepareSearchChoice(context, choice.version, 'exa-public');
+      } catch {
+        // Prior Auto state is not verifiable. Keep withdrawal available.
+        return saved;
+      }
+    }
+    const proposal = edit;
     return {
-      ...base,
-      saved: false,
-      selected: false,
+      ...(saved.saved || stored === 'exa-mcp' ? saved : { ...base, saved: false, selected: false }),
       ...(readiness ? { readiness } : {}),
       publicSearch: {
         active: !!anonymous,
-        ...(edit
+        ...(proposal
           ? {
+              previousAuto: proposal.previousAuto,
               enable: () => {
-                edit.publish(assertProject);
+                proposal.publish(assertProject);
               },
             }
           : {}),
       },
     };
   }
-  // A broken or unavailable profile must not prevent a restrictive project edit.
-  try {
-    return {
-      ...base,
-      ...guided(context, owner, access, choice.version, scopeLines, assertProject),
-    };
-  } catch {
-    return { ...base, reason: conflict, saved: false, selected: false };
-  }
+  return attachment();
 }
 
 function guided(
@@ -551,7 +565,11 @@ export interface DiscoveryReview {
   discover(signal: AbortSignal): Promise<UseSearchReview>;
 }
 export interface GuidedSetup {
-  readonly publicSearch?: { readonly active: boolean; readonly enable?: () => void };
+  readonly publicSearch?: {
+    readonly active: boolean;
+    readonly previousAuto?: ReturnType<typeof prepareSearchChoice>['previousAuto'];
+    readonly enable?: () => void;
+  };
   readonly keyed?: KeyedSetup;
   readonly readiness?: ReturnType<typeof searchReadiness>['state'];
   readonly activeMode?: import('@relavium/shared').ChatMode;

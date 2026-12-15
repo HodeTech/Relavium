@@ -18,7 +18,7 @@ import {
 import {
   mcpAttachmentAnchorReader,
   publishMcpAttachmentAnchor,
-  readMcpAttachmentAnchor,
+  readMcpDecisionAnchor,
 } from './attachment-anchor.js';
 import {
   anchorDigest,
@@ -58,7 +58,7 @@ function inspectSubject(
   home: string,
   store: McpAuthorityDatabase,
   subject: string,
-  readMarker = (key: string) => readMcpAttachmentAnchor(home, key),
+  readMarker = (key: string) => readMcpDecisionAnchor(home, key),
 ) {
   const row = store.read(attachmentSubject(subject));
   if (row === undefined) return undefined;
@@ -78,7 +78,7 @@ export function guidedAutoDecisions(context: McpRegistrationContext, identity: s
   const home = resolveHomeDir(context);
   return (
     withLocalMcpAuthority(home, false, (store) => {
-      const marker = mcpAttachmentAnchorReader(home);
+      const marker = mcpAttachmentAnchorReader(home, true);
       return store.guidedRegistrationNames().flatMap((name) => {
         try {
           const subject = mcpAttachmentSubject(context, name, 'project', identity);
@@ -124,7 +124,7 @@ export function mcpAttachmentVersion(target: AttachmentTarget): string | undefin
       home,
       false,
       (store) => inspectSubject(home, store, target.subject)?.token,
-    ) ?? reviewToken(undefined, readMcpAttachmentAnchor(home, target.subject))
+    ) ?? reviewToken(undefined, readMcpDecisionAnchor(home, target.subject))
   );
 }
 
@@ -143,7 +143,7 @@ export function inspectMcpAttachment(
   const home = resolveHomeDir(context);
   return (
     withLocalMcpAuthority(home, false, (store) => inspectSubject(home, store, subject)) ??
-    markerWithoutDecision(readMcpAttachmentAnchor(home, subject))
+    markerWithoutDecision(readMcpDecisionAnchor(home, subject))
   );
 }
 
@@ -166,19 +166,24 @@ export function readMcpAttachmentDecisions(
   >;
   const result = new Map<string, Decisions>();
   if (names.length === 0) return result;
-  const readMarker = mcpAttachmentAnchorReader(home);
+  const readMarker = mcpAttachmentAnchorReader(home, true);
   const inspect = (store?: McpAuthorityDatabase) => {
     for (const name of names) {
       const scopes: Decisions = {};
       for (const scope of ['operator', 'project'] as const) {
         const subject = mcpAttachmentSubject(context, name, scope, projectKey);
         if (subject === undefined) continue;
-        const row =
-          store === undefined ? undefined : inspectSubject(home, store, subject, readMarker);
-        if (row?.state === 'approved' && store)
-          inspectRelated?.(row, store, readMarker, projectKey);
-        const decision = row ?? markerWithoutDecision(readMarker(subject));
-        if (decision !== undefined) scopes[scope] = decision;
+        try {
+          const row =
+            store === undefined ? undefined : inspectSubject(home, store, subject, readMarker);
+          if (row?.state === 'approved' && store)
+            inspectRelated?.(row, store, readMarker, projectKey);
+          const decision = row ?? markerWithoutDecision(readMarker(subject));
+          if (decision !== undefined) scopes[scope] = decision;
+        } catch {
+          // An unsafe subject stays fenced and still shadows a wider grant.
+          scopes[scope] = { state: 'repair_required' };
+        }
       }
       result.set(name, scopes);
     }
@@ -258,7 +263,7 @@ export function approveMcpAttachment(
         if (!currentMcpAttachmentTarget(target)) throw new McpAuthorityDatabaseError('conflict');
         const current = inspectSubject(home, store, target.subject);
         const token =
-          current?.token ?? reviewToken(undefined, readMcpAttachmentAnchor(home, target.subject));
+          current?.token ?? reviewToken(undefined, readMcpDecisionAnchor(home, target.subject));
         if (token !== expected) throw new McpAuthorityDatabaseError('conflict');
         // A dedicated search attachment must first be detached before it can
         // become a general tool attachment or replace one in this scope.

@@ -753,7 +753,9 @@ describe.skipIf(process.platform === 'win32')('selected personal search in Plan'
       ]);
       const offer = f.requests[0]?.tools?.find((t) => t.name === 'web_search');
       expect(offer?.description).toContain('account credits');
-      expect(JSON.stringify(offer?.parameters)).toContain('maxResults');
+      expect(offer?.parameters).toMatchObject({
+        properties: { maxResults: { minimum: 1, maximum: 10 } },
+      });
       expect(f.sends).toEqual(outcome === 'approve' ? ['web_search'] : []);
       expect(f.argumentsSent).toEqual(
         outcome === 'approve' ? [{ ...paid(query), numResults: 3 }] : [],
@@ -811,6 +813,13 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
   );
   it.each([
     ['http_request', { url: 'https://react.dev/?q=release' }],
+    ['http_request', { url: 'https://react.dev/cancel/reservation/abc123' }],
+    ['http_request', { url: 'https://react.dev/sign-out' }],
+    ['http_request', { url: 'https://react.dev/sign/out' }],
+    ['http_request', { url: 'https://react.dev/webHook' }],
+    ['http_request', { url: 'https://react.dev/auth/Sign%5FOut' }],
+    ['http_request', { url: 'https://react.dev/order/cancelReservation' }],
+    ['http_request', { url: 'https://react.dev/orders/a8de1079-0f23-4682-8ccc-65c502890db7' }],
     ['web_search', { query: 'contact info@example.org' }],
   ] as const)('shows a private Auto card before %s and honors refusal', async (tool, args) => {
     const cards: unknown[] = [];
@@ -866,6 +875,27 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
     expect(f.mcp.methods).toEqual([]);
     expect(f.sends).toEqual([]);
   });
+  it.each(['selected-key', 'fresh'] as const)(
+    'lets the model correct an invalid count on %s before any send',
+    async (route) => {
+      const { deps, f } = await fixture(
+        false,
+        true,
+        [
+          call('bad-count', 'web_search', { query, maxResults: route === 'fresh' ? 2 : 11 }),
+          textTurn(answer),
+        ],
+        route,
+      );
+      const { completion } = await research(deps, f);
+      expect(completion).toMatchObject({ stopReason: 'stop' });
+      expect(f.requests).toHaveLength(2);
+      const feedback = JSON.stringify(f.requests.at(-1)?.messages);
+      expect(feedback).toContain('Omit maxResults');
+      expect(feedback).not.toContain(query);
+      expect(f.sends).toEqual([]);
+    },
+  );
   it('stops before sending a phrase if discovery changed', async () => {
     const { deps, f } = await fixture(
       false,
@@ -1073,6 +1103,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         }, wait);
         expect(displays[2]?.target).toContain('Page excerpt');
         expect(frameText(screen)).toContain(alt ? '1 page excerpt' : 'Page excerpt');
+        if (guided) expect(frameText(screen)).toContain('Server text');
         if (!guided) {
           expect(screen.lastFrame()).toContain('Results returned');
           expect(screen.lastFrame()).toContain('May use credits');
@@ -1084,9 +1115,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         const fields = JSON.stringify(store.getSnapshot().review?.document?.preview.fields);
         expect(fields).toContain('30 seconds');
         expect(fields).toContain(first);
-        await vi.waitFor(() => expect(screen.lastFrame()).toContain('Sources for this turn'), {
-          timeout: 1300,
-        });
+        await vi.waitFor(() => expect(screen.lastFrame()).toContain('Sources for this turn'), wait);
         expect(fields.includes('Same destination')).toBe(!guided);
         store.closeDetails();
         inspected = true;
@@ -1262,9 +1291,10 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           const [search] = store.getSnapshot().toolDisplays.values();
           if (!search) throw new Error('Missing search');
           store.openDetails(search.callId);
-          await vi.waitFor(() => expect(frameText(screen)).toContain('Sources for this turn'), {
-            timeout: 1800,
-          });
+          await vi.waitFor(
+            () => expect(frameText(screen)).toContain('Sources for this turn'),
+            wait,
+          );
           expect(frameText(screen)).toContain('Search not sent');
           const details = store.getSnapshot().review?.document?.preview;
           expect(details?.target).toBe('Exa API');
@@ -1384,7 +1414,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           name,
           name === 'web_search'
             ? { query: query + ' ' + String(i) }
-            : { url: first + '?v=' + String(i) },
+            : { url: first + '/v/' + String(i) },
         ),
       );
       scripts[limit]?.unshift({ type: 'text_delta', text: 'Checking another source.' });
@@ -1419,7 +1449,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         },
       ]);
       expect(JSON.stringify(final?.messages)).not.toContain(
-        name === 'web_search' ? query + ' 3' : first + '?v=5',
+        name === 'web_search' ? query + ' 3' : first + '/v/5',
       );
       expect(f.sends).toHaveLength(limit);
       expect(f.requests[limit - 1]?.tools?.map((t) => t.name)).toContain(name);

@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import type { WebRecipients } from '../web/project-search.js';
 import {
   ToolDeniedByUserError,
-  secretShapedRanges,
   type AgentDefinition,
   type PolicyTarget,
   type ToolPreview,
@@ -18,7 +17,7 @@ import {
 } from '@relavium/shared';
 import { z } from 'zod';
 import type { ProviderResolver } from '../engine/providers.js';
-import { untrustedSecretMaskRanges } from '../render/sanitize.js';
+import { unsafeNetworkText as unsafe } from '../web/network-text.js';
 import type { ChatHttpAccess } from './chat-http.js';
 
 // Narrow the parsed HTTP call to data the person can inspect completely. A
@@ -45,13 +44,6 @@ function refuse(reason: string): never {
     explanation: reason,
     fatal: true,
   });
-}
-function unsafe(text: string): boolean {
-  return (
-    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text) ||
-    secretShapedRanges(text).length !== 0 ||
-    untrustedSecretMaskRanges(text).length !== 0
-  );
 }
 const unsafeRequest =
   'Cannot show this HTTP request safely. Remove secrets, unsupported headers or hidden characters and shorten the request.';
@@ -88,6 +80,7 @@ export function httpDisclosure(
   if (
     host !== destination.host ||
     Number(wire.port || 443) !== destination.port ||
+    /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(decoded) ||
     unsafe(decoded) ||
     /[?&](?:token|key|password|secret|access_token|auth|api[_-]?key|signature|session)=/iu.test(
       decoded,
@@ -223,7 +216,7 @@ export function authoredHttp(
   agent: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>,
   providers: ProviderResolver,
   owner: string,
-  qualified: () => boolean = () => true,
+  qualified: () => boolean,
 ) {
   if (!qualified() || access === undefined || !agent.tools?.includes('http_request'))
     return undefined;
@@ -250,7 +243,13 @@ export function authoredHttp(
         signal?.addEventListener('abort', stop);
         try {
           const decision = await original(request, invalidate.signal, live);
-          if (!invalidate.signal.aborted || signal?.aborted) return decision;
+          // A simultaneous policy change must never replace a person's explicit refusal.
+          if (
+            (decision.outcome === 'reject' && (decision.denialClass ?? 'user') === 'user') ||
+            !invalidate.signal.aborted ||
+            signal?.aborted
+          )
+            return decision;
         } catch (error) {
           if (!invalidate.signal.aborted || signal?.aborted) throw error;
         } finally {

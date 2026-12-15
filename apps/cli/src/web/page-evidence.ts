@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { codePointBoundary } from '../render/output-masking.js';
 import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { searchDestination } from './search-evidence.js';
 
@@ -21,6 +22,7 @@ interface Passage {
   readonly text: string;
   readonly title: string;
   readonly cut: boolean;
+  readonly omitted?: boolean;
 }
 
 export interface PageEvidence {
@@ -79,22 +81,17 @@ async function decode(
     }
     if (!usableJson(json)) return undefined;
   } else if (/^\s*(?:<!doctype\s+html|<html\b|<script\b|%PDF-)/iu.test(text)) return undefined;
-  return { text: text.slice(0, 24 * 1024), title: '', cut: text.length > 24 * 1024 };
+  const limit = 24 * 1024;
+  const end = codePointBoundary(text, limit);
+  return { text: text.slice(0, end), title: '', cut: text.length > end };
 }
 
 // Check both the page label and the visible lead. A successful HTTP
 // status alone does not make a sign-in wall or an error document useful.
 function unavailable(value: string) {
   const lead = value.trimStart().replace(/^#{1,6}\s+/u, '');
-  // Preserve common numeric error headings even when the explanation
-  // is localized. A duration or a data size can start with the same digits.
-  if (
-    /^\d+\s+(?:ns|µs|ms|s|sec|seconds?|minutes?|hours?|days?|[kmgt]?i?b|bytes?|saniye|dakika|saat|gün)\b/iu.test(
-      lead,
-    )
-  )
-    return false;
-  if (/^(?:40[0-4]|408|410|429|50[0-4])\b/u.test(lead)) return true;
+  // A number can also be the subject of a guide. Require a status
+  // marker, a standalone code or a recognizable failure heading.
   if (
     /^(?:http(?:\/\d(?:\.\d)?)?\s+(?:(?:status|error)[ :]+)?|(?:status|error)[ :]+)[45]\d\d\b/iu.test(
       lead,
@@ -104,6 +101,7 @@ function unavailable(value: string) {
   if (/^[45]\d\d(?:[.! ]*(?:$|\n)|\s*[|:–—-])/u.test(lead)) return true;
   const heading = lead.replace(/^[45]\d\d[ \t]+/u, '');
   return (
+    /^sayfa bulunamadı(?:$|[.!\s])/iu.test(heading) ||
     /^(?:access denied|(?:sign|log) in to continue|page not found|(?:please )?enable javascript|javascript (?:is )?required)\b/iu.test(
       heading,
     ) ||
@@ -240,6 +238,6 @@ export async function extractPage(
   return {
     ...base,
     text: passage,
-    excerpt: data.cut || passage !== original.trimEnd() || title !== base.title,
+    excerpt: !!data.omitted || data.cut || passage !== original.trimEnd() || title !== base.title,
   };
 }

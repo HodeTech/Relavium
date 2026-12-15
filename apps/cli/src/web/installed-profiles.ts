@@ -51,9 +51,9 @@ export function composeNetworkProfiles(
 /** Shared by the two interactive hosts. No work at startup beyond the
  * composing local capabilities. Connections are owned by the session. */
 export function installedNetworkProfiles(
-  io: Pick<CliIo, 'stdinIsTty' | 'stdoutIsTty' | 'env'>,
+  io: Pick<CliIo, 'stdinIsTty' | 'stdoutIsTty' | 'env' | 'nativeStdin'>,
   global: Pick<GlobalOptions, 'json' | 'configPath'>,
-) {
+): { networkProfiles?: NetworkMcpProfiles } {
   const networkProfiles = composeNetworkProfiles(
     installed,
     nodeEgressDeps,
@@ -66,5 +66,13 @@ export function installedNetworkProfiles(
       }),
     global.configPath,
   );
-  return networkProfiles ? { networkProfiles } : {};
+  if (!networkProfiles) return {};
+  // A synthetic or line-only host must never borrow process.stdin for consent.
+  const input = io.nativeStdin;
+  const tty = Object.freeze({
+    get isTTY() {
+      return networkProfiles.current() && input?.isTTY === true;
+    },
+  });
+  return { networkProfiles: Object.freeze({ ...networkProfiles, tty }) };
 }

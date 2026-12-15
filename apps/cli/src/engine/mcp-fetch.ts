@@ -9,7 +9,7 @@ import {
   type HopResponse,
   type LocalEndpoint,
 } from '@relavium/db';
-import { INGRESS_BOUNDS } from '@relavium/mcp';
+import { INGRESS_BOUNDS, type HttpServerSpec } from '@relavium/mcp';
 import type { McpBearerHopAuthorization } from '../mcp/network-custody.js';
 import {
   assertMcpResponseClean,
@@ -47,14 +47,21 @@ import { nativeHttpDiagnosticsEnabled } from './native-http-diagnostics.js';
 /** The `fetch` shape the MCP transports take — structurally the SDK's `FetchLike`, in our own terms. */
 export interface McpFetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
-  readonly assertDispatch?: (continuation?: boolean) => void;
+  readonly dispatchId?: object;
+  readonly assertDispatch?: (continuation?: boolean) => string | undefined | void;
 }
 
-export type McpFetch = (
-  url: string | URL,
-  init?: RequestInit,
-  options?: McpFetchWorkOptions,
-) => Promise<Response>;
+export interface McpFetch {
+  (url: string | URL, init?: RequestInit, options?: McpFetchWorkOptions): Promise<Response>;
+  readonly guarded?: NonNullable<HttpServerSpec['fetch']['guarded']>;
+}
+
+/** Only a failed first POST proves this tool did not leave the client.
+ * A later continuation can fail to connect after a successful send. */
+const unsentCalls = new WeakSet<object>();
+export function mcpToolNotSent(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && unsentCalls.has(error);
+}
 
 /** Statuses that MUST carry a null body (a `Response` with a body and one of these throws). */
 const NULL_BODY_STATUS: ReadonlySet<number> = new Set([204, 205, 304]);
@@ -157,8 +164,8 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
   const maxMessageBytes = config.maxMessageBytes ?? INGRESS_BOUNDS.transportMessageBytes;
   // The SDK reuses the call's dispatch guard for resumptions. A single
   // allowance follows the initial guided POST and every continuation GET.
-  const bodies = new WeakMap<NonNullable<McpFetchWorkOptions['assertDispatch']>, GuidedAllowance>();
-  return async (input, init, options) => {
+  const bodies = new WeakMap<object, GuidedAllowance>();
+  const fetch: McpFetch = async (input, init, options) => {
     let work: EgressWorkScope | undefined;
     try {
       const caller = toAbortSignal(init?.signal);
@@ -202,9 +209,21 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
           openConnection(request, requestSignal, work) {
             const checkDispatch = () => {
               assertActive(requestSignal);
-              options?.assertDispatch?.(request.method === 'GET');
+              const envelope = options?.assertDispatch?.(request.method === 'GET');
               assertActive(requestSignal);
+              return typeof envelope === 'string' ? envelope : request.body;
             };
+            const open = (hop: typeof request) =>
+              native.openConnection(hop, requestSignal, work).catch((error: unknown) => {
+                if (
+                  options?.dispatchId &&
+                  request.method === 'POST' &&
+                  error instanceof SafeEgressError &&
+                  error.failedBeforeConnect
+                )
+                  unsentCalls.add(error);
+                throw error;
+              });
             // Bearer custody already owns the operator claim through send.
             if (bearer)
               return bearer.start(
@@ -212,20 +231,20 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
                 requestSignal,
                 (admitted, check) => {
                   admission?.assertCurrent();
-                  checkDispatch();
+                  const body = checkDispatch();
                   responseCheck = check;
-                  return native.openConnection(admitted, requestSignal, work);
+                  return open({ ...admitted, body });
                 },
                 admission?.assertCurrent.bind(admission),
               );
             const start = () => {
-              checkDispatch();
-              return native.openConnection(request, requestSignal, work);
+              const body = checkDispatch();
+              return open({ ...request, body });
             };
             return admission ? enterMcpNetwork(admission, start) : start();
           },
         };
-        const guard = options?.assertDispatch;
+        const guard = options?.dispatchId ?? options?.assertDispatch;
         let allowance: GuidedAllowance | undefined;
         if (guard && admission?.captureGuidedReply) {
           allowance = bodies.get(guard);
@@ -304,6 +323,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
       work?.seal();
     }
   };
+  return Object.assign(fetch, { guarded: fetch });
 }
 
 /** The four methods the shared hop supports; anything else is refused loudly rather than downgraded. */

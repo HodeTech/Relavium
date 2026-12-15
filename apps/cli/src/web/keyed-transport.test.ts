@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { formatDateTime } from '../render/notation.js';
 import type { HopResponse } from '@relavium/db';
 import { offlineWebEgress } from './offline-egress.test-support.js';
 import { describe, it, vi, beforeEach, afterEach, expect } from 'vitest';
@@ -271,7 +272,7 @@ describe.skipIf(process.platform === 'win32')(
         ...['test', 'use'].map((id) => view?.actions.find((action) => action.id === id)?.lines),
       ]) {
         expect(lines?.join(' ')).toContain('cleanup pending');
-        expect(lines?.join(' ')).toContain(new Date(checked).toISOString());
+        expect(lines?.join(' ')).toContain(formatDateTime(new Date(checked).toISOString()));
       }
     });
     it('shows prior checks and continuing charges during local repair of a staged replacement', async () => {
@@ -294,7 +295,7 @@ describe.skipIf(process.platform === 'win32')(
         expect(view?.status).toContain('Local key management only');
         expect(view?.actions.map((action) => action.id)).toEqual(['discard', 'remove']);
         expect(view?.lines.join(' ')).toContain(
-          'Previous key · Checked · ' + new Date(checked).toISOString(),
+          'Previous key · Checked · ' + formatDateTime(new Date(checked).toISOString()),
         );
         expect(view?.lines.join(' ')).toContain('can still use credits on the previous key');
       }
