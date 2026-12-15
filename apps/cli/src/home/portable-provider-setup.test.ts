@@ -28,7 +28,7 @@ import * as registrySupport from '../providers/draft-registry.js';
 import { providerKeyRegistryScope } from '../providers/draft-registry.js';
 import * as routeDiscovery from '../providers/route-discovery.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
-import { reviewedModelRateReader } from '../providers/route-spending.js';
+import { chatConnectionId, reviewedModelRateReader } from '../providers/route-spending.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { NATIVE_PROMPT_BACK } from '../render/tui/native-prompt-channel.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
@@ -825,12 +825,13 @@ it.skipIf(process.platform === 'win32').each([
       expect(quote()).toMatchObject({ unit: 'UNPRICED', providerManaged: true });
       expect(() => quote(1)).toThrow();
       // A quote alone never exercises the final admission of a worker attempt.
-      if (!adapter.attemptBinding) throw new Error('Missing retained route binding');
+      const connectionId = chatConnectionId(adapter);
+      if (!connectionId) throw new Error('Missing retained chat connection');
       const delegated = {
         ...owner,
         id: 'worker',
         inlineSessionId: owner.id,
-        rootChatDeployment: { ...selected, attemptBinding: adapter.attemptBinding },
+        rootChatDeployment: { ...selected, connectionId },
       };
       const open = (scope: ScopedSpendOwner, tools = true) => {
         const attempt = prepareScopedSpend(
@@ -866,6 +867,29 @@ it.skipIf(process.platform === 'win32').each([
         expect(() => open(other)).toThrow('selected model and connection');
       }
       if (provider === 'subq') {
+        // Equivalent selections can come from saved JSON in another key order.
+        expect(
+          providers.resolveProvider(provider, model, {
+            routeKey: selected.routeKey,
+            route: selected.route,
+            model,
+            provider,
+          }),
+        ).toBe(adapter);
+        const replacement = createProviderResolver({}, undefined, {
+          credentialSurface: 'home',
+          reviewedRoutes: { home, cwd: home },
+        }).resolveProvider(provider, model, selected);
+        if (!replacement) throw new Error('Missing replacement connection');
+        expect(replacement.attemptBinding).toBe(adapter.attemptBinding);
+        const replacementId = chatConnectionId(replacement);
+        if (!replacementId) throw new Error('Missing replacement ID');
+        expect(() =>
+          open({
+            ...delegated,
+            rootChatDeployment: { ...selected, connectionId: replacementId },
+          }),
+        ).toThrow('connection changed');
         const { rootChatDeployment, ...noSelection } = delegated;
         expect(() => open(noSelection)).toThrow('selected model and connection');
         for (const change of [

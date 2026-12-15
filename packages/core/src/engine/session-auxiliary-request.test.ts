@@ -719,7 +719,7 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
         ? {
             scopedParentSessionId: 'root',
             scopedRootChatDeployment: {
-              attemptBinding: 'original',
+              connectionId: 'original',
               provider: CATALOG_AGENT.provider,
               model: CATALOG_AGENT.model,
               route: 'default',

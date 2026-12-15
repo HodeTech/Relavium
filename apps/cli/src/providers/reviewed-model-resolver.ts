@@ -348,7 +348,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           : undefined;
     if (route === undefined) return undefined;
     const roundTrip = isToolRoundTrip(toolQualification, provider, route, model);
-    const key = JSON.stringify([provider, route, model, selected]);
+    const key = JSON.stringify([provider, route, model, selected?.routeKey]);
     const saved = cache.get(key);
     if (saved !== undefined) {
       try {

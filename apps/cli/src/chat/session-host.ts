@@ -136,6 +136,7 @@ import {
   type FsPathPolicy,
 } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
+import { chatConnectionId } from '../providers/route-spending.js';
 import { addRecoveredExposure } from '../providers/route-spend-replay.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import type { Surface } from '../render/surface.js';
@@ -3034,7 +3035,7 @@ function withBuiltInChatGrants(
 }
 
 // Capture the already pinned primary, never a new selection from the worker's resolver.
-// The binding revision stays in memory and out of SessionContext and provider requests.
+// The connection ID stays in memory and out of SessionContext and provider requests.
 function reviewedChatSupport(
   agent: AgentDefinition,
   providers: ProviderResolver,
@@ -3046,11 +3047,12 @@ function reviewedChatSupport(
     !isBuiltInLlmProviderId(agent.provider) && (builtIn || (root && deployment !== undefined))
       ? providers.resolveProvider(agent.provider, agent.model)
       : undefined;
+  const connectionId = root && primary ? chatConnectionId(primary) : undefined;
   return {
     boundToolSupport: builtIn ? primary?.supports.tools : undefined,
     rootChatDeployment:
-      root && deployment && primary?.attemptBinding !== undefined
-        ? Object.freeze({ ...deployment, attemptBinding: primary.attemptBinding })
+      deployment && connectionId !== undefined
+        ? Object.freeze({ ...deployment, connectionId })
         : undefined,
   };
 }

@@ -139,6 +139,14 @@ export function readRouteAccountLimits(
   };
 }
 
+// A new adapter can have identical registry revisions but a different
+// credential witness. Keep the live connection identity in this process.
+const chatConnections = new WeakMap<LlmProvider, string>();
+
+export function chatConnectionId(adapter: LlmProvider): string | undefined {
+  return chatConnections.get(adapter);
+}
+
 /** Bind this normal engine adapter to an exact model and one reviewed price revision. */
 export function createGovernedRouteAdapter(
   connection: AdmittedProviderRoute,
@@ -294,7 +302,7 @@ export function createGovernedRouteAdapter(
         root.route === route &&
         root.routeKey === connection.routeKey
       ) {
-        if (root.attemptBinding !== attemptBinding)
+        if (root.connectionId !== connectionId)
           refuse(
             'The chat connection changed. Reconnect the chat in /models before starting this worker.',
           );
@@ -649,7 +657,8 @@ export function createGovernedRouteAdapter(
     connection.credentialSource,
     connection.keyBindingRevision,
   ]);
-  return protectScopedProvider(
+  const connectionId = randomUUID();
+  const adapter = protectScopedProvider(
     raw,
     prepare,
     () => {
@@ -659,6 +668,8 @@ export function createGovernedRouteAdapter(
     },
     attemptBinding,
   );
+  chatConnections.set(adapter, connectionId);
+  return adapter;
 }
 
 type EffectiveRoutePrice = Pick<RouteSpendBasis, 'price' | 'authority'>;
