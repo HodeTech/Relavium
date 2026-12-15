@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
+import { clearTimeout, setTimeout } from 'node:timers';
 import { buildRunPlan, parseWorkflow } from '../../packages/core/dist/index.js';
 
 const read = (path) => readFileSync(path, 'utf8');
@@ -215,9 +217,7 @@ async function run(chrome, directory, url) {
   assert.match(yaml, /gemini-4-neon/);
   buildRunPlan(parseWorkflow(yaml));
   assert.deepEqual(errors, []);
-  console.log(
-    'Website smoke passed. 6 languages, 18 templates, approval, rejection, 404 recovery and download.',
-  );
+  await send('Browser.close');
 }
 
 const profile = mkdtempSync(join(tmpdir(), 'relavium-website-'));
@@ -235,11 +235,24 @@ const chrome = spawn(
   ],
   { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] },
 );
+// Register before spawn settles. The browser can exit before the CDP response
+// reaches us, and its helpers can still be writing the profile at 'exit'.
+const closed = new Promise((resolve) => chrome.once('close', resolve));
 try {
   await once(chrome, 'spawn');
   await run(chrome, profile, 'http://127.0.0.1:' + server.address().port);
+} catch (error) {
+  chrome.kill();
+  throw error;
 } finally {
   server.close();
-  if (chrome.kill()) await once(chrome, 'exit');
-  rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+  const forceClose = setTimeout(() => chrome.kill('SIGKILL'), 5000);
+  await closed;
+  clearTimeout(forceClose);
+  // Retry transient nonempty directories from late helper writes. Persistent
+  // cleanup failures must still fail the check.
+  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
 }
+console.log(
+  'Website smoke passed. 6 languages, 18 templates, approval, rejection, 404 recovery and download.',
+);
