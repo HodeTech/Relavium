@@ -101,7 +101,9 @@ function exercise({ document, Event, localStorage }, pageText) {
     for (const [lang, text] of Object.entries(pageText)) {
       check(text[key], lang + ' missing ' + key);
       if (node.dataset.label) continue;
-      const slots = [...text[key].matchAll(/\{(\d+)\}/g)].map((m) => Number(m[1])).sort();
+      const slots = [...text[key].matchAll(/\{(\d+)\}/g)]
+        .map((m) => Number(m[1]))
+        .sort((left, right) => left - right);
       check(
         String(slots) === String([...node.children].map((_, i) => i)),
         lang + ' slots in ' + key,
