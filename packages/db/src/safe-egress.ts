@@ -54,9 +54,16 @@ export const SAFE_EGRESS_ERROR_CODES = [
 
 export type SafeEgressErrorCode = (typeof SAFE_EGRESS_ERROR_CODES)[number];
 
+const failedBeforeConnect = new WeakSet<SafeEgressError>();
+
 /** A typed egress failure. The `message` names a reason only — never the url/IP/bytes (secret-free). */
 export class SafeEgressError extends RelaviumError {
   readonly code: SafeEgressErrorCode;
+  /** Positive evidence from the native opener only. A generic network
+   * failure after admission cannot establish that a request was unsent. */
+  get failedBeforeConnect(): boolean {
+    return failedBeforeConnect.has(this);
+  }
   constructor(code: SafeEgressErrorCode, message: string) {
     super(message);
     this.name = 'SafeEgressError';
@@ -667,9 +674,22 @@ export const nodeEgressDeps: EgressDeps = {
           // Standalone callers retain their existing header-time completion contract.
           acknowledgeClose();
         }
-        clientRequest.on('error', () =>
-          rejectResponse(new SafeEgressError('network', 'egress request failed')),
-        );
+        // A fresh socket can fail while the HTTP bytes are still queued.
+        // Require positive observation of that phase. A pooled, missing
+        // or already connected socket gives no such evidence.
+        let connecting = false;
+        clientRequest.on('socket', (socket) => {
+          if (!socket.connecting || clientRequest.reusedSocket) return;
+          connecting = true;
+          socket.once(request.scheme === 'https' ? 'secureConnect' : 'connect', () => {
+            connecting = false;
+          });
+        });
+        clientRequest.on('error', () => {
+          const error = new SafeEgressError('network', 'egress request failed');
+          if (connecting) failedBeforeConnect.add(error);
+          rejectResponse(error);
+        });
         // Node can print connection options under NODE_DEBUG. Keep all request headers off them.
         for (const [name, value] of Object.entries(request.headers ?? {}))
           clientRequest.setHeader(name, value);
