@@ -585,7 +585,16 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         expect(m.submitted).toEqual([]);
         await pause(PAST_THE_LOCKOUT_MS);
         m.key(KEYS.escape);
-        await m.until(() => !m.popups.getSnapshot().open, 2000);
+        // Esc is decoded on a timer. A fixed number of render flushes can end while
+        // the popup still owns the keyboard and swallow the next /activity command.
+        await vi.waitFor(
+          () => {
+            expect(m.popups.getSnapshot().open).toBe(false);
+            expect(m.text()).not.toContain('Saved workflow · running');
+            expect(m.text()).toContain('type a message');
+          },
+          { timeout: 5000 },
+        );
         expect(watch).not.toHaveBeenCalled();
         expect(stop).not.toHaveBeenCalled();
         expect(JSON.stringify(m.store.getSnapshot().state.transcript)).toBe(before);
@@ -599,7 +608,7 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         );
         await pause(PAST_THE_LOCKOUT_MS);
         m.key(KEYS.enter);
-        await m.until(() => watch.mock.calls.length === 1, 2000);
+        await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce(), { timeout: 5000 });
         expect(watch).toHaveBeenCalledWith({ runId: 'sample-workflow', leg: 'start' });
         expect(stop).not.toHaveBeenCalled();
         expect(m.submitted).toEqual([]);

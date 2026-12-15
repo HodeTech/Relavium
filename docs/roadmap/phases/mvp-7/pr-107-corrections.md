@@ -186,6 +186,13 @@ report the interruption on stderr, release their signal subscription and
 leave history unopened. A resume makes no claim about the stored gate
 state at that point. The five focused command suites passed 267 tests.
 
+The [Node 22 compatibility run](https://github.com/HodeTech/Relavium/actions/runs/49511988028)
+exposed a race in both Home chat tests that reopen `/activity`. Counting
+render flushes could end before Ink decoded Escape. Sending the next
+command at that point reproduced the failure on Node 22.13.0. The tests
+now require a closed popup and a visible composer before typing again.
+All 26 popup host cases passed locally on that version.
+
 ## Reproducing the checks
 
 On macOS arm64 with Node 22.23.1 and pnpm 9.12.3, build the workspace
