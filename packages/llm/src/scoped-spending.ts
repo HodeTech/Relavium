@@ -1,5 +1,8 @@
 import type { UsageInvocation } from '@relavium/shared';
-import type { ProviderCreditCap } from '@relavium/shared/provider-definition';
+import type {
+  ProviderCreditCap,
+  ReviewedModelDeployment,
+} from '@relavium/shared/provider-definition';
 
 import {
   chatDispatchObserver,
@@ -45,8 +48,10 @@ export interface ScopedSpendOwner {
   readonly inlineSessionId?: string;
   readonly runStartedAt?: number;
   readonly sessionTurn?: number;
-  /** The main agent turn and its tool continuations. Absent on auxiliary producers. */
+  /** An agent session turn and its tool continuations. Absent on auxiliary producers. */
   readonly chatTurn?: true;
+  /** Root chat selection for a delegated turn. Compare with the actual attempt (ADR-0228). */
+  readonly rootChatDeployment?: Readonly<ReviewedModelDeployment & { attemptBinding: string }>;
   readonly sessionUsdMaximum?: number;
   readonly requiresVerifiedPricing?: true;
   readonly creditCaps?: readonly ProviderCreditCap[];
