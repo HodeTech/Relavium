@@ -5,6 +5,16 @@ on the Helsinki Hetzner server that hosts Catalog. The website has its own servi
 listener and release directory. See the [workflow](../../.github/workflows/website-hetzner.yml)
 and [host configuration](../../infra/hetzner/).
 
+## Check the archive locally
+
+From the repository root, run the following in Bash or Zsh. This lists the validated files
+without contacting the server. The packager writes the tar archive to standard output and
+reports the file count and size on standard error.
+
+```sh
+(set -o pipefail && python3 infra/hetzner/website-deploy.py bundle | tar -tf -)
+```
+
 ## First release with the custom 404 page
 
 Before publishing the first archive containing `404.html`, update the host copies of

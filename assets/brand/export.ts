@@ -24,7 +24,7 @@ function render(size: number, output: string, touch = false) {
   if (svg === square) throw new Error('Check the mark viewBox before exporting.');
   const input = join(temp, 'mark.svg');
   writeFileSync(input, square);
-  execFileSync('sips', ['-s', 'format', 'png', input, '--out', output]);
+  execFileSync('/usr/bin/sips', ['-s', 'format', 'png', input, '--out', output]);
   const data = readFileSync(output);
   if (data.readUInt32BE(16) !== size || data.readUInt32BE(20) !== size) {
     throw new Error('Unexpected PNG dimensions for ' + output);
@@ -60,7 +60,7 @@ function macIcon() {
     copyFileSync(png(size), join(set, name + '.png'));
     copyFileSync(png(size * 2), join(set, name + '@2x.png'));
   }
-  execFileSync('iconutil', ['-c', 'icns', set, '-o', join(brand, 'relavium.icns')]);
+  execFileSync('/usr/bin/iconutil', ['-c', 'icns', set, '-o', join(brand, 'relavium.icns')]);
 }
 
 try {

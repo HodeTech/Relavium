@@ -61,7 +61,9 @@ def inspect_archive(data, stage=None):
     return seen
 
 
-def bundle(output):
+def bundle():
+    if sys.stdout.isatty():
+        raise ValueError("Redirect the website archive to a file or pipe")
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "site"]).split(b"\0")
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
@@ -83,8 +85,9 @@ def bundle(output):
                 archive.addfile(entry, source)
     data = buffer.getvalue()
     names = inspect_archive(data)
-    output.write_bytes(data)
-    print(f"Validated {len(names)} files ({len(data)} bytes)")
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+    print(f"Validated {len(names)} files ({len(data)} bytes)", file=sys.stderr)
 
 
 def point_to(current, target, scratch):
@@ -170,8 +173,8 @@ def main():
         print("Relavium website upload endpoint ready")
     elif command == "publish" and len(sys.argv) == 1:
         publish(ROOT, sys.stdin.buffer.read(MAX_ARCHIVE + 1))
-    elif command is None and len(sys.argv) == 3 and sys.argv[1] == "bundle":
-        bundle(Path(sys.argv[2]))
+    elif command is None and len(sys.argv) == 2 and sys.argv[1] == "bundle":
+        bundle()
     elif command is None and len(sys.argv) == 3 and sys.argv[1] == "rollback":
         release = sys.argv[2]
         if not RELEASE.fullmatch(release):

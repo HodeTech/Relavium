@@ -32,10 +32,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify scripts and create release archive
+        shell: bash
         run: |
           node --check site/workflow.js
           node --check site/script.js
-          python3 infra/hetzner/website-deploy.py bundle "$RUNNER_TEMP/relavium-website.tar"
+          set -o noclobber
+          archive="$RUNNER_TEMP/relavium-website.tar"
+          python3 infra/hetzner/website-deploy.py bundle > "$archive"
+          tar -xOf "$archive" index.html | cmp - site/index.html
       - name: Keep the reviewed release archive
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
