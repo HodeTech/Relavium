@@ -1,6 +1,6 @@
 # Command permissions
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-15
 
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
 and [hard-stop table](#the-hard-stops) for current behavior. Inside a chat, `/permissions`
@@ -404,8 +404,11 @@ Enter withdraw · Esc keep
 - **On the bare Home and from `relavium permissions`** (MVP-4 step 7, [ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §3; a popup since MVP-11 unit 8, [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)). The Home's palette, and a `/permissions` that reaches the Home as a line (a paste, or typed with a leading space, since a `/` at an empty prompt opens the palette), open this popup in its Home form: the project's list only (no session section, no mode), over the very store a chat and `relavium permissions list` read, and the repository's `[chat].allowed_commands` listed read-only under it (a listed command pre-approves nothing: it only labels a card, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)); its way back reads `Esc back to Home`. **A bare `relavium permissions` on a terminal (stdout and stdin a TTY, no `--json`, not CI) opens the Home with the popup already open**, with no first-run provider setup over it, and ends the invocation with exit `0` when the popup is closed, however it closes (`Esc`, or `Ctrl+C`); an argument is refused with `/permissions accepts no arguments.`, and a Home with no port says `Remembered commands are not available here.`. Every rule above holds: the typed-keys rule, the clock, the floor, the sentences. A store that cannot be read is not a Home notice: the popup opens and says so in its project section, as in a chat. The command opens the whole Home, so it inherits the Home's start-up refusals and opens the history database ([commands.md](commands.md#relavium-permissions)); anywhere else the command group is unchanged. Every read and withdrawal in the Home opens its own grant store: a store keeps the digest key it first read, and a Home lives long.
 - **Inline renderer and colour off.** It works in the inline renderer (a framed block that replaces the body, with rules and no side bars) and reads the same with colour off: the selection marker, the bracketed keys, the headings and the `▲`/`▼` markers carry the meaning; bold is the only style left.
 
-The Home's `/permissions` popup is this one (MVP-11 unit 8, [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)); its domain allowlist, MCP and egress sections arrive with MVP-7 and MVP-9, which own their add and remove;
-add and remove belong to those sections, not to command grants.
+The Home's `/permissions` popup is this one (MVP-11 unit 8, [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)). Open
+[Web access](chat-session.md#global-http-allowance) with `w` or
+[MCP permissions](#mcp-attachment-withdrawal--mvp-9) with `m` when available.
+These controls keep their own scope. A command grant cannot authorize an
+[interactive network action](#interactive-network-actions).
 
 ## Proposed command classes, the verify kind, reasons and decisions — MVP-5
 

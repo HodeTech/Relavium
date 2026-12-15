@@ -8,7 +8,7 @@ That is the first demonstration. The second starts from a clean Home. Run a samp
 
 ## Scope and position
 
-MVP-12 follows [MVP-7](mvp-7.md) and the [MVP-9 handover](mvp-9/qualification-2026-12-13.md), before MVP-10 release work. Capture baselines independently while Web evolves. Reconfirm all affected routes against the integrated revision before editing them. This plan does not declare any profile qualified, alter a current grant, close an older evidence obligation or release a product.
+MVP-12 follows [MVP-7](mvp-7.md) and the [MVP-9 handover](mvp-9/qualification-2026-12-13.md), before MVP-10 release work. Use the [PR #107 merge](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15) as the first integrated baseline. [Unit 0](mvp-12/verification.md#unit-0--capture-before-changing-behaviour) can start while production checks continue. Reconfirm all affected routes against the integrated revision before editing them. This plan does not declare any profile qualified, alter a current grant, close an older evidence obligation or release a product.
 
 - **In scope** are the two chat hosts, Home, interactive run and consent flows, human shell output, accessibility, the model and access journeys, plus bounded changes in the engine and storage needed to explain or recover a turn. Maintain existing scripting and network boundaries.
 - **Outside this increment** are a desktop or extension implementation, a shared UI package, full translation, general custom themes, durable worker execution, autonomous replay, broader child permissions, new search recipients without qualification and the paused Wave 3 compatibility launch. The [register](mvp-12/findings.md) names the destination for each remaining item.

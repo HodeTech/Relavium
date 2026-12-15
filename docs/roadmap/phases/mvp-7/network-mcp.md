@@ -31,8 +31,9 @@ flowchart TD
 
 ## What MVP-7 takes from MVP-9
 
-The open obligation is **network [MCP](../../../glossary.md#providers--tools)
-tools on the built-in chat agent**, including both permission and execution.
+[PR #107](implementation-log.md#pr-107-merge-checkpoint-2026-12-15) delivered
+permission and execution for **network [MCP](../../../glossary.md#providers--tools)
+tools on the built-in chat agent**. The remaining work is [production qualification](results.md#what-remains-to-qualify).
 [ADR-0193](../../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
 is Accepted. Its [D90 condition](../../current.md#wave-gating-decisions)
 still applies to production qualification. Preserve the distinction between an operator's local

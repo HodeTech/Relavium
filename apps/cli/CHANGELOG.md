@@ -10,8 +10,9 @@ publication guard are documented in
 The published version remains `0.1.1`. The Home and editing work, [MVP-5](../../docs/roadmap/phases/mvp-5/implementation-log.md),
 [MVP-6](../../docs/roadmap/phases/mvp-6/implementation-log.md) and the
 [MVP-9 foundation](../../docs/roadmap/phases/mvp-9/implementation-log.md) are on `main`
-through PR #106. [MVP-7](../../docs/roadmap/phases/mvp-7/results.md) is available for
-maintainer validation on `development`. Production qualification remains open.
+through PR #106. [PR #107](../../docs/roadmap/phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+added Web search, page reads and built-in network MCP on `main` for
+maintainer validation. [Production qualification](../../docs/roadmap/phases/mvp-7/results.md#what-remains-to-qualify) remains open.
 D59 still blocks publication.
 
 ### Added

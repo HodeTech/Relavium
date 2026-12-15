@@ -758,6 +758,13 @@ reproducible check. Identify which claims the available evidence supports.
 
 ## MVP-7 return to V6 and V7 · 2026-12-14
 
+**Update · 2026-12-15.** [PR #107](../mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+delivered the network implementation on `main`. Use `859cc1df5` as the
+integrated baseline. Start with the [V6 operator journey](../mvp-9.md#v6--complete-the-daily-workflow)
+and carry the [remaining qualification evidence](qualification-2026-12-13.md#remaining-evidence-to-collect)
+into V7. The network dependency is implemented. Its production approval
+remains open.
+
 The [controlled results](../mvp-7/results.md#activation-and-handover)
 exercise the built-in agent with an explicit network tool set, its
 separate Auto subset and a selected guided route. The [combined task](../mvp-7/results.md#combined-auto-exercise)

@@ -60,15 +60,15 @@ two-tier Node 22 verification (a targeted per-commit slice plus a nightly/on-dem
 model and catalog foundation and local MCP management into `main` on 2026-12-13
 (`7d0c44f0e`). Read the [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 and [review corrections](docs/roadmap/phases/mvp-9/pr-106-corrections.md) before changing these paths.
-[MVP-7](docs/roadmap/phases/mvp-7.md) is enabled for maintainer validation
-in the standard interactive development build under
-[ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md).
-Read the [integration results](docs/roadmap/phases/mvp-7/results.md)
-before changing Web or built-in network MCP. Production qualification,
-MVP-9 qualification, [MVP-12](docs/roadmap/phases/mvp-12.md) and the MVP-10 release remain open.
-[PR #107](https://github.com/HodeTech/Relavium/pull/107) covers development validation.
-D106 puts MVP-12 after Web and the MVP-9 handover, before release. Auto requires
-[version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md) for unattended research.
+[PR #107](https://github.com/HodeTech/Relavium/pull/107) merged the [MVP-7](docs/roadmap/phases/mvp-7.md)
+implementation into `main` on 2026-12-15 (`859cc1df5`). Read the
+[merge checkpoint](docs/roadmap/phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+and [integration results](docs/roadmap/phases/mvp-7/results.md) before changing Web or built-in network MCP.
+[ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md) governs interactive research.
+Auto requires [version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md)
+for unattended research. Next under D106 are MVP-9 qualification and handover
+alongside Web production checks, then [MVP-12](docs/roadmap/phases/mvp-12.md)
+and the MVP-10 release.
 
 The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
 a separate security sitting. CLAUDE.md carries the full summary.

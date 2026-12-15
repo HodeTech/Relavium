@@ -7,7 +7,7 @@
 > restrictions and registered connections retain their scope. See the
 > [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
 
-> Development validation · [Production checks still open](results.md) · 2026-12-15
+> [Implementation complete on `main`](implementation-log.md#pr-107-merge-checkpoint-2026-12-15) · [Production checks still open](results.md#what-remains-to-qualify) · 2026-12-15
 
 See the [implementation log](implementation-log.md) for decisions and evidence.
 Start with the [phase plan](../mvp-7.md) for scope, dependencies, the

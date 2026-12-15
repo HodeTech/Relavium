@@ -31,8 +31,9 @@ precompiled assets; it adds no installed-user compiler or runtime download. See
 
 npm still serves **0.1.1**. The steps below describe a **source build**. Home,
 editing, approvals, conversational authoring, provider management and local MCP
-are on `main` through PR #106. The interactive `development` build also enables
-Web research and supported network MCP profiles for maintainer validation.
+are on `main` through PR #106. [PR #107](../../docs/roadmap/phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+added Web research and supported network MCP profiles to the standard
+interactive build on `main` for maintainer validation.
 [Production qualification and the v0.2.0 release](../../docs/roadmap/current.md)
 remain open.
 

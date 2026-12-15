@@ -10681,10 +10681,10 @@ sitting, and lands in the named MVP milestone:
 | 13a–13c | G30: chat HTTP authority under ADR-0112 (egress/config-trust sitting) | MVP-7 | Row 13's "after decomposition" no longer holds: 13a/13b land before Step 12; 13c is re-scoped when MVP-7 starts because 12b's shared helpers do not exist yet |
 | Wave 5a | #61: full-screen word-wrap | MVP-2 | Its Wave 5a ownership ([later-wave ownership](#existing-later-wave-ownership-and-approval-gate)) ends |
 
-**G30 delivery receipt · 2026-12-14.** MVP-7 implements [13a](mvp-7/implementation-log.md#g30-row-13a),
+**G30 delivery receipt · 2026-12-15.** [PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15) delivered [13a](mvp-7/implementation-log.md#g30-row-13a),
 [standalone 13b](mvp-7/implementation-log.md#standalone-chat-and-the-private-review-13b)
 and [Home and permissions 13c](mvp-7/implementation-log.md#home-and-global-permissions-13c)
-on `development` while 12b remains paused. The [profile register](mvp-7/results.md#activation-and-handover)
+on `main` while 12b remains paused. The [profile register](mvp-7/results.md#activation-and-handover)
 keeps installed activation separate from the controlled dispatch evidence.
 
 **Delivery receipt — 2026-11-10.** The MVP-2 slices of 10b, 15a's #65,

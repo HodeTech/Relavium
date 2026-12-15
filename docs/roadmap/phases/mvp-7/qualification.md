@@ -436,18 +436,23 @@ Publish no implementation or product pass from this plan.
 
 ## Exit checklist
 
-- [ ] Accepted decisions and actual per-profile enablement recorded. Strict
-  TypeScript, no unsafe casts or `any`, import zones, SDK boundaries, pure
-  core and dependency approvals pass. Keep an ADR for any new runtime
-  dependency, including the chosen HTML parser.
+- [x] Record [accepted decisions and enabled profiles](results.md#activation-and-handover)
+  for the interactive build, including the [HTML parser decision](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md).
+  The [PR #107 checks](implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+  cover strict TypeScript, lint, import boundaries and engine dependencies.
+  Keep these checks and the dependency approval requirement for every candidate.
 - [ ] Run `pnpm run ci`, `pnpm coverage:enforced` and the full local
   coverage check. Verify the [90% line and branch expectation](../../../standards/testing.md#coverage-expectations)
   for core, LLM and MCP separately from the CI subset. Include the
   [Node 22 tiers](../../../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md),
-  installed CLI, real host and relevant platform jobs.
-- [x] Apply [D64](../../current.md#next-work--the-cli-mvp) per increment.
-  For this network work plan two fresh independent cumulative clean rounds
-  after material corrections, honoring the stronger ADR-0112 and ADR-0193
+  installed CLI, real host and relevant platform jobs. The PR verified the
+  package across four installations. The [earlier full local coverage run](results.md#pr-107-catalog-check)
+  predates the final corrections.
+- [x] Record the [increment reviews](implementation-log.md) and [PR #107
+  corrections](pr-107-corrections.md), including independent security review.
+- [ ] For the production candidate, verify [D64](../../current.md#next-work--the-cli-mvp)
+  evidence per increment and [two fresh, independent, clean cumulative rounds](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md#decision)
+  after material corrections. Keep the stronger ADR-0112 and ADR-0193
   obligations. Include a rigor pass and separate security sittings covering
   config trust and egress, credential custody, MCP admission, terminal
   disclosure and resume. No blocker, high, medium or regression. Track lows

@@ -12,7 +12,7 @@ separates the original evidence from implementation and release gates.
 The [review corrections](mvp-9/pr-106-corrections.md) and [rollout register](mvp-9/implementation-log.md#rollout-register)
 distinguish merged behavior from test-only paths. Track the [six publication holds](mvp-9/qualification-2026-12-13.md#publisher-comparison),
 [remaining evidence](mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect)
-and [network MCP dependency](mvp-7/network-mcp.md) before closing V7.
+and [network MCP qualification](mvp-7/results.md#what-remains-to-qualify) before closing V7.
 
 ## Outcome
 
@@ -1158,7 +1158,9 @@ settlement. Exercise the workflow resume and
 prior and newly admitted generations. Compare observed requests and
 accounting against an independent fixture ledger.
 
-**V6 · Complete the daily workflow.** Use the
+#### V6 · Complete the daily workflow
+
+Use the
 [command manifest](../../../apps/cli/src/commands/descriptors.ts),
 [chat model entry](../../../apps/cli/src/commands/chat-entry-model.ts)
 and [models popup controller](../../../apps/cli/src/popups/models-session.ts).
@@ -1170,7 +1172,9 @@ In the same Home acceptance, add and test an MCP server, attach it to the
 default agent, exercise its permission and credential paths, then edit
 and remove it under [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home).
 
-**V7 · Hand over the stable system.** Run the operator procedures using
+#### V7 · Hand over the stable system
+
+Run the operator procedures using
 the seeded checkout and candidate public artifacts. Compare every migrated
 official model, route, effective rate and exception with the check-in
 baseline. Show downgrade behavior for an unsupported schema, certify
@@ -1181,7 +1185,7 @@ qualification and open restrictions before marking the milestone complete.
 
 ## Decisions and release gates
 
-The [MVP-7 network work](mvp-7/network-mcp.md) covers MVP-A21
+[PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15) delivered the [MVP-7 network work](mvp-7/network-mcp.md) for MVP-A21
 attachment, execution, withdrawal and [Auto execution without prompts](mvp-7/qualification.md#auto-interruption-test).
 The [controlled results](mvp-7/results.md#activation-and-handover)
 return to V6 and V7. The [D90 decision](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
