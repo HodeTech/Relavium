@@ -288,13 +288,31 @@ describe('actual installed legacy SSE session lifetime', () => {
       ).toBe(true);
       const checkRequest = vi.fn();
       await connection.callTool('lookup', { query: 'one' }, undefined, { checkRequest });
-      expect(checkRequest).toHaveBeenCalledWith('lookup', { query: 'one' }, false);
+      expect(checkRequest).toHaveBeenCalledWith(
+        'lookup',
+        { query: 'one' },
+        false,
+        expect.any(Function),
+      );
       checkRequest.mockImplementationOnce(() => {
         throw new Error('withdrawn');
       });
       await expect(
         connection.callTool('lookup', { query: 'two' }, undefined, { checkRequest }),
       ).rejects.toThrow();
+      let elapsed = 0;
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+      try {
+        checkRequest.mockImplementationOnce(() => {
+          elapsed = 60_001;
+        });
+        await expect(
+          connection.callTool('lookup', { query: 'late' }, undefined, { checkRequest }),
+        ).rejects.toThrow();
+        expect(checkRequest).toHaveBeenCalledTimes(3);
+      } finally {
+        clock.mockRestore();
+      }
       expect(calls).toEqual(['tools/call']);
     } finally {
       await connection.close();
