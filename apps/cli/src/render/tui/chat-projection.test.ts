@@ -77,7 +77,7 @@ describe('chat-projection', () => {
       expect(errorRecoveryHint(errorCode, errorMessage)).toContain('request history if available');
     });
 
-    it.each([401, 402, 403, 404] as const)(
+    it.each([400, 401, 402, 403, 404, 409, 413, 422] as const)(
       'keeps HTTP %i guidance and unconfirmed spend together',
       (status) => {
         const errorMessage = SCOPED_REFUSAL_NOTICE[status];
@@ -86,7 +86,9 @@ describe('chat-projection', () => {
             ? 'provider_rate_limit'
             : status === 404
               ? 'provider_unavailable'
-              : 'provider_auth';
+              : status === 401 || status === 403
+                ? 'provider_auth'
+                : 'validation';
         const text = formatTurnSummary({
           errorCode,
           errorMessage,

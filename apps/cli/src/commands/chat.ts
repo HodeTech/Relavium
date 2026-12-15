@@ -83,6 +83,8 @@ import {
   REASONING_EFFORTS,
   isBuiltInLlmProviderId,
   scopedRefusalNotice,
+  responseProtocolNotice,
+  providerRequestNotice,
   type AgentSessionRecord,
   type Memory,
   type ReasoningEffort,
@@ -6998,11 +7000,22 @@ export function makePlainPrinter(
           );
         return;
       case 'session:turn_completed': {
+        const diagnostic =
+          event.error?.code === 'validation'
+            ? providerRequestNotice(event.error.message)
+            : event.error?.code === 'provider_unavailable'
+              ? responseProtocolNotice(event.error.message)
+              : undefined;
         if (event.deliveryUncertain === true) {
           const notice = scopedRefusalNotice(event.error?.message);
           io.writeErr(
-            (notice ?? 'The request may have run. Check provider usage before sending it again.') +
-              '\n',
+            (notice ??
+              [
+                diagnostic,
+                'The request may have run. Check provider usage before sending it again.',
+              ]
+                .filter(Boolean)
+                .join(' ')) + '\n',
           );
           io.writeOut(event.error === undefined ? '\n' : `\n[turn failed: ${event.error.code}]\n`);
           return;
@@ -7025,7 +7038,7 @@ export function makePlainPrinter(
         // Build the optional hint LINE separately (no nested template literal) before composing the output.
         const hintLine = hint === undefined ? '' : `${hint}\n`;
         let fact = '';
-        const notice = scopedRefusalNotice(event.error.message);
+        const notice = scopedRefusalNotice(event.error.message) ?? diagnostic;
         if (notice !== undefined) fact = ` — ${notice}`;
         else if (event.error.code === 'context_overflow') {
           fact = ` — ${sanitizeInline(event.error.message)}`;
