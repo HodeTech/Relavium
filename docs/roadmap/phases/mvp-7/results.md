@@ -666,6 +666,18 @@ The local CI command passed the publisher check and reached the
 single-target package limitation. The 1,220 acceptance-tool tests,
 21 reviewer tests, compiled bootstrap and CLI smoke passed separately.
 
+At `9d03c106c` the [hosted CI run](https://github.com/HodeTech/Relavium/actions/runs/49434466027)
+passed all 30 jobs on the second attempt, including the publisher comparison,
+coverage, eight native targets, four package installation checks and source
+map controls. The first attempt could not acquire a macOS ARM64 runner.
+The [full Node 22 run](https://github.com/HodeTech/Relavium/actions/runs/49434466041)
+passed all 12 jobs on the second attempt. The first hit the same Rust cleanup
+assertion on macOS ARM64 as the earlier Intel job. The cause remains
+unconfirmed. Neither the native code nor its test threshold changed.
+
+These results cover the application revision. [PR #107](https://github.com/HodeTech/Relavium/pull/107)
+tracks subsequent checks, including the separate website and brand tooling.
+
 ## Review handoff
 
 ```text

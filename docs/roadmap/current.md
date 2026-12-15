@@ -31,9 +31,10 @@ makes both limits optional in [Settings](../reference/cli/settings.md#web-limits
 Review Auto version 6 before unattended use of existing search accounts.
 The [live adapter checks](phases/mvp-7/results.md#live-adapter-checks)
 found fewer expected destinations than required in both languages.
-The [implementation log](phases/mvp-7/implementation-log.md) and
-[remaining checks](phases/mvp-7/results.md#what-remains-to-qualify)
-track the fixes and outstanding production evidence.
+[PR #107](https://github.com/HodeTech/Relavium/pull/107) is open for review.
+See the [implementation log](phases/mvp-7/implementation-log.md),
+[hosted verification](phases/mvp-7/results.md#pr-107-catalog-check) and
+[remaining production checks](phases/mvp-7/results.md#what-remains-to-qualify).
 In parallel, continue the [MVP-9 qualification work](phases/mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect).
 **Planned for M3.5 · [MVP-12](phases/mvp-12.md).** After Web and the MVP-9 handover,
 make the CLI easier to read, inspect and recover. [Baseline collection](phases/mvp-12/verification.md)
@@ -672,8 +673,10 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    with 13c recut while Step 12b is paused), 2.6.M search activation and page reading
    through `http_request`. [ADR-0215](../decisions/0215-offer-account-free-search-through-one-selected-route.md)
    selects account-free Exa MCP first and a separate, optional Exa API key.
-   [ADR-0216](../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md)
-   requires no approval cards for enabled search, page reads or MCP tools in Auto.
+   [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md)
+   amends [ADR-0216](../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md).
+   In Auto, routine public research runs without a prompt. Higher-risk requests
+   can require a one-time review. Registered MCP tools need their own Auto grant.
    The phase includes [MVP-A21 network MCP attachment and use](phases/mvp-7/network-mcp.md)
    for the built-in chat agent. See [profile status](phases/mvp-7/results.md#activation-and-handover)
    before approving production use.
@@ -695,7 +698,8 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    Phase 2.6.I adds explicit MCP attachments for the built-in chat agent (MVP-A21),
    `/mcp`, shell management, route-bound Bearer custody and lifecycle work.
    [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
-   was accepted on 2026-12-07. MVP-7/D90 still gates built-in network MCP activation.
+   was accepted on 2026-12-07. Built-in network MCP is available for development
+   testing. [Production qualification](phases/mvp-7/results.md#what-remains-to-qualify) remains open.
    ADR-0084 continues to govern stdio spawn consent. The provider flow includes
    the masked `provider set-key` prompt (MVP-A20). On 2026-12-06 the maintainer accepted
    [provider identity](../decisions/0186-provider-identities-resolve-to-approved-routes.md),

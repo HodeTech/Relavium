@@ -93,9 +93,10 @@ and evaluator records outside the repository.
    For any expansion of unattended authority, advance the Auto risk
    version from the last accepted scope and update all disclosures and
    entry points together ([ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)).
-   Version 5 is the current baseline. Test withdrawal and refusal of old
-   consent. Require independent product and policy review and explicit
-   approval of the qualified scope.
+   [ADR-0226](../../../decisions/0226-make-web-turn-limits-optional.md)
+   sets the current baseline at version 6. Test withdrawal and rejection
+   of version 5 and earlier consent. Require independent product and
+   policy review and explicit approval of the qualified scope.
 6. **Verify the release candidate.** Repeat affected checks on the exact
    package proposed for distribution, including first launch, resume,
    revocation and unaffected targets. Complete the [exit checklist](#exit-checklist).
