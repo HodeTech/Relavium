@@ -298,8 +298,12 @@ test('secrets workload corrections retain independent complete-count and reader-
     // PR #106 adds five provider-selection and restored-chat cases.
     // MVP-9 adds account changes during both teardown and construction of the replacement chat.
     // MVP-7 adds ten chat cases and two standalone starting-mode cases.
-    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 222],
-    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 222],
+    // PR #107 adds the mode-filtered agent view and two session-only MCP export cases.
+    ['export-title-ascii-normalization', 'packages/core/src/export/serializer.test.ts', 38],
+    ['export-session-identity-fallback', 'packages/core/src/export/serializer.test.ts', 38],
+    ['export-odd-session-id-bound', 'packages/core/src/export/serializer.test.ts', 38],
+    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 223],
+    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 223],
     ['startup-live-config-observation', 'apps/cli/src/commands/chat-starting-mode.test.ts', 25],
   ]) {
     const control = secretsControls.find((entry) => entry.id === id);
@@ -376,7 +380,7 @@ test('secrets workload corrections retain independent complete-count and reader-
       'core-summary-escape-view',
       'core-summary-pem-markers',
     ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 234]),
-    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 134],
+    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 136],
     ...[
       'diagnostic-joined-before-masking',
       'diagnostic-joined-original-boundary',
