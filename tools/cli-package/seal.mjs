@@ -5,6 +5,7 @@
  * this module's own location, so a candidate copy cannot be sealed against different files.
  */
 import assert from 'node:assert/strict';
+import { MAX_RUNTIME_OUTPUTS } from '../bundle-closure/closure.mjs';
 import { inspectNativeAssets, nativeSourceBinding } from '../native-fs/assets.mjs';
 import { createRequire } from 'node:module';
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -66,7 +67,7 @@ export function finalizedPublicFiles(root, staging) {
   const outputs = Object.keys(graph.outputs)
     .map((path) => path.replaceAll('\\', '/'))
     .filter((path) => !path.endsWith('.map'));
-  assert.ok(outputs.length > 0 && outputs.length <= 256);
+  assert.ok(outputs.length > 0 && outputs.length <= MAX_RUNTIME_OUTPUTS);
   const actual = [];
   const native = Object.hasOwn(graph.inputs, 'src/engine/tool-host/fs-native-metadata.ts')
     ? inspectNativeAssets(join(cli, 'dist/native-fs'), {
