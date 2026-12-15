@@ -152,14 +152,16 @@ function retrieval(rows, expected) {
             ['kept', 'read-needed', 'lost'].includes(row.passage)
         : row.rank === null && row.passage === 'none',
     );
-    check([row.outdated, row.truncated, row.duplicateHosts].every((v) => typeof v === 'boolean'));
+    const flags = [row.outdated, row.truncated, row.duplicateHosts];
+    check(flags.every((v) => typeof v === 'boolean'));
+    if (control) check(!flags.some(Boolean));
     check(
       Number.isFinite(row.credits) && row.credits >= 0 && row.credits <= Number.MAX_SAFE_INTEGER,
     );
     count(row.ms);
     if (count(row.calls) === 0) {
       check(
-        ['failed', 'unavailable'].includes(row.outcome) &&
+        row.outcome === 'unavailable' &&
           row.credits === 0 &&
           row.bytes === 0 &&
           !row.truncated &&
@@ -224,6 +226,7 @@ function gradeAnswers(rows) {
       (!answerable &&
         (row.outcome !== 'abstained' ||
           row.calls !== calls ||
+          row.supported > 0 ||
           row.contradicted > 0 ||
           row.unsupported > 0))
     )
@@ -259,7 +262,11 @@ export function grade(record) {
   check(
     record.corpus === corpus && typeof revision === 'string' && /^[a-f0-9]{9,40}$/u.test(revision),
   );
-  check(typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/u.test(model));
+  check(
+    typeof model === 'string' &&
+      model.length <= 80 &&
+      /^[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?$/u.test(model),
+  );
   check(Array.isArray(rows) && rows.length === spec.rows.length);
   const seen = new Map();
   for (const row of rows) {
@@ -278,5 +285,5 @@ export function grade(record) {
         discoveryMs: count(record.discoveryMs),
         ...retrieval(ordered, cases),
       };
-  return { corpus, route, ...result };
+  return { corpus, route, revision, model, ...result };
 }

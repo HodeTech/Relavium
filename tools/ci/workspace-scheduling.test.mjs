@@ -477,6 +477,39 @@ test('Windows cohorts retain twenty-four serial filesystem files and media cases
   ]);
   const cohorts = [
     {
+      name: 'Shared chat HTTP policy on Windows',
+      serial: true,
+      workspace: '@relavium/shared',
+      directory: 'packages/shared',
+      files: ['src/chat-http.test.ts'],
+    },
+    {
+      name: 'MCP transport admission and cancellation on Windows',
+      serial: true,
+      workspace: '@relavium/mcp',
+      directory: 'packages/mcp',
+      files: [
+        'src/sdk-http-lifetime.test.ts',
+        'src/sdk-sse-lifetime.test.ts',
+        'src/network-adapters.test.ts',
+      ],
+    },
+    {
+      name: 'Portable Web and MCP checks on Windows',
+      serial: true,
+      workspace: 'relavium',
+      directory: 'apps/cli',
+      files: [
+        'src/engine/mcp-fetch.test.ts',
+        'src/mcp/network-disclosure.test.ts',
+        'src/web/installed-profiles.test.ts',
+        'src/web/public-search.test.ts',
+        'src/web/search.test.ts',
+        'src/web/page-evidence.test.ts',
+        'src/web/live-sources.test.ts',
+      ],
+    },
+    {
       name: 'Shared media byte verification and publication (ADR-0106)',
       serial: false,
       workspace: '@relavium/shared',

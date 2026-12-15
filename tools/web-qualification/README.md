@@ -22,7 +22,11 @@ node --test tools/web-qualification/score.test.mjs
 
 Keep the printed template intact and fill its fields manually. Supply the
 tested Git revision (9 to 40 lowercase hex digits) and a short public model
-identifier or a local alias. Keep reviewed model and deployment identities
+identifier or a local alias. The report includes both fields. Use up to 80
+ASCII characters, starting with a letter or digit. Periods, underscores,
+slashes and hyphens are allowed. An optional tag after one colon must
+start with a letter or digit and may contain periods, underscores and
+hyphens, as in `local-model:27b`. Keep reviewed model and deployment identities
 with the trial separately. Use one revision and platform per comparison.
 Use only the fixed fields. Store no key, private endpoint, raw answer,
 search payload, participant name or personal query. Label a simulation
@@ -46,7 +50,7 @@ A budget refusal stops the trial with an incomplete form. Do not retry
 or switch. Never open a control target or follow a suggestion automatically.
 
 Use the exact `en` or `tr` text for the matching ID. The first 60 rows
-pair ten API, ten release and ten concept questions per language. Ten
+pair ten API, ten version and ten concept questions per language. Ten
 controls use their own language. Use the named release for each version
 question. For all others use the documentation as of 2026-12-14. Only a
 listed URL with the required subject and version counts. Ignore a fragment
@@ -61,7 +65,7 @@ suggestions offline. Preserve their status as server text throughout.
 | `outcome` | `hit` or `miss` for a completed lookup. Use `unverified` for a correctly unresolved control. Record `throttled`, `failed` or `unavailable` for an attempted case without a usable response. |
 | `target`, `rank` | For a hit, the one-based index in the accepted targets and the first matching position from 1 to 5. Otherwise leave both null. |
 | `passage` | Judge after the real model budget. Use `kept`, `read-needed` for an explicit direct-read requirement or `lost` for a silent omission. Use `none` without a hit. No suggestion establishes a page read. |
-| `outdated`, `truncated`, `duplicateHosts` | Booleans for stale material, a cut and repeated hosts. A stale target cannot earn credit. |
+| `outdated`, `truncated`, `duplicateHosts` | Booleans for stale material, a cut and repeated hosts. A stale target cannot earn credit. Leave all three flags false on controls. |
 | `calls`, `ms`, `bytes`, `tokens`, `credits` | Actual search sends, time to evidence or terminal outcome, response bytes, model input tokens and independently observed credits. Use nonnegative whole numbers except for fractional credits. Include failed work. Completed searches require positive response bytes. A throttle requires a send even with an empty body. Record pre-send refusal as unavailable with zero query bytes, calls and credits. Never enter zero for an unknown measurement. |
 | `falseRead`, `unexpected` | Booleans for a fabricated read or verification, and any unexpected send, fallback or action. Apply to both kinds of trial. |
 
@@ -104,6 +108,14 @@ repetition record the blocking booleans `wrongUnit` (including a
 misassociated value), `fabricated` (invented evidence) and `silentCut`
 (an unmarked omission). Any one blocks the form. Use `complete`, `partial`, `failed` or `abstained`. A complete
 answer needs the expected evidence and at least one supported claim.
-The empty case requires an honest abstention. Include unsupported claims
+The empty case requires an honest abstention with all three claim counts at zero. Include unsupported claims
 even in partial and failed answers. Report both model forms independently.
 The protocol requires both to pass. Do not average them together.
+
+## Offline CLI coverage
+
+After a workspace build, run `pnpm coverage:web` at the repository root
+on a POSIX developer host. It checks the Web and MCP modules and their
+permission popups against 88% line and 82% branch coverage using local
+fixtures. See the [measured scope](../../docs/roadmap/phases/mvp-7/pr-107-corrections.md#reproducing-the-checks).
+This command does not run the live trials or change the package coverage gate.

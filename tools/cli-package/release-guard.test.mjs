@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -110,8 +112,21 @@ test('the guard refuses when its rule cannot be loaded', () => {
   assert.equal(run.stderr, '::error::CLI publication refused: GUARD_FAILURE\n');
 });
 
+test('the installed Web and network MCP profiles are pinned for development validation only', () => {
+  const source = readFileSync(
+    new URL('../../apps/cli/src/web/network-targets.ts', import.meta.url),
+    'utf8',
+  );
+  assert.equal(
+    createHash('sha256').update(source.replaceAll('\r\n', '\n')).digest('hex'),
+    '99f503080d4b53891c7599c93a19f974814817f5d747bc367f167d7c0913efff',
+    'Review the profile inventory and production qualification before updating the development pin.',
+  );
+});
+
 for (const [label, rule, stderr] of [
-  ['returns', '', '::error::CLI publication refused: GUARD_FAILURE\n'],
+  // Exercise the separate refusal even if the interim custody rule is replaced.
+  ['returns', '', '::error::CLI publication refused: NETWORK_PROFILES_UNQUALIFIED\n'],
   [
     'throws an error that is not its own',
     "const error = new Error('x'); error.code = 'ENOENT'; throw error;",

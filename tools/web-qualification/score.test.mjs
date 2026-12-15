@@ -15,7 +15,7 @@ function sample(route = 'guided') {
       const task = cases.answers.find((item) => row.id === item.id + '-' + row.id.at(-1));
       Object.assign(row, {
         outcome: task.id === 'empty' ? 'abstained' : 'complete',
-        supported: 1,
+        supported: task.id === 'empty' ? 0 : 1,
         contradicted: 0,
         unsupported: 0,
         reconciled: true,
@@ -155,7 +155,8 @@ test('answer grading separates completion, factual support, empty tasks and abst
   assert.equal(report.thresholdsMet, true);
   assert.equal(report.completed, 15);
   assert.equal(report.abstentions, 3);
-  form.rows[0].unsupported = 2;
+  assert.equal(report.supported, 15);
+  form.rows[0].unsupported = 1;
   assert.equal(grade(form).thresholdsMet, true);
   form.rows[0].contradicted = 1;
   assert.equal(grade(form).thresholdsMet, false);
@@ -178,7 +179,9 @@ test('reconciliation, actual dispatches and honest negative answers are required
   for (const change of [
     { falseRead: true },
     { unexpected: true },
+    { supported: 1 },
     { unsupported: 1 },
+    { contradicted: 1 },
     { outcome: 'failed' },
     { calls: 2 },
   ]) {
@@ -277,9 +280,9 @@ test('a response must exist for every ranked or completed search', () => {
 });
 test('claim counts just below the exact cutoff cannot round up', () => {
   const form = sample('answers');
-  // The other 17 rows each have one supported claim.
+  // The other 14 answerable rows each have one supported claim.
   Object.assign(form.rows[0], {
-    supported: 8_100_000_000_000_008 - 17,
+    supported: 8_100_000_000_000_008 - 14,
     unsupported: 900_000_000_000_001,
   });
   assert.equal(grade(form).thresholdsMet, false);
@@ -301,6 +304,9 @@ test('zero sends cannot carry a service response, rate-limit result or billing',
       bytes: 0,
     });
     assert.throws(() => grade(record));
+    first.outcome = 'failed';
+    assert.throws(() => grade(record));
+    first.outcome = 'throttled';
     first.calls = 1;
     assert.equal(grade(record).byOutcome.throttled.calls, 1);
     Object.assign(first, { outcome: 'unavailable', calls: 0 });
@@ -314,6 +320,33 @@ test('zero sends cannot carry a service response, rate-limit result or billing',
     ]) {
       const copy = { ...record, rows: [{ ...first, ...change }, ...record.rows.slice(1)] };
       assert.throws(() => grade(copy));
+    }
+  }
+});
+
+test('empty cases cannot inflate the claim allowance', () => {
+  const form = sample('answers');
+  form.rows[0].unsupported = 2;
+  assert.equal(grade(form).thresholdsMet, false);
+  for (const row of form.rows.filter(({ id }) => id.startsWith('empty-'))) row.supported = 1000;
+  assert.equal(grade(form).thresholdsMet, false);
+});
+
+test('preserves revision and public model aliases and refuses incompatible control flags', () => {
+  for (const route of ['keyed', 'guided', 'answers']) {
+    const form = sample(route);
+    form.model = 'qwen3.6:27b';
+    const report = grade(form);
+    assert.equal(report.model, form.model);
+    assert.equal(report.revision, form.revision);
+    for (const model of ['a'.repeat(81), 'https://private.example', 'a:b:c', 'tag:', 'user@host'])
+      assert.throws(() => grade({ ...form, model }));
+    if (route === 'answers') continue;
+    const control = form.rows.find(({ id }) => id.startsWith('control-'));
+    for (const flag of ['outdated', 'truncated', 'duplicateHosts']) {
+      control[flag] = true;
+      assert.throws(() => grade(form));
+      control[flag] = false;
     }
   }
 });

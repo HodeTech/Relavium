@@ -101,6 +101,16 @@ sets its exit code to 1 before it evaluates its rule (`release-guard-core.mjs`),
 that returns, throws or cannot load still refuses, and no way of invoking it can skip the
 refusal.
 
+Package tests exercise the ordinary development profiles under
+[ADR-0224](../../docs/decisions/0224-review-built-in-web-requests-at-use.md).
+The [guard tests](release-guard.test.mjs) pin the development inventory.
+Even a successful custody check still leaves publication blocked with
+`NETWORK_PROFILES_UNQUALIFIED`. Before removing that refusal, verify
+[production qualification](../../docs/roadmap/phases/mvp-7/qualification.md#exit-checklist)
+for the exact profiles in the release artifact or exclude unqualified
+profiles from the release build. A matching development pin confers no
+production authority.
+
 The consumer verifies the chosen bytes before installation, installs a copy outside
 the workspace, and compares every installed public file with the archive receipt.
 Its temporary project also pins pnpm 9.12.3 and permits lifecycle scripts only for
