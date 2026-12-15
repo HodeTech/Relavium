@@ -11,7 +11,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
-import { createClient, createProviderStore, createSessionStore, runMigrations } from '@relavium/db';
+import { createClient, createProviderStore, runMigrations } from '@relavium/db';
+import { openSessionStore } from '../history/session-open.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CliError } from '../process/cli-error.js';
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
@@ -123,8 +124,10 @@ function setup(
       `[chat]\ndefault_model = "${projectModel}"\n`,
     );
   }
-  const db = createClient(':memory:');
-  runMigrations(db.db);
+  // Signed catalog approval reopens history.db to verify the same registry.
+  const homeDir = mkdtempSync(join(tmpdir(), 'relavium-operator-'));
+  paths.push(homeDir);
+  const db = openSessionStore(homeDir);
   if (custom)
     createProviderStore(db.db, { uuid: () => 'custom-id', now: () => 1 }).upsert({
       name: 'openai',
@@ -157,7 +160,7 @@ function setup(
   const exited = new Promise<void>((resolve) => {
     rendererExit = resolve;
   });
-  const close = vi.fn(() => db.sqlite.close());
+  const close = vi.fn(db.close);
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -182,9 +185,10 @@ function setup(
       },
       delete: (account) => storedKeys.delete(account),
     },
+    homeDir,
     openSessionStore: (_home, captureClose) => {
       captureClose?.(close);
-      return { store: createSessionStore(db.db), db: db.db, close };
+      return { ...db, close };
     },
     render: (captured) => {
       props = captured;

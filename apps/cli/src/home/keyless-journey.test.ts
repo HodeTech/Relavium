@@ -3,12 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import {
-  createClient,
-  createProviderObservationStore,
-  createSessionStore,
-  runMigrations,
-} from '@relavium/db';
+import { createProviderObservationStore } from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -150,6 +145,8 @@ function journey(
       ? config.reuse
       : mkdtempSync(join(tmpdir(), 'relavium-keyless-journey-'));
   if (typeof config !== 'object') paths.push(cwd);
+  const homeDir = overrides.homeDir ?? mkdtempSync(join(tmpdir(), 'relavium-operator-'));
+  if (overrides.homeDir === undefined) paths.push(homeDir);
   const path = join(cwd, 'global.toml');
   if (config === 'hand-made') writeFileSync(path, baseline);
   if (config === 'skipped') writeFileSync(path, '[preferences]\nfirst_run_setup_skipped = true\n');
@@ -201,13 +198,9 @@ function journey(
       set: (account, value) => void stored.set(account, value),
       delete: (account) => stored.delete(account),
     },
-    openSessionStore: (_home, captureClose) => {
-      const db = createClient(':memory:');
-      runMigrations(db.db);
-      const close = () => db.sqlite.close();
-      captureClose?.(close);
-      return { store: createSessionStore(db.db), db: db.db, close };
-    },
+    // Signed catalog approval reopens history.db to verify the same registry.
+    homeDir,
+    openSessionStore,
     render: (captured) => {
       props = captured;
       // No Home root is mounted here, so nothing binds the popup host's gate as RootApp does (the `/doctor` popup opens on it).
