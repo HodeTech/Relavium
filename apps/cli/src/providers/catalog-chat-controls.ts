@@ -22,10 +22,26 @@ export function chatControls(
   const automatic = facts.cache === 'automatic' || facts.cache === 'automatic_and_explicit';
   const caps = model.capabilities;
   const chat = profile.protocol === 'openai-chat';
-  const compatible = ['subq', 'deepinfra', 'fireworks-ai', 'togetherai'].includes(facts.provider);
+  const compatible = ['subq', 'deepinfra', 'fireworks-ai', 'togetherai', 'openrouter'].includes(
+    facts.provider,
+  );
+  // Only use the Chat Completions field for documented routes. Some Bedrock
+  // model cards instead describe controls for Converse or Messages.
+  const effortRoute =
+    compatible ||
+    ['zai', 'nvidia', 'tencent-tokenhub'].includes(facts.provider) ||
+    (facts.provider === 'alibaba' && facts.id === 'qwen4-max') ||
+    (facts.provider === 'amazon-bedrock' &&
+      [
+        'global.amazon.ergo-1.0',
+        'us.moonshotai.kimi-k3.1',
+        'us.moonshotai.kimi-k3',
+        'us.zai.glm-5.3',
+        'us.zai.glm-5.4',
+      ].includes(facts.id));
   const efforts =
     chat &&
-    compatible &&
+    effortRoute &&
     facts.effortValues?.length &&
     caps?.reasoning !== false &&
     facts.reasoning !== 'unsupported'

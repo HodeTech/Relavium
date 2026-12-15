@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
-import { CostTracker, FallbackChain } from '@relavium/llm';
+import { CostTracker, FallbackChain, prepareOutputCapPlan, quoteScopedSpend } from '@relavium/llm';
+import { createRoutePriceOverrideStore } from '@relavium/db';
 import { expect, it, vi } from 'vitest';
 
 import { loadResolvedConfig } from '../config/load.js';
@@ -735,6 +736,144 @@ it.skipIf(process.platform === 'win32')(
       ).toBeUndefined();
       expect(drafts.get('evren')).toMatchObject({ revision: 1, definition: old });
     } finally {
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32').each([
+  ['subq', 'subq-savant-1.4', ['low', 'high', 'max']],
+  ['meta', 'muse-spark-1.3', ['low', 'medium', 'high', 'max']],
+  ['xai', 'grok-4.7', ['low', 'medium', 'high', 'max']],
+  ['openrouter', 'qwen/qwen4-35b-a3b', ['off', 'low', 'high', 'max']],
+  ['zai', 'glm-5.4', ['low', 'high', 'max']],
+  ['tencent-tokenhub', 'hy4', ['off', 'high']],
+  ['nvidia', 'nvidia/nemotron-3-ultra-550b-a55b', ['off', 'medium', 'high']],
+  ['alibaba', 'qwen4-max', ['off', 'low', 'high', 'max']],
+] as const)(
+  'keeps %s selectable for personal chat and checks explicit budgets',
+  async (provider, model, tiers) => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-packaged-controls-'));
+    const directory = globalConfigDir(home);
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    const keys = new Map<string, string>();
+    const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+      get: (account) => keys.get(account) ?? null,
+      set: (account, value) => void keys.set(account, value),
+      delete: (account) => keys.delete(account),
+    });
+    try {
+      const definition = bundledProviderSetup(provider);
+      if (!definition) throw new Error('Missing packaged setup');
+      const drafts = createProviderDraftStore(opened.db);
+      const saved = drafts.stage(definition, { catalogManaged: true });
+      const route = prepareProviderRouteReview(definition, 'default');
+      if (!route || saved.kind !== 'created') throw new Error('Missing fixture draft');
+      const approved = await drafts.approveRoute({
+        provider,
+        route: 'default',
+        routeKey: route.routeKey,
+        definitionSha256: saved.draft.definitionSha256,
+        draftRevision: saved.draft.revision,
+        expectedApprovalRevision: null,
+        authority: { kind: 'interactive', credentialSource: 'keychain' },
+      });
+      const providerUuid = drafts.inspect(provider)?.providerUuid;
+      if (!providerUuid || approved.kind !== 'approved')
+        throw new Error('Missing fixture approval');
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: () => undefined,
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        text: () => Promise.reject(new Error('No custom address')),
+        pick: () => Promise.reject(new Error('No provider choice')),
+        password: () => Promise.resolve('fixture-account'),
+        select: ({ options }) =>
+          Promise.resolve(
+            options.some(({ value }) => value === 'continue') ? 'continue' : 'replace',
+          ),
+      };
+      expect(
+        await changePortableProviderKey(directory, provider, 'default', 'key', {
+          flow,
+          prompt: flow,
+          signal,
+          assertAdmitting: () => signal.throwIfAborted(),
+        }),
+      ).toMatchObject({ kind: 'saved', revision: 1 });
+      if (provider === 'zai') {
+        createRoutePriceOverrideStore(opened.db).replace(
+          {
+            providerUuid,
+            provider,
+            route: 'default',
+            model,
+            routeKey: route.routeKey,
+            approvalRevision: approved.approval.revision,
+            bindingRevision: 1,
+          },
+          {
+            provider,
+            route: 'default',
+            model,
+            unit: 'USD',
+            scale: 8,
+            effectiveFrom: '2026-01-01T00:00:00Z',
+            evidenceRef: 'fixture',
+            contextTiers: [],
+            rates: [
+              { meter: 'input_tokens', quantityUnit: 'tokens', amount: '1', per: 1000000 },
+              { meter: 'output_tokens', quantityUnit: 'tokens', amount: '2', per: 1000000 },
+            ],
+          },
+          undefined,
+          Date.now(),
+          () => undefined,
+        );
+      }
+      const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
+        reviewedRoutes: { home, cwd: home },
+      });
+      const now = Date.now();
+      const roster = readPublishedModelRoster(opened.db, directory, now);
+      const row = readReviewedModelChoices(opened.db, providers, now, true, roster).find(
+        (entry) => entry.modelId === model,
+      );
+      if (!row?.deployment)
+        throw new Error('Missing selection for ' + provider + ' ' + row?.connectionStatus);
+      const selected = row.deployment;
+      expect(row.effortTiers).toEqual(tiers);
+      expect(providers.inspectModelEffort?.(selected)).toEqual(tiers);
+      const price = providers.inspectModelPrice?.(selected);
+      expect(price).toMatchObject({ kind: 'unpriced', selectable: true });
+      if (provider === 'zai') expect(price?.label).toContain('Context size unverified');
+      const adapter = providers.resolveProvider(provider, model, selected);
+      if (!adapter) throw new Error('Missing provider adapter');
+      expect(adapter.supports.tools).toBe(true);
+      const plan = prepareOutputCapPlan({
+        model,
+        provider,
+        endpoint: 'custom',
+        maxTokens: undefined,
+        providerOptions: undefined,
+      });
+      const owner = { kind: 'session' as const, id: 'fixture', chatTurn: true as const };
+      const quote = (budget?: number) =>
+        quoteScopedSpend(adapter, { model, messages: [] }, plan, {
+          ...owner,
+          ...(budget === undefined ? {} : { sessionUsdMaximum: budget }),
+        });
+      expect(quote()).toMatchObject({ unit: 'UNPRICED', providerManaged: true });
+      expect(() => quote(1)).toThrow();
+    } finally {
+      keychain.mockRestore();
       opened.close();
       rmSync(home, { recursive: true, force: true });
     }

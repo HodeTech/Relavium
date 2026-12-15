@@ -295,7 +295,7 @@ export function createGovernedRouteAdapter(
     )
       return refuse();
     const current = readPrice(now);
-    if ((media || limits?.context_tokens === undefined) && current !== undefined) return refuse();
+    if (media && current !== undefined) return refuse();
     const blockedNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
         signedCatalogBlocksRoute(
@@ -394,6 +394,13 @@ export function createGovernedRouteAdapter(
         },
       };
     };
+    // A shorthand window cannot bound a metered reservation. Use the same
+    // provider-managed path as the picker for uncapped foreground chat only.
+    if (current !== undefined && limits?.context_tokens === undefined) {
+      checkTurn(preparingOwner);
+      if (!runtime.facts || preparingOwner?.chatTurn !== true) return refuse();
+      return providerManagedQuote();
+    }
     if (current === undefined) return providerManagedQuote();
     if (request.cache?.enabled === true) return refuse();
     const viewScope = preparingOwner === undefined ? undefined : spendOwnerSha256(preparingOwner);
@@ -955,14 +962,14 @@ export function reviewedModelRateReader(
     catalogUptimeMs,
   );
   const overrides = createRoutePriceOverrideStore(db).routeReader(routePriceScope(connection));
-  const declaredModels = new Set(
+  const declaredModels = new Map(
     connection.definition.models
       ?.filter(
         (entry) =>
           (entry.route ?? 'default') === connection.route.route &&
           !isProviderModelRetired(entry, now),
       )
-      .map(({ id }) => id),
+      .map((entry) => [entry.id, entry] as const),
   );
   const declared =
     connection.route.route === 'default'
@@ -989,8 +996,10 @@ export function reviewedModelRateReader(
             ? undefined
             : Date.parse(dated.effectiveUntil) - horizon;
     const timing = boundary !== undefined && boundary > now ? { recheckAt: boundary } : {};
+    const missingContext = declaredModels.get(model)?.limits?.context_tokens === undefined;
     if (
       current !== undefined &&
+      !missingContext &&
       routePriceCoversWindow(current.price, { from: now, to: now + horizon })
     ) {
       const { price } = current;
@@ -1043,7 +1052,9 @@ export function reviewedModelRateReader(
       label: allowed
         ? legacy
           ? 'One request approved without a rate'
-          : 'Cost unverified · Provider billing applies'
+          : missingContext && current
+            ? 'Context size unverified · Provider billing applies'
+            : 'Cost unverified · Provider billing applies'
         : connection.policyAuthority?.creditCap !== undefined
           ? 'Your credit cap requires a verified rate'
           : connection.credentialSource === 'none'

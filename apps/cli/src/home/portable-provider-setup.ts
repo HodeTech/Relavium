@@ -17,6 +17,7 @@ import {
 } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { canonicalJson } from '@relavium/shared';
+import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
@@ -1539,9 +1540,22 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui.flow.note('Review the model’s price and token limits before selecting it.');
       return undefined;
     }
+    const details = [`Their messages can be sent to ${provider} / ${route}.`];
+    if (inspection.catalogToolQualification) {
+      const roster = readPublishedModelRoster(ports.db, directory, ports.now());
+      const proof = roster.hasToolQualification?.(
+        catalogDeploymentId(provider, route, selected.id),
+      );
+      if (selected.capabilities?.streaming === undefined) details.push('Streaming unconfirmed');
+      const tools = ports.providers.inspectModelTools?.(deployment);
+      if (tools === false) details.push('No tool calls');
+      else if (!proof) details.push('Tools unconfirmed');
+      const price = ports.providers.inspectModelPrice?.(deployment);
+      if (price?.kind === 'unpriced') details.push(price.label);
+    }
     const approved = await ui.prompt.select({
       message: `Use ${provider} / ${selected.id} for new chats?`,
-      details: [`Their messages can be sent to ${provider} / ${route}.`],
+      details,
       initialValue: 'back',
       options: [
         { value: 'back', label: 'Back' },

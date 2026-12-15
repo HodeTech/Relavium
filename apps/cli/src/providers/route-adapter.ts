@@ -62,6 +62,8 @@ function qualifiedEfforts(
     settings.reasoning_control === 'openai-effort' ||
     settings.reasoning_control === 'evren-thinking'
   ) {
+    if (facts?.provider === 'tencent-tokenhub' && controls.effortValues?.includes('no_think'))
+      result.off = 'no_think';
     for (const tier of acceptedTiers('openai', controls))
       result[tier] = openAiWireValue(tier, controls);
   }
@@ -242,6 +244,9 @@ function buildRouteAdapter(
     support: qualifiedCapabilities(entry, profile, maxRequestBytes !== undefined && !facts, facts),
     ...(entry.capabilities?.parallel_tools === false ? { singleToolCallOnly: true as const } : {}),
     structuredOutput: entry.capabilities?.structured_output === true,
+    ...(facts?.provider === 'openrouter' && facts.id === model && facts.route === route.route
+      ? { nestedReasoningEffort: true as const }
+      : {}),
     effortValues: qualifiedEfforts(entry, profile.compat, facts),
     ...(entry.limits?.context_tokens === undefined
       ? {}

@@ -153,7 +153,9 @@ export function describeFeatures(row: CatalogFeatures): string[] {
     ...(row.videoInput ? ['video'] : []),
     ...(row.audioInput ? ['audio'] : []),
   ];
-  const aliases = Object.entries(row.effortAliases ?? {}).map(([from, to]) => from + ' → ' + to);
+  const aliases = Object.entries(row.effortAliases ?? {}).map(
+    ([from, to]) => from + ' maps to ' + to,
+  );
   const effort = row.effortForwarded
     ? 'forwarded'
     : (row.effortValues?.join(', ') ?? (row.toggle ? 'on/off' : undefined));
@@ -170,8 +172,15 @@ export function describeFeatures(row: CatalogFeatures): string[] {
 }
 
 export function describePrices(facts: CatalogFeatures): string[] {
-  if (facts.prices.length === 0) return [];
+  const scope = facts.pricingIncomplete
+    ? [
+        'Partial public pricing · Some rates are unavailable. Check the provider for applicable charges.',
+      ]
+    : [];
+  if (facts.prices.length === 0)
+    return scope.length ? scope : ['No public price recorded · Check the provider for charges.'];
   return [
+    ...scope,
     'Published prices · Check your account for actual charges',
     ...facts.prices.flatMap((item) => {
       const bounds = [
@@ -182,6 +191,11 @@ export function describePrices(facts: CatalogFeatures): string[] {
         .join(' ');
       return [
         item.scope + (bounds ? ' · ' + bounds + ' input tokens' : ''),
+        ...(item.starts_on ? ['Starts on ' + item.starts_on] : []),
+        ...(item.ends_on ? ['Ends on ' + item.ends_on] : []),
+        ...(item.effective_from ? ['Effective from ' + item.effective_from] : []),
+        ...(item.effective_until ? ['Effective until ' + item.effective_until] : []),
+        (item.observation_only ? 'Observation only · ' : '') + 'Evidence ' + item.evidence_ref,
         ...item.rates.map(
           (rate) =>
             rate.meter.replaceAll('_', ' ') +
