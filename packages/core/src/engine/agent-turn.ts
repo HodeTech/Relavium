@@ -94,6 +94,7 @@ import {
 
 import { ADMISSION_CEILINGS } from '../limits.js';
 import {
+  ToolArgsInvalidError,
   ToolCancelledError,
   ToolCommandStoppedError,
   ToolDeniedByUserError,
@@ -1106,7 +1107,10 @@ function throwMappedChainError(
     (usage.modelRequestInvoked
       ? undefined
       : networkHandoffFailure(params, request, usage, FallbackChain.isLocalBindingRefusal(error)));
-  if (withheld !== undefined) throw handoffError(withheld);
+  if (withheld !== undefined) {
+    throwIfAborted(params.signal);
+    if (error.kind !== 'cancelled') throw withheld;
+  }
   const code = codeForLlmError(error);
   const privateRequest =
     params.privateContext === true ||
@@ -1390,15 +1394,27 @@ function jsonBytes(value: unknown): number {
   return bytes;
 }
 
+export const NETWORK_TOOL_UNAVAILABLE = 'This network tool is unavailable.';
 export const NETWORK_RESULT_WITHHELD =
   'Network request completed. Results withheld from the next model attempt because a destination changed. Earlier attempts may have received them. Check the target and /models. Do not repeat the request.';
 
-function handoffError(message: string): AgentTurnError {
-  return new AgentTurnError(
-    message === NETWORK_RESULT_WITHHELD ? 'validation' : 'tool_denied',
-    message,
-    false,
-  );
+function handoffError(completed: boolean): AgentTurnError {
+  return completed
+    ? new AgentTurnError('validation', NETWORK_RESULT_WITHHELD, false)
+    : new AgentTurnError(
+        'tool_denied',
+        'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.',
+        false,
+      );
+}
+
+function currentRecipients(params: AgentTurnParams): boolean {
+  try {
+    return params.networkRecipientsCurrent?.() === true;
+  } catch {
+    // An unreadable plan cannot authorize another delivery.
+    return false;
+  }
 }
 
 /** Only a request carrying a call or its result needs the live model plan. */
@@ -1407,7 +1423,7 @@ function networkHandoffFailure(
   request: LlmRequest,
   usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
   localBindingRefused = false,
-): string | undefined {
+): AgentTurnError | undefined {
   if (!params.networkRecipientsCurrent) return undefined;
   const pending = new Set<string>();
   let hasWebCall = false;
@@ -1427,10 +1443,8 @@ function networkHandoffFailure(
         completed = true;
     }
   }
-  if (!hasWebCall || (!localBindingRefused && params.networkRecipientsCurrent())) return undefined;
-  return completed
-    ? NETWORK_RESULT_WITHHELD
-    : 'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.';
+  if (!hasWebCall || (!localBindingRefused && currentRecipients(params))) return undefined;
+  return handoffError(completed);
 }
 
 function isChatWebTool(params: AgentTurnParams, name: string): boolean {
@@ -1503,6 +1517,37 @@ function webLimitFeedback(
   return undefined;
 }
 
+/** Only fixed explanations leave a reviewed network failure. */
+function networkFailureText(code: ErrorCode, toolId: string, err: unknown): string {
+  if (code === 'cancelled') return 'Network request cancelled.';
+  if (code === 'tool_unavailable') return NETWORK_TOOL_UNAVAILABLE;
+  if (code === 'effect_needs_attention')
+    return 'The network request may have taken effect. Check the target before repeating it.';
+  if (
+    toolId === 'http_request' &&
+    err instanceof ToolPolicyError &&
+    err.reason === 'domain_not_allowed'
+  )
+    return 'Site not allowed. Review domains in /permissions. Additions need a restart.';
+  if (code !== 'tool_denied')
+    return 'The network request failed. Check the connection and service before trying again.';
+  if (err instanceof ToolDeniedByUserError) {
+    if (err.reason === 'no_approval_hook')
+      return 'Approval is unavailable. Use an interactive chat to review the request.';
+    switch (err.networkStop) {
+      case 'page_limit':
+        return 'Page limit reached for this turn. Ask again in a new message if needed.';
+      case 'page_access':
+        return 'Site not allowed. Check Read pages in /permissions. New domains need a restart.';
+      case 'search_limit':
+        return 'Search limit reached for this turn. Ask again in a new message if needed.';
+      case 'search_stopped':
+        return 'Search stopped for this turn. Check the previous search before trying again.';
+    }
+  }
+  return 'Network request denied. Review permissions and /models before continuing.';
+}
+
 /**
  * The failure half of one tool dispatch: announce the attempted call with a REDACTED input, then either
  * return the model-correctable `isError` result or throw a classified {@link AgentTurnError}.
@@ -1555,7 +1600,18 @@ function toolFailureMessage(
     const feedback =
       err instanceof ToolDeniedByUserError && toolId === call.name
         ? webLimitFeedback(err, toolId, params)
-        : undefined;
+        : err instanceof ToolArgsInvalidError &&
+            params.networkRecipientsCurrent &&
+            toolId === 'web_search' &&
+            toolId === call.name &&
+            err.fields.length === 1 &&
+            err.fields[0] === 'maxResults'
+          ? 'Invalid result count. No search was sent. Omit maxResults.'
+          : undefined;
+    if (feedback && !currentRecipients(params)) {
+      throwIfAborted(params.signal);
+      throw handoffError(false);
+    }
     // A malformed Web call may have failed before disclosure. Only a reviewed
     // user refusal may continue with the original arguments. A local limit
     // returns a fixed result paired with an empty argument object.
@@ -1611,23 +1667,7 @@ function toolFailureMessage(
   throw new AgentTurnError(
     code,
     params.networkRecipientsCurrent !== undefined && isChatWebTool(params, toolId)
-      ? toolId === 'http_request' &&
-        err instanceof ToolPolicyError &&
-        err.reason === 'domain_not_allowed'
-        ? 'Site not allowed. Review domains in /permissions. Additions need a restart.'
-        : code === 'effect_needs_attention'
-          ? 'The network request may have taken effect. Check the target before repeating it.'
-          : code === 'tool_denied'
-            ? err instanceof ToolDeniedByUserError && err.networkStop === 'page_limit'
-              ? 'Page limit reached for this turn. Ask again in a new message if needed.'
-              : err instanceof ToolDeniedByUserError && err.networkStop === 'page_access'
-                ? 'Site not allowed. Check Read pages in /permissions. New domains need a restart.'
-                : err instanceof ToolDeniedByUserError && err.networkStop === 'search_limit'
-                  ? 'Search limit reached for this turn. Ask again in a new message if needed.'
-                  : err instanceof ToolDeniedByUserError && err.networkStop === 'search_stopped'
-                    ? 'Search stopped for this turn. Check the previous search before trying again.'
-                    : 'Network request denied. Review permissions and /models before continuing.'
-            : 'The network request failed. Check permissions before trying again.'
+      ? networkFailureText(code, toolId, err)
       : isPrivateContextTool(toolId)
         ? isNotesTool(toolId)
           ? 'The Notes tool request failed.'
@@ -1863,6 +1903,9 @@ async function dispatchToolCalls(
       dispatchStartedAtMs = readElapsedMs(params);
       outcome = await params.registry.dispatch(call, {
         ...params.dispatchContext,
+        ...(params.networkRecipientsCurrent
+          ? { networkRecipientsCurrent: () => currentRecipients(params) }
+          : {}),
         // Prepared/standalone context data cannot grant execution-local lifetime authority.
         hostCallOptions:
           params.retainWork === undefined
@@ -1964,7 +2007,11 @@ async function dispatchToolCalls(
       continue;
     }
     succeeded += 1;
-    if (params.networkRecipientsCurrent && isChatWebTool(params, outcome.events.call.toolId))
+    if (
+      !outcome.replayed &&
+      params.networkRecipientsCurrent &&
+      isChatWebTool(params, outcome.events.call.toolId)
+    )
       usage.completedNetworkRequest = true;
     const durationMs = measuredDurationMs(dispatchStartedAtMs, readElapsedMs(params));
     // ADR-0119: the call has run, so it is recorded BEFORE any event is emitted. A sink that throws on the events
@@ -2615,7 +2662,7 @@ interface TurnUsageAccumulator {
   preAttemptFailure?: { readonly error: unknown };
   /** Turn-local display fact. Contains no call IDs or network content. */
   completedNetworkRequest?: true;
-  withheldNetwork?: string;
+  withheldNetwork?: AgentTurnError;
   modelRequestInvoked?: boolean;
   /** Exact failed official provider attempt, independent of earlier engagement in this turn. */
   overflowAttempt?: {
@@ -2800,7 +2847,12 @@ async function driveAgentTurn(
     const disposition: UsageDisposition | undefined = !record.providerInvoked
       ? {
           kind: 'not_invoked',
-          reason: record.error?.kind === 'cancelled' ? 'cancelled' : 'credentials',
+          reason:
+            record.error?.kind === 'cancelled'
+              ? 'cancelled'
+              : usage.withheldNetwork !== undefined
+                ? 'admission_refused'
+                : 'credentials',
         }
       : officialRefusal
         ? { kind: 'official_refusal', reason: 'pre_content_refusal' }
@@ -3044,15 +3096,12 @@ async function driveAgentTurn(
       : {
           // Each retry and fallback resolves credentials again after the
           // asynchronous spend and usage gates. Reset admission per attempt.
-          keyFor: (provider: ProviderId) => {
+          admitCredentials: () => {
             usage.modelRequestInvoked = false;
             const withheld =
               usage.withheldNetwork ?? networkHandoffFailure(params, round.request, usage);
-            if (withheld !== undefined) {
-              usage.withheldNetwork = withheld;
-              throw handoffError(withheld);
-            }
-            return params.chainCapabilities.keyFor(provider);
+            if (withheld !== undefined) usage.withheldNetwork = withheld;
+            return withheld === undefined;
           },
         }),
     ...(catalogDraft === undefined &&
@@ -3083,7 +3132,7 @@ async function driveAgentTurn(
                   provider: primary.provider.id,
                   kind: 'bad_request',
                   code: 'network_recipient_changed',
-                  message: withheld,
+                  message: withheld.message,
                 }),
               );
             }
@@ -3370,7 +3419,10 @@ async function driveAgentTurn(
       usage.modelRequestInvoked = false;
       // Key resolution can itself refuse a changed binding, before native admission.
       const withheld = networkHandoffFailure(params, request, usage);
-      if (withheld !== undefined) throw handoffError(withheld);
+      if (withheld !== undefined) {
+        throwIfAborted(params.signal);
+        throw withheld;
+      }
       const turn = await (toolTurn === 0
         ? streamOneTurn(chain, request, params, () => activeModel, usage)
         : streamOneTurn(chain, request, params, () => activeModel, usage, turnCommitted).catch(

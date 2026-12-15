@@ -58,6 +58,8 @@ it.each([
   'after a network MCP call',
   'after a remote error and reused ID',
   'before lookup',
+  'pre-key guard',
+  'throwing guard',
   'during final binding check',
   'during final credential check without a metadata change',
   'after dispatch',
@@ -74,6 +76,8 @@ it.each([
   let sends = 0;
   let writes = 0;
   let checks = 0;
+  let guard = 0;
+  let auth = 0;
   let lookups = 0;
   const adapter = createAnthropicAdapter({
     fetch: () => {
@@ -107,6 +111,10 @@ it.each([
     messages: [{ role: 'user', content: [{ type: 'text', text: 'offline' }] }],
     planEntries: [{ provider, model, maxAttempts: 1 }],
     chainCapabilities: {
+      onAuthError: () => {
+        auth++;
+        return false;
+      },
       keyFor: () => {
         lookups++;
         return 'offline-synthetic-key';
@@ -160,7 +168,10 @@ it.each([
     },
     limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
     networkTool: (id) => id === 'mcp_team_lookup',
-    networkRecipientsCurrent: () => current,
+    networkRecipientsCurrent: () => {
+      if (stage === 'throwing guard') throw new Error('private recipient details');
+      return current && (stage !== 'pre-key guard' || ++guard < 2);
+    },
   });
   await expect(turn).rejects.toMatchObject(
     declined
@@ -174,7 +185,12 @@ it.each([
         : { code: 'validation', message: NETWORK_RESULT_WITHHELD },
   );
   expect(writes).toBe(declined ? 0 : 1);
-  expect(lookups).toBe(stage === 'before lookup' || stage === 'after a network MCP call' ? 1 : 2);
+  if (stage !== 'after dispatch') expect(auth).toBe(0);
+  expect(lookups).toBe(
+    ['before lookup', 'after a network MCP call', 'pre-key guard', 'throwing guard'].includes(stage)
+      ? 1
+      : 2,
+  );
   expect(checks).toBe(lookups);
   expect(sends).toBe(stage === 'after dispatch' || readNext ? 2 : 1);
 });

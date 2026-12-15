@@ -287,6 +287,41 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     };
   }
 
+  it.each([
+    [new ToolCancelledError('web_search'), 'cancelled', 'Network request cancelled.'],
+    [
+      new ToolUnavailableError('web_search', 'private'),
+      'tool_unavailable',
+      'This network tool is unavailable.',
+    ],
+    [
+      new ToolDeniedByUserError('web_search', 'no_approval_hook', 'private'),
+      'tool_denied',
+      'Approval is unavailable. Use an interactive chat to review the request.',
+    ],
+  ] as const)(
+    'keeps the network failure specific and private for %s',
+    async (error, code, message) => {
+      const provider = recordingProvider('anthropic', [
+        [
+          { type: 'tool_call_start', id: 'a', name: 'web_search' },
+          { type: 'tool_call_end', id: 'a' },
+          STOP('tool_use'),
+        ],
+      ]);
+      const params = baseParams(provider, {
+        networkRecipientsCurrent: () => true,
+        registry: stubRegistry(() => {
+          throw error;
+        }),
+      });
+      await expect(runAgentTurn(params)).rejects.toMatchObject({
+        code,
+        message,
+      });
+    },
+  );
+
   it('redacts only the over-limit Web arguments while retaining the same-provider token and earlier reused ID', async () => {
     const search = (query: string): StreamChunk[] => [
       { type: 'tool_call_start', id: 'same', name: 'web_search' },
@@ -335,6 +370,7 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     'no network plan',
     'workflow',
     'changed recipient',
+    'unreadable recipient',
     'no corrections',
   ] as const)('keeps Web limits within the existing boundaries for %s', async (scenario) => {
     const name =
@@ -360,7 +396,12 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
       networkTool: () => true,
       ...(scenario === 'no network plan'
         ? {}
-        : { networkRecipientsCurrent: () => scenario !== 'changed recipient' }),
+        : {
+            networkRecipientsCurrent: () => {
+              if (scenario === 'unreadable recipient') throw new Error('private context');
+              return scenario !== 'changed recipient';
+            },
+          }),
       registry: stubRegistry((call) => {
         throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
           denialClass: 'mode',
@@ -371,7 +412,7 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     });
     await expect(runAgentTurn(params)).rejects.toMatchObject({
       code: scenario === 'no corrections' ? 'tool_failed' : 'tool_denied',
-      ...(scenario === 'changed recipient'
+      ...(scenario === 'changed recipient' || scenario === 'unreadable recipient'
         ? {
             message:
               'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.',
@@ -379,6 +420,8 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
         : {}),
     });
     expect(provider.calls).toHaveLength(1);
+    if (scenario.endsWith('recipient'))
+      expect(JSON.stringify(eventsOf(params))).not.toContain('Search limit reached');
   });
 
   it('carries tool_call_end.signature onto the tool_call ContentPart', async () => {

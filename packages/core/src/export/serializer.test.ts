@@ -244,6 +244,47 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
     expect(JSON.stringify(def.workflow.nodes[1])).not.toMatch(/delegate_task|run_workflow/u);
   });
 
+  it.each(['mcp_exa-search_web_search_exa', 'mcp_acme_lookup'])(
+    'never exports invocation-local attachment %s as a grant',
+    (name) => {
+      const agentSnapshot = { ...AGENT, tools: [name] };
+      const { workflow } = sessionToWorkflow(
+        session({ agentSnapshot, context: { ...CTX, builtInChat: true } }),
+        [
+          msg(0, 'user', [{ type: 'text', text: 'lookup' }]),
+          msg(1, 'assistant', [
+            { type: 'tool_call', id: 'session-tool:1:0', name, argsBytes: 123 },
+          ]),
+          msg(2, 'tool', [
+            {
+              type: 'tool_result',
+              toolCallId: 'session-tool:1:0',
+              resultBytes: 456,
+              outcome: 'ok',
+            },
+          ]),
+          msg(3, 'assistant', [{ type: 'text', text: 'done' }]),
+          msg(4, 'user', [{ type: 'text', text: 'recap' }]),
+          msg(5, 'assistant', [{ type: 'text', text: 'done' }]),
+        ],
+      );
+      expect(workflow.nodes[1]).toMatchObject({ tools: [] });
+      expect(workflow.nodes[2]).toMatchObject({ tools: [] });
+      expect(workflow.metadata).toMatchObject({
+        relaviumExport: {
+          messages: [
+            {},
+            { content: [{ name, argsBytes: 0 }] },
+            { content: [{ resultBytes: 0 }] },
+            {},
+            {},
+            {},
+          ],
+        },
+      });
+      expect(workflow.agents).toEqual([agentSnapshot]);
+    },
+  );
   it.each(['http_request', 'web_search'])(
     'keeps a prose step from inheriting the saved %s grant',
     (name) => {

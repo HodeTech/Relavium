@@ -471,6 +471,63 @@ describe('ToolRegistry — run_command allowlist', () => {
 /* --- http_request egress policy --- */
 
 describe('ToolRegistry — http_request egress policy', () => {
+  it('discards a proven pre-send refusal but never trusts an unsent display receipt by itself', async () => {
+    class Refused extends ToolDispatchError {
+      readonly code = 'tool_denied';
+      readonly runErrorCode = 'tool_denied';
+      readonly retryable = false;
+      override readonly refusedBeforeSend = true;
+      constructor() {
+        super('refused', 'http_request', undefined);
+      }
+    }
+    for (const proven of [true, false]) {
+      const context = ctx();
+      const discard = vi.fn(context.effects.discard);
+      const settle = vi.fn(context.effects.settle);
+      const observed: unknown[] = [];
+      const reg = registry(
+        stubHost({
+          egress: { fetch: () => Promise.reject(proven ? new Refused() : new Error('wire')) },
+        }),
+      );
+      const dispatched = reg.dispatch(
+        call('http_request', { method: 'POST', url: 'https://api.example.com/path' }),
+        {
+          ...context,
+          toolPolicy: { allowedDomains: ['api.example.com'] },
+          effects: { ...context.effects, discard, settle },
+          approval: { confirm: () => Promise.resolve({ outcome: 'approve', scope: 'once' }) },
+          reviewNetwork: () => ({ kind: 'operation', fields: [] }),
+          networkReceipt: () => ({ sent: false, failed: true, summary: 'Local preview' }),
+          onToolLiveEvent: (event) => observed.push(event),
+        },
+      );
+      await expect(dispatched).rejects.toMatchObject({
+        runErrorCode: proven ? 'tool_denied' : 'effect_needs_attention',
+      });
+      expect(discard).toHaveBeenCalledTimes(proven ? 1 : 0);
+      expect(settle).toHaveBeenCalledTimes(proven ? 0 : 1);
+      if (proven)
+        expect(observed.at(-1)).toMatchObject({ outcome: 'denied', networkNotSent: true });
+    }
+  });
+  it('never labels a cancelled non-network tool as an unsent request', async () => {
+    const observed: unknown[] = [];
+    const reg = registry(stubHost());
+    await expect(
+      reg.dispatch(
+        call('run_command', { command: 'no' }),
+        ctx({
+          signal: AbortSignal.abort(),
+          reviewNetwork: () => ({ kind: 'operation', fields: [] }),
+          networkReceipt: () => ({ sent: false, failed: true, summary: 'not sent' }),
+          onToolLiveEvent: (event) => observed.push(event),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ToolCancelledError);
+    expect(observed.at(-1)).not.toHaveProperty('networkNotSent');
+  });
   it('keeps reviewed network data out of previews, spill, events and settled receipts', async () => {
     const observed: unknown[] = [];
     const settled: unknown[] = [];

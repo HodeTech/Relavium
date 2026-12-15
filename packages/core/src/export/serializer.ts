@@ -77,8 +77,6 @@ function textOf(content: readonly SessionContentPart[]): string {
  */
 const SESSION_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'ask_user',
-  'http_request',
-  'web_search',
   'text_perspectives',
   'list_agents',
   'invoke_agent',
@@ -91,17 +89,17 @@ const SESSION_ONLY_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** The tool names invoked in a turn — the `tool_call` parts of an assistant message's content. */
-function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
+function toolsUsedIn(
+  content: readonly SessionContentPart[],
+  sessionOnly: (name: string) => boolean,
+): string[] {
   return content
     .filter(
       (part): part is Extract<SessionContentPart, { type: 'tool_call' }> =>
         part.type === 'tool_call',
     )
     .map((part) => part.name)
-    .filter(
-      (name) =>
-        name !== 'unknown_tool' && !SESSION_ONLY_TOOLS.has(name) && !isPrivateContextTool(name),
-    );
+    .filter((name) => name !== 'unknown_tool' && !sessionOnly(name) && !isPrivateContextTool(name));
 }
 
 /**
@@ -216,10 +214,16 @@ export function sessionToWorkflow(
   const ordered = [...messages].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
 
   const snapshot = record.agentSnapshot;
+  // Built-in chat attaches MCP tools at runtime. No workflow binding travels
+  // with them. Use session provenance, never a provider or server name guess.
+  // Authored MCP bindings retain their normal export semantics.
+  const privateTool = (name: string) =>
+    name === 'http_request' ||
+    name === 'web_search' ||
+    (record.context.builtInChat === true && name.startsWith('mcp_'));
+  const sessionOnly = (name: string) => SESSION_ONLY_TOOLS.has(name) || privateTool(name);
   // An omitted node list inherits the saved tools, including on adjacent prose turns.
-  const wouldInheritWeb = snapshot?.tools?.some(
-    (name) => name === 'http_request' || name === 'web_search',
-  );
+  const wouldInheritWeb = snapshot?.tools?.some(privateTool);
   const nodes: WorkflowNode[] = [{ id: 'input', type: 'input' }];
   const edges: WorkflowEdge[] = [];
   let previousNodeId = 'input';
@@ -243,11 +247,11 @@ export function sessionToWorkflow(
         .filter((text) => text.length > 0)
         .join('\n\n'),
     );
-    const tools = [...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content)))]; // dedupe across the turn, first-seen order (determinism-safe)
+    const tools = [
+      ...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content, sessionOnly))),
+    ]; // dedupe across the turn, first-seen order (determinism-safe)
     const usedSessionOnly = turn.messages.some((message) =>
-      message.content.some(
-        (part) => part.type === 'tool_call' && SESSION_ONLY_TOOLS.has(part.name),
-      ),
+      message.content.some((part) => part.type === 'tool_call' && sessionOnly(part.name)),
     );
     const node: AgentNode = {
       id: nodeId,
@@ -271,8 +275,7 @@ export function sessionToWorkflow(
   const webIds = new Set<string>();
   for (const message of ordered)
     for (const part of message.content)
-      if (part.type === 'tool_call' && (part.name === 'http_request' || part.name === 'web_search'))
-        webIds.add(part.id);
+      if (part.type === 'tool_call' && privateTool(part.name)) webIds.add(part.id);
   const metadata: Record<string, unknown> = {
     relaviumExport: {
       source: 'session',

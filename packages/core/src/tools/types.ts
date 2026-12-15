@@ -936,6 +936,8 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void;
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
+  /** Revalidate the model plan before reporting a local Web limit. */
+  readonly networkRecipientsCurrent?: () => boolean;
   /** Content-free host receipt. Only explicit sent=false rules out a send. Display only, never journal authority. */
   readonly networkReceipt?: () => {
     readonly summary: string;
@@ -1158,6 +1160,8 @@ export interface ToolResultEventData {
 }
 
 export interface ToolDispatchOutcome {
+  /** An existing effect was delivered without a new dispatch. */
+  readonly replayed?: true;
   /**
    * The value the engine binds to workflow state — the FULL result projected through `output_mapping`
    * (or the full result when no mapping). Never the bounded model-facing preview, so a downstream node

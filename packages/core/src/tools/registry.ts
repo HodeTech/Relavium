@@ -220,17 +220,29 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
         });
         return result;
       } catch (error) {
-        const receipt = ctx.reviewNetwork ? ctx.networkReceipt?.() : undefined;
+        const network =
+          ctx.reviewNetwork !== undefined && tools.get(toolCall.name)?.policy.egress !== undefined;
+        const receipt = network ? ctx.networkReceipt?.() : undefined;
         // A cancelled review cannot have sent this request before the tool was entered.
         // After entry only a positive host observation can establish non-dispatch.
         const networkNotSent =
-          receipt?.sent === false ||
-          (ctx.reviewNetwork !== undefined &&
+          (network && neverLeftTheProcess(error)) ||
+          (receipt?.sent === false && !(error instanceof ToolNetworkOutcomeUnknownError)) ||
+          (network &&
             error instanceof ToolCancelledError &&
             !progress.dispatchStarted &&
             receipt?.sent === undefined);
-        const summary = ctx.reviewNetwork
-          ? (receipt?.summary ?? (networkNotSent ? 'Request not sent.' : undefined))
+        const currentLimit =
+          error instanceof ToolDeniedByUserError &&
+          (error.networkStop === 'search_limit' || error.networkStop === 'page_limit')
+            ? ctx.networkRecipientsCurrent?.() !== false
+            : undefined;
+        const summary = network
+          ? currentLimit === false
+            ? 'Network access changed. Request not sent.'
+            : error instanceof ToolNetworkOutcomeUnknownError && receipt?.sent !== true
+              ? 'Network outcome unknown.'
+              : (receipt?.summary ?? (networkNotSent ? 'Request not sent.' : undefined))
           : returnedRefusalSummary(error);
         observe(ctx, {
           phase: 'completed',
@@ -241,7 +253,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           ...(networkNotSent &&
           error instanceof ToolDeniedByUserError &&
           error.recoverable &&
-          (error.networkStop === 'search_limit' || error.networkStop === 'page_limit')
+          currentLimit === true
             ? {
                 networkLimit:
                   error.networkStop === 'page_limit' ? ('page' as const) : ('search' as const),
@@ -266,12 +278,17 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
 /**
  * Whether a dispatch throw proves the call never reached a target.
  *
- * Only a capability gap qualifies: `requireFs`/`requireProcess`/`requireEgress` throw synchronously inside
+ * A trusted egress host can attest a pre-send refusal. For capability gaps, `requireFs`/`requireProcess`/`requireEgress` throw synchronously inside
  * the dispatch arm before the host is touched, so the effect demonstrably did not happen. Everything else —
  * a network error, a timeout, an abort — is genuinely ambiguous and must be recorded as such.
  */
 function neverLeftTheProcess(cause: unknown): boolean {
-  return cause instanceof ToolUnavailableError;
+  return (
+    cause instanceof ToolUnavailableError ||
+    (cause instanceof ToolDispatchError &&
+      cause.code === 'tool_denied' &&
+      cause.refusedBeforeSend === true)
+  );
 }
 
 /**
@@ -570,7 +587,7 @@ async function dispatch(
   const { callId } = progress;
   throwIfAborted(ctx, undefined);
   const def = resolveGrantedTool(tools, toolCall, ctx);
-  const network = ctx.reviewNetwork;
+  const network = def.policy.egress === undefined ? undefined : ctx.reviewNetwork;
   const privatePayload =
     network !== undefined || (def.source === 'builtin' && isPrivateContextTool(def.id));
   if (def.source === 'builtin' && def.id === PROPOSE_NOTE && ctx.noteProposal?.admit() === false) {
@@ -682,8 +699,8 @@ async function dispatch(
         if (network && def.source === 'mcp') publish({ kind: 'operation', fields: [] });
         const privateReview = network?.(args, target);
         if (
-          privateReview !== undefined &&
-          (preview === undefined || ctx.approval?.confirm === undefined)
+          network !== undefined &&
+          (!privateReview || preview === undefined || ctx.approval?.confirm === undefined)
         )
           throw new ToolDeniedByUserError(
             def.id,
@@ -887,6 +904,7 @@ async function dispatch(
       };
       return {
         output: outputMapped,
+        ...(replayHit ? { replayed: true as const } : {}),
         toolResult: markUntrusted(toolResult),
         mediaAttachments: markUntrusted(mediaAttachments),
         truncated: bounded.truncated,
@@ -955,6 +973,10 @@ async function dispatch(
         if (cause instanceof ToolDeniedByUserError)
           throw new ToolDeniedByUserError(def.id, cause.reason, cause.message, {
             denialClass: cause.denialClass,
+            ...(cause.networkStop === undefined ? {} : { networkStop: cause.networkStop }),
+            ...(cause.steer === undefined ? {} : { steer: cause.steer }),
+            unattendedStop: cause.unattendedStop,
+            repeated: cause.repeated,
             ...(cause.explanation === undefined ? {} : { explanation: cause.explanation }),
             fatal: true,
           });
