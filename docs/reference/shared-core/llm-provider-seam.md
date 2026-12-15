@@ -1556,8 +1556,13 @@ A failed acknowledgement prevents provider invocation. Skipped entries require n
 
 Where supplied, `FallbackChainOptions.admitCredentials` must return
 `true` immediately before each `keyFor` call, including retries and
-fallbacks. Refusal or a thrown check blocks credential resolution and
-provider entry with `credential_admission_refused`. A [stale Web
+fallbacks, and before `onAuthError` can refresh a credential. Check for
+cancellation after the accounting gates and before lookup. If a lookup
+fails, recheck the destination before reporting an authentication failure.
+Refusal or a thrown check stops the chain with `credential_admission_refused`.
+A refusal to refresh after a real HTTP 401 preserves the provider response
+and its delivery evidence. Neither case starts another attempt.
+A [stale Web
 recipient plan](tool-registry.md#interactive-web-projections) is a local
 admission failure. Keep this check separate from the final request
 check after asynchronous credential resolution.

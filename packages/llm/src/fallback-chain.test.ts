@@ -680,6 +680,61 @@ describe('FallbackChain — ADR-0030 strip-on-failover', () => {
     expect(second.find((p) => p.type === 'tool_call')).toMatchObject({ signature: 'g' });
   });
 
+  describe.each(['generate', 'stream'] as const)('%s credential boundaries', (path) => {
+    it.each(['preAttempt', 'lookup', 'refresh'] as const)(
+      'stops at %s without a refresh or retry',
+      async (phase) => {
+        const controller = new AbortController();
+        let current = true;
+        let keys = 0;
+        let refreshes = 0;
+        const { options, trace } = makeOptions({
+          preAttempt: () => {
+            if (phase === 'preAttempt') controller.abort();
+            return Promise.resolve();
+          },
+          admitCredentials: () => current,
+          keyFor: () => {
+            keys++;
+            if (phase === 'lookup') current = false;
+            return Promise.reject(new Error('private lookup error'));
+          },
+          onAuthError: () => {
+            refreshes++;
+            return true;
+          },
+        });
+        const provider = makeProvider({ id: 'anthropic', generate: resolves('unused') });
+        const chain = new FallbackChain([entry(provider, 'claude-opus-4-8')], {
+          ...options,
+          onAttempt: (record) => {
+            trace.push(record);
+            if (phase === 'refresh') current = false;
+          },
+        });
+        const request = { ...userReq, signal: controller.signal };
+        const expected =
+          phase === 'preAttempt'
+            ? { kind: 'cancelled' }
+            : { kind: 'bad_request', code: 'credential_admission_refused' };
+        if (path === 'generate')
+          await expect(chain.generate(request)).rejects.toMatchObject({ llmError: expected });
+        else
+          expect((await collect(chain.stream(request))).at(-1)).toMatchObject({
+            type: 'error',
+            error: expected,
+          });
+        expect(keys).toBe(phase === 'preAttempt' ? 0 : 1);
+        expect(refreshes).toBe(0);
+        expect(trace).toHaveLength(1);
+        expect(trace[0]).toMatchObject({
+          providerInvoked: false,
+          error: phase === 'refresh' ? { kind: 'auth' } : expected,
+        });
+      },
+    );
+  });
+
   it('separates a lost pre-key admission from credential failures', async () => {
     let keys = 0;
     let refreshes = 0;
