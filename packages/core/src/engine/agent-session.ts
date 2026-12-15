@@ -2776,7 +2776,7 @@ export class AgentSession {
         : { refreshToolAdvertisement: this.#deps.refreshToolAdvertisement }),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
-      scopedSpendOwner: this.#scopedSpendOwner(),
+      scopedSpendOwner: { ...this.#scopedSpendOwner(), chatTurn: true },
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),

@@ -43,7 +43,8 @@ const identifier = z
   .string()
   .min(1)
   .max(256)
-  .regex(/^[A-Za-z0-9_-]+$/u);
+  // Opaque correlation token. Never parse the provider's namespace as a tool name.
+  .regex(/^[!-~]+$/u);
 const toolName = z
   .string()
   .min(1)
@@ -58,11 +59,11 @@ const deltaCall = z.object({
     .min(0)
     .max(MAX_TOOLS_PER_TURN - 1)
     .optional(),
-  type: z.literal('function').optional(),
-  id: identifier.optional(),
+  type: z.literal('function').nullish(),
+  id: identifier.nullish(),
   function: z.object({
-    name: toolName.optional(),
-    arguments: z.string().max(MAX_ARG_CHARS).optional(),
+    name: toolName.nullish(),
+    arguments: z.string().max(MAX_ARG_CHARS).nullish(),
   }),
 });
 const message = z.object({
@@ -110,8 +111,9 @@ function reasoningSetting(
   const value = binding.effortValues?.[effort];
   if (binding.support.reasoning && value !== undefined) {
     switch (binding.profile.compat.reasoning_control) {
-      case 'openai-effort':
       case 'evren-thinking':
+        return value === 'disabled' ? { thinking: false } : { reasoning_effort: value };
+      case 'openai-effort':
         return { reasoning_effort: value };
       case 'deepseek-thinking':
         if (value === 'disabled') return { thinking: { type: 'disabled' } };
@@ -246,6 +248,7 @@ function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stre
         binding.id,
         compat.system_role ?? 'system',
         compat.text_parts === 'parts',
+        compat.usage_layout === 'evren' ? { video: binding.support.media.input.video } : undefined,
       ),
       stream,
       [compat.output_field ?? 'max_tokens']: cap,
@@ -306,7 +309,8 @@ class ChatFold {
       field === 'reasoning'
         ? value.reasoning
         : field === 'reasoning_content'
-          ? value.reasoning_content
+          ? (value.reasoning_content ??
+            (this.#binding.profile.compat.usage_layout === 'evren' ? value.reasoning : undefined))
           : undefined;
     const text = value.content;
     this.#visible += (text?.length ?? 0) + (reasoning?.length ?? 0);
@@ -316,10 +320,9 @@ class ChatFold {
       const index = streamed ? call.index : position;
       if (index === undefined) this.#invalid('The streamed tool call has no index.');
       const current = this.#calls.get(index);
-      const {
-        id,
-        function: { name, arguments: args },
-      } = call;
+      const id = call.id ?? undefined;
+      const name = call.function.name ?? undefined;
+      const args = call.function.arguments ?? undefined;
       if (current === undefined) {
         if (id === undefined || name === undefined || !this.#tools.has(name) || this.#ids.has(id))
           this.#invalid('The provider returned an unknown or duplicate tool call.');
@@ -355,7 +358,13 @@ class ChatFold {
     this.stop = this.#refused ? 'content_filter' : mapStopReason(reason);
     if (
       this.stop === 'tool_use' &&
-      (this.#calls.size === 0 || (this.#calls.size > 1 && !this.#binding.support.parallelToolCalls))
+      (this.#calls.size === 0 ||
+        [...this.#calls.keys()].some((index) => index >= this.#calls.size) ||
+        // Respect an explicit parallel_tool_calls=false. An omitted control
+        // makes no such promise. Each call still goes through the engine.
+        (this.#calls.size > 1 &&
+          this.#binding.profile.compat.parallel_tools === 'boolean' &&
+          !this.#binding.support.parallelToolCalls))
     )
       this.#invalid('The provider returned an unsupported tool result.');
     if (this.stop === 'stop' && this.#calls.size !== 0)

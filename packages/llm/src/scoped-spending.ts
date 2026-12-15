@@ -45,6 +45,8 @@ export interface ScopedSpendOwner {
   readonly inlineSessionId?: string;
   readonly runStartedAt?: number;
   readonly sessionTurn?: number;
+  /** The main agent turn and its tool continuations. Absent on auxiliary producers. */
+  readonly chatTurn?: true;
   readonly sessionUsdMaximum?: number;
   readonly requiresVerifiedPricing?: true;
   readonly creditCaps?: readonly ProviderCreditCap[];
