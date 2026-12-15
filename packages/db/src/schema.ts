@@ -379,66 +379,45 @@ export const providerDiscoveryRefreshes = sqliteTable(
   ],
 );
 
+// Both inventories are scoped to the same discovery refresh. Construct fresh
+// columns for each table so negative evidence remains separate from selectable IDs.
+function observationTable<
+  Name extends 'provider_model_observations' | 'provider_absent_model_restrictions',
+>(name: Name) {
+  return sqliteTable(
+    name,
+    {
+      providerUuid: text('provider_uuid').notNull(),
+      routeId: text('route_id').notNull(),
+      approvalRevision: integer('approval_revision').notNull(),
+      bindingRevision: integer('binding_revision').notNull(),
+      modelId: text('model_id').notNull(),
+      observationJson: jsonText('observation_json').notNull(),
+    },
+    (t) => [
+      primaryKey({
+        columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision, t.modelId],
+      }),
+      foreignKey({
+        columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision],
+        foreignColumns: [
+          providerDiscoveryRefreshes.providerUuid,
+          providerDiscoveryRefreshes.routeId,
+          providerDiscoveryRefreshes.approvalRevision,
+          providerDiscoveryRefreshes.bindingRevision,
+        ],
+      }),
+      check(name + '_bytes', sql`length(CAST(${t.observationJson} AS BLOB)) <= 4096`),
+    ],
+  );
+}
+
 /** An exact model ID observed through an approved route and physical credential binding. */
-export const providerModelObservations = sqliteTable(
-  'provider_model_observations',
-  {
-    providerUuid: text('provider_uuid').notNull(),
-    routeId: text('route_id').notNull(),
-    approvalRevision: integer('approval_revision').notNull(),
-    bindingRevision: integer('binding_revision').notNull(),
-    modelId: text('model_id').notNull(),
-    observationJson: jsonText('observation_json').notNull(),
-  },
-  (t) => [
-    primaryKey({
-      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision, t.modelId],
-    }),
-    foreignKey({
-      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision],
-      foreignColumns: [
-        providerDiscoveryRefreshes.providerUuid,
-        providerDiscoveryRefreshes.routeId,
-        providerDiscoveryRefreshes.approvalRevision,
-        providerDiscoveryRefreshes.bindingRevision,
-      ],
-    }),
-    check(
-      'provider_model_observations_bytes',
-      sql`length(CAST(${t.observationJson} AS BLOB)) <= 4096`,
-    ),
-  ],
-);
+export const providerModelObservations = observationTable('provider_model_observations');
 
 /** Negative evidence for absent IDs. Never part of a selectable account inventory. */
-export const providerAbsentModelRestrictions = sqliteTable(
+export const providerAbsentModelRestrictions = observationTable(
   'provider_absent_model_restrictions',
-  {
-    providerUuid: text('provider_uuid').notNull(),
-    routeId: text('route_id').notNull(),
-    approvalRevision: integer('approval_revision').notNull(),
-    bindingRevision: integer('binding_revision').notNull(),
-    modelId: text('model_id').notNull(),
-    observationJson: jsonText('observation_json').notNull(),
-  },
-  (t) => [
-    primaryKey({
-      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision, t.modelId],
-    }),
-    foreignKey({
-      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision],
-      foreignColumns: [
-        providerDiscoveryRefreshes.providerUuid,
-        providerDiscoveryRefreshes.routeId,
-        providerDiscoveryRefreshes.approvalRevision,
-        providerDiscoveryRefreshes.bindingRevision,
-      ],
-    }),
-    check(
-      'provider_absent_model_restrictions_bytes',
-      sql`length(CAST(${t.observationJson} AS BLOB)) <= 4096`,
-    ),
-  ],
 );
 
 const signedCatalogChannel = () => text('channel', { enum: ['stable', 'staging'] }).notNull();
