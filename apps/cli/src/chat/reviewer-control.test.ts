@@ -66,6 +66,7 @@ function control(
     readonly modelOrigin?: 'operator' | 'repository' | 'omitted';
     readonly hasKey?: boolean | 'omitted';
     readonly endpointKind?: 'official' | 'custom' | 'omitted';
+    readonly current?: () => boolean;
   } = {},
 ) {
   const real = store();
@@ -77,6 +78,7 @@ function control(
     session,
     agent,
     ...(settings === undefined ? {} : { reviewer: settings }),
+    ...(options.current === undefined ? {} : { reviewerConnectionCurrent: options.current }),
     ...(origin === 'omitted' ? {} : { modelOrigin: origin }),
     ...(hasKey === 'omitted' ? {} : { providerHasKey: () => hasKey }),
     ...(endpointKind === 'omitted' ? {} : { providerEndpointKind: () => endpointKind }),
@@ -134,7 +136,7 @@ describe('the port a chat holds', () => {
       custom.control.typedTurn([TYPED]);
       custom.control.typedTurn([TYPED]);
       expect(custom.notices).toHaveLength(1);
-      expect(custom.notices[0]).toContain('Only a verified official endpoint');
+      expect(custom.notices[0]).toContain('Use Session model on a verified connection');
       expect(custom.control.state.window()).toEqual([]);
       const back = control(mode);
       back.control.state.adopt(custom.control.state);
@@ -206,6 +208,19 @@ describe('a message queued behind the turn', () => {
   };
   afterEach(() => {
     whileAsking.run = undefined;
+  });
+
+  it('discards an approval if the bound custom account changed while reviewing', async () => {
+    let current = true;
+    const t = control(on, { endpointKind: 'custom', current: () => current });
+    t.control.typedTurn([TYPED]);
+    whileAsking.run = () => {
+      current = false;
+    };
+    expect(await t.control.port?.consult(question, live, undefined)).toMatchObject({
+      kind: 'not_approved',
+    });
+    expect(current).toBe(false);
   });
 
   it('does not change the verdict when there is none (the control)', async () => {

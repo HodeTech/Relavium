@@ -223,7 +223,7 @@ export type AuxiliaryRequestInput = {
   /** Sent only where the caller knows the model accepts it. */
   readonly temperature?: number;
   /** `off` where the caller knows the model reasons and the catalog says it can be disabled. */
-  readonly reasoningEffort?: 'off';
+  readonly reasoningEffort?: ReasoningEffort;
   /** The caller's cancellation signal, including any host-enforced timeout. */
   readonly signal: AbortSignalLike;
 } & (
@@ -528,7 +528,7 @@ export interface SessionDeps {
   readonly scopedUsdMaximum?: number;
   /** A delegated session owns its own turns, while the durable chat owns its receipts. */
   readonly scopedParentSessionId?: string;
-  /** Root selection for delegated chat turns only. Never derived from a worker's own plan. */
+  /** Root selection for delegated chat turns and same-model review. Never derived from a worker's own plan. */
   readonly scopedRootChatDeployment?: NonNullable<
     AgentTurnParams['scopedSpendOwner']
   >['rootChatDeployment'];
@@ -2150,6 +2150,12 @@ export class AgentSession {
   ): AgentTurnParams {
     const deps = this.#deps;
     const catalogDraft = input.prompt === 'authoring' ? input.catalogDraft : undefined;
+    const reviewer =
+      input.prompt === 'reviewer' &&
+      input.model === this.#agent.model &&
+      deps.scopedParentSessionId === undefined
+        ? deps.scopedRootChatDeployment
+        : undefined;
     // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
     // NOT `#chainCapabilities()`, which carries both).
     const capabilities: ChainCapabilities = {
@@ -2171,7 +2177,17 @@ export class AgentSession {
       nodeId: this.#agentRef,
       maxTokens: input.maxOutputTokens,
       singleResponse: catalogDraft ?? true,
-      ...(catalogDraft === undefined ? {} : { scopedSpendOwner: this.#scopedSpendOwner() }),
+      ...(reviewer !== undefined
+        ? {
+            scopedSpendOwner: {
+              ...this.#scopedSpendOwner(),
+              reviewer: true as const,
+              rootChatDeployment: reviewer,
+            },
+          }
+        : catalogDraft === undefined
+          ? {}
+          : { scopedSpendOwner: this.#scopedSpendOwner() }),
       ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
       ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.

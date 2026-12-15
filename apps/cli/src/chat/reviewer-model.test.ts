@@ -81,7 +81,57 @@ describe('a model that can be the reviewer', () => {
       validateReviewerModel(
         input({ rows: { small: row({ reasoning: { budgetTokens: { min: 1024, max: 8000 } } }) } }),
       ),
-    ).toMatchObject({ ok: false, reason: 'reasoning_required' });
+    ).toMatchObject({ ok: true, request: { maxOutputTokens: 512 } });
+  });
+});
+
+describe('operator-selected connections (ADR-0230)', () => {
+  it.each(['meta', 'evren', 'xai', 'subq', 'openrouter', 'local-provider'])(
+    'uses only the bound model on %s without inheriting a vendor price or temperature',
+    (provider) => {
+      const route = input({
+        session: { provider, model: 'small' },
+        endpointKind: 'custom',
+        reviewedRoute: true,
+        boundSession: { efforts: ['high', 'low'] },
+        hasKey: () => false,
+      });
+      expect(validateReviewerModel(route)).toEqual({
+        ok: true,
+        provider,
+        model: 'small',
+        nonNative: true,
+        request: { maxOutputTokens: 512, reasoningEffort: 'low' },
+      });
+      expect(validateReviewerModel({ ...route, configured: 'small' })).toEqual({
+        ok: false,
+        reason: 'route_unqualified',
+      });
+      expect(validateReviewerModel({ ...route, origin: 'repository' })).toEqual({
+        ok: false,
+        reason: 'model_not_operator',
+      });
+    },
+  );
+
+  it('rejects a saved session whose route differs from the operator default', () => {
+    const deployment = {
+      provider: 'meta',
+      model: 'ember',
+      route: 'default',
+      routeKey: 'a'.repeat(64),
+    };
+    const agent = { id: DEFAULT_CHAT_AGENT_ID, provider: 'meta', model: 'ember' };
+    const settings = {
+      defaultDeployment: deployment,
+      defaultModel: 'ember',
+      defaultProvider: 'meta',
+      defaultModelSource: 'global' as const,
+    };
+    expect(modelOriginOf(agent, settings, 'resumed', deployment)).toBe('operator');
+    expect(
+      modelOriginOf(agent, settings, 'resumed', { ...deployment, routeKey: 'b'.repeat(64) }),
+    ).toBe('repository');
   });
 });
 
@@ -111,9 +161,11 @@ describe('the reasons a model cannot be the reviewer, in order', () => {
       ).toEqual({ ok: false, reason: 'not_chat' });
   });
 
-  it('unpriced: its cost could not be counted', () => {
+  it('unpriced: only an independent model requires separate price qualification', () => {
     for (const over of [{ inputPerMtokMicrocents: 0 }, { outputPerMtokMicrocents: Number.NaN }])
-      expect(validateReviewerModel(input({ rows: { small: row(over) } }))).toEqual({
+      expect(
+        validateReviewerModel(input({ configured: 'small', rows: { small: row(over) } })),
+      ).toEqual({
         ok: false,
         reason: 'unpriced',
       });
@@ -145,7 +197,11 @@ describe('the reasons a model cannot be the reviewer, in order', () => {
   });
 
   it('reasoning_required: the model reasons and cannot turn it off', () => {
-    expect(validateReviewerModel(input({ rows: { small: row({ reasoning: {} }) } }))).toEqual({
+    expect(
+      validateReviewerModel(
+        input({ configured: 'small', rows: { small: row({ reasoning: {} }) } }),
+      ),
+    ).toEqual({
       ok: false,
       reason: 'reasoning_required',
     });

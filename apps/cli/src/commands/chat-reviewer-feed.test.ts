@@ -229,10 +229,10 @@ describe.skipIf(!posix)(
       return { second, sameStore };
     }
 
-    it('a /models reseat continues the conversation, so its words are carried to the new session', async () => {
+    it('a /models reseat starts a fresh reviewer window even when the provider stays the same', async () => {
       const result = await windowAfter('reseat');
       expect(result.sameStore, 'the second session has its own store').toBe(false);
-      expect(result.second).toEqual(['push my branch']);
+      expect(result.second).toEqual([]);
     });
 
     it('control: a /clear is a new chat, and the new session holds none of them', async () => {

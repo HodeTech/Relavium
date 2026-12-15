@@ -938,16 +938,17 @@ carry no permission to change confinement or to run an unattended review.
 | Key | Type | Default | Accepted values or bounds | Effect | Unit |
 |---|---|---|---|---|---|
 | `mode` | string | `"off"` | `"off"`, `"shadow"`, `"on"` | `"off"` makes no call. `"shadow"` preserves the card and records an eligible call's result as `shadow_approve` or `shadow_abstain`. `"on"` can approve one eligible invocation. An abstention, timeout or call error opens the usual allow-once card with `reviewer_abstained`. If the call is skipped, including when a budget refuses it, the card keeps its usual reason. | U9 |
-| `model` | string | `"session"` | `"session"`, or a catalog model id | `"session"` uses the active operator-selected model and its provider key. An explicit id selects a priced catalog chat model on that same provider. The host checks the current binding, usable key and ability to disable reasoning when building or reseating the session. `/doctor` and `/permissions` show why an ineligible model cannot review. | U9 |
+| `model` | string | `"session"` | `"session"`, or a catalog model id | `"session"` uses the active operator-selected model and connection. An explicit id selects a priced catalog chat model on that same built-in provider and requires a verified official endpoint and the ability to run without reasoning. `/doctor` and `/permissions` show why an ineligible model cannot review. | U9 |
 | `timeout_ms` | integer | `8000` | 2,000 to 30,000† | The deadline of one reviewer call. Reaching it is an abstain (`timeout`), never an approval. | U9 |
 | `max_calls_per_session` | integer | `50` | 1 to 1,000† | Maximum calls in one session. After the cap, the card appears with its usual reason and no reviewer call is sent. | U9 |
 
-The CLI reviewer requires a confirmed official endpoint on a built-in provider.
-A custom base URL, a reviewed portable route or an unknown endpoint kind returns
-`route_unqualified`. The card stays with the operator. This applies even when
-the configured model also appears in the built-in catalog.
+[Session review](../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)
+can use a bound catalog, custom or local chat connection. The operator must have
+chosen the recipient. A missing or changed binding, a repository selection or
+a spending refusal leaves the decision to the operator. A missing price alone
+does not prevent same-model review in a chat that permits unpriced requests.
 
-Each call uses the session's provider key through the accounted auxiliary request entry. Its usage counts toward the session's
+Each call uses the session's connection through the accounted auxiliary request entry. Its usage counts toward the session's
 budget and appears in `/cost`. The closed decision outcome can appear under `/permissions`.
 
 ### Every default, as TOML

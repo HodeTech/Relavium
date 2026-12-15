@@ -114,14 +114,14 @@ export class ReviewerState {
 
   /**
    * Take over what `from` remembers, for a `/models` reseat that continues the same conversation under a new model (ADR-0158 section 11): the
-   * typed words, the spent mark, the turn, the denied argv, the call count, the breaker and the tally all continue. A call in flight does not:
-   * the session that made it is gone, so the slot is free. `/clear`, a resume and a new process never call this.
+   * denials, limits, breaker and tally continue. Prior typed intent and a call in flight stay with the previous recipient.
+   * The session that made it is gone, so the slot is free. `/clear`, a resume and a new process never call this.
    */
   adopt(from: ReviewerState): void {
     if (from === this) return;
-    this.#submissions = [...from.#submissions];
+    this.#submissions = [];
     this.#seq = from.#seq;
-    this.#spentThrough = from.#spentThrough;
+    this.#spentThrough = from.#seq;
     this.#turn = { ...from.#turn };
     this.#turnNumber = from.#turnNumber;
     this.#denied = new Set(from.#denied);

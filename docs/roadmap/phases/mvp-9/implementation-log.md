@@ -2,6 +2,24 @@
 
 [MVP-9](../mvp-9.md) · [Plan and acceptance gates](provider-model-redesign.md#implementation-and-review-plan) · [Reproduction inputs](provider-model-evidence.md)
 
+## Session review and Responses compatibility (2026-12-16)
+
+[ADR-0230](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)
+covers an opt-in, isolated reviewer request on the selected connection.
+The [account test](../../../../apps/cli/src/chat/catalog-reviewer.test.ts)
+exercises Meta, SubQ, xAI and EVREN with controlled responses and a real
+temporary session store. It checks spending, tool isolation and key changes.
+The [Responses tests](../../../../packages/llm/src/adapters/openai-responses.test.ts)
+cover missing reasoning summaries, an optional trailing end marker, token
+subsets, contradictory receipts and interrupted streams. These fixtures
+cannot identify the exact bytes of an earlier live request.
+
+[Catalog PR #8](https://github.com/HodeTech/relavium-catalog/pull/8) adds
+two OpenRouter models to the candidate. The packaged list now has 138
+deployments. Signed generation 1/3 retains its reviewed 136. The client
+recognizes the exact prior setup without extending it to other subsets.
+No signed update or price migration accompanies this change.
+
 ## Delegated chat follow-up (2026-12-15)
 
 On `development`, [ADR-0228](../../../decisions/0228-keep-interactive-model-support-on-the-chat-deployment.md)

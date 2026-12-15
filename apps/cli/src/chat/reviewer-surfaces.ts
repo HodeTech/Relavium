@@ -30,10 +30,10 @@ export interface ReviewerFacts {
 }
 
 /** The `/mode` risk row while the reviewer is `on` (the product's closed words, like the four above it). */
-export const REVIEWER_RISK_ROW = 'Risk: a second model may approve some stops and can be wrong';
+export const REVIEWER_RISK_ROW = 'Risk: the reviewer may approve some stops and can be wrong';
 
 /** The clause the `auto` effect text gains while the reviewer is `on`. */
-export const REVIEWER_EFFECT_CLAUSE = ' A second model may approve some of those stops.';
+export const REVIEWER_EFFECT_CLAUSE = ' The reviewer may approve some of those stops.';
 
 /**
  * Whether the reviewer can approve something in this chat right now: it is `on`, its model is usable, it is not paused and its calls are not used

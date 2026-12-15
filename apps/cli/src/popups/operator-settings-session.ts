@@ -1207,14 +1207,24 @@ export function openOperatorSettings(
       const { entries } = models.load();
       const sessionModel = models.current();
       const known = currentProviderOf(entries, sessionModel, models.currentProvider());
-      // The provider as the catalog types it: a provider no entry names has no list to offer.
-      const provider = entries.find((entry) => entry.provider === known)?.provider;
+      const deployment = models.currentDeployment?.();
+      const provider =
+        deployment?.provider ?? entries.find((entry) => entry.provider === known)?.provider;
       if (provider === undefined) return undefined;
+      const endpointKind = models.endpointKind?.(provider);
+      const boundSession =
+        endpointKind === 'custom' &&
+        sessionModel !== undefined &&
+        !models.connectionNeedsReapply &&
+        (deployment === undefined ||
+          (provider === deployment.provider && sessionModel === deployment.model)) &&
+        models.captureConnection?.(provider, deployment) !== undefined;
       return reviewerModelPicker({
         entries,
         provider,
-        endpointKind: models.endpointKind?.(provider),
-        reviewedRoute: models.currentDeployment?.() !== undefined,
+        endpointKind,
+        boundSession,
+        reviewedRoute: deployment !== undefined,
         sessionModel,
         configured: String(configuredSetting(config(), row) ?? row.default),
         scope: models.scope,

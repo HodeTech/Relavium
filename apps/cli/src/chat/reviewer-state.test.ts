@@ -225,7 +225,7 @@ describe('the breaker', () => {
 });
 
 describe('a /models reseat', () => {
-  it('carries the words, the denied argv, the calls, the breaker and the notices heard; not a call in flight', () => {
+  it('drops prior words and carries the denied argv, the calls, the breaker and the notices heard; not a call in flight', () => {
     const old = new ReviewerState();
     old.beginTurn(['push with force']);
     old.personRejected(['rm', '-rf', 'x']);
@@ -241,7 +241,7 @@ describe('a /models reseat', () => {
 
     const next = new ReviewerState();
     next.adopt(old);
-    expect(next.window()).toEqual(['publish it']);
+    expect(next.window()).toEqual([]);
     expect(next.argvDenied(['rm', '-rf', 'x'])).toBe(true);
     expect(next.breakerTripped).toBe(true);
     expect(next.tally().calls).toBe(old.tally().calls);
@@ -258,7 +258,7 @@ describe('a /models reseat', () => {
     next.beginTurn(['two']);
     expect(next.argvDenied(['x'])).toBe(false);
     expect(old.window()).toEqual([]);
-    expect(next.window()).toEqual(['one', 'two']);
+    expect(next.window()).toEqual(['two']);
   });
 
   it('adopting itself changes nothing', () => {

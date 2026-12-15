@@ -30,8 +30,9 @@ and credential stay in place. Tool grants, mode, spending rules and approval
 checks still apply to each action. If no supported effort control is known,
 chat uses the provider's default. In an active chat, `/doctor` reports the
 connection capabilities separately from [reviewer eligibility](../contracts/config-spec.md#reviewer).
-The CLI reviewer needs an official built-in endpoint. Custom routes and
-unconfirmed endpoints leave the approval decision with the operator.
+Use **Session model** under `/settings` to review on the selected chat
+connection, including catalog and local connections. A repository choice or
+an unconfirmed connection leaves the approval decision with the operator.
 
 If a connection recovers or its tool qualification changes while a chat is
 open, select the current model again in `/models` and apply it to **This

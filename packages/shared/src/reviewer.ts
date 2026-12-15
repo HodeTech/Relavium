@@ -90,6 +90,8 @@ export const REVIEWER_BOUNDS = {
   chunkCodePoints: 80,
   /** Output tokens requested, and bytes of a reply the parser reads. */
   maxOutputTokens: 64,
+  /** Additional room for mandatory internal reasoning. */
+  reasoningOutputTokens: 512,
   replyBytes: 120,
   /** A reply containing a run of this many characters copied from a framed block is an echo. */
   echoRun: 16,

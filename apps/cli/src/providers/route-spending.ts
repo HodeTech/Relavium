@@ -285,6 +285,24 @@ export function createGovernedRouteAdapter(
       runtime.chatOnly === 'all' ||
       (runtime.chatOnly === 'tools' && (request.tools?.length ?? 0) > 0);
     const checkTurn = (owner: typeof preparingOwner) => {
+      if (owner?.reviewer === true) {
+        const root = owner.rootChatDeployment;
+        if (
+          owner.kind !== 'session' ||
+          owner.inlineSessionId !== undefined ||
+          owner.chatTurn === true ||
+          root?.provider !== provider ||
+          root.model !== model ||
+          root.route !== route ||
+          root.routeKey !== connection.routeKey ||
+          root.connectionId !== connectionId ||
+          request.exactOneShot !== true ||
+          (request.tools?.length ?? 0) > 0 ||
+          grant !== undefined
+        )
+          refuse('Review requires the current chat connection and a separate tool-free request.');
+        return;
+      }
       if (owner?.kind !== 'session' || owner.chatTurn !== true) {
         if (chatOnly)
           refuse(
@@ -313,6 +331,7 @@ export function createGovernedRouteAdapter(
           'Use the main chat’s selected model and connection for this worker, or choose a model qualified for independent use.',
         );
     };
+    if (preparingOwner?.reviewer === true) checkTurn(preparingOwner);
     const now = clock();
     const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
     if (
@@ -429,7 +448,11 @@ export function createGovernedRouteAdapter(
     // provider-managed path as the picker for uncapped foreground chat only.
     if (current !== undefined && limits?.context_tokens === undefined) {
       checkTurn(preparingOwner);
-      if (!runtime.facts || preparingOwner?.chatTurn !== true) return refuse();
+      if (
+        !runtime.facts ||
+        (preparingOwner?.chatTurn !== true && preparingOwner?.reviewer !== true)
+      )
+        return refuse();
       return providerManagedQuote();
     }
     if (current === undefined) return providerManagedQuote();

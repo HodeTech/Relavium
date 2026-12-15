@@ -445,6 +445,8 @@ export interface BuiltChatSession {
   /** Whether a provider has a usable key, as a boolean and never the key: the reviewer's model check reads it (ADR-0158 section 9). */
   readonly providerHasKey?: (provider: ProviderId) => boolean;
   readonly providerEndpointKind?: ProviderResolver['endpointKind'];
+  /** Process-local reviewer witness. Never serialized with the session. */
+  readonly reviewerConnectionCurrent?: () => boolean;
   /** A retained resume connection refusal, shown before an interactive submit can ask for a key. */
   readonly connectionNotice?: string;
   readonly longCacheTtlRequested?: boolean;
@@ -1940,12 +1942,8 @@ function buildSessionRuntime(
       ? {}
       : { compactThreshold: opts.chat.compactThreshold }),
     ...(opts.chat.maxMessages === undefined ? {} : { maxMessages: opts.chat.maxMessages }),
-    ...(parent === undefined
-      ? {}
-      : {
-          scopedParentSessionId: parent.sessionId,
-          scopedRootChatDeployment: parent.rootChatDeployment,
-        }),
+    ...(parent === undefined ? {} : { scopedParentSessionId: parent.sessionId }),
+    scopedRootChatDeployment: delegatedUsage.rootChatDeployment,
     ...(durableMaximum === undefined || durableMaximum <= 0
       ? {}
       : { scopedUsdMaximum: durableMaximum }),
@@ -2825,7 +2823,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh', providers.endpointKind),
+      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh', providers, deployment),
       ...(opts.agent === undefined && artifact === undefined
         ? {}
         : { modelOrigin: opts.boundModelOrigin ?? 'repository' }),
@@ -3658,7 +3656,8 @@ export async function buildResumedChatSession(
         agent,
         unavailable === undefined ? memoizedHasKey(providers) : () => false,
         opts.reseated === true ? 'reseat' : 'resumed',
-        providers.endpointKind,
+        providers,
+        deployment,
       ),
       contextWindowTokens,
       tools: deps.tools,
@@ -3990,7 +3989,8 @@ function sessionBuildMetadata(
   hasKey: (provider: ProviderId) => boolean,
   // Stated by each builder, never defaulted: a resumed chat's model origin is read by a stricter rule, a reseated one by a looser (ADR-0158 section 9).
   build: ModelBuild,
-  providerEndpointKind: ProviderResolver['endpointKind'],
+  providers: ProviderResolver,
+  deployment: SessionContext['modelDeployment'],
 ): Pick<
   BuiltChatSession,
   | 'startingMode'
@@ -4003,11 +4003,30 @@ function sessionBuildMetadata(
   | 'modelOrigin'
   | 'providerHasKey'
   | 'providerEndpointKind'
+  | 'reviewerConnectionCurrent'
   | 'webTurnLimits'
 > {
+  const providerEndpointKind = providers.endpointKind;
+  const origin = isBuiltInChatAgent(agent)
+    ? modelOriginOf(agent, opts.chat, build, deployment)
+    : 'repository';
+  let reviewerConnectionCurrent: (() => boolean) | undefined;
+  if (
+    opts.chat.reviewer !== undefined &&
+    opts.chat.reviewer.mode !== 'off' &&
+    origin === 'operator'
+  ) {
+    try {
+      reviewerConnectionCurrent = providers.captureConnection?.(agent.provider, deployment);
+    } catch {
+      // A missing connection witness must never prevent normal chat.
+      reviewerConnectionCurrent = undefined;
+    }
+  }
   return {
     webTurnLimits: opts.chat.webTurnLimits,
-    modelOrigin: isBuiltInChatAgent(agent) ? modelOriginOf(agent, opts.chat, build) : 'repository',
+    modelOrigin: origin,
+    ...(reviewerConnectionCurrent === undefined ? {} : { reviewerConnectionCurrent }),
     providerHasKey: hasKey,
     ...(providerEndpointKind === undefined ? {} : { providerEndpointKind }),
     ...(opts.chat.reviewer === undefined ? {} : { reviewer: opts.chat.reviewer }),

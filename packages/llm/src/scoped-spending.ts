@@ -50,7 +50,9 @@ export interface ScopedSpendOwner {
   readonly sessionTurn?: number;
   /** An agent session turn and its tool continuations. Absent on auxiliary producers. */
   readonly chatTurn?: true;
-  /** Root selection and process-local connection identity for a delegated turn (ADR-0228). */
+  /** One isolated, tool-free reviewer request on the root chat deployment (ADR-0230). */
+  readonly reviewer?: true;
+  /** Root selection and process-local connection identity for a delegated turn or review. */
   readonly rootChatDeployment?: Readonly<ReviewedModelDeployment & { connectionId: string }>;
   readonly sessionUsdMaximum?: number;
   readonly requiresVerifiedPricing?: true;

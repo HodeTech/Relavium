@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { REVIEWER_SYSTEM_PROMPT } from '@relavium/core';
 import {
   isReviewerChecked,
+  isBuiltInLlmProviderId,
   resolveReviewerSettings,
   REVIEWER_PROMPT_VERSION,
   type ReviewerSettings,
@@ -56,7 +57,12 @@ export type ReviewerControlInput = {
     | 'providerEndpointKind'
     | 'operatorHomeDir'
   > &
-    Partial<Pick<BuiltChatSession, 'context'>>;
+    Partial<
+      Pick<
+        BuiltChatSession,
+        'context' | 'reviewerConnectionCurrent' | 'boundEffortTiers' | 'delegatedUsage'
+      >
+    >;
   readonly store: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot' | 'notice'>;
   /** A person can answer a card on this surface. */
   readonly interactive: boolean;
@@ -83,11 +89,23 @@ function reviewerModelOf(built: ReviewerBuilt): {
   } catch {
     // An unavailable observation cannot authorize a reviewer request.
   }
+  const deployment = built.context?.modelDeployment;
+  const root = built.delegatedUsage?.rootChatDeployment;
+  const pinned =
+    built.reviewerConnectionCurrent !== undefined &&
+    (deployment === undefined
+      ? isBuiltInLlmProviderId(built.agent.provider)
+      : root !== undefined &&
+        root.provider === built.agent.provider &&
+        root.model === built.agent.model &&
+        root.route === deployment.route &&
+        root.routeKey === deployment.routeKey);
   const model = validateReviewerModel({
     configured: settings.model,
     session: { provider: built.agent.provider, model: built.agent.model },
     endpointKind,
-    reviewedRoute: built.context?.modelDeployment !== undefined,
+    reviewedRoute: deployment !== undefined,
+    ...(pinned ? { boundSession: { efforts: built.boundEffortTiers ?? [] } } : {}),
     // A host that did not record where the model came from cannot show it was the operator's: the reviewer stays unavailable.
     origin: built.modelOrigin ?? 'repository',
     hasKey: built.providerHasKey ?? ((): boolean => false),
@@ -129,6 +147,7 @@ function factsOf(
   state: ReviewerState,
 ): ReviewerFacts | undefined {
   if (settings.mode === 'off') return undefined;
+  const native = model.ok && model.nonNative !== true;
   return {
     mode: settings.mode,
     modelLabel: model.ok
@@ -140,8 +159,8 @@ function factsOf(
     paused: state.breakerTripped,
     cap: settings.maxCalls,
     capReached: state.capReached(settings.maxCalls),
-    large: model.ok && isLargeReviewerModel(model.model),
-    checked: model.ok && isChecked(model),
+    large: native && isLargeReviewerModel(model.model),
+    checked: native && isChecked(model),
     tally: state.tally(),
   };
 }
@@ -162,7 +181,8 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
   const { built, store } = input;
   const { settings, model } = reviewerModelOf(built);
   const state = store.reviewerState;
-  const unqualified = !model.ok && model.reason === 'route_unqualified';
+  const unqualified =
+    !model.ok && (model.reason === 'route_unqualified' || model.reason === 'model_not_operator');
   const port =
     settings.mode === 'off' || !input.interactive || unqualified
       ? undefined
@@ -171,6 +191,9 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
             settings,
             model: () => model,
             session: () => built.session,
+            ...(built.reviewerConnectionCurrent === undefined
+              ? {}
+              : { connectionCurrent: built.reviewerConnectionCurrent }),
             state,
             personCanAnswer: () => input.interactive,
             // A message queued behind this turn is the person typing ahead: the words after the card are not yet in the window.
@@ -190,7 +213,7 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
     port,
     typedTurn: (sources) => {
       if (settings.mode === 'off') return;
-      // A later switch to an official recipient must not forward the words
+      // A later switch to another recipient must not forward the words
       // submitted while this connection was ineligible for review.
       state.beginTurn(
         unqualified ? [undefined] : sources.map((source) => typedReviewerText(source)),

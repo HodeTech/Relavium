@@ -7,6 +7,7 @@
  */
 import {
   canDisableReasoning,
+  acceptedTiers,
   catalogModel,
   modelAccepts,
   type CatalogModel,
@@ -17,11 +18,14 @@ import { reviewerRequestParams, type ReviewerRequestParams } from '@relavium/cor
 import {
   isBuiltInLlmProviderId,
   REVIEWER_BOUNDS,
+  REASONING_EFFORTS,
+  type ReasoningEffort,
   REVIEWER_SESSION_MODEL,
   type LlmProviderId,
   type ReviewerUnavailableReason,
 } from '@relavium/shared';
 
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import { DEFAULT_CHAT_AGENT_ID, inferProviderFromModel } from './default-agent.js';
 
 /** Who chose the session's model and provider: the operator's layers (global config, a `/models` pick, an invocation) or a repository's. */
@@ -45,14 +49,18 @@ export function modelOriginOf(
   chat: {
     readonly defaultModel?: string | undefined;
     readonly defaultProvider?: LlmProviderId | undefined;
+    readonly defaultDeployment?: ReviewedModelDeployment | undefined;
     readonly defaultModelSource?: import('../config/resolve.js').ResolvedChatConfig['defaultModelSource'];
   },
   build: ModelBuild,
+  deployment?: ReviewedModelDeployment,
 ): ModelOrigin {
   if (agent.id !== DEFAULT_CHAT_AGENT_ID) return 'repository';
   if (build === 'reseat') return 'operator';
   if (build === 'resumed')
     return chat.defaultModelSource === 'global' &&
+      deployment?.route === chat.defaultDeployment?.route &&
+      deployment?.routeKey === chat.defaultDeployment?.routeKey &&
       agent.model === chat.defaultModel &&
       agent.provider === (chat.defaultProvider ?? inferProviderFromModel(agent.model))
       ? 'operator'
@@ -68,9 +76,11 @@ export interface ReviewerModelInput {
   /** The session's own provider and model, now. */
   readonly session: { readonly provider: LlmProviderId; readonly model: string };
   readonly origin: ModelOrigin;
-  /** The host's observation of the bound recipient. Only official routes have a reviewer profile. */
+  /** The host's observation of the bound recipient. */
   readonly endpointKind: EndpointKind | undefined;
   readonly reviewedRoute?: boolean;
+  /** Available only for the exact pinned session connection. */
+  readonly boundSession?: { readonly efforts: readonly ReasoningEffort[] };
   /** Whether the provider has a usable key (a boolean, never the key). */
   readonly hasKey: (provider: LlmProviderId) => boolean;
   /** The catalog lookup; the shipped catalog by default. */
@@ -87,6 +97,7 @@ export type ReviewerModelResult =
       readonly provider: LlmProviderId;
       readonly model: string;
       readonly request: ReviewerRequestParams;
+      readonly nonNative?: true;
     }
   | { readonly ok: false; readonly reason: ReviewerModelUnavailableReason };
 
@@ -120,6 +131,25 @@ export function validateReviewerModel(input: ReviewerModelInput): ReviewerModelR
   const lookup = input.lookup ?? catalogModel;
   const model =
     input.configured === REVIEWER_SESSION_MODEL ? input.session.model : input.configured;
+  const session = input.configured === REVIEWER_SESSION_MODEL;
+  if (session && input.endpointKind === 'custom' && input.boundSession !== undefined) {
+    if (input.origin !== 'operator') return unavailable('model_not_operator');
+    const tiers = input.boundSession.efforts;
+    const effort = REASONING_EFFORTS.find((tier) => tiers.includes(tier));
+    const request = reviewerRequestParams({
+      acceptsTemperature: false,
+      reasoning: effort === 'off' ? 'can_disable' : effort === undefined ? 'none' : 'required',
+      session: effort === undefined ? {} : { effort },
+    });
+    if (!request.ok) return unavailable(request.reason);
+    return {
+      ok: true,
+      provider: input.session.provider,
+      model,
+      request: request.params,
+      nonNative: true,
+    };
+  }
   if (
     input.endpointKind !== 'official' ||
     input.reviewedRoute === true ||
@@ -127,15 +157,35 @@ export function validateReviewerModel(input: ReviewerModelInput): ReviewerModelR
   )
     return unavailable('route_unqualified');
   const row = lookup(model);
-  if (row === undefined) return unavailable('model_unknown');
+  if (row === undefined || (session && row.provider !== input.session.provider)) {
+    if (!session) return unavailable('model_unknown');
+    if (input.origin !== 'operator') return unavailable('model_not_operator');
+    if (!input.hasKey(input.session.provider)) return unavailable('no_key');
+    return {
+      ok: true,
+      provider: input.session.provider,
+      model,
+      request: { maxOutputTokens: REVIEWER_BOUNDS.maxOutputTokens },
+    };
+  }
   if (!writesText(row)) return unavailable('not_chat');
-  if (!hasPrice(row)) return unavailable('unpriced');
+  if (!session && !hasPrice(row)) return unavailable('unpriced');
   // The words go to the provider the session already uses and nowhere else: no second provider, no fallback.
   if (row.provider !== input.session.provider) return unavailable('provider_differs');
   if (!input.hasKey(row.provider)) return unavailable('no_key');
   // A model or provider a repository chose never reads the person's words for the reviewer (ADR-0158 section 9).
   if (input.origin !== 'operator') return unavailable('model_not_operator');
+  const tiers = acceptedTiers(row.provider, row.reasoning);
+  const effort = REASONING_EFFORTS.find((tier) => tiers.has(tier));
   const request = reviewerRequestParams({
+    ...(session
+      ? {
+          session: {
+            outputLimit: row.maxOutputTokens,
+            ...(effort === undefined ? {} : { effort }),
+          },
+        }
+      : {}),
     acceptsTemperature: (input.acceptsTemperature ?? ((id) => modelAccepts(id, 'temperature')))(
       model,
     ),
@@ -164,7 +214,7 @@ export function isLargeReviewerModel(
 export const REVIEWER_UNAVAILABLE_TEXT: Readonly<Record<ReviewerModelUnavailableReason, string>> = {
   model_unknown: 'its model is not in the catalog',
   route_unqualified:
-    'reviewer requests are unverified for this connection. Only a verified official endpoint can review. You decide each eligible stop',
+    'reviewer requests are unverified for this connection. Use Session model on a verified connection. You decide each eligible stop',
   not_chat: 'its model is not a chat model',
   unpriced: 'its model has no price, so its cost cannot be counted',
   provider_differs: 'its model belongs to another provider than this chat',

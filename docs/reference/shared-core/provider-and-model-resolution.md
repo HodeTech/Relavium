@@ -532,9 +532,9 @@ diagnostic before networking.
 
 The effective view distinguishes selected, available, priced, eligible and verified.
 It includes separate timestamps for signed metadata and account discovery.
-The [reviewer](../contracts/config-spec.md#reviewer) additionally requires the official
-endpoint of a built-in provider and an eligible operator choice on that
-same provider. A workflow, fallback or resume cannot infer
+The [reviewer](../contracts/config-spec.md#reviewer) uses the operator-selected
+chat connection by default when enabled. An explicit alternative requires
+independent eligibility on the same built-in provider's official endpoint. A workflow, fallback or resume cannot infer
 a new recipient from a stale alias. Conflicting values and missing data are
 inspectable through the same explanation service used by the GUI projection and CLI.
 
@@ -545,7 +545,7 @@ inspectable through the same explanation service used by the GUI projection and 
 | Authored workflow or `--agent` | Use the authored provider/model pair, or the next explicit entry under the existing fallback policy. Unavailable entries report the authored location and applicable repair. |
 | Reopen existing chat | Restore the recorded selection, then revalidate against the current admitted route and spending policies. Change it only through a successful reseat. An unavailable saved selection opens the repair flow. |
 | Fresh chat or one-shot | Use an explicit invocation selection first, then the operator’s local project choice, the resolved project/workspace `[chat]` default, the operator’s global preference, or a key-aware starter. A stale explicit preference presents a repair. Advancing to a different provider is a deliberate choice. |
-| Reviewer | Resolve the selected reviewer with the existing same-provider rule and independent route, price and feature eligibility. Where it is unavailable, follow the reviewer entry point's explicit recovery. |
+| Reviewer | Revalidate the exact chat connection for session review. Check route, price and features independently for an explicit alternative. Where it is unavailable, follow the reviewer entry point's explicit recovery. |
 
 Retain legacy chat flags and operator defaults where they identify one eligible
 pair. Try exact model matches first. A legacy case-insensitive spelling can
