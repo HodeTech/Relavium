@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–6 and the four provider and model implementation steps merged into `main` in [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) on 2026-12-13 (`7d0c44f0e`). The [packaged scope and local handover](mvp-9/handover-2026-12-15.md) are complete on `development` as of 2026-12-15. PR review, platform CI and browser deployment are pending.
+- **Status**: Steps 1–6 and the four provider and model implementation steps merged into `main` in [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) on 2026-12-13 (`7d0c44f0e`). The [packaged scope and local handover](mvp-9/handover-2026-12-15.md) are complete on `development` as of 2026-12-15. The browser and [manual signed setup](mvp-9/handover-2026-12-15.md#publication) are live. Review and platform CI for these changes remain pending.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -11,7 +11,7 @@ The [review checkpoint](#provider-and-model-design-review-2026-12-12)
 separates the original evidence from implementation and release gates.
 The [review corrections](mvp-9/pr-106-corrections.md) and [rollout register](mvp-9/implementation-log.md#rollout-register)
 distinguish merged behavior from test-only paths. The [December 13 comparison](mvp-9/qualification-2026-12-13.md#publisher-comparison)
-recorded six holds. Three remain for [signed activation](mvp-9/handover-2026-12-15.md#publication).
+recorded six holds. Three remain for [full seed migration](mvp-9/handover-2026-12-15.md#publication).
 Keep [network MCP qualification](mvp-7/results.md#what-remains-to-qualify)
 under the corresponding production gate.
 

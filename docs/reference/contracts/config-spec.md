@@ -1104,9 +1104,9 @@ mirror_url = "https://catalog.example.com/relavium"
   query, fragment, whitespace, control or formatting characters or backslashes.
   The public provider directory refresh reads `/catalog/providers.json` below
   this base. It does not redirect the legacy metadata fetch. A signed client
-  uses its own channel paths and embedded trust roots. This build has
-  [no signed channel profile](../cli/commands.md#signed-catalog-commands),
-  so setting a mirror cannot activate signed updates.
+  uses its own channel paths and embedded trust roots. The [manual stable profile](../cli/commands.md#signed-catalog-commands)
+  keeps those roots when a mirror is selected. Changing the base cannot
+  schedule a download or grant price authority.
 
 ### Local catalog policy and credit caps
 

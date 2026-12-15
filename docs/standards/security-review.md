@@ -174,8 +174,8 @@ A chat-only relaxation of any rule here is a security violation, not a feature â
 
 <a id="signed-catalog-egress"></a>
 
-**ADR-0187 signed catalog (accepted design, activation pending).** The legacy
-catalog path above remains the deployed behavior until cutover. The new path
+**ADR-0187 signed catalog and [ADR-0229 manual setup](../decisions/0229-publish-signed-setup-metadata-on-request.md).**
+The legacy catalog path above remains separate. Manual signed setup
 uses the fixed Relavium origin and host-derived object paths. An operator- or
 organization-admitted mirror is a non-constant destination and uses the same
 SSRF primitive as the paths below. Workspace, model and feed data supply no

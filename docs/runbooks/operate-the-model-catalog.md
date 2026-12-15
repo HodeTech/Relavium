@@ -1,6 +1,6 @@
 # Operate the model catalog
 
-- **Status**: Runbook for the accepted ADR-0187 design. Stable signed activation and operating evidence remain separate from the [packaged MVP-9 handover](../roadmap/phases/mvp-9/handover-2026-12-15.md#publication).
+- **Status**: [ADR-0229 manual stable setup](../decisions/0229-publish-signed-setup-metadata-on-request.md) is live. Full seed and scheduled refresh remain subject to ADR-0187.
 - **Related**: [Signed model catalog](../reference/shared-core/signed-model-catalog.md), [CLI catalog commands](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands).
 
 The [public browser](https://catalog.relavium.ai/catalog/) serves the display directory.
@@ -13,9 +13,23 @@ The client appends `/catalog/providers.json` and refuses redirects. The
 [catalog reference](../reference/shared-core/signed-model-catalog.md) owns
 mirror trust and the signed protocol.
 
-Use staging and test trust roots until the stable environment passes the plan's
-qualification. Signed promotion and recovery below apply to an environment
-with provisioned signing custody and a compatible client trust profile.
+## Check the manual release
+
+From the reviewed development build run `relavium catalog update`, then
+`relavium catalog verify --json` and `relavium catalog status`. Check the
+manifest digest against the [release receipt](https://github.com/HodeTech/relavium-catalog/tree/development/releases/stable).
+Check the selected pin separately. The initial release has 20 providers,
+136 deployments and zero price rows. `catalog export` writes to a new path.
+Verify disaster recovery by importing that exchange into a separate home.
+Use only the stable pins embedded in the client for this check.
+
+Before the manifest expires, review and sign a higher sequence with the
+current authorized publisher. Stage immutable files first, check their
+public bytes, check the keys pointer and move the manifest pointer last.
+Keep private material offline. Use separate roots for staging. The
+[release record](../roadmap/phases/mvp-9/handover-2026-12-15.md#publication)
+covers the restricted launch. The remaining operating and seed procedures
+also cover qualification for broader authority.
 
 ## Take custody
 

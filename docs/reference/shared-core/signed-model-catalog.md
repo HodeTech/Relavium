@@ -1,7 +1,23 @@
 # Signed model catalog
 
-- **Status**: Publication and trust policy accepted in ADR-0187. The [packaged integration](../../roadmap/phases/mvp-9/handover-2026-12-15.md#publication) is complete locally. Signed activation remains pending. Runtime billing decisions follow ADR-0188.
+- **Status**: Publication and trust policy accepted in ADR-0187. The [packaged integration](../../roadmap/phases/mvp-9/handover-2026-12-15.md#publication) is complete locally. The [manual setup profile](../../decisions/0229-publish-signed-setup-metadata-on-request.md) is live. Runtime billing decisions follow ADR-0188.
 - **Related**: [Catalog publication decision](../../decisions/0187-model-catalog-is-independently-published-and-verified.md), [provider and model resolution](provider-and-model-resolution.md), [CLI experience](../cli/provider-and-model-management.md).
+
+## Current stable scope
+
+Only an explicit update or import installs signed model and connection data.
+Three pins ship with the CLI. The manual profile rejects price rows, uses
+no HTTP validators and leaves scheduled downloads disabled. The existing
+native snapshot and operator prices still apply. Full seed and automatic
+refresh requirements below remain prerequisites for those later transitions.
+
+An exact match with a bundled provider preserves its reviewed interactive
+features. Filtering a withdrawn model cannot grant new features or remove
+unrelated models. Before first installation, apply retained withdrawals to
+the local setup even when a download fails. A lost active object or missing
+trust anchor with retained signed records blocks dependent work. Check wall
+clock rollback on this profile. The uptime continuity rule for price dwell
+does not apply to setup-only records.
 
 ## Authority and publication
 
@@ -195,9 +211,9 @@ values and per-route evidence travel in the verified bundle. The CLI derives
 which normalized effort options it can actually send through the reviewed
 adapter. An account listing, similarly named model or reasoning-token rate
 adds no permission to send an effort parameter. Local and manually defined
-models use their reviewed local definition. Until the built-in routes are
-qualified for signed catalog activation, they use the existing bundled
-capability metadata for their current protocol.
+models use their reviewed local definition. Built-in routes retain the
+bundled capability metadata for their current protocol under the manual
+setup profile.
 
 [ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
 separates an operator-selected attempt through a packaged definition from

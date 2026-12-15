@@ -10,9 +10,9 @@ fields, [config](../contracts/config-spec.md) owns persisted preference keys,
 owns event serialization.
 
 **Activation limits.** The CLI supports built-in connections, packaged
-catalog proposals and explicitly reviewed operator definitions. Production
-signed publication remains unconfigured. Clauses about installed signed
-generations apply to clients with a qualified profile. See
+catalog proposals and explicitly reviewed operator definitions. The stable manual profile adds
+signed setup metadata. The native inventory and price authorities remain
+local until full seed qualification. See
 [signed catalog commands](../cli/commands.md#signed-catalog-commands).
 A description of a wire format or local reader does not enable execution
 through an unqualified adapter.

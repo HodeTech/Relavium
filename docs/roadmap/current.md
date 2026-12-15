@@ -23,8 +23,9 @@ records the scope, verified revisions and remaining production checks.
 delivered the provider, model, catalog and local MCP foundation. The
 [December 15 handover](phases/mvp-9/handover-2026-12-15.md) closes the
 packaged scope under [ADR-0227](../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
-Review and merge the two repositories and deploy the reviewed browser build
-separately. The stable signed feed retains its own activation requirements.
+The [manual stable release](phases/mvp-9/handover-2026-12-15.md#publication)
+is live. The CLI integration is on `development` for review. The full
+pricing seed and scheduled updates remain separate milestones.
 
 **In parallel · Web production qualification.** The [standard build](phases/mvp-7/qualification.md#try-the-standard-build)
 offers interactive research under [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md).

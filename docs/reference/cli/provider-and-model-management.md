@@ -1,6 +1,6 @@
 # Provider and model management
 
-- **Status**: Implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). The shipped roster is available offline. Production signed updates are disabled pending qualification.
+- **Status**: Implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). The shipped roster is available offline. Stable signed setup updates are manual under [ADR-0229](../../decisions/0229-publish-signed-setup-metadata-on-request.md).
 - **Related**: [Home](home.md), [surface language](surface-language.md), [accessibility](accessibility.md), [settings](settings.md), [provider and model resolution](../shared-core/provider-and-model-resolution.md), [signed catalog](../shared-core/signed-model-catalog.md).
 
 ## Entry points
@@ -563,12 +563,11 @@ cap requires applicable native-credit evidence. See
 ## Catalog health and change review
 
 Open `/settings`, choose **Catalog**, then **Signed catalog**. The initial
-view reads local state. **Only status is available in this build**. The
-shipped model list works offline. A successful public directory refresh
-does not enable signed operations.
-
-On a build with a qualified signing profile, **Check for updates** verifies
-and installs a signed generation. **Review changes** and **Verify local
+view reads local state. A new home offers status, **Check for updates**
+and **Import signed bundle**. Review the HTTPS server and network disclosure,
+press Enter and confirm with Ctrl+Y. A changed destination requires fresh
+confirmation. The shipped list works offline. Signed updates preserve local
+pricing. The update action verifies and installs a signed generation. **Review changes** and **Verify local
 catalog** read local files. Use the full manifest digest to pin a locally
 available generation. Export needs a fresh file path. A newer installation
 can coexist with a pin. Review the active generation before clearing a pin.
