@@ -243,7 +243,54 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
     }
   });
 
-  it.each(['existing', 'fixture'])(
+  it.each(['approved', 'none'] as const)(
+    'keeps network Auto state %s on a narrow terminal',
+    async (unattended) => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'mcp-network-'));
+      try {
+        prepareMcpRegistration(
+          { cwd: home, home },
+          {
+            action: 'add',
+            registration: {
+              name: 'support-mcp-prod',
+              transport: 'http',
+              url: 'https://fixture.invalid/mcp',
+            },
+          },
+        ).publish();
+        const editor = openEditor(home, {
+          mcpRead: async (_signal, request) => {
+            const page = await readMcpManagementView({ cwd: home, home }, request);
+            return {
+              ...page,
+              registrations: page.registrations.map((row) => ({
+                ...row,
+                attachment: 'approved' as const,
+                attachmentScope: 'project' as const,
+                unattended,
+              })),
+            };
+          },
+        });
+        try {
+          await vi.waitFor(() =>
+            expect(editor.rows().highlighted).toBe('server/operator/support-mcp-prod'),
+          );
+          expect(editor.body().find((line) => line.includes('support-mcp-prod'))).toContain(
+            unattended === 'approved' ? 'Auto allowed' : 'Auto off',
+          );
+        } finally {
+          editor.host.dispose();
+        }
+      } finally {
+        rmSync(home, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it.each(['existing', 'fixture', 'retry'])(
     'reveals a new server after filtering by %s and preserves a matching search',
     async (filter) => {
       await preparePermissionState();
@@ -256,17 +303,27 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
             registration: { name: 'existing-fixture', transport: 'stdio', command: 'fixture' },
           },
         ).publish();
-        const editor = openEditor(home);
+        let fail = filter === 'retry';
+        const editor = openEditor(home, {
+          mcpRead: async (_signal, request) => {
+            if (fail && request?.selection?.namespace === 'remote-fixture') {
+              fail = false;
+              throw new Error('offline');
+            }
+            return readMcpManagementView({ home, cwd: home }, request);
+          },
+        });
         try {
           await vi.waitFor(() =>
             expect(editor.rows().highlighted).toBe('server/operator/existing-fixture'),
           );
-          editor.paste(filter);
+          const query = filter === 'retry' ? 'existing' : filter;
+          editor.paste(query);
           editor.down();
           expect(editor.rows().highlighted).toBe('add');
           editor.enter();
           editor.back();
-          expect(editor.step().state.filter).toBe(filter);
+          expect(editor.step().state.filter).toBe(query);
           expect(editor.rows().highlighted).toBe('add');
           editor.enter();
           editor.enter();
@@ -279,6 +336,10 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
           await vi.waitFor(() => expect(editor.body().join(' ')).toContain('remote-fixture'));
           editor.enter();
           editor.approve();
+          if (filter === 'retry') {
+            await vi.waitFor(() => expect(editor.body().join(' ')).toContain('Retry'));
+            editor.enter();
+          }
           await vi.waitFor(() =>
             expect(editor.rows().highlighted).toBe('server/operator/remote-fixture'),
           );

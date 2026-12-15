@@ -88,6 +88,8 @@ export function openMcpManagement(
   let nextOffset: number | undefined;
   type Item = (typeof items)[number];
   let generation = 0;
+  const currentFilter = () => host.getSnapshot().frame?.steps[LIST]?.filter;
+  let retrySaved: { selection: McpRegistrationSelection; filter: string | undefined } | undefined;
   const idFor = (item: McpRegistrationSelection) => 'server/' + item.source + '/' + item.namespace;
   let selected = reopenAt === undefined ? undefined : idFor(reopenAt);
   let testSignal: AbortController | undefined;
@@ -267,6 +269,8 @@ export function openMcpManagement(
     options: { refreshActions?: boolean; revealSaved?: boolean } = {},
   ) => {
     const { refreshActions, revealSaved } = options;
+    const saved = revealSaved && selection ? { selection, filter: currentFilter() } : undefined;
+    retrySaved = undefined;
     const version = ++generation;
     const loading = { kind: 'loading' as const, what: 'Reading local MCP registrations' };
     context.setContent(LIST, loading, [], false);
@@ -317,7 +321,6 @@ export function openMcpManagement(
                   item.attachmentScope === 'operator'
                     ? 'operator default'
                     : item.attachmentScope && 'this project',
-                  item.transport === 'stdio' ? undefined : summary(item),
                   item.lastCheck === 'never' ? undefined : 'discovery ' + item.lastCheck,
                   item.credential === 'none' ? undefined : item.credential.replaceAll('_', ' '),
                   item.cleanupPending === true ? 'keychain cleanup pending' : undefined,
@@ -329,7 +332,9 @@ export function openMcpManagement(
                     ? 'duplicate name'
                     : item.needsCredentialRepair
                       ? 'repair connection'
-                      : undefined,
+                      : item.transport === 'stdio'
+                        ? undefined
+                        : summary(item),
               })),
               ...(parent && restore && port.operator?.mcpPrepare
                 ? [{ id: 'manage', label: 'Manage in /mcp', pinned: true as const }]
@@ -353,6 +358,7 @@ export function openMcpManagement(
       },
       () => {
         if (context.signal.aborted || version !== generation) return;
+        retrySaved = saved;
         context.setContent(
           LIST,
           {
@@ -761,7 +767,12 @@ export function openMcpManagement(
           openMcpManagement(request, undefined, selection, () => restore(selection));
           return;
         }
-        if (row?.id === REFRESH) return show(context);
+        if (row?.id === REFRESH)
+          return retrySaved
+            ? show(context, retrySaved.selection, {
+                revealSaved: retrySaved.filter === currentFilter(),
+              })
+            : show(context);
         const page =
           row?.id === PREVIOUS_PAGE
             ? previousOffset
