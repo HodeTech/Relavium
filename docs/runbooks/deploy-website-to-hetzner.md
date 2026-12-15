@@ -15,21 +15,44 @@ reports the file count and size on standard error.
 (set -o pipefail && python3 infra/hetzner/website-deploy.py bundle | tar -tf -)
 ```
 
-Run `python3 tools/website/test-packaging.py` to test refusal of a terminal and an output
-path. On macOS this also checks the [brand export](../../assets/brand/README.md).
+Run `python3 -B tools/website/test-packaging.py` and `python3 -B tools/website/test-receiver.py`
+for offline archive, receiver and rollback checks. The first command also verifies the tracked
+icons and exercises [brand export](../../assets/brand/README.md) on macOS. Follow the
+[site release checks](../../site/README.md#release-checks) for the browser and engine tests.
 
-## First release with the custom 404 page
+Only tracked files under `site/` enter the bundle. Keep new assets inside `assets/` and check
+their names against `ASSET` in [the receiver](../../infra/hetzner/website-deploy.py). New
+top-level files require a reviewed update to `ROOT_FILES`, fixtures and the installed receiver
+before publication. The packager and receiver require the same set and check static HTML and CSS
+file references. Keep the archive below 8 MiB and at most 128 files.
 
-Before publishing the first archive containing `404.html`, update the host copies of
-[website-deploy.py](../../infra/hetzner/website-deploy.py) and
-[website-preview.caddy](../../infra/hetzner/website-preview.caddy) at the locations in
-[Host recovery](#host-recovery). The previous receiver rejects the new file. Leave
-`RELAVIUM_WEBSITE_ROOT` and `RELAVIUM_WEBSITE_PORT` unset on the host. Validate and reload
-Caddy. Both listeners import the same error handler.
+## Upgrade an existing host to staged previews
 
-After publishing, check that a nested path such as `/missing/example?lang=tr` returns
-HTTP 404 with the custom page, keeps its URL and links back to the homepage. The loopback
-check verifies the response status and body before accepting the release.
+Do this before the next publication, in a maintainer-approved operator session. The receiver
+and **both** Caddy files form one upgrade. Mixing versions can expose staging publicly or
+compare against the old website. Leave `RELAVIUM_WEBSITE_ROOT` and `RELAVIUM_WEBSITE_PORT`
+unset on the host.
+
+1. Suspend publication, wait for running jobs and receiver processes to finish, and stop
+   `relavium-website-deploy-sshd`. Keep the separate operator SSH session open. Record
+   `readlink /srv/relavium-website/current` and save the installed files outside the Caddy
+   import directory. Keep the current release in place.
+2. Install the receiver, listener and Caddy files together as described in
+   [Host recovery](#host-recovery). If the public listener has already been enabled, replace
+   `website-public.caddy` at the same time as `website-preview.caddy`. Before DNS cutover
+   install only the preview file. Validate the full Caddy configuration **before** reloading.
+   Public HTTPS must still serve the existing release via `current`. Only the loopback listener
+   follows `preview`, which normally does not exist between checks.
+3. For an existing site, use the [rollback command](#roll-back-a-release) with the recorded
+   digest to exercise preview on the same release. Verify HTTPS and the unchanged digest.
+   Start the dedicated listener, verify the forced `check` command and resume publication.
+   If any step fails, leave publication paused. Restore the saved files as a set, validate and
+   reload Caddy and systemd, and verify the original site before re-enabling the listener.
+
+After a release with the custom page, check that `/missing/example?lang=tr` returns HTTP
+404, keeps its URL and links back to the localized homepage. Check security headers on
+both success and error responses. HSTS applies to the public apex for one year. Keep a valid
+HTTPS endpoint available during DNS changes and rollback.
 
 ## Publish an update
 
@@ -42,7 +65,11 @@ check verifies the response status and body before accepting the release.
    and who requested any rerun.
 4. Check the deploy job output for the release digest. Caddy's loopback listener verifies every
    uploaded file byte for byte. When public HTTPS verification is enabled, the job also compares
-   the public homepage with the approved archive.
+   the public homepage with the approved archive. A public check failure happens after
+   activation. Inspect the current digest and public routing, then use the operator rollback
+   procedure if appropriate. The upload credential cannot roll back a release.
+5. A cleanup warning means activation succeeded. Inspect disk use and retained releases
+   before another publication. Never remove the current or previous release.
 
 ## First publication and DNS
 
@@ -81,18 +108,54 @@ must be reverted.
   `/etc/ssh/relavium-website-deploy.authorized_keys` file. Validate the listener with `sshd -t -f`,
   enable the service and allow TCP 2223 in the Hetzner host firewall.
 - Store the private deploy key as the `WEBSITE_DEPLOY_SSH_KEY` secret in the
-  `website-hetzner-production` GitHub environment. Set `WEBSITE_DEPLOY_KNOWN_HOSTS` in the same
-  environment from the host's Ed25519 key verified through the operator session. Use the
+  `website-hetzner-production` GitHub environment. Set `WEBSITE_DEPLOY_KNOWN_HOSTS` as an
+  environment **variable** (`vars.WEBSITE_DEPLOY_KNOWN_HOSTS`) from the host's Ed25519 key verified through the operator session. Use the
   `[2.29.222.99]:2223` known-hosts address. To verify the credential without publishing, use the
   forced SSH command `check`.
 - Install `website-preview.caddy` as `/etc/caddy/relavium-sites/website-preview.caddy`. Ensure the
   shared `/etc/caddy/Caddyfile` ends with `import relavium-sites/*.caddy`, including when it is
-  restored from Catalog configuration. Validate the combined file before reloading Caddy.
+  restored from Catalog configuration. The preview file defines the shared snippet and
+  must sort before the public file. Validate the combined file before reloading Caddy.
+- In repository Settings → Environments, create or audit `website-hetzner-production`.
+  Select only the `main` branch, require `cemililik` as reviewer, allow that reviewer to
+  approve their own dispatch and disable administrator bypass. Confirm that the workflow
+  waits for this review and that no upload credential is present in earlier jobs.
+
+From the reviewed checkout on the host, after creating the account and installing its
+restricted public key, use the following commands. Save backups before replacing existing
+files. Keep the authorized public key readable by the deployment account.
+
+```sh
+sudo install -d -o relavium-web-deploy -g relavium-web-deploy -m 0755 \
+  /srv/relavium-website /srv/relavium-website/releases
+sudo install -d -o root -g root -m 0755 /usr/local/libexec /etc/caddy/relavium-sites /run/sshd
+sudo install -o root -g root -m 0644 infra/hetzner/website-deploy.py /usr/local/libexec/relavium-website-deploy.py
+sudo install -o root -g root -m 0644 infra/hetzner/website-deploy-sshd.conf /etc/ssh/relavium-website-deploy-sshd.conf
+sudo install -o root -g root -m 0644 infra/hetzner/website-deploy-sshd.service /etc/systemd/system/relavium-website-deploy-sshd.service
+sudo chown root:root /etc/ssh/relavium-website-deploy.authorized_keys
+sudo chmod 0644 /etc/ssh/relavium-website-deploy.authorized_keys
+sudo install -o root -g root -m 0644 infra/hetzner/website-preview.caddy /etc/caddy/relavium-sites/
+if sudo test -f /etc/caddy/relavium-sites/website-public.caddy; then
+  sudo install -o root -g root -m 0644 infra/hetzner/website-public.caddy /etc/caddy/relavium-sites/
+fi
+sudo /usr/sbin/sshd -t -f /etc/ssh/relavium-website-deploy-sshd.conf
+sudo systemctl daemon-reload
+sudo systemd-analyze verify /etc/systemd/system/relavium-website-deploy-sshd.service
+sudo systemd-analyze security relavium-website-deploy-sshd.service
+sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+Stop on any error. After the checks above, start the listener with
+`sudo systemctl enable --now relavium-website-deploy-sshd.service`. Verify the service's
+PAM session and forced command under its systemd restrictions.
 
 ## Roll back a release
 
 With maintainer approval, use the operator SSH session to select a retained release digest.
-The previous pointer is restored if the loopback check fails. Review public HTTPS afterwards.
+The receiver verifies the candidate through the loopback-only `preview` pointer with a
+60-second deadline inside the 120-second forced command. It replaces `current` atomically
+only after verification. If SSH disconnects, inspect `current` before retrying. The next
+preview replaces any stale preview link. Review public HTTPS afterwards.
 
 ```sh
 readlink /srv/relavium-website/current

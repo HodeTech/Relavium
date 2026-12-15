@@ -2,12 +2,14 @@
 
 import fcntl
 import hashlib
+from html.parser import HTMLParser
 import http.client
 import io
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -20,7 +22,48 @@ MAX_FILES = 128
 RELEASE = re.compile(r"[0-9a-f]{64}")
 ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml"}
 ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*\.(?:avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
-CANONICAL = 'rel="canonical" href="https://relavium.ai/"'
+CANONICAL = "https://relavium.ai/"
+PREVIEW_SECONDS = 60
+
+
+class Page(HTMLParser):
+    """Check the site's static markup. No DOM, script or external URL execution."""
+
+    def __init__(self):
+        super().__init__()
+        self.canonical = []
+        self.references = set()
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        if tag == "link" and "canonical" in (attrs.get("rel") or "").lower().split():
+            self.canonical.append(attrs.get("href"))
+        for key in ("src", "href"):
+            value = attrs.get(key)
+            if value and not value.startswith(("#", "https://")):
+                self.references.add(value)
+        for candidate in (attrs.get("srcset") or "").split(","):
+            if candidate.strip():
+                self.references.add(candidate.split()[0])
+
+
+def verify_references(pages, seen):
+    references = set()
+    for name in ("index.html", "404.html"):
+        page = Page()
+        page.feed(pages[name])
+        page.close()
+        if name == "index.html" and page.canonical != [CANONICAL]:
+            raise ValueError("Expected the relavium.ai canonical URL")
+        references.update(page.references)
+    # Static CSS uses file URLs and an embedded SVG checkmark.
+    for url in re.findall(r"""url\(\s*["']?([^"')\s]+)""", pages["styles.css"], re.I):
+        if not url.startswith("data:image/"):
+            references.add(url)
+    for url in references:
+        path = re.split(r"[?#]", url, 1)[0]
+        if path != "/" and path.removeprefix("/") not in seen:
+            raise ValueError("Missing local website reference")
 
 
 def is_public_file(name):
@@ -31,6 +74,7 @@ def inspect_archive(data, stage=None):
     if not data or len(data) > MAX_ARCHIVE:
         raise ValueError("Invalid website archive size")
     seen = set()
+    pages = {}
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for entry in archive:
             name = entry.name
@@ -48,8 +92,8 @@ def inspect_archive(data, stage=None):
                 content = source.read()
             if len(content) != entry.size:
                 raise ValueError("Truncated website entry")
-            if name == "index.html" and CANONICAL not in content.decode("utf-8"):
-                raise ValueError("Expected the relavium.ai canonical URL")
+            if name in ("index.html", "404.html", "styles.css"):
+                pages[name] = content.decode("utf-8")
             if stage is not None:
                 target = stage / name
                 target.parent.mkdir(mode=0o755, exist_ok=True)
@@ -58,6 +102,7 @@ def inspect_archive(data, stage=None):
                 target.chmod(0o644)
     if not ROOT_FILES <= seen or not any(ASSET.fullmatch(name) for name in seen):
         raise ValueError("Missing website files or assets")
+    verify_references(pages, seen)
     return seen
 
 
@@ -99,6 +144,9 @@ def point_to(current, target, scratch):
 def check_preview(directory):
     connection = http.client.HTTPConnection("127.0.0.1", 7080, timeout=4)
 
+    def timed_out(*_):
+        raise TimeoutError("Website preview deadline exceeded")
+
     def verify(url, status, path):
         expected = path.read_bytes()
         connection.request("GET", url)
@@ -106,6 +154,10 @@ def check_preview(directory):
         if response.status != status or response.read(len(expected) + 1) != expected:
             raise ValueError(f"Caddy preview did not serve {url} with status {status}")
 
+    # This single-purpose receiver runs on the main thread. Bound the entire
+    # comparison, including trickled responses, inside the SSH command limit.
+    handler = signal.signal(signal.SIGALRM, timed_out)
+    signal.alarm(PREVIEW_SECONDS)
     try:
         for path in sorted(directory.rglob("*")):
             if path.is_file():
@@ -117,24 +169,46 @@ def check_preview(directory):
         if missing.is_file():
             verify("/missing/preview-check", 404, missing)
     finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, handler)
         connection.close()
 
 
-def activate(root, release, scratch):
+def activate(root, release, scratch, candidate=None):
     current = root / "current"
+    preview = root / "preview"
     target = Path("releases") / release
-    if not (root / target / "index.html").is_file():
+    if (
+        not RELEASE.fullmatch(release)
+        or (root / target).is_symlink()
+        or not (root / target / "index.html").is_file()
+    ):
         raise ValueError("Website release is missing")
+    files = set()
+    for path in (root / target).rglob("*"):
+        relative = path.relative_to(root / target).as_posix()
+        if path.is_symlink() or not (
+            (relative == "assets" and path.is_dir()) or (is_public_file(relative) and path.is_file())
+        ):
+            raise ValueError("Invalid retained website file")
+        if path.is_file():
+            files.add(relative)
+    if candidate is not None:
+        # Reusing a digest directory must still serve the inspected archive.
+        content, names = candidate
+        if files != names or any(
+            (root / target / name).read_bytes() != (content / name).read_bytes() for name in names
+        ):
+            raise ValueError("Retained website does not match the archive")
     previous = current.readlink() if current.is_symlink() else None
-    point_to(current, target, scratch)
+    # Only the loopback listener sees this pointer. Even SIGKILL before
+    # verification leaves the public listener on the last accepted release.
+    point_to(preview, target, scratch)
     try:
         check_preview(root / target)
-    except (ValueError, OSError, http.client.HTTPException):
-        if previous is None:
-            current.unlink()
-        else:
-            point_to(current, previous, scratch)
-        raise
+    finally:
+        preview.unlink()
+    point_to(current, target, scratch)
     return previous
 
 
@@ -157,13 +231,18 @@ def publish(root, data):
             scratch = Path(temporary)
             content = scratch / "site"
             content.mkdir()
-            inspect_archive(data, content)
+            names = inspect_archive(data, content)
             release = hashlib.sha256(data).hexdigest()
             target = Path("releases") / release
+            candidate = (content, names)
             if not (root / target).exists():
                 content.rename(root / target)
-            previous = activate(root, release, scratch)
-            prune(root, target, previous)
+                candidate = None
+            previous = activate(root, release, scratch, candidate)
+            try:
+                prune(root, target, previous)
+            except OSError:
+                print("Warning: published successfully, release cleanup needs attention", file=sys.stderr)
     print(f"Published website release {release}", flush=True)
 
 

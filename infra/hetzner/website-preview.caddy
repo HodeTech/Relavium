@@ -1,6 +1,9 @@
 (relavium-website-files) {
-	root * {$RELAVIUM_WEBSITE_ROOT:/srv/relavium-website/current}
 	header X-Content-Type-Options nosniff
+	header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+	header Referrer-Policy no-referrer
+	header X-Frame-Options DENY
+	header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 	header Cache-Control "public, no-cache, must-revalidate"
 	encode zstd gzip
 	# The root is the only directory with a page. A file URL with an
@@ -22,5 +25,6 @@
 
 http://127.0.0.1:{$RELAVIUM_WEBSITE_PORT:7080} {
 	bind 127.0.0.1
+	root * {$RELAVIUM_WEBSITE_ROOT:/srv/relavium-website/preview}
 	import relavium-website-files
 }

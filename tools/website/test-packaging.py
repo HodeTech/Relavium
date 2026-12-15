@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,34 @@ BUNDLE = [sys.executable, "infra/hetzner/website-deploy.py", "bundle"]
 
 
 class WebsitePackaging(unittest.TestCase):
+    def check_icons(self, root):
+        brand = root / "assets/brand"
+        site = root / "site/assets"
+
+        def check_png(image, size):
+            data = image.read_bytes()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack_from(">II", data, 16), (size, size))
+            return data
+
+        sizes = (16, 20, 24, 32, 40, 48, 64, 96, 128, 180, 192, 256, 512, 1024)
+        png = {n: check_png(brand / f"png/relavium-{n}.png", n) for n in sizes}
+        self.assertEqual(check_png(site / "favicon-32.png", 32), png[32])
+        check_png(site / "apple-touch-icon.png", 180)
+        self.assertEqual((site / "favicon.svg").read_bytes(), (brand / "relavium.svg").read_bytes())
+        ico = (brand / "relavium.ico").read_bytes()
+        self.assertEqual(struct.unpack_from("<HHH", ico), (0, 1, 7))
+        for i, size in enumerate((16, 24, 32, 48, 64, 128, 256)):
+            width, height, length, start = struct.unpack_from("<BB6xII", ico, 6 + 16 * i)
+            self.assertEqual((width or 256, height or 256), (size, size))
+            self.assertEqual(ico[start:start + length], png[size])
+        icns = (brand / "relavium.icns").read_bytes()
+        self.assertEqual(struct.unpack_from(">4sI", icns), (b"icns", len(icns)))
+        self.assertIn(b"ic10", icns)
+
+    def test_tracked_icons(self):
+        self.check_icons(ROOT)
+
     def test_rejects_an_output_path(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "existing"
@@ -40,6 +69,9 @@ class WebsitePackaging(unittest.TestCase):
     def test_export_without_path_lookup(self):
         node = shutil.which("node")
         self.assertIsNotNone(node)
+        version = subprocess.check_output([node, "-p", "process.versions.node"], text=True)
+        if tuple(map(int, version.strip().split("."))) < (22, 18, 0):
+            self.skipTest("brand export requires Node 22.18 or newer")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             brand = root / "assets/brand"
@@ -52,8 +84,8 @@ class WebsitePackaging(unittest.TestCase):
                 [node, brand / "export.ts"], cwd=root, check=True, timeout=60,
                 env={"PATH": str(root), "TMPDIR": str(root)},
             )
-            for image in (brand / "relavium.icns", brand / "relavium.ico", site / "favicon-32.png"):
-                self.assertGreater(image.stat().st_size, 0)
+            self.check_icons(root)
+            self.assertFalse(list(brand.glob(".export-*")))
 
 
 if __name__ == "__main__":
