@@ -82,6 +82,12 @@ describe('operator chat HTTP domains (ADR-0112)', () => {
       ])
         expect(chatHttpPermits(domains, url)).toBe(false);
     }
+    expect(extractChatHttpAuthority('https://Api.Example.:0443/path:81?x=@b.c')).toEqual({
+      scheme: 'https',
+      host: 'api.example',
+      port: 443,
+      hasCredentials: false,
+    });
     expect(chatHttpPermits(['api.example'], 'https://sub.api.example')).toBe(false);
   });
   it.each([
@@ -93,6 +99,10 @@ describe('operator chat HTTP domains (ADR-0112)', () => {
     'https://a.b:0',
     'https://a.b:65536',
     'https://a.b@a.b',
+    'https://a.b:123@a.b',
+    'https://[a.b]:443',
+    'https://a.b..:443',
+    'https://a.b:/path',
     'https://K.b',
     'https://a.b\\@a.b',
     'https://a%2eb',

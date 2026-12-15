@@ -1584,7 +1584,18 @@ export function normalizeChatHttpDomain(value: string): string | null {
 }
 
 export function extractChatHttpAuthority(url: string): EgressAuthority | null {
-  return parseEgressAuthority(url, true);
+  // Chat requires the original DNS spelling. The common parser folds case
+  // and root dots, and its code also ships in the pinned catalog validator.
+  // Keep chat policy here and leave all port and credential parsing to it.
+  const raw = EGRESS_AUTHORITY_PATTERN.exec(url)?.[2];
+  if (!raw || raw.endsWith(':')) return null;
+  const colon = raw.indexOf(':');
+  const domain = normalizeChatHttpDomain(colon < 0 ? raw : raw.slice(0, colon));
+  if (domain === null) return null;
+  const parsed = extractEgressAuthority(url);
+  return parsed?.scheme === 'https' && !parsed.hasCredentials && parsed.host === domain
+    ? parsed
+    : null;
 }
 
 /** Exact DNS membership. The independent HTTPS origin check may additionally constrain the port. */
@@ -1596,10 +1607,6 @@ export function chatHttpPermits(domains: readonly string[], url: string): boolea
 }
 
 export function extractEgressAuthority(url: string): EgressAuthority | null {
-  return parseEgressAuthority(url, false);
-}
-
-function parseEgressAuthority(url: string, chatHttp: boolean): EgressAuthority | null {
   const match = EGRESS_AUTHORITY_PATTERN.exec(url);
   if (match === null) {
     return null;
@@ -1622,7 +1629,6 @@ function parseEgressAuthority(url: string, chatHttp: boolean): EgressAuthority |
   let host: string;
   let portPart: string;
   if (authority.startsWith('[')) {
-    if (chatHttp) return null;
     const end = authority.indexOf(']');
     if (end === -1) {
       return null; // unmatched IPv6 bracket — malformed authority, fail closed
@@ -1648,11 +1654,6 @@ function parseEgressAuthority(url: string, chatHttp: boolean): EgressAuthority |
     if (!/^\d+$/.test(portPart)) return null;
     port = Number.parseInt(portPart, 10);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
-  }
-  if (chatHttp) {
-    if (scheme !== 'https' || hasCredentials || authority.endsWith(':')) return null;
-    const domain = normalizeChatHttpDomain(host);
-    return domain === null ? null : { scheme, host: domain, port, hasCredentials };
   }
   return { scheme, host: stripTrailingDots(host.toLowerCase()), port, hasCredentials };
 }
