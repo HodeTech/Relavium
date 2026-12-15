@@ -92,6 +92,15 @@ function exercise({ document, Event, localStorage }, pageText) {
     find(selector).value = value;
     find(selector).dispatchEvent(new Event('change'));
   };
+  function slotsFor(value) {
+    return [...value.matchAll(/\{(\d+)\}/g)]
+      .map((m) => Number(m[1]))
+      .sort((left, right) => left - right);
+  }
+  check(
+    String(slotsFor('{7}{10}{8}{3}{0}{1}{6}{9}{2}{4}{5}')) === '0,1,2,3,4,5,6,7,8,9,10',
+    'translation slot ordering',
+  );
   const ids = all('[id]').map((el) => el.id);
   check(ids.length === new Set(ids).size, 'duplicate id');
   for (const link of all('[href^="#"]'))
@@ -101,9 +110,7 @@ function exercise({ document, Event, localStorage }, pageText) {
     for (const [lang, text] of Object.entries(pageText)) {
       check(text[key], lang + ' missing ' + key);
       if (node.dataset.label) continue;
-      const slots = [...text[key].matchAll(/\{(\d+)\}/g)]
-        .map((m) => Number(m[1]))
-        .sort((left, right) => left - right);
+      const slots = slotsFor(text[key]);
       check(
         String(slots) === String([...node.children].map((_, i) => i)),
         lang + ' slots in ' + key,
