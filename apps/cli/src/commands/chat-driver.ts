@@ -7,6 +7,6 @@ import { driveJson, drivePlain, chatIsInteractive, type ChatDriver } from './cha
 export const selectChatDriver: ChatDriver = async (ctx) => {
   if (ctx.global.json) return driveJson(ctx); // machine output wins over the TTY
   if (!chatIsInteractive(ctx.io, ctx.global)) return drivePlain(ctx);
-  const { driveInk } = await import('../render/tui/chat-ink.js');
+  const { driveInk } = await import('../render/tui/interactive.js');
   return driveInk(ctx);
 };

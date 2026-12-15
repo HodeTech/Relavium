@@ -607,15 +607,10 @@ async function chatSearchRuntime(
   const plan = network?.recipients ?? chatWebRecipients(agent, providers, sessionId);
   if (!plan?.current()) return undefined;
 
+  const { createNetworkSession, keyedSession, pageSession } =
+    await import('../web/research-runtime.js');
   const active =
-    network ??
-    (await import('../mcp/network-session.js')).createNetworkSession(
-      profiles,
-      plan,
-      startingMode,
-      opts.chat.webTurnLimits,
-    );
-  const { keyedSession, pageSession } = await import('../web/research-runtime.js');
+    network ?? createNetworkSession(profiles, plan, startingMode, opts.chat.webTurnLimits);
   const keyed = profiles.keyed
     ? keyedSession(
         { home, cwd },
@@ -2915,7 +2910,7 @@ async function managedChatMcp(
   ) {
     const plan = chatWebRecipients(agent, providers, owner);
     if (plan?.current()) {
-      const { createNetworkSession } = await import('../mcp/network-session.js');
+      const { createNetworkSession } = await import('../web/research-runtime.js');
       return connectAttachedMcp(
         context,
         options,

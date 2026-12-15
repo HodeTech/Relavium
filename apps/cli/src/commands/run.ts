@@ -24,7 +24,7 @@ import type { ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { RunRenderer } from '../render/renderer.js';
-import { selectRenderer } from '../render/select.js';
+import { headlessRenderer } from '../render/headless.js';
 import type { McpSecretResolver } from '../secrets/mcp-secret.js';
 import { parseSecretLines } from '../secrets/parse-secret-lines.js';
 import {
@@ -132,6 +132,11 @@ async function runOwned(
   lifetime: WorkflowLifetime,
 ): Promise<ExitCode> {
   lifetime.checkpoint();
+  const selectRenderer =
+    deps.selectRenderer ??
+    headlessRenderer(deps.io, deps.global) ??
+    (await import('../render/tui/interactive.js')).selectRenderer;
+  lifetime.checkpoint();
   if ((deps.global.allowFsRoots?.length ?? 0) > 0) {
     throw new CliError(
       'invalid_invocation',
@@ -190,8 +195,7 @@ async function runOwned(
       lifetime,
       engine,
       handle,
-      makeRenderer: (creation) =>
-        (deps.selectRenderer ?? selectRenderer)(deps.io, deps.global, creation),
+      makeRenderer: (creation) => selectRenderer(deps.io, deps.global, creation),
       makeGatePrompter: () =>
         mayPrompt
           ? (deps.selectGatePrompter ?? selectGatePrompter)(deps.io, deps.global)

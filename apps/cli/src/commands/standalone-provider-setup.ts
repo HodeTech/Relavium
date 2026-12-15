@@ -30,7 +30,6 @@ import type { GlobalOptions } from '../process/options.js';
 import type { JobControlLifecycle } from '../render/suspend.js';
 import { NativePromptVisibilityRefusedError } from '../render/tui/native-prompt-channel.js';
 import type { KeychainStore } from '../secrets/keychain.js';
-import { runStandaloneNativeFlow } from './standalone-native-flow.js';
 
 export interface StandaloneProviderSetupResult extends ProviderSetupOutcome {
   readonly ephemeralDefault?: { readonly model: string; readonly provider: ProviderId };
@@ -66,6 +65,7 @@ export async function runStandaloneProviderSetup(deps: {
   let finalNote: string | undefined;
   let ephemeralDefault: StandaloneProviderSetupResult['ephemeralDefault'];
   let defaultNotice: string | undefined;
+  const { runStandaloneNativeFlow } = await import('../render/tui/interactive.js');
   const result = await runStandaloneNativeFlow(
     {
       lifetime,

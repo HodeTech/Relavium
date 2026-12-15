@@ -32,7 +32,7 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { RunRenderer } from '../render/renderer.js';
-import { selectRenderer } from '../render/select.js';
+import { headlessRenderer } from '../render/headless.js';
 import { driveRun } from './drive.js';
 
 // The selection, the save-to root and the hold notice are the shared resume core's; they are re-exported
@@ -147,6 +147,11 @@ async function resumeGateOwned(
   lifetime: WorkflowLifetime,
 ): Promise<ExitCode> {
   lifetime.checkpoint();
+  const selectRenderer =
+    deps.selectRenderer ??
+    headlessRenderer(deps.io, deps.global) ??
+    (await import('../render/tui/interactive.js')).selectRenderer;
+  lifetime.checkpoint();
   const { config, homeDir } = loadResolvedConfig({
     cwd: deps.global.cwd,
     configPath: deps.global.configPath,
@@ -213,8 +218,7 @@ async function resumeGateOwned(
       lifetime,
       engine,
       handle,
-      makeRenderer: (creation) =>
-        (deps.selectRenderer ?? selectRenderer)(deps.io, deps.global, creation),
+      makeRenderer: (creation) => selectRenderer(deps.io, deps.global, creation),
       // A later gate cannot read the stdin stream already consumed for re-supplied secrets.
       makeGatePrompter: () =>
         mayPrompt

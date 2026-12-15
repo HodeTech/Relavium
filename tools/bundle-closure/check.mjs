@@ -28,6 +28,29 @@ function checkHomeImports(outputs) {
   }
 }
 
+// The shared dispatcher is evaluated even on plain or JSON chat. Walk
+// static edges only. A later interactive choice may import the terminal UI.
+function checkDispatchImports(outputs) {
+  const entry = Object.keys(outputs).find(
+    (path) => outputs[path].entryPoint === 'src/commands/dispatch.ts',
+  );
+  if (!entry)
+    throw new BundleClosureError('DISPATCH_ENTRY', 'expected the lazy command dispatcher');
+  const pending = new Set([entry]);
+  for (const path of pending) {
+    for (const edge of outputs[path].imports) {
+      if (edge.kind !== 'import-statement') continue;
+      if (!edge.external) pending.add(edge.path);
+      else if (/^(?:react|ink)(?:\/|$)/u.test(edge.path)) {
+        throw new BundleClosureError(
+          'DISPATCH_IMPORT',
+          `headless commands eagerly load ${edge.path}`,
+        );
+      }
+    }
+  }
+}
+
 function checkPortableProviderImports(outputs) {
   const entries = ['provider-definition', 'provider-definition-files'].map((command) => {
     const entry = Object.entries(outputs).find(
@@ -70,6 +93,7 @@ try {
   });
   checkPortableProviderImports(metafile.outputs);
   checkHomeImports(metafile.outputs);
+  checkDispatchImports(metafile.outputs);
   console.log(
     `✓ CLI finite ESM closure: ${report.outputs.length} output(s), ${report.inputs.length} input(s), ` +
       `${report.dependencies.length} declared external dependencies; engine inlined; map-free; ` +

@@ -63,7 +63,7 @@ async function fixture(splitting = true, source = scratch) {
     minify: true,
     metafile: true,
     write: false,
-    external: ['commander', '@modelcontextprotocol/sdk', '@modelcontextprotocol/sdk/*'],
+    external: ['commander', 'ink', '@modelcontextprotocol/sdk', '@modelcontextprotocol/sdk/*'],
   });
   const files = {};
   for (const output of built.outputFiles) {
@@ -126,6 +126,8 @@ cpSync(join(scratch, 'src'), join(adapterSource, 'src'), { recursive: true });
 mkdirSync(join(adapterSource, 'src/commands'));
 mkdirSync(join(adapterSource, 'src/home'));
 const home = join(adapterSource, 'src/home/drive-home.tsx');
+const dispatch = join(adapterSource, 'src/commands/dispatch.ts');
+writeFileSync(dispatch, 'export const dispatch = () => 0;\n');
 writeFileSync(join(adapterSource, 'src/commands/chat.ts'), 'export const chat = () => 1;\n');
 writeFileSync(home, 'export const loadChat = () => import("../commands/chat.js");\n');
 for (const command of ['provider-definition', 'provider-definition-files']) {
@@ -135,10 +137,15 @@ writeFileSync(
   join(adapterSource, 'src/index.ts'),
   '\nexport const define = () => import("./commands/provider-definition.js");\n' +
     'export const defineFiles = () => import("./commands/provider-definition-files.js");\n' +
+    'export const dispatch = () => import("./commands/dispatch.js");\n' +
     'export const home = () => import("./home/drive-home.js");\n',
   { flag: 'a' },
 );
 const adapterFixture = await fixture(true, adapterSource);
+writeFileSync(dispatch, 'export { render } from "ink";\n');
+const eagerInkFixture = await fixture(true, adapterSource);
+eagerInkFixture.manifest.dependencies.ink = '1';
+writeFileSync(dispatch, 'export const dispatch = () => 0;\n');
 writeFileSync(home, 'export { chat } from "../commands/chat.js";\n');
 const eagerChatFixture = await fixture(true, adapterSource);
 const staged = () => JSON.parse(JSON.stringify(stagedOriginal));
@@ -611,6 +618,11 @@ test('thin CLI inventories actual files from its package root and refuses missin
     assert.equal(result.error, undefined);
     return result;
   }
+  stage(eagerInkFixture);
+  const ink = run();
+  assert.notEqual(ink.status, 0);
+  assert.match(ink.stderr, /DISPATCH_IMPORT.*ink/u);
+  for (const path of Object.keys(eagerInkFixture.files)) rmSync(join(pkg, path));
   stage(eagerChatFixture);
   const eager = run();
   assert.notEqual(eager.status, 0);

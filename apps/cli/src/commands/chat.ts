@@ -256,7 +256,6 @@ import {
 import type { AutoRisksMember } from '../chat/auto-risks-text.js';
 import type { AutoAcceptance } from '../chat/auto-acceptance.js';
 import { runSessionPicker } from '../home/session-picker.js';
-import { runStandaloneNativeFlow } from './standalone-native-flow.js';
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
 import { admitFsInvocation, admitChatFsPolicy } from '../engine/tool-host/fs-admission.js';
 import type { FsPathPolicy } from '../engine/tool-host/fs-policy.js';
@@ -1730,6 +1729,7 @@ async function chatResumeCommandBody(
         // Picker presentation uses operator preferences only; a selected session
         // later re-derives its own project and authority, as explicit resume does.
         const pickerConfig = initial;
+        const { runStandaloneNativeFlow } = await import('../render/tui/interactive.js');
         chosen = await runStandaloneNativeFlow(
           {
             lifetime: ownership,
@@ -1842,12 +1842,13 @@ async function chatResumeCommandBody(
           readDisplay: (sequences) =>
             opened.store.loadUserDisplayTexts(selectedSessionId, sequences),
           assertAdmitting: assertResumeAdmitting,
-          retry: () => {
+          retry: async () => {
             if (ownership === undefined)
               throw new CliError(
                 'invalid_invocation',
                 'Saved display text could not be read. Retry chat resume or return to Home.',
               );
+            const { runStandaloneNativeFlow } = await import('../render/tui/interactive.js');
             return runStandaloneNativeFlow(
               {
                 lifetime: ownership,
