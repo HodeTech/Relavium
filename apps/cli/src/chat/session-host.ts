@@ -615,8 +615,9 @@ async function chatSearchRuntime(
       startingMode,
       opts.chat.webTurnLimits,
     );
+  const { keyedSession, pageSession } = await import('../web/research-runtime.js');
   const keyed = profiles.keyed
-    ? (await import('../web/keyed-session.js')).keyedSession(
+    ? keyedSession(
         { home, cwd },
         profiles.keyed,
         active,
@@ -626,12 +627,7 @@ async function chatSearchRuntime(
     : undefined;
   const pages =
     profiles.pages && builtIn && startingMode.http?.pages
-      ? (await import('../web/page-session.js')).pageSession(
-          { home, cwd },
-          startingMode.http,
-          profiles.pages,
-          active,
-        )
+      ? pageSession({ home, cwd }, startingMode.http, profiles.pages, active)
       : undefined;
   return { network: active, keyed, pages };
 }

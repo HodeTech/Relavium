@@ -490,6 +490,16 @@ test('a product source whose name only resembles a harness is not refused', () =
   assert.doesNotThrow(() => checkBundleClosure(value));
 });
 
+test('ordinary builds reject a runtime graph too large for the candidate map inventory', () => {
+  const value = candidate();
+  const outputs = value.metafile.outputs;
+  const chunk = outputs[lazyFile(value)];
+  for (let n = Object.keys(outputs).length; n < 257; n += 1) {
+    outputs['dist/extra-' + n + '.js'] = chunk;
+  }
+  refuses(value, 'OUTPUT_INVENTORY');
+});
+
 test('entry inventory requires exactly the configured entry', () => {
   const value = candidate();
   value.metafile.outputs['dist/index.js'].entryPoint = 'src/runtime.ts';

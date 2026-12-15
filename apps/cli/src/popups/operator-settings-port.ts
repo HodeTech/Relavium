@@ -170,6 +170,8 @@ export interface OperatorSettingsPort {
   readonly autoRisks?: OperatorAutoRisksPort;
 }
 
+const loadMcpManagement = () => import('../mcp/management-runtime.js');
+
 export function createOperatorSettingsPort(
   runtime: StartingModeRuntime,
   cwd: string,
@@ -327,7 +329,7 @@ export function createOperatorSettingsPort(
     assertAdmitting,
     mcp: async (signal, page) => {
       const [{ readMcpManagementView }, { preparePermissionState }] = await Promise.all([
-        import('../mcp/management-view.js'),
+        loadMcpManagement(),
         import('../engine/tool-host/fs-native-metadata.js'),
       ]);
       await preparePermissionState();
@@ -347,7 +349,7 @@ export function createOperatorSettingsPort(
       ? {}
       : {
           mcpTest: async (selection, signal) => {
-            const { prepareMcpConnectionReview } = await import('../mcp/connection-review.js');
+            const { prepareMcpConnectionReview } = await loadMcpManagement();
             signal.throwIfAborted();
             return prepareMcpConnectionReview({ home: runtime.homeDir, cwd }, selection, {
               assertAdmitting,
@@ -358,7 +360,7 @@ export function createOperatorSettingsPort(
             });
           },
           mcpAttach: async (selection, scope, signal) => {
-            const { prepareMcpAttachmentReview } = await import('../mcp/attachment-review.js');
+            const { prepareMcpAttachmentReview } = await loadMcpManagement();
             signal.throwIfAborted();
             return prepareMcpAttachmentReview(
               { home: runtime.homeDir, cwd },
@@ -377,7 +379,7 @@ export function createOperatorSettingsPort(
           ...(mcpAccess?.tty.isTTY === true
             ? {
                 mcpAuto: async (selected: ScopedMcpReview, signal: AbortSignal) => {
-                  const { prepareMcpAutoReview } = await import('../mcp/network-review.js');
+                  const { prepareMcpAutoReview } = await loadMcpManagement();
                   signal.throwIfAborted();
                   assertAdmitting();
                   const prepared = prepareMcpAutoReview(
@@ -405,7 +407,7 @@ export function createOperatorSettingsPort(
               }
             : {}),
           mcpStopAuto: async (selected, version, signal) => {
-            const { stopMcpAuto } = await import('../mcp/network-review.js');
+            const { stopMcpAuto } = await loadMcpManagement();
             stopMcpAuto({ home: runtime.homeDir, cwd }, selected, version, () => {
               signal.throwIfAborted();
               assertAdmitting();
@@ -424,8 +426,7 @@ export function createOperatorSettingsPort(
                 ) => {
                   const flow = catalogOptions.mcpPrompts;
                   if (flow === undefined) throw new Error('Masked input unavailable.');
-                  const { prepareMcpCredentialReview } =
-                    await import('../mcp/credential-review.js');
+                  const { prepareMcpCredentialReview } = await loadMcpManagement();
                   signal.throwIfAborted();
                   return prepareMcpCredentialReview(
                     { home: runtime.homeDir, cwd },
@@ -440,7 +441,7 @@ export function createOperatorSettingsPort(
                 },
               }),
           mcpPrepare: async (request, signal) => {
-            const { prepareMcpRegistrationReview } = await import('../mcp/registration-review.js');
+            const { prepareMcpRegistrationReview } = await loadMcpManagement();
             signal.throwIfAborted();
             assertAdmitting();
             const prepared = prepareMcpRegistrationReview({ home: runtime.homeDir, cwd }, request);
@@ -454,10 +455,7 @@ export function createOperatorSettingsPort(
             };
           },
           mcpDetach: async (selection, signal) => {
-            const [{ findMcpSelection }, { withdrawMcpAttachment }] = await Promise.all([
-              import('../mcp/registration-review.js'),
-              import('../mcp/attachment-authority.js'),
-            ]);
+            const { findMcpSelection, withdrawMcpAttachment } = await loadMcpManagement();
             const admitted = () => {
               signal.throwIfAborted();
               assertAdmitting();

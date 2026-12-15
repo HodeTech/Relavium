@@ -10,6 +10,7 @@ import { Buffer } from 'node:buffer';
 import { lstatSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { MAX_RUNTIME_OUTPUTS } from '../bundle-closure/closure.mjs';
 import { CustodyError, refuseCustody } from './custody-error.mjs';
 import { readOrdinaryFile, sha256, byCodeUnit } from './files.mjs';
 import { MANIFEST_FILE, RECORD_BYTES, validateManifest } from './manifest.mjs';
@@ -17,8 +18,8 @@ import { readUstar, writeUstar } from './ustar.mjs';
 
 export const CONTAINER_LIMITS = Object.freeze({
   entryBytes: 16 * 1024 * 1024,
-  // The three records plus one map for each of the manifest's at most 256 outputs.
-  entries: 259,
+  // Three records plus one map per runtime module.
+  entries: 3 + MAX_RUNTIME_OUTPUTS,
   totalBytes: 128 * 1024 * 1024,
 });
 const RECORDS = Object.freeze(['finalized.json', MANIFEST_FILE, 'metafile-esm.json']);
