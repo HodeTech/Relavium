@@ -546,8 +546,9 @@ A cached-input count requires a provider usage report.
 
 A specialist started with `delegate_task` can use the same model and
 connection without separate setup. [Workers](../contracts/delegation-io.md#the-read-only-floor-child-delegation-and-depth)
-can incur additional charges. The chat's spending policy and any worker
-budget apply before each request. If you change the key during a chat,
+can incur additional charges. Monetary limits apply before each request.
+The host checks [worker token limits](../contracts/delegation-io.md#limits)
+between turns. If you change the key during a chat,
 reconnect in `/models` before starting a worker on the new account.
 A saved agent that uses a different connection still needs a model
 qualified for that use.

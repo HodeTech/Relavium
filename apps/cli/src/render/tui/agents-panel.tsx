@@ -97,7 +97,10 @@ function WorkerRow(
   const role = statusRole(props.worker);
   const mark = glyphOf(role, !props.color);
   const word = props.worker.question === undefined ? wordOf(role) : 'waiting';
-  const spend = props.worker.costMicrocents > 0 ? formatUsd(props.worker.costMicrocents) : '';
+  const spend =
+    props.worker.costComplete === true && props.worker.costMicrocents > 0
+      ? formatUsd(props.worker.costMicrocents)
+      : '';
   const tail = [formatElapsed(props.worker.elapsedMs), spend].filter((part) => part.length > 0);
   const pending =
     props.worker.pendingMessages > 0 ? ` · ${String(props.worker.pendingMessages)} queued` : '';

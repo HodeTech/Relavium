@@ -174,13 +174,15 @@ export const DelegationTranscriptEntrySchema = z
   .strict();
 export type DelegationTranscriptEntry = z.infer<typeof DelegationTranscriptEntrySchema>;
 
+export const DELEGATION_NOTE_MAX_CHARS = 280;
+
 /** The model's bounded result for one delegation call. */
 export const DelegationLaunchSchema = z.discriminatedUnion('status', [
   z
     .object({
       status: z.literal('accepted'),
       worker: DelegationReceiptSchema,
-      note: z.string().max(280),
+      note: z.string().max(DELEGATION_NOTE_MAX_CHARS),
     })
     .strict(),
   DelegationRefusalSchema,
@@ -212,6 +214,8 @@ export const DelegationSnapshotSchema = DelegationReceiptSchema.extend({
   endedAt: z.number().int().nonnegative().optional(),
   elapsedMs: z.number().int().nonnegative(),
   costMicrocents: z.number().int().nonnegative(),
+  /** False for pending, incomplete or unpriced calls. Older activity did not retain this evidence. */
+  costComplete: z.boolean().optional(),
   tokens: z
     .object({ input: z.number().int().nonnegative(), output: z.number().int().nonnegative() })
     .strict(),

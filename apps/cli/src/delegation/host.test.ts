@@ -8,7 +8,7 @@ import type {
   SessionStreamHandleEvent,
   SessionTurnPolicy,
 } from '@relavium/core';
-import { DELEGATION_RESULT_MAX_CHARS } from '@relavium/shared';
+import { DELEGATION_RESULT_MAX_CHARS, DelegationLaunchSchema } from '@relavium/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -91,6 +91,7 @@ class FakeChild implements DelegatedChildSession {
           outputTokens: 5,
           costMicrocents: 34,
           cumulativeCostMicrocents: 34,
+          usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
         });
         this.emit({
           ...base('session:turn_completed', this.sessionId),
@@ -286,6 +287,55 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
+  it('keeps the receipt valid even when many long tool names are omitted', async () => {
+    const { host } = rig();
+    try {
+      const tools = Array.from(
+        { length: 32 },
+        (_, i) => 'x'.repeat(62) + String(i).padStart(2, '0'),
+      );
+      const launch = DelegationLaunchSchema.parse(
+        await host.delegateTask({
+          name: 'Reviewer',
+          task: 'Review the diff',
+          tools,
+        }),
+      );
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      expect(launch.note).toContain('Omitted 32 tools.');
+      expect(launch.note).toContain('Results arrive automatically');
+      expect(launch.note).not.toContain('delegation_status');
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('preserves an incomplete worker total when a later call has a price', async () => {
+    const { host, children } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'Reviewer', task: 'Review the diff' });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+      children[0]?.emit({
+        ...base('cost:updated', 'child-1'),
+        nodeId: 'worker',
+        model: PARENT.model,
+        inputTokens: 1,
+        outputTokens: 1,
+        costMicrocents: 0,
+        cumulativeCostMicrocents: 0,
+        priced: false,
+        usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      });
+      children[0]?.release();
+      expect(await host.status([launch.worker.id], 1000)).toMatchObject([
+        { worker: { costComplete: false, costMicrocents: 34 } },
+      ]);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('launches a clamped read-only specialist, records its result and reports it once', async () => {
     const { host, children, built, outcomes } = rig();
     const launch = await host.delegateTask({
@@ -310,6 +360,8 @@ describe('the delegation host (2.6.N)', () => {
     expect(read.worker.status).toBe('completed');
     expect(read.result).toBe('found 3 issues');
     expect(read.worker.costMicrocents).toBe(34);
+    expect(read.worker.costComplete).toBe(true);
+    expect(launch.note).toContain('write_file');
     expect(read.worker.tokens).toEqual({ input: 12, output: 5 });
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]?.worker.id).toBe(launch.worker.id);

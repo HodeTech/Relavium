@@ -101,7 +101,14 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
     // No child row exists. Use the very same invocation at route dispatch,
     // parent settlement and any late receipt, including priced attempts.
     built.attachUsageWriter({
-      initialCoverage: () => undefined,
+      // Start this new worker's display coverage empty. The root still issues
+      // every invocation and owns all durable accounting, including late receipts.
+      initialCoverage: () => ({
+        coverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+        models: [],
+        started: true,
+        highWater: 0,
+      }),
       begin: parent.begin,
       disposition: parent.disposition,
       record: parent.record,

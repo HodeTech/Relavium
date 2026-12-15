@@ -14,6 +14,7 @@ import {
   inlineWorkflowReportLines,
   inlineWorkflowStatusWord as inlineStatusWord,
   workerChatLines,
+  workerCost,
   workerReportLines,
   workerSummaryLines,
 } from './activity-text.js';
@@ -77,7 +78,7 @@ function workerDetail(worker: DelegationSnapshot): string {
     statusWord(worker),
     ...(worker.question === undefined ? [] : ['waiting for an answer']),
     formatElapsed(worker.elapsedMs),
-    formatUsd(worker.costMicrocents),
+    workerCost(worker),
     ...(worker.pendingMessages === 0 ? [] : [`${String(worker.pendingMessages)} queued`]),
   ].join(' · ');
 }
@@ -196,8 +197,8 @@ function openInline(
 
 function agentRow(worker: DelegationSnapshot): PopupListRow {
   const after =
-    worker.costMicrocents > 0
-      ? `${formatElapsed(worker.elapsedMs)} · ${formatUsd(worker.costMicrocents)}`
+    worker.costMicrocents > 0 || worker.costComplete !== true
+      ? `${formatElapsed(worker.elapsedMs)} · ${workerCost(worker)}`
       : formatElapsed(worker.elapsedMs);
   return {
     id: `delegate:${worker.id}`,

@@ -148,9 +148,12 @@ it.skipIf(process.platform === 'win32')(
         expect(launch.note).toContain('inherits your primary provider and model');
         expect(launch.note).toContain('write_file');
         const result = await host.status([launch.worker.id], 5000);
+        const connectionId = parent.delegatedUsage?.rootChatDeployment?.connectionId;
+        if (!connectionId) throw new Error('Missing chat connection');
+        expect(JSON.stringify([requests, parent.context, result])).not.toContain(connectionId);
         expect(result).toMatchObject([
           {
-            worker: { status: 'completed', tokens: { input: 60, output: 24 } },
+            worker: { status: 'completed', costComplete: false, tokens: { input: 60, output: 24 } },
             result: 'Checked.',
           },
         ]);

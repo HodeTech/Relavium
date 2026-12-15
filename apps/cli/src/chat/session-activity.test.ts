@@ -51,6 +51,12 @@ const run: InlineWorkflowSnapshot = {
 };
 
 describe('the session activity journal', () => {
+  it('preserves incomplete worker costs across resume', () => {
+    const unpriced = { ...worker, costMicrocents: 0, costComplete: false };
+    recordWorkerActivity(client.db, 's1', { worker: unpriced, result: 'done' });
+    expect(loadSessionActivity(client.db, 's1').workers).toEqual([unpriced]);
+  });
+
   it('round-trips a settled worker and inline run for a resumed chat', () => {
     recordWorkerActivity(client.db, 's1', { worker, result: 'found three issues' });
     recordInlineActivity(client.db, 's1', run);

@@ -50,7 +50,7 @@ not contain a `..` segment, and must not be an absolute path or a home alias.
     task: string;          // bounded display copy (280 chars)
     startedAt: number;     // wall-clock ms
   };
-  note: string;            // what was clamped, or how to save it later
+  note: string;            // model source, result delivery and any omitted tools
 }
 ```
 
@@ -163,7 +163,8 @@ catalog agent's authored tools are clamped the same way; its authored model/prov
 specialist inherits the parent's verified model and provider, along with the
 effective reasoning effort at launch, including an explicit `off`. Catalog
 agents keep their authored effort. A requested tool outside the allowed set
-or the parent's grant is omitted and named in the launch note.
+or the parent's grant is omitted. The launch note names omitted tools when
+they fit within 280 characters and otherwise gives their count.
 
 Under [ADR-0228](../../decisions/0228-keep-interactive-model-support-on-the-chat-deployment.md),
 the host keeps the root chat's selection separate from each worker's own
@@ -191,6 +192,11 @@ path.
 
 A child session is still built with **no** checkpoint, approval hook, notes, skills, undo, MCP connection or
 output store. It cannot widen its authority; it can only recurse within the depth and live-worker ceilings.
+
+A worker snapshot records the known subtotal in `costMicrocents`. Only
+`costComplete: true` confirms the total. Pending, unknown and unpriced
+calls can leave the total unverified. The same applies to older activity
+records without this field. The root chat retains the durable receipts.
 
 ## Limits
 
