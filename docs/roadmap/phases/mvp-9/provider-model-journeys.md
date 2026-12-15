@@ -136,9 +136,9 @@ account and deliberately incomplete evidence.
 Models    This chat    Task: Chat with tools
 Search    glm-5.3
 
-  Needs attention
-> GLM 5.3    EVREN    Text only      Tool call not verified
-  GLM 5.3    ZAI      Unverified     Streaming not verified
+  Chat
+> GLM 5.3    EVREN    Tools advertised    Round trip unverified
+  GLM 5.3    ZAI      Inspect limits and connection
 
   EVREN / glm-5.3                         Chat Completions
   Account list    Seen 2 hours ago        Limits    View details
@@ -490,14 +490,15 @@ remain aggregate and local.
   resize during key entry and long CJK and RTL labels across macOS, Linux
   and Windows. Preserve focus and meaningful announcements under the
   [accessibility reference](../../../reference/cli/accessibility.md).
-- [ ] **M5 · Safe task completion.** With at least five representative
-  participants, include novice and frequent users. Keep the phase medians
+- **Post-release feedback.** Invite novice and frequent users to report
+  issues voluntarily. [ADR-0227](../../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
+  removes the sample size and timing study from milestone acceptance. Keep the phase medians
   below 60 seconds for curated setup with a key ready and below 10 minutes
   for a straightforward data-only definition. Measure first useful answer,
   selection, recovery and next-day reopen separately. Count abandonment,
   mistakes, backtracking, lost drafts and assistance across all attempts.
   Record counts and consented redacted observations for each task.
-- [ ] Before critical confirmations, have each participant identify the
+- During a voluntary study, have each participant identify the
   receiver, tool access and whether a charge is possible or unknown.
   Include identical model names, a local gateway that may bill upstream,
   uncapped unknown cost, a blocked search, a failed account check and
@@ -507,10 +508,10 @@ remain aggregate and local.
   interaction and repeat any failed scenario. A passing median cannot
   clear a comprehension failure. Report the sample size without claiming
   population-wide accuracy.
-- [ ] Run fixture conformance and separately authorized provider smokes for
-  each claimed family. Capture exact client, publisher and fixture revisions,
+- [ ] Run fixture conformance and review provider documentation. Keep paid
+  probes separate and require specific authorization. Capture exact client, publisher and fixture revisions,
   host, checks, skipped cases, unsupported combinations and evidence expiry.
-  Meet the [catalog trial gates](catalog-delivery.md#promotion-and-recovery).
+  Apply the [catalog trial gates](catalog-delivery.md#promotion-and-recovery) only to signed activation.
 - [ ] Use strict TypeScript, no `any` or unsafe casts, seam and import-zone
   lint, package tests, artifact build, migration checks, `pnpm run ci` and
   `pnpm coverage:enforced`. Verify the [testing standard](../../../standards/testing.md)

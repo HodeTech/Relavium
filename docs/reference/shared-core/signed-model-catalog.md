@@ -199,6 +199,14 @@ models use their reviewed local definition. Until the built-in routes are
 qualified for signed catalog activation, they use the existing bundled
 capability metadata for their current protocol.
 
+[ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
+separates an operator-selected attempt through a packaged definition from
+verified qualification. It permits supported interactive requests using
+provider evidence on the same approved recipient and profile. Numeric
+bounds, account restrictions, spending controls and explicit denials apply
+at dispatch. The following proof requirements govern the signed channel,
+recorded observations and automatic qualification.
+
 For curated deployments a documented or advertised streaming API is a
 metadata fact. Positive `streaming` in the runtime candidate requires a
 separate reviewed observation of a bounded text stream, visible text,
