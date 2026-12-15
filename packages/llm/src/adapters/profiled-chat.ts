@@ -67,6 +67,9 @@ const deltaCall = z.object({
   }),
 });
 const message = z.object({
+  error: z.unknown(),
+  function_call: z.unknown(),
+  audio: z.unknown(),
   role: z.literal('assistant').optional(),
   content: z.string().max(MAX_TEXT_CHARS).nullish(),
   refusal: z.string().max(MAX_TEXT_CHARS).nullish(),
@@ -75,12 +78,14 @@ const message = z.object({
   tool_calls: z.array(deltaCall).max(MAX_TOOLS_PER_TURN).nullish(),
 });
 const responseSchema = z.object({
+  error: z.unknown(),
   id: z.string().min(1).max(256),
   model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
   choices: z
     .array(
       z.object({
         index: z.literal(0),
+        error: z.unknown(),
         finish_reason: finishReason.nullish(),
         message: message.optional(),
         delta: message.optional(),
@@ -471,7 +476,13 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           if (
             choice?.message === undefined ||
             choice.finish_reason == null ||
-            choice.delta !== undefined
+            choice.delta !== undefined ||
+            (req.exactOneShot === true &&
+              (reply.error != null ||
+                choice.error != null ||
+                choice.message.error != null ||
+                choice.message.function_call != null ||
+                choice.message.audio != null))
           )
             throw routeCallError(
               binding.id,

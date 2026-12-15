@@ -140,6 +140,36 @@ function heldRoute(fetch: ProviderFetch, buffered = false, amount?: number) {
 }
 
 describe('portable Chat Completions wire', () => {
+  it.each([
+    { error: { code: 'failure' } },
+    { choice: { error: {} } },
+    { message: { error: {} } },
+    { message: { function_call: { name: 'extra', arguments: '{}' } } },
+    { message: { audio: {} } },
+  ])(
+    'rejects conflicting one-shot fields before projecting the reply %#',
+    async ({ error, choice, message }) => {
+      const payload = {
+        ...structuredReply,
+        error,
+        choices: [
+          {
+            index: 0,
+            finish_reason: 'stop',
+            message: { role: 'assistant', content: 'ok', ...message },
+            ...choice,
+          },
+        ],
+      };
+      const provider = adapter(() => Promise.resolve(Response.json(payload)));
+      await expect(
+        provider.generate({ ...request, exactOneShot: true }, 'fixture'),
+      ).rejects.toMatchObject({
+        llmError: { code: 'protocol_invalid', retryable: false },
+      });
+    },
+  );
+
   it('sends only the requested nested reasoning effort on a reviewed Chat route', async () => {
     const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(structuredReply)));
     await adapter(send, 'nested').generate({ ...request, reasoningEffort: 'high' }, 'fixture');

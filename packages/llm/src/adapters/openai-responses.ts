@@ -86,6 +86,7 @@ const outputItem = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('reasoning'),
     id: nativeId,
+    status: z.string().nullish(),
     summary: z
       .array(z.object({ text: z.string().max(MAX_FRAME_REASONING_CHARS) }))
       .max(128)
@@ -621,9 +622,8 @@ function resultFromWire(
       checked.data.error != null ||
       output.some(
         (item) =>
-          item.type === 'message' &&
-          ((item.role !== undefined && item.role !== 'assistant') ||
-            (item.status !== undefined && item.status !== 'completed')),
+          (item.type === 'message' && item.role !== undefined && item.role !== 'assistant') ||
+          (item.type !== 'function_call' && item.status != null && item.status !== 'completed'),
       ))
   )
     throw invalid(binding.id, 'protocol', 'The response did not complete the requested text call.');

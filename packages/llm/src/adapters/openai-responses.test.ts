@@ -612,6 +612,7 @@ describe('route-bound stateless Responses', () => {
     { incomplete_details: { reason: 'max_output_tokens' } },
     { error: { code: 'internal_error' } },
     { output: [{ ...completed.output[0], status: 'incomplete' }] },
+    { output: [{ type: 'reasoning', id: 'rs_1', status: 'incomplete' }, ...completed.output] },
     { output: [{ ...completed.output[0], role: 'user' }] },
   ])('refuses contradictory one-shot response metadata %#', async (override) => {
     const provider = adapter(() => Promise.resolve(Response.json({ ...completed, ...override })));

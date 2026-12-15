@@ -1709,6 +1709,10 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         const unexpectedEnd =
           req.exactOneShot === true &&
           (completion.choices.length !== 1 ||
+            nativeFieldPresent(completion, 'error') ||
+            nativeFieldPresent(choice, 'error') ||
+            nativeFieldPresent(choice, 'delta') ||
+            nativeFieldPresent(choice?.message, 'error') ||
             (endpoint === 'custom' &&
               (completion.model !== req.model || choice?.message.role !== 'assistant')) ||
             choice?.finish_reason !== 'stop' ||
