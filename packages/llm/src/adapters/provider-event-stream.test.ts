@@ -63,6 +63,41 @@ it.each([false, true])(
   },
 );
 
+it.each([false, true])(
+  'never waits on a partial frame after a terminal (optional marker=%s)',
+  async (optional) => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: done\n\ndata: [D'));
+      },
+      cancel,
+    });
+    const work = new ProviderInvocationWork(undefined, undefined);
+    let terminal = false;
+    const events = providerServerEvents(
+      () =>
+        Promise.resolve(new Response(stream, { headers: { 'content-type': 'text/event-stream' } })),
+      () => terminal,
+      work,
+      () => {
+        terminal = true;
+      },
+      undefined,
+      () => optional,
+    );
+    try {
+      if (optional) await expect(events.next()).resolves.toMatchObject({ done: true });
+      else await expect(events.next()).rejects.toThrow('inside a stream frame');
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      work.retire();
+      await work.done;
+    }
+  },
+  2000,
+);
+
 it('retains a cancellation failure after a clean terminal event', async () => {
   const failure = new Error('cleanup failed');
   const stream = new ReadableStream<Uint8Array>({

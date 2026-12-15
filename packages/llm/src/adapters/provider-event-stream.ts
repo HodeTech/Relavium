@@ -45,8 +45,7 @@ class ServerEventDecoder {
     this.#append(decoded.slice(cursor));
   }
 
-  // Once a terminal response has arrived, wait only for a marker that
-  // already started. The request deadline and cancellation remain active.
+  // Only a bare optional marker may be in progress when we stop draining a confirmed response.
   get unfinishedMarker(): boolean {
     if (this.#event !== undefined || this.#lineLength > 'data: [DONE]'.length) return false;
     if (this.#data.length > 0)
@@ -125,8 +124,9 @@ export async function* providerServerEvents(
     checkTailOnly: boolean,
   ) => void,
   maxFrameChars = MAX_FRAME_CHARS,
+  optionalMarker?: () => boolean,
 ): AsyncGenerator<StreamChunk, void, unknown> {
-  const batches = serverBatches(open, terminal, work.signal, maxFrameChars);
+  const batches = serverBatches(open, terminal, work.signal, maxFrameChars, optionalMarker);
   // Fold frames already delivered together before control returns to the caller.
   // Preserve the visible prefix on a malformed tail. Bound queued output even
   // for a synthetic response containing thousands of deltas in one read.
@@ -179,6 +179,7 @@ async function* serverBatches(
   terminal: () => boolean,
   signal: AbortSignal,
   maxFrameChars = MAX_FRAME_CHARS,
+  optionalMarker?: () => boolean,
 ): AsyncGenerator<Iterable<ProviderServerEvent>, void, unknown> {
   // Own the iterator before dispatch. A late response must release its body
   // even when cancellation overtakes the opening request.
@@ -207,14 +208,16 @@ async function* serverBatches(
       // does not require the peer to close its HTTP connection or send another byte.
       const complete = terminal();
       if (complete && ++trailingReads > MAX_FRAME_LINES) break;
-      const next =
-        complete && !decoder.unfinishedMarker
-          ? await Promise.race([reader.read(), Promise.resolve(undefined)])
-          : await reader.read();
+      const next = complete
+        ? await Promise.race([reader.read(), Promise.resolve(undefined)])
+        : await reader.read();
       // A read that already delivered a terminal frame can still settle
       // usage when cancellation arrives before this continuation runs.
       if (next === undefined || next.done === true) {
         signal.throwIfAborted();
+        // No queued bytes remain. The terminal event is authoritative.
+        // Never wait for more input or excuse a truncated frame at actual EOF.
+        if (next === undefined && optionalMarker?.() && decoder.unfinishedMarker) return;
         break;
       }
       const bytes: unknown = next.value;

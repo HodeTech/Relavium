@@ -608,6 +608,18 @@ describe('route-bound stateless Responses', () => {
     },
   );
 
+  it.each([
+    { incomplete_details: { reason: 'max_output_tokens' } },
+    { error: { code: 'internal_error' } },
+    { output: [{ ...completed.output[0], status: 'incomplete' }] },
+    { output: [{ ...completed.output[0], role: 'user' }] },
+  ])('refuses contradictory one-shot response metadata %#', async (override) => {
+    const provider = adapter(() => Promise.resolve(Response.json({ ...completed, ...override })));
+    await expect(provider.generate({ ...request, exactOneShot: true }, '')).rejects.toMatchObject({
+      llmError: { code: 'protocol_invalid', retryable: false },
+    });
+  });
+
   it('finishes a marker split across asynchronous transport reads', async () => {
     const frame = JSON.stringify({
       type: 'response.completed',

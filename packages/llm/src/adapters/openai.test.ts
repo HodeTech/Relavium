@@ -106,6 +106,26 @@ describe('per-model request-capability gating (ADR-0071 amendment)', () => {
     return { oai, sent: () => sent };
   };
 
+  it.each([
+    ['other-model', 'assistant', 'error'],
+    [undefined, 'assistant', 'error'],
+    ['gpt-5.5', 'user', 'error'],
+    ['gpt-5.5', 'assistant', 'stop'],
+  ] as const)('checks custom one-shot identity for %s, %s', async (model, role, stopReason) => {
+    const oai = createOpenAiAdapter({
+      baseURL: 'https://custom.example/v1',
+      fetch: () =>
+        Promise.resolve(
+          Response.json({
+            model,
+            choices: [{ index: 0, finish_reason: 'stop', message: { role, content: 'ok' } }],
+          }),
+        ),
+    });
+    const result = await oai.generate({ model: 'gpt-5.5', messages, exactOneShot: true }, 'k');
+    expect(result.stopReason).toBe(stopReason);
+  });
+
   it('WITHHOLDS temperature for a model that rejects it — the 400 becomes a dropped field', async () => {
     installCatalogRefresh({
       'cap-openai': catModel({

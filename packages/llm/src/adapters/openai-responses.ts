@@ -65,6 +65,8 @@ const nativeToolName = z
 const outputItem = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('message'),
+    role: z.string().optional(),
+    status: z.string().optional(),
     content: z
       .array(
         z.discriminatedUnion('type', [
@@ -98,6 +100,7 @@ const nativeResult = z.object({
   output: z.array(outputItem).max(512),
   usage: z.unknown(),
   incomplete_details: z.object({ reason: z.string().max(128) }).nullish(),
+  error: z.unknown(),
 });
 const streamFrame = z.object({
   type: z.string().min(1).max(96),
@@ -609,7 +612,20 @@ function resultFromWire(
     (req.toolChoice === 'required' || typeof req.toolChoice === 'object')
   )
     throw invalid(binding.id, 'protocol', 'The provider omitted the requested tool call.');
-  if (req.exactOneShot === true && (status !== 'completed' || calls.size > 0 || refused))
+  if (
+    req.exactOneShot === true &&
+    (status !== 'completed' ||
+      calls.size > 0 ||
+      refused ||
+      incomplete != null ||
+      checked.data.error != null ||
+      output.some(
+        (item) =>
+          item.type === 'message' &&
+          ((item.role !== undefined && item.role !== 'assistant') ||
+            (item.status !== undefined && item.status !== 'completed')),
+      ))
+  )
     throw invalid(binding.id, 'protocol', 'The response did not complete the requested text call.');
   return {
     content: refused ? content.filter(({ type }) => type !== 'tool_call') : content,
@@ -1085,6 +1101,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                 }
               },
               MAX_RESPONSES_FRAME,
+              () => !sawDone,
             );
             active.assertActive();
             const { terminal } = result;
