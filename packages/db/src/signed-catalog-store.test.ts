@@ -88,3 +88,51 @@ it('classifies malformed retained prices as unavailable without exposing stored 
     client.sqlite.exec('DELETE FROM catalog_price_admissions');
   }
 });
+
+it.each(['INSERT ON signed_catalog_key_sets', 'INSERT ON signed_catalog_heads'])(
+  'rolls back a missed %s',
+  (operation) => {
+    const store = createSignedCatalogStore(client.db);
+    client.sqlite.exec(
+      `CREATE TEMP TRIGGER skipped BEFORE ${operation} BEGIN SELECT RAISE(IGNORE); END`,
+    );
+    expect(() => store.acceptKeys(channel, [key], undefined, 1)).toThrow(SignedCatalogStateError);
+    expect(store.head(channel)).toBeUndefined();
+    client.sqlite.exec('DROP TRIGGER skipped');
+    store.acceptKeys(channel, [key], undefined, 1);
+  },
+);
+
+it.each([
+  'INSERT ON signed_catalog_provider_ids',
+  'UPDATE OF installed_at ON signed_catalog_receipts',
+  'UPDATE OF provider_scope_recorded ON signed_catalog_receipts',
+  'UPDATE OF active_sha256 ON signed_catalog_heads',
+])('does not activate after a missed %s', (operation) => {
+  const store = createSignedCatalogStore(client.db);
+  const keys = store.acceptKeys(channel, [key], undefined, 1);
+  const current = store.acceptManifest(manifest, keys);
+  client.sqlite.exec(
+    `CREATE TEMP TRIGGER skipped BEFORE ${operation} BEGIN SELECT RAISE(IGNORE); END`,
+  );
+  const activate = () => store.activate(channel, current, 2, [], undefined, ['evren']);
+  expect(activate).toThrow(SignedCatalogStateError);
+  expect(store.snapshot(channel).latest?.installedAt).toBeNull();
+  client.sqlite.exec('DROP TRIGGER skipped');
+  activate();
+  expect(store.providerScopeRecorded(channel, manifest.sha256)).toBe(true);
+});
+
+it('cannot advance a generation after a missed withdrawal', () => {
+  const store = createSignedCatalogStore(client.db);
+  const keys = store.acceptKeys(channel, [key], undefined, 1);
+  client.sqlite.exec(
+    'CREATE TEMP TRIGGER skipped BEFORE INSERT ON signed_catalog_withdrawals BEGIN SELECT RAISE(IGNORE); END',
+  );
+  expect(() =>
+    store.acceptManifest(manifest, keys, undefined, [
+      { kind: 'provider', id: 'evren', reason: 'security' },
+    ]),
+  ).toThrow(SignedCatalogStateError);
+  expect(store.head(channel)?.latestSha256).toBeNull();
+});

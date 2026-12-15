@@ -43,9 +43,9 @@ function readStoredPrice(json: string): RoutePriceRecord {
   }
 }
 
-function classify(db: Db | TxDb, row: AdmissionRow, now: number) {
+function references(db: Db | TxDb, row: AdmissionRow, now: number) {
   const since = now - RATE_HISTORY_MS;
-  const reference = db
+  return db
     .select({ json: catalogPriceHistory.priceJson })
     .from(catalogPriceHistory)
     .where(
@@ -58,6 +58,9 @@ function classify(db: Db | TxDb, row: AdmissionRow, now: number) {
     )
     .all()
     .map(({ json }) => readStoredPrice(json));
+}
+
+function evaluate(row: AdmissionRow, now: number, reference: readonly RoutePriceRecord[]) {
   const previous = row.baselineJson === null ? undefined : readStoredPrice(row.baselineJson);
   return admitCatalogRoutePrice({
     now,
@@ -70,10 +73,38 @@ function classify(db: Db | TxDb, row: AdmissionRow, now: number) {
   });
 }
 
+function classify(db: Db | TxDb, row: AdmissionRow, now: number) {
+  return evaluate(row, now, references(db, row, now));
+}
+
+interface Reached {
+  at: number;
+  price: RoutePriceRecord;
+}
+
+// Reading a later period must include earlier prices that could take effect
+// without another install. Keep the samples in memory so a read never writes.
+function samplePeriod(
+  row: AdmissionRow,
+  from: number,
+  to: number,
+  prior: readonly RoutePriceRecord[],
+  reached: Reached[],
+) {
+  if (from > to) return;
+  const initial = evaluate(row, from, prior);
+  const before = Math.min(to, (initial.retryAt ?? from + 1) - 1);
+  const last = before === to ? initial : evaluate(row, to, prior);
+  if (initial.price !== undefined) reached.push({ at: before, price: initial.price });
+  if (before !== to && last.price !== undefined) reached.push({ at: to, price: last.price });
+  return last.price;
+}
+
 function recordEffectivePrice(tx: TxDb, row: AdmissionRow, at: number): void {
   const { price } = classify(tx, row, at);
   if (price === undefined) return;
-  tx.insert(catalogPriceHistory)
+  const stored = tx
+    .insert(catalogPriceHistory)
     .values({
       channel: row.channel,
       deployment: row.deployment,
@@ -94,6 +125,7 @@ function recordEffectivePrice(tx: TxDb, row: AdmissionRow, at: number): void {
       },
     })
     .run();
+  if (stored.changes !== 1) throw new SignedCatalogStateError('concurrent_change');
 }
 
 function priceSeriesKey(row: Pick<AdmissionRow, 'deployment' | 'routeKey'>): string {
@@ -183,6 +215,7 @@ export function recordCatalogPriceCandidates(
   // The manifest array does not define the schedule order. Only this generation
   // and the immutable preceding generation can supply a baseline.
   const observed = new Map<string, AdmissionRow>();
+  const reached = new Map<string, Reached[]>();
   const chronological = [...candidates].sort(
     (left, right) => Date.parse(left.price.effectiveFrom) - Date.parse(right.price.effectiveFrom),
   );
@@ -212,7 +245,24 @@ export function recordCatalogPriceCandidates(
           compareAt,
           comparable.effectiveUntil === null ? compareAt : comparable.effectiveUntil - 1,
         );
-        const effective = classify(tx, comparable, sampleAt).price;
+        let effective: RoutePriceRecord | undefined;
+        if (comparable === predecessor) {
+          const samples = (reached.get(seriesKey) ?? []).filter(
+            (sample) => sample.at > sampleAt - RATE_HISTORY_MS,
+          );
+          const prior = [
+            ...references(tx, comparable, sampleAt),
+            ...samples.map((sample) => sample.price),
+          ];
+          effective = samplePeriod(
+            comparable,
+            Math.max(comparable.firstSeenAt, comparable.effectiveFrom),
+            sampleAt,
+            prior,
+            samples,
+          );
+          reached.set(seriesKey, samples);
+        } else effective = classify(tx, comparable, sampleAt).price;
         if (effective !== undefined) baselineJson = canonicalJson(effective);
       }
       if (baselineJson === null) {
@@ -247,7 +297,8 @@ export function recordCatalogPriceCandidates(
       meteredBuiltIn,
       bootstrapQualified: unchanged ? existing.bootstrapQualified : bootstrapQualified,
     };
-    tx.insert(catalogPriceAdmissions)
+    const stored = tx
+      .insert(catalogPriceAdmissions)
       .values(next)
       .onConflictDoUpdate({
         target: [
@@ -258,6 +309,7 @@ export function recordCatalogPriceCandidates(
         set: next,
       })
       .run();
+    if (stored.changes !== 1) throw new SignedCatalogStateError('concurrent_change');
     observed.set(seriesKey, next);
   }
 }
@@ -293,8 +345,35 @@ export function readCatalogPriceAdmission(
       .orderBy(asc(catalogPriceAdmissions.effectiveFrom))
       .get();
   if (row === undefined) return undefined;
+  const prior = references(db, row, now);
+  const earlier = db
+    .select()
+    .from(catalogPriceAdmissions)
+    .where(
+      and(
+        key(channel, deployment),
+        eq(catalogPriceAdmissions.manifestSha256, manifestSha256),
+        eq(catalogPriceAdmissions.routeKey, routeKey),
+        gt(catalogPriceAdmissions.effectiveUntil, now - RATE_HISTORY_MS),
+        lte(catalogPriceAdmissions.effectiveUntil, now),
+      ),
+    )
+    .orderBy(asc(catalogPriceAdmissions.effectiveFrom))
+    .all();
+  for (const period of earlier) {
+    const samples: Reached[] = [];
+    if (period.effectiveUntil !== null)
+      samplePeriod(
+        period,
+        Math.max(period.effectiveFrom, period.firstSeenAt, now - RATE_HISTORY_MS + 1),
+        period.effectiveUntil - 1,
+        prior,
+        samples,
+      );
+    for (const sample of samples) prior.push(sample.price);
+  }
   return {
-    ...classify(db, row, now),
+    ...evaluate(row, now, prior),
     candidateSha256: row.candidateSha256,
     manifestSha256,
     firstSeenAt: row.firstSeenAt,
