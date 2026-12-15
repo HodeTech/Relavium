@@ -3098,11 +3098,14 @@ async function driveAgentTurn(
       : {
           // Each retry and fallback resolves credentials again after the
           // asynchronous spend and usage gates. Reset admission per attempt.
-          admitCredentials: () => {
-            usage.modelRequestInvoked = false;
+          admitCredentials: (operation) => {
+            // A refresh is still part of the failed attempt. Its dispatch
+            // evidence must survive a refusal to refresh the credentials.
+            if (operation === 'lookup') usage.modelRequestInvoked = false;
             const withheld =
               usage.withheldNetwork ?? networkHandoffFailure(params, round.request, usage);
-            if (withheld !== undefined) usage.withheldNetwork = withheld;
+            if (withheld !== undefined && !usage.modelRequestInvoked)
+              usage.withheldNetwork = withheld;
             return withheld === undefined;
           },
         }),

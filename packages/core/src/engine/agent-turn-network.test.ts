@@ -185,7 +185,7 @@ it.each([
         : { code: 'validation', message: NETWORK_RESULT_WITHHELD },
   );
   expect(writes).toBe(declined ? 0 : 1);
-  if (stage !== 'after dispatch') expect(auth).toBe(0);
+  expect(auth).toBe(0);
   expect(lookups).toBe(
     ['before lookup', 'after a network MCP call', 'pre-key guard', 'throwing guard'].includes(stage)
       ? 1
