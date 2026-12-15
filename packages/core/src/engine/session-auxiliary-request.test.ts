@@ -872,6 +872,10 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
   });
 
   it.each([
+    { status: 400, reason: 'outcome_unknown' },
+    { status: 409, reason: 'outcome_unknown' },
+    { status: 413, reason: 'outcome_unknown' },
+    { status: 422, reason: 'outcome_unknown' },
     { status: 401, reason: 'credential' },
     { status: 402, reason: 'quota' },
     { status: 403, reason: 'credential' },
@@ -931,6 +935,10 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
       await chat.session.sendMessage('test');
       const terminal = chat.events.find((event) => event.type === 'session:turn_completed');
       const hints = new Map([
+        [400, 'HTTP 400'],
+        [409, 'HTTP 409'],
+        [413, 'HTTP 413'],
+        [422, 'HTTP 422'],
         [401, 'credential'],
         [402, 'balance'],
         [403, 'permissions'],

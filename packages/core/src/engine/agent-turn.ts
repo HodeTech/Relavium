@@ -920,7 +920,9 @@ function catalogDraftRouteError(error: LlmError): CatalogDraftError {
     return new CatalogDraftError(code, CATALOG_DRAFT_CHANGED, 'connection_changed');
   if (
     error.code === 'outcome_unknown' ||
-    (error.code === 'route_spend_uncertain' && uncertainty?.refusalStatus === undefined)
+    (error.code === 'route_spend_uncertain' &&
+      (uncertainty?.refusalStatus === undefined ||
+        providerRequestNotice(uncertainty.refusalStatus) !== undefined))
   )
     return new CatalogDraftError(
       code,
