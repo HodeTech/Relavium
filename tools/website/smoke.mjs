@@ -163,8 +163,7 @@ function exercise({ document, Event, localStorage }, pageText) {
   return examples;
 }
 
-async function run(chrome, directory, url) {
-  const { send, wait, errors } = connect(chrome);
+async function run({ send, wait, errors }, directory, url) {
   await send('Browser.setDownloadBehavior', {
     behavior: 'allow',
     downloadPath: directory,
@@ -217,7 +216,6 @@ async function run(chrome, directory, url) {
   assert.match(yaml, /gemini-4-neon/);
   buildRunPlan(parseWorkflow(yaml));
   assert.deepEqual(errors, []);
-  await send('Browser.close');
 }
 
 const profile = mkdtempSync(join(tmpdir(), 'relavium-website-'));
@@ -238,15 +236,21 @@ const chrome = spawn(
 // Register before spawn settles. The browser can exit before the CDP response
 // reaches us, and its helpers can still be writing the profile at 'exit'.
 const closed = new Promise((resolve) => chrome.once('close', resolve));
+const killAfterGrace = () => setTimeout(() => chrome.kill('SIGKILL'), 5000);
+let forceClose;
 try {
   await once(chrome, 'spawn');
-  await run(chrome, profile, 'http://127.0.0.1:' + server.address().port);
+  const browser = connect(chrome);
+  await run(browser, profile, 'http://127.0.0.1:' + server.address().port);
+  forceClose = killAfterGrace();
+  await Promise.race([browser.send('Browser.close'), closed]);
+  assert.equal(await closed, 0, 'Chrome did not exit cleanly');
 } catch (error) {
+  forceClose ??= killAfterGrace();
   chrome.kill();
   throw error;
 } finally {
   server.close();
-  const forceClose = setTimeout(() => chrome.kill('SIGKILL'), 5000);
   await closed;
   clearTimeout(forceClose);
   // Retry transient nonempty directories from late helper writes. Persistent
