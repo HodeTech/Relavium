@@ -54,6 +54,12 @@ import {
   ProviderRouteAdmissionError,
   type AdmittedProviderRoute,
 } from './approved-route.js';
+import { bundledFeatures } from '../engine/signed-catalog/setup-proposals.js';
+import {
+  packagedChat,
+  permitsCatalogDeployment,
+  tryStreaming,
+} from './catalog-model-qualification.js';
 import { catalogModelTools } from './catalog-model-tools.js';
 import {
   createGovernedRouteAdapter,
@@ -88,6 +94,7 @@ export interface ReviewedModelResolverOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly bindingPolicy?: string;
   readonly ownerScope?: string;
+  readonly interactiveChat?: boolean;
 }
 
 export function reviewedRouteOptions(
@@ -152,6 +159,7 @@ function modelTools(
   published: ProviderDefinitionV1 | undefined,
   now: number,
   roundTripVerified: boolean,
+  interactive: boolean,
 ) {
   const { route } = connection.route;
   const matches = ({ id, route: name = 'default' }: { id: string; route?: string | undefined }) =>
@@ -167,6 +175,7 @@ function modelTools(
     route,
     now,
     roundTripVerified,
+    interactive,
   );
 }
 
@@ -176,6 +185,7 @@ function assertPublishedTools(
   directory: string,
   model: string,
   signal: AbortSignal,
+  interactive: boolean,
 ) {
   const { provider, route } = connection.route;
   const now = Date.now();
@@ -205,7 +215,7 @@ function assertPublishedTools(
         ? bundledToolQualification(deployment)
         : trust.selected?.hasToolQualification(deployment) === true;
     if (
-      modelTools(connection, model, published, now, roundTrip) === true &&
+      modelTools(connection, model, published, now, roundTrip, interactive) === true &&
       (trust === undefined ||
         (trust.selected?.hasRoute(connection.routeKey, deployment) === true &&
           !trust.revocations.some(({ kind, id }) =>
@@ -228,6 +238,7 @@ function withPublishedToolQualification(
   directory: string,
   model: string,
   tools: boolean,
+  interactive: boolean,
 ): AdmittedProviderRoute {
   if (!canUsePublishedToolQualification(connection)) return connection;
   const { route } = connection.route;
@@ -241,7 +252,7 @@ function withPublishedToolQualification(
             ? {
                 ...entry,
                 capabilities: {
-                  ...entry.capabilities,
+                  ...(interactive ? tryStreaming(entry) : entry).capabilities,
                   tools,
                   ...(entry.capabilities?.tools === true ? {} : { parallel_tools: false }),
                 },
@@ -252,7 +263,8 @@ function withPublishedToolQualification(
     startConnection: (signal, start, assertDeployment) =>
       connection.startConnection(signal, start, (transaction) => {
         assertDeployment?.(transaction);
-        if (tools) assertPublishedTools(transaction, connection, directory, model, signal);
+        if (tools)
+          assertPublishedTools(transaction, connection, directory, model, signal, interactive);
       }),
   };
 }
@@ -290,7 +302,14 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         .filter(
           (route) =>
             roster === undefined ||
-            permitsPublishedRouteModel(roster, draft.definition, route, model, now),
+            permitsPublishedRouteModel(
+              roster,
+              draft.definition,
+              route,
+              model,
+              now,
+              options.interactiveChat,
+            ),
         );
       return {
         routes,
@@ -348,9 +367,36 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         readRouteAccountLimits(db, approved, model, published !== undefined),
       );
       if (account.excluded) return undefined;
-      const tools = modelTools(approved, model, published, Date.now(), roundTrip) === true;
-      const connection = withPublishedToolQualification(approved, directory, model, tools);
+      const interactive =
+        options.interactiveChat === true &&
+        canUsePublishedToolQualification(approved) &&
+        packagedChat(published);
+      const entry = published?.models?.find(
+        (item) => item.id === model && (item.route ?? 'default') === route,
+      );
+      if (entry !== undefined && entry.capabilities?.streaming !== true && !interactive)
+        return undefined;
+      const tools =
+        modelTools(approved, model, published, Date.now(), roundTrip, interactive) === true;
+      const connection = withPublishedToolQualification(
+        approved,
+        directory,
+        model,
+        tools,
+        interactive,
+      );
+      const facts =
+        interactive &&
+        permitsCatalogDeployment(published, approved.definition, route, model, Date.now(), true)
+          ? bundledFeatures(provider, route, model)
+          : undefined;
       const adapter = createGovernedRouteAdapter(connection, model, {
+        ...(facts ? { facts } : {}),
+        ...(interactive && entry?.capabilities?.streaming !== true
+          ? { chatOnly: 'all' as const }
+          : interactive && tools && !roundTrip
+            ? { chatOnly: 'tools' as const }
+            : {}),
         directory,
         ownerScopeSha256,
       });
@@ -373,7 +419,8 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
               throw new ProviderRouteAdmissionError('route_changed');
             if (
               canUsePublishedToolQualification(approved) &&
-              (modelTools(approved, model, current, Date.now(), currentRoundTrip) === true) !==
+              (modelTools(approved, model, current, Date.now(), currentRoundTrip, interactive) ===
+                true) !==
                 tools
             )
               throw new ProviderRouteAdmissionError('route_changed');
@@ -471,8 +518,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         readRouteAccountLimits(db, connection, selected.model, connection.catalogManaged === true),
       );
       if (account.excluded || account.capabilities?.reasoning === false) return [];
-      const accepted = reviewedModelEffortTiers(entry, profile);
-      if (!connection.catalogManaged || accepted.length === 0) return accepted;
+      if (!connection.catalogManaged) return reviewedModelEffortTiers(entry, profile);
       const { routes, published } = declaredRoutes(selected.provider, selected.model);
       if (!routes.includes(selected.route) || published === undefined) return [];
       const publishedProfile = resolveProviderProfile(published, selected.route, selected.model);
@@ -480,7 +526,22 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         (model) => model.id === selected.model && (model.route ?? 'default') === selected.route,
       );
       if (publishedEntry === undefined || publishedProfile === undefined) return [];
-      const publishedTiers = reviewedModelEffortTiers(publishedEntry, publishedProfile);
+      const facts =
+        options.interactiveChat === true &&
+        canUsePublishedToolQualification(connection) &&
+        packagedChat(published) &&
+        permitsCatalogDeployment(
+          published,
+          connection.definition,
+          selected.route,
+          selected.model,
+          Date.now(),
+          true,
+        )
+          ? bundledFeatures(selected.provider, selected.route, selected.model)
+          : undefined;
+      const accepted = reviewedModelEffortTiers(entry, profile, facts);
+      const publishedTiers = reviewedModelEffortTiers(publishedEntry, publishedProfile, facts);
       return accepted.filter((tier) => publishedTiers.includes(tier));
     } catch (error) {
       if (
@@ -507,6 +568,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           published,
           Date.now(),
           isToolRoundTrip(toolQualification, selected.provider, selected.route, selected.model),
+          options.interactiveChat === true,
         );
       }
     } catch (error) {

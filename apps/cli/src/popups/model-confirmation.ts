@@ -36,6 +36,8 @@ export function modelChange(
   if (
     before.toolRestriction !== after.toolRestriction ||
     before.toolsQualified !== after.toolsQualified ||
+    before.streamAttempt !== after.streamAttempt ||
+    before.toolAttempt !== after.toolAttempt ||
     before.promptCacheSupported !== after.promptCacheSupported ||
     JSON.stringify(before.effortTiers) !== JSON.stringify(after.effortTiers) ||
     JSON.stringify(before.features) !== JSON.stringify(after.features) ||

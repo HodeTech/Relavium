@@ -156,7 +156,7 @@ async function checkOfflineExplanations(bundle: CatalogBundleV1, packaged: Reado
         }
       }
     }
-    expect(counts).toEqual({ packaged: 107, browser: 4, excluded: 38 });
+    expect(counts).toEqual({ packaged: 111, browser: 0, excluded: 38 });
     expect(readdirSync(cwd)).toEqual([]);
   } finally {
     vi.unstubAllEnvs();
@@ -227,7 +227,7 @@ describe('verified catalog install', () => {
       // Compare the parsed projection. Both stores receive the original bytes.
       if (path !== undefined) {
         expect(sha256(Buffer.from(JSON.stringify(value)))).toBe(
-          '3be1a920761bc80cf39f7cde6976e160f49b6b4609cc6b839698f065e8bb380a',
+          'e3837cacd5c1569a49f322b006fb6708341786a19bd9dc183c0a0fc1c1e8306e',
         );
       }
       const bundle = CatalogBundleV1Schema.parse(value);
@@ -237,7 +237,7 @@ describe('verified catalog install', () => {
         );
       const ids = new Set(deployed(bundle.providers));
       const packaged = deployed([...bundledProviderDefinitions()]);
-      expect(packaged).toHaveLength(107);
+      expect(packaged).toHaveLength(111);
       expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
       if (path !== undefined) {
         expect(bundle.providers).toHaveLength(browserDirectory.length);
@@ -1451,6 +1451,66 @@ describe('verified catalog install', () => {
       expect((await readInstalledCatalog(ctx))?.manifest.identity.sequence).toBe(1);
     });
   });
+
+  it.each([false, true])(
+    'keeps reached rates across periods without a refresh (reverse %s)',
+    async (reverse) => {
+      await withCatalog(async (context, publisher) => {
+        let clock = now;
+        const ctx = { ...context, now: () => clock };
+        const bootstrap = publisher.generation(1);
+        await installOfflineCatalog(
+          {
+            ...ctx,
+            qualifiedSeedManifestSha256: sha256(
+              Buffer.from(bootstrap.manifest.payload, 'base64url'),
+            ),
+          },
+          bootstrap.offline,
+        );
+        const view = await readInstalledCatalog(ctx);
+        const provider = view?.bundle.providers[0];
+        const reviewed =
+          provider === undefined ? undefined : prepareProviderRouteReview(provider, 'default');
+        if (reviewed === undefined) throw new Error('Missing fixture route.');
+        const routeKey = reviewed.routeKey;
+        const price = () =>
+          ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', routeKey, clock);
+        const highUntil = '2026-12-07T13:00:00Z';
+        const periods = [
+          { amount: '100', from: '2026-12-07T12:00:00Z', until: highUntil },
+          { amount: '50', from: highUntil, until: '2026-12-08T18:00:00Z' },
+          { amount: '30', from: '2026-12-08T18:00:00Z', until: '2026-12-09T18:00:00Z' },
+          { amount: '20', from: '2026-12-09T18:00:00Z' },
+        ];
+        await installOfflineCatalog(
+          ctx,
+          publisher.generation(2, [], '1', reverse ? periods.reverse() : periods).offline,
+        );
+        clock = Date.parse(highUntil);
+        expect(price()).toMatchObject({
+          kind: 'pending',
+          price: { rates: [{ amount: '1' }, { amount: '100' }] },
+        });
+        clock = now + 48 * 3_600_000;
+        expect(price()).toMatchObject({
+          kind: 'pending',
+          price: { rates: [{ amount: '1' }, { amount: '50' }] },
+        });
+        clock = now + 72 * 3_600_000;
+        expect(price()).toMatchObject({
+          kind: 'pending',
+          retryAt: now + 7 * 86400000,
+          price: { rates: [{ amount: '1' }, { amount: '50' }] },
+        });
+        clock = now + 7 * 86400000;
+        expect(price()).toMatchObject({
+          kind: 'applied',
+          price: { rates: [{ amount: '1' }, { amount: '20' }] },
+        });
+      });
+    },
+  );
 
   it.each([false, true])(
     'keeps reached rates in the 30-day rolling reference (reverse %s)',

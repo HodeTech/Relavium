@@ -1,3 +1,4 @@
+import { describeFeatures } from '../engine/signed-catalog/setup-proposals.js';
 /**
  * The `/models` popup's answers ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §2,
  * §3, §5, §6; [ADR-0064](../../../../docs/decisions/0064-live-model-catalog.md) §5c, §10; [ADR-0059](../../../../docs/decisions/0059-cli-mid-session-model-reseat.md)):
@@ -703,8 +704,12 @@ export function openModels(
       ...(exact === undefined
         ? [`Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`]
         : [
-            `Streaming ${fact(exact.streaming)} · Tools ${fact(exact.tools, entry.toolsQualified === true)}`,
+            `Streaming ${entry.streamAttempt ? 'unconfirmed' : fact(exact.streaming)} · Tools ${entry.toolAttempt ? 'unconfirmed' : fact(exact.tools, entry.toolsQualified === true)}`,
+            ...(entry.toolAttempt || entry.streamAttempt
+              ? ['Chat can try unconfirmed support. Check the first reply.']
+              : []),
             effortOptionsDescription(entry.effortTiers, exact.reasoning),
+            ...(entry.providerFeatures ? describeFeatures(entry.providerFeatures) : []),
           ]),
       ...(entry.promptCacheSupported === undefined
         ? []

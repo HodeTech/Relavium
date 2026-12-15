@@ -12,11 +12,15 @@ import {
 } from '@relavium/shared/provider-definition';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
+import { bundledFeatures } from './signed-catalog/setup-proposals.js';
+import { chatControls } from '../providers/catalog-chat-controls.js';
 import { catalogChannelProfile } from './signed-catalog/catalog-profile.js';
 import { deploymentIndex } from './deployment-index.js';
 import { catalogModelTools } from '../providers/catalog-model-tools.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
+  packagedChat,
+  tryStreaming,
   catalogProfilesMatch,
   catalogRequiresModelReview,
 } from '../providers/catalog-model-qualification.js';
@@ -248,6 +252,15 @@ function projectReviewed(
             (published !== undefined &&
               (catalogRequiresModelReview(model, declared) ||
                 !catalogProfilesMatch(definition, published, routeId, model.id)));
+          const attempt =
+            key?.catalogToolQualification === true &&
+            packagedChat(published) &&
+            qualified &&
+            !needsCatalogUpdate;
+          const roundTrip =
+            catalog?.hasToolQualification?.(
+              catalogDeploymentId(definition.id, routeId, model.id),
+            ) === true;
           const toolEvidence =
             key?.catalogToolQualification === true
               ? catalogModelTools(
@@ -257,19 +270,23 @@ function projectReviewed(
                   model,
                   routeId,
                   now,
-                  catalog?.hasToolQualification?.(
-                    catalogDeploymentId(definition.id, routeId, model.id),
-                  ) === true,
+                  roundTrip,
+                  attempt,
                 )
               : declared?.capabilities?.tools;
+          const facts = attempt ? bundledFeatures(definition.id, routeId, model.id) : undefined;
+          const local = declared && profile ? chatControls(declared, profile, facts) : undefined;
+          const active = publishedProfile
+            ? chatControls(model, publishedProfile, facts).model
+            : model;
           const approvedTiers =
             profile === undefined || declared === undefined
               ? []
-              : reviewedModelEffortTiers(declared, profile);
+              : reviewedModelEffortTiers(declared, profile, facts);
           const decision = evaluateModelOperation({
             provider: definition.id,
             route: routeId,
-            model,
+            model: attempt ? tryStreaming(active) : model,
             now,
             consumer: 'chat',
             installed: {
@@ -279,12 +296,17 @@ function projectReviewed(
               qualified,
               effortTiers: approvedTiers,
               tools: toolEvidence,
-              vision: false, // Governed portable routes currently admit text requests.
+              vision:
+                facts !== undefined &&
+                profile?.protocol === 'openai-chat' &&
+                local?.model.capabilities?.vision === true &&
+                (pricing === undefined || pricing.kind === 'unpriced') &&
+                !requiresVerifiedPricing,
             },
             target: {
               kind: 'reviewed',
-              declared,
-              profile,
+              declared: attempt && local ? tryStreaming(local.model) : declared,
+              profile: local?.profile ?? profile,
               requiresUpdate: needsCatalogUpdate,
               ...(conflict
                 ? {
@@ -299,7 +321,7 @@ function projectReviewed(
               effortTiers:
                 publishedProfile === undefined
                   ? []
-                  : reviewedModelEffortTiers(model, publishedProfile),
+                  : reviewedModelEffortTiers(model, publishedProfile, facts),
             },
             connection:
               key !== undefined
@@ -365,7 +387,12 @@ function projectReviewed(
               : { rateEffectiveFrom: pricing.effectiveFrom }),
             ...(pricing?.source === undefined ? {} : { routePriceSource: pricing.source }),
             features,
-            ...(tools === true && key?.catalogToolQualification === true
+            ...(facts ? { providerFeatures: facts } : {}),
+            ...(attempt && streaming === true && model.capabilities?.streaming !== true
+              ? { streamAttempt: true }
+              : {}),
+            ...(attempt && tools === true && !roundTrip ? { toolAttempt: true } : {}),
+            ...(tools === true && roundTrip && key?.catalogToolQualification === true
               ? { toolsQualified: true }
               : {}),
             connectionCapabilities: { streaming, tools, reasoning },

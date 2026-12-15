@@ -4,6 +4,7 @@ import {
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
 
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import { previewProviderRoute } from './route-preview.js';
 
@@ -36,6 +37,16 @@ export function catalogProfilesMatch(
   );
 }
 
+// Object identity deliberately excludes signed updates, directory listings and private drafts.
+export function packagedChat(published: ProviderDefinitionV1 | undefined): boolean {
+  return published !== undefined && published === bundledProviderSetup(published.id);
+}
+
+export function tryStreaming(model: Model): Model {
+  if (model.capabilities?.streaming !== undefined) return model;
+  return { ...model, capabilities: { ...model.capabilities, streaming: true } };
+}
+
 /** Match the exact qualified route and numeric bounds, not merely a roster row. */
 export function permitsCatalogDeployment(
   published: ProviderDefinitionV1 | undefined,
@@ -43,6 +54,7 @@ export function permitsCatalogDeployment(
   route: string,
   model: string,
   now: number,
+  interactive = false,
 ): boolean {
   if (published === undefined || published.id !== saved.id) return false;
   const matches = ({ id, route: declared = 'default' }: Model) =>
@@ -51,7 +63,8 @@ export function permitsCatalogDeployment(
   const local = saved.models?.find(matches);
   const qualified = (entry: Model | undefined): entry is Model =>
     entry?.kind === 'chat' &&
-    entry.capabilities?.streaming === true &&
+    (entry.capabilities?.streaming === true ||
+      (interactive && packagedChat(published) && entry.capabilities?.streaming === undefined)) &&
     entry.limits?.context_tokens !== undefined &&
     entry.limits.max_output_tokens !== undefined &&
     !isProviderModelRetired(entry, now);

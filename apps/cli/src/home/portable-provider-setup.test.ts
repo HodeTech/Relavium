@@ -16,6 +16,7 @@ import { createProviderResolver } from '../engine/providers.js';
 import { readPublishedModelRoster } from '../engine/published-model-roster.js';
 import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
 import { localCatalogDirectory } from '../engine/signed-catalog/public-directory.js';
+import * as proposals from '../engine/signed-catalog/setup-proposals.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { openSessionStore } from '../history/session-open.js';
@@ -843,6 +844,7 @@ it.skipIf(process.platform === 'win32')(
         revision: 1,
       });
       const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
         reviewedRoutes: { home, cwd: home },
       });
       expect(await providers.refreshReviewedModels?.(opened.db, Date.now, signal)).toEqual([
@@ -887,11 +889,36 @@ it.skipIf(process.platform === 'win32')(
       expect(choices().map(({ deployment }) => deployment?.model)).toEqual(accountModelIds);
       for (const { deployment } of choices()) {
         if (deployment === undefined) throw new Error('Expected a selectable deployment.');
-        const toolSupport = deployment.model === 'glm-5.3' ? undefined : true;
-        expect(providers.inspectModelTools?.(deployment)).toBe(toolSupport);
+        expect(providers.inspectModelTools?.(deployment)).toBe(true);
+        const entry = choices().find((candidate) => candidate.modelId === deployment.model);
+        expect(entry?.toolsQualified === true).toBe(deployment.model !== 'glm-5.3');
+        const tiers =
+          deployment.model === 'qwen3-vl-30b'
+            ? []
+            : deployment.model === 'gemma-4-31b'
+              ? ['off']
+              : ['off', 'low', 'medium', 'high', 'max'];
+        expect(entry?.effortTiers).toEqual(tiers);
+        expect(providers.inspectModelEffort?.(deployment)).toEqual(tiers);
+        expect(entry?.promptCacheSupported).toBe(true);
+        expect(
+          providers.resolveProvider('evren', deployment.model, deployment)?.supports,
+        ).toMatchObject({
+          promptCache: true,
+          reasoning: tiers.length > 0,
+          vision: deployment.model !== 'glm-5.3',
+        });
+        if (deployment.model === 'glm-5.3') {
+          const background = createProviderResolver({}, undefined, {
+            reviewedRoutes: { home, cwd: home },
+          });
+          expect(
+            background.resolveProvider('evren', deployment.model, deployment)?.supports.tools,
+          ).toBe(false);
+        }
         expect(
           providers.resolveProvider('evren', deployment.model, deployment)?.supports.tools,
-        ).toBe(toolSupport === true);
+        ).toBe(true);
       }
     } finally {
       keychain.mockRestore();
@@ -1112,6 +1139,10 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
   'restores the directory after %s from a pending offer and opens native setup',
   async (back) => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-all-providers-'));
+    const loadDefinition = proposals.bundledProviderSetup;
+    const missing = vi
+      .spyOn(proposals, 'bundledProviderSetup')
+      .mockImplementation((id) => (id === 'openrouter' ? undefined : loadDefinition(id)));
     const opened = openSessionStore(home);
     const signal = new AbortController().signal;
     try {
@@ -1161,9 +1192,19 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
             'openai',
           ]);
           expect(listed.slice(0, ready.length)).toEqual(ready);
+          const attempts = listed.filter((row) => row.hint === 'Try chat · unconfirmed');
+          expect(attempts.map((row) => row.value).sort()).toEqual([
+            'alibaba',
+            'amazon-bedrock',
+            'deepinfra',
+            'meta',
+            'moonshotai',
+            'nvidia',
+            'xiaomi',
+          ]);
           expect(
             listed
-              .slice(ready.length)
+              .slice(ready.length + attempts.length)
               .every(
                 ({ hint, value }) =>
                   hint ===
@@ -1180,8 +1221,7 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
             }
             expect(definition?.name).toBe(name);
             expect(definition?.models?.length).toBe(
-              (entries.find((row) => row.id === id)?.publishedModels ?? 0) -
-                (id === 'amazon-bedrock' ? 2 : id === 'openai' ? 1 : 0),
+              entries.find((row) => row.id === id)?.publishedModels,
             );
             expect(definition?.base_url).toMatch(/^https:\/\//u);
           }
@@ -1208,6 +1248,7 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
         }),
       ).toMatchObject({ kind: 'built-in', provider: 'openai' });
     } finally {
+      missing.mockRestore();
       opened.close();
       rmSync(home, { recursive: true, force: true });
     }
@@ -1401,9 +1442,7 @@ it.skipIf(process.platform === 'win32').each([false, true])(
             options: [
               {
                 value: 'amazon-bedrock',
-                hint: legacy
-                  ? 'Finish removing saved keys'
-                  : 'Account setup · chat verification pending',
+                hint: legacy ? 'Finish removing saved keys' : 'Try chat · unconfirmed',
               },
             ],
           });

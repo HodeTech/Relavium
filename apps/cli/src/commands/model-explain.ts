@@ -1,3 +1,9 @@
+import {
+  bundledFeatures,
+  bundledProviderSetup,
+  describeFeatures,
+  type CatalogFeatures,
+} from '../engine/signed-catalog/setup-proposals.js';
 import { compareCodeUnits } from '@relavium/shared';
 import { BuiltInProviderIdSchema, CATALOG_SNAPSHOT } from '@relavium/llm';
 import { deploymentIndex } from '../engine/deployment-index.js';
@@ -60,6 +66,7 @@ interface ModelExplanation {
     | 'builtin-snapshot'
     | 'published-catalog'
     | 'browser-only';
+  readonly providerFeatures?: CatalogFeatures;
   readonly toolRoundTrip?: 'verified' | 'unverified';
   readonly textStreaming?: 'recorded' | 'unverified';
   readonly revision?: number;
@@ -173,6 +180,8 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
         explanation.toolRoundTrip +
         '\n',
     );
+  if (explanation.providerFeatures)
+    for (const line of describeFeatures(explanation.providerFeatures)) ctx.io.writeOut(line + '\n');
   showLimits(ctx, explanation);
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
   if (replacement !== undefined)
@@ -271,9 +280,14 @@ export async function modelExplainCommand(
       );
     const found = variants.get(route ?? routes[0] ?? 'default');
     if (found === undefined) return wrongRoute(ctx, routes);
+    const facts =
+      publication === bundledProviderSetup(reference.provider)
+        ? bundledFeatures(reference.provider, found.route ?? 'default', found.id)
+        : undefined;
     return show(ctx, {
       reference,
       route: found.route ?? 'default',
+      ...(facts ? { providerFeatures: facts } : {}),
       toolRoundTrip: roster.hasToolQualification?.(
         catalogDeploymentId(reference.provider, found.route ?? 'default', found.id),
       )

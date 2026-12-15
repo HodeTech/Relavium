@@ -239,10 +239,11 @@ export function permitsPublishedRouteModel(
   route: string,
   model: string,
   now: number = Date.now(),
+  interactive = false,
 ): boolean {
   if (!roster.catalogProviderIds.has(definition.id)) return true;
   const published = roster.definitions.find(({ id }) => id === definition.id);
-  return permitsCatalogDeployment(published, definition, route, model, now);
+  return permitsCatalogDeployment(published, definition, route, model, now, interactive);
 }
 
 interface PublishedBuiltInInput {

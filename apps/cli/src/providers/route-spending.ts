@@ -64,6 +64,7 @@ import {
   isWithdrawn,
 } from './catalog-route-scope.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
+import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
 import { permitsCatalogDeployment } from './catalog-model-qualification.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
@@ -83,6 +84,8 @@ function fingerprint(data: unknown): string {
 }
 
 interface RuntimeSpending {
+  readonly facts?: CatalogFeatures;
+  readonly chatOnly?: 'tools' | 'all';
   readonly directory: string;
   readonly ownerScopeSha256: string;
   readonly clock?: () => number;
@@ -237,6 +240,7 @@ export function createGovernedRouteAdapter(
     account.output,
     account.context,
     account.capabilities,
+    runtime.facts,
   );
   if (raw === undefined) return undefined;
   const declaredOutputLimit = limits?.max_output_tokens;
@@ -246,21 +250,37 @@ export function createGovernedRouteAdapter(
   );
   const prepare: Parameters<typeof protectScopedProvider>[1] = (request, plan, preparingOwner) => {
     if (!readRegistry(accountCurrent)) return refuse();
+    const media = request.messages.some((message) =>
+      message.content.some(
+        (part) =>
+          part.type === 'media' || (part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
+      ),
+    );
+    const chatOnly =
+      media ||
+      (runtime.facts?.provider === 'evren' && request.reasoningEffort !== undefined) ||
+      runtime.chatOnly === 'all' ||
+      (runtime.chatOnly === 'tools' && (request.tools?.length ?? 0) > 0);
+    const checkTurn = (owner: typeof preparingOwner) => {
+      if (
+        chatOnly &&
+        (owner?.kind !== 'session' ||
+          owner.inlineSessionId !== undefined ||
+          owner.chatTurn !== true)
+      )
+        refuse();
+    };
     const now = clock();
     const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
     if (
       outputLimit === undefined ||
       request.model !== model ||
       request.outputModalities?.some((modality) => modality !== 'text') === true ||
-      request.messages.some((message) =>
-        message.content.some(
-          (part) =>
-            part.type === 'media' || (part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
-        ),
-      )
+      (media && (!runtime.facts || grant !== undefined))
     )
       return refuse();
     const current = readPrice(now);
+    if (media && current !== undefined) return refuse();
     const blockedNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
         signedCatalogBlocksRoute(
@@ -334,6 +354,7 @@ export function createGovernedRouteAdapter(
           outputLimit,
         },
         open({ owner }) {
+          checkTurn(owner);
           if (
             owner?.requiresVerifiedPricing === true ||
             (owner?.sessionUsdMaximum ?? 0) > 0 ||
@@ -428,6 +449,7 @@ export function createGovernedRouteAdapter(
         outputLimit,
       },
       open: ({ owner, invocation }) => {
+        checkTurn(owner);
         if (
           (owner !== undefined && invocation === undefined) ||
           (owner === undefined ? undefined : spendOwnerSha256(owner)) !== viewScope
@@ -715,7 +737,14 @@ function blocksCatalogDependentRoute(
   return (
     connection.operation === 'generate' &&
     dependent &&
-    !permitsCatalogDeployment(published, connection.definition, route, model, now)
+    !permitsCatalogDeployment(
+      published,
+      connection.definition,
+      route,
+      model,
+      now,
+      authority === undefined,
+    )
   );
 }
 

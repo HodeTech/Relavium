@@ -15,6 +15,7 @@ import { LLM_PROVIDERS, type ReasoningEffort, type MediaBilledModality } from '@
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
 export interface ModelPickerEntry extends ModelCatalogEntry {
+  readonly providerFeatures?: import('./signed-catalog/setup-proposals.js').CatalogFeatures;
   readonly routeId?: string;
   /** Host-only recipient revision. Not a dispatch capability or credential reference. */
   readonly connectionRevision?: string;
@@ -25,6 +26,8 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly nativeApi?: string;
   readonly toolRestriction?: string;
   readonly toolsQualified?: boolean;
+  readonly streamAttempt?: boolean;
+  readonly toolAttempt?: boolean;
   readonly accountListing?: 'listed' | 'not-listed';
   readonly metadataSource?: 'published-catalog';
   readonly promptCacheSupported?: boolean;

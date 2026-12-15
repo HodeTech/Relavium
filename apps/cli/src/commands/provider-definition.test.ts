@@ -505,7 +505,7 @@ describe('qualified model inspection', () => {
     ['amazon-bedrock', 'responses', 'us.openai.gpt-6.3-astra', 130000],
     ['amazon-bedrock', 'responses', 'global.openai.gpt-6.3-astra', 130000],
   ] as const)(
-    'explains %s/%s/%s as a browser-only listing without opening setup',
+    'explains %s/%s/%s as packaged metadata without opening setup',
     async (provider, route, model, maxOutputTokens) => {
       const id = provider + '/' + model;
       const result = await explain(id);
@@ -514,7 +514,7 @@ describe('qualified model inspection', () => {
         provider,
         model,
         route,
-        source: 'browser-only',
+        source: provider === 'openai' ? 'builtin-catalog' : 'published-catalog',
         contextTokens: 1050000,
         maxOutputTokens,
         textStreaming: 'unverified',
@@ -522,20 +522,21 @@ describe('qualified model inspection', () => {
       });
       expect(await explain(model, { provider, route })).toEqual(result);
       const human = await explain(id, {}, false);
-      expect(human.out).toContain('Public listing only');
-      expect(human.out).not.toContain('Native API');
+      expect(human.out).not.toContain('Public listing only');
+      if (provider === 'openai') expect(human.out).toContain('Native API');
+      else expect(human.out).not.toContain('Native API');
       expect((await explain(id, { route: 'other' })).code).toBe(2);
       expect((await explain(provider + '/' + model.toUpperCase())).code).toBe(2);
       expect(existsSync(join(cwd, '.relavium'))).toBe(false);
     },
   );
 
-  it('keeps a private registration separate from matching browser listings', async () => {
+  it('keeps a private registration separate from matching packaged listings', async () => {
     writeFileSync(join(cwd, 'private.yaml'), yaml.replace('example-ai', 'openrouter'));
-    expect((await invoke('import', 'private.yaml')).code).toBe(0);
-    expect((await explain('openrouter/openai/gpt-6.3-astra')).code).toBe(2);
-    expect(JSON.parse((await explain('openrouter/Team/Model-1')).out)).toMatchObject({
-      source: 'operator-draft',
+    expect((await invoke('import', 'private.yaml')).code).toBe(2);
+    expect((await explain('openrouter/Team/Model-1')).code).toBe(2);
+    expect(JSON.parse((await explain('openrouter/openai/gpt-6.3-astra')).out)).toMatchObject({
+      source: 'published-catalog',
     });
   });
 

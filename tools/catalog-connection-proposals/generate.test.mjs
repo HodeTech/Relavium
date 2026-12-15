@@ -20,7 +20,7 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
   const hash = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(
     hash(JSON.stringify(setup, null, 2) + '\n'),
-    '3eb023e7ca060ab8616cefac6e3ae662f2d0a542aa556d3b5df232bed196ecc6',
+    '9aa930116a4da35c1dc07be34cbb59bda633e36f45a3865b7edcf6f1ea29f798',
   );
   assert.throws(() => proposalData(module + 'extra'));
   assert.throws(() => proposalModule(JSON.parse('{"__proto__": {}}')));
@@ -30,8 +30,8 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
   const models = providers.flatMap(({ id: provider, models }) =>
     models.map(({ id, route = 'default' }) => ({ provider, route, id })),
   );
-  assert.equal(providers.length, 19);
-  assert.equal(models.length, 107);
+  assert.equal(providers.length, 20);
+  assert.equal(models.length, 111);
   const evidence = toolQualifications.map(({ provider, route, model }) => {
     const appliesTo = [provider, route, model].join('/');
     return { id: 'tool-round-trip-' + hash(appliesTo), method: 'contract', provider, appliesTo };
@@ -44,7 +44,34 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
       candidate,
       JSON.stringify({ schemaVersion: 1, providers: [...providers].reverse(), evidence }),
     );
-    writeFileSync(pages, JSON.stringify({ schema: 1, mode: 'public', models }));
+    const reviewed = setup.features.map(
+      ({
+        provider,
+        route,
+        id,
+        tools,
+        reasoning,
+        effortValues,
+        effortForwarded,
+        effortAliases,
+        toggle,
+        cache,
+        ...capabilities
+      }) => ({
+        provider,
+        route,
+        id,
+        capabilities,
+        toolCalling: { status: tools },
+        reasoning: { status: reasoning, effortValues, effortForwarded, effortAliases, toggle },
+        cache: { mode: cache },
+      }),
+    );
+    assert.deepEqual(
+      reviewed.map(({ provider, route, id }) => [provider, route, id]).sort(),
+      models.map(({ provider, route, id }) => [provider, route, id]).sort(),
+    );
+    writeFileSync(pages, JSON.stringify({ schema: 1, mode: 'public', models: reviewed }));
     const run = (commit = sourceCommit, ...args) =>
       execFileSync(
         process.execPath,

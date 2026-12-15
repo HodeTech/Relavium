@@ -955,7 +955,12 @@ export function createProviderResolver(
   const reviewed =
     options.reviewedRoutes === undefined
       ? undefined
-      : createReviewedModelResolver({ ...options.reviewedRoutes, env });
+      : createReviewedModelResolver({
+          ...options.reviewedRoutes,
+          env,
+          interactiveChat:
+            options.credentialSurface === 'home' || options.credentialSurface === 'standalone-chat',
+        });
   // Keyless adapters built once and reused; the key is injected per call via `keyFor`. The default provider→adapter
   // mapping lives in the seam package (`@relavium/llm`); a stored CUSTOM `base_url` (ADR-0065 §3) rebinds its
   // provider's adapter to a validated per-provider endpoint here.
