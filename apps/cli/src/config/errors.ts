@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { CliError } from '../process/cli-error.js';
 
 /**
@@ -29,6 +30,8 @@ export class OperatorConfigError extends ConfigError {
       | 'keychain_unavailable_acknowledged'
       | 'auto_risks_accepted',
     placement: boolean,
+    standardChatConfig = false,
+    domainIndex?: number,
   ) {
     const prefix =
       setting === 'chat_http' ? '[chat_http].allowed_domains' : `[preferences].${setting}`;
@@ -44,7 +47,9 @@ export class OperatorConfigError extends ConfigError {
             : setting === 'auto_risks_accepted'
               ? 'Set it to a whole number of at least 1, or remove it from the selected global config.'
               : 'Set it to true or false, or remove it from the selected global config.';
-    super('', `${prefix} is invalid. ${repair}`, { pathFree: true });
+    const file = standardChatConfig ? join('~', '.relavium', 'config.toml') + ' — ' : '';
+    const position = domainIndex === undefined ? '' : '[' + String(domainIndex) + ']';
+    super('', `${file}${prefix}${position} is invalid. ${repair}`, { pathFree: true });
     this.name = 'OperatorConfigError';
   }
 }

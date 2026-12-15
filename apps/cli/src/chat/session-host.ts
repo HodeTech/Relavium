@@ -974,7 +974,10 @@ function buildSessionRuntime(
   const originalHost: ToolHost =
     opts.toolHost ??
     (http && authored
-      ? { ...factoryEnv.host, egress: createNodeEgressCapability({ deps: authored }) }
+      ? {
+          ...factoryEnv.host,
+          egress: createNodeEgressCapability({ deps: authored, reviewedChat: true }),
+        }
       : factoryEnv.host);
   const fs = originalHost.fs;
   const baseHost: ToolHost =

@@ -97,7 +97,9 @@ export function networkScopeLines(target: NetworkAttachmentTarget) {
             ' · The server supplies the query.',
         ]
       : target.entry.registration.transport === 'sse'
-        ? ['SSE POST · Server selects a path on the same origin. It supplies the query.']
+        ? target.network.bindingVersion
+          ? ['SSE POST · Exact stream URL only.']
+          : ['SSE POST · Server selects a path on the same origin. It supplies the query.']
         : []),
     target.network.bindingVersion ? 'Uses the approved server key.' : 'No server key.',
     ...(target.network.local ? ['Local endpoint exception enabled.'] : []),

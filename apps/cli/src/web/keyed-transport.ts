@@ -1,11 +1,13 @@
 import {
   connectValidated,
+  nodeEgressDeps,
   readBounded,
   withEgressTimeout,
   SafeEgressError,
   type EgressWorkOptions,
 } from '@relavium/db';
 import type { AbortSignalLike } from '@relavium/shared';
+import { nativeHttpDiagnosticsEnabled } from '../engine/native-http-diagnostics.js';
 import { withMcpOperatorClaim } from '../config/write.js';
 import { mcpResponseCredentialCheck } from '../mcp/protected-response.js';
 import {
@@ -130,7 +132,8 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
   };
   try {
     const egress = profile.egress;
-    if (!egress) return result('unavailable');
+    if (!egress || (egress === nodeEgressDeps && nativeHttpDiagnosticsEnabled()))
+      return result('unavailable');
     const admitted = prepareKeyedQuery({ query: query.query, maxResults: query.numResults });
     const body = JSON.stringify(query);
     if (!admitted || JSON.stringify(admitted) !== body) return result('invalid');
@@ -247,6 +250,8 @@ export async function sendKeyedSearch(options: SearchAdmission): Promise<SearchR
     timely();
     return reply;
   } catch (error) {
+    // Only the native opener can prove that this single POST did not connect.
+    if (error instanceof SafeEgressError && error.failedBeforeConnect) sent = false;
     if (signal?.aborted) return result('cancelled');
     if (performance.now() >= deadline) return result('timeout');
     if (stopped) return result(stopped);

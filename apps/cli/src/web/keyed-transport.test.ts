@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { formatDateTime } from '../render/notation.js';
-import type { HopResponse } from '@relavium/db';
+import { nodeEgressDeps, SafeEgressError, type HopResponse } from '@relavium/db';
+import * as diagnostics from '../engine/native-http-diagnostics.js';
 import { offlineWebEgress } from './offline-egress.test-support.js';
 import { describe, it, vi, beforeEach, afterEach, expect } from 'vitest';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
@@ -96,6 +97,41 @@ describe.skipIf(process.platform === 'win32')(
         if (path === 'chat') expect(await request()).toEqual({ state: 'timeout', sent: false });
         else expect(await test()(new AbortController().signal)).toBe('Timed out. Search not sent.');
         expect(egress.openConnection).not.toHaveBeenCalled();
+      },
+    );
+    it('blocks native diagnostics before search DNS and credential entry', async () => {
+      const binding = active();
+      const query = prepareKeyedQuery({ query: phrase });
+      if (!query) throw new Error('missing query');
+      vi.spyOn(diagnostics, 'nativeHttpDiagnosticsEnabled').mockReturnValue(true);
+      const dns = vi
+        .spyOn(nodeEgressDeps, 'resolveHost')
+        .mockRejectedValue(new Error('no network'));
+      const entry = vi
+        .spyOn(nodeEgressDeps, 'openConnection')
+        .mockRejectedValue(new Error('no network'));
+      const keychain = vi.fn(profile.keychain);
+      const result = await sendKeyedSearch({
+        home,
+        profile: { ...profile, egress: nodeEgressDeps, keychain },
+        binding,
+        query,
+        current: accept,
+        admit: accept,
+        identify: String,
+      });
+      expect(result.sent).toBe(false);
+      expect(dns).not.toHaveBeenCalled();
+      expect(entry).not.toHaveBeenCalled();
+      expect(keychain).not.toHaveBeenCalled();
+    });
+    it.each([true, false])(
+      'honors native pre-connect evidence on a paid POST (%s)',
+      async (proven) => {
+        const error = new SafeEgressError('network', 'offline');
+        vi.spyOn(error, 'failedBeforeConnect', 'get').mockReturnValue(proven);
+        egress.openConnection.mockRejectedValueOnce(error);
+        expect(await request()).toEqual({ state: 'unavailable', sent: !proven });
       },
     );
     it('includes synchronous response completion in the deadline', async () => {

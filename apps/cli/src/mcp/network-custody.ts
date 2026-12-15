@@ -773,9 +773,10 @@ export function mcpNetworkAuthorization(
                   throw refused();
                 const continuation = destination.payload.continuationPath;
                 if (
-                  target.transport === 'sse' && request.method === 'POST'
-                    ? continuation === undefined ||
-                      approvedMcpSsePath(continuation, target.endpoint) !== url.pathname
+                  target.transport === 'sse' &&
+                  request.method === 'POST' &&
+                  continuation !== undefined
+                    ? approvedMcpSsePath(continuation, target.endpoint) !== url.pathname
                     : url.href !== target.endpoint
                 )
                   throw refused();

@@ -282,6 +282,11 @@ export function keyedSession(
             evidence && 'text' in evidence ? evidence.text : '',
             !!evidence && 'truncated' in evidence && evidence.truncated,
             !failed && reservation?.exhausted(),
+            evidence
+              ? evidence.kind === 'No usable response'
+                ? 'No usable response'
+                : 'Server text'
+              : undefined,
           );
           if (!evidence && failure !== 'Rate limited') throw new Error('Search outcome unknown.');
           return (
@@ -303,6 +308,7 @@ export function keyedSession(
           admit,
           identify: network.sources.identifier,
         });
+        sent = reply.sent;
         const limitReached = !!reply.evidence && reservation?.exhausted();
         summary = searchSummary(reply) + (limitReached ? ' Search limit reached.' : '');
         network.sources.search(

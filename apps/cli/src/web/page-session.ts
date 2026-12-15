@@ -235,6 +235,7 @@ export function pageSession(
             sent = true;
           },
         });
+        sent = result.sent;
         failed = !result.evidence;
         summary = result.summary + (slot?.exhausted() ? ' Page limit reached.' : '');
         if (!result.sent) throw new ToolUnavailableError(id, 'page');

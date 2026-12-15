@@ -111,6 +111,31 @@ describe.skipIf(process.platform === 'win32')(
       if (!value) throw new Error('no target');
       return value;
     };
+    it('discloses exact-only SSE POST when Bearer has no separate path', () => {
+      const base = target();
+      const endpoint = 'https://team.example/events';
+      const selected: typeof base = {
+        ...base,
+        entry: {
+          ...base.entry,
+          registration: { ...registration, transport: 'sse', url: endpoint },
+        },
+        network: { ...base.network, endpoint, bindingVersion: 'a'.repeat(64) },
+      };
+      expect(networkScopeLines(selected).join(' ')).toContain('SSE POST · Exact stream URL only.');
+      const preview = networkDisclosure(
+        lookup,
+        selected,
+        'lookup',
+        {},
+        { ...recipients, labels: ['Approved model'] },
+      );
+      if (preview.kind !== 'operation') throw new Error('missing private review');
+      expect(preview.fields).toContainEqual({
+        name: 'Send',
+        value: 'POST ' + endpoint + ' (exact URL only)',
+      });
+    });
     it.each([true, false])(
       'separates the SSE stream from the POST route in private review (bound %s)',
       (bound) => {
@@ -295,7 +320,7 @@ describe.skipIf(process.platform === 'win32')(
         permittedNetworkTools(selected, version, { version: second, recipients: recipients.proof }),
       ).toEqual([lookup]);
     });
-    it.each(['attachment', 'auto', 'unsafe'] as const)(
+    it.each(['attachment', 'auto', 'attachment-oversize', 'auto-oversize', 'unsafe'] as const)(
       'isolates a corrupt %s marker and allows safe withdrawal',
       async (kind) => {
         const { selected, version, auto, read } = grant();
@@ -306,12 +331,13 @@ describe.skipIf(process.platform === 'win32')(
         const folder = join(home, '.relavium', 'mcp-attachment-anchors-v1');
         const path = join(
           folder,
-          kind === 'auto' ? autoSubject(selected.subject).subject : selected.subject,
+          kind.startsWith('auto') ? autoSubject(selected.subject).subject : selected.subject,
         );
         if (kind === 'unsafe') {
           rmSync(path);
           symlinkSync(join(folder, autoSubject(selected.subject).subject), path);
-        } else writeFileSync(path, 'broken');
+        } else if (kind.endsWith('-oversize')) writeFileSync(path, 'a'.repeat(64) + '\n');
+        else writeFileSync(path, 'broken');
         const view = await readMcpManagementView(
           context,
           {},
@@ -334,7 +360,7 @@ describe.skipIf(process.platform === 'win32')(
         const saved = row?.attachments[0];
         if (!saved?.auto) throw new Error('Missing withdrawal details');
         expect(saved.auto.state).toBe('review_required');
-        if (kind === 'auto') {
+        if (kind.startsWith('auto')) {
           expect(saved.auto.version).not.toBe(auto);
           expect(() => withdrawNetworkAuto(context, 'team', 'project', auto, accept)).toThrow();
           withdrawNetworkAuto(context, 'team', 'project', saved.auto.version, accept);

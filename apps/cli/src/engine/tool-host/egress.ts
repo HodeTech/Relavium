@@ -1,3 +1,4 @@
+import { ToolUnavailableError } from '@relavium/core';
 import type {
   EgressCapability,
   EgressRequest,
@@ -48,6 +49,8 @@ export interface NodeEgressCapabilityConfig {
   readonly resolveCredential?: (ref: string) => Promise<string | undefined>;
   /** Injectable egress deps (Node DNS + pinned HTTPS by default; faked in tests). */
   readonly deps?: EgressDeps;
+  /** Only the chat HTTP arm has a reviewed, single-hop request. */
+  readonly reviewedChat?: true;
 }
 
 export function createNodeEgressCapability(
@@ -134,6 +137,8 @@ export function createNodeEgressCapability(
           );
         } catch (error) {
           if (entryRefused && Object.is(error, entryFailure)) throw error;
+          if (config.reviewedChat && error instanceof SafeEgressError && error.failedBeforeConnect)
+            throw new ToolUnavailableError('http_request', 'egress');
           throw classifyEgressError(error);
         }
       };

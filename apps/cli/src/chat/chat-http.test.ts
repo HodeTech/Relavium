@@ -107,6 +107,17 @@ describe('one chat HTTP authority per invocation', () => {
     },
   );
 
+  it('locates the invalid domain without exposing its value', () => {
+    mkdirSync(join(home, '.relavium'));
+    writeFileSync(
+      join(home, '.relavium', 'config.toml'),
+      '[chat_http]\nallowed_domains=["docs.example","sensitive.invalid/path"]',
+    );
+    const load = () => loadChatConfig({ cwd, home });
+    expect(load).toThrow(join('~', '.relavium', 'config.toml'));
+    expect(load).toThrow('[chat_http].allowed_domains[1]');
+    expect(load).not.toThrow('sensitive');
+  });
   it('identifies the standard file without an HTTP suspension claim on initial failure', () => {
     mkdirSync(join(home, '.relavium'));
     writeFileSync(join(home, '.relavium', 'config.toml'), '[preferences]\nmax_turns = -1');

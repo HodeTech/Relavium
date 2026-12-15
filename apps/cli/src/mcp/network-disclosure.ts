@@ -39,7 +39,9 @@ export function networkDisclosure(
             name: 'Send',
             value: network.continuationPath
               ? 'POST ' + route.origin + network.continuationPath + ' (approved path)'
-              : 'POST to a server-selected path on ' + route.origin,
+              : network.bindingVersion
+                ? 'POST ' + network.endpoint + ' (exact URL only)'
+                : 'POST to a server-selected path on ' + route.origin,
           },
         ]
       : [{ name: 'Send', value: network.endpoint }];

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { HopResponse } from '@relavium/db';
+import { SafeEgressError, type HopResponse } from '@relavium/db';
 import { it, expect, describe, beforeEach, afterEach, vi } from 'vitest';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { offlineWebEgress } from './offline-egress.test-support.js';
@@ -39,6 +39,17 @@ describe.skipIf(process.platform === 'win32')('one approved public GET', () => {
       admit: sent,
       current: () => {},
     });
+  it.each([true, false])(
+    'honors native pre-connect evidence on a page request (%s)',
+    async (proven) => {
+      const error = new SafeEgressError('network', 'offline');
+      vi.spyOn(error, 'failedBeforeConnect', 'get').mockReturnValue(proven);
+      egress.openConnection.mockRejectedValueOnce(error);
+      const result = await read();
+      expect(result.sent).toBe(!proven);
+      expect(result.summary).toContain(proven ? 'Page not requested' : 'Page requested');
+    },
+  );
   beforeEach(async () => {
     await preparePermissionState();
     home = mkdtempSync(join(tmpdir(), 'page-fixture-'));

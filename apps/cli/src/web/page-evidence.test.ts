@@ -373,7 +373,10 @@ describe('static page corpus v1', () => {
     'Payment Required',
     'Error 503',
     'HTTP/1.1 408 Request Timeout',
+    '404 Not Found: The requested resource could not be found.',
+    '403 Forbidden: Access to this resource is denied.',
   ])('treats a successful response headed %s as an attempt', async (title) => {
+    expect(await extract('# ' + title + '\nReturn home.', 'text/markdown')).toBeUndefined();
     expect(
       await extract('<title>' + title + '</title><main>Please retry later.</main>'),
     ).toBeUndefined();
@@ -385,10 +388,12 @@ describe('static page corpus v1', () => {
     'Handling 429',
     '429 ms timeout',
     '450 projects supported',
+    '400-year history of astronomy',
     '410 seconds',
     'Gone fishing',
     'Payment required for premium accounts',
   ])('keeps a guide titled %s', async (title) => {
+    expect(await extract('# ' + title + '\nUsing the guide.', 'text/markdown')).toBeDefined();
     expect(await extract('<title>' + title + '</title><main>Using the guide</main>')).toBeDefined();
   });
   it('distinguishes a measured value from a status code in a title', async () => {

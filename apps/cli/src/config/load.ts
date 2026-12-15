@@ -46,7 +46,11 @@ class ConfigFileCondition extends ConfigError {
  * to the process's real home that a test or an embedding host would silently inherit. An operator-owned file needs no home.
  */
 export type LoadConfigFileOptions =
-  | { readonly selfHealMode?: boolean; readonly projectLayer?: false }
+  | {
+      readonly selfHealMode?: boolean;
+      readonly projectLayer?: false;
+      readonly standardChatConfig?: boolean;
+    }
   | { readonly selfHealMode?: boolean; readonly projectLayer: true; readonly home: string };
 
 /**
@@ -88,7 +92,20 @@ export function parseConfigRevision<T>(
   const result = schema.safeParse(data);
   if (!result.success) {
     const setting = operatorIssue(result.error);
-    if (setting !== undefined) throw new OperatorConfigError(setting, false);
+    if (setting !== undefined) {
+      const index =
+        setting === 'chat_http'
+          ? result.error.issues.find(
+              (issue) => issue.path[0] === 'chat_http' && issue.path[1] === 'allowed_domains',
+            )?.path[2]
+          : undefined;
+      throw new OperatorConfigError(
+        setting,
+        false,
+        opts?.projectLayer !== true && opts?.standardChatConfig === true,
+        typeof index === 'number' ? index : undefined,
+      );
+    }
     throw new ConfigError(filePath, `is invalid — ${formatZodError(result.error)}.`, {
       cause: result.error,
     });
@@ -373,7 +390,9 @@ function readChatGlobal(
     if (revision === undefined) {
       confirmAbsent(file);
     } else {
-      global = parseConfigRevision(file, GlobalConfigSchema, revision);
+      global = parseConfigRevision(file, GlobalConfigSchema, revision, {
+        standardChatConfig: canonical,
+      });
       const current = statSync(file, { bigint: true });
       const before = revision.stat;
       if (

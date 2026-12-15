@@ -187,6 +187,7 @@ export async function readPage(options: PageRead): Promise<PageReply> {
     if (signal?.aborted) return failure('cancelled');
     return performance.now() >= deadline ? failure('timeout') : reply;
   } catch (error) {
+    if (error instanceof SafeEgressError && error.failedBeforeConnect) sent = false;
     return failure(
       signal?.aborted
         ? 'cancelled'

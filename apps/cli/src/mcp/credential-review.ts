@@ -65,7 +65,9 @@ export function prepareMcpCredentialReview(
         : [
             'HTTPS destination: ' + target.endpoint,
             ...(continuationPath === undefined
-              ? []
+              ? target.transport === 'sse'
+                ? ['SSE POST · Exact stream URL only.']
+                : []
               : ['Approved SSE POST path: ' + continuationPath]),
           ]),
       ...(remove

@@ -859,57 +859,65 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
-    it('permits an approved same-origin SSE POST path with the live connection’s query', async () => {
-      await withFixture(async (f) => {
-        prepareMcpRegistration(f.context, {
-          action: 'edit',
-          registration: {
-            name,
-            transport: 'sse',
-            url: endpoint,
-            auth: { mode: 'bearer', secret: 'test' },
-          },
-        }).publish();
-        const target = readMcpNetworkTarget(f.context, name);
-        if (target === undefined) throw new Error('Missing test target.');
-        const expected = inspectMcpNetworkCredential(f.context.home, target).mutationVersion;
-        const { bindingVersion } = provisionMcpNetworkCredential(
-          f.context,
-          target,
-          first,
-          expected,
-          () => undefined,
-          f.keychain,
-          { continuationPath: '/messages' },
-        );
-        const send = createMcpFetch({
-          bearer: mcpNetworkAuthorization(f.context, target, bindingVersion, f.keychain),
-          deps: {
-            resolveHost: () => Promise.resolve(['93.184.216.34']),
-            openConnection: f.openConnection,
-          },
-        });
-        await expect(
-          send('https://tools.example/messages?session=fixture', { method: 'POST' }),
-        ).resolves.toMatchObject({ status: 204 });
-        expect(f.openConnection.mock.calls[0]?.[0].headers).toHaveProperty(
-          'authorization',
-          'Bearer ' + first,
-        );
-        await expect(send('https://tools.example/messages?session=fixture')).rejects.toMatchObject({
-          code: 'insecure_url',
-        });
-        for (const url of [
-          endpoint,
-          'https://tools.example/other?session=fixture',
-          'https://tools.example:8443/messages?session=fixture',
-        ]) {
-          await expect(send(url, { method: 'POST' })).rejects.toMatchObject({
+    it.each([true, false])(
+      'binds authenticated SSE POST to the approved path (separate path: %s)',
+      async (separate) => {
+        await withFixture(async (f) => {
+          prepareMcpRegistration(f.context, {
+            action: 'edit',
+            registration: {
+              name,
+              transport: 'sse',
+              url: endpoint,
+              auth: { mode: 'bearer', secret: 'test' },
+            },
+          }).publish();
+          const target = readMcpNetworkTarget(f.context, name);
+          if (target === undefined) throw new Error('Missing test target.');
+          const expected = inspectMcpNetworkCredential(f.context.home, target).mutationVersion;
+          const { bindingVersion } = provisionMcpNetworkCredential(
+            f.context,
+            target,
+            first,
+            expected,
+            () => undefined,
+            f.keychain,
+            separate ? { continuationPath: '/messages' } : {},
+          );
+          const send = createMcpFetch({
+            bearer: mcpNetworkAuthorization(f.context, target, bindingVersion, f.keychain),
+            deps: {
+              resolveHost: () => Promise.resolve(['93.184.216.34']),
+              openConnection: f.openConnection,
+            },
+          });
+          await expect(
+            send(separate ? 'https://tools.example/messages?session=fixture' : endpoint, {
+              method: 'POST',
+            }),
+          ).resolves.toMatchObject({ status: 204 });
+          expect(f.openConnection.mock.calls[0]?.[0].headers).toHaveProperty(
+            'authorization',
+            'Bearer ' + first,
+          );
+          await expect(
+            send('https://tools.example/messages?session=fixture'),
+          ).rejects.toMatchObject({
             code: 'insecure_url',
           });
-        }
-        expect(f.openConnection).toHaveBeenCalledTimes(1);
-      });
-    });
+          for (const url of [
+            separate ? endpoint : 'https://tools.example/messages?session=fixture',
+            endpoint + '?session=fixture',
+            'https://tools.example/other?session=fixture',
+            'https://tools.example:8443/messages?session=fixture',
+          ]) {
+            await expect(send(url, { method: 'POST' })).rejects.toMatchObject({
+              code: 'insecure_url',
+            });
+          }
+          expect(f.openConnection).toHaveBeenCalledTimes(1);
+        });
+      },
+    );
   },
 );

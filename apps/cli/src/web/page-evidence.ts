@@ -98,14 +98,14 @@ function unavailable(value: string) {
     )
   )
     return true;
-  if (/^[45]\d\d(?:[.! ]*(?:$|\n)|\s*[|:–—-])/u.test(lead)) return true;
+  if (/^[45]\d\d(?:[.! ]*(?:$|\n)|\s*[|:–—]|\s+-)/u.test(lead)) return true;
   const heading = lead.replace(/^[45]\d\d[ \t]+/u, '');
   return (
     /^sayfa bulunamadı(?:$|[.!\s])/iu.test(heading) ||
     /^(?:access denied|(?:sign|log) in to continue|page not found|(?:please )?enable javascript|javascript (?:is )?required)\b/iu.test(
       heading,
     ) ||
-    /^(?:not found|(?:sign|log) in|bad request|forbidden|unauthorized|payment required|request timeout|gone|too many requests|rate limit exceeded|unavailable for legal reasons|bad gateway|gateway timeout|internal server error|service unavailable)(?:[.! ]*(?:$|\n)|\s+[|–—-])/iu.test(
+    /^(?:not found|(?:sign|log) in|bad request|forbidden|unauthorized|payment required|request timeout|gone|too many requests|rate limit exceeded|unavailable for legal reasons|bad gateway|gateway timeout|internal server error|service unavailable)(?:[.! ]*(?:$|\n)|\s*:|\s+[|–—-])/iu.test(
       heading,
     )
   );

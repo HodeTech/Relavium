@@ -1486,6 +1486,7 @@ describe.skipIf(process.platform === 'win32')('operator Web counts', () => {
       );
       expect(f.sends.slice(4)).toEqual([second, first, second, first, second, first]);
       expect(toolRows.join(' ')).not.toMatch(/limit reached|skipped/iu);
+      if (route === 'fresh') expect(toolRows[0]).toContain('Server text');
       const final = f.requests.at(-1)?.tools;
       expect(final?.map((t) => t.name)).toEqual(expect.arrayContaining([search, 'http_request']));
       expect(final?.find((t) => t.name === search)?.description).not.toContain('3 searches');
