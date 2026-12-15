@@ -4,6 +4,8 @@
 - **Date**: 2026-12-15
 - **Related**: [Specialists](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md), [account limits](0208-provider-account-limits-govern-uncapped-byok.md), [deployment identity](0210-bind-each-plan-entry-to-its-selected-deployment.md), [worker receipts](0214-delegated-attempts-use-the-root-chat-ledger.md), [interactive catalog models](0227-use-provider-evidence-for-interactive-catalog-models.md), [product constraints](../product-constraints.md)
 
+> Amended 2026-12-16. [ADR-0230](0230-bind-the-reviewer-to-the-selected-chat-connection.md) extends session-model review to the selected chat connection and isolates typed intent across switches.
+
 ## Context
 
 An interactive chat can use a reviewed model before a paid tool test or
