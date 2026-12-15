@@ -66,7 +66,7 @@ import {
 } from './catalog-route-scope.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
-import { permitsCatalogDeployment } from './catalog-model-qualification.js';
+import { packagedChat, permitsCatalogDeployment } from './catalog-model-qualification.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
   buildProviderRouteAdapter,
@@ -141,9 +141,10 @@ export function readRouteAccountLimits(
 
 // A new adapter can have identical registry revisions but a different
 // credential witness. Keep the live connection identity in this process.
-const chatConnections = new WeakMap<LlmProvider, { id: string; current: () => boolean }>();
+export type ChatConnectionCheck = () => boolean | 'pending';
+const chatConnections = new WeakMap<LlmProvider, { id: string; current: ChatConnectionCheck }>();
 
-export function chatConnectionCurrent(adapter: LlmProvider): (() => boolean) | undefined {
+export function chatConnectionCurrent(adapter: LlmProvider): ChatConnectionCheck | undefined {
   return chatConnections.get(adapter)?.current;
 }
 
@@ -701,8 +702,26 @@ export function createGovernedRouteAdapter(
     current: () => {
       try {
         connection.assertCurrent(new AbortController().signal);
-        connection.assertAccountCurrent?.();
-        return true;
+        const now = clock();
+        if (
+          isProviderModelRetired(declaredModel, now) ||
+          !readRegistry(
+            (db) =>
+              accountCurrent(db) &&
+              !signedCatalogBlocksRoute(
+                connection,
+                model,
+                db,
+                runtime.directory,
+                now,
+                false,
+                catalogProfile,
+                uptimeMs,
+              ),
+          )
+        )
+          return false;
+        return connection.assertAccountCurrent?.() === 'pending' ? 'pending' : true;
       } catch {
         return false;
       }
@@ -837,7 +856,7 @@ function blocksCatalogDependentRoute(
       route,
       model,
       now,
-      published === bundled,
+      packagedChat(published),
     )
   );
 }

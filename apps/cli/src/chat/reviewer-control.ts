@@ -78,10 +78,19 @@ function startNoticeOf(settings: ReviewerSettings, model: ReviewerModelResult): 
 type ReviewerBuilt = ReviewerControlInput['built'];
 
 // Retain the original account check. Never rebind to a new credential on a status read.
-function liveModel(built: ReviewerBuilt, model: ReviewerModelResult): ReviewerModelResult {
+function liveModel(
+  built: ReviewerBuilt,
+  model: ReviewerModelResult,
+  onPending?: () => void,
+): ReviewerModelResult {
   if (!model.ok) return model;
   try {
-    if (built.reviewerConnectionCurrent?.() === true) return model;
+    const status = built.reviewerConnectionCurrent?.();
+    if (status === true) return model;
+    if (status === 'pending') {
+      onPending?.();
+      return model;
+    }
   } catch {
     // A temporarily inaccessible registry or credential leaves the decision to the operator.
   }
@@ -222,11 +231,21 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
     port,
     typedTurn: (sources) => {
       if (settings.mode === 'off') return;
-      const current = currentModel();
+      // The route samples its first credential only after DNS. A previous unsent turn
+      // has no verified recipient, so do not carry its words into this turn.
+      let pending = false;
+      const current = liveModel(built, model, () => {
+        pending = true;
+      });
       // A later switch to another recipient must not forward the words
       // submitted while this connection was ineligible for review.
       state.beginTurn(
-        !current.ok ? [undefined] : sources.map((source) => typedReviewerText(source)),
+        !current.ok
+          ? [undefined]
+          : [
+              ...(pending ? [undefined] : []),
+              ...sources.map((source) => typedReviewerText(source)),
+            ],
       );
       // Said once for the chat, at its first turn: a `/models` reseat builds this control before it adopts the old state, so the notice waits
       // for the first turn, by which time the carried state already says it was heard.

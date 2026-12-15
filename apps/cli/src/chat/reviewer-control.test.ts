@@ -1,6 +1,6 @@
 import type { AgentSession, AuxiliaryRequestResult } from '@relavium/core';
 import { resolveReviewerSettings, type ReviewerSettings } from '@relavium/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
@@ -225,6 +225,30 @@ describe('a message queued behind the turn', () => {
   };
   afterEach(() => {
     whileAsking.run = undefined;
+  });
+
+  it('rejects a late approval even when the final account check blocked the timer', async () => {
+    let now = 0;
+    let checking = false;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const t = control(on, {
+        current: () => {
+          if (checking) now += on.timeoutMs + 1;
+          return true;
+        },
+      });
+      t.control.typedTurn([TYPED]);
+      whileAsking.run = () => {
+        checking = true;
+      };
+      expect(await t.control.port?.consult(question, live, undefined)).toEqual({
+        kind: 'not_approved',
+        record: 'timeout',
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('discards an approval if the bound custom account changed while reviewing', async () => {

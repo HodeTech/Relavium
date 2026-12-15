@@ -136,7 +136,11 @@ import {
   type FsPathPolicy,
 } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
-import { chatConnectionId, chatConnectionCurrent } from '../providers/route-spending.js';
+import {
+  chatConnectionId,
+  chatConnectionCurrent,
+  type ChatConnectionCheck,
+} from '../providers/route-spending.js';
 import { addRecoveredExposure } from '../providers/route-spend-replay.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import type { Surface } from '../render/surface.js';
@@ -446,7 +450,7 @@ export interface BuiltChatSession {
   readonly providerHasKey?: (provider: ProviderId) => boolean;
   readonly providerEndpointKind?: ProviderResolver['endpointKind'];
   /** Process-local reviewer witness. Never serialized with the session. */
-  readonly reviewerConnectionCurrent?: () => boolean;
+  readonly reviewerConnectionCurrent?: ChatConnectionCheck;
   /** A retained resume connection refusal, shown before an interactive submit can ask for a key. */
   readonly connectionNotice?: string;
   readonly longCacheTtlRequested?: boolean;
@@ -2823,10 +2827,18 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh', providers, deployment, accountCurrent),
-      ...(opts.agent === undefined && artifact === undefined
-        ? {}
-        : { modelOrigin: opts.boundModelOrigin ?? 'repository' }),
+      ...sessionBuildMetadata(
+        opts,
+        agent,
+        hasKey,
+        'fresh',
+        providers,
+        deployment,
+        accountCurrent,
+        opts.agent === undefined && artifact === undefined
+          ? undefined
+          : (opts.boundModelOrigin ?? 'repository'),
+      ),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -3993,7 +4005,8 @@ function sessionBuildMetadata(
   build: ModelBuild,
   providers: ProviderResolver,
   deployment: SessionContext['modelDeployment'],
-  accountCurrent: (() => boolean) | undefined,
+  accountCurrent: ChatConnectionCheck | undefined,
+  retainedOrigin?: ModelOrigin,
 ): Pick<
   BuiltChatSession,
   | 'startingMode'
@@ -4011,9 +4024,9 @@ function sessionBuildMetadata(
 > {
   const providerEndpointKind = providers.endpointKind;
   const origin = isBuiltInChatAgent(agent)
-    ? modelOriginOf(agent, opts.chat, build, deployment)
+    ? (retainedOrigin ?? modelOriginOf(agent, opts.chat, build, deployment))
     : 'repository';
-  let reviewerConnectionCurrent: (() => boolean) | undefined;
+  let reviewerConnectionCurrent: ChatConnectionCheck | undefined;
   if (
     opts.chat.reviewer !== undefined &&
     opts.chat.reviewer.mode !== 'off' &&

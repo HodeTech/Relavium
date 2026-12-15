@@ -15,7 +15,10 @@ import {
   type TxDb,
 } from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
-import { CostTracker, FallbackChain } from '@relavium/llm';
+import { CostTracker, FallbackChain, prepareOutputCapPlan } from '@relavium/llm';
+import { prepareScopedSpend } from '@relavium/llm/scoped-spending';
+import { withPackagedChat } from '../../home/packaged-chat.test-support.js';
+import { bundledFeatures } from './setup-proposals.js';
 import { canonicalJson, isBuiltInLlmProviderId } from '@relavium/shared';
 import { CatalogBundleV1Schema, type CatalogBundleV1 } from '@relavium/shared/signed-catalog';
 import {
@@ -53,7 +56,10 @@ import { catalogRouteScope } from '../../providers/catalog-route-scope.js';
 import { readLocalConnectionInventory } from '../../providers/connection-inventory.js';
 import { prepareProviderRouteReview } from '../../providers/route-preview.js';
 import { approvedPriceScope } from '../../providers/route-pricing.js';
-import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
+import {
+  chatConnectionCurrent,
+  createGovernedRouteAdapter,
+} from '../../providers/route-spending.js';
 import { MAX_EXPANDED_BYTES, sha256 } from './catalog-bundle.js';
 import { updateSignedCatalog } from './catalog-download.js';
 import {
@@ -190,6 +196,83 @@ function readPublisherFixtureRoots(assets: URL): readonly string[] {
 }
 
 describe('verified catalog install', () => {
+  it.skipIf(process.platform === 'win32')(
+    'admits exactly the four signed OpenRouter models through spend preparation',
+    async () => {
+      const provider = 'openrouter';
+      await withPackagedChat(provider, async ({ home, directory, opened }) => {
+        const stable = catalogProfile.catalogChannelProfile('stable');
+        if (!stable) throw new Error('Missing stable roots');
+        const policy = { ...stable, clientVersion: '0.1.1' };
+        const now = () => Date.parse('2026-12-16T00:00:00Z');
+        const local = {
+          directory: join(directory, 'catalog-objects'),
+          store: createSignedCatalogStore(opened.db),
+          policy,
+          now,
+          uptimeMs: catalogUptimeMs,
+          signal: new AbortController().signal,
+        };
+        await installOfflineCatalog(
+          local,
+          readFileSync(new URL('./fixtures/stable-1-3.exchange', import.meta.url)),
+        );
+        const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+        try {
+          const signed = readPublishedModelRoster(opened.db, directory, now()).definitions.find(
+            (entry) => entry.id === provider,
+          );
+          expect(signed?.models).toHaveLength(4);
+          const connection = admitProviderRoute(
+            {
+              home,
+              directory,
+              cwd: home,
+              provider,
+              route: 'default',
+              operation: 'generate',
+              env: {},
+            },
+            { catalogProfile: policy, now },
+          );
+          const models = connection.definition.models ?? [];
+          expect(models).toHaveLength(6);
+          for (const { id: model } of models) {
+            const facts = bundledFeatures(provider, 'default', model);
+            if (!facts) throw new Error('Missing model features');
+            const adapter = createGovernedRouteAdapter(connection, model, {
+              directory,
+              ownerScopeSha256: 'a'.repeat(64),
+              clock: now,
+              uptimeMs: catalogUptimeMs,
+              catalogProfile: policy,
+              facts,
+              chatOnly: 'all',
+            });
+            if (!adapter) throw new Error('Missing governed adapter');
+            const plan = prepareOutputCapPlan({
+              model,
+              provider,
+              endpoint: 'custom',
+              maxTokens: undefined,
+              providerOptions: undefined,
+            });
+            const owner = { kind: 'session' as const, id: 'fixture', chatTurn: true as const };
+            const open = () =>
+              prepareScopedSpend(adapter, { model, messages: [] }, plan, owner)?.quote.open({
+                owner,
+              });
+            if (signed?.models?.some((row) => row.id === model)) {
+              expect(open()?.finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
+            } else expect(open).toThrow();
+          }
+        } finally {
+          profile.mockRestore();
+        }
+      });
+    },
+  );
+
   it('accepts the first stable release and preserves the exact reviewed chat and tool profiles', async () => {
     await withCatalog(async (ctx, _publisher, client) => {
       const stable = catalogProfile.catalogChannelProfile('stable');
@@ -1024,7 +1107,10 @@ describe('verified catalog install', () => {
         runtime,
       );
       if (!changedDuringAdmission) throw new Error('Missing guarded adapter');
+      const current = chatConnectionCurrent(changedDuringAdmission);
+      expect(current?.()).toBe(true);
       await expect(modelChain(changedDuringAdmission).generate(request)).rejects.toThrow();
+      expect(current?.()).toBe(false);
       expect(fenced).toBe(true);
       expect(calls).toBe(2);
       await expect(chain.generate(request)).rejects.toThrow();

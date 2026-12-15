@@ -233,6 +233,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     const model = host.model();
     if (!model.ok || !state.beginCall()) return undefined;
     const controller = new AbortController();
+    const deadline = performance.now() + settings.timeoutMs;
     let timedOut = false;
     const onExternalAbort = (): void => controller.abort();
     external?.addEventListener('abort', onExternalAbort);
@@ -276,6 +277,8 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
               token,
               blocks,
             );
+            // A synchronous keychain or registry check can delay the timeout callback.
+            if (performance.now() >= deadline) return { kind: 'timeout' };
             return read.kind === 'invalid'
               ? { kind: 'error' }
               : { kind: 'verdict', verdict: read.kind };

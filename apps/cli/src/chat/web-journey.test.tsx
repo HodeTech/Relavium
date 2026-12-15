@@ -235,6 +235,7 @@ async function setup(
     endpointKind: () => 'official' as const,
     endpointBaseIdentity: () => 'https://api.anthropic.com',
     endpointCurrent: current,
+    captureConnection: () => current,
   };
   await preparePermissionState();
   const context = { home, cwd };

@@ -116,7 +116,7 @@ export interface AdmittedProviderRoute {
   readonly intranetAddresses?: readonly string[];
   readonly assertCurrent: (signal: AbortSignal) => void;
   /** Verify the account sampled for generation without exposing its credential. */
-  readonly assertAccountCurrent?: () => void;
+  readonly assertAccountCurrent?: () => 'pending' | 'observed';
   readonly assertSnapshot: (transaction: TxDb, signal: AbortSignal) => void;
   readonly startConnection: <T>(
     signal: AbortSignal,
@@ -328,6 +328,8 @@ export function admitProviderRoute(
   };
   const assertCurrent = (signal: AbortSignal) => {
     signal.throwIfAborted();
+    // Evict this cached adapter on the next selection. A pinned chat keeps its stopped adapter.
+    if (invalidated) fail('route_changed');
     assertMatch(readSnapshot(signal), signal);
     // An environment account can change without advancing any database revision.
     if (input.operation === 'discover' && source === 'environment' && proof !== undefined)
@@ -443,7 +445,9 @@ export function admitProviderRoute(
       : {
           readCredential,
           assertAccountCurrent: () => {
-            if (proof !== undefined) checkedCredential();
+            if (proof === undefined) return 'pending';
+            checkedCredential();
+            return 'observed';
           },
         }),
   };

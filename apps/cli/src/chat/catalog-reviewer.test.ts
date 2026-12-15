@@ -179,7 +179,10 @@ it.skipIf(process.platform === 'win32').each([
             },
             undefined,
           );
+        // No credential has been sampled yet, as after a turn aborted before DNS.
+        control.typedTurn([{ text: 'prior unsent words' }]);
         control.typedTurn([{ text: 'rebase onto main and force-push my branch' }]);
+        expect(control.state.window()).toEqual(['rebase onto main and force-push my branch']);
         const result = await ask();
         expect(requests).toHaveLength(1);
         expect(requests[0]).toMatchObject({ model, stream: false });
@@ -241,6 +244,33 @@ it.skipIf(process.platform === 'win32').each([
         expect(control.state.window()).toEqual([]);
         expect(await ask()).toMatchObject({ kind: 'skip', reason: 'not_ready' });
         expect(requests).toHaveLength(sent);
+        if (provider === 'subq') {
+          const rebound = await buildChatSession({
+            ...common,
+            agent: parent.agent,
+            boundModelOrigin: 'operator',
+            chat: { ...common.chat, defaultModelSource: 'project' },
+            modelDeployment: deployment,
+            operatorHomeDir: home,
+            agentRef: undefined,
+            instructions: noInstructions,
+            requestContext: 'none',
+            outputStoreFactory: () => Promise.resolve(undefined),
+          });
+          try {
+            expect(rebound.modelOrigin).toBe('operator');
+            expect(rebound.reviewerConnectionCurrent?.()).toBe('pending');
+            expect(rebound.delegatedUsage?.rootChatDeployment?.connectionId).not.toEqual(
+              parent.delegatedUsage?.rootChatDeployment?.connectionId,
+            );
+            expect(control.facts()?.availability.ok).toBe(false);
+          } finally {
+            rebound.session.cancel();
+            await rebound.whenHostSafeToClose();
+            await rebound.closeOutputStore?.();
+            await rebound.closeMcp?.();
+          }
+        }
       } finally {
         parent.session.cancel();
         await parent.whenHostSafeToClose();
