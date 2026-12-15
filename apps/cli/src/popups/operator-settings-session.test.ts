@@ -220,7 +220,12 @@ describe('operator Settings', () => {
     expect(operations).toEqual(['status']);
     for (let index = 0; index < 3; index += 1) settings.key('', DOWN);
     settings.key('', ENTER);
-    expect(settings.lines().join(' ')).toContain('configured public publisher');
+    const disclosure = settings.lines().join(' ');
+    expect(disclosure).toContain('configured public publisher');
+    expect(disclosure).toContain('https://catalog.relavium.ai');
+    expect(disclosure).toContain('IP address');
+    expect(disclosure).toContain('relavium-catalog/1');
+    expect(disclosure).toContain('Automatic updates are off');
     expect(operations).toEqual(['status']);
     settings.key('', ENTER);
     expect(operations).toEqual(['status']);

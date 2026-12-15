@@ -112,6 +112,36 @@ export function matchBundledSetup(definition: ProviderDefinitionV1): ProviderDef
   return local !== undefined && isDeepStrictEqual(local, definition) ? local : definition;
 }
 
+const filteredBundled = new WeakSet<ProviderDefinitionV1>();
+
+export function isBundledSetup(definition: ProviderDefinitionV1): boolean {
+  return definition === bundledProviderSetup(definition.id) || filteredBundled.has(definition);
+}
+
+/** Only this subtractive projection can preserve a previously verified match.
+ * Never compare a reduced, untrusted definition against the bundled subset. */
+export function filterSetup(
+  definition: ProviderDefinitionV1,
+  blocked: ReadonlySet<string>,
+): ProviderDefinitionV1 {
+  if (blocked.size === 0) return definition;
+  const routeAllowed = (route: string) => !blocked.has('route:' + definition.id + '/' + route);
+  const routes = definition.routes?.filter(({ id }) => routeAllowed(id));
+  const models = definition.models?.filter(
+    ({ id, route = 'default' }) =>
+      routeAllowed(route) && !blocked.has('model:' + catalogDeploymentId(definition.id, route, id)),
+  );
+  if (models?.length === definition.models?.length && routes?.length === definition.routes?.length)
+    return definition;
+  const filtered = {
+    ...definition,
+    ...(routes === undefined ? {} : { routes }),
+    ...(models === undefined ? {} : { models }),
+  };
+  if (isBundledSetup(definition)) filteredBundled.add(filtered);
+  return filtered;
+}
+
 function setupProposals() {
   if (prepared !== undefined) return prepared;
   const setup = manifest.parse(generated);

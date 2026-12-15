@@ -1,6 +1,6 @@
 import {
   bundledFeatures,
-  bundledProviderSetup,
+  isBundledSetup,
   describeFeatures,
   describePrices,
   type CatalogFeatures,
@@ -243,8 +243,12 @@ export async function modelExplainCommand(
     );
 
   // Even built-in routes can have a signed withdrawal.
-  const roster = readInstalledModelRoster(directory, Date.now());
-  if (roster.unavailable)
+  const local =
+    inspected.kind === 'found' &&
+    inspected.draft.origin === 'operator' &&
+    !inspected.draft.catalogManaged;
+  const roster = local ? undefined : readInstalledModelRoster(directory, Date.now());
+  if (roster?.unavailable)
     return refuse(
       ctx,
       'registry_unavailable',
@@ -252,7 +256,7 @@ export async function modelExplainCommand(
       {},
       EXIT_CODES.workflowFailed,
     );
-  const publication = roster.definitions.find(({ id }) => id === reference.provider);
+  const publication = roster?.definitions.find(({ id }) => id === reference.provider);
   const variants =
     publication === undefined
       ? undefined
@@ -267,15 +271,15 @@ export async function modelExplainCommand(
     const extra = supplementalEntry(reference);
     if (
       extra !== undefined &&
-      (roster.packaged === true ||
-        roster.permitsSupplement?.(reference.provider, extra.route, reference.model) === true)
+      (roster?.packaged === true ||
+        roster?.permitsSupplement?.(reference.provider, extra.route, reference.model) === true)
     ) {
       if (route !== undefined && route !== extra.route) return wrongRoute(ctx, [extra.route]);
       return show(ctx, extra);
     }
   }
   if (
-    roster.catalogProviderIds.has(reference.provider) &&
+    roster?.catalogProviderIds.has(reference.provider) &&
     (inspected.kind === 'draft_not_found' ||
       (inspected.kind === 'found' && inspected.draft.origin !== 'operator'))
   ) {
@@ -296,7 +300,7 @@ export async function modelExplainCommand(
     const found = variants.get(route ?? routes[0] ?? 'default');
     if (found === undefined) return wrongRoute(ctx, routes);
     const facts =
-      publication === bundledProviderSetup(reference.provider)
+      publication !== undefined && isBundledSetup(publication)
         ? bundledFeatures(reference.provider, found.route ?? 'default', found.id)
         : undefined;
     return show(ctx, {

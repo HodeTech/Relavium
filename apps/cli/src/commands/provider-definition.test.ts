@@ -624,7 +624,9 @@ routes:
       status: 'failed',
       reason: 'registry_unavailable',
     });
-    expect((await explain('openai/gpt-5.5')).code).toBe(0);
+    const native = await explain('openai/gpt-5.5');
+    expect(native.code).toBe(1);
+    expect(JSON.parse(native.out)).toMatchObject({ reason: 'registry_unavailable' });
   });
 
   it('escapes Unicode line separators without changing the decoded model ID', async () => {

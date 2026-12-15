@@ -43,6 +43,7 @@ import {
 import { catalogChannelProfile } from './signed-catalog/catalog-profile.js';
 import {
   bundledProviderDefinitions,
+  filterSetup,
   bundledToolQualification,
 } from './signed-catalog/setup-proposals.js';
 import { CatalogWireError } from './signed-catalog/wire-json.js';
@@ -57,6 +58,7 @@ type PublishedTariff = {
 export interface PublishedModelRoster {
   readonly packaged?: true;
   readonly unavailable?: true;
+  readonly permitsNative?: (provider: string, model: string) => boolean;
   readonly permitsSupplement?: (provider: string, route: string, model: string) => boolean;
   readonly hasToolQualification?: (deployment: string) => boolean;
   readonly tariff?: (
@@ -79,6 +81,9 @@ function publishedRoster(
   const revoked = new Set(revocations.map(({ kind, id }) => kind + ':' + id));
   return {
     ...(hasToolQualification === undefined ? {} : { hasToolQualification }),
+    permitsNative: (provider, model) =>
+      !revoked.has('route:' + provider + '/default') &&
+      !revoked.has('model:' + catalogDeploymentId(provider, 'default', model)),
     recipients: [...packaged, ...source, ...activeProviders],
     // Keep identities that are withdrawn or missing from a current generation catalog-owned.
     catalogProviderIds: new Set([
@@ -92,15 +97,7 @@ function publishedRoster(
         (definition) =>
           !revoked.has('provider:' + definition.id) && !containsProviderCredentialText(definition),
       )
-      .map((definition) => {
-        if (revoked.size === 0 || definition.models === undefined) return definition;
-        const models = definition.models.filter(
-          ({ route = 'default', id }) =>
-            !revoked.has('route:' + definition.id + '/' + route) &&
-            !revoked.has('model:' + catalogDeploymentId(definition.id, route, id)),
-        );
-        return models.length === definition.models.length ? definition : { ...definition, models };
-      }),
+      .map((definition) => filterSetup(definition, revoked)),
   };
 }
 
@@ -359,6 +356,8 @@ export function projectPublishedBuiltInModels(
     );
     for (const model of models) {
       const id = model.id;
+      // A named listing can still run through the native default adapter.
+      if (input.roster.permitsNative?.(provider, id) === false) continue;
       const identity = modelIdentity(provider, id);
       if (model.route !== undefined && model.route !== 'default' && nativeDefaults.has(id))
         continue;

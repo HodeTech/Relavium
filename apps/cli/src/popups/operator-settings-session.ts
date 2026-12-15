@@ -1380,7 +1380,13 @@ export function openOperatorSettings(
           selected?.id === 'signed-catalog' &&
           port.catalog !== undefined
         )
-          openCatalogSettings(context, origin, port.catalog, request.port.workOwner);
+          openCatalogSettings(
+            context,
+            origin,
+            port.catalog,
+            request.port.workOwner,
+            port.catalogBase,
+          );
         else if (step === maintenance && selected?.id === 'restore') openRestore(context);
         else if (
           step === maintenance &&

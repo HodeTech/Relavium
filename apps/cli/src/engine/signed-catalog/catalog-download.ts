@@ -162,6 +162,7 @@ export async function updateSignedCatalog(
   const previousCheck = previous.head?.lastFullCheckAt;
   const storedEtag = previous.head?.etag;
   const etag =
+    !ctx.policy.setupOnly &&
     previousCheck != null &&
     previousCheck <= startedAt &&
     startedAt - previousCheck < VALIDATOR_MAX_AGE_MS &&
@@ -185,7 +186,7 @@ export async function updateSignedCatalog(
           : {
               envelope: readCatalogEnvelope(result.bytes, signal),
               validator: {
-                etag: result.etag === null ? null : etagScope + result.etag,
+                etag: ctx.policy.setupOnly || result.etag === null ? null : etagScope + result.etag,
                 checkedAt: startedAt,
               },
             };

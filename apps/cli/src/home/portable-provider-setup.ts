@@ -54,7 +54,7 @@ import {
   publishedRouteModelIds,
   readPublishedModelRoster,
 } from '../engine/published-model-roster.js';
-import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
+import { bundledProviderSetup, isBundledSetup } from '../engine/signed-catalog/setup-proposals.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import {
@@ -302,7 +302,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       );
       const attempt =
         !chat &&
-        definition === bundledOffer(definition.id) &&
+        publishedSetupIds.has(definition.id) &&
+        isBundledSetup(definition) &&
         definition.models?.some((model) => hasPortableChatProfile(definition, model, now, true));
       setup.set(definition.id, chat ? 'chat' : attempt ? 'attempt' : 'account');
     };

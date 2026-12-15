@@ -18,7 +18,7 @@ import {
   readInstalledCatalog,
 } from './catalog-install.js';
 import { catalogChannelProfile, type CatalogChannelProfile } from './catalog-profile.js';
-import { bundledProviderDefinitions, matchBundledSetup } from './setup-proposals.js';
+import { bundledProviderDefinitions, filterSetup, matchBundledSetup } from './setup-proposals.js';
 import { CatalogWireError } from './wire-json.js';
 
 export interface CatalogConnectionOffers {
@@ -99,26 +99,19 @@ export async function readCatalogConnectionOffers(
         blockedProviderIds.add(id);
         continue;
       }
-      const routeAllowed = (route: string) => !blocked.has(`route:${id}/${route}`);
-      const models = provider.models?.filter(
-        ({ id: model, route = 'default' }) =>
-          routeAllowed(route) && !blocked.has(`model:${id}/${route}/${model}`),
+      const proposal = filterSetup(
+        profile.setupOnly ? matchBundledSetup(provider) : provider,
+        blocked,
       );
-      const routes = provider.routes?.filter(({ id: route }) => routeAllowed(route));
-      entries.push({ id, name: provider.name, modelCount: models?.length ?? 0 });
+      entries.push({ id, name: provider.name, modelCount: proposal.models?.length ?? 0 });
       // The implicit default route has a required base. A revoked one may still be described in the
       // directory, but cannot be transformed into an executable local proposal.
-      if (!routeAllowed('default')) {
+      if (blocked.has('route:' + id + '/default')) {
         blockedProviderIds.add(id);
         continue;
       }
       if (!CustomProviderIdentitySchema.safeParse(id).success) continue;
-      const proposal = {
-        ...provider,
-        ...(routes === undefined ? {} : { routes }),
-        ...(models === undefined ? {} : { models }),
-      };
-      definitions.push(profile.setupOnly ? matchBundledSetup(proposal) : proposal);
+      definitions.push(proposal);
     }
     return {
       state: 'available',

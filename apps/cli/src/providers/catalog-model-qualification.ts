@@ -4,7 +4,7 @@ import {
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
 
-import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
+import { isBundledSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import { previewProviderRoute } from './route-preview.js';
 
@@ -39,7 +39,7 @@ export function catalogProfilesMatch(
 
 // The installer only reuses this identity for an exact verified setup match.
 export function packagedChat(published: ProviderDefinitionV1 | undefined): boolean {
-  return published !== undefined && published === bundledProviderSetup(published.id);
+  return published !== undefined && isBundledSetup(published);
 }
 
 export function tryStreaming(model: Model): Model {

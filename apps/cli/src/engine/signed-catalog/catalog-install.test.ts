@@ -35,7 +35,11 @@ import type { NativePromptFlow } from '../../render/tui/native-prompt-channel.js
 import * as osKeychain from '../../secrets/os-keychain.js';
 import { captureIo } from '../../test-support.js';
 import { executeLazyCommand } from '../../commands/lazy-dispatch.js';
-import { readPublishedModelRoster } from '../published-model-roster.js';
+import {
+  readPublishedModelRoster,
+  permitsPublishedRouteModel,
+  projectPublishedBuiltInModels,
+} from '../published-model-roster.js';
 import { catalogModelTools } from '../../providers/catalog-model-tools.js';
 import { nativeCatalogProvider } from '../native-catalog.js';
 import { createProviderResolver } from '../providers.js';
@@ -277,12 +281,16 @@ describe('verified catalog install', () => {
         id: 'anthropic/default/claude-haiku-4-5',
         reason: 'security',
       };
-      const transfer = publisher.generation(1, [withdrawal]);
+      const transfer = publisher.generation(1, [
+        withdrawal,
+        { kind: 'model', id: 'alibaba/default/qwen3.8-flash', reason: 'security' },
+        { kind: 'model', id: 'openai/default/gpt-5.5', reason: 'security' },
+      ]);
       const exchange = openCatalogExchange(transfer.offline);
       await expect(
         installCatalogParts(local, {
           keySets: exchange.keySets,
-          manifest: async () => ({ envelope: exchange.manifest }),
+          manifest: () => Promise.resolve({ envelope: exchange.manifest }),
           download: () => Promise.reject(new Error('Lost connection')),
         }),
       ).rejects.toThrow('Lost connection');
@@ -296,12 +304,71 @@ describe('verified catalog install', () => {
           ctx.signal,
           policy,
         );
+        const alibaba = bundledProviderSetup('alibaba');
+        if (!alibaba) throw new Error('Missing reviewed provider');
+        expect(
+          permitsPublishedRouteModel(roster, alibaba, 'default', 'qwen3.8-flash', now, true),
+        ).toBe(false);
+        expect(
+          permitsPublishedRouteModel(roster, alibaba, 'default', 'qwen3.8-max', now, true),
+        ).toBe(true);
+        const picker = projectPublishedBuiltInModels({
+          roster,
+          observations: [],
+          providerSlug: (id) => id,
+          now,
+        });
+        expect(picker.some((row) => row.modelId === 'gpt-5.5')).toBe(false);
+        expect(picker.some((row) => row.provider === 'openai')).toBe(true);
         for (const id of ['evren', 'subq']) {
           expect(roster.definitions.find((p) => p.id === id)).toBe(bundledProviderSetup(id));
           expect(offers.definitions.find((p) => p.id === id)).toBe(bundledProviderSetup(id));
         }
       } finally {
         profile.mockRestore();
+      }
+    });
+  });
+
+  it('never stores or sends a mirror tracking tag for manual setup updates', async () => {
+    await withCatalog(async (ctx) => {
+      const stable = catalogProfile.catalogChannelProfile('stable');
+      if (!stable) throw new Error('Missing stable roots');
+      const exchange = openCatalogExchange(
+        readFileSync(new URL('./fixtures/stable-1-3.exchange', import.meta.url)),
+      );
+      if (!Array.isArray(exchange.keySets)) throw new Error('Missing chain');
+      const keys = Buffer.from(JSON.stringify(exchange.keySets[0]));
+      const manifest = Buffer.from(JSON.stringify(exchange.manifest));
+      const object = Buffer.from(String(exchange.bundle), 'base64');
+      const transport: EgressDeps = {
+        resolveHost: () => Promise.resolve(['93.184.215.14']),
+        openConnection(request) {
+          expect(request.headers?.['if-none-match']).toBeUndefined();
+          const data = request.url.endsWith('latest.json')
+            ? keys
+            : request.url.endsWith('manifest.json')
+              ? manifest
+              : object;
+          return Promise.resolve({
+            status: 200,
+            headers: { etag: '"unique-id"' },
+            location: undefined,
+            dispose: () => undefined,
+            body: (async function* () {
+              yield await Promise.resolve(data);
+            })(),
+          });
+        },
+      };
+      const local = {
+        ...ctx,
+        policy: { ...stable, clientVersion: '0.1.1' },
+        now: () => Date.parse('2026-12-16T00:00:00Z'),
+      };
+      for (let i = 0; i < 2; i++) {
+        await updateSignedCatalog(local, { base: 'https://mirror.example.test', transport });
+        expect(ctx.store.head('stable')?.etag).toBeNull();
       }
     });
   });
