@@ -236,27 +236,52 @@ const chrome = spawn(
 // Register before spawn settles. The browser can exit before the CDP response
 // reaches us, and its helpers can still be writing the profile at 'exit'.
 const closed = new Promise((resolve) => chrome.once('close', resolve));
-const killAfterGrace = () => setTimeout(() => chrome.kill('SIGKILL'), 5000);
+let timedOut = false;
+const killAfterGrace = () =>
+  setTimeout(() => {
+    timedOut = true;
+    chrome.kill('SIGKILL');
+    // A helper can keep either inherited pipe open after the browser exits.
+    chrome.stdio[3]?.destroy();
+    chrome.stdio[4]?.destroy();
+  }, 5000);
 let forceClose;
+const failures = [];
 try {
   await once(chrome, 'spawn');
+  // Losing CDP during the checks is fatal. Keep listening during shutdown
+  // too, when the last write can race a clean browser exit (EPIPE).
+  const disconnected = new Promise((_, reject) => {
+    chrome.stdio[3].on('error', reject);
+    chrome.stdio[4].on('error', reject);
+    closed.then(() => reject(Error('Chrome closed before the website checks finished')));
+  });
   const browser = connect(chrome);
-  await run(browser, profile, 'http://127.0.0.1:' + server.address().port);
+  await Promise.race([
+    run(browser, profile, 'http://127.0.0.1:' + server.address().port),
+    disconnected,
+  ]);
   forceClose = killAfterGrace();
   await Promise.race([browser.send('Browser.close'), closed]);
-  assert.equal(await closed, 0, 'Chrome did not exit cleanly');
+  const code = await closed;
+  assert.ok(!timedOut, 'Chrome shutdown timed out');
+  assert.equal(code, 0, 'Chrome did not exit cleanly');
 } catch (error) {
+  failures.push(error);
   forceClose ??= killAfterGrace();
   chrome.kill();
-  throw error;
 } finally {
   server.close();
   await closed;
   clearTimeout(forceClose);
   // Retry transient nonempty directories from late helper writes. Persistent
   // cleanup failures must still fail the check.
-  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }).catch(
+    (error) => failures.push(error),
+  );
 }
+if (failures.length === 1) throw failures[0];
+if (failures.length > 1) throw new AggregateError(failures, 'Website checks and cleanup failed');
 console.log(
   'Website smoke passed. 6 languages, 18 templates, approval, rejection, 404 recovery and download.',
 );
