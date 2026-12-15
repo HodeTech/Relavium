@@ -166,6 +166,8 @@ export const ERROR_CODES = [
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
+export const PROVIDER_KEY_REJECTED = 'The provider rejected the saved API key.';
+
 const REQUEST_NOTICES = /* @__PURE__ */ Object.freeze({
   400: 'The provider rejected the request (HTTP 400).',
   409: 'The provider reported a request conflict (HTTP 409).',
@@ -177,6 +179,7 @@ const REQUEST_NOTICES = /* @__PURE__ */ Object.freeze({
 function refusalNotices() {
   const CHARGE_REVIEW = ' The charge remains unconfirmed. Check the account before retrying.';
   return Object.freeze({
+    invalid_key: PROVIDER_KEY_REJECTED + CHARGE_REVIEW,
     400: REQUEST_NOTICES[400] + CHARGE_REVIEW,
     409: REQUEST_NOTICES[409] + CHARGE_REVIEW,
     413: REQUEST_NOTICES[413] + CHARGE_REVIEW,
@@ -219,6 +222,7 @@ export function responseProtocolNotice(message: string | undefined): string | un
     case 'The provider sent an event after completing the response.':
     case 'The provider text disagrees with its completed response.':
     case 'The provider returned malformed response data.':
+    case 'The provider omitted the requested tool call.':
     case 'The provider omitted the finish reason.':
     case 'The provider returned an unverified Chat Completions response.':
     case 'The response did not match the expected protocol.':

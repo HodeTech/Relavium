@@ -185,6 +185,46 @@ export function failedRouteCall(
   });
 }
 
+// xAI uses HTTP 400 for rejected keys as well as malformed requests. Inspect
+// only its small JSON envelope. Neither provider text nor a parse error escapes.
+async function xaiRejectedKey(response: Response): Promise<boolean> {
+  const reader = response.body?.getReader();
+  if (reader === undefined) return false;
+  const bytes = new Uint8Array(4096);
+  let length = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      const chunk: unknown = next.value;
+      if (
+        !(chunk instanceof Uint8Array) ||
+        !chunk.byteLength ||
+        chunk.byteLength > bytes.length - length
+      )
+        return false;
+      bytes.set(chunk, length);
+      length += chunk.byteLength;
+    }
+    const data: unknown = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)),
+    );
+    return (
+      typeof data === 'object' &&
+      data !== null &&
+      'code' in data &&
+      data.code === 'invalid-argument' &&
+      'error' in data &&
+      typeof data.error === 'string' &&
+      /^Incorrect API key provided(?:[.: ]|$)/u.test(data.error)
+    );
+  } catch {
+    return false;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function postProfiledRoute(
   binding: ProfiledRouteBinding,
   path: '/chat/completions' | '/responses',
@@ -218,8 +258,13 @@ export async function postProfiledRoute(
     }
   }
   if (!response.ok) {
-    await response.body?.cancel();
     const { status } = response;
+    const rejectedKey =
+      status === 400 &&
+      binding.id === 'xai' &&
+      /^https:\/\/api\.x\.ai(?::443)?\/v1\/?$/u.test(binding.baseUrl) &&
+      (await work.retainWork(() => xaiRejectedKey(response)));
+    await response.body?.cancel();
     output.assertClean(status);
     const profile = binding.profile.compat.error_profile;
     const retryAfterMs = status === 429 ? readRetryAfter(response.headers) : undefined;
@@ -232,7 +277,7 @@ export async function postProfiledRoute(
           ? 'The approved provider reported an insufficient account balance.'
           : 'The approved provider declined the request because of its account quota.';
     const code =
-      status === 401
+      status === 401 || rejectedKey
         ? 'invalid_key'
         : status === 402
           ? 'quota_exhausted'
@@ -248,7 +293,7 @@ export async function postProfiledRoute(
     throw new LlmProviderError(
       makeLlmError({
         provider: binding.id,
-        kind: outcomeUnknown ? 'unknown' : kindFromHttpStatus(status),
+        kind: rejectedKey ? 'auth' : outcomeUnknown ? 'unknown' : kindFromHttpStatus(status),
         ...(code === undefined ? {} : { code }),
         message:
           status === 429

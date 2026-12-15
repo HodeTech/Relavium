@@ -120,6 +120,8 @@ function providerRefusalStatus(error: LlmError | undefined): ScopedRefusalStatus
   if (error === undefined) return undefined;
   try {
     const status: unknown = Object.getOwnPropertyDescriptor(error, 'status')?.value;
+    if (status === 400 && Object.getOwnPropertyDescriptor(error, 'code')?.value === 'invalid_key')
+      return 'invalid_key';
     if (
       status === 400 ||
       status === 401 ||

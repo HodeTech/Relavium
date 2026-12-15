@@ -44,7 +44,11 @@ const completed = {
   usage: nativeUsage,
 };
 
-function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
+function adapter(
+  fetch: ProviderFetch,
+  reportedInputLimit?: number,
+  route = { id: 'laboratory', baseUrl },
+) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
     id: 'laboratory',
@@ -57,9 +61,8 @@ function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
   const profile = resolveProviderProfile(definition, 'default', model);
   if (profile === undefined) throw new Error('Fixture profile is invalid.');
   return createOpenAiResponsesAdapter({
-    id: 'laboratory',
+    ...route,
     model,
-    baseUrl,
     profile,
     credentialMode: 'none',
     support: supports,
@@ -735,6 +738,97 @@ describe('route-bound stateless Responses', () => {
       type: 'stop',
       usage: { kind: 'complete' },
     });
+  });
+
+  it.each([
+    [
+      'xai',
+      'https://api.x.ai/v1',
+      'invalid-argument',
+      'Incorrect API key provided. PRIVATE',
+      'auth',
+    ],
+    [
+      'other',
+      'https://api.x.ai/v1',
+      'invalid-argument',
+      'Incorrect API key provided. PRIVATE',
+      'bad_request',
+    ],
+    [
+      'xai',
+      'https://other.example/v1',
+      'invalid-argument',
+      'Incorrect API key provided. PRIVATE',
+      'bad_request',
+    ],
+    ['xai', 'https://api.x.ai/v1', 'other', 'Incorrect API key provided. PRIVATE', 'bad_request'],
+    ['xai', 'https://api.x.ai/v1', 'invalid-argument', 'other PRIVATE', 'bad_request'],
+    [
+      'xai',
+      'https://api.x.ai/v1',
+      'invalid-argument',
+      'Incorrect API key provided. PRIVATE' + 'x'.repeat(4096),
+      'bad_request',
+    ],
+  ] as const)(
+    'narrows an xAI key refusal only at its verified origin %#',
+    async (id, baseUrl, code, error, kind) => {
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(Response.json({ code, error }, { status: 400 })),
+      );
+      const provider = adapter(send, undefined, { id, baseUrl });
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: {
+          kind,
+          status: 400,
+          code: kind === 'auth' ? 'invalid_key' : 'route_request_rejected',
+          retryable: false,
+        },
+      });
+      expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+      expect(send).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(['auto', 'none', 'required', { name: 'echo' }] as const)(
+    'uses only automatic Meta wire selection and enforces %j locally',
+    async (toolChoice) => {
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(
+          Response.json({
+            ...completed,
+            output: toolChoice === 'none' ? completed.output : [tool],
+          }),
+        ),
+      );
+      const provider = adapter(send, undefined, {
+        id: 'meta',
+        baseUrl: 'https://api.meta.ai:443/v1',
+      });
+      const tools = [...definitions, { name: 'other', parameters: { type: 'object' as const } }];
+      await provider.generate({ ...request, tools, toolChoice }, '');
+      const body = send.mock.calls[0]?.[1]?.body;
+      const wire: unknown = JSON.parse(typeof body === 'string' ? body : '');
+      expect(wire).not.toHaveProperty('tool_choice');
+      if (toolChoice === 'none') expect(wire).not.toHaveProperty('tools');
+      else expect(wire).toHaveProperty('tools.length', typeof toolChoice === 'object' ? 1 : 2);
+      if (typeof toolChoice === 'object') expect(wire).toHaveProperty('tools.0.name', 'echo');
+      expect(send).toHaveBeenCalledOnce();
+    },
+  );
+  it('rejects a missing named call from Meta without repeating the request', async () => {
+    const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(completed)));
+    const provider = adapter(send, undefined, {
+      id: 'meta',
+      baseUrl: 'https://api.meta.ai:443/v1',
+    });
+    await expect(
+      provider.generate({ ...request, tools: definitions, toolChoice: { name: 'echo' } }, ''),
+    ).rejects.toMatchObject({ llmError: { code: 'protocol_invalid' } });
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it.each([400, 409, 413, 422])(

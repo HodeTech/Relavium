@@ -475,8 +475,26 @@ function requestBody(
       'The selected Responses profile cannot use that media.',
     );
   if (stream) assertStreamable(binding.id, binding.support);
-  const toolChoice = choice(req.toolChoice, binding);
-  const tools = req.tools?.map((definition) => {
+  const requested = choice(req.toolChoice, binding);
+  // Meta accepts only automatic selection. Limit the tools offered to the requested
+  // set and keep the original requirement for validating the terminal response.
+  const automaticOnly =
+    binding.id === 'meta' && /^https:\/\/api\.meta\.ai(?::443)?\/v1\/?$/u.test(binding.baseUrl);
+  const toolChoice = automaticOnly ? undefined : requested;
+  const offered = !automaticOnly
+    ? req.tools
+    : requested === 'none'
+      ? undefined
+      : typeof requested === 'object'
+        ? req.tools?.filter((tool) => tool.name === requested.name)
+        : req.tools;
+  if (
+    automaticOnly &&
+    (requested === 'required' || typeof requested === 'object') &&
+    !offered?.length
+  )
+    throw invalid(binding.id, 'bad_request', 'The selected route needs a declared tool.');
+  const tools = offered?.map((definition) => {
     const normalized = toWire(definition, 'openai');
     if (!('function' in normalized))
       throw invalid(binding.id, 'bad_request', 'A local tool schema could not be normalized.');
