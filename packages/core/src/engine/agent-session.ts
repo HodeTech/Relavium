@@ -528,6 +528,10 @@ export interface SessionDeps {
   readonly scopedUsdMaximum?: number;
   /** A delegated session owns its own turns, while the durable chat owns its receipts. */
   readonly scopedParentSessionId?: string;
+  /** Root selection for delegated chat turns only. Never derived from a worker's own plan. */
+  readonly scopedRootChatDeployment?: NonNullable<
+    AgentTurnParams['scopedSpendOwner']
+  >['rootChatDeployment'];
   readonly scopedStrictPricing?: true;
   readonly preEgress?: PreEgressHook;
   readonly maxTokensEstimate?: number;
@@ -2776,7 +2780,14 @@ export class AgentSession {
         : { refreshToolAdvertisement: this.#deps.refreshToolAdvertisement }),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
-      scopedSpendOwner: { ...this.#scopedSpendOwner(), chatTurn: true },
+      scopedSpendOwner: {
+        ...this.#scopedSpendOwner(),
+        chatTurn: true,
+        ...(this.#deps.scopedParentSessionId === undefined ||
+        this.#deps.scopedRootChatDeployment === undefined
+          ? {}
+          : { rootChatDeployment: this.#deps.scopedRootChatDeployment }),
+      },
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),

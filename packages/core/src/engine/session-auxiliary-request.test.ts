@@ -684,7 +684,7 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
     },
   );
 
-  it('passes the session owner and strict maximum to both scoped and auxiliary spending admission', async () => {
+  it.each([false, true])('isolates auxiliary spend (worker=%s)', async (delegated) => {
     const provider = catalogProvider(() =>
       streamOf([
         {
@@ -715,6 +715,18 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
     const admission = { release: vi.fn(), settle: vi.fn(), settleAtReservedEstimate: vi.fn() };
     const preEgress = vi.fn<NonNullable<SessionDeps['preEgress']>>(() => admission);
     const { session } = catalogRig(scoped, {
+      ...(delegated
+        ? {
+            scopedParentSessionId: 'root',
+            scopedRootChatDeployment: {
+              attemptBinding: 'original',
+              provider: CATALOG_AGENT.provider,
+              model: CATALOG_AGENT.model,
+              route: 'default',
+              routeKey: 'a'.repeat(64),
+            },
+          }
+        : {}),
       scopedUsdMaximum: 45,
       scopedStrictPricing: true,
       preEgress,
@@ -726,6 +738,7 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
     const owner = {
       kind: 'session',
       id: 'sess-aux',
+      ...(delegated ? { inlineSessionId: 'root' } : {}),
       sessionUsdMaximum: 45,
       requiresVerifiedPricing: true,
     };
