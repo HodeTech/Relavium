@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.parse import urlsplit
 
 
 ROOT = Path("/srv/relavium-website")
@@ -40,11 +41,19 @@ class Page(HTMLParser):
             self.canonical.append(attrs.get("href"))
         for key in ("src", "href"):
             value = attrs.get(key)
-            if value and not value.startswith(("#", "https://")):
-                self.references.add(value)
+            if value and not value.startswith("#"):
+                self.add_reference(value)
         for candidate in (attrs.get("srcset") or "").split(","):
             if candidate.strip():
-                self.references.add(candidate.split()[0])
+                self.add_reference(candidate.split()[0])
+
+    def add_reference(self, value):
+        if value.lower().startswith("https://"):
+            url = urlsplit(value)
+            if url.hostname != "relavium.ai" or url.port not in (None, 443):
+                return
+            value = url.path or "/"
+        self.references.add(value)
 
 
 def verify_references(pages, seen):
@@ -245,7 +254,10 @@ def publish(root, data):
                 content.rename(root / target)
             previous = activate(root, release, scratch)
             try:
-                prune(root, target, previous)
+                # An idempotent upload cannot tell which distinct release
+                # preceded this one. Preserve the existing rollback set.
+                if previous != target:
+                    prune(root, target, previous)
             except OSError:
                 print("Warning: published successfully, release cleanup needs attention", file=sys.stderr)
     print(f"Published website release {release}", flush=True)

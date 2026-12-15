@@ -84,6 +84,8 @@ class Archive(unittest.TestCase):
             ("index.html", INDEX + b'<img srcset="absent.jpg 480w">'),
             ("404.html", b'<a href="/missing.pdf">'),
             ("404.html", b'<img src="assets/one.png">'),
+            ("404.html", b'<img src="https://relavium.ai/assets/missing.jpg">'),
+            ("index.html", INDEX + b'<a href="https://Relavium.AI:443/gone.html">'),
             ("styles.css", b'@font-face{src:url("/assets/absent.woff2")}'),
         ]:
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "reference"):
@@ -216,6 +218,21 @@ class Receiver(unittest.TestCase):
     def create_directory(path):
         path.mkdir()
         return path
+
+    def test_repeated_publish_preserves_last_distinct_rollback(self):
+        with patch.object(deploy, "check_preview"):
+            for n in range(5):
+                data = archive({**FILES, "script.js": str(n).encode()})
+                deploy.publish(self.root, data)
+                target = self.root / self.current.readlink()
+                os.utime(target, (n, n))
+                if n == 0:
+                    oldest = target
+            self.invoke(None, "rollback", oldest.name)
+            deploy.publish(self.root, self.data)
+            deploy.publish(self.root, self.data)
+            self.invoke(None, "rollback", oldest.name)
+            self.assertEqual(self.root / self.current.readlink(), oldest)
 
     def test_prune_protects_both_pointers_and_ignores_other_paths(self):
         paths = [self.releases / f"{n:064x}" for n in range(8)]

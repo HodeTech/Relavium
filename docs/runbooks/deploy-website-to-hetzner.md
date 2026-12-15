@@ -156,14 +156,15 @@ The receiver rebuilds the sorted archive and compares its SHA-256 digest with th
 release name. A missing or changed file blocks activation. Older bundles from before the
 custom 404 page remain eligible when their digest matches. The receiver then verifies
 the candidate through the loopback-only `preview` pointer with a
-60-second deadline inside the 120-second forced command. It replaces `current` atomically
+60-second deadline. The SSH upload command has a 120-second timeout. The operator
+command below applies the same bound to rollback, including the wait for the lock. It replaces `current` atomically
 only after verification. If SSH disconnects, inspect `current` before retrying. The next
 preview replaces any stale preview link. Review public HTTPS afterwards.
 
 ```sh
 readlink /srv/relavium-website/current
 ls -lt /srv/relavium-website/releases/
-sudo -u relavium-web-deploy /usr/bin/python3 -I \
+sudo -u relavium-web-deploy /usr/bin/timeout 120 /usr/bin/python3 -I \
   /usr/local/libexec/relavium-website-deploy.py rollback RELEASE_DIGEST
 curl -fsSI https://relavium.ai/
 ```
