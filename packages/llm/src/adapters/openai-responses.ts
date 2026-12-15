@@ -1145,6 +1145,15 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                   const text = output.chunk('text', value.delta);
                   if (text !== '') emit({ type: 'text_delta', text });
                 } else if (
+                  value.type === 'response.output_text.done' ||
+                  value.type === 'response.content_part.added' ||
+                  value.type === 'response.content_part.done' ||
+                  value.type === 'response.refusal.delta' ||
+                  value.type === 'response.refusal.done' ||
+                  value.type === 'response.output_text.annotation.added'
+                ) {
+                  correlation.message(value.output_index, value.item_id);
+                } else if (
                   value.type === 'response.created' ||
                   value.type === 'response.in_progress'
                 ) {

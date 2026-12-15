@@ -446,6 +446,45 @@ describe('route-bound stateless Responses', () => {
     },
   );
 
+  it.each([
+    'response.output_text.done',
+    'response.content_part.added',
+    'response.content_part.done',
+    'response.refusal.delta',
+    'response.refusal.done',
+    'response.output_text.annotation.added',
+  ])('blocks a tool after a message identity conflict on %s', async (type) => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          {
+            type: 'response.output_text.delta',
+            output_index: 0,
+            item_id: 'msg_1:123',
+            delta: 'pong',
+          },
+          { type, output_index: 0, item_id: 'msg_1:456', text: 'pong' },
+          toolStart,
+          {
+            type: 'response.function_call_arguments.done',
+            item_id: tool.id,
+            output_index: 1,
+            arguments: tool.arguments,
+          },
+          { type: 'response.output_item.done', output_index: 1, item: tool },
+          {
+            type: 'response.completed',
+            response: { ...completed, output: [{ ...completed.output[0], id: 'msg_1:123' }, tool] },
+          },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+    expect(chunks.some((chunk) => chunk.type === 'tool_call_start')).toBe(false);
+    expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { code: 'protocol_invalid' } });
+  });
+
   it('refuses a changed response or function identity even when the final tool is allowed', async () => {
     const provider = adapter(() =>
       Promise.resolve(
