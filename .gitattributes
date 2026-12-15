@@ -30,3 +30,6 @@ tools/native-fs/probe.mjs text eol=lf
 tools/native-fs/profile-catalog.mjs text eol=lf
 tools/native-fs/profile.mjs text eol=lf
 tools/native-fs/stage.mjs text eol=lf
+
+# The catalog exporter compares the canonical generated source byte for byte.
+apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts text eol=lf
