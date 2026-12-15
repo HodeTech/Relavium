@@ -144,8 +144,9 @@ separate. Capabilities, account availability and rate authority stay distinct.
 ### Interactive catalog controls
 
 [ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
-applies to a matching approved packaged route for the main chat and its
-tool continuations. Preserve the exact protocol. Use the request shape
+applies to a matching approved packaged route for the main chat,
+[delegated turns on that deployment](../contracts/delegation-io.md#the-read-only-floor-child-delegation-and-depth)
+and their tool continuations. Preserve the exact protocol. Use the request shape
 documented for that deployment, including nested `reasoning.effort` for
 [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
 `reasoning_effort` on supported

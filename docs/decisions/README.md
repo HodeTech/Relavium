@@ -270,7 +270,8 @@ flowchart TD
 | 0224 | [Review built-in Web requests at use](0224-review-built-in-web-requests-at-use.md) | Accepted, amended by 0226 | 2026-12-14 |
 | 0225 | [Keep Web evidence at the turn limit](0225-keep-web-evidence-at-the-turn-limit.md) | Accepted, amended by 0226 | 2026-12-15 |
 | 0226 | [Make Web turn limits optional](0226-make-web-turn-limits-optional.md) | Accepted | 2026-12-15 |
-| 0227 | [Use provider evidence for interactive catalog models](0227-use-provider-evidence-for-interactive-catalog-models.md) | Accepted | 2026-12-15 |
+| 0227 | [Use provider evidence for interactive catalog models](0227-use-provider-evidence-for-interactive-catalog-models.md) | Accepted, amended by 0228 | 2026-12-15 |
+| 0228 | [Keep interactive model support on the chat deployment](0228-keep-interactive-model-support-on-the-chat-deployment.md) | Accepted | 2026-12-15 |
 
 ## Creating a new ADR
 

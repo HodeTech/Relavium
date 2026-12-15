@@ -544,6 +544,14 @@ accepts text. A provider accepting video, for example, does not create a
 video upload action. Automatic cache handling stays with the provider.
 A cached-input count requires a provider usage report.
 
+A specialist started with `delegate_task` can use the same model and
+connection without separate setup. [Workers](../contracts/delegation-io.md#the-read-only-floor-child-delegation-and-depth)
+can incur additional charges. The chat's spending policy and any worker
+budget apply before each request. If you change the key during a chat,
+reconnect in `/models` before starting a worker on the new account.
+A saved agent that uses a different connection still needs a model
+qualified for that use.
+
 When a reviewed model lacks a numeric output maximum, the interactive
 adapter bounds the request locally. A shorthand context label cannot
 support an exact monetary reservation. A USD budget or strict price

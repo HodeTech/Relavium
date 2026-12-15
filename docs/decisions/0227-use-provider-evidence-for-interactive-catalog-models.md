@@ -4,6 +4,10 @@
 - **Date**: 2026-12-15
 - **Related**: [Provider identity](0186-provider-identities-resolve-to-approved-routes.md), [signed publication](0187-model-catalog-is-independently-published-and-verified.md), [spend](0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [profile selection](0210-bind-each-plan-entry-to-its-selected-deployment.md), [send once](0211-send-once-and-recover-by-operation-outcome.md), [operator intent](0212-preserve-operator-intent-across-provider-refreshes.md), [product constraints](../product-constraints.md), [architectural principles](../standards/architectural-principles.md), [MVP-9](../roadmap/phases/mvp-9.md)
 
+> **Amended 2026-12-15 by [ADR-0228](0228-keep-interactive-model-support-on-the-chat-deployment.md).**
+> Interactive support includes delegated chat turns on the root chat's
+> exact reviewed deployment.
+
 ## Context
 
 The maintainer chose a zero-spend MVP qualification on 2026-12-15.
